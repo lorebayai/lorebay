@@ -1,7 +1,7 @@
 "use client";
 
 import { Copy, Ellipsis, ImageIcon, Link2, Unlink } from "lucide-react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Icon } from "../../../icon";
 import {
   MarkdownView,
@@ -10,6 +10,7 @@ import {
 import { PhoneSheetAction } from "../../../patterns/phone-sheet";
 import { Button } from "../../../primitives/button";
 import { IconButton } from "../../../primitives/icon-button";
+import { Link } from "../../../primitives/link";
 import {
   Menu,
   MenuContent,
@@ -159,6 +160,8 @@ export interface ReadingProps {
   rule?: boolean;
   spaceName?: string;
   changeWaiting?: boolean;
+  /** Follows the waiting line, for a reader who can reach the change. */
+  changeLink?: { label: string; href: string };
   fix?: { text: string; action: string; onFix?: () => void };
   menu?: ReactNode;
   onEntry: (entryId: string) => void;
@@ -220,6 +223,7 @@ export function Reading({
   rule,
   spaceName,
   changeWaiting,
+  changeLink,
   fix,
   menu,
   outgoing,
@@ -242,6 +246,21 @@ export function Reading({
       <MarkdownView markdown={body} headingLevel={2} entries={entries} />
     </Contents>
   );
+
+  function followAddress(event: MouseEvent) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    const href = (event.target as Element).closest("a")?.getAttribute("href");
+    if (href && onAddress(href)) event.preventDefault();
+  }
+
   return (
     <div
       className={styles.reading}
@@ -259,6 +278,18 @@ export function Reading({
       {changeWaiting && (
         <p className={styles.note}>
           A change is waiting for review. Agents read this version.
+          {changeLink && (
+            <>
+              {" "}
+              <Link
+                variant="prose"
+                href={changeLink.href}
+                onClick={followAddress}
+              >
+                {changeLink.label}
+              </Link>
+            </>
+          )}
         </p>
       )}
       {fix && (
@@ -279,21 +310,7 @@ export function Reading({
         className={
           !hasLinks && trailingMenu ? styles.withEntryTools : undefined
         }
-        onClick={(event) => {
-          if (
-            event.defaultPrevented ||
-            event.button !== 0 ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.shiftKey ||
-            event.altKey
-          )
-            return;
-          const href = (event.target as Element)
-            .closest("a")
-            ?.getAttribute("href");
-          if (href && onAddress(href)) event.preventDefault();
-        }}
+        onClick={followAddress}
       >
         {text}
         {!hasLinks && trailingMenu}

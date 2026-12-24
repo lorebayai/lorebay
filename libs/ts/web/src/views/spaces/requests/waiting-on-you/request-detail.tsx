@@ -1,6 +1,7 @@
 "use client";
 
 import { AnswerOptions } from "@lorebay/ui/answer-options";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
 import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
@@ -15,6 +16,7 @@ import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
   followRouteLink,
+  routeIsVisible,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { needsStepUp, requestHref, shownTarget } from "../request";
@@ -30,11 +32,13 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { useTranslations } from "#translator";
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import {
   DecisionActions,
   DecisionEvidence,
+  confirmBlocked,
   hasDecisionActions,
 } from "./decision-view";
 import type {
@@ -134,6 +138,7 @@ export function RequestDetail({
   details?: ReactNode;
   readOnlyHint?: string;
 }) {
+  const t = useTranslations();
   const currentReceipt = notice ?? receipt;
   const base = useContext(FrameWebBase);
   const stepUp = needsStepUp(request);
@@ -157,6 +162,8 @@ export function RequestDetail({
   const [draft, setDraft] = useState(written ?? "");
   // A recorded answer ends the draft; a held pick can still be undone.
   if (draft && outcome && !held) setDraft("");
+  const blocked =
+    waiting && !actionOverride && confirmBlocked(request, navigation);
   const changes = request.changes;
   const evidence = useRef<HTMLDivElement>(null);
   const resolved = currentReceipt ? (
@@ -176,7 +183,9 @@ export function RequestDetail({
     />
   ) : outcome ? (
     <OutcomeLine
-      words={outcome.message ?? `${outcome.verb} ${outcome.answer}`}
+      words={
+        outcome.rich ?? outcome.message ?? `${outcome.verb} ${outcome.answer}`
+      }
       action={onUndo && { label: "Undo", run: onUndo }}
     />
   ) : undefined;
@@ -330,12 +339,22 @@ export function RequestDetail({
   );
   const footer =
     (!declining || actionOverride || currentReceipt || outcome) &&
-    (error || actions || afterActions) ? (
+    (error || blocked || actions || afterActions) ? (
       <>
         {error && (
           <Notice tone="danger" role="alert">
             {error}
           </Notice>
+        )}
+        {blocked && (
+          <CapabilityLine cause="unsupported" className={css.blocked}>
+            {t(
+              isReleased("goal_check_forms", navigation.released) &&
+                routeIsVisible(navigation, "goal")
+                ? "web.requests.stepUp.claimedRecordPass"
+                : "web.requests.stepUp.claimedNotHere",
+            )}
+          </CapabilityLine>
         )}
         {actions}
         {chat}

@@ -32,7 +32,10 @@ import { X } from "lucide-react";
 
 import { routePath, type RouteId } from "../../routes";
 import type { ResolvedKnowledge } from "../../server/knowledge";
-import type { KnowledgeReviewData } from "../../server/knowledge-review";
+import type {
+  KnowledgeReviewData,
+  readWayToChange,
+} from "../../server/knowledge-review";
 import { newIdempotencyKey, thrownWrite } from "../../shell/action-result";
 import { leaveBackStep, useBackStep } from "../../shell/back-step";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
@@ -92,6 +95,7 @@ import {
   approveProposalAction,
   declineProposalAction,
   dismissProposalAction,
+  withdrawProposalAction,
   editEntryAction,
   moveEntryAction,
   removeEntryAction,
@@ -107,6 +111,7 @@ import { usePhone } from "./use-phone";
 export interface KnowledgeClientProps {
   scene: {
     namespace: string;
+    namespaceId: string;
     spaceId: string;
     spaceSlug: string;
     navigation: RouteNavigation;
@@ -126,6 +131,7 @@ export interface KnowledgeClientProps {
   address: string;
   reader: string;
   review?: KnowledgeReviewData;
+  wayToChange?: Awaited<ReturnType<typeof readWayToChange>>;
   reviewMode: boolean;
   focusedRequestKey?: string;
   today: string;
@@ -151,6 +157,8 @@ type BannerReceipt = {
   detail?: string;
   backHref?: string;
   backLabel?: string;
+  /** Where the reader finds what they just sent. */
+  seeHref?: string;
   /** Holds the page while its address is empty. */
   keeps?: boolean;
   /** Goes when the editor closes or the next publish is answered. */
@@ -279,6 +287,7 @@ function KnowledgeWorkspace({
   gone,
   reader,
   review,
+  wayToChange,
   reviewMode,
   focusedRequestKey,
   today,
@@ -388,6 +397,9 @@ function KnowledgeWorkspace({
     Record<string, ReviewProposal>
   >({});
   const [focusOutcome, setFocusOutcome] = useState<WriteOutcome | undefined>();
+  const [takenBack, setTakenBack] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [revisedProposals, setRevisedProposals] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -549,6 +561,24 @@ function KnowledgeWorkspace({
       navigate(`${knowledgeBase}?view=review`);
     });
   }
+
+  const changeHref =
+    wayToChange && wayToChange.entryId === currentEntry?.id
+      ? wayToChange.request && entryHref
+        ? `${entryHref}?request=${encodeURIComponent(wayToChange.request)}`
+        : `${knowledgeBase}?view=review`
+      : undefined;
+  const changeLink = changeHref
+    ? {
+        label: wayToChange?.approves ? "Review" : "See your change",
+        href: changeHref,
+        open: () => {
+          leaveEditorFor(() => {
+            navigate(changeHref);
+          });
+        },
+      }
+    : undefined;
 
   function navigateToLocation(next: Location) {
     pendingReceipt = undefined;
@@ -730,7 +760,10 @@ function KnowledgeWorkspace({
   }
 
   function applyProposedReceipt(
-    { removed }: { removed: readonly string[] },
+    {
+      removed,
+      requestKey,
+    }: { removed: readonly string[]; requestKey: string | null },
     backHref?: string,
     backLabel?: string,
   ) {
@@ -740,6 +773,9 @@ function KnowledgeWorkspace({
       detail: removed.join(" ") || undefined,
       backHref,
       backLabel,
+      seeHref: requestKey
+        ? `${knowledgeBase}?view=review&request=${encodeURIComponent(requestKey)}`
+        : undefined,
       keeps: true,
     });
     router.refresh();
@@ -1210,6 +1246,22 @@ function KnowledgeWorkspace({
                 </UiLink>
               </>
             )}
+          {receipt.seeHref && !reviewMode && (
+            <>
+              {" "}
+              <UiLink
+                variant="prose"
+                render={<Link href={receipt.seeHref} />}
+                onClick={(event) => {
+                  if (receipt.seeHref) {
+                    followRouteLink(event, receipt.seeHref, navigate);
+                  }
+                }}
+              >
+                See your change
+              </UiLink>
+            </>
+          )}
         </Notice>
       )}
       {copiedMessage && (
@@ -1235,8 +1287,8 @@ function KnowledgeWorkspace({
           : p,
       ),
       ...Object.values(settledProposals).filter((p) => !live.has(p.id)),
-    ];
-  }, [review, revisedProposals, settledProposals]);
+    ].map((p) => withTakenBack(p, takenBack, viewer.name));
+  }, [review, revisedProposals, settledProposals, takenBack, viewer.name]);
 
   // Sticky: typing the text back must not drop the page.
   if (gone && unsaved && !kept) setKept(true);
@@ -1340,6 +1392,34 @@ function KnowledgeWorkspace({
     return undefined;
   }
 
+  async function takeBack(
+    proposal: ReviewProposal,
+    changeId: string,
+  ): Promise<GoalDecisionResult> {
+    const binding = review?.bindings[changeId];
+    if (!binding) return undefined;
+    const result = await withdrawProposalAction({
+      namespace: scene.namespaceId,
+      space: scene.spaceId,
+      request: binding.requestId,
+      proposal: binding.proposalUuid,
+      idempotencyKey: idempotencyKeyFor(`take-back|${binding.proposalUuid}`),
+    });
+    if (!result.ok) {
+      return finishWriteFailure(
+        result,
+        "Lorebay couldn’t take this change back.",
+        true,
+      );
+    }
+    attemptRef.current = undefined;
+    setSettledBodies((prev) => rememberBodies(resolved.root, new Map(prev)));
+    setSettledProposals((prev) => ({ ...prev, [proposal.id]: proposal }));
+    setTakenBack((previous) => new Set(previous).add(changeId));
+    router.refresh();
+    return undefined;
+  }
+
   const focusedProposal =
     !reviewMode && focusedRequestKey
       ? mergedProposals.find((p) => p.id === focusedRequestKey)
@@ -1377,6 +1457,7 @@ function KnowledgeWorkspace({
           navigate(knowledgeBase);
         }}
         onSettle={settleProposal}
+        onTakeBack={canWrite ? takeBack : undefined}
       />
     );
   }
@@ -1421,6 +1502,17 @@ function KnowledgeWorkspace({
           });
       }}
       onApproveAll={() => {}}
+      onTakeBack={
+        canWrite
+          ? async (proposal, changeId) => {
+              setFocusOutcome(undefined);
+              const outcome = await takeBack(proposal, changeId);
+              if (outcome?.kind !== "refused") return outcome;
+              setFocusOutcome(outcome);
+              return undefined;
+            }
+          : undefined
+      }
     />
   );
 
@@ -1457,6 +1549,8 @@ function KnowledgeWorkspace({
         phone={phone}
         canReview={canWrite && Boolean(review)}
         waiting={review?.waiting}
+        own={canWrite ? review?.own : undefined}
+        changeLink={changeLink}
         canEdit={canEditHere}
         canFix={false}
         canSeeProposed={
@@ -1665,6 +1759,29 @@ function KnowledgeWorkspace({
       {!(phone && editor) && confirmationPresence}
     </>
   );
+}
+
+/** `proposal` with the changes taken back on this page, ahead of the refreshed read. */
+function withTakenBack(
+  proposal: ReviewProposal,
+  takenBack: ReadonlySet<string>,
+  by: string,
+): ReviewProposal {
+  if (!proposal.changes.some(({ id }) => takenBack.has(id))) return proposal;
+  const withdrawal = { by, requestKey: proposal.id };
+  const changes = proposal.changes.map((change) =>
+    takenBack.has(change.id)
+      ? { ...change, withdrawn: change.withdrawn ?? withdrawal }
+      : change,
+  );
+  return changes.every(({ withdrawn }) => withdrawn)
+    ? {
+        ...proposal,
+        changes,
+        condition: "decided",
+        withdrawal: proposal.withdrawal ?? withdrawal,
+      }
+    : { ...proposal, changes };
 }
 
 function rememberBodies(folder: Folder, bodies: Map<string, string>) {

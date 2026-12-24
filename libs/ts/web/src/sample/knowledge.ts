@@ -1125,7 +1125,7 @@ export function knowledgeSample(state: string) {
     "proposal-comments-viewer",
     "proposal-comments-decided-viewer",
   ].includes(state);
-  const contributor = state === "contributor";
+  const contributor = state === "contributor" || state.startsWith("sent");
   const readOnly = state === "readonly" || state === "offline";
   const empty = ["empty", "empty-connect", "empty-proposed"].includes(state);
   const waiting =
@@ -1401,6 +1401,60 @@ const ownParty: ReviewProposal = {
   group: "agents",
 };
 
+const mine: ReviewProposal = {
+  ...newEntry,
+  agent: approvers.elena.name,
+  person: approvers.elena,
+  sponsor: approvers.elena.name,
+  harness: undefined,
+  condition: "own-party",
+  group: "agents",
+  mine: "person",
+  leftToAdmin: true,
+  changes: newEntry.changes.map((change) => ({
+    ...change,
+    mayTakeBack: true,
+    noDeclineDecision: true,
+  })),
+};
+
+const mineStale: ReviewProposal = {
+  ...mine,
+  title: stale.title,
+  folder: stale.folder,
+  changes: stale.changes.map((change) => ({
+    ...change,
+    mayTakeBack: true,
+    noDeclineDecision: true,
+  })),
+};
+
+const agentStale: ReviewProposal = {
+  ...stale,
+  agent: "Quill",
+  sponsor: approvers.elena.name,
+  condition: "own-party",
+  group: "agents",
+  mine: "agent",
+  leftToAdmin: true,
+};
+
+// The text it would undo is no longer in the entry.
+const reversalStale: ReviewProposal = {
+  ...crew,
+  id: "R-52",
+  condition: "reversing",
+  changes: [{ ...crew.changes[0], before: "Crew includes up to 30 users." }],
+};
+
+// Opened by its address: the list only counts it.
+const othersRule: ReviewProposal = {
+  ...rule,
+  condition: "viewer",
+  adminDecides: true,
+  group: "also",
+};
+
 const decided: ReviewProposal = {
   ...demoProposals[2],
   condition: "decided",
@@ -1505,7 +1559,12 @@ export const reviewOptions = {
   "review-stale": "Review · out of date",
   "review-revised": "Review · changed since opened",
   "review-own": "Review · own party",
+  "review-mine": "Review · your own change",
+  "review-mine-stale": "Review · your own change needs redoing",
+  "review-agent-stale": "Review · your agent’s change needs redoing",
+  "review-reversal-stale": "Review · a reversal that no longer fits",
   "review-contributor": "Review · Contributor",
+  "review-others-rule": "Review · another’s Rule change",
   "review-decided": "Review · decided elsewhere",
   "review-mixed": "Review · partly stale, one declined",
   "review-empty": "Review · nothing waiting",
@@ -1533,6 +1592,11 @@ const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
   "review-stale": stale,
   "review-revised": revised,
   "review-own": ownParty,
+  "review-mine": mine,
+  "review-mine-stale": mineStale,
+  "review-agent-stale": agentStale,
+  "review-reversal-stale": reversalStale,
+  "review-others-rule": othersRule,
   "review-decided": decided,
   "review-mixed": mixed,
 };
@@ -1590,7 +1654,14 @@ export function reviewFixture(state: string) {
       opening: { viewed: [] },
     };
   const example = reviewExamples[state];
-  const contributor = ["contributor", "review-contributor"].includes(state);
+  const contributor = [
+    "contributor",
+    "review-contributor",
+    "review-mine",
+    "review-mine-stale",
+    "review-agent-stale",
+    "review-others-rule",
+  ].includes(state);
   const empty = ["review-empty", "quiet", "empty", "empty-connect"].includes(
     state,
   );
@@ -1600,7 +1671,11 @@ export function reviewFixture(state: string) {
     .filter(({ id }) => !contributor || id !== "R-15")
     .map((proposal) => {
       if (contributor && proposal.group === "agents") {
-        return { ...proposal, condition: "own-party" as const };
+        return {
+          ...proposal,
+          condition: "own-party" as const,
+          leftToAdmin: true,
+        };
       }
       return (also && proposal.id === "R-34") ||
         (onlyOthers && proposal.group === "you")

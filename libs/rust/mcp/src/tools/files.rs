@@ -18,7 +18,7 @@ pub(super) async fn list(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let space = arguments.id("space_id")?;
+    let space = arguments.space_id()?;
     let options = arguments.page()?;
     if let Some(task_id) = arguments.list_files_task_id() {
         page_response(list_task_files(state, caller, &space, &task_id, options).await?)

@@ -12,3 +12,5 @@ formats-clock-on-date = { $clock } on { $date }
 formats-kilobytes = { $count } KB
 formats-mebibytes = { $count } MiB
 formats-bytes = { $count } bytes
+
+stored-unknown = The reason is recorded as { $code }.

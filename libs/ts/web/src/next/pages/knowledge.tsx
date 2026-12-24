@@ -17,7 +17,10 @@ import {
   parseVersionQuery,
   resolveKnowledgeAddress,
 } from "../../server/knowledge";
-import { readKnowledgeReviewData } from "../../server/knowledge-review";
+import {
+  readKnowledgeReviewData,
+  readWayToChange,
+} from "../../server/knowledge-review";
 import { requireViewer } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
@@ -114,9 +117,8 @@ async function readKnowledgePage(params: Params, search: Search) {
   const requestedVersion = parseVersionQuery(search.r);
   const reviewView = singleQuery(search.view) === "review";
   // A request opens here only in the focused view.
-  const requestKey = isReleased("focused_view", page.navigation.released)
-    ? singleQuery(search.request)
-    : undefined;
+  const opensRequest = isReleased("focused_view", page.navigation.released);
+  const requestKey = opensRequest ? singleQuery(search.request) : undefined;
   const scope = { namespace: page.namespace.slug, space: page.space.slug };
   const resolvedBase = await resolveKnowledgeAddress({
     ...scope,
@@ -149,11 +151,26 @@ async function readKnowledgePage(params: Params, search: Search) {
         space: page.space.slug,
         root: resolvedBase.root,
         timeZone,
+        standing: page.space,
         viewerPersonId: page.namespace.person_id,
         focusRequestKey: requestKey,
         includeAllOpen: reviewView,
       })
     : undefined;
+
+  const wayToChange =
+    resolvedBase?.mode === "entry" &&
+    resolvedBase.entry.changeWaiting &&
+    (page.space.role === "owner" ||
+      page.space.role === "admin" ||
+      page.space.role === "contributor")
+      ? await readWayToChange({
+          ...scope,
+          entryId: resolvedBase.entry.id,
+          viewerPersonId: page.namespace.person_id,
+          opensRequest,
+        })
+      : undefined;
 
   if (requestKey && review) {
     const matched = review.proposals.find((p) => p.id === review.focusedKey);
@@ -191,6 +208,7 @@ async function readKnowledgePage(params: Params, search: Search) {
     needsTool,
     resolved,
     review,
+    wayToChange,
     reviewMode: reviewView && resolved?.mode === "landing",
     focusedRequestKey: review?.focusedKey ?? requestKey,
     viewer: {
@@ -236,6 +254,7 @@ async function KnowledgePage({
     navigation,
     resolved,
     review,
+    wayToChange,
     reviewMode,
     focusedRequestKey,
     viewer,
@@ -298,6 +317,7 @@ async function KnowledgePage({
         key={viewStateKey(reader, namespace.id, space.id)}
         scene={{
           namespace: namespace.slug,
+          namespaceId: namespace.id,
           spaceId: space.id,
           spaceSlug: space.slug,
           navigation,
@@ -312,6 +332,7 @@ async function KnowledgePage({
         address={addressKey}
         reader={reader}
         review={review}
+        wayToChange={wayToChange}
         reviewMode={reviewMode}
         focusedRequestKey={focusedRequestKey}
         today={today}

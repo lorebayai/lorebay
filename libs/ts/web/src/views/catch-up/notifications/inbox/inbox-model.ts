@@ -16,6 +16,8 @@ import type {
   Settled,
 } from "../../../spaces/requests/request";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
+import type { KnowledgeReview } from "../../../../api/decision-review";
+import type { GoalDecisionResult } from "../../../spaces/goals/confirm-achieved/confirm-achieved-view";
 import type { AppFrameProps } from "../../../../shell/app-frame";
 import type { Activity, ReadActivityTime } from "./activity";
 
@@ -45,6 +47,8 @@ export type InboxWriteReceipt = {
   row: string;
   message: string;
   refused: boolean;
+  /** The record closed, so focus has to move to the page's heading. */
+  closed?: boolean;
 };
 export type InboxStatus =
   "ready" | "loading" | "list-error" | "stale" | "no-access";
@@ -197,6 +201,8 @@ interface InboxContentProps {
     subject: InboxSubject,
     binding: InboxDecisionBinding,
   ) => void | Promise<void>;
+  /** Takes back a change the reader wrote, before anyone decides it. */
+  onWithdrawChange?: (change: KnowledgeReview) => Promise<GoalDecisionResult>;
   onLeaveOutcome: (id: string) => void;
   onReadChange: (subject: InboxSubject, read: boolean) => void | Promise<void>;
   onMarkAllRead: (through: InboxSubject) => void | Promise<void>;
@@ -287,6 +293,7 @@ export function requestWords(request: Request, viewed = 0) {
 
 export function quietOutcome(outcome: Outcome) {
   return (
+    outcome.rich ??
     outcome.message ??
     `${outcome.verb} ${outcome.answer} · ${outcome.channel ?? "on the web"}`
   );
