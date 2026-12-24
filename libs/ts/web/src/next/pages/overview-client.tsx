@@ -34,6 +34,7 @@ import { overviewWidgets, type OverviewSource } from "../../widgets";
 import { spaceActor } from "./files-data";
 import type { OverviewAnswers } from "./overview-data";
 import { drawnWidget, overviewControls, pageWidgets } from "./overview-layout";
+import { UnpinList } from "./unpin-list";
 import { useLayoutEditor } from "./use-layout-editor";
 import { usePhone } from "./use-phone";
 import { useSources } from "./use-sources";
@@ -238,6 +239,7 @@ export function OverviewClient(props: OverviewClientProps) {
   };
   const { namespace } = props.navigation;
   const params = { namespace, space: space.slug };
+  const lead = space.role === "owner" || space.role === "admin";
   const editor = useLayoutEditor({
     layout: props.layout,
     namespace: props.namespaceId,
@@ -451,6 +453,22 @@ export function OverviewClient(props: OverviewClientProps) {
           : undefined,
     });
 
+  const unpinList =
+    lead &&
+    navigation.released.has("pins") &&
+    (answers.pins ? (
+      <UnpinList
+        namespace={props.namespaceId}
+        space={space}
+        pins={answers.pins}
+        phone={phone}
+      />
+    ) : (
+      unanswered.pins === "failed" && (
+        <OutcomeLine outcome={{ kind: "failed" }} onRetry={refresh} />
+      )
+    ));
+
   return (
     <SpaceOverviewView
       navigation={navigation}
@@ -482,7 +500,7 @@ export function OverviewClient(props: OverviewClientProps) {
       }
       headline={props.headline}
       spaceBanner={props.spaceBanner}
-      layout={editor.layout}
+      layout={editor.layout(unpinList)}
       controls={overviewControls}
       widgets={widgets}
       record={record}

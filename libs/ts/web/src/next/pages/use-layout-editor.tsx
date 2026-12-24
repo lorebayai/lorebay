@@ -2,7 +2,7 @@
 
 import { Notice } from "@lorebay/ui/notice";
 import type { PageWidget } from "@lorebay/ui/widget-grid";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import type { SpaceLayoutAnswer } from "../../api/layouts";
 import { newIdempotencyKey } from "../../shell/action-result";
@@ -129,11 +129,6 @@ export function useLayoutEditor({
     session: editing.session,
     saving: editing.saving,
     saveDisabled: editing.locked,
-    afterToolbar: editing.error && (
-      <Notice ref={reveal} tone="danger" role="alert">
-        {editing.error}
-      </Notice>
-    ),
     cancel: () => {
       setEditing(undefined);
     },
@@ -168,15 +163,28 @@ export function useLayoutEditor({
   return {
     saved,
     editing: Boolean(editing),
-    layout: {
+    /** `tools` are drawn in the editor, under what a refused save says. */
+    layout: (tools: ReactNode): SpaceLayout => ({
       items: pageWidgets((editing?.base ?? saved).widgets, released),
-      editor,
+      editor: editor && {
+        ...editor,
+        afterToolbar: (
+          <>
+            {editing?.error && (
+              <Notice ref={reveal} tone="danger" role="alert">
+                {editing.error}
+              </Notice>
+            )}
+            {tools}
+          </>
+        ),
+      },
       onEdit: () => {
         onEdit();
         setGalleryOpen(false);
         setTemplatesOpen(false);
         setEditing({ session: 0, base: saved });
       },
-    },
+    }),
   };
 }
