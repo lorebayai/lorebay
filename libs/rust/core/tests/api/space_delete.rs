@@ -316,8 +316,8 @@ async fn delete_space_rows_job_calls_free_bytes_per_batch() {
         let space = require_agent_approval(f, None).await;
         prepare_agent_history(f, &space, &live).await;
         seed_home(f, &space.id, &live.id).await;
-        save_layout(f, &space.id).await;
-        save_layout(f, &live.id).await;
+        save_layout_and_card(f, &space.id).await;
+        save_layout_and_card(f, &live.id).await;
         archive_for_review(f, &space.id).await;
         delete_team(&state, &f.person).await.unwrap();
         deleted_events(f, 1).await;
@@ -381,6 +381,13 @@ async fn revise_once(f: &Fixture, request: &str) {
         .await
         .unwrap();
 }
+
+// The tables that hold one space's Display state.
+const SPACE_DISPLAY_TABLES: [&str; 3] = [
+    "space_layout",
+    "space_setup_card_hide",
+    "space_setup_card_dismiss",
+];
 
 // A widget and a pin hold the space's foreign keys, the Home holds the org's.
 async fn seed_home(f: &Fixture, space: &str, live: &str) {
@@ -485,7 +492,7 @@ async fn insert_batch_overflow(f: &Fixture, (tenant, person): (Uuid, Uuid), spac
     insert_rows(f, rows).await;
 }
 
-async fn save_layout(f: &Fixture, space: &str) {
+async fn save_layout_and_card(f: &Fixture, space: &str) {
     let lead = Caller {
         channel: Some(ActorChannel::Web),
         ..f.person.clone()
@@ -495,6 +502,32 @@ async fn save_layout(f: &Fixture, space: &str) {
         .run_write(async |write| change_space_template(write, &lead, ("team", space), to).await)
         .await
         .unwrap();
+    insert_rows(f, card_rows(f, space).into_iter()).await;
+}
+
+fn card_rows(f: &Fixture, space: &str) -> [(&'static str, Vec<(&'static str, sea_orm::Value)>); 2] {
+    let (tenant, space) = (uid(&f.person.tenant_id), uid(space));
+    let person = uid(f.person.person_id());
+    let now = Utc::now().fixed_offset();
+    let hide = vec![
+        ("id", Uuid::now_v7().into()),
+        ("tenant_id", tenant.into()),
+        ("space_id", space.into()),
+        ("person_id", person.into()),
+        ("account_id", Uuid::now_v7().into()),
+        ("hidden_at", now.into()),
+    ];
+    let dismiss = vec![
+        ("id", Uuid::now_v7().into()),
+        ("tenant_id", tenant.into()),
+        ("space_id", space.into()),
+        ("dismissed_by", person.into()),
+        ("dismissed_at", now.into()),
+    ];
+    [
+        ("space_setup_card_hide", hide),
+        ("space_setup_card_dismiss", dismiss),
+    ]
 }
 
 async fn insert_rows(
@@ -642,13 +675,16 @@ async fn purge_in_two_runs(
     );
     wait_for_purges(f, true).await;
     assert_home_left_space(f, live).await;
-    assert_layout_left(f, live).await;
+    assert_display_rows_left(f, live).await;
     let tx = f.database.begin().await.unwrap();
     schedule_tenant_purge(&tx, SystemTime::now()).await;
     tx.commit().await.unwrap();
     wait_for_purges(f, false).await;
     tokio::join!(next.stop(), concurrent.stop());
-    for table in ["home_state", "home_widget", "home_pin", "space_layout"] {
+    for table in ["home_state", "home_widget", "home_pin"]
+        .into_iter()
+        .chain(SPACE_DISPLAY_TABLES)
+    {
         let query = Query::select()
             .expr(Expr::val(1))
             .from(Alias::new(table))
@@ -678,17 +714,19 @@ async fn assert_home_left_space(f: &Fixture, live: &str) {
     assert!(revision.try_get::<i64>("", "revision").unwrap() > 1);
 }
 
-async fn assert_layout_left(f: &Fixture, live: &str) {
-    let layouts = Query::select()
-        .column(Alias::new("space_id"))
-        .from(Alias::new("space_layout"))
-        .to_owned();
-    let layouts = f.database.query_all(&layouts).await.unwrap();
-    let spaces: Vec<Uuid> = layouts
-        .iter()
-        .map(|row| row.try_get("", "space_id").unwrap())
-        .collect();
-    assert_eq!(spaces, [uid(live)]);
+async fn assert_display_rows_left(f: &Fixture, live: &str) {
+    for table in SPACE_DISPLAY_TABLES {
+        let rows = Query::select()
+            .column(Alias::new("space_id"))
+            .from(Alias::new(table))
+            .to_owned();
+        let rows = f.database.query_all(&rows).await.unwrap();
+        let spaces: Vec<Uuid> = rows
+            .iter()
+            .map(|row| row.try_get("", "space_id").unwrap())
+            .collect();
+        assert_eq!(spaces, [uid(live)], "{table}");
+    }
 }
 
 async fn defer_tenant_purge(f: &Fixture) {

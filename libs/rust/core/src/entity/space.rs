@@ -105,6 +105,10 @@ pub enum Relation {
     SpaceRequestRotation,
     #[sea_orm(has_many = "super::space_search_name::Entity")]
     SpaceSearchName,
+    #[sea_orm(has_many = "super::space_setup_card_dismiss::Entity")]
+    SpaceSetupCardDismiss,
+    #[sea_orm(has_many = "super::space_setup_card_hide::Entity")]
+    SpaceSetupCardHide,
     #[sea_orm(has_many = "super::space_slug::Entity")]
     SpaceSlug,
     #[sea_orm(has_many = "super::space_task::Entity")]
@@ -280,6 +284,18 @@ impl Related<super::space_request_rotation::Entity> for Entity {
 impl Related<super::space_search_name::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceSearchName.def()
+    }
+}
+
+impl Related<super::space_setup_card_dismiss::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceSetupCardDismiss.def()
+    }
+}
+
+impl Related<super::space_setup_card_hide::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceSetupCardHide.def()
     }
 }
 

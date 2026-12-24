@@ -2516,7 +2516,6 @@ fn account_erasure_registry() -> Result<ErasureRegistry> {
         lorebay_auth::space_purge_functions(),
         lorebay_core::comment_purge_functions(),
         lorebay_core::pin_purge_functions(),
-        lorebay_core::space_layout_purge_functions(),
         lorebay_core::render_job_purge_functions(),
         lorebay_core::file_purge_functions(
             Arc::new(lorebay_core::AllowAll),
@@ -2541,6 +2540,7 @@ fn account_erasure_registry() -> Result<ErasureRegistry> {
             lorebay_auth::account_purge_functions(),
             lorebay_core::catch_up_purge_functions(),
             lorebay_core::home_purge_functions(),
+            lorebay_core::space_layout_purge_functions(),
         ]
         .into_iter()
         .flatten()

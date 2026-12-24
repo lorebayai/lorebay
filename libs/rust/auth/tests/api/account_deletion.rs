@@ -940,7 +940,34 @@ async fn seed_account_marks(db: &TestDatabase, setup: &S1Setup) -> Result<()> {
         tx.execute(&row).await?;
     }
     seed_home_rows(&tx, setup).await?;
+    seed_hidden_card(&tx, setup).await?;
     db.database.commit_write(tx).await?;
+    Ok(())
+}
+
+async fn seed_hidden_card(tx: &DatabaseTransaction, setup: &S1Setup) -> Result<()> {
+    let columns = [
+        "id",
+        "tenant_id",
+        "space_id",
+        "person_id",
+        "account_id",
+        "hidden_at",
+    ];
+    let values: [sea_orm::Value; 6] = [
+        Uuid::now_v7().into(),
+        setup.org_a.into(),
+        setup.alice_space_id.into(),
+        setup.person_a.into(),
+        setup.alice.into(),
+        Utc::now().fixed_offset().into(),
+    ];
+    let row = Query::insert()
+        .into_table(Alias::new("space_setup_card_hide"))
+        .columns(columns.map(Alias::new))
+        .values(values.map(Expr::val))?
+        .to_owned();
+    tx.execute(&row).await?;
     Ok(())
 }
 
@@ -1029,8 +1056,14 @@ async fn assert_account_marks_purged(
                 return Ok(None);
             }
         }
-        // Only the deleted account has a Home, and its children name no account.
-        for table in ["home_state", "home_widget", "home_pin", "home_open"] {
+        // Only the deleted account has these rows, and a Home's children name no account.
+        for table in [
+            "home_state",
+            "home_widget",
+            "home_pin",
+            "home_open",
+            "space_setup_card_hide",
+        ] {
             let query = Query::select()
                 .expr(Expr::val(1))
                 .from(Alias::new(table))
