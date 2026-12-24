@@ -87,14 +87,22 @@ function ConflictSection({
 }) {
   const size = phone ? "page-action" : "lg";
   const fields = conflictFields(initial, latest);
-  const bodyChanged = diffMarkdown(initial.body, latest.body).some(
-    ({ kind }) => kind !== "unchanged",
-  );
+  const marked = (before: string, after: string) =>
+    diffMarkdown(before, after).some(({ kind }) => kind !== "unchanged");
+  const bodyChanged = marked(initial.body, latest.body);
   const kept = rebaseDraft(draft, initial, latest, true);
   const theirs = draftChanges(kept.base, initial);
   const mine = draftChanges(kept.draft, kept.base);
+  // The server takes a folder written in another case for the same folder.
+  const moved = (from: Draft, to: Draft) =>
+    from.folder.toLowerCase() !== to.folder.toLowerCase();
   const lost = (Object.keys(partNames) as (keyof typeof partNames)[]).filter(
-    (part) => theirs[part] && mine[part],
+    (part) =>
+      theirs[part] &&
+      mine[part] &&
+      (part !== "folder" ||
+        (moved(initial, kept.base) && moved(kept.base, kept.draft))) &&
+      (part !== "body" || marked(latest.body, kept.draft.body)),
   );
   const lostWords: string[] = lost.map((part) => partNames[part]);
   return (
