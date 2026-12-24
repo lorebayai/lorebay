@@ -27,7 +27,7 @@ use super::agents::{
 use super::authorization::{AuthorizationError, charge_sign_in_start, check_sign_in_cap};
 use super::caller::VerifiedCaller;
 use super::client_document::require_current_document;
-use super::named_agents::{NamedAgentError, build_keyed_write};
+use super::named_agents::{NamedAgentError, build_keyed_write, carried_agents};
 use super::oauth_client::RegisteredClientMetadata;
 use super::oauth_token::{RunCodeExchange, TokenError, check_target_tenant, set_client};
 use super::person_sign_in::{Tokens, issue_tokens, new_refresh_token, token_audiences};
@@ -37,7 +37,6 @@ use super::token::{TokenKind, TokenSubject};
 use crate::AuthState;
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
 use crate::repository::OAuthClientRepository;
-use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::{AgentSignInRepository, SignInKind};
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 
@@ -71,41 +70,27 @@ impl From<anyhow::Error> for AddRunError {
     }
 }
 
-/// The retry key of one `add_run` call.
-pub(crate) fn add_run_key(
-    state: &AuthState,
-    caller: &VerifiedCaller,
-    (tenant_id, run): (&str, NewRun<'_>),
-    key: IdempotencyKey,
-) -> Result<KeyedWrite, NamedAgentError> {
-    let person = caller
-        .person()
-        .map_err(|_| NamedAgentError::SponsorRequired)?;
-    let call = RouteCall::builder()
-        .method("POST")
-        .route("/v1/namespaces/{namespace}/agents/{agent}/runs")
-        .tenant_id(Some(require_stored_id(tenant_id)?))
-        .build();
-    build_keyed_write(
-        IdempotencyCaller::Account(require_stored_id(&person.account_id)?),
-        &run,
-        key,
-        call,
-        state.clock.now(),
-    )
-    .map_err(Into::into)
-}
-
 /// Adds a waiting sign-in to the caller's own agent, for a run with no browser.
 pub(crate) async fn add_run(
     state: &AuthState,
     caller: &VerifiedCaller,
-    run: NewRun<'_>,
-    keyed: &KeyedWrite,
+    (tenant_id, run): (&str, NewRun<'_>),
+    key: IdempotencyKey,
 ) -> Result<AddedRun, AddRunError> {
     let person = caller
         .person()
         .map_err(|_| NamedAgentError::SponsorRequired)?;
+    let account = require_stored_id(&person.account_id).map_err(NamedAgentError::from)?;
+    let call = RouteCall::builder()
+        .method("POST")
+        .route("/v1/namespaces/{namespace}/agents/{agent}/runs")
+        .tenant_id(Some(
+            require_stored_id(tenant_id).map_err(NamedAgentError::from)?,
+        ))
+        .build();
+    let owner = IdempotencyCaller::Account(account);
+    let keyed = build_keyed_write(owner, &run, key, call, state.clock.now())
+        .map_err(NamedAgentError::from)?;
     let library_caller = caller.library_caller();
     let transaction = state
         .database
@@ -116,7 +101,7 @@ pub(crate) async fn add_run(
         .library
         .run_write_in_transaction(&transaction, async |write| {
             let caller = (&library_caller, person);
-            write_run(state, write, caller, (run, keyed)).await
+            write_run(state, write, caller, (run, &keyed)).await
         })
         .await;
     let outcome = match attempt {
@@ -362,8 +347,7 @@ async fn insert_run(
             created_at: Set(stored_time(now)?),
             updated_at: Set(stored_time(now)?),
             confirmed_at: Set(stored_time(now)?),
-            ended_at: Set(None),
-            ended_by: Set(None),
+            ..Default::default()
         })
         .await?;
     Ok(AddedRun {
@@ -387,13 +371,6 @@ fn waiting_run(
         sponsor_person_id: Set(source.sponsor_person_id),
         kind: Set(SignInKind::UnattendedRun.to_value()),
         space_id: Set(Some(space)),
-        last_refused_name: Set(None),
-        first_used_at: Set(None),
-        last_used_at: Set(None),
-        unused_notified_at: Set(None),
-        ended_at: Set(None),
-        end_reason: Set(None),
-        end_actor_id: Set(None),
         tool_name: Set(source.tool_name.clone()),
         tool_code: Set(source.tool_code.clone()),
         software_version: Set(source.software_version.clone()),
@@ -401,14 +378,9 @@ fn waiting_run(
         vendor_name: Set(source.vendor_name.clone()),
         vendor_strength: Set(source.vendor_strength.clone()),
         posts: Set(false),
-        posts_source: Set(None),
-        refresh_token_hash: Set(None),
-        refresh_expires_at: Set(None),
-        run_code_hash: Set(None),
-        run_code_expires_at: Set(None),
-        renewal_token_hash: Set(None),
         renewal_token_generation: Set(0),
         created_at: Set(stored_time(now)?),
+        ..Default::default()
     })
 }
 
@@ -528,20 +500,9 @@ async fn lock_waiting_run(
                     .is_some_and(|at| wire_time(at) > now)
         })
         .ok_or(TokenError::InvalidGrant)?;
-    let agents = AgentSignInAgentRepository::builder()
-        .connection(transaction)
-        .build()
-        .for_connections(run.tenant_id, &[run.id])
-        .await?
-        .into_iter()
-        .filter(|link| link.ended_at.is_none())
-        .map(|link| link.agent_id)
-        .collect::<Vec<_>>();
-    let agent = AgentRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_ids(run.tenant_id, &agents)
-        .await?
+    let agent = carried_agents(transaction, run.tenant_id, run.id)
+        .await
+        .map_err(anyhow::Error::from)?
         .into_iter()
         .find(|agent| agent.disconnected_at.is_none())
         .ok_or(TokenError::InvalidGrant)?;

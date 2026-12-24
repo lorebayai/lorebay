@@ -76,9 +76,7 @@ pub(crate) async fn add_run(
         .space(input.space.as_deref())
         .build();
     let key = key.unwrap_or_else(IdempotencyKey::mint);
-    let keyed =
-        agent_runs::add_run_key(&state, &caller, (&tenant.id, run), key).map_err(named_problem)?;
-    let added = agent_runs::add_run(&state, &caller, run, &keyed)
+    let added = agent_runs::add_run(&state, &caller, (&tenant.id, run), key)
         .await
         .map_err(|error| match error {
             AddRunError::Agent(error) => named_problem(error),
