@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_agent, link_person_names};
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
@@ -36,7 +36,8 @@ use super::space_access::{
 use super::space_files::FileVisibility;
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{
-    TaskAccessError, TaskAction, TaskCheck, check_task, check_task_with_goal, resolve_task,
+    TaskAccessError, TaskAction, TaskCheck, check_task, check_task_with_goal, display_error,
+    resolve_task,
 };
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_history::checkpoint_preview;
@@ -931,15 +932,12 @@ pub async fn plan_task(
     .await?;
     super::task_leases::renew(write, caller, &mut parent).await?;
     if parent.state != "working" {
-        return Err(super::task_access::display_error(
-            write.transaction(),
-            &parent,
-            TaskAccessError::Waiting {
-                requests: String::new(),
-            },
-        )
-        .await?
-        .into());
+        let waiting = TaskAccessError::Waiting {
+            requests: String::new(),
+        };
+        return Err(display_error(write.transaction(), caller, &parent, waiting)
+            .await?
+            .into());
     }
     if let Some(goal) = goal.as_ref() {
         check_active_goal(write.transaction(), &caller.tenant_id, goal, true).await?;
@@ -1004,7 +1002,7 @@ pub async fn add_checkpoint(
     } else {
         task
     };
-    let marks = (write.state(), caller.tenant_id.as_str());
+    let marks = (write.state(), caller);
     let mut added = checkpoint_added(marks, write.transaction(), &task, checkpoint.clone()).await?;
     added.removed = sanitizer.into_removals();
     let mut refs = object_refs("checkpoint", checkpoint.id, Some(task.space_id));
@@ -1092,11 +1090,14 @@ pub async fn change_task(
     .await
     {
         Err(TaskError::Access(error @ TaskAccessError::Waiting { .. })) => {
-            return Err(
-                super::task_access::display_error(handle.transaction(), &task, error)
-                    .await?
-                    .into(),
-            );
+            return Err(super::task_access::display_error(
+                handle.transaction(),
+                caller,
+                &task,
+                error,
+            )
+            .await?
+            .into());
         }
         result => result?,
     };
@@ -1438,7 +1439,7 @@ pub async fn read_checkpoint(
                     .by_id(&task.id.to_string(), checkpoint_id)
                     .await?
                     .ok_or(TaskError::CheckpointNotFound)?;
-                let marks = (state, caller.tenant_id.as_str());
+                let marks = (state, caller);
                 checkpoint_added(marks, handle.transaction(), &task, checkpoint).await
             },
         )
@@ -1790,11 +1791,12 @@ async fn changed_task(
 }
 
 pub(super) async fn names_for(
-    tenant: &str,
+    caller: &Caller,
     handle: OperationHandle<'_>,
     tasks: &[task::Model],
     state_changers: impl Iterator<Item = String>,
 ) -> anyhow::Result<HashMap<String, String>> {
+    let tenant = &caller.tenant_id;
     let mut ids: Vec<String> = tasks
         .iter()
         .flat_map(|task| {
@@ -1816,7 +1818,7 @@ pub(super) async fn names_for(
     spaces.sort_unstable();
     spaces.dedup();
     names.extend(
-        agent_names(handle.transaction(), &spaces)
+        agent_names_for_caller(handle.transaction(), &spaces, caller)
             .await?
             .into_iter()
             .map(|(id, name)| (id.to_string(), name)),
@@ -2002,12 +2004,12 @@ pub(super) async fn full_task(
     } else {
         None
     };
-    let names = full_task_names(tenant, handle, &task, &holding, open_result.as_ref()).await?;
+    let names = full_task_names(caller, handle, &task, &holding, open_result.as_ref()).await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
-    let files = completed_agent_files(handle.transaction(), tenant, &task).await?;
+    let files = completed_agent_files(handle.transaction(), caller, &task).await?;
     let silent_flag =
         super::task_leases::waiting_silent_flag(handle.transaction(), tenant, &task, now).await?;
-    let result = load_single_task_result(handle.transaction(), tenant, &task).await?;
+    let result = load_single_task_result(handle.transaction(), caller, &task).await?;
     let task_id = task.id;
     let episodes = task_episodes(tx, from_ref(&task))
         .await?
@@ -2180,7 +2182,7 @@ pub(super) fn apply_returned_task_reason(
 }
 
 async fn full_task_names(
-    tenant: &str,
+    caller: &Caller,
     handle: OperationHandle<'_>,
     task: &task::Model,
     holding: &[space_person_request::Model],
@@ -2200,7 +2202,7 @@ async fn full_task_names(
                 .and_then(|row| row.waits_on)
                 .map(|id| id.to_string()),
         );
-    Ok(names_for(tenant, handle, from_ref(task), extra).await?)
+    Ok(names_for(caller, handle, from_ref(task), extra).await?)
 }
 
 pub(super) fn waiting_request_record(
@@ -2234,7 +2236,7 @@ pub(super) fn waiting_request_record(
 
 async fn load_single_task_result(
     transaction: &DatabaseTransaction,
-    tenant_id: &str,
+    caller: &Caller,
     task: &task::Model,
 ) -> Result<Option<TaskResult>, TaskError> {
     let row = current_result_row(transaction, task).await?;
@@ -2242,7 +2244,7 @@ async fn load_single_task_result(
         return Ok(None);
     };
     let mut hydrated =
-        hydrate_task_results(transaction, tenant_id, task, from_ref(&row), None).await?;
+        hydrate_task_results(transaction, caller, task, from_ref(&row), None).await?;
     Ok(hydrated.remove(&row.id))
 }
 
@@ -2364,7 +2366,7 @@ pub(super) async fn task_in_resolved_space(
 
 async fn completed_agent_files(
     transaction: &DatabaseTransaction,
-    tenant: &str,
+    caller: &Caller,
     task: &task::Model,
 ) -> Result<Vec<AgentFile>, DbErr> {
     let rows = AgentFileRepository::builder()
@@ -2375,8 +2377,8 @@ async fn completed_agent_files(
     if rows.is_empty() {
         return Ok(Vec::new());
     }
-    let names = agent_names(transaction, from_ref(&task.space_id)).await?;
-    let people = link_person_names(transaction, tenant, &rows).await?;
+    let names = agent_names_for_caller(transaction, from_ref(&task.space_id), caller).await?;
+    let people = link_person_names(transaction, &caller.tenant_id, &rows).await?;
     let versions = FileVisibility::load(transaction, &rows).await?;
     let turned_down = TurnedDown::load(transaction, &rows).await?;
     rows.into_iter()
@@ -2442,20 +2444,20 @@ const ALL_RESULT_SECTIONS: [ResultSection; 7] = [
 ];
 
 async fn checkpoint_added(
-    (state, tenant): (&LibraryState, &str),
+    (state, caller): (&LibraryState, &Caller),
     transaction: &DatabaseTransaction,
     task: &task::Model,
     checkpoint: checkpoint::Model,
 ) -> Result<CheckpointAdded, TaskError> {
-    let names = agent_names(transaction, from_ref(&task.space_id)).await?;
+    let names = agent_names_for_caller(transaction, from_ref(&task.space_id), caller).await?;
     let cp_id = checkpoint.id;
     let mut checkpoint = named_checkpoint(&names, checkpoint)?;
     let mut snapshots =
-        checkpoint_results(transaction, tenant, task, &[&checkpoint], Some(&names)).await?;
+        checkpoint_results(transaction, caller, task, &[&checkpoint], Some(&names)).await?;
     checkpoint.result = snapshots.remove(&cp_id);
-    let lacks = checkpoint_lacks(transaction, tenant, task, checkpoint.result.as_ref()).await?;
+    let lacks = checkpoint_lacks(transaction, caller, task, checkpoint.result.as_ref()).await?;
     let slots = vec![checkpoint_slot(&mut checkpoint)];
-    add_agent_marks(state, transaction, tenant, slots).await?;
+    add_agent_marks(state, transaction, &caller.tenant_id, slots).await?;
     Ok(CheckpointAdded {
         task_id: Secret::from(encode_task_id(task.random_id)),
         key: format_key(KeyKind::Task, task.number),
@@ -2468,17 +2470,17 @@ async fn checkpoint_added(
 
 async fn checkpoint_lacks(
     transaction: &DatabaseTransaction,
-    tenant: &str,
+    caller: &Caller,
     task: &task::Model,
     snapshot: Option<&CheckpointResult>,
 ) -> Result<Vec<CheckpointLack>, TaskError> {
     if let Some(snapshot) = snapshot {
         return Ok(lacks_from_result(&snapshot.result));
     }
-    if let Some(current) = load_single_task_result(transaction, tenant, task).await? {
+    if let Some(current) = load_single_task_result(transaction, caller, task).await? {
         return Ok(lacks_from_result(&current));
     }
-    let has_files = !completed_agent_files(transaction, tenant, task)
+    let has_files = !completed_agent_files(transaction, caller, task)
         .await?
         .is_empty();
     Ok(ALL_RESULT_SECTIONS
@@ -2539,7 +2541,7 @@ pub(super) async fn checkpoint_page(
         .build()
         .list(&task.id.to_string(), after, options.page_size + 1)
         .await?;
-    let names = agent_names(transaction, &[task.space_id]).await?;
+    let names = agent_names_for_caller(transaction, &[task.space_id], caller).await?;
     checkpoint_records(records, options.page_size, &binding, &names)
 }
 
@@ -2636,7 +2638,7 @@ async fn task_with(
             outline = Some(checkpoint_page(transaction, caller, &task, options).await?);
         }
         Some(TaskInclude::Preview(size)) => {
-            preview = Some(checkpoint_preview(transaction, &task, size).await?);
+            preview = Some(checkpoint_preview(transaction, caller, &task, size).await?);
         }
         Some(TaskInclude::Results(options)) => {
             results = Some(result_page(handle, (state, caller), &task, options).await?);
@@ -2783,7 +2785,7 @@ pub(super) async fn namespace_task_items(
     let goals = goals_for(handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
     let names = names_for(
-        &caller.tenant_id,
+        caller,
         handle,
         &records,
         waiting_holding

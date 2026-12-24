@@ -10,7 +10,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::{agent_name, agent_names_for_reader};
 use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
@@ -523,7 +523,7 @@ async fn linked_tasks(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let names = Box::pin(agent_names(tx, &spaces)).await?;
+    let names = Box::pin(agent_names_for_reader(tx, &spaces, caller)).await?;
     rows.into_iter()
         .filter(|row| readable.contains(&row.id))
         .map(|row| {

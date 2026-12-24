@@ -733,6 +733,7 @@ function MyAgentsClientInNamespace({
             data={connect}
             webBase={webBase}
             released={frameContext.frame.released}
+            restrictedTo={frameContext.frame.restrictedTo}
             phone={phone}
             route="my_agents"
           />

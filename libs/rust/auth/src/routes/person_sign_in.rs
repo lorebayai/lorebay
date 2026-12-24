@@ -61,7 +61,7 @@ impl From<Model> for CliSignInRecord {
 
 #[utoipa::path(delete,path="/v1/sign-in",operation_id="log_out",responses(
     (status=200,body=OutcomeResponse),
-    (status=401,description="auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended",body=ProblemDocument),
+    (status=401,description="auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended",body=ProblemDocument),
     (status=422,description="idempotency.key_reused; idempotency.key_expired; validation.failed",body=ProblemDocument),
     (status=503,description="idempotency.in_progress; server.timeout",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying")))
 ))]
@@ -81,7 +81,7 @@ pub(crate) async fn log_out(
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("cli_sign_in" = String, Path)),
     responses(
         (status = 200, body = WriteResult<CliSignInRecord>),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -121,7 +121,7 @@ pub(crate) async fn delete_cli_sign_in(
     responses(
         (status = 200, body = Page<CliSignInListItem>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),

@@ -73,6 +73,7 @@ import {
   settle,
 } from "./goal-live";
 import { goalCatchUp } from "./goal-catch-up";
+import { quotedWords } from "./goal-words";
 import { GoalStory } from "./goal-story";
 import { stepUpLinks } from "./people-step-up";
 import { useRoutedSpaceFrame } from "./space-story-route";
@@ -612,11 +613,11 @@ function confirmationPreview(
       ({ key, text, by, when, proof, href, claim, needsOwnerPass }) => {
         const row = {
           key,
-          wording: text,
+          wording: quotedWords(text, world.me.name),
           state_line: `${by} · ${when}`,
           source: by,
         };
-        const entry = { label: proof, href: href ?? null, attached: null };
+        const entry = { label: proof, url: href ?? null, attached: null };
         return (needsOwnerPass ?? Boolean(claim))
           ? { ...row, state: "claimed_pass", evidence: [entry] }
           : {

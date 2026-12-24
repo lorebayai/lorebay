@@ -5,7 +5,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::{agent_name, agent_names_for_caller};
 use super::agent_waiting_list::audience_refusal;
 use super::key::{ItemRef, KeyKind};
 use super::knowledge::display_name_or_derived;
@@ -206,7 +206,7 @@ async fn named_revisions(
         .map(|row| row.author_person_id.to_string())
         .collect();
     let people = people_names(handle.transaction(), &caller.tenant_id, &authors).await?;
-    let agents = agent_names(handle.transaction(), &[proposal.space_id]).await?;
+    let agents = agent_names_for_caller(handle.transaction(), &[proposal.space_id], caller).await?;
     rows.into_iter()
         .map(|row| {
             let current = row.revision == proposal.revision;

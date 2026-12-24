@@ -1,12 +1,13 @@
 use lorebay_core::{
-    AgentFileName, AgentFileStore, AgentFileSummary, AskQuestion, CheckpointAdded, CheckpointLack,
-    CheckpointResult, CheckpointResultAdded, ConfidenceLevel, CreatedTask, DecisionInput,
-    HistoryPageInput, LinkAddress, NewAgentFile, NewAgentFileLink, NewAgentFileStore,
-    NewCheckpoint, NotePassageInput, OpenNoteInput, OpenNoteKind, PersonRequestStatus,
-    ResultConfidence, ResultDeliverable, ResultSection, TaskChanges, TaskInclude, TaskResultDraft,
-    TaskResultInput, TaskState, VerifiedAgentOutcome, VerifiedItemInput, add_checkpoint,
-    ask_question, change_task, link_agent_file, read_person_request, read_task, read_task_history,
-    read_task_results, start_agent_file_store,
+    AgentFileName, AgentFileStore, AgentFileSummary, AskQuestion, Caller, CheckpointAdded,
+    CheckpointLack, CheckpointResult, CheckpointResultAdded, ConfidenceLevel, CreatedTask,
+    DecisionInput, HistoryPageInput, LinkAddress, NewAgentFile, NewAgentFileLink,
+    NewAgentFileStore, NewCheckpoint, NotePassageInput, OpenNoteInput, OpenNoteKind, PersonDetails,
+    PersonRequestStatus, ResultConfidence, ResultDeliverable, ResultSection, SpaceRole,
+    TaskChanges, TaskInclude, TaskResultDraft, TaskResultInput, TaskState, TenantKind,
+    VerifiedAgentOutcome, VerifiedItemInput, add_checkpoint, add_person, add_space_member,
+    ask_question, change_task, link_agent_file, read_checkpoint, read_person_request, read_task,
+    read_task_history, read_task_results, start_agent_file_store,
 };
 use serde_json::json;
 
@@ -34,6 +35,82 @@ async fn checkpoint_with_result_stales_open_request() {
 async fn deleted_file_tombstones_snapshot_deliverable_and_drops_passage() {
     with_sqlite(async |fixture, _| verify_deleted_file_in_snapshot(fixture).await).await;
     with_postgres(verify_deleted_file_in_snapshot).await;
+}
+
+#[tokio::test]
+async fn other_persons_agent_qualifies_checkpoint_snapshot_names() {
+    with_sqlite(async |fixture, _| verify_qualified_snapshot_names(fixture).await).await;
+    with_postgres(verify_qualified_snapshot_names).await;
+}
+
+async fn verify_qualified_snapshot_names(fixture: &Fixture) {
+    fixture.space().await;
+    let bob_agent = other_persons_agent(fixture, "bob", "Scout").await;
+    let task = fixture.task("Qualified snapshot").await;
+    link(fixture, &task, "https://example.com/one").await;
+    let added = checkpoint_with(fixture, &task, "Step 1", result_a()).await;
+    let history = read_task_history(
+        &fixture.state,
+        &bob_agent,
+        target(&task),
+        HistoryPageInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    let replayed = read_checkpoint(
+        &fixture.state,
+        &bob_agent,
+        task.task_id.expose(),
+        &added.checkpoint.id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(history.items[0].agent.name, "alice's research");
+    assert_eq!(replayed.checkpoint.agent.name, "alice's research");
+    for snap in [
+        history.items[0].result.as_ref().unwrap(),
+        replayed.checkpoint.result.as_ref().unwrap(),
+    ] {
+        assert!(matches!(
+            &snap.result.deliverables[0],
+            ResultDeliverable::File(file) if file.file.agent_name == "alice's research"
+        ));
+    }
+    assert_eq!(added.checkpoint.agent.name, "research");
+}
+
+async fn other_persons_agent(fixture: &Fixture, username: &str, agent_name: &str) -> Caller {
+    let person_id = uuid::Uuid::now_v7().to_string();
+    fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &person_id,
+                PersonDetails::new(username.to_owned(), username.to_owned()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    add_space_member(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        username,
+        SpaceRole::Contributor,
+    )
+    .await
+    .unwrap();
+    let person = Caller {
+        person_id,
+        account_id: Some(uuid::Uuid::now_v7().to_string()),
+        agent: None,
+        ..fixture.person.clone()
+    };
+    fixture.agent_named(&person, agent_name).await
 }
 
 async fn verify_complete_lacks(fixture: &Fixture) {

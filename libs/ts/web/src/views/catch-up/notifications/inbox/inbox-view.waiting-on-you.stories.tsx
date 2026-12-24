@@ -7,6 +7,9 @@ import { manyNewWork, newWork, requests } from "../../../../sample/inbox";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { InboxStoryState } from "../../../../sample/inbox";
 import { InboxStory } from "../../../../sample/inbox-story";
+import { everySurface } from "../../../../sample/frame";
+import { claimedChecks } from "../../../../sample/goal-words";
+import { SampleRouteScope } from "../../../../sample/sample-destination";
 
 const meta = {
   title: "Spaces/Requests/Waiting on you/Inbox",
@@ -522,9 +525,22 @@ export const GoalConfirmedPhone = {
   name: "Goal confirmed achieved · phone",
 };
 
-export const GoalNotYet = {
+export const GoalNotYet: Story = {
   ...scenario("goal-not-yet"),
   name: "Goal left open",
+  play: async ({ canvas }) => {
+    const sentences = canvas.getAllByText(
+      sentence(
+        "You said not yet: “Northlight still needs a release.” · on the web",
+      ),
+    );
+    // The row and the pane both give the whole sentence, with the reason isolated.
+    await expect(sentences).toHaveLength(2);
+    for (const drawn of sentences)
+      await expect(drawn.querySelector("bdi")).toHaveTextContent(
+        "Northlight still needs a release.",
+      );
+  },
 };
 
 export const GoalNotYetPhone = {
@@ -726,3 +742,89 @@ export const OpenQuestionPhone: Story = {
   name: "Waiting on you on a phone, questions and results, then open the question",
   play: openQuestion,
 };
+
+/** Finds a sentence whose isolated values split it across elements. */
+function sentence(words: string) {
+  return (_: string, element: Element | null) =>
+    element?.textContent === words &&
+    [...element.children].every((child) => child.textContent !== words);
+}
+
+function claimedGoal(
+  name: string,
+  { checkForms, phone = false }: { checkForms: boolean; phone?: boolean },
+): Story {
+  const released = new Set(everySurface);
+  released.delete("step_up");
+  if (!checkForms) released.delete("goal_check_forms");
+  return {
+    ...scenario("goal-achieved", phone, name),
+    args: {
+      state: "goal-achieved",
+      phone,
+      request: {
+        asker: "Quill",
+        goalFact: undefined,
+        achievement: undefined,
+        achievementChecks: claimedChecks,
+        requiresStepUp: true,
+        stepUpScope: { spaceId: "research" },
+      },
+    },
+    decorators: [
+      (Story) => (
+        <SampleRouteScope.Provider value={{ released }}>
+          <Story />
+        </SampleRouteScope.Provider>
+      ),
+    ],
+    play: async ({ canvas, userEvent }) => {
+      await expect(
+        canvas.queryByRole("button", { name: "Confirm achieved" }),
+      ).toBeNull();
+      await expect(
+        canvas.getByText(
+          checkForms ? /record a pass/ : /can't be confirmed here yet/,
+        ),
+      ).toBeVisible();
+      await userEvent.click(canvas.getByRole("button", { name: "Not yet…" }));
+      await userEvent.type(
+        canvas.getByRole("textbox", { name: "What remains?" }),
+        "Two commands have no page yet.",
+      );
+      await userEvent.click(
+        canvas.getByRole("button", { name: "Keep goal open" }),
+      );
+      await expect(
+        await canvas.findAllByText(
+          sentence(
+            "You said not yet: “Two commands have no page yet.” · on the web",
+          ),
+        ),
+      ).not.toHaveLength(0);
+      await expect(
+        canvas.queryByRole("button", { name: "Not yet…" }),
+      ).toBeNull();
+    },
+  };
+}
+
+export const ClaimedWithoutStepUp = claimedGoal(
+  "A goal passed on an agent's word, no step-up",
+  { checkForms: false },
+);
+
+export const ClaimedWithoutStepUpPhone = claimedGoal(
+  "A goal passed on an agent's word, no step-up · phone",
+  { checkForms: false, phone: true },
+);
+
+export const ClaimedWithCheckForms = claimedGoal(
+  "A goal passed on an agent's word, check forms offered",
+  { checkForms: true },
+);
+
+export const ClaimedWithCheckFormsPhone = claimedGoal(
+  "A goal passed on an agent's word, check forms offered · phone",
+  { checkForms: true, phone: true },
+);

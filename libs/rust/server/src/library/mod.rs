@@ -9,13 +9,19 @@ use lorebay_core::{
 };
 use lorebay_database::Database;
 use lorebay_http::RateLimitStore;
+use lorebay_messages::Catalogs;
 use lorebay_storage::{BlobStore, ErasureRecord, ErasureRegistry, journal_entry};
 use lorebay_types::{Bases, Clock, Parts};
 
 /// Uses the public origin and the host's MCP server name for client-visible metadata.
-pub(crate) fn library_settings(bases: &Bases, server_name: &str) -> LibrarySettings {
+pub(crate) fn library_settings(
+    bases: &Bases,
+    server_name: &str,
+    catalogs: Arc<Catalogs>,
+) -> LibrarySettings {
     let origin = bases.mcp.origin().ascii_serialization();
     LibrarySettings::builder()
+        .catalogs(catalogs)
         .public_url(origin.clone())
         .web_base(bases.web.as_str())
         .mcp_path(bases.mcp.path().trim_end_matches('/').to_owned())

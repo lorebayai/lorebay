@@ -532,7 +532,10 @@ function InboxContent(projection: InboxViewProps) {
     return outcome && item.state === "Waiting on you"
       ? {
           ...item,
-          state: outcome.message ?? `${outcome.verb} · ${outcome.answer}`,
+          state:
+            outcome.rich ??
+            outcome.message ??
+            `${outcome.verb} · ${outcome.answer}`,
         }
       : item;
   });
@@ -577,6 +580,19 @@ function InboxContent(projection: InboxViewProps) {
     keptRequest ??
     focused?.request ??
     rows[0];
+  const closed = view.receipt?.closed ? view.receipt.row : undefined;
+  const closeRecord = useEffectEvent(() => {
+    setOpen(false);
+    requestAnimationFrame(() => heading.current?.focus());
+  });
+  useLayoutEffect(() => {
+    if (!closed) return;
+    const frame = requestAnimationFrame(closeRecord);
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [closed]);
+
   const addressed = view.addressedActivity;
   const keptActivity =
     (open ? activities : allRows).find(({ id }) => id === selectedId) ??

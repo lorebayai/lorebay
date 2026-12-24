@@ -21,6 +21,18 @@ Stories in Storybook
 - Read-only space
 - Worst case
 
+## A change from you or your agents
+
+One quiet line under the page's head counts what Review lists under From you and
+your agents: "1 change from you or your agents is waiting for approval.", or
+"1 change from you or your agents needs redoing." when one does. It opens
+Review, and shows on an empty first page too.
+
+Stories in Storybook
+
+- A change from you or your agents is waiting
+- A change from you or your agents needs redoing
+
 ## Knowledge landing page, as decks
 
 Each folder opens as a deck and fans its top five cards on

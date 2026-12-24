@@ -14,7 +14,7 @@ use tracing::warn;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::account_deletion::refuse_deleted_account;
+use super::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use super::agent_ending::{ORG_DELETED_SENTENCE, sign_in_ended_sentence};
 use super::caller::VerifiedCaller;
 use super::named_agents::{NamedAgentError, identity, live_agent_in_connection};
@@ -30,6 +30,8 @@ use crate::{AgentSignInTimers, QualifyingSignIn};
 pub(crate) enum AccessError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", CallerError::AccountStopped)]
+    AccountStopped,
     #[error("{sentence}")]
     AgentEnded { reason: String, sentence: String },
     #[error("{0}")]
@@ -129,7 +131,7 @@ pub(crate) async fn active_account_namespaces(
         .by_id(account_id)
         .await?
         .ok_or(AccessError::Unauthorized)?;
-    refuse_deleted_account(transaction, account_id).await?;
+    refuse_inactive_account(transaction, account_id).await?;
     let links = AccountPersonRepository::builder()
         .connection(transaction)
         .build()
@@ -260,6 +262,9 @@ async fn accept_agent_sign_in(
         return Err(departed_sponsor(&snapshot, &sign_in, "removed", ctx.words).await?);
     }
     refuse_deleted_account(&snapshot, sign_in.account_id).await?;
+    if !matches!(sign_in.end_reason.as_deref(), Some("removed" | "left")) {
+        refuse_inactive_account(&snapshot, sign_in.account_id).await?;
+    }
     let tenant_id = sign_in.tenant_id.to_string();
     require_live_tenant(&snapshot, &tenant_id).await?;
     let now = unix_millis(ctx.clock.now()).map_err(anyhow::Error::from)?;
@@ -361,6 +366,23 @@ pub(super) async fn lock_account_link(
     account: Uuid,
     tenant: &str,
 ) -> Result<Option<account_person::Model>, AccessError> {
+    lock_account_link_checked(transaction, account, tenant, false).await
+}
+
+pub(super) async fn lock_account_link_deletion_only(
+    transaction: &DatabaseTransaction,
+    account: Uuid,
+    tenant: &str,
+) -> Result<Option<account_person::Model>, AccessError> {
+    lock_account_link_checked(transaction, account, tenant, true).await
+}
+
+async fn lock_account_link_checked(
+    transaction: &DatabaseTransaction,
+    account: Uuid,
+    tenant: &str,
+    deletion_only: bool,
+) -> Result<Option<account_person::Model>, AccessError> {
     if AccountRepository::builder()
         .connection(transaction)
         .build()
@@ -370,7 +392,11 @@ pub(super) async fn lock_account_link(
     {
         return Ok(None);
     }
-    refuse_deleted_account(transaction, account).await?;
+    if deletion_only {
+        refuse_deleted_account(transaction, account).await?;
+    } else {
+        refuse_inactive_account(transaction, account).await?;
+    }
     lock_tenant_for_write(transaction, tenant).await?;
     Ok(AccountPersonRepository::builder()
         .connection(transaction)
@@ -400,7 +426,7 @@ pub(super) async fn lock_sponsored_control_links(
             accounts.lock_key_share(actor.0).await?;
         }
     }
-    refuse_deleted_account(transaction, actor.0).await?;
+    refuse_inactive_account(transaction, actor.0).await?;
     if target.0 != actor.0
         && let Err(error) = refuse_deleted_account(transaction, target.0).await
     {
@@ -522,7 +548,7 @@ pub(crate) async fn signed_in_agent(
         .await?
         .filter(|row| row.tenant_id == tenant_id)
         .ok_or(AccessError::Unauthorized)?;
-    refuse_deleted_account(transaction, row.account_id).await?;
+    refuse_inactive_account(transaction, row.account_id).await?;
     let tenant = tenant_id.to_string();
     let kind = tenant_kind(transaction, &tenant).await?;
     let (person, org_role) = linked_caller_person(transaction, row.account_id, &tenant, kind)
@@ -564,7 +590,7 @@ pub(crate) async fn read_caller_in_transaction(
     else {
         return Ok(None);
     };
-    refuse_deleted_account(transaction, initial.account_id).await?;
+    refuse_inactive_account(transaction, initial.account_id).await?;
     let Some((person, role)) = linked_caller_person(
         transaction,
         initial.account_id,
@@ -656,7 +682,7 @@ pub(super) async fn lock_agent_graph(
     {
         return Ok(None);
     }
-    refuse_deleted_account(transaction, account).await?;
+    refuse_inactive_account(transaction, account).await?;
     match tenant_lock {
         AgentTenantLock::Write => lock_tenant_for_write(transaction, tenant).await?,
         AgentTenantLock::PersonChange => {
@@ -831,7 +857,7 @@ pub(super) async fn missing_sign_in_error(
     else {
         return Ok(AccessError::Unauthorized);
     };
-    refuse_deleted_account(transaction, account_id).await?;
+    refuse_inactive_account(transaction, account_id).await?;
     let account = AccountRepository::builder()
         .connection(transaction)
         .build()

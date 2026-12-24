@@ -1,4 +1,7 @@
-use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL};
+use lorebay_core::CallerError;
+use lorebay_http::{
+    CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, NOT_FOUND_GENERIC, SERVER_INTERNAL,
+};
 use lorebay_types::Secret;
 use sea_orm::{DbErr, TransactionTrait};
 use thiserror::Error;
@@ -54,6 +57,8 @@ pub struct OutsideAccount {
 pub enum InboundError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", CallerError::AccountStopped)]
+    AccountStopped,
     #[error("That address can't be used. Try another one.")]
     EmailUnavailable,
     #[error(transparent)]
@@ -92,6 +97,7 @@ impl InboundError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED.code,
+            Self::AccountStopped => CALLER_ACCOUNT_STOPPED.code,
             Self::EmailUnavailable => PROFILE_EMAIL_UNAVAILABLE.code,
             Self::Internal(_) => SERVER_INTERNAL.code,
             Self::NotFound => NOT_FOUND_GENERIC.code,
@@ -105,6 +111,7 @@ impl From<AccessError> for InboundError {
     fn from(error: AccessError) -> Self {
         match error {
             AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
             AccessError::Database(error) => error.into(),
             AccessError::Internal(error) => Self::Internal(error),
             error => Self::Internal(error.into()),

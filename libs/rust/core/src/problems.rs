@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use lorebay_http::{ApiTime, NOT_FOUND_GENERIC, SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
-use lorebay_messages::Message;
+use lorebay_messages::{Message, message};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
 use serde_json::{Value, json};
 
@@ -10,7 +10,7 @@ use crate::{
     AgentMembershipError, CallerError, CommentError, HomeError, KnowledgeError, KnowledgeProposal,
     PassingGoalPreview, PersonalContextError, PersonalContextSharePreview, PinError, Refusal,
     RefusalKind, SearchError, SpaceAccessError, SpaceLayoutError, SpaceRoleCapError,
-    SpaceRoleCapPreview, TenantError,
+    SpaceRoleCapPreview, TenantError, messages,
 };
 
 impl crate::ExportError {
@@ -60,6 +60,7 @@ impl CallerError {
     pub fn problem(&self) -> Problem {
         let (status, title, exit_code) = match self {
             Self::AccountDeleted => (401, "Account deleted", 3),
+            Self::AccountStopped => (401, "Account stopped", 3),
             Self::AgentDisconnected(_) => (403, "Agent connection refused", 3),
             Self::AgentNoSpace(_) => (403, "Agent in no space", 1),
             Self::AgentNotFound => (404, "Not found", 4),
@@ -73,15 +74,12 @@ impl CallerError {
             Self::SecondStepRequired => (403, "Second step required", 3),
             Self::FreshSignInRequired { challenge }
             | Self::CliConfirmationReplaced { challenge } => {
+                let suggestion = matches!(self, Self::CliConfirmationReplaced { .. })
+                    .then(|| message!(messages, "core-session-fresh-sign-in-required-replaced"));
                 return Problem::builder()
                     .code(SESSION_FRESH_SIGN_IN_REQUIRED)
-                    .detail(self.to_string())
-                    .suggestion(
-                        matches!(self, Self::CliConfirmationReplaced { .. }).then(|| {
-                            "Another command replaced this confirmation. Run the command again."
-                                .into()
-                        }),
-                    )
+                    .detail(self.message())
+                    .suggestion(suggestion)
                     .challenge(
                         challenge
                             .as_ref()
@@ -90,22 +88,22 @@ impl CallerError {
                     .build();
             }
             Self::InvalidSession => {
-                return join_validation("session_id", "too_long", self.to_string());
+                return join_validation("session_id", "too_long", self.message());
             }
             Self::InvalidCallerHeader { header, too_long } => {
                 let code = if *too_long { "too_long" } else { "invalid" };
-                return join_validation(header, code, self.to_string());
+                return join_validation(header, code, self.message());
             }
             Self::OtherNamespace { .. } => {
                 return Problem::builder()
                     .code(NOT_FOUND_GENERIC)
-                    .detail(self.to_string())
+                    .detail(self.message())
                     .build();
             }
             Self::PersonRequired => (403, "People only", 1),
             Self::Refused(refusal) => return refusal.problem(),
         };
-        let mut problem = refusal(self.code(), status, title, exit_code, self.to_string());
+        let mut problem = refusal(self.code(), status, title, exit_code, self.message());
         if let Self::AgentTooManyWrites { retry_after, .. } = self {
             problem.retry_after = Some(*retry_after);
         }
@@ -346,7 +344,7 @@ impl SpaceAccessError {
                 (self.code(), 403, "Role not allowed", 1)
             }
             Self::GoalOwnerRequired => (self.code(), 409, "Goal owner required", 1),
-            Self::Held { reason, .. } => return Some(held_problem(reason, self.to_string())),
+            Self::Held { reason, .. } => return Some(held_problem(reason, self.message())),
             Self::NotFound | Self::Tenant(crate::TenantError::NotFound) => {
                 ("not_found.generic", 404, "Not found", 4)
             }
@@ -363,7 +361,7 @@ impl SpaceAccessError {
             }
             _ => return None,
         };
-        Some(refusal(code, status, title, exit_code, self.to_string()))
+        Some(refusal(code, status, title, exit_code, self.message()))
     }
 }
 
@@ -632,7 +630,7 @@ fn refusal(
 ) -> Problem {
     // Generic absence must not reveal which lookup or access check failed.
     let detail = if code == "not_found.generic" {
-        "It doesn't exist or you don't have access.".into()
+        message!(messages, "core-not-found-generic")
     } else {
         detail.into()
     };
@@ -747,7 +745,7 @@ impl crate::PersonRequestError {
     pub fn problem(&self) -> Option<Problem> {
         match self {
             Self::ConfirmRequired { preview, .. } => {
-                let mut problem = join_validation("confirm", "required", self.to_string());
+                let mut problem = join_validation("confirm", "required", self.message());
                 problem.preview = Some(preview.iter().map(preview_line).collect());
                 Some(problem)
             }
@@ -757,7 +755,7 @@ impl crate::PersonRequestError {
                     409,
                     "Preview changed",
                     1,
-                    self.to_string(),
+                    self.message(),
                 );
                 problem.preview = Some(preview.iter().map(preview_line).collect());
                 Some(problem)
