@@ -57,6 +57,9 @@ export type WidgetPageEdit = {
   onCancel: () => void;
   onSave: () => void;
   onReset?: () => void;
+  /** A save is on its way: Save and Save mine show it, and Cancel waits. */
+  saving?: boolean;
+  saveDisabled?: boolean;
   gallery?: LayoutChooser;
   templates?: LayoutChooser;
   conflict?: {
@@ -378,6 +381,7 @@ export function WidgetPage({
             <Button
               variant="ghost"
               size="page-action"
+              disabled={editing.saving}
               onClick={() => {
                 editing.onCancel();
                 returnFocus();
@@ -389,6 +393,8 @@ export function WidgetPage({
               variant="primary"
               size="page-action"
               ref={saveTrigger}
+              loading={editing.saving}
+              disabled={editing.saveDisabled}
               onClick={() => {
                 saving.current = true;
                 editing.onSave();
@@ -481,6 +487,8 @@ export function WidgetPage({
               {editing.afterToolbar}
             </>
           }
+          saving={editing.saving}
+          saveDisabled={editing.saveDisabled}
           onItemsChange={editing.onItemsChange}
           onSave={() => {
             saving.current = true;
@@ -562,6 +570,7 @@ export function WidgetPage({
               <Button
                 size="page-action"
                 variant="primary"
+                loading={editing.saving}
                 onClick={() => {
                   conflict.onSaveMine();
                   returnFocus();

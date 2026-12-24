@@ -53,6 +53,8 @@ export type WidgetPhoneEditorProps<
   onItemsChange: (items: T[]) => void;
   onSave: () => void;
   onCancel: () => void;
+  saving?: boolean;
+  saveDisabled?: boolean;
   addRef?: RefObject<HTMLButtonElement | null>;
   saveRef?: RefObject<HTMLButtonElement | null>;
 };
@@ -77,6 +79,8 @@ export function WidgetPhoneEditor<
   onItemsChange,
   onSave,
   onCancel,
+  saving,
+  saveDisabled,
   addRef,
   saveRef,
 }: WidgetPhoneEditorProps<T>) {
@@ -170,17 +174,29 @@ export function WidgetPhoneEditor<
           icon={ArrowLeft}
           label="Back"
           size="touch"
+          disabled={saving}
           onClick={onCancel}
         />
       }
       actionLayout="stack"
-      onDismiss={onCancel}
       actions={
         <>
-          <Button variant="primary" size="touch" ref={save} onClick={onSave}>
+          <Button
+            variant="primary"
+            size="touch"
+            ref={save}
+            loading={saving}
+            disabled={saveDisabled}
+            onClick={onSave}
+          >
             {labels.save}
           </Button>
-          <Button variant="secondary" size="touch" onClick={onCancel}>
+          <Button
+            variant="secondary"
+            size="touch"
+            disabled={saving}
+            onClick={onCancel}
+          >
             {labels.cancel}
           </Button>
         </>
