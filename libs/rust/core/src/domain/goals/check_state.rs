@@ -463,10 +463,11 @@ fn state_words(
     (author, checker): (&str, &str),
 ) -> Result<String, GoalError> {
     let failed = finding.verdict == FAILED;
+    let checked = finding.independent && has_evidence(finding);
     let day = format_month_day(finding.created_at);
     if let Some((value, unit)) = finding.reading_value.zip(finding.reading_unit.as_ref()) {
         let reading = format!("{value} {unit} · {}", target_words(worded)?);
-        return Ok(if finding.independent {
+        return Ok(if checked {
             format!("{reading} · {checker} checked this · {day}")
         } else {
             format!("{author} reports {reading}")
@@ -476,7 +477,7 @@ fn state_words(
         ("judgment", true) => format!("{author} decided it isn't ready · {day}"),
         ("judgment", false) => format!("{author} decided it's ready · {day}"),
         (_, true) => format!("failure reported by {author}"),
-        (_, false) if finding.independent => format!("{checker} checked this · {day}"),
+        (_, false) if checked => format!("{checker} checked this · {day}"),
         (_, false) => format!("{author} says it passes"),
     })
 }

@@ -1,6 +1,8 @@
 use lorebay_core::{Caller, Goal, GoalError, LibraryState, NewFinding, SpaceRole, join_goal};
 
-use super::findings::{Team, check, goal, pass, pass_fail, record, start, team, try_record};
+use super::findings::{
+    Team, check, goal, pass, pass_fail, reading, record, start, team, try_record,
+};
 use super::pursuit::{arrivals, assert_refused, at, drop_key, pursue, release};
 use super::*;
 
@@ -135,6 +137,31 @@ async fn assert_party_findings(t: &Team, [scout, wren, harbor]: [&Caller; 3]) {
         assert_eq!(recorded.finding.independent, independent);
         assert_eq!(recorded.check.state, state);
     }
+}
+
+#[tokio::test]
+async fn add_finding_reads_a_verifiers_unevidenced_result_as_a_claim() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Usable"), target_check(None)]).await;
+        let scout = f.agent_named(&t.dana, "Scout").await;
+        join(&t.state, &scout, "G-1").await.unwrap();
+        for (check, input, words) in [
+            ("C-1", pass(), "Scout says it passes · no evidence linked"),
+            (
+                "C-2",
+                reading(130.0),
+                "Scout reports 130 ms · at most 120 ms · no evidence linked",
+            ),
+        ] {
+            let bare = NewFinding {
+                evidence: None,
+                ..input
+            };
+            assert_eq!(record(&t, &scout, check, bare).await.finding.words, words);
+        }
+    })
+    .await;
 }
 
 #[tokio::test]

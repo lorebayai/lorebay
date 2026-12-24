@@ -93,7 +93,7 @@ fn fail() -> NewFinding {
     }
 }
 
-fn reading(value: f64) -> NewFinding {
+pub(super) fn reading(value: f64) -> NewFinding {
     NewFinding {
         reading: Some(NewGoalReading {
             value: Some(value),
