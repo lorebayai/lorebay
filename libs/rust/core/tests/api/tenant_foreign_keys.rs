@@ -551,6 +551,7 @@ struct Tenants {
 
 struct TaskFileRefs {
     agent_a: Uuid,
+    agent_b: Uuid,
     cp_a: Uuid,
     check_a: Uuid,
     check_b: Uuid,
@@ -637,6 +638,7 @@ async fn seed_task_and_file_refs(fixture: &Fixture) -> TaskFileRefs {
     let goal_b = seed_goal(fixture, &other, SPACE).await;
     TaskFileRefs {
         agent_a: fixture.agent.agent.as_ref().unwrap().id.parse().unwrap(),
+        agent_b: other_agent.agent.as_ref().unwrap().id.parse().unwrap(),
         check_a: goal_a.terms.checks[0].id,
         check_b: goal_b.terms.checks[0].id,
         cp_a,
@@ -1152,21 +1154,52 @@ async fn verify_task_and_file_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
     verify_open_note_inserts(fixture, refs).await;
     verify_agent_file_inserts(fixture, refs).await;
     verify_deliverable_inserts(fixture, refs).await;
-    let pursuit_a = verify_pursuit_inserts(fixture, refs).await;
-    let round_a = verify_round_inserts(fixture, refs, pursuit_a).await;
-    verify_round_decision_inserts(fixture, refs, round_a).await;
-    verify_round_found_inserts(fixture, refs, round_a).await;
-    verify_finding_inserts(fixture, refs, round_a).await;
+    let (pursuit_a, pursuit_b) = verify_pursuit_inserts(fixture, refs).await;
+    let (round_a, round_b) = verify_round_inserts(fixture, refs, (pursuit_a, pursuit_b)).await;
+    verify_round_decision_inserts(fixture, refs, (round_a, round_b)).await;
+    verify_round_found_inserts(fixture, refs, (round_a, round_b)).await;
+    verify_finding_inserts(fixture, refs, (round_a, round_b)).await;
     verify_verifier_inserts(fixture, refs).await;
 }
 
-async fn verify_round_inserts(fixture: &Fixture, refs: &TaskFileRefs, pursuit_a: Uuid) -> Uuid {
+fn round_insert_statement(
+    tenant_id: Uuid,
+    (goal_id, pursuit_id, agent_id, sponsor): (Uuid, Uuid, Uuid, Uuid),
+    number: i64,
+    now: DateTime<FixedOffset>,
+) -> (Uuid, InsertStatement) {
     use SpaceGoalRound::*;
+    let id = Uuid::now_v7();
+    let statement = Query::insert()
+        .into_table(Table)
+        .columns([
+            Id, TenantId, GoalId, PursuitId, Number, Headline, AgentId, PersonId, CreatedAt,
+        ])
+        .values_panic([
+            id.into(),
+            tenant_id.into(),
+            goal_id.into(),
+            pursuit_id.into(),
+            number.into(),
+            "Foreign key check".into(),
+            agent_id.into(),
+            sponsor.into(),
+            now.into(),
+        ])
+        .to_owned();
+    (id, statement)
+}
+
+async fn verify_round_inserts(
+    fixture: &Fixture,
+    refs: &TaskFileRefs,
+    (pursuit_a, pursuit_b): (Uuid, Uuid),
+) -> (Uuid, Uuid) {
     let own = (refs.goal_a, pursuit_a, refs.person_a);
     let mut round_a = Uuid::nil();
     for (number, (label, (goal_id, pursuit_id, sponsor))) in [
         ("cross-tenant goal_id", (refs.goal_b, own.1, own.2)),
-        ("cross-tenant pursuit_id", (own.0, Uuid::now_v7(), own.2)),
+        ("cross-tenant pursuit_id", (own.0, pursuit_b, own.2)),
         (
             "cross-tenant sponsor_person_id",
             (own.0, own.1, refs.person_b),
@@ -1176,24 +1209,12 @@ async fn verify_round_inserts(fixture: &Fixture, refs: &TaskFileRefs, pursuit_a:
     .into_iter()
     .enumerate()
     {
-        let id = Uuid::now_v7();
-        let statement = Query::insert()
-            .into_table(Table)
-            .columns([
-                Id, TenantId, GoalId, PursuitId, Number, Headline, AgentId, PersonId, CreatedAt,
-            ])
-            .values_panic([
-                id.into(),
-                refs.tenant_a.into(),
-                goal_id.into(),
-                pursuit_id.into(),
-                i64::try_from(number + 1).unwrap().into(),
-                "Foreign key check".into(),
-                refs.agent_a.into(),
-                sponsor.into(),
-                refs.now.into(),
-            ])
-            .to_owned();
+        let (id, statement) = round_insert_statement(
+            refs.tenant_a,
+            (goal_id, pursuit_id, refs.agent_a, sponsor),
+            i64::try_from(number + 1).unwrap(),
+            refs.now,
+        );
         let result = fixture.database.execute(&statement).await;
         if (goal_id, pursuit_id, sponsor) == own {
             result.unwrap();
@@ -1202,13 +1223,24 @@ async fn verify_round_inserts(fixture: &Fixture, refs: &TaskFileRefs, pursuit_a:
             assert_fk_error(result, &format!("space_goal_round {label} insert"));
         }
     }
-    round_a
+    let (round_b, statement_b) = round_insert_statement(
+        refs.tenant_b,
+        (refs.goal_b, pursuit_b, refs.agent_b, refs.person_b),
+        1,
+        refs.now,
+    );
+    fixture.database.execute(&statement_b).await.unwrap();
+    (round_a, round_b)
 }
 
-async fn verify_round_decision_inserts(fixture: &Fixture, refs: &TaskFileRefs, round_a: Uuid) {
+async fn verify_round_decision_inserts(
+    fixture: &Fixture,
+    refs: &TaskFileRefs,
+    (round_a, round_b): (Uuid, Uuid),
+) {
     use SpaceGoalRoundDecision::*;
     for (number, (label, round_id)) in [
-        ("cross-tenant round_id", Uuid::now_v7()),
+        ("cross-tenant round_id", round_b),
         ("own round_id", round_a),
     ]
     .into_iter()
@@ -1233,10 +1265,14 @@ async fn verify_round_decision_inserts(fixture: &Fixture, refs: &TaskFileRefs, r
     }
 }
 
-async fn verify_round_found_inserts(fixture: &Fixture, refs: &TaskFileRefs, round_a: Uuid) {
+async fn verify_round_found_inserts(
+    fixture: &Fixture,
+    refs: &TaskFileRefs,
+    (round_a, round_b): (Uuid, Uuid),
+) {
     use SpaceGoalRoundFound::*;
     for (number, (label, round_id)) in [
-        ("cross-tenant round_id", Uuid::now_v7()),
+        ("cross-tenant round_id", round_b),
         ("own round_id", round_a),
     ]
     .into_iter()
@@ -1261,7 +1297,11 @@ async fn verify_round_found_inserts(fixture: &Fixture, refs: &TaskFileRefs, roun
     }
 }
 
-async fn verify_finding_inserts(fixture: &Fixture, refs: &TaskFileRefs, round_a: Uuid) {
+async fn verify_finding_inserts(
+    fixture: &Fixture,
+    refs: &TaskFileRefs,
+    (round_a, round_b): (Uuid, Uuid),
+) {
     let own = (refs.goal_a, refs.check_a, refs.person_a, Some(round_a));
     for (number, (label, row)) in [
         ("cross-tenant goal_id", (refs.goal_b, own.1, own.2, None)),
@@ -1272,7 +1312,7 @@ async fn verify_finding_inserts(fixture: &Fixture, refs: &TaskFileRefs, round_a:
         ),
         (
             "cross-tenant round_id",
-            (own.0, own.1, own.2, Some(Uuid::now_v7())),
+            (own.0, own.1, own.2, Some(round_b)),
         ),
         ("own goal, check, person and round", own),
     ]
@@ -1369,8 +1409,42 @@ async fn verify_verifier_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
     }
 }
 
-async fn verify_pursuit_inserts(fixture: &Fixture, refs: &TaskFileRefs) -> Uuid {
+fn pursuit_insert_statement(
+    (tenant_id, space_id): (Uuid, Uuid),
+    (goal_id, agent_id, sponsor): (Uuid, Uuid, Uuid),
+    now: DateTime<FixedOffset>,
+) -> (Uuid, InsertStatement) {
     use SpaceGoalPursuit::*;
+    let id = Uuid::now_v7();
+    let statement = Query::insert()
+        .into_table(Table)
+        .columns([
+            Id,
+            TenantId,
+            SpaceId,
+            GoalId,
+            AgentId,
+            SponsorPersonId,
+            StartedAt,
+            CreatedAt,
+            UpdatedAt,
+        ])
+        .values_panic([
+            id.into(),
+            tenant_id.into(),
+            space_id.into(),
+            goal_id.into(),
+            agent_id.into(),
+            sponsor.into(),
+            now.into(),
+            now.into(),
+            now.into(),
+        ])
+        .to_owned();
+    (id, statement)
+}
+
+async fn verify_pursuit_inserts(fixture: &Fixture, refs: &TaskFileRefs) -> (Uuid, Uuid) {
     let own = (refs.goal_a, refs.person_a);
     let mut own_id = Uuid::nil();
     for (label, (goal_id, sponsor)) in [
@@ -1379,32 +1453,11 @@ async fn verify_pursuit_inserts(fixture: &Fixture, refs: &TaskFileRefs) -> Uuid 
         ("cross-tenant sponsor_person_id", (own.0, refs.person_b)),
         ("own goal and sponsor", own),
     ] {
-        let id = Uuid::now_v7();
-        let statement = Query::insert()
-            .into_table(Table)
-            .columns([
-                Id,
-                TenantId,
-                SpaceId,
-                GoalId,
-                AgentId,
-                SponsorPersonId,
-                StartedAt,
-                CreatedAt,
-                UpdatedAt,
-            ])
-            .values_panic([
-                id.into(),
-                refs.tenant_a.into(),
-                refs.space_a.into(),
-                goal_id.into(),
-                refs.agent_a.into(),
-                sponsor.into(),
-                refs.now.into(),
-                refs.now.into(),
-                refs.now.into(),
-            ])
-            .to_owned();
+        let (id, statement) = pursuit_insert_statement(
+            (refs.tenant_a, refs.space_a),
+            (goal_id, refs.agent_a, sponsor),
+            refs.now,
+        );
         let result = fixture.database.execute(&statement).await;
         if (goal_id, sponsor) == own {
             result.unwrap();
@@ -1413,7 +1466,13 @@ async fn verify_pursuit_inserts(fixture: &Fixture, refs: &TaskFileRefs) -> Uuid 
             assert_fk_error(result, &format!("space_goal_pursuit {label} insert"));
         }
     }
-    own_id
+    let (pursuit_b, statement_b) = pursuit_insert_statement(
+        (refs.tenant_b, refs.space_b),
+        (refs.goal_b, refs.agent_b, refs.person_b),
+        refs.now,
+    );
+    fixture.database.execute(&statement_b).await.unwrap();
+    (own_id, pursuit_b)
 }
 
 type TaskRowRefs = (
