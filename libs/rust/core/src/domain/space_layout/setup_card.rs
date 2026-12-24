@@ -1,8 +1,6 @@
 use chrono::Utc;
 use lorebay_http::ApiTime;
-use lorebay_storage::{
-    ErasureCause, Scope as ErasureScope, ScopeKind, covering_tombstones, guard_tombstones,
-};
+use lorebay_storage::{Scope as ErasureScope, ScopeKind};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, Set};
 use serde::{Deserialize, Serialize};
@@ -14,7 +12,9 @@ use super::read::person_ref;
 use super::write::{hint_space, lead_space};
 use super::{SpaceLayout, SpaceLayoutError, require_space_layouts, require_suggestions};
 use crate::domain::comments::PersonRef;
-use crate::domain::display_caller::lock_display_caller;
+use crate::domain::display_caller::{
+    guard_display_scopes, hint_display_account, lock_display_caller,
+};
 use crate::domain::id::primary_key;
 use crate::domain::space_access::{
     AuthorizedSpace, READ_ROLES, check_caller_namespace, check_space,
@@ -24,8 +24,8 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space, space_setup_card_dismiss as dismissal, space_setup_card_hide as hide};
 use crate::repository::MemberRepository;
 use crate::{
-    CallTarget, Caller, CallerError, Hint, OperationAccess, Scope, SpaceAccessError, SpaceEntry,
-    SpaceRole, Write, WriteOperation, open_space,
+    CallTarget, Caller, CallerError, OperationAccess, SpaceAccessError, SpaceEntry, SpaceRole,
+    Write, WriteOperation, open_space,
 };
 
 /// A Hide for the reader, or with `for_everyone` a Dismiss for all of the space.
@@ -127,7 +127,9 @@ async fn dismiss(
         scope(ScopeKind::Tenant, space.tenant_id),
         scope(ScopeKind::Space, space.id),
     ];
-    guard(tx, &scopes).await?;
+    if !guard_display_scopes::<SpaceLayoutError>(tx, &scopes).await? {
+        return Err(SpaceAccessError::NotFound.into());
+    }
     let changed = if dismissed {
         let row = dismissal::ActiveModel {
             id: Set(primary_key()),
@@ -176,7 +178,9 @@ async fn hide_own(
         scope(ScopeKind::Tenant, space.tenant_id),
         scope(ScopeKind::Space, space.id),
     ];
-    guard(tx, &scopes).await?;
+    if !guard_display_scopes::<SpaceLayoutError>(tx, &scopes).await? {
+        return Err(SpaceAccessError::NotFound.into());
+    }
     let person = require_stored_id(caller.person_id())?;
     let changed = if hidden {
         let row = hide::ActiveModel {
@@ -208,7 +212,7 @@ async fn hide_own(
             .rows_affected
     };
     if changed > 0 {
-        hint_account(write, account).await?;
+        hint_display_account(write, account).await?;
     }
     Ok(Some(read(write.transaction(), caller, &space).await?))
 }
@@ -250,49 +254,6 @@ async fn reader(
     let current = check_space(access, caller, space, READ_ROLES).await?;
     write.check_planned_space(current.space.id)?;
     Ok((account, current))
-}
-
-/// Raises the reader's display revision and hints their other devices.
-async fn hint_account(write: &Write<'_>, account: Uuid) -> Result<(), SpaceLayoutError> {
-    let (state, tx) = (write.state(), write.transaction());
-    let revision = state
-        .display_accounts()
-        .raise_display_revision_in_transaction(tx, account)
-        .await?;
-    if let Some(bus) = &state.live_bus {
-        let hint = Hint {
-            scope: Scope::Account {
-                account_id: account,
-            },
-            kinds: ["display".into()].into(),
-        }
-        .with_display_revision(revision);
-        bus.publish(tx, &[hint]).await?;
-    }
-    Ok(())
-}
-
-/// Holds off erasures of what the row names until the write commits.
-async fn guard(tx: &DatabaseTransaction, scopes: &[ErasureScope]) -> Result<(), SpaceLayoutError> {
-    guard_tombstones(tx, scopes.iter().copied())
-        .await
-        .map_err(anyhow::Error::from)?;
-    let erased: Vec<_> = covering_tombstones(tx, scopes)
-        .await
-        .map_err(anyhow::Error::from)?
-        .into_iter()
-        .filter(|row| row.cause != ErasureCause::Removal)
-        .collect();
-    if erased
-        .iter()
-        .any(|row| row.scope.kind == ScopeKind::Account)
-    {
-        return Err(CallerError::AccountDeleted.into());
-    }
-    if !erased.is_empty() {
-        return Err(SpaceAccessError::NotFound.into());
-    }
-    Ok(())
 }
 
 fn scope(kind: ScopeKind, id: Uuid) -> ErasureScope {
