@@ -73,8 +73,8 @@ async fn audit_list_marks_former_member() {
 async fn seed_audit_world(server: &Server) {
     let space = create(server, "Audit visible").await;
     create_entry(server, &space, "Visible.md", "Visible entry", "Body").await;
-    let agent = server.agent("Audit\u{1b}agent").await;
-    create_task(server, &space, &agent, "Audited task").await;
+    let agent = server.agent("Audit agent").await;
+    create_task(server, &space, &agent, "Audited\u{1b}task").await;
     for index in 0..26 {
         let changed = server
             .run(&[
@@ -163,9 +163,9 @@ async fn assert_audit_pages(server: &Server, first: &Output) {
     assert!(last.stderr.is_empty());
     let text = String::from_utf8_lossy(&last.stdout);
     assert!(!text.contains("private spaces"));
-    assert!(text.contains(&format!("Audit\\u{{1b}}agent ({})", server.username)));
+    assert!(text.contains(&format!("Audit agent ({})", server.username)));
     assert!(
-        text.contains("Audited task") && text.contains("T-1"),
+        text.contains("Audited\\u{1b}task") && text.contains("T-1"),
         "{text}"
     );
 }
@@ -313,7 +313,7 @@ async fn assert_audit_csv(server: &Server, first: &Output) {
     assert_success(&all);
     assert!(all.stdout.starts_with(CSV_HEADER.as_bytes()));
     assert!(!all.stdout.contains(&0x1b));
-    assert!(String::from_utf8_lossy(&all.stdout).contains("Audit\\u{1b}agent"));
+    assert!(String::from_utf8_lossy(&all.stdout).contains("Audited\\u{1b}task"));
     let items = list_items(first);
     let hidden = &items.last().unwrap()["hidden"];
     assert_eq!(

@@ -478,14 +478,13 @@ async fn person_request_show_marks_outdated() {
 async fn person_request_approve_makes_agent_person_request_readable_as_knowledge() {
     let (server, space) = knowledge_context().await;
     contributor(&server, &space).await;
-    let agent_name = "Writer\n\t\u{1b}[31m";
-    let agent = server.agent_as(agent_name, SECOND_USERNAME).await;
+    let agent = server.agent_as("Writer", SECOND_USERNAME).await;
     let task = create_task(&server, &space, &agent, "Write guide").await;
     let mut person_request = submit_agent_person_request(&server, &space, &agent, &task).await;
     assert_eq!(person_request["task_title"], "Write guide");
     person_request.as_object_mut().unwrap().remove("task_title");
     assert_eq!(person_request["requested_by"], SECOND_USERNAME);
-    assert_eq!(person_request["requester_agent_name"], agent_name);
+    assert_eq!(person_request["requester_agent_name"], "Writer");
     assert_eq!(person_request["from_task_key"], task["key"]);
     assert_eq!(person_request["proposals"][0]["decisions"], json!([]));
     person_request["proposals"][0]["decisions"] = json!([{ "operation":"approve_knowledge", "label":"Approve", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" },{ "operation":"decline_knowledge", "label":"Decline", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" }]);
@@ -502,7 +501,7 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
     assert!(
         String::from_utf8(human.stdout)
             .unwrap()
-            .contains("Submitting agent: Writer\\n\\t\\u{1b}[31m\n")
+            .contains("Proposed summary: Agent guide\\n\\t\\u{1b}[31m\n")
     );
     let approved =
         person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
