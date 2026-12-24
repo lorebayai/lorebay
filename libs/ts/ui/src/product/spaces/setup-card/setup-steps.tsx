@@ -191,12 +191,15 @@ export function SetupStepsContent({
   const joinDescription = waiting ? (
     <>
       <Spinner aria-hidden="true" className={styles.spinner} />
-      Waiting for your agent to join {data.space}…
+      <span>
+        Waiting for your agent to join <bdi>{data.space}</bdi>…
+      </span>
     </>
   ) : (
-    <>
-      Paste it in {data.tool}. Your agent joins {data.space}.
-    </>
+    <span>
+      Paste it in <bdi>{data.tool}</bdi>. Your agent joins{" "}
+      <bdi>{data.space}</bdi>.
+    </span>
   );
   const connectDescription = "Claude, Claude Code or Codex";
   const connectedDescription = card

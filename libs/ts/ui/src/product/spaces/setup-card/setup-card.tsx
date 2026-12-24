@@ -64,7 +64,10 @@ export function SetupCard({
   const [announcement, setAnnouncement] = useState("");
   const [announcedStep, setAnnouncedStep] = useState(step);
   const nextAction = useRef<HTMLButtonElement>(null);
-  const previousStep = useRef(step);
+  // An optional card asks for the prompt once connected, without changing step.
+  const joining =
+    step === "join" || (step === "optional" && Boolean(steps.connected));
+  const wasJoining = useRef(joining);
   const outgoingActionOwnedFocus = useRef(false);
   const busy = useRef<"connect" | typeof copyPrompt>(undefined);
   const currentPrompt = useRef(copyPrompt);
@@ -78,9 +81,7 @@ export function SetupCard({
   if (announcedStep !== step) {
     setAnnouncedStep(step);
     if (announcedStep === "connect" && step === "join") {
-      setAnnouncement(
-        `${steps.data.tool} is connected. Step 2 of 2: paste the join prompt.`,
-      );
+      setAnnouncement("Connected. Step 2 of 2: paste the join prompt.");
     }
   }
 
@@ -108,20 +109,18 @@ export function SetupCard({
   }, [activity]);
 
   useLayoutEffect(() => {
-    if (step === previousStep.current) return;
-    const prior = previousStep.current;
-    previousStep.current = step;
+    if (joining === wasJoining.current) return;
+    wasJoining.current = joining;
     const actionOwnedFocus = outgoingActionOwnedFocus.current;
     outgoingActionOwnedFocus.current = false;
     if (
-      prior === "connect" &&
-      step === "join" &&
+      joining &&
       actionOwnedFocus &&
       document.activeElement === document.body
     ) {
       nextAction.current?.focus({ preventScroll: true });
     }
-  }, [step]);
+  }, [joining]);
 
   async function connect() {
     if (busy.current || !onConnect) return;
