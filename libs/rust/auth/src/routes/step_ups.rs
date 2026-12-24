@@ -37,7 +37,7 @@ struct CreateStepUpRequest {
     #[schema(value_type = String)]
     proposal: Option<Value>,
     #[serde(default, deserialize_with = "present_field")]
-    #[schema(value_type = String)]
+    #[schema(value_type = String, min_length = 1, max_length = 256)]
     hash: Option<Value>,
     #[serde(default, deserialize_with = "present_field")]
     #[schema(value_type = Option<String>)]

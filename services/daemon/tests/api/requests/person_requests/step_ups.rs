@@ -532,6 +532,13 @@ async fn step_up_route_takes_only_the_deciders_browser() {
     let bob_web = create_password_session_for(&team.server, "bob", DEVICE_A).await;
     let resp = post_step_up(&team.server, &bob_web, "127.0.0.1", None, payload).await;
     assert_problem(resp, StatusCode::NOT_FOUND, "not_found.generic").await;
+
+    let sam_web = create_password_session_ok(&team.server, DEVICE_A).await;
+    let mut oversized = step_up_body(&req, 0, Some(TEST_PASSWORD));
+    oversized["hash"] = json!("h".repeat(257));
+    let resp = post_step_up(&team.server, &sam_web, "127.0.0.1", None, oversized).await;
+    let problem = assert_problem(resp, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await;
+    assert_eq!(problem["errors"][0]["field"], "hash");
     team.server.stop().await;
 }
 

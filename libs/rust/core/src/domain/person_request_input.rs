@@ -18,6 +18,8 @@ use super::knowledge_input::validate_rationale;
 use crate::{Caller, TextSanitizer};
 
 pub const PERSON_REQUEST_REASON_MAX_CHARACTERS: usize = 2000;
+// Matches the space_step_up_proposal_hash_check database ceiling.
+pub const PROPOSAL_HASH_MAX_CHARACTERS: usize = 256;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -222,8 +224,11 @@ impl PersonRequestRejection {
     }
 }
 
-pub(super) fn validate_proposal_hash(hash: &str) -> Result<(), PersonRequestError> {
-    if hash.trim().is_empty() || hash.contains('\0') {
+pub fn validate_proposal_hash(hash: &str) -> Result<(), PersonRequestError> {
+    if hash.trim().is_empty()
+        || hash.contains('\0')
+        || hash.chars().count() > PROPOSAL_HASH_MAX_CHARACTERS
+    {
         return Err(PersonRequestError::InvalidHash);
     }
     Ok(())

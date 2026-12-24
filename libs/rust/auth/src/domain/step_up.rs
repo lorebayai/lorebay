@@ -6,6 +6,7 @@ use chrono::TimeDelta;
 use lorebay_core::{
     CallerError, CreateStepUpInput, PersonRequestError, SpaceAccessError, StepUp, TenantError,
     create_step_up as create_core_step_up, read_person_request_in_namespace, read_step_up_by_id,
+    validate_proposal_hash,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -395,9 +396,7 @@ fn validate_fields(input: &StepUpInput) -> Result<(), StepUpError> {
     if Uuid::parse_str(&input.proposal).is_err() {
         return Err(PersonRequestError::InvalidProposal.into());
     }
-    if input.hash.trim().is_empty() || input.hash.contains('\0') {
-        return Err(PersonRequestError::InvalidHash.into());
-    }
+    validate_proposal_hash(&input.hash)?;
     Ok(())
 }
 
