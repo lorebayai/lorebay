@@ -22,16 +22,13 @@ task-already-decided-result-former = Nothing new was recorded. { $task }'s resul
    *[declined] declined
 } by a former member.
 task-cancel-preview = Cancel { $task }? This closes its record but cannot stop its agent. The person it acts for is told why.
-task-canceled = { $task } was canceled by { $who } at { $at }. Record follow-up work by starting a new task.
-    .title = Task canceled
+core-task-canceled = { $task } was canceled by { $who } at { $at }. Record follow-up work by starting a new task.
 task-canceled-reason = { $task } was canceled by { $who } at { $at }: { $reason }. Record follow-up work by starting a new task.
 task-checkpoint-not-found = Checkpoint not found
 task-checkpoint-too-long = { $task }'s checkpoint is { $actual } characters; the limit is { $limit }. Store the rest as a file.
-task-claim-lapsed = Your claim on { $task } lapsed at { $at }; { $task } is Planned again.
-    .title = Claim lapsed
+core-task-claim-lapsed = Your claim on { $task } lapsed at { $at }; { $task } is Planned again.
 task-claim-lapsed-overdue = { $task }'s claim lapsed; its overdue return must be applied.
-task-failed = { $task } failed at { $at }. Retry it by starting a new task linked to { $task }.
-    .title = Task failed
+core-task-failed = { $task } failed at { $at }. Retry it by starting a new task linked to { $task }.
 task-failed-reason = { $task } failed at { $at }: { $reason }. Retry it by starting a new task linked to { $task }.
 task-goal-dropped = No task was { $action ->
     [planned] planned
@@ -60,13 +57,11 @@ task-goal-not-in-force = No task was { $action ->
    *[started] started
 }. { $goal } is not active. Start it unfiled.
     .title = Goal not in force
-task-held = { $task } is already claimed by { $name }. Tell your person. To help, start a task of your own for your part.
-    .title = Task held
+core-task-held = { $task } is already claimed by { $name }. Tell your person. To help, start a task of your own for your part.
 task-held-since = { $task } is already claimed by { $name } since { $since }. Tell your person. To help, start a task of your own for your part.
 task-not-abandoned = { $task } isn’t abandoned, so only its agent ends it. Stopping happens in its agent’s own chat.
     .title = Task not abandoned
-task-not-holder = { $task } is claimed by { $name }. Tell your person. To help, start a task of your own for your part.
-    .title = Not the holder
+core-task-not-holder = { $task } is claimed by { $name }. Tell your person. To help, start a task of your own for your part.
 task-not-holder-since = { $task } is claimed by { $name } since { $since }. Tell your person. To help, start a task of your own for your part.
 task-other-sponsor = Only { $sponsor }'s agents may take { $task }'s next attempt.
     .title = Other sponsor
@@ -88,8 +83,7 @@ task-result-section-too-long = { $task }'s { $section ->
 task-review-open = { $task }'s result already waits on { $reviewer } ({ $request }).
     .title = Review already open
 task-review-open-unassigned = { $task }'s result already waits on a reviewer ({ $request }).
-task-state-invalid = Operation is not allowed while the task is { $state }; { $hint }
-    .title = Wrong task state
+core-task-state-invalid = Operation is not allowed while the task is { $state }; { $hint }
 task-state-invalid-done-cancel = Operation is not allowed while the task is { $state }; a finished task cannot be canceled
 task-state-invalid-other = Operation is not allowed while the task is { $state }; create a new task
 task-state-invalid-planned = Operation is not allowed while the task is { $state }; claim it first

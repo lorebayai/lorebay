@@ -404,7 +404,7 @@ fn check_party(
     {
         return Err(TaskAccessError::ClaimLapsed(message!(
             messages,
-            "task-claim-lapsed",
+            "core-task-claim-lapsed",
             task = Value::Text(format_key(KeyKind::Task, task.number)),
             at = Value::Text(
                 task.claim_lapsed_at
@@ -567,7 +567,7 @@ pub(super) async fn ended_refusal(
                 at = at,
                 reason = reason
             ),
-            None => message!(messages, "task-failed", task = key, at = at),
+            None => message!(messages, "core-task-failed", task = key, at = at),
         };
         TaskAccessError::Failed(detail)
     } else {
@@ -581,7 +581,7 @@ pub(super) async fn ended_refusal(
                 at = at,
                 reason = reason
             ),
-            None => message!(messages, "task-canceled", task = key, who = who, at = at),
+            None => message!(messages, "core-task-canceled", task = key, who = who, at = at),
         };
         TaskAccessError::Canceled(detail)
     })
@@ -662,7 +662,7 @@ fn held_message(
             since = since
         ),
         (TaskAccessError::NotHolder(_), None) => {
-            message!(messages, "task-not-holder", task = task, name = name)
+            message!(messages, "core-task-not-holder", task = task, name = name)
         }
         (_, Some(since)) => message!(
             messages,
@@ -671,7 +671,7 @@ fn held_message(
             name = name,
             since = since
         ),
-        (_, None) => message!(messages, "task-held", task = task, name = name),
+        (_, None) => message!(messages, "core-task-held", task = task, name = name),
     }
 }
 
@@ -699,7 +699,7 @@ fn invalid_state_message(state: &str, hint: &str) -> Message {
         }
         _ => message!(
             messages,
-            "task-state-invalid",
+            "core-task-state-invalid",
             state = state,
             hint = Value::Text(hint.to_owned())
         ),
