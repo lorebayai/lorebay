@@ -27,6 +27,6 @@ export async function GET(request: Request): Promise<Response> {
         ? call(getJoinPrompt, { ...input, space })
         : call(getAccountJoinPrompt, input);
     },
-    ["space_settings", "my_agents", "inbox"],
+    ["space_settings", "my_agents", "home", "inbox"],
   );
 }

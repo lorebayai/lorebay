@@ -1946,6 +1946,7 @@ export function InboxClient({
             data={connect}
             webBase={webBase}
             released={frame.released}
+            restrictedTo={frame.restrictedTo}
             phone={phone}
             route="inbox"
             line={inboxEmpty}

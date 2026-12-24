@@ -49,12 +49,14 @@ export type ConnectAiProps = {
   data: Connect;
   webBase: string;
   released: ReadonlySet<string>;
+  restrictedTo?: readonly string[] | null;
   phone: boolean;
   /** The page a phone's person opens on their computer. */
   route: Extract<RouteId, "home" | "inbox" | "my_agents">;
   line?: ReactNode;
   /** A banner above holds the page's primary action. */
   secondary?: boolean;
+  onSteps?: (open: boolean) => void;
 };
 
 /** The reader goes to their tool and comes back, so the page reads again on return. */
@@ -77,10 +79,12 @@ export function ConnectAi({
   data: { namespace, state, onlyNamespace },
   webBase,
   released,
+  restrictedTo,
   phone,
   route,
   line,
   secondary,
+  onSteps,
 }: ConnectAiProps) {
   const refresh = useAppRefresh();
   const [chosen, setChosen] = useState<Read>();
@@ -88,6 +92,10 @@ export function ConnectAi({
   const [pluginDismissed, setPluginDismissed] = useState(false);
   const connecting = state.kind === "card" || state.kind === "next";
   useReadOnReturn(connecting, refresh);
+  const open = chosen !== undefined;
+  useEffect(() => {
+    onSteps?.(open);
+  }, [onSteps, open]);
   // The steps close themselves when the card goes; a later card must not reopen them.
   if (!connecting && chosen) setChosen(undefined);
   const space =
@@ -217,12 +225,15 @@ export function ConnectAi({
     );
   }
 
+  // `/` opens Home where released, else the Inbox, and a Host may still hide that page.
+  const rootRoute = routeIsVisible({ released }, "home") ? "home" : "inbox";
   // A personal Home without personal spaces lists Inbox updates, with no place for the card.
-  const rootShowsCard = routeIsVisible({ released }, "home")
-    ? namespace.kind === "org" ||
+  const rootShowsCard =
+    routeIsVisible({ released, restrictedTo }, rootRoute) &&
+    (rootRoute === "inbox" ||
+      namespace.kind === "org" ||
       space !== undefined ||
-      isReleased("personal_spaces", released)
-    : isReleased("inbox", released);
+      isReleased("personal_spaces", released));
   const address =
     onlyNamespace && rootShowsCard
       ? webBase.replace(/\/+$/u, "")
