@@ -62,7 +62,8 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
   font-weight: 500;
-  line-height: var(--setup-card-marker-size);
+  /* Enlarged text outgrows the marker, so wrapped lines need their own room. */
+  line-height: max(var(--setup-card-marker-size), 1.25em);
 }
 
 .steps > li + li,
