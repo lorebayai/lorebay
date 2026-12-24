@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { PageListState } from "../../../../shell/state-view";
@@ -34,6 +35,7 @@ import { AgeLine } from "@lorebay/ui/age-line";
 import type { RecordComments } from "../../comments/comments-panel";
 import { FocusedReview } from "./focused-review";
 import {
+  leftToDecide,
   proposalDecisions,
   proposalRevision,
   reviewChangeKey,
@@ -240,16 +242,14 @@ function KnowledgeReview({
   const page = useRef<HTMLElement>(null);
   const restoreRow = useRef<string>(undefined);
   const [focusPane, setFocusPane] = useState(false);
+  const t = useTranslations();
   const queue = proposals
     .map((proposal) => {
       const standing = proposalDecisions(proposal, decisions);
-      return {
-        proposal,
-        count: proposal.changes.filter(
-          (change) =>
-            !change.stale && !change.withdrawn && !standing[change.id],
-        ).length,
-      };
+      const left = proposal.changes.filter(
+        (change) => !change.stale && !change.withdrawn && !standing[change.id],
+      );
+      return { proposal, left, count: left.length };
     })
     .filter(
       ({ proposal, count }) =>
@@ -364,7 +364,7 @@ function KnowledgeReview({
 
   const renderRows = (rows: typeof queue) => (
     <ul className={css.rows} onKeyDown={handleQueueKeys}>
-      {rows.map(({ proposal, count }) => (
+      {rows.map(({ proposal, left }) => (
         <QueueRow
           key={proposal.id}
           render={<li />}
@@ -375,9 +375,10 @@ function KnowledgeReview({
           }}
           kind="Review"
           words={
+            proposal.changes.length === 1 &&
             proposal.changes[0]?.kind === "rule"
               ? proposal.title
-              : `${String(count)} ${count === 1 ? "change" : "changes"} to ${proposal.title}`
+              : leftToDecide(t, proposal, left, "1")
           }
           when={proposal.age}
           variant="compact"

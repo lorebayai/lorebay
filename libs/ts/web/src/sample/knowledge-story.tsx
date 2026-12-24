@@ -36,6 +36,7 @@ import {
   type Entry,
   type Folder,
   type Location,
+  type Waiting,
 } from "../views/spaces/knowledge/library/model";
 import { ReviewView } from "../views/spaces/knowledge/review/review-view";
 import {
@@ -59,7 +60,6 @@ import {
   initialDecisions,
   knowledgeDate,
   knowledgeSample,
-  knowledgeSpaceLink,
   projectLibrary,
   proposalCommentRecord,
   proposalCommentScenario,
@@ -262,27 +262,34 @@ function KnowledgeScenario({
   const levels = levelsAt(root, trail);
   const folder = levels.at(-1) ?? root;
   const entry = folder.entries.find(({ id }) => id === location.entryId);
-  const reviewable = fixture.canReview
-    ? review.queue.filter(({ group }) => group === "you")
-    : [];
-  const activeChanges = reviewable.flatMap(({ changes }) =>
-    changes.filter(
-      (change) => !change.stale && !decisionFor(change, decisions),
-    ),
-  );
-  const selectedChanges = activeChanges.filter(
-    ({ entryId }) => entryId === entry?.id,
-  );
-  const numWaiting = selectedChanges.length || activeChanges.length;
-  const waiting =
-    numWaiting && all.some(({ waitingChanges }) => waitingChanges)
+  const leftIn = (group: ReviewProposal["group"]) =>
+    review.queue.flatMap((proposal) => {
+      const count =
+        fixture.canReview && proposal.group === group
+          ? proposal.changes.filter(
+              (change) => !change.stale && !decisionFor(change, decisions),
+            ).length
+          : 0;
+      return count ? [{ proposal, count }] : [];
+    });
+  const mine = leftIn("you");
+  const shown = mine.length ? mine : leftIn("also");
+  const [first] = shown;
+  const count = shown.reduce((sum, row) => sum + row.count, 0);
+  const waiting: Waiting | undefined =
+    first &&
+    (state === "empty-proposed" ||
+      all.some(({ waitingChanges }) => waitingChanges))
       ? {
-          actor: "Quill",
-          harness: "codex",
-          title: entry?.proposed
-            ? "Quill proposes this Rule"
-            : `Quill suggests ${String(numWaiting)} ${numWaiting === 1 ? "change" : "changes"}${selectedChanges.length ? " here" : ""}`,
-          age: entry?.proposed ? "20 h" : "3 h",
+          actor: first.proposal.agent,
+          harness: first.proposal.harness,
+          group: mine.length ? "you" : "also",
+          count,
+          ...(count === 1 ? { entry: first.proposal.title } : {}),
+          ...(mine.length ? {} : { waitsOn: "Dana Brooks" }),
+          age: shown.reduce((a, b) =>
+            a.proposal.hours >= b.proposal.hours ? a : b,
+          ).proposal.age,
         }
       : undefined;
   const baseFrame = sharedFrame;
@@ -403,7 +410,7 @@ function KnowledgeScenario({
             !decisionFor(change, decisions),
         ),
       );
-    setTarget(selected?.id ?? (phone ? undefined : reviewable[0]?.id));
+    setTarget(selected?.id ?? (phone ? undefined : first?.proposal.id));
     setSurface("review");
   }
 
@@ -684,20 +691,11 @@ function KnowledgeScenario({
             canReview={fixture.canReview}
             canEdit={fixture.canEdit}
             canFix={fixture.canFix}
-            canCopyPrompt={fixture.canCopyPrompt}
             empty={fixture.isEmpty}
-            emptyPrompt={
-              fixture.canCopyPrompt && state !== "empty-connect"
-                ? `Propose Knowledge entries for ${space.name} from our existing docs: ${knowledgeSpaceLink}`
-                : undefined
-            }
-            connectStep={
+            onConnectTool={
               state === "empty-connect"
-                ? {
-                    label: "Connect your tool",
-                    onOpen: () => {
-                      onAction("/connect");
-                    },
+                ? () => {
+                    onAction("/connect");
                   }
                 : undefined
             }

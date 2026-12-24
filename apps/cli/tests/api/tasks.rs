@@ -408,6 +408,11 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         expected["state_changed_agent_name"] = serde_json::Value::Null;
         expected["state_changed_agent_id"] = serde_json::Value::Null;
         expected["state_changed_at"] = json!(ended);
+        for files in ["/files", "/result/deliverables"] {
+            for file in expected.pointer_mut(files).unwrap().as_array_mut().unwrap() {
+                file["state"] = json!("canceled");
+            }
+        }
         assert_eq!(after, expected);
         if mode == "json" {
             expected["removed"] = json!([removed]);

@@ -7,12 +7,17 @@ The Knowledge screen's text wireframes, one state per heading. [Knowledge screen
 
 The first level of Crew launch's Knowledge. The cover gives its
 entry count, new entries and 14 days of reads. The title names what
-needs care. The waiting bar opens Review for Elena Ortiz. Personal context
-comes after New entry and tells nothing about what it holds.
+needs care. The waiting bar opens Review for Elena Ortiz. It counts the
+changes still to decide. Someone who may decide a change that waits on
+someone else reads `Waiting on Dana Brooks · You can also decide`, with a secondary
+button. Anyone else gets no bar. Personal context comes after New entry and
+tells nothing about what it holds.
 
 Stories in Storybook
 
 - Knowledge landing page
+- Waiting on others
+- One change left
 - Read-only space
 - Worst case
 
@@ -45,14 +50,19 @@ Changed lately gives its three counts. Decks | List switches to rows.
 
 ## Knowledge with no entries
 
-The empty workspace keeps its cover and zero entry total. It offers the space's
-prompt or Connect your tool, whichever the reader is given. It also includes a
-muted sample entry. Personal context stays in the header.
+The empty first level has the form of other empty pages: the seal,
+`No entries yet`, `Agents read what’s written here.` and at most one button.
+A reader who may write gets `New entry`, or `Connect your tool` when they
+have no connected agent that can write in the space; the header then keeps
+New entry. A Viewer and a read-only space get no button. Search and Personal
+context stay in the header. A change the reader may decide stays in view in
+the waiting bar, and the page's button is then secondary.
 
 Stories in Storybook
 
 - Knowledge with no entries
 - Empty space · connect your tool
+- Empty, with a proposed change
 
 ## Phone, the Knowledge tab
 

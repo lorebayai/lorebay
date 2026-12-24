@@ -147,6 +147,11 @@ pub(super) fn takes_rendition(name: &str, renderer: &[PreviewKind]) -> bool {
     })
 }
 
+pub(super) fn takes_media(name: &str, renderer: &[PreviewKind]) -> bool {
+    file_kind(name)
+        .is_some_and(|kind| renditions(kind, renderer).contains(&RenditionKind::Playable))
+}
+
 pub(crate) fn rendition_name(kind: RenditionKind) -> &'static str {
     match kind {
         RenditionKind::Display => "display",
@@ -207,6 +212,17 @@ pub(super) fn renderer_pairs(offered: &[PreviewKind]) -> Vec<(&'static str, &'st
     .collect()
 }
 
+/// The content type of a file that plays as it is, among the five formats the renderer marks so.
+pub(super) fn source_media_type(name: &str) -> &'static str {
+    match (file_kind(name), extension(name).as_str()) {
+        (Some(PreviewFileKind::Audio), "m4a") => "audio/mp4",
+        (Some(PreviewFileKind::Audio), "wav") => "audio/wav",
+        (Some(PreviewFileKind::Audio), _) => "audio/mpeg",
+        (_, "webm") => "video/webm",
+        _ => "video/mp4",
+    }
+}
+
 fn file_kind(name: &str) -> Option<PreviewFileKind> {
     use PreviewFileKind::*;
     Some(match extension(name).as_str() {
@@ -231,7 +247,7 @@ fn file_kind(name: &str) -> Option<PreviewFileKind> {
 
 pub(super) fn renditions(kind: PreviewFileKind, renderer: &[PreviewKind]) -> Vec<RenditionKind> {
     use PreviewFileKind::*;
-    use RenditionKind::{Display, Listing, Pages, Sprite, Still, Text};
+    use RenditionKind::{Display, Listing, Pages, Playable, Sprite, Still, Text};
     let kinds: &[RenditionKind] = match kind {
         Image | Svg => &[Still, Display],
         Markdown | PlainText | Code | Json => &[Still, Text],
@@ -239,10 +255,10 @@ pub(super) fn renditions(kind: PreviewFileKind, renderer: &[PreviewKind]) -> Vec
         Pdf => &[Still, Pages],
         Document | Slides => &[Still, Pages, Text],
         Spreadsheet => &[Text],
-        Video => &[Still, Sprite],
+        Video => &[Still, Sprite, Playable],
         Page => &[Still],
         Archive => &[Listing],
-        Audio => &[],
+        Audio => &[Playable],
     };
     let required = renderer_kind(kind).map(|(required, _)| required);
     if required.is_some_and(|required| !renderer.contains(&required)) {

@@ -2,16 +2,18 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
-use axum::http::header;
+use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use lorebay_core::{PreviewPart, read_preview_rendition};
+use lorebay_core::{PreviewError, PreviewPart, read_preview_media, read_preview_rendition};
 use lorebay_problem::ErrorCode;
 
+use crate::files::content::range;
+use crate::files::headers::range_headers;
 use crate::preview_grants::{GRANT_REFUSED_CODE, GRANT_REFUSED_DETAIL};
 use crate::previews::refusal;
 use crate::problems::ApiProblem;
-use crate::{GrantPurpose, WebApiState};
+use crate::{GrantPurpose, OpenedGrant, WebApiState};
 
 /// The image addresses a preview grant's token opens, with no other sign-in.
 pub fn preview_image_routes<S: WebApiState>() -> Router<S> {
@@ -21,6 +23,11 @@ pub fn preview_image_routes<S: WebApiState>() -> Router<S> {
         .route("/previews/{token}/pages/{n}", get(page::<S>))
         .route("/previews/{token}/pages/{n}/strip", get(page_strip::<S>))
         .route("/previews/{token}/sprite", get(sprite::<S>))
+}
+
+/// The media address a preview grant's token opens, with no other sign-in.
+pub fn preview_media_routes<S: WebApiState>() -> Router<S> {
+    Router::new().route("/previews/{token}/media", get(media::<S>))
 }
 
 const GRANT_REFUSED: ErrorCode = ErrorCode {
@@ -86,12 +93,7 @@ async fn image<S: WebApiState>(
     token: &str,
     part: Option<PreviewPart>,
 ) -> Result<Response, Response> {
-    let grant = state
-        .open_preview_grant(token)
-        .await
-        .map_err(|error| ApiProblem::from(error).into_response())?
-        .ok_or_else(refused)?;
-    let not_found = || ApiProblem::not_found().into_response();
+    let grant = opened(state, token).await?;
     let part = part
         .filter(|_| grant.purpose == GrantPurpose::Rendition)
         .ok_or_else(not_found)?;
@@ -102,21 +104,70 @@ async fn image<S: WebApiState>(
         part,
     )
     .await
-    .map_err(|error| {
-        // The address signs nobody in, so only this server's own faults say more than the 403.
-        let response = refusal(error).into_response();
-        if response.status().is_server_error() {
-            response
-        } else {
-            refused()
-        }
-    })?
+    .map_err(hidden)?
     .ok_or_else(not_found)?;
     let headers = [
         (header::CONTENT_TYPE, image.media_type.to_owned()),
         (header::CONTENT_LENGTH, image.length.to_string()),
     ];
     Ok((headers, Body::from_stream(image.bytes)).into_response())
+}
+
+async fn media<S: WebApiState>(
+    State(state): State<S>,
+    path: Result<Path<String>, PathRejection>,
+    asked: HeaderMap,
+) -> Result<Response, Response> {
+    let Path(token) = path.map_err(|_| refused())?;
+    let grant = opened(&state, &token).await?;
+    if grant.purpose != GrantPurpose::Media {
+        return Err(not_found());
+    }
+    let media = read_preview_media(
+        (state.library(), state.file_streams()),
+        &grant.caller,
+        grant.version_id,
+        range(&asked),
+    )
+    .await
+    .map_err(hidden)?
+    .ok_or_else(not_found)?;
+    let length = media
+        .range
+        .as_ref()
+        .map_or(media.size, |range| range.end - range.start);
+    let mut headers = HeaderMap::from_iter([
+        (
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(media.media_type),
+        ),
+        (header::CONTENT_LENGTH, HeaderValue::from(length)),
+    ]);
+    let status = range_headers(&mut headers, media.range.as_ref(), media.size)
+        .map_err(|error| ApiProblem::internal(&error).into_response())?;
+    Ok((status, headers, Body::from_stream(media.bytes)).into_response())
+}
+
+async fn opened<S: WebApiState>(state: &S, token: &str) -> Result<OpenedGrant, Response> {
+    state
+        .open_preview_grant(token)
+        .await
+        .map_err(|error| ApiProblem::from(error).into_response())?
+        .ok_or_else(refused)
+}
+
+/// The address signs nobody in, so only this server's own faults say more than the 403.
+fn hidden(error: PreviewError) -> Response {
+    let response = refusal(error).into_response();
+    if response.status().is_server_error() {
+        response
+    } else {
+        refused()
+    }
+}
+
+fn not_found() -> Response {
+    ApiProblem::not_found().into_response()
 }
 
 fn refused() -> Response {

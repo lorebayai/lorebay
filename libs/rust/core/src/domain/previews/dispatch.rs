@@ -145,19 +145,24 @@ impl Attempt {
             Err(failure) => return self.settle(failure).await,
         };
         let attempt = (self.id, &self.location);
-        let reserved = self
-            .context
-            .step(
-                self.state
-                    .run_write(async |write| reserve_rendition(write, &self.job, attempt).await),
-            )
-            .await?;
-        if !reserved {
-            return Ok(());
-        }
         let (size, parts) = (rendition.size, rendition.parts);
-        let stored = self.store(&version, bound, rendition);
-        let facts = match self.until(deadline, stored).await {
+        // Without a part there is no object to reserve or store.
+        let stored = if parts == 0 {
+            Some(rendition.facts.await)
+        } else {
+            let reserved =
+                self.context
+                    .step(self.state.run_write(async |write| {
+                        reserve_rendition(write, &self.job, attempt).await
+                    }))
+                    .await?;
+            if !reserved {
+                return Ok(());
+            }
+            let storing = self.store(&version, bound, rendition);
+            self.until(deadline, storing).await
+        };
+        let facts = match stored {
             None => return Ok(()),
             Some(Err(failure)) => return self.settle(failure).await,
             Some(Ok(facts)) => facts,

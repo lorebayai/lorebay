@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Dock } from "@lorebay/ui/dock";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
@@ -71,6 +72,7 @@ export function LiveRequest({
   };
 }) {
   const view = useTask({ ...unused, ...props }, useDecisionCapture());
+  const t = useTranslations();
   const receipt = decisionReceipt(view);
   // What the reader decided here stays theirs to read, and their own reply may
   // still be on its way when the request leaves.
@@ -109,7 +111,7 @@ export function LiveRequest({
       </div>
     );
   }
-  const action = currentAction(view);
+  const action = currentAction(view, t);
   const waiting = action ?? (receipt ? undefined : readOnlyRequest(view));
   const pager =
     waiting && view.requestPager ? (

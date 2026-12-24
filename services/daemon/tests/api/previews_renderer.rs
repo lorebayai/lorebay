@@ -33,7 +33,7 @@ use crate::previews_route::{get_rendition, ready_grant};
 
 const PDF: &[u8] = include_bytes!("../../../../libs/rust/core/tests/fixtures/empty.pdf");
 const HTML: &[u8] = b"<p>Page</p>";
-const STILL: &[(&str, &[u8])] = &[("240", b"a"), ("480", b"b"), ("960", b"c")];
+pub(crate) const STILL: &[(&str, &[u8])] = &[("240", b"a"), ("480", b"b"), ("960", b"c")];
 const PAGES: &[(&str, &[u8])] = &[("1", b"page one"), ("2", b"page two")];
 const JPEG: &str = "image/jpeg";
 const JSON: &str = "application/json";
@@ -128,15 +128,16 @@ async fn read_preview_sprite_serves_sheet() {
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let file = store_inline(&server, &agent, &task, "clip.mp4", b"ok").await;
-    for _ in 0..2 {
+    for _ in 0..3 {
         let call = renderer.call().await;
-        let still = call.request["rendition_kind"] == "still";
-        let packed = if still {
-            pack(PNG, STILL)
-        } else {
-            pack(JPEG, &[("sprite", b"sheet")])
-        };
-        call.answer(rendered(packed, json!({"frame_interval_ms":1000})));
+        match call.request["rendition_kind"].as_str().unwrap() {
+            "still" => call.answer(rendered(pack(PNG, STILL), json!({}))),
+            "sprite" => call.answer(rendered(
+                pack(JPEG, &[("sprite", b"sheet")]),
+                json!({"frame_interval_ms":1000}),
+            )),
+            _ => call.answer(rendered(Vec::new(), json!({"plays_from_source":true}))),
+        }
     }
     let token = ready_grant(&server, &browser, &file).await;
     let response = get_rendition(&server, &token, "sprite").await;
@@ -406,15 +407,33 @@ async fn render_preview_reads_failed_when_rendition_is_too_long_or_short() {
     let long = pack(PNG, &[("240", &vec![0; 4_000_000])]);
     let mut short = pack(PNG, STILL);
     short.pop();
-    for (name, bytes, attempts) in [("long.html", long, 1), ("short.html", short, 3)] {
-        let file = store_inline(&server, &agent, &task, name, HTML).await;
-        for _ in 0..attempts {
-            let call = renderer.call().await;
-            call.answer(rendered(bytes.clone(), json!({})));
-        }
+    let cases = [
+        ("long.html", long),
+        ("short.htm", short),
+        // No bytes, and no facts saying the source plays.
+        ("empty.mp3", Vec::new()),
+    ];
+    // The files go up together, so their attempts run at once.
+    let mut files = Vec::new();
+    for (name, _) in &cases {
+        files.push(store_inline(&server, &agent, &task, name, HTML).await);
+    }
+    // One attempt for the still past its bound, three for each of the others.
+    for _ in 0..7 {
+        let call = renderer.call().await;
+        let sent = &call.request["extension"];
+        let (_, bytes) = cases
+            .iter()
+            .find(|(name, _)| name.rsplit_once('.').unwrap().1 == sent)
+            .unwrap();
+        let bytes = bytes.clone();
+        call.answer(rendered(bytes, json!({})));
+    }
+    for ((name, _), file) in cases.iter().zip(files) {
         let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
         assert_eq!(body["state"], "failed", "{name}");
         assert_eq!(body["reason"], "failed", "{name}");
+        assert_eq!(body["detail"], "preview failed", "{name}");
     }
     server.stop().await;
 }
@@ -454,18 +473,18 @@ async fn office_preview_leaves_out_text_when_unscanned() {
 }
 
 /// A renderer sidecar the test drives, one call at a time.
-struct Renderer {
+pub(crate) struct Renderer {
     url: String,
     calls: mpsc::UnboundedReceiver<Call>,
 }
 
-struct Call {
-    request: Value,
+pub(crate) struct Call {
+    pub(crate) request: Value,
     reply: oneshot::Sender<Response>,
 }
 
 impl Renderer {
-    async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let (sender, calls) = mpsc::unbounded_channel();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -482,12 +501,12 @@ impl Renderer {
         Server::configured_with_users(&users, |settings| self.configure(settings)).await
     }
 
-    fn configure(&self, settings: &mut Value) {
+    pub(crate) fn configure(&self, settings: &mut Value) {
         settings["previews"]["renderer_url"] = json!(self.url);
         settings["previews"]["grant_key"] = json!(KEY_1);
     }
 
-    async fn call(&mut self) -> Call {
+    pub(crate) async fn call(&mut self) -> Call {
         timeout(TEST_TIMEOUT, self.calls.recv())
             .await
             .unwrap()
@@ -504,7 +523,7 @@ impl Call {
         self.request["grant"].as_str().unwrap()
     }
 
-    fn answer(self, response: Response) {
+    pub(crate) fn answer(self, response: Response) {
         self.reply.send(response).unwrap();
     }
 }
@@ -576,8 +595,8 @@ async fn assert_refused(server: &Server, source: &str, grant: Option<&str>) {
     assert!(problem.get("exit_code").is_none(), "{problem}");
 }
 
-/// A rendition's pack of `parts`, all of one media type, in the documented form.
-fn pack(media_type: &str, parts: &[(&str, &[u8])]) -> Vec<u8> {
+/// A rendition's pack of `parts`, in the documented form.
+pub(crate) fn pack(media_type: &str, parts: &[(&str, &[u8])]) -> Vec<u8> {
     let mut offset = 0;
     let index: Vec<Value> = parts
         .iter()
@@ -596,7 +615,7 @@ fn pack(media_type: &str, parts: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 /// A finished render: the pack in chunks, then the facts trailer.
-fn rendered(pack: Vec<u8>, facts: Value) -> Response {
+pub(crate) fn rendered(pack: Vec<u8>, facts: Value) -> Response {
     let mut trailers = HeaderMap::new();
     let facts = BASE64_URL_SAFE_NO_PAD.encode(facts.to_string());
     trailers.insert("lorebay-facts", facts.parse().unwrap());
@@ -606,6 +625,6 @@ fn rendered(pack: Vec<u8>, facts: Value) -> Response {
     ([(TRAILER, "lorebay-facts")], Body::new(body)).into_response()
 }
 
-fn refusal(status: Answer, code: &str, reason: Option<&str>) -> Response {
+pub(crate) fn refusal(status: Answer, code: &str, reason: Option<&str>) -> Response {
     (status, Json(json!({"code":code,"reason":reason}))).into_response()
 }

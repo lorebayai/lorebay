@@ -34,7 +34,7 @@ export interface FileCopy {
   size: string;
   author: FileActor;
   scanned?: boolean;
-  state?: "draft" | "final" | "superseded";
+  state?: "canceled" | "declined" | "draft" | "final" | "superseded";
   verdict?: "to review" | "delivered" | "returned" | "accepted" | "declined";
   result?: number;
   verified?: readonly Tested[];

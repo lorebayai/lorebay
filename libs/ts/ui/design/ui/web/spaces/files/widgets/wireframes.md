@@ -139,6 +139,11 @@ Story: Trim older versions.
 The dialog a space's leads open from Storage. Apart from it, a lead
 deletes one version at a time from the file view.
 
+## Latest results
+
+Latest results, here and on Home, leave out work that was declined or
+canceled. All files keeps its files.
+
 ## Latest results didn't load
 
 Stories: Latest results didn't load, and on a phone.

@@ -38,6 +38,7 @@ export function KnowledgeHeader({
   phone,
   blocked,
   canEdit,
+  newEntryInPage,
   canReview,
   query,
   root,
@@ -62,6 +63,8 @@ export function KnowledgeHeader({
   phone: boolean;
   blocked: boolean;
   canEdit: boolean;
+  /** The page shows its own "New entry", so the header leaves its button out. */
+  newEntryInPage?: boolean;
   canReview: boolean;
   query: string;
   root: boolean;
@@ -167,7 +170,7 @@ export function KnowledgeHeader({
                 }}
               />
             )}
-            {canEdit && (
+            {canEdit && !newEntryInPage && (
               <IconButton
                 className={styles.iconTool}
                 icon={Plus}

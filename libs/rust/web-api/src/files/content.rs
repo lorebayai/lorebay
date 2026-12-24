@@ -1,11 +1,11 @@
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{ByteRange, FileContentRead, read_agent_file_content};
 use lorebay_problem::ProblemDocument;
 
-use super::headers::download_headers;
+use super::headers::{download_headers, range_headers};
 use super::records::FileReadQuery;
 use super::upload::FilePath;
 use crate::WebApiState;
@@ -89,22 +89,8 @@ pub(super) async fn content<S: WebApiState>(
         .map_or(file.size, |range| range.end - range.start);
     let mut headers =
         download_headers(&file.file_name, length).map_err(|error| ApiProblem::internal(&error))?;
-    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    let status = if let Some(range) = &file.range {
-        headers.insert(
-            header::CONTENT_RANGE,
-            HeaderValue::from_str(&format!(
-                "bytes {}-{}/{}",
-                range.start,
-                range.end - 1,
-                file.size
-            ))
-            .map_err(|error| ApiProblem::internal(&error))?,
-        );
-        StatusCode::PARTIAL_CONTENT
-    } else {
-        StatusCode::OK
-    };
+    let status = range_headers(&mut headers, file.range.as_ref(), file.size)
+        .map_err(|error| ApiProblem::internal(&error))?;
     Ok((status, headers, Body::from_stream(file.bytes)).into_response())
 }
 

@@ -283,8 +283,6 @@ function isoDate(date: string) {
 }
 
 export const knowledgeDate = "2026-11-25";
-export const knowledgeSpaceLink =
-  sampleBases.web + routePath("space_link", { token: "5pg7cm3w" });
 
 const crewLines = [
   "Crew includes up to 20 users.",
@@ -1128,12 +1126,11 @@ export function knowledgeSample(state: string) {
   ].includes(state);
   const contributor = state === "contributor";
   const readOnly = state === "readonly" || state === "offline";
-  const empty = ["empty", "empty-connect"].includes(state);
+  const empty = ["empty", "empty-connect", "empty-proposed"].includes(state);
   const waiting =
     !empty &&
     ![
       "quiet",
-      "others",
       "empty",
       "viewer",
       "readonly",
@@ -1218,7 +1215,6 @@ export function knowledgeSample(state: string) {
     canEdit: !viewer && !readOnly,
     canFix: !viewer && !readOnly,
     isEmpty: empty,
-    canCopyPrompt: !viewer && !readOnly,
     ruleUse:
       state === "rules-limit" ? 82 : state === "rules-over-limit" ? 100 : 41,
   };
@@ -1375,7 +1371,6 @@ const revised: ReviewProposal = {
 
 const ownParty: ReviewProposal = {
   ...crew,
-  condition: "own-party",
   sponsor: "Elena Ortiz",
   group: "agents",
 };
@@ -1514,6 +1509,13 @@ const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
 const elenaReviewer = { kind: "person" as const, ...approvers.elena };
 
 export function initialDecisions(state: string): Record<string, Decision> {
+  if (state === "can-also-decide") return { "r34-users": { kind: "approved" } };
+  if (state === "one-left")
+    return {
+      "r34-users": { kind: "approved" },
+      "r34-phone": { kind: "approved" },
+      "r15-rule": { kind: "approved", revision: "1" },
+    };
   if (state === "review-mixed")
     return { "r34-name": { kind: "declined", reason: "Not needed" } };
   if (state === "proposal-comments-decided-viewer")
@@ -1548,27 +1550,29 @@ export function reviewFixture(state: string) {
       hiddenRules: 0,
       opening: { viewed: [] },
     };
+  if (state === "empty-proposed")
+    return {
+      queue: [newEntry],
+      initial: undefined,
+      others: [],
+      hiddenRules: 0,
+      opening: { viewed: [] },
+    };
   const example = reviewExamples[state];
-  const contributor = [
-    "contributor",
-    "review-own",
-    "review-contributor",
-  ].includes(state);
+  const contributor = ["contributor", "review-contributor"].includes(state);
   const empty = ["review-empty", "quiet", "empty", "empty-connect"].includes(
     state,
   );
   const onlyOthers = state === "others";
   const also = state === "can-also-decide";
   const available = proposals
-    .filter(
-      ({ id }) =>
-        (!contributor || id !== "R-15") && (!onlyOthers || id === "R-38"),
-    )
+    .filter(({ id }) => !contributor || id !== "R-15")
     .map((proposal) => {
       if (contributor && proposal.group === "agents") {
         return { ...proposal, condition: "own-party" as const };
       }
-      return also && proposal.id === "R-34"
+      return (also && proposal.id === "R-34") ||
+        (onlyOthers && proposal.group === "you")
         ? { ...proposal, group: "also" as const }
         : proposal;
     });

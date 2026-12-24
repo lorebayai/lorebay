@@ -19,6 +19,7 @@ export const Goal: Story = { args: { object: "goal", multiple: true } };
 export const Task: Story = { args: { object: "task" } };
 export const Answered: Story = { args: { object: "task", settled: true } };
 export const Library: Story = { args: { object: "library" } };
+export const Offer: Story = { args: { object: "task", copy: true } };
 export const Receipt: Story = {
   args: { object: "goal", initiallyAnswered: true },
 };
