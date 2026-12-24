@@ -363,6 +363,8 @@ async fn claimed_pass_waits_until_owner_checks_it() {
         );
         record(&t, &f.person, "C-1", pass()).await;
         let checked = preview(&t, &f.person).await;
+        let wording = &checked["checks"][0]["wording"]["parts"][0];
+        assert_eq!(wording["quoted"], "The release is usable", "{checked}");
         assert_eq!(checked["checks"][0]["corroboration"], "Quill says it passes");
         assert_eq!(achieve(&t, &f.person).await.state, GoalState::Achieved);
     })

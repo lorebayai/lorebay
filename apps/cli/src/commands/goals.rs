@@ -596,7 +596,7 @@ fn print_confirm_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result
         lines.push(format!(
             "{} · {} · {}",
             display_value(&check["key"]),
-            display_value(&check["wording"]),
+            attributed_text(&check["wording"]),
             display_value(&check["state_line"])
         ));
         lines.push(format!("  {}", display_value(&check["source"])));

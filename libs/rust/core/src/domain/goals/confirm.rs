@@ -15,7 +15,7 @@ use super::health;
 use super::input::invalid;
 use super::pursuit::{latest_row, pursuer_name, update_goal};
 use super::read::render;
-use super::{GoalError, GoalText, GoalTextPart, GoalWrite};
+use super::{GoalError, GoalText, GoalWrite};
 use crate::domain::agent_members::and_list;
 use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::people::people_names;
@@ -78,7 +78,7 @@ pub enum ConfirmGoalOutcome {
 #[builder(field_defaults(setter(into)))]
 struct PreviewCheck {
     key: String,
-    wording: String,
+    wording: GoalText,
     state: String,
     state_line: String,
     source: String,
@@ -518,23 +518,13 @@ async fn preview(
 fn preview_check(check: &StandingCheck) -> PreviewCheck {
     PreviewCheck {
         key: check.check.key.clone(),
-        wording: joined(&check.check.wording),
+        wording: check.check.wording.clone(),
         state: check.check.state.clone(),
         state_line: check.check.state_line.clone(),
         source: check.source(),
         evidence: check.evidence(),
         corroboration: check.corroboration.clone(),
     }
-}
-
-fn joined(text: &GoalText) -> String {
-    text.parts
-        .iter()
-        .map(|part| match part {
-            GoalTextPart::Inferred { inferred } => inferred.as_str(),
-            GoalTextPart::Quoted { quoted, .. } => quoted.as_str(),
-        })
-        .collect()
 }
 
 async fn resolve(
