@@ -96,6 +96,9 @@ pub struct Config {
     /// Least time between saves of an agent sign-in's last use: whole seconds, `1s` to `3650d`.
     #[builder(default = DEFAULT_AGENT_USE_SAVED_EVERY)]
     pub agent_use_saved_every: Duration,
+    /// Maximum spaces one setup link can name; must be positive.
+    #[builder(default = DEFAULT_SETUP_LINK_SPACE_LIMIT)]
+    pub setup_link_space_limit: usize,
     #[builder(default = Vec::new(), setter(skip))]
     diagnostics: Vec<ConfigDiagnostic>,
     #[builder(default = false, setter(skip))]
@@ -211,6 +214,12 @@ impl Config {
                 reason: "must be positive".into(),
             });
         }
+        if self.setup_link_space_limit == 0 {
+            return Err(SectionsError::Invalid {
+                key: "identity.setup_link_space_limit".into(),
+                reason: "must be positive".into(),
+            });
+        }
         Ok(())
     }
 
@@ -271,6 +280,7 @@ const DEFAULT_AGENT_SIGN_IN_RATE_LIMIT: u32 = 20;
 // A day past the unused limit, so an idle CLI sign-in ends as "unused", not "expired".
 const DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS: u64 = CLI_INACTIVITY_SECONDS + 86_400;
 const DEFAULT_REGISTRATION_RATE_LIMIT: u32 = 200;
+const DEFAULT_SETUP_LINK_SPACE_LIMIT: usize = 20;
 const DEFAULT_REGISTRATION_RATE_WINDOW_SECONDS: u64 = 3600;
 const DEFAULT_REGISTRATION_CLIENT_NAME_MAX_BYTES: usize = 256;
 const DEFAULT_REGISTRATION_REDIRECT_URI_LIMIT: usize = 4;
@@ -365,6 +375,7 @@ struct RawConfig {
     refresh_token_lifetime_seconds: u64,
     registration_client_name_max_bytes: usize,
     registration_redirect_uri_limit: usize,
+    setup_link_space_limit: usize,
     registration_redirect_uri_max_bytes: usize,
     registration_body_limit_bytes: usize,
     device_request_lifetime_seconds: u64,
@@ -396,6 +407,7 @@ impl Default for RawConfig {
             refresh_token_lifetime_seconds: base.refresh_token_lifetime_seconds,
             registration_client_name_max_bytes: base.registration_client_name_max_bytes,
             registration_redirect_uri_limit: base.registration_redirect_uri_limit,
+            setup_link_space_limit: base.setup_link_space_limit,
             registration_redirect_uri_max_bytes: base.registration_redirect_uri_max_bytes,
             registration_body_limit_bytes: base.registration_body_limit_bytes,
             device_request_lifetime_seconds: base.device_request_lifetime_seconds,
@@ -443,6 +455,7 @@ impl TryFrom<RawConfig> for Config {
             refresh_token_lifetime_seconds: raw.refresh_token_lifetime_seconds,
             registration_client_name_max_bytes: raw.registration_client_name_max_bytes,
             registration_redirect_uri_limit: raw.registration_redirect_uri_limit,
+            setup_link_space_limit: raw.setup_link_space_limit,
             registration_redirect_uri_max_bytes: raw.registration_redirect_uri_max_bytes,
             registration_body_limit_bytes: raw.registration_body_limit_bytes,
             client_metadata_documents: raw.client_metadata_documents,

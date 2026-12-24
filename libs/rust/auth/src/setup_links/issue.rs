@@ -10,6 +10,7 @@ use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use url::form_urlencoded::Serializer;
 use uuid::Uuid;
 
+use super::spaces::{check_offers, offers, stored_offers};
 use super::{NewSetupLink, SetupLinkError, SetupLinkGiven};
 use crate::domain::access::tenant_kind;
 use crate::domain::account_deletion::account_is_live_in;
@@ -109,6 +110,7 @@ async fn give_link_in(
     mut link: NewSetupLink,
     email_key: Option<String>,
 ) -> Result<SetupLinkGiven, SetupLinkError> {
+    check_offers(state, transaction, link.tenant_id, link.spaces.as_deref()).await?;
     let links = SetupLinkRepository::builder()
         .connection(transaction)
         .build();
@@ -128,7 +130,7 @@ async fn give_link_in(
                 && row.expires_at > now
                 && bound_account_is_live(transaction, &row).await? =>
         {
-            link.offer_changed |= row.role != link.role.as_str();
+            link.offer_changed |= changes_offer(&row, &link)?;
             let changed = link.offer_changed;
             let renewed = renew_link(row, &link, now, expires_at)?;
             (
@@ -154,7 +156,7 @@ async fn give_link_in(
             fill(&mut bytes).map_err(|_| anyhow::anyhow!("generate setup-link code"))?;
             let code = URL_SAFE_NO_PAD.encode(bytes);
             let code_hash = state.identity.hash_key.keyed_hash(CODE_LABEL, &code);
-            let new = new_link(link, email_key, code_hash, now, expires_at);
+            let new = new_link(link, email_key, code_hash, now, expires_at)?;
             (
                 links.insert(new).await.map_err(anyhow::Error::from)?,
                 Some(Secret::from(code)),
@@ -169,6 +171,14 @@ async fn give_link_in(
         .revision(row.revision)
         .expires_at(row.expires_at.to_utc())
         .build())
+}
+
+fn changes_offer(row: &Model, link: &NewSetupLink) -> Result<bool, SetupLinkError> {
+    let spaces_change = match &link.spaces {
+        Some(spaces) => offers(row)? != *spaces,
+        None => false,
+    };
+    Ok(spaces_change || row.role != link.role.as_str())
 }
 
 async fn bound_account_is_live(
@@ -222,6 +232,9 @@ fn renew_link(
     let mut renewed = row.into_active_model();
     renewed.role = Set(link.role.as_str().into());
     renewed.issued_by = Set(link.issued_by);
+    if let Some(spaces) = &link.spaces {
+        renewed.spaces = Set(stored_offers(spaces)?);
+    }
     renewed.expires_at = Set(expires_at.fixed_offset());
     renewed.updated_at = Set(now.fixed_offset());
     if link.offer_changed {
@@ -238,14 +251,15 @@ fn new_link(
     code_hash: String,
     now: DateTime<Utc>,
     expires_at: DateTime<Utc>,
-) -> ActiveModel {
-    ActiveModel {
+) -> Result<ActiveModel, SetupLinkError> {
+    Ok(ActiveModel {
         id: Set(Uuid::now_v7()),
         tenant_id: Set(link.tenant_id),
         role: Set(link.role.as_str().into()),
         email: Set(link.email),
         email_key: Set(email_key),
         issued_by: Set(link.issued_by),
+        spaces: Set(stored_offers(link.spaces.as_deref().unwrap_or_default())?),
         code_hash: Set(code_hash),
         revision: Set(1),
         expires_at: Set(expires_at.fixed_offset()),
@@ -253,5 +267,5 @@ fn new_link(
         signed_up_account_id: Set(None),
         created_at: Set(now.fixed_offset()),
         updated_at: Set(now.fixed_offset()),
-    }
+    })
 }
