@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { vendor } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 import { spaceRole } from "./space-members";
 
@@ -423,7 +424,7 @@ export const getSignInRequest = {
     posts_set_by: z.enum(["tool", "person"]).nullish(),
     data_terms: z.string().nullish(),
     sign_in: named.optional(),
-    agent: named.optional(),
+    agent: named.extend({ vendor: vendor.optional() }).optional(),
     name: z.string().optional(),
   }),
   surface: "oauth",
