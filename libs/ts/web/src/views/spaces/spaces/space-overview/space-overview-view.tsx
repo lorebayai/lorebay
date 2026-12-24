@@ -121,7 +121,7 @@ export type SpaceOverviewViewProps = {
     widgetKind?: string;
     people?: Pick<
       ComponentProps<typeof PeoplePanel>,
-      "records" | "spaces" | "actors" | "readerId" | "view"
+      "records" | "spaces" | "actors" | "readerId" | "view" | "failure"
     >;
     body?: ReactNode;
     footer?: ReactNode;

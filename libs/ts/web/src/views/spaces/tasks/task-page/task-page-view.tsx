@@ -402,6 +402,7 @@ function TaskPage({
           focusRoot={page}
           phone={phone}
           agent={scene.agent}
+          harness={scene.harness}
           sponsor={scene.sponsor}
           sponsorIsViewer={view.isSponsor}
           pending={view.cancelPending}

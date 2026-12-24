@@ -654,9 +654,7 @@ pub(super) fn coding_tool(code: Option<&str>, name: &str) -> &'static str {
     if let Some(&tool) = declared {
         return tool;
     }
-    // Claude Code adds its connection's name: "Claude Code (plugin:lorebay:lorebay)".
-    let name = name.split(" (").next().unwrap_or_default().trim();
-    match name.to_ascii_lowercase().as_str() {
+    match tool_base_name(name).to_ascii_lowercase().as_str() {
         "claude code" => "claude-code",
         "claude" => "claude-app",
         "codex" => "codex",
@@ -1954,6 +1952,19 @@ pub(super) fn last_use(row: &agent_sign_in::Model) -> i64 {
     wire_time(row.last_used_at.unwrap_or(row.created_at))
 }
 
+/// A tool's name without one bracketed part at its end: Claude Code adds its connection's name there.
+pub(super) fn tool_base_name(name: &str) -> &str {
+    let name = name.trim();
+    name.strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .map(|(base, part)| (base.trim_end(), part))
+        // A name that is nothing but brackets would be cut down to another such name.
+        .filter(|(base, part)| {
+            !part.contains(['(', ')']) && !(base.starts_with('(') && base.ends_with(')'))
+        })
+        .map_or(name, |(base, _)| base)
+}
+
 fn is_unused_connection(row: &agent_sign_in::Model, time: ProjectionTime<'_>) -> bool {
     time.now.saturating_sub(last_use(row)) >= time.unused
 }
@@ -2295,4 +2306,25 @@ fn disconnect_time(
         .deadline(last_use(row))
         .map_err(|error| DbErr::Custom(error.to_string()))?;
     Ok(ApiTime(stored_time(deadline)?.with_timezone(&chrono::Utc)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tool_base_name;
+
+    #[test]
+    fn tool_base_name_ignores_one_bracketed_part_at_end() {
+        for (name, base) in [
+            ("Claude Code", "Claude Code"),
+            (" Claude Code (lorebay-acme) ", "Claude Code"),
+            ("Claude Code (one) (two)", "Claude Code (one)"),
+            ("Claude Code (a (b))", "Claude Code (a (b))"),
+            ("(foo)", "(foo)"),
+            ("(foo) (bar)", "(foo) (bar)"),
+            ("() (x)", "() (x)"),
+            ("(beta) Tool (x)", "(beta) Tool"),
+        ] {
+            assert_eq!(tool_base_name(name), base, "{name}");
+        }
+    }
 }

@@ -202,6 +202,7 @@ export type OverviewBody =
         | "historicalArrivals"
         | "arrivals"
         | "today"
+        | "atLeast"
         | "readerId"
         | "spaceId"
         | "state"
@@ -1295,7 +1296,7 @@ export function OverviewWidgetFrame({
       />
     );
   // The timeline keeps its date axis behind a loading or failed state, so the plain frame draws those.
-  if (!preview && !pending && data.type === "deadlines" && data.records.length)
+  if (!preview && !pending && data.type === "deadlines")
     return (
       <Deadlines
         {...frame}

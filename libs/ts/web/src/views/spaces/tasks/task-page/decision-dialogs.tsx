@@ -22,7 +22,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Name, Who } from "./frame";
+import { Who } from "./frame";
 import css from "./decision-dialogs.module.css";
 
 export function AskForReview({
@@ -73,6 +73,7 @@ export function CancelTaskDialog({
   focusRoot,
   phone,
   agent,
+  harness,
   sponsor,
   sponsorIsViewer,
   pending = false,
@@ -86,6 +87,7 @@ export function CancelTaskDialog({
   focusRoot: RefObject<HTMLElement | null>;
   phone: boolean;
   agent: string;
+  harness?: string;
   sponsor: string;
   sponsorIsViewer: boolean;
   pending?: boolean;
@@ -124,7 +126,7 @@ export function CancelTaskDialog({
     )?.[1];
   const consequence = (
     <>
-      Closes the task. <Name name={agent} /> can keep working.{" "}
+      Closes the task. {agent} can keep working.{" "}
       {sponsorIsViewer ? (
         "You are told\u00a0why."
       ) : (
@@ -167,7 +169,8 @@ export function CancelTaskDialog({
       description={
         <span className={css.cancelDescription}>
           <span className={css.people}>
-            <Who name={agent} size="sm" /> for <Who name={sponsor} size="sm" />
+            <Who name={agent} size="sm" harness={harness} /> for{" "}
+            <Who name={sponsor} size="sm" />
           </span>
           {preview ? (
             <span ref={sentence} className={css.preview} tabIndex={-1}>

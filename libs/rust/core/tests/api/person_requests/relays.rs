@@ -2,13 +2,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use lorebay_core::{
-    ActorChannel, Caller, DecisionTarget, Event, KnowledgeChanges, KnowledgeTarget,
-    KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput, NotMeRead, NotMeRequestInput,
-    PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestRejection,
-    PersonRequestSource, PersonRequestTarget, Position, RelaySignIn, RelayVendor, RequestAnswer,
-    SpaceRole, VersionedKnowledgeTarget, add_pin, answer_request, answer_request_in_namespace,
-    delete_knowledge_entry, not_me_knowledge, not_me_request, read_events, read_not_me_states,
-    read_person_request, reject_person_request, submit_person_request, withdraw_person_request,
+    ActorChannel, Caller, DecisionTarget, Event, KnowledgeChanges, KnowledgeProposalFilters,
+    KnowledgeTarget, KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput, NotMeRead,
+    NotMeRequestInput, PageOptions, PersonRequest, PersonRequestContent, PersonRequestError,
+    PersonRequestRejection, PersonRequestSource, PersonRequestTarget, Position, RelaySignIn,
+    RelayVendor, RequestAnswer, SpaceRole, VersionedKnowledgeTarget, add_pin, answer_request,
+    answer_request_in_namespace, delete_knowledge_entry, list_knowledge_proposals,
+    not_me_knowledge, not_me_request, read_events, read_not_me_states, read_person_request,
+    reject_person_request, submit_person_request, withdraw_person_request,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -1076,7 +1077,20 @@ async fn take_back_restored_entry_after_later_edit(fixture: &Fixture) {
     assert_eq!(taken_back.request.details.status.as_str(), "pending");
     assert_eq!(proposal.action, lorebay_core::PersonRequestAction::Delete);
     assert_eq!(proposal.base_version, Some(3));
-    assert_eq!(proposal.outdated, Some(true));
+    assert_eq!(proposal.outdated, Some(false));
+    let offered = proposal.decisions.iter().map(|d| d.operation.as_str());
+    assert_eq!(offered.collect::<Vec<_>>(), ["dismiss_knowledge"]);
+    assert!(!listed_as_viewed(&state, &fixture.person).await);
+}
+
+/// Whether the space's one open review counts as viewed.
+async fn listed_as_viewed(state: &LibraryState, caller: &Caller) -> bool {
+    let page = PageOptions::new(None, None).unwrap();
+    let filters = KnowledgeProposalFilters::default();
+    let listed = list_knowledge_proposals(state, caller, SPACE, page, filters)
+        .await
+        .unwrap();
+    listed.page.items[0].proposals[0].viewed
 }
 
 #[tokio::test]

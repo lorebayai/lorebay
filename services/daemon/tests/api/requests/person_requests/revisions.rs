@@ -457,7 +457,7 @@ async fn assert_waiting_rule_approval(
         assert!(
             waiting["detail"]
                 .as_str()
-                .is_some_and(|d| d.contains("step-up"))
+                .is_some_and(|d| d.contains("can't be approved here"))
         );
         assert!(waiting.get("destination").is_none());
         let own = namespace_path(&format!("/requests/{request_id}"));

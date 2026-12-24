@@ -127,7 +127,9 @@ async fn create_space_leaves_nothing_when_the_join_is_refused() {
 
     policy.refuses.store(true, Ordering::SeqCst);
     let before = space_names(internal, &alice).await;
-    let refused = create_over_http(public, &agent, &Uuid::now_v7().to_string(), 403).await;
+    // Another name with the same address: the same name would answer the space already there.
+    let again = ("Over, HTTP", Uuid::now_v7().to_string());
+    let refused = create_named_over_http(public, &agent, again, 403).await;
     assert_eq!(refused["code"], "test.join_refused");
     assert_eq!(space_names(internal, &alice).await, before);
 
@@ -155,8 +157,17 @@ async fn planner(
 }
 
 async fn create_over_http(public: SocketAddr, agent: &str, key: &str, status: u16) -> Value {
+    create_named_over_http(public, agent, ("Over HTTP", key.to_owned()), status).await
+}
+
+async fn create_named_over_http(
+    public: SocketAddr,
+    agent: &str,
+    (name, key): (&str, String),
+    status: u16,
+) -> Value {
     let headers = format!("Authorization: Bearer {agent}\r\nIdempotency-Key: {key}\r\n");
-    let body = json!({"name":"Over HTTP"}).to_string();
+    let body = json!({"name":name}).to_string();
     let response = request_headers(public, "POST", SPACES, &body, &headers).await;
     mounted_body(&response, status)
 }

@@ -42,6 +42,7 @@ pub(crate) enum ToolName {
     GetSpace,
     GetTask,
     GetTaskHistory,
+    JoinGoal,
     LinkFile,
     ListArrivals,
     ListFiles,
@@ -97,6 +98,7 @@ impl ToolName {
             Self::GetSpace => "get_space",
             Self::GetTask => "get_task",
             Self::GetTaskHistory => "get_task_history",
+            Self::JoinGoal => "join_goal",
             Self::LinkFile => "link_file",
             Self::ListArrivals => "list_arrivals",
             Self::ListFiles => "list_files",
@@ -153,7 +155,11 @@ pub(crate) fn tool_target(
     };
     let arg = |key: &str| tool_argument(arguments, key);
     match name {
-        ToolName::AddFinding | ToolName::GetGoal | ToolName::PursueGoal | ToolName::ReleaseGoal => {
+        ToolName::AddFinding
+        | ToolName::GetGoal
+        | ToolName::JoinGoal
+        | ToolName::PursueGoal
+        | ToolName::ReleaseGoal => {
             arg("goal_id").map(|id| OwnedCallTarget::Object(TargetKind::Goal, id))
         }
         ToolName::ListGoals => {
@@ -261,6 +267,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         goals::get_goal(),
         goals::list_goals(),
         goals::pursue_goal(),
+        goals::join_goal(),
         goals::release_goal(),
         goals::add_finding(),
         knowledge::get_knowledge(),
@@ -300,7 +307,7 @@ fn list_spaces() -> (ToolName, Tool) {
 fn list_arrivals() -> (ToolName, Tool) {
     tool(
         ToolName::ListArrivals,
-        "List what arrived for this session since its last call: handoffs, answers, withdrawals, acceptances, returns and declines, cancellations, goal changes, drops and releases, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
+        "List what arrived for this session since its last call: handoffs, answers, withdrawals, acceptances, returns and declines, cancellations, goal changes, goal check changes, goal drops and releases, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
         json!({"seen":{"type":"string", "format":"uuid", "description":"Last arrival id received by this session."}}),
         &[],
         true,
@@ -551,7 +558,7 @@ fn task_note_schema() -> Value {
 fn start_task() -> (ToolName, Tool) {
     tool(
         ToolName::StartTask,
-        "Start a parentless Working task and hold it with a live claim. Takes space_id from list_spaces, a nonempty title (1-200 chars), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
+        "Record a job before you do it: one with a result someone may want later, not a quick question. Start a parentless Working task and hold it with a live claim. Takes space_id from list_spaces, a nonempty title (1-200 chars), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
         json!({
             "space_id": space_id(),
             "title": task_title_schema(),
@@ -675,7 +682,7 @@ fn change_task() -> (ToolName, Tool) {
 fn finish_task() -> (ToolName, Tool) {
     tool(
         ToolName::FinishTask,
-        "End a held Working or Waiting task as done or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). For done, pass optional result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {file (file ID), version, lines {start, end}, quote}: lines of one of the task's Markdown, plain text, code, JSON or CSV files at the version the result gives; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch or task.passage_out_of_range.",
+        "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). For done, pass optional result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {file (file ID), version, lines {start, end}, quote}: lines of one of the task's Markdown, plain text, code, JSON or CSV files at the version the result gives; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch or task.passage_out_of_range.",
         json!({
             "task_id":{"type":"string"},
             "state":{"type":"string", "enum":["done", "failed"]},

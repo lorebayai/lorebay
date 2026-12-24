@@ -148,7 +148,12 @@ export type CheckState = "passed" | "claimed" | "failed" | "unchecked";
 export interface TestedOutcome {
   id: string;
   pass: boolean;
-  by: { kind: "agent" | "person"; id: string; name: string };
+  by: {
+    kind: "agent" | "person";
+    id: string;
+    name: string;
+    harness?: string;
+  };
   at: string;
   evidence?: string;
   note?: string;
@@ -162,7 +167,9 @@ export interface Tested {
   stateLine?: string;
   claimedOutcome?: "pass" | "fail" | "not_run";
   claimedBy?: string;
+  claimHarness?: string;
   who?: string;
+  harness?: string;
   when?: string;
   words?: string;
   evidence?: string;
@@ -178,6 +185,7 @@ export interface Fact {
   keepSub?: boolean;
   href?: string;
   who?: string;
+  harness?: string;
   figure?: "off" | "on" | "versions" | "day";
 }
 
@@ -199,6 +207,7 @@ export interface Ask {
   /** Explicitly whether server decisions allow the reader to decide now. */
   canDecide?: boolean;
   who: string;
+  harness?: string;
   /** Shown instead of `who`, whose mark it keeps. */
   name?: string;
   verb: string;
@@ -241,6 +250,7 @@ export interface Scene {
   space: string;
   viewer: string;
   agent: string;
+  harness?: string;
   sponsor: string;
   role?: "owner" | "admin" | "contributor" | "viewer";
   abandonable?: boolean;
@@ -287,9 +297,7 @@ export function isUnrequestedDelivery(
 
 export interface TaskActor {
   initials?: string;
-  /** Set for an agent, whose tool may not be known. */
   agent?: boolean;
-  harness?: string;
   tint?: 1 | 2 | 3;
 }
 

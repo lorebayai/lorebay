@@ -117,6 +117,10 @@ pub struct ReviewTaskResult {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub say: Option<String>,
+    /// The review request's web address, given with `say`.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
     #[serde(skip)]
     pub task_random_id: Uuid,
     #[serde(skip)]
@@ -128,14 +132,15 @@ pub(super) enum ReviewAskOutcome {
     Opened {
         request: Box<space_person_request::Model>,
         say: Option<String>,
+        address: Option<String>,
     },
 }
 
 impl ReviewAskOutcome {
-    pub(super) fn into_say(self) -> Option<String> {
+    pub(super) fn into_words(self) -> (Option<String>, Option<String>) {
         match self {
-            Self::NoReviewerYet => None,
-            Self::Opened { say, .. } => say,
+            Self::NoReviewerYet => (None, None),
+            Self::Opened { say, address, .. } => (say, address),
         }
     }
 }
@@ -324,12 +329,14 @@ pub(super) async fn ask_task_review(
         &caller.tenant_id,
         (refs, metadata),
     );
-    let say = waiting_words(write, caller, &row, RequestWordClass::Look)
+    let (say, address) = waiting_words(write, caller, &row, RequestWordClass::Look)
         .await
-        .map_err(anyhow::Error::from)?;
+        .map_err(anyhow::Error::from)?
+        .unzip();
     Ok(ReviewAskOutcome::Opened {
         request: Box::new(row),
         say,
+        address,
     })
 }
 
@@ -672,7 +679,11 @@ async fn build_review_result(
 ) -> Result<ReviewTaskResult, TaskError> {
     let key = format_key(KeyKind::Task, task.number);
     match outcome {
-        ReviewAskOutcome::Opened { request, say } => {
+        ReviewAskOutcome::Opened {
+            request,
+            say,
+            address,
+        } => {
             let projected = person_request_result(
                 &caller.tenant_id,
                 Some(caller),
@@ -693,6 +704,7 @@ async fn build_review_result(
                 .review_reason(None)
                 .request(Some(projected))
                 .say(say)
+                .address(address)
                 .task_random_id(task.random_id)
                 .request_id(Some(request.id))
                 .build())

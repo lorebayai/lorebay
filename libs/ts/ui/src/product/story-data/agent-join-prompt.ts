@@ -1,8 +1,4 @@
-import {
-  examplePluginCommands,
-  exampleServerOrigin,
-  namespaceMcpAddress,
-} from "./agent-connection";
+import { exampleServerOrigin, namespaceMcpAddress } from "./agent-connection";
 
 export const exampleJoinCodes = {
   crew: "crew-48q",
@@ -19,7 +15,7 @@ export function exampleAgentJoinPrompt(
 ) {
   const address = namespaceMcpAddress(exampleServerOrigin, namespace.slug);
   const page = `${exampleServerOrigin}/agents?namespace=${namespace.slug}`;
-  return `Please join my Lorebay space ${space.slug} in ${namespace.slug}: call join_space of the Lorebay connection at ${address} with code ${code}. If it asks for a name, call it again with the name of the tool you run in, such as "Claude Code"; if you hear that it's taken, add a number. Keep what you learn there out of other organizations. If you have no such connection or no join_space tool, Lorebay isn't connected here for ${namespace.slug}. Don't set it up yourself: tell me to open ${page} and connect this tool there.`;
+  return `Please join my Lorebay space ${space.slug} in ${namespace.slug}: call join_space of the Lorebay connection at ${address} with code ${code}. If it asks for a name, call it again with the name of the tool you run in, such as "Claude Code". If Lorebay answers that the name is taken, do what its answer says; if it says the vendor does not match (another tool holds that name), ask me for a name. Keep what you learn there out of other organizations. If you have no such connection or no join_space tool, Lorebay isn't connected here for ${namespace.slug}. Don't set it up yourself: tell me to open ${page} and connect this tool there.`;
 }
 
 export function exampleConnectMessage(
@@ -30,10 +26,14 @@ export function exampleConnectMessage(
 ) {
   const address = namespaceMcpAddress(exampleServerOrigin, namespace.slug);
   const name = tool === "codex" ? "Codex" : "Claude Code";
+  const add =
+    tool === "codex"
+      ? `codex mcp add lorebay --url '${address}'`
+      : `claude mcp add --transport http --scope user lorebay-${namespace.slug} '${address}'`;
   return [
     `Please connect ${name} to Lorebay and join my space "${space.slug}". Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, ${exampleServerOrigin}.`,
-    `1. Install Lorebay's plugin and add its connection.\n${examplePluginCommands(address)[tool]}`,
+    `1. Add the connection.\n${add}`,
     `2. When I've signed in, call join_space with code ${code}.`,
-    "Do only these steps. If one fails, stop and tell me why.",
+    "Do only these steps. If one is refused, by me or by a safety check, tell me in one sentence what was refused, don't try it again or another way, and go on with the steps that don't need it. If none are left, stop.",
   ].join("\n\n");
 }

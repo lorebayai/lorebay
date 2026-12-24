@@ -197,7 +197,7 @@ async fn approve_knowledge_records_nothing_when_relay_is_refused() {
     .await;
     assert_eq!(error["code"], "request.relay_not_allowed");
     let detail = error["detail"].as_str().unwrap();
-    assert!(detail.contains("Nobody can approve a Rule change") && !detail.contains("http"));
+    assert!(detail.contains("Rule changes can't be approved here yet") && !detail.contains("http"));
     assert_pending_approval(&server, &sam, &rule).await;
     let kit = authorize_for(&server, &sam, "Kit").await;
     let task = tasks::create(&server, &kit, "team", "Kit's proposal").await;
@@ -905,9 +905,15 @@ async fn approve_request_takes_browser_click_and_decline_request_records_relay()
     let asked = call(&server, &harbor, "ask_approval", ask.clone()).await;
     let id = asked["id"].as_str().unwrap();
     let link = format!("/team/team/requests/{}", asked["key"].as_str().unwrap());
-    assert!(asked["say"].as_str().unwrap().contains(&link));
+    assert!(
+        asked["address"].as_str().unwrap().ends_with(&link),
+        "{asked}"
+    );
     let repeated = call(&server, &harbor, "ask_approval", ask).await;
-    assert!(repeated["say"].as_str().unwrap().contains(&link));
+    assert!(
+        !repeated["say"].as_str().unwrap().contains(&link),
+        "{repeated}"
+    );
     let path = format!("{}/approve", by_key(id));
     let quoted = json!({"quote":WORDS});
     let refused = assert_problem(

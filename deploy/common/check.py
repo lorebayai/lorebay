@@ -31,6 +31,7 @@ assert rows == [
     ('"~^/previews/[^/]+/pages/[^/]+/strip$"', '"/previews/{token}/pages/{n}/strip"'),
     ('"~^/previews/[^/]+/sprite$"', '"/previews/{token}/sprite"'),
     ('"~^/previews/[^/]+/media$"', '"/previews/{token}/media"'),
+    ('"~^/previews/[^/]+/live$"', '"/previews/{token}/live"'),
     ('"~^/previews/"', "unmatched"),
 ], rows
 assert re.search(r"log_format lorebay_redacted [^;]*\$lorebay_logged_uri\b", rendered), "log_format"

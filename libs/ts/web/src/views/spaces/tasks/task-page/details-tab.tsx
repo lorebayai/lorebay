@@ -123,7 +123,12 @@ export function DetailsTab({ view }: { view: TaskView }) {
           name: "Next step",
           meta: "Stated",
           body: details.next && (
-            <Says words={details.next} about="" agent={view.scene.agent} />
+            <Says
+              words={details.next}
+              about=""
+              agent={view.scene.agent}
+              harness={view.scene.harness}
+            />
           ),
         },
         {
@@ -134,7 +139,12 @@ export function DetailsTab({ view }: { view: TaskView }) {
             <ul>
               {details.decisions.map((words, index) => (
                 <li key={words}>
-                  <Says words={words} about="" agent={view.scene.agent} />
+                  <Says
+                    words={words}
+                    about=""
+                    agent={view.scene.agent}
+                    harness={view.scene.harness}
+                  />
                   <WhenAppeared view={view} id={`decision-${String(index)}`} />
                 </li>
               ))}
@@ -153,6 +163,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
                 words={entry}
                 about=""
                 agent={view.scene.agent}
+                harness={view.scene.harness}
               />
             )),
         },
@@ -168,6 +179,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
                     words={reviewerQuestion}
                     about=" asks you"
                     agent={view.scene.agent}
+                    harness={view.scene.harness}
                   />
                   <WhenAppeared view={view} id="question" />
                 </>
@@ -178,6 +190,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
                   words={entry}
                   about=""
                   agent={view.scene.agent}
+                  harness={view.scene.harness}
                 />
               ))}
             </>

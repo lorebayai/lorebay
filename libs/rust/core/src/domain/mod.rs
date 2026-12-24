@@ -40,6 +40,7 @@ pub use inbox_tasks::*;
 pub use join_prompt_connect::JOIN_PROMPT_TOOLS;
 pub(crate) use knowledge::display_name_or_derived;
 pub use knowledge::*;
+pub use knowledge_diff::*;
 mod knowledge_diff;
 pub use knowledge_error::*;
 pub use knowledge_history::*;
@@ -119,8 +120,8 @@ pub use space_rows_purge::{
 };
 pub(crate) use space_state::{ArchiveRule, archive_rule};
 pub use space_state::{SpaceEntry, open_space};
-pub(crate) use spaces::build_space;
 pub use spaces::*;
+pub(crate) use spaces::{build_space, created_join_waiting};
 pub use task_access::TaskAccessError;
 pub use task_endings::*;
 pub use task_filter::*;
@@ -182,7 +183,9 @@ pub enum CallerError {
     AgentNoSpace(String),
     #[error("Not found")]
     AgentNotFound,
-    #[error("Choose an agent with get_session_start before calling this operation.")]
+    #[error(
+        "Choose an agent with get_session_start, then pass its agent_id and your session_id on this call."
+    )]
     AgentNotNamed,
     #[error("An agent is required")]
     AgentRequired,
@@ -344,6 +347,7 @@ mod task_input;
 mod task_leases;
 mod task_links;
 mod task_list;
+mod task_marks;
 mod task_outline;
 mod task_passages;
 mod task_result_sections;

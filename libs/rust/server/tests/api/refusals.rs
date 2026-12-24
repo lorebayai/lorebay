@@ -600,6 +600,7 @@ async fn base_prefix_outside_reserved_roots_fails_startup_with_its_key() {
 async fn overlapping_bases_fail_startup_with_both_keys() {
     let fixture = Fixture::new().await;
     assert_discovery_mcp_collision(&fixture).await;
+    assert_shared_preview_origins(&fixture).await;
     for (bases, first, second) in [
         (
             json!({"mcp":"http://127.0.0.1:8080/oauth/authorize"}),
@@ -651,6 +652,21 @@ async fn overlapping_bases_fail_startup_with_both_keys() {
         drop(Server::builder(config).build().await.unwrap());
     }
     fixture.close().await;
+}
+
+async fn assert_shared_preview_origins(fixture: &Fixture) {
+    for (bases, first) in [
+        (
+            json!({"web":"https://lorebay.test/web", "previews":"https://lorebay.test/previews"}),
+            "web",
+        ),
+        (
+            json!({"api":"https://lorebay.test/api", "previews":"https://lorebay.test/previews"}),
+            "api",
+        ),
+    ] {
+        assert_base_overlap(fixture, bases, [first, "previews"]).await;
+    }
 }
 
 async fn assert_base_overlap(fixture: &Fixture, bases: Value, keys: [&str; 2]) {

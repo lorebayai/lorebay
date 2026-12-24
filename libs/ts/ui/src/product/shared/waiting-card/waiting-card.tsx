@@ -27,13 +27,16 @@ export interface WaitingAction {
 
 export function WaitingNotice({
   heading,
+  label = heading,
   children,
 }: {
   heading: string;
+  /** Names the region where another card on the page has the same heading. */
+  label?: string;
   children: ReactNode;
 }) {
   return (
-    <section className={styles.card} aria-label={heading} data-waiting-card="">
+    <section className={styles.card} aria-label={label} data-waiting-card="">
       <p className={styles.heading}>{heading}</p>
       {children}
     </section>
