@@ -28,6 +28,16 @@ pub struct LiveOpen {
     pub live_view_id: Option<Uuid>,
 }
 
+/// A space member shown as having a task open, with the role they act with.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskViewer {
+    pub id: Uuid,
+    pub username: String,
+    pub name: String,
+    pub role: SpaceRole,
+}
+
 /// Resolves the namespace, optional space, and optional live-view task in one read snapshot.
 pub async fn resolve_live_open(
     state: &LibraryState,
@@ -165,16 +175,6 @@ pub async fn resolve_viewer_scopes_in_namespace(
         .await
 }
 
-/// A space member shown as having a task open, with the role they act with.
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct TaskViewer {
-    pub id: Uuid,
-    pub username: String,
-    pub name: String,
-    pub role: SpaceRole,
-}
-
 /// Resolves the task named on a presence route and the members among those `present` lists for it,
 /// none when the policy refuses `list_members`.
 /// `present` runs inside the read: it must answer from memory, synchronously, with no database work.
@@ -207,33 +207,6 @@ pub async fn resolve_task_viewer(
             Ok((id, people))
         })
         .await
-}
-
-async fn member_viewers(
-    handle: OperationHandle<'_>,
-    task: &space_task::Model,
-    mut ids: Vec<Uuid>,
-) -> Result<Vec<TaskViewer>, TaskError> {
-    ids.sort_unstable();
-    ids.dedup();
-    let people = MemberRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .active_space_viewers(task.tenant_id, task.space_id, &ids)
-        .await?;
-    people
-        .into_iter()
-        .map(|(id, username, name, role)| {
-            let role = SpaceRole::try_from(role.as_str())
-                .map_err(|error| DbErr::Type(error.to_string()))?;
-            Ok(TaskViewer::builder()
-                .id(id)
-                .username(username)
-                .name(name)
-                .role(role)
-                .build())
-        })
-        .collect()
 }
 
 /// A record as erasure scopes and the caller policy each name it.
@@ -378,6 +351,33 @@ pub(super) async fn can_read_live_task(
 }
 
 const MAX_VIEWER_IDS: usize = 20;
+
+async fn member_viewers(
+    handle: OperationHandle<'_>,
+    task: &space_task::Model,
+    mut ids: Vec<Uuid>,
+) -> Result<Vec<TaskViewer>, TaskError> {
+    ids.sort_unstable();
+    ids.dedup();
+    let people = MemberRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .active_space_viewers(task.tenant_id, task.space_id, &ids)
+        .await?;
+    people
+        .into_iter()
+        .map(|(id, username, name, role)| {
+            let role = SpaceRole::try_from(role.as_str())
+                .map_err(|error| DbErr::Type(error.to_string()))?;
+            Ok(TaskViewer::builder()
+                .id(id)
+                .username(username)
+                .name(name)
+                .role(role)
+                .build())
+        })
+        .collect()
+}
 
 async fn require_live_task(
     state: &LibraryState,
