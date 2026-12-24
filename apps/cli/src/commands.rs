@@ -26,6 +26,7 @@ mod person_requests;
 mod pins;
 mod profile;
 mod records;
+mod request_words;
 mod search;
 mod space_members;
 mod space_use;

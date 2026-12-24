@@ -829,7 +829,7 @@ fn verdict_lines(verdicts: &Value) -> Option<Field> {
     Some(Field::Multiline("Verdicts", format!("\n  {lines}")))
 }
 
-fn multiline_indent(text: &str) -> String {
+pub(super) fn multiline_indent(text: &str) -> String {
     text.replace('\n', "\n  ")
 }
 

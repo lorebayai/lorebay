@@ -69,7 +69,7 @@ async fn person_request_create_submits_pending_person_request() {
     assert_person_request_fields(&shown, &person_request, "guide.md");
     let text = String::from_utf8(shown.stdout).unwrap();
     assert!(text.contains("Proposed summary: Summary\\n\\t\\u{1b}[31m\n"));
-    assert!(text.contains("Content: # Guide\n\t**source**\\r\\u{1b}[31m\\u{9b}\n"));
+    assert!(text.contains("Content: # Guide\n  \t**source**\\r\\u{1b}[31m\\u{9b}\n"));
     assert!(!text.contains(['\u{1b}', '\r', '\u{9b}']));
     assert_eq!(
         knowledge_json(&server, &["list", "--space", &space]).await,
@@ -1196,6 +1196,50 @@ async fn request_answer_records_option_and_resumes_after_last_request() {
             .await,
     );
     assert_eq!(body(&server.run(&read).await)["state"], "working");
+}
+
+#[tokio::test]
+async fn request_show_prints_question_in_its_words() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Writer").await;
+    let input = json!({"question":"Which release?\nStatus: answered","options":[{"label":"Hold"}]});
+    let asked = ask_request(&server, &space, &agent, ("ask", input)).await;
+    let key = asked["key"].as_str().unwrap();
+    let option = asked["words"]["options"][0]["id"].as_str().unwrap();
+    let output = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout);
+    let question = "\nQuestion: Which release?\n  Status: answered\n";
+    assert!(text.contains(question), "{text}");
+    assert!(
+        text.contains(&format!("\nOption: Hold · {option}\n")),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn request_show_says_where_approval_is_clicked() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Writer").await;
+    let value = json!({"name":"Amount","value":"40 EUR\nStatus: approved"});
+    let input = json!({"action":"Pay the invoice","values":[value]});
+    let asked = ask_request(&server, &space, &agent, ("ask-approval", input)).await;
+    let key = asked["key"].as_str().unwrap();
+    let output = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout);
+    let action = "\nAsks to do, in its own words: Pay the invoice\n";
+    assert!(text.contains(action), "{text}");
+    let values = "\n  Amount: 40 EUR\n    Status: approved\n";
+    assert!(text.contains(values), "{text}");
+    let link = format!("{}/team/{space}/requests/{key}", server.url);
+    let note = format!("\nNote: Only a click in your browser approves {key}: {link}.");
+    assert!(text.contains(&note), "{text}");
+    assert!(!text.contains("request approve"), "{text}");
 }
 
 #[tokio::test]
