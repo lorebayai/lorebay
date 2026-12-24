@@ -17,6 +17,19 @@ its own content.
 
 Story: Home, a first visit.
 
+## With a space and no tool
+
+A person with a space and no tool signed in gets the same Connect your AI card
+where Get started stands, below Waiting on you while a request waits. A Viewer
+never gets it, and a shown invitation keeps Get started there instead. A tool
+connected from the card leaves its next step there until the person leaves
+Home.
+
+Stories in Storybook
+
+- Connect your AI with a space
+- Connect your AI with a space on a phone
+
 ## Home, a Viewer's first visit
 
 Noor Haddad starts on Follow along. The heading says where Crew launch
@@ -113,7 +126,7 @@ Stories in Storybook
 A person who may create a space, with no tool signed in, gets the
 [Connect your AI card](../../../spaces/requests/waiting-on-you/wireframes.md#connect-your-ai)
 in place of the lines below, with the server's line under it, on their own
-Home or an org's. On a phone the card gives Home's address to open on the
+Home or an org's. On a phone the card gives a short address to type on the
 computer. With a tool signed in, Home shows the card's next step.
 
 Otherwise, in an org, Home offers the org's spaces when one is open to join, or

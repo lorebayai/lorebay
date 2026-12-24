@@ -106,8 +106,10 @@ export interface HomeClientProps {
   canBrowseSpaces: boolean;
   /** The admin a person in no space is told to ask. */
   owner?: { name: string; username: string };
-  /** What a person in no space starts at, where it applies. */
+  /** The card that connects the reader's AI, or its next step, where Home offers it. */
   connect?: Connect;
+  /** A read behind the card failed, so this render can't say whether it shows. */
+  connectUnread?: boolean;
   /** The Host's banner, such as a waiting invitation. */
   inboxBanner?: ReactNode;
   /** The Host's content below a personal Home with no card. */
@@ -211,6 +213,7 @@ export function HomeClient({
   canBrowseSpaces,
   owner,
   connect,
+  connectUnread,
   inboxBanner,
   homeEmpty,
   inboxEmpty,
@@ -226,6 +229,19 @@ export function HomeClient({
   const [served, setServed] = useState(layout);
   const [editing, setEditing] = useState<Editing>();
   const [showSetup, setShowSetup] = useState(setupLine);
+  const [stepsOpen, setStepsOpen] = useState(false);
+  const [held, setHeld] = useState({ connect, inboxEmpty });
+  // A failed read, or an arrival while its steps are open, must not take the card away.
+  if (
+    connect
+      ? held.connect !== connect
+      : held.connect && !connectUnread && !stepsOpen
+  )
+    setHeld({ connect, inboxEmpty });
+  const [hadCard, setHadCard] = useState(() => connect?.state.kind === "card");
+  if (!hadCard && held.connect?.state.kind === "card") setHadCard(true);
+  // With a space, a tool signed in earlier leaves Home to Get started.
+  const start = mode !== "ready" || hadCard ? held.connect : undefined;
   if (served !== layout) {
     setServed(layout);
     if (layout.revision > saved.revision) setSaved(layout);
@@ -502,15 +518,20 @@ export function HomeClient({
       inboxBanner={inboxBanner}
       homeEmpty={homeEmpty}
       emptyCard={
-        connect && (
+        start && (
           <ConnectAi
-            data={connect}
+            data={start}
             webBase={webBase}
             released={frame.released}
+            restrictedTo={frame.restrictedTo}
             phone={phone}
             route="home"
-            line={inboxEmpty}
-            secondary={Boolean(inboxBanner)}
+            line={held.inboxEmpty}
+            onSteps={setStepsOpen}
+            secondary={
+              Boolean(inboxBanner) ||
+              (mode === "ready" && reads.queue.length > 0)
+            }
           />
         )
       }
