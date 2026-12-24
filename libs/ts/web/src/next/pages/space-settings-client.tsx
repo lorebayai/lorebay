@@ -1258,7 +1258,10 @@ export function SpaceSettingsClient({
                         {" "}
                         ·{" "}
                         <time dateTime={space.archivedAt}>
-                          {formats(locale, timeZone).date(space.archivedAt, new Date())}
+                          {formats(locale, timeZone).date(
+                            space.archivedAt,
+                            new Date(),
+                          )}
                         </time>
                       </>
                     )}

@@ -305,7 +305,9 @@ function projectAgent(
     ...(joinedIso
       ? { joined: formats(locale, timeZone).date(joinedIso, clock) }
       : {}),
-    ...(leftIso ? { left: formats(locale, timeZone).date(leftIso, clock) } : {}),
+    ...(leftIso
+      ? { left: formats(locale, timeZone).date(leftIso, clock) }
+      : {}),
   };
 }
 
