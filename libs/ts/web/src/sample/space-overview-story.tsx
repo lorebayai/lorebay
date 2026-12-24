@@ -1637,7 +1637,7 @@ function OverviewStory({
         ? {
             count: 1,
             onOpen: () => {
-              setDecision(true);
+              openRecord("waiting");
             },
           }
         : undefined,
