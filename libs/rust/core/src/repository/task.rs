@@ -31,6 +31,7 @@ use crate::domain::stored::{stored_id, stored_time};
 use crate::domain::{
     GroupPosition, GroupQuery, LapseCursor, TaskGroup, TaskReviewState, TaskState,
 };
+use crate::entity::space_checkpoint as checkpoint;
 use crate::entity::space_person_request as request;
 use crate::entity::space_task::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{space, space_hold as hold};
@@ -58,6 +59,21 @@ pub(crate) struct NamespaceTaskQuery<'a> {
     /// Also lists these tasks while their result stays returned or declined.
     #[builder(default = &[])]
     pub sent_back: &'a [Uuid],
+}
+
+/// The tasks of one space with a new checkpoint or finished result that isn't a Session's own.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct NewsTasks<'a> {
+    pub space_id: Uuid,
+    pub since: DateTimeWithTimeZone,
+    pub agent_id: Uuid,
+    /// The tasks the Session holds.
+    pub held: &'a [Uuid],
+    /// Matches the tasks that share a goal or a parent with a held one.
+    pub linked: Condition,
+    pub linked_only: bool,
+    pub limit: u64,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -580,6 +596,66 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             query = query.lock(lock);
         }
         query.all(self.connection).await
+    }
+
+    pub async fn held_by_session(
+        &self,
+        (space_id, person_id): (Uuid, Uuid),
+        agent_id: Uuid,
+        (sign_in_id, session_key): (Uuid, &str),
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::PersonId.eq(person_id))
+            .filter(Column::State.is_in(["working", "waiting"]))
+            .filter(Column::Holder.eq(agent_id))
+            .filter(Column::HoldingSignInId.eq(sign_in_id))
+            .filter(Column::HoldingSessionKey.eq(session_key))
+            .all(self.connection)
+            .await
+    }
+
+    /// The linked tasks first, then the most recently worked on.
+    pub async fn with_news_since(&self, news: NewsTasks<'_>) -> Result<Vec<Model>, DbErr> {
+        // A checkpoint of the reader's own agent counts only on a task it holds elsewhere.
+        let checkpoints = Query::select()
+            .expr(Expr::val(1))
+            .from(checkpoint::Entity)
+            .and_where(
+                Expr::col((checkpoint::Entity, checkpoint::Column::TaskId))
+                    .equals((Entity, Column::Id)),
+            )
+            .and_where(checkpoint::Column::CreatedAt.gte(news.since))
+            .cond_where(
+                Condition::any()
+                    .add(checkpoint::Column::AgentId.ne(news.agent_id))
+                    .add(Column::Holder.eq(news.agent_id)),
+            )
+            .to_owned();
+        let finished = Condition::all()
+            .add(Column::State.eq("done"))
+            .add(Column::EndedAt.gte(news.since))
+            .add(Column::AgentId.ne(news.agent_id));
+        let mut query = Entity::find()
+            .filter(Column::SpaceId.eq(news.space_id))
+            .filter(Column::LastActivityAt.gte(news.since))
+            .filter(Column::Id.is_not_in(news.held.iter().copied()))
+            .filter(
+                Condition::any()
+                    .add(Expr::exists(checkpoints))
+                    .add(finished),
+            );
+        if news.linked_only {
+            query = query.filter(news.linked.clone());
+        }
+        let rank: Expr = CaseStatement::new().case(news.linked, 0).finally(1).into();
+        query
+            .order_by(rank, Order::Asc)
+            .order_by_desc(Column::LastActivityAt)
+            .order_by_desc(Column::Id)
+            .limit(news.limit)
+            .all(self.connection)
+            .await
     }
 
     pub async fn export_page(

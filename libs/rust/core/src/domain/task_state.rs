@@ -111,6 +111,10 @@ pub(super) fn change_state(
         TaskState::Done | TaskState::Failed | TaskState::Canceled
     )
     .then_some(stored_time(time)?);
+    // Others' work is read by the last activity, so a finish must be found no earlier than it ended.
+    if next == TaskState::Done {
+        task.last_activity_at = task.last_activity_at.max(stored_time(time)?);
+    }
     if matches!(next, TaskState::Working | TaskState::Waiting) {
         task.holder = Some(require_stored_id(caller.agent()?)?);
     } else {

@@ -21,8 +21,9 @@ use super::pagination::PageOptions;
 use super::personal_context::{
     PersonalContextDelivery, PersonalContextError, read_personal_context_for_delivery,
 };
-use super::request_arrivals::{record_session_start_floor, record_session_start_floor_in};
+use super::request_arrivals::{record_session_start, record_session_start_floor_in};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space_unlocked, refuse_membership};
+use super::space_news::{SpaceNews, start_space_news};
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::{Space, SpaceError, SpaceIdentity, read_agent_session_start_spaces_in};
 use super::stored::{require_stored_id, stored_id, stored_time};
@@ -69,6 +70,9 @@ pub struct DeliveryRequest {
     pub selection: DeliveryAgentSource,
     #[builder(default = None)]
     pub session: Option<String>,
+    /// Whether a session start tells of others' work.
+    #[builder(default = false)]
+    pub news: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -119,13 +123,29 @@ pub struct SessionStart {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub personal_context: Option<PersonalContextDelivery>,
     pub map: KnowledgeMap,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub news: Option<SpaceNews>,
     pub text: Secret<String>,
+    /// When the start read others' work, in Unix milliseconds: the Session's next mark.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub news_read_at: Option<i64>,
     #[serde(skip)]
     #[builder(default = 0)]
     pub arrival_floor_seq: i64,
     #[serde(skip)]
     #[builder(default = Vec::new())]
     pub sent_back_arrivals: Vec<Uuid>,
+}
+
+impl SessionStart {
+    /// The space whose others' work the start read, and when.
+    fn heard(&self) -> Result<Option<(Uuid, i64)>, DeliveryError> {
+        self.news_read_at
+            .map(|at| Ok((parse_id(&self.space_id)?, at)))
+            .transpose()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -308,11 +328,11 @@ pub async fn deliver_session(
     let plan = match snapshot {
         SnapshotOutcome::FastPath(delivery) => {
             if let Some(SessionDelivery::Start(ref start)) = delivery {
-                record_session_start_floor(
+                record_session_start(
                     state,
                     &selected_caller,
-                    start.arrival_floor_seq,
-                    &start.sent_back_arrivals,
+                    (start.arrival_floor_seq, &start.sent_back_arrivals),
+                    start.heard()?,
                 )
                 .await?;
             }
@@ -381,7 +401,7 @@ impl DeliveryAgentSource {
     }
 }
 
-fn tagged_session_key(session: Option<&str>, sign_in_id: &str) -> String {
+pub(super) fn tagged_session_key(session: Option<&str>, sign_in_id: &str) -> String {
     match session {
         Some(plugin) => format!("p:{plugin}"),
         None => format!("s:{sign_in_id}"),
@@ -604,7 +624,8 @@ async fn build_fast_path_start(
     let part5 =
         build_space_part5_in_transaction(tx, authorized.identity(tx).await?, personal_context)
             .await?;
-    assemble_session_start_in(state, handle, caller, (&agent, &person, posts), part5).await
+    let reader = (&agent, &person, posts, request);
+    assemble_session_start_in(state, handle, caller, reader, part5).await
 }
 
 async fn run_delivery_write(
@@ -645,7 +666,7 @@ async fn run_delivery_write(
             finish_delivery_write(
                 write,
                 &verified_caller,
-                (request.mode, ids, tagged_key),
+                (request, ids, tagged_key),
                 (&verified.agent, verified.posts),
                 locked,
             )
@@ -742,7 +763,7 @@ async fn verify_locked_delivery_members(
 async fn finish_delivery_write(
     write: &mut Write<'_>,
     caller: &Caller,
-    (mode, ids, tagged_key): (DeliveryMode, DeliveryIds, &str),
+    (request, ids, tagged_key): (&DeliveryRequest, DeliveryIds, &str),
     (agent, posts): (&AgentIdentity, bool),
     locked: LockedDeliveryState,
 ) -> Result<Option<SessionDelivery>, DeliveryError> {
@@ -767,7 +788,8 @@ async fn finish_delivery_write(
         now,
     )
     .await?;
-    let deliver_start = mode == DeliveryMode::Direct || locked.agent_member.session_start_due;
+    let deliver_start =
+        request.mode == DeliveryMode::Direct || locked.agent_member.session_start_due;
     if !deliver_start && !changed {
         write.finish_without_record();
         return Ok(None);
@@ -781,6 +803,7 @@ async fn finish_delivery_write(
             posts,
             personal_context,
             locked.agent_member.session_start_due,
+            request,
         ),
     )
     .await?;
@@ -808,11 +831,12 @@ async fn build_delivery_result(
     write: &mut Write<'_>,
     caller: &Caller,
     (deliver_start, space_id, sponsor): (bool, Uuid, &space_person::Model),
-    (agent, posts, personal_context, first): (
+    (agent, posts, personal_context, first, request): (
         &AgentIdentity,
         bool,
         Option<PersonalContextDelivery>,
         bool,
+        &DeliveryRequest,
     ),
 ) -> Result<SessionDelivery, DeliveryError> {
     let tx = write.transaction();
@@ -835,19 +859,13 @@ async fn build_delivery_result(
         }
         return Ok(SessionDelivery::Context(Box::new(part5)));
     }
-    let mut start =
-        assemble_session_start_in(state, read_handle, caller, (agent, sponsor, posts), part5)
-            .await?;
+    let reader = (agent, sponsor, posts, request);
+    let mut start = assemble_session_start_in(state, read_handle, caller, reader, part5).await?;
     if first {
         add_first_goal_ask(tx, &mut start).await?;
     }
-    record_session_start_floor_in(
-        write,
-        caller,
-        start.arrival_floor_seq,
-        &start.sent_back_arrivals,
-    )
-    .await?;
+    let floor = (start.arrival_floor_seq, start.sent_back_arrivals.as_slice());
+    record_session_start_floor_in(write, caller, floor, start.heard()?).await?;
     Ok(SessionDelivery::Start(Box::new(start)))
 }
 
@@ -935,7 +953,12 @@ async fn assemble_session_start_in(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    (agent, sponsor, posts): (&AgentIdentity, &space_person::Model, bool),
+    (agent, sponsor, posts, request): (
+        &AgentIdentity,
+        &space_person::Model,
+        bool,
+        &DeliveryRequest,
+    ),
     part5: SpacePart5,
 ) -> Result<SessionStart, DeliveryError> {
     let spaces = read_agent_session_start_spaces_in(state, handle, caller, start_page()).await?;
@@ -958,7 +981,14 @@ async fn assemble_session_start_in(
         &waiting,
         part5.rules.len(),
     );
-    let text = [&opening, &part2.text, part5.text.expose()]
+    let (news, news_read_at) = if request.news {
+        let space_id = require_stored_id(&part5.space.id)?;
+        start_space_news(state, handle, caller, space_id).await?
+    } else {
+        (None, None)
+    };
+    let others = news.as_ref().map(SpaceNews::text).unwrap_or_default();
+    let text = [&opening, &part2.text, &others, part5.text.expose()]
         .into_iter()
         .filter(|part| !part.is_empty())
         .map(String::as_str)
@@ -984,7 +1014,9 @@ async fn assemble_session_start_in(
         rules: part5.rules,
         personal_context: part5.personal_context,
         map: part5.map,
+        news,
         text: Secret::from(text),
+        news_read_at,
         arrival_floor_seq: waiting.arrival_floor_seq,
         sent_back_arrivals: part2.sent_back_arrivals,
     })

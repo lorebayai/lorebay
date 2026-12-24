@@ -812,8 +812,11 @@ pub(super) enum AgentArrival {
 #[derive(DeriveIden)]
 pub(super) enum AgentArrivalAck {
     AgentId,
+    CalledAt,
     CreatedAt,
     Id,
+    NewsReadAt,
+    NewsSpaceId,
     RequestFloorSeq,
     SeenSeq,
     SessionKey,

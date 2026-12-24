@@ -331,6 +331,31 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         active.update(self.connection).await
     }
 
+    /// Saves what a Session was told of others' work: the space read and when it began, a mark that
+    /// never moves back, and the Session's last call.
+    pub async fn save_news(
+        &self,
+        ack: agent_arrival_ack::Model,
+        read: Option<(Uuid, DateTimeWithTimeZone)>,
+        called: Option<DateTimeWithTimeZone>,
+    ) -> Result<(), DbErr> {
+        let Some(changed) = read.map(|(_, at)| at).or(called) else {
+            return Ok(());
+        };
+        let marked = ack.news_read_at;
+        let mut active = ack.into_active_model();
+        if let Some((space_id, at)) = read {
+            active.news_space_id = Set(Some(space_id));
+            active.news_read_at = Set(at.max(marked));
+        }
+        if let Some(at) = called {
+            active.called_at = Set(at);
+        }
+        active.updated_at = Set(changed);
+        active.update(self.connection).await?;
+        Ok(())
+    }
+
     pub async fn lock_for_task_and_requests(
         &self,
         tenant_id: Uuid,
@@ -469,6 +494,9 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
             session_key: Set(key.session_key.to_owned()),
             seen_seq: Set(seen_seq),
             request_floor_seq: Set(request_floor_seq),
+            news_space_id: Set(None),
+            news_read_at: Set(now),
+            called_at: Set(now),
             updated_at: Set(now),
             created_at: Set(now),
         })

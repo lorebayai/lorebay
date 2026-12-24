@@ -1546,6 +1546,9 @@ fn arrival_ack() -> TableCreateStatement {
         .col(text(AgentArrivalAck::SessionKey))
         .col(big_integer(AgentArrivalAck::SeenSeq))
         .col(big_integer(AgentArrivalAck::RequestFloorSeq))
+        .col(uuid_null(AgentArrivalAck::NewsSpaceId))
+        .col(timestamp_with_time_zone(AgentArrivalAck::NewsReadAt))
+        .col(timestamp_with_time_zone(AgentArrivalAck::CalledAt))
         .col(timestamp_with_time_zone(AgentArrivalAck::UpdatedAt))
         .col(timestamp_with_time_zone(AgentArrivalAck::CreatedAt))
         .check((

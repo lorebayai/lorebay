@@ -44,7 +44,8 @@ use super::request_arrivals_format::{
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::apply_due_void;
-use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
+use super::space_news::{NewsMoment, answer_space_news};
+use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson, SpaceNews};
 
 /// The arrival kind that names a finding in `source_id`.
 const CHECK_FLIPPED: &str = "check_flipped";
@@ -92,6 +93,10 @@ pub struct ArrivalItem {
 #[builder(field_defaults(setter(into)))]
 pub struct ArrivalsList {
     pub items: Vec<ArrivalItem>,
+    /// Others' work in the Session's space, only where it was asked for.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub news: Option<SpaceNews>,
 }
 
 #[derive(Clone, Debug)]
@@ -386,7 +391,18 @@ pub async fn list_arrivals(
     seen: Option<&str>,
 ) -> Result<ArrivalsList, PersonRequestError> {
     let seen = seen.map(parse_seen_uuid).transpose()?;
-    read_session_arrivals(state, caller, ArrivalDelivery::Seen(seen)).await
+    read_session_arrivals(state, caller, (ArrivalDelivery::Seen(seen), None)).await
+}
+
+/// `list_arrivals` with others' work, for an agent asking what arrived or its person's prompt.
+pub async fn list_arrivals_with_news(
+    state: &LibraryState,
+    caller: &Caller,
+    seen: Option<&str>,
+) -> Result<ArrivalsList, PersonRequestError> {
+    let seen = seen.map(parse_seen_uuid).transpose()?;
+    let delivery = ArrivalDelivery::Seen(seen);
+    read_session_arrivals(state, caller, (delivery, Some(NewsMoment::Fetch))).await
 }
 
 /// Reads and immediately acknowledges arrivals for an ordinary MCP tool response.
@@ -394,7 +410,16 @@ pub async fn deliver_ordinary_arrivals(
     state: &LibraryState,
     caller: &Caller,
 ) -> Result<ArrivalsList, PersonRequestError> {
-    read_session_arrivals(state, caller, ArrivalDelivery::Ordinary).await
+    read_session_arrivals(state, caller, (ArrivalDelivery::Ordinary, None)).await
+}
+
+/// `deliver_ordinary_arrivals` with others' work, for the answer to an MCP tool.
+pub async fn deliver_ordinary_arrivals_with_news(
+    state: &LibraryState,
+    caller: &Caller,
+) -> Result<ArrivalsList, PersonRequestError> {
+    let moment = Some(NewsMoment::Answer);
+    read_session_arrivals(state, caller, (ArrivalDelivery::Ordinary, moment)).await
 }
 
 /// Opens a session at the current stream position without changing an existing cursor.
@@ -438,11 +463,21 @@ pub async fn record_session_start_floor(
     floor_seq: i64,
     named: &[Uuid],
 ) -> Result<(), PersonRequestError> {
+    record_session_start(state, caller, (floor_seq, named), None).await
+}
+
+/// Also saves the space whose others' work the start read, and when, as the Session's mark.
+pub(super) async fn record_session_start(
+    state: &LibraryState,
+    caller: &Caller,
+    floor: (i64, &[Uuid]),
+    heard: Option<(Uuid, i64)>,
+) -> Result<(), PersonRequestError> {
     state
         .run_write(async |write| {
             write.begin_server_operation()?;
             super::space_access::check_active_person(write.handle(), caller).await?;
-            record_session_start_floor_in(write, caller, floor_seq, named).await?;
+            record_session_start_floor_in(write, caller, floor, heard).await?;
             write.finish_without_record();
             Ok::<_, PersonRequestError>(())
         })
@@ -452,8 +487,8 @@ pub async fn record_session_start_floor(
 pub(super) async fn record_session_start_floor_in(
     write: &mut crate::Write<'_>,
     caller: &Caller,
-    floor_seq: i64,
-    named: &[Uuid],
+    (floor_seq, named): (i64, &[Uuid]),
+    heard: Option<(Uuid, i64)>,
 ) -> Result<(), PersonRequestError> {
     open_session_cursor(write, caller).await?;
     let key = session_key_of(caller, require_stored_id(caller.agent()?)?)?;
@@ -461,8 +496,13 @@ pub(super) async fn record_session_start_floor_in(
         .connection(write.transaction())
         .build();
     let ack = required_ack(&repo, key).await?;
-    repo.advance_request_floor(ack, floor_seq, stored_time(write.now_millis()?)?)
+    repo.advance_request_floor(ack.clone(), floor_seq, stored_time(write.now_millis()?)?)
         .await?;
+    if let Some((space_id, began)) = heard {
+        let began = stored_time(began)?;
+        repo.save_news(ack, Some((space_id, began)), Some(began))
+            .await?;
+    }
     repo.mark_sent_back_named(key.tenant_id, key.agent_id, named)
         .await?;
     Ok(())
@@ -517,7 +557,7 @@ struct LoadedLookups {
 async fn read_session_arrivals(
     state: &LibraryState,
     caller: &Caller,
-    delivery: ArrivalDelivery,
+    (delivery, moment): (ArrivalDelivery, Option<NewsMoment>),
 ) -> Result<ArrivalsList, PersonRequestError> {
     let agent_id = require_stored_id(caller.agent()?)?;
     let person_id = require_stored_id(caller.person_id())?;
@@ -528,7 +568,9 @@ async fn read_session_arrivals(
             allow_arrivals_call(state, write.transaction(), caller).await?;
             open_session_cursor(write, caller).await?;
             let key = session_key_of(caller, agent_id)?;
-            let now = stored_time(write.now_millis()?)?;
+            // Taken before the row is locked, so that no mark is later than its read.
+            let began = write.now_millis()?;
+            let now = stored_time(began)?;
             let repo = AgentArrivalRepository::builder()
                 .connection(write.transaction())
                 .build();
@@ -549,12 +591,20 @@ async fn read_session_arrivals(
             if matches!(delivery, ArrivalDelivery::Ordinary)
                 && let Some(seq) = rendered.max_seq
             {
-                repo.advance_ack(ack, seq, now).await?;
+                ack = repo.advance_ack(ack, seq, now).await?;
                 repo.acknowledge_ids(key, &rendered.session_row_ids).await?;
             }
+            let news = match moment {
+                Some(moment) => {
+                    let at = (moment, began);
+                    answer_space_news(state, write.handle(), caller, (&repo, ack), at).await?
+                }
+                None => None,
+            };
             write.finish_without_record();
             Ok(ArrivalsList {
                 items: rendered.items,
+                news,
             })
         })
         .await
