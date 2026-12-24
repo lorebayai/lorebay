@@ -1,4 +1,5 @@
 import { englishTranslator } from "./translator";
+import { goalOutcome } from "../views/spaces/requests/goal-outcome";
 import type { GoalListRequest } from "../views/spaces/goals/goals-list/goals-list-model";
 import type { InboxUpdate } from "../api/notifications";
 import type {
@@ -28,6 +29,7 @@ import {
   type OwnAgentApproval,
 } from "../views/spaces/requests/own-agent-approval/model";
 import { knowledgeSample } from "./knowledge";
+import { quotedWords } from "./goal-words";
 
 function required<T>(value: T | undefined, label: string): T {
   if (value === undefined)
@@ -467,11 +469,11 @@ export const storyGoalConfirmation = {
       revision: 1,
       checks: storyGoalEvidence.checks.map((check) => ({
         key: check.key,
-        wording: check.text,
+        wording: quotedWords(check.text, storyGoal.owner),
         state: "passed",
         state_line: check.when,
         source: check.by,
-        evidence: [{ label: check.proof, href: check.href, attached: null }],
+        evidence: [{ label: check.proof, url: check.href, attached: null }],
       })),
       effects: [storyGoalEvidence.effect],
       spend: [storyGoalEvidence.spend],
@@ -1610,15 +1612,18 @@ const decisionStories = {
   "keeping-goal-open": { base: "goal-achieved", reason: 0 },
   "goal-confirmed": {
     base: "goal-achieved",
-    outcome: decisionFixture("Confirmed", "Achieved"),
+    outcome: goalOutcome(englishTranslator, "confirm_goal", {
+      name: "Dana Brooks",
+      channel: "web",
+    }),
   },
   "goal-not-yet": {
     base: "goal-achieved",
-    outcome: decisionFixture(
-      "Not yet",
-      "Achieved",
-      "Not yet · Northlight still needs a release.",
-    ),
+    outcome: goalOutcome(englishTranslator, "not_yet_goal", {
+      you: true,
+      channel: "web",
+      reason: "Northlight still needs a release.",
+    }),
   },
   "ownership-accepted": {
     base: "goal-offered",

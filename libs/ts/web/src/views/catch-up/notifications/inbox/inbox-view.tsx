@@ -532,7 +532,10 @@ function InboxContent(projection: InboxViewProps) {
     return outcome && item.state === "Waiting on you"
       ? {
           ...item,
-          state: outcome.message ?? `${outcome.verb} · ${outcome.answer}`,
+          state:
+            outcome.rich ??
+            outcome.message ??
+            `${outcome.verb} · ${outcome.answer}`,
         }
       : item;
   });
