@@ -145,7 +145,13 @@ const updateKinds = {
   security: ["Security", "Security"],
 } as const;
 // Only Core renderers that embed the space name unconditionally omit the row's space suffix.
-const spaceNamedKinds = new Set(["space", "task", "knowledge", "comment"]);
+const spaceNamedKinds = new Set([
+  "space",
+  "task",
+  "result",
+  "knowledge",
+  "comment",
+]);
 
 export function listUpdateActivity(update: InboxUpdate, now: number): Activity {
   const known = Object.hasOwn(updateKinds, update.kind)

@@ -1083,7 +1083,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     id: "up_8d3h7c1x",
     kind: "result",
     label: "",
-    text: "Harbor delivered Crew FAQ and emails",
+    text: "Harbor delivered a result on T-19 · Crew launch",
     occurred_at: "2026-11-25T14:48:00Z",
     account: false,
     org: null,
@@ -1212,7 +1212,7 @@ function finished(
 ): Activity {
   const payload: InboxUpdate = {
     id,
-    kind: "task",
+    kind: "result",
     label: "",
     text: `${name} delivered a result on ${key} · Crew launch`,
     occurred_at,

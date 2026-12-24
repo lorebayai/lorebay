@@ -473,14 +473,19 @@ function resultText(result: TaskResult | null) {
 }
 
 /** A finished result's words, without what its page shows elsewhere. */
-function deliveredText(result: TaskResult, placedNotes?: ReadonlySet<number>) {
+function deliveredText(
+  result: TaskResult,
+  tabs: ReadonlySet<string>,
+  placedNotes?: ReadonlySet<number>,
+) {
   return resultText({
     ...result,
     headline: null,
     confidence: null,
     deliverables: result.deliverables.filter(
       (item) =>
-        item.role !== "requested" || ("link" in item && Boolean(item.link)),
+        ("link" in item && Boolean(item.link)) ||
+        (item.role !== "requested" && !("id" in item && tabs.has(item.id))),
     ),
     open: result.open.filter((_, index) => !placedNotes?.has(index)),
   });
@@ -772,6 +777,7 @@ export function projectTask(
     linkHrefs,
     downloadUrl,
     placedNotes,
+    documents = [],
     files = task.files,
   }: {
     /** The reader's person ID, when the server gives it. */
@@ -790,6 +796,8 @@ export function projectTask(
     requestHref?: (key: string) => string | undefined;
     linkHrefs?: TaskLinkHrefs;
     placedNotes?: ReadonlySet<number>;
+    /** The files the reader opens in tabs of their own. */
+    documents?: readonly { id: string }[];
     files?: readonly TaskFile[];
   } & TaskFileOptions,
 ) {
@@ -875,17 +883,18 @@ export function projectTask(
                 : "delivered",
       ...review.status,
       facts,
-      headline: completedResult?.headline ?? undefined,
+      headline: completedResult?.headline?.trim() || undefined,
       ask: review.ask,
       comments: 0,
     };
     const resultFiles = completedResult
       ? deliverableFiles(completedResult.deliverables, task, fileOptions)
       : [];
-    // A result waiting for review opens on its requested file, not on a summary.
+    // A result waiting for review opens on its file, not on a summary.
     const opensOnFile =
       review.ask?.kind === "verdict" &&
-      resultFiles.some(({ group }) => group === "review");
+      (documents.length > 0 ||
+        resultFiles.some(({ group }) => group === "review"));
     const historyLocations = projectHistoryLocations(
       completedResult,
       checkpoints,
@@ -908,7 +917,13 @@ export function projectTask(
       content: {
         delivered:
           completedResult && !opensOnFile
-            ? { markdown: deliveredText(completedResult, placedNotes) }
+            ? {
+                markdown: deliveredText(
+                  completedResult,
+                  new Set(documents.map(({ id }) => id)),
+                  placedNotes,
+                ),
+              }
             : {},
         history: checkpoints.map((checkpoint) =>
           taskChapter(checkpoint, clock),

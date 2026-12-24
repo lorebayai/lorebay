@@ -123,11 +123,14 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         )}
       </>
     ) : undefined;
-  // The review bar already quotes the headline when the agent left no other line.
+  // A waiting review's bar, card or phone dock may quote the headline; the review dock has no words.
+  const askQuotesHeadline =
+    !view.receipt &&
+    !showsReviewDock(view) &&
+    scene.ask?.kind === "verdict" &&
+    scene.ask.title === scene.headline;
   const showHeadline =
-    scene.kind === "delivered" &&
-    !view.historyRequest &&
-    !(showsReviewBar(view) && view.decisionAsk?.title === scene.headline);
+    scene.kind === "delivered" && !view.historyRequest && !askQuotesHeadline;
   const showReturnContext =
     !view.historyRequest &&
     (scene.word === "Working" || scene.word.startsWith("Waiting")) &&
