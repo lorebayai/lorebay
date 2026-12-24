@@ -20,7 +20,7 @@ export interface CoverProps {
   fullNote?: string;
   hue: CoverHue;
   children?: ReactNode;
-  variant?: "entry" | "folder" | "empty";
+  variant?: "entry" | "folder";
 }
 
 export function Cover({

@@ -12,6 +12,7 @@ use crate::domain::space_files::{FileVisibility, file_summary};
 use crate::domain::stored::{require_stored_id, wire_time};
 use crate::domain::task_results::build_result_versions;
 use crate::domain::task_verified::derive_state;
+use crate::domain::turned_down::TurnedDown;
 use crate::entity::{space_agent_file as file, space_agent_file_version as version};
 use crate::repository::{AgentFileRepository, ResultSectionTimes};
 use crate::{ResultDeliverable, SpaceFileSummary, TaskResult, TaskResultVersion, TaskVerdict};
@@ -109,19 +110,18 @@ impl OutlineRead<'_> {
                 .collect::<HashSet<_>>(),
         )
         .await?;
-        let mut by_file = HashMap::<_, Vec<_>>::new();
-        for row in &versions {
-            by_file.entry(row.file_id).or_default().push(row);
-        }
+        let mut by_file = versions_by_file(&versions);
         let agents = agent_names(tx, &[self.task.space_id]).await?;
         let people = link_person_names(tx, &self.caller.tenant_id, &files).await?;
+        let turned_down = TurnedDown::load(tx, &files).await?;
         for file in files {
             if file.link_address.is_some()
                 && FileVisibility::tombstone_at(&file, None, &covered).is_none()
             {
                 let (id, at) = (file.id, wire_time(file.created_at));
-                let summary = file_summary(file, None, self.task.number, &agents, &people)
+                let mut summary = file_summary(file, None, self.task.number, &agents, &people)
                     .map_err(anyhow::Error::from)?;
+                turned_down.mark(id, &mut summary.file);
                 add_link(records, header, id, at, summary);
                 continue;
             }
@@ -144,6 +144,7 @@ impl OutlineRead<'_> {
                 )
                 .map_err(anyhow::Error::from)?;
                 summary.file.text = None;
+                turned_down.mark(file.id, &mut summary.file);
                 if on_shelf {
                     header.files.push(summary.clone());
                 }
@@ -157,6 +158,14 @@ impl OutlineRead<'_> {
         }
         Ok(())
     }
+}
+
+fn versions_by_file(versions: &[version::Model]) -> HashMap<Uuid, Vec<&version::Model>> {
+    let mut by_file = HashMap::<_, Vec<_>>::new();
+    for row in versions {
+        by_file.entry(row.file_id).or_default().push(row);
+    }
+    by_file
 }
 
 fn add_link(

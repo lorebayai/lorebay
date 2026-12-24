@@ -350,6 +350,7 @@ export function TaskClient({
     fileThumbnail: (file) => downloadUrl(file.id, file.version)?.url,
     downloadUrl,
     placedNotes: read?.placed,
+    documents: read?.documents,
   });
   const review = useTaskReview(
     source,

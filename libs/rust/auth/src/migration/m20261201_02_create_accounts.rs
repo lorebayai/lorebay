@@ -1,3 +1,4 @@
+use lorebay_types::INDEXED_LINE_CEILING;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, boolean, json_binary, text, text_null, text_uniq, timestamp_with_time_zone,
@@ -220,7 +221,7 @@ fn person_sign_in() -> TableCreateStatement {
         .col(text_null(PersonSignIn::FreshChallenge))
         .check((
             "person_sign_in_device_name_check",
-            length(PersonSignIn::DeviceName).between(1, 100),
+            length(PersonSignIn::DeviceName).between(1, INDEXED_LINE_CEILING),
         ))
         .check((
             "person_sign_in_fresh_challenge_check",
@@ -282,7 +283,7 @@ fn device_sign_in_request() -> TableCreateStatement {
         .col(text_null(DeviceSignInRequest::FreshChallenge))
         .check((
             "device_sign_in_request_device_name_check",
-            length(DeviceSignInRequest::DeviceName).between(1, 100),
+            length(DeviceSignInRequest::DeviceName).between(1, INDEXED_LINE_CEILING),
         ))
         .check((
             "device_sign_in_request_fresh_challenge_check",
@@ -358,7 +359,10 @@ fn account() -> TableCreateStatement {
                 .unique()
                 .col(Account::EmailKey),
         )
-        .check(("account_name_check", length(Account::Name).between(1, 100)))
+        .check((
+            "account_name_check",
+            length(Account::Name).between(1, INDEXED_LINE_CEILING),
+        ))
         .foreign_key(
             ForeignKey::create()
                 .name("account_namespace_tenant_id_fkey")

@@ -27,9 +27,12 @@ use crate::repository::{
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, CallerError, HeldJoin, HostTarget,
     LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk, SHORT_LINKS_SURFACE,
-    SpaceAccessError, SpaceIdentity, SpaceRole, Write, WriteOperation, lock_tenant_for_write,
-    person_by_id, read_role, require_live_tenant,
+    SpaceAccessError, SpaceIdentity, SpaceInputError, SpaceRole, Write, WriteOperation,
+    lock_tenant_for_write, person_by_id, read_role, require_live_tenant,
 };
+
+/// Longest agent name, in characters.
+pub const AGENT_NAME_MAX_CHARS: usize = 100;
 
 #[derive(Debug, Error)]
 pub enum AgentMembershipError {
@@ -367,6 +370,7 @@ pub async fn admit_named_agent(
     caller: &Caller,
     input: AgentAdmissionInput,
 ) -> Result<AgentAdmission, AgentMembershipError> {
+    check_agent_name(&input.agent.name).map_err(anyhow::Error::from)?;
     check_join_target(write, caller, &input.code, &input.agent.name, None).await?;
     let found = space_for_join(write.transaction(), caller, &input.code, &input.agent.name).await?;
     let agent = require_stored_id(&input.agent.id)?;
@@ -423,6 +427,14 @@ pub async fn admit_named_agent(
     .await?;
     admitted.sponsor_added = sponsor_added;
     Ok(admitted)
+}
+
+pub(super) fn check_agent_name(name: &str) -> Result<(), SpaceInputError> {
+    if name.chars().count() > AGENT_NAME_MAX_CHARS {
+        let field = "agent_name";
+        return Err(SpaceInputError::TooManyChars(field, AGENT_NAME_MAX_CHARS));
+    }
+    Ok(())
 }
 
 async fn add_joining_sponsor(
@@ -589,6 +601,7 @@ pub async fn rename_agent_memberships(
     caller: &Caller,
     input: AgentAdmissionInput,
 ) -> Result<AgentAdmission, AgentMembershipError> {
+    check_agent_name(&input.agent.name).map_err(anyhow::Error::from)?;
     let transaction = write.transaction();
     lock_tenant_for_write(transaction, &caller.tenant_id)
         .await

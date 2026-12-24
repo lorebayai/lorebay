@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
-use lorebay_core::{AccountCall, ActorChannel, Tenant, tenants_by_id};
+use lorebay_core::{
+    AccountCall, ActorChannel, SetupLinkSpace, Tenant, givable_setup_link_spaces, tenants_by_id,
+};
 use lorebay_database::begin_read;
 use lorebay_types::{Secret, sha256_hex};
 use sea_orm::DatabaseTransaction;
@@ -9,10 +11,14 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::SetupLinkError;
+use super::accept::joining_caller;
 use super::confirm::confirm_is_live;
+use super::spaces::{offers, space_error};
 use crate::domain::account_deletion::account_is_live_in;
+use crate::domain::primary_key;
 use crate::entity::{account, setup_link};
 use crate::repository::account::AccountRepository;
+use crate::repository::account_person::AccountPersonRepository;
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
 use crate::repository::setup_link_confirm::SetupLinkConfirmRepository;
 use crate::{AccountFeature, AuthState, OrgRole};
@@ -26,6 +32,12 @@ pub struct SetupLinkView {
     pub names_address: bool,
     pub tenant: Tenant,
     pub role: OrgRole,
+    /// Who gave it, or none for the server.
+    #[builder(default = None)]
+    pub issued_by: Option<Uuid>,
+    /// The spaces an acceptance would add now, in the link's order.
+    #[builder(default = Vec::new())]
+    pub spaces: Vec<SetupLinkSpace>,
     #[builder(default = false)]
     pub ended: bool,
     #[builder(default = false)]
@@ -45,17 +57,7 @@ pub(crate) async fn read_by_code(
     code: &Secret<String>,
     account: Option<Uuid>,
 ) -> Result<(SetupLinkView, Option<SetupLinkAcceptanceMode>), SetupLinkError> {
-    let offered = state
-        .identity
-        .account_store
-        .capabilities()
-        .features
-        .contains(&AccountFeature::SetupLinks);
-    let bootstrap_org = if offered {
-        None
-    } else {
-        Some(state.org_tenant.get().ok_or(SetupLinkError::NotFound)?)
-    };
+    let bootstrap_org = org_without_links(state)?;
 
     // One snapshot keeps concurrent tenant deletion from separating the link and tenant reads.
     let transaction = begin_read(state.database.connection())
@@ -86,6 +88,7 @@ pub(crate) async fn read_by_code(
         .build()
         .by_code_hash(&hash)
         .await?;
+    let confirmed = original.is_none();
     let (link, acceptance) = if let Some(link) = original {
         if link.used_at.is_some() || link.expires_at <= DateTime::<Utc>::from(state.clock.now()) {
             return Err(SetupLinkError::Ended);
@@ -103,8 +106,29 @@ pub(crate) async fn read_by_code(
         )
     };
     let tenant = live_tenant(&transaction, &link.tenant_id.to_string()).await?;
+    // The link's own code names no space; only a confirm link proves the account may see them.
+    let spaces = if confirmed {
+        offered_now(state, &transaction, &link, account).await?
+    } else {
+        Vec::new()
+    };
     transaction.commit().await.map_err(anyhow::Error::from)?;
-    Ok((view(link, tenant)?, acceptance))
+    let mut view = view(link, tenant)?;
+    view.spaces = spaces;
+    Ok((view, acceptance))
+}
+
+/// The server's one org, where its account store offers no setup links.
+fn org_without_links(state: &AuthState) -> Result<Option<&str>, SetupLinkError> {
+    let capabilities = state.identity.account_store.capabilities();
+    if capabilities.features.contains(&AccountFeature::SetupLinks) {
+        return Ok(None);
+    }
+    state
+        .org_tenant
+        .get()
+        .map(Some)
+        .ok_or(SetupLinkError::NotFound)
 }
 
 async fn original_acceptance(
@@ -179,7 +203,13 @@ pub async fn read_setup_link_in(
             .capabilities()
             .features
             .contains(&AccountFeature::EmailVerified);
+    let spaces = if ended {
+        Vec::new()
+    } else {
+        offered_now(state, transaction, &link, account).await?
+    };
     let mut view = view(link, org)?;
+    view.spaces = spaces;
     view.ended = ended;
     view.can_accept_without_code = can_accept_without_code;
     Ok(view)
@@ -223,6 +253,41 @@ async fn live_confirm_link(
     Ok(link)
 }
 
+/// The link's spaces as an acceptance by `account` would add them now.
+async fn offered_now(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    link: &setup_link::Model,
+    account: Option<Uuid>,
+) -> Result<Vec<SetupLinkSpace>, SetupLinkError> {
+    let offers = offers(link)?;
+    if offers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let joiner = match account {
+        Some(account) => {
+            let linked = AccountPersonRepository {
+                connection: transaction,
+            }
+            .by_account_and_tenant(account, link.tenant_id)
+            .await?;
+            let person = linked.map_or_else(primary_key, |row| row.person_id);
+            let tenant = link.tenant_id.to_string();
+            Some(joining_caller(person, tenant, ActorChannel::Web))
+        }
+        None => None,
+    };
+    givable_setup_link_spaces(
+        &state.library,
+        transaction,
+        link.tenant_id,
+        &offers,
+        joiner.as_ref(),
+    )
+    .await
+    .map_err(space_error)
+}
+
 fn view(link: setup_link::Model, org: Tenant) -> Result<SetupLinkView, SetupLinkError> {
     Ok(SetupLinkView::builder()
         .id(link.id)
@@ -231,6 +296,7 @@ fn view(link: setup_link::Model, org: Tenant) -> Result<SetupLinkView, SetupLink
         .names_address(link.email.is_some())
         .tenant(org)
         .role(OrgRole::parse(&link.role).ok_or_else(|| anyhow::anyhow!("invalid setup-link role"))?)
+        .issued_by(link.issued_by)
         .build())
 }
 

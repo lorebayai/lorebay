@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::CallerError;
 use super::TaskKeyword;
+use super::agent_members::check_agent_name;
 use super::agent_waiting::{SESSION_START_OPERATION, session_start_space_allowed};
 use super::id::primary_key;
 use super::pagination::{
@@ -1711,11 +1712,12 @@ pub async fn create_space_for_agent_in(
 ) -> Result<CreatedAgentSpace, SpaceError> {
     caller.agent()?;
     check_personal_release(write.state().settings(), caller.tenant_kind)?;
+    let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
+    check_agent_name(&agent.name)?;
     input.visibility = input.resolved_visibility(caller.tenant_kind)?;
     write
         .begin_space_for_agent(caller, input.visibility)
         .await?;
-    let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
     let space_id = primary_key();
     let target = TargetSpace {
         id: space_id.to_string(),

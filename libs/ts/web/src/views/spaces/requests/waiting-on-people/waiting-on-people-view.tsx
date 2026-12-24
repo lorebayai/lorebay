@@ -34,6 +34,8 @@ export type PeopleMode = "waiting-on-people" | "asked-by-you";
 export type PeopleRequest = {
   request: Request;
   person: string;
+  /** The recipient's ID. It decides who is who, and `person` is only shown. */
+  personId?: string;
   goal?: string;
   canDecide?: boolean;
   href?: string;
@@ -54,6 +56,8 @@ export function countPeopleRequestVerbs(requests: readonly Request[]) {
 }
 
 const grouping = ["Kind", "Person", "Goal"] as const;
+
+const named = (value: string) => ({ value, label: value });
 
 export function peopleRequestHref(
   base: string,
@@ -94,7 +98,12 @@ export type PeoplePanelProps = {
   close: () => void;
   records: readonly PeopleRequest[];
   spaces: Readonly<Record<string, { name: string; href: string }>>;
+  /** Recipients' marks, by `personId` where records have one and by `person` otherwise. */
   actors: Readonly<Record<string, KindActor>>;
+  /** The reader's ID. Without it, a `person` of "You" marks the reader's own. */
+  readerId?: string;
+  /** Whether the reader may write in this space. Without it, the organization's permission says. */
+  mayAct?: boolean;
   navigation: RouteNavigation;
   webBase?: string;
   spaceId?: string;
@@ -113,6 +122,8 @@ export function PeoplePanel({
   records,
   spaces,
   actors,
+  readerId,
+  mayAct,
   navigation,
   webBase,
   spaceId,
@@ -140,81 +151,107 @@ export function PeoplePanel({
   );
   const [localGroup, setLocalGroup] = useState<string>("Kind");
   const [localFilters, setLocalFilters] = useState<FilterSelections>({});
+  const hasGoals = !isSpace || source.some(({ goal }) => goal !== undefined);
+  const groupings = grouping.filter((group) => hasGoals || group !== "Goal");
   const groupBy =
-    grouping.find((group) => group === (view?.group ?? localGroup)) ?? "Kind";
+    groupings.find((group) => group === (view?.group ?? localGroup)) ?? "Kind";
   const filters = view?.filters ?? localFilters;
   const setGroupBy = view?.onGroup ?? setLocalGroup;
   const setFilters = view?.onFilters ?? setLocalFilters;
+  const byId =
+    readerId !== undefined || source.some(({ request }) => request.askerId);
   const fields = [
-    isSpace
-      ? {
-          id: "goal",
-          label: "Goal",
-          read: (entry: PeopleRequest) => entry.goal ?? "No goal",
-        }
-      : {
-          id: "space",
-          label: "Space",
-          read: (entry: PeopleRequest) =>
-            spaces[entry.request.target.spaceId]?.name ?? "",
-        },
+    ...(isSpace
+      ? hasGoals
+        ? [
+            {
+              id: "goal",
+              label: "Goal",
+              read: (entry: PeopleRequest) => named(entry.goal ?? "No goal"),
+            },
+          ]
+        : []
+      : [
+          {
+            id: "space",
+            label: "Space",
+            read: (entry: PeopleRequest) =>
+              named(spaces[entry.request.target.spaceId]?.name ?? ""),
+          },
+        ]),
     {
       id: "agent",
       label: "Agent",
-      read: (entry: PeopleRequest) => entry.request.asker,
+      read: ({ request: { asker, askerId, person } }: PeopleRequest) => {
+        if (person) return;
+        if (askerId) return { value: askerId, label: asker };
+        return byId ? undefined : named(asker);
+      },
     },
     {
       id: "kind",
       label: "Kind",
-      read: (entry: PeopleRequest) => entry.request.kind,
+      read: (entry: PeopleRequest) => named(entry.request.kind),
     },
   ];
   const filterFields = fields.map(({ id, label, read }) => {
-    const counts = new Map<string, number>();
+    const options = new Map<
+      string,
+      { value: string; label: string; count: number }
+    >();
     for (const entry of source) {
-      const name = read(entry);
-      counts.set(name, (counts.get(name) ?? 0) + 1);
+      const option = read(entry);
+      if (!option) continue;
+      const count = (options.get(option.value)?.count ?? 0) + 1;
+      options.set(option.value, { ...option, count });
     }
     return {
       id,
       label,
-      options: [...counts]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([value, count]) => ({ value, count })),
+      options: [...options.values()].sort((a, b) =>
+        a.label.localeCompare(b.label),
+      ),
     };
   });
   const matching = (selections: FilterSelections) =>
     source.filter((entry) =>
       fields.every(({ id, read }) => {
         const selected = selections[id];
-        return !selected?.length || selected.includes(read(entry));
+        const value = read(entry)?.value;
+        return (
+          !selected?.length || (value !== undefined && selected.includes(value))
+        );
       }),
     );
   const rows = matching(filters).sort(
     (a, b) => b.request.minutes - a.request.minutes,
   );
   const oldest = rows[0]?.request.age;
+  const isReader = ({ person, personId }: PeopleRequest) =>
+    readerId === undefined && personId === undefined
+      ? person === "You"
+      : readerId !== undefined && personId === readerId;
   const yours: PeopleRequest[] = [];
-  const groups = new Map<string, PeopleRequest[]>();
+  const groups = new Map<string, { name: string; items: PeopleRequest[] }>();
   for (const row of rows) {
-    if (isSpace && row.person === "You") {
+    if (isSpace && isReader(row)) {
       yours.push(row);
       continue;
     }
-    const group =
+    const name =
       groupBy === "Person"
         ? row.person
         : groupBy === "Goal"
           ? (row.goal ?? "No goal")
           : verbByKind[row.request.kind].heading;
-    const members = groups.get(group);
-    if (members) members.push(row);
-    else groups.set(group, [row]);
+    const key = groupBy === "Person" ? (row.personId ?? name) : name;
+    const group = groups.get(key);
+    if (group) group.items.push(row);
+    else groups.set(key, { name, items: [row] });
   }
-  const sections = Array.from(groups, ([name, items]) => ({
-    key: `group:${name}`,
-    name,
-    items,
+  const sections = Array.from(groups, ([key, group]) => ({
+    key: `group:${key}`,
+    ...group,
   }));
   if (groupBy === "Person") {
     sections.sort((a, b) => a.name.localeCompare(b.name));
@@ -266,7 +303,7 @@ export function PeoplePanel({
                   if (typeof value === "string") setGroupBy(value);
                 }}
               >
-                {grouping.map((value) => (
+                {groupings.map((value) => (
                   <SegmentedControlItem key={value} value={value}>
                     {value}
                   </SegmentedControlItem>
@@ -337,20 +374,22 @@ export function PeoplePanel({
               </div>
             </div>
             <div className={css.peopleRows}>
-              {items.map(({ request, person, canDecide, href }) => {
-                const mayAct =
+              {items.map((row) => {
+                const { request, person, personId, canDecide, href } = row;
+                const reader = isReader(row);
+                const acts =
                   isSpace &&
                   Boolean(canDecide) &&
-                  navigation.permissions?.has("write_content");
+                  (mayAct ?? navigation.permissions?.has("write_content"));
                 const destination =
-                  !isSpace || mayAct
+                  !isSpace || acts
                     ? peopleRequestHref(base, navigation, request, href)
                     : undefined;
-                const actor = actors[person] ?? { name: person };
+                const actor = actors[personId ?? person] ?? { name: person };
                 const words = `“${request.question}”`;
                 const detail = (
                   <>
-                    Waiting on <bdi>{person === "You" ? "you" : person}</bdi> ·{" "}
+                    Waiting on <bdi>{reader ? "you" : person}</bdi> ·{" "}
                     <bdi>{request.target.title}</bdi>
                   </>
                 );
@@ -358,13 +397,18 @@ export function PeoplePanel({
                 if (!destination)
                   return (
                     <div className={css.readOnlyRow} key={key}>
-                      <KindMark actor={actor} kind={request.kind} />
+                      <KindMark
+                        actor={actor}
+                        kind={request.kind}
+                        className={css.readOnlyMark}
+                      />
                       <div className={css.readOnlyCopy}>
-                        <span className={css.summary}>
-                          {request.kind} · <bdi>{request.age}</bdi>
+                        <span className={css.readOnlyMeta}>
+                          {request.kind}
+                          <bdi>{request.age}</bdi>
                         </span>
                         <strong dir="auto">{isolateValues(words)}</strong>
-                        <span className={css.summary}>{detail}</span>
+                        <span>{detail}</span>
                       </div>
                     </div>
                   );
@@ -380,9 +424,7 @@ export function PeoplePanel({
                     words={words}
                     detail={detail}
                     detailSuffix={
-                      mayAct && person !== "You"
-                        ? "you can also decide"
-                        : undefined
+                      acts && !reader ? "you can also decide" : undefined
                     }
                     pressed={false}
                     choose={() => {}}

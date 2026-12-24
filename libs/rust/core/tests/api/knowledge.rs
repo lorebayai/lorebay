@@ -714,7 +714,7 @@ async fn list_knowledge_matches_keyword_when_ascii_case_differs() {
     .await;
 }
 
-async fn create(
+pub(super) async fn create(
     state: &LibraryState,
     caller: &Caller,
     name: &str,

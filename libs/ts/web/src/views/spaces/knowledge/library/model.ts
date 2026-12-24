@@ -363,11 +363,19 @@ export function provenanceFor(locale: string, entry: Entry) {
 }
 
 export interface Waiting {
-  actor: string;
+  /** Who asked every change counted; unset when several did. */
+  actor?: string;
   /** Set for an agent, whose tool may not be known. */
   agent?: boolean;
   harness?: string;
-  title: string;
+  /** "also" when the reader may decide what waits on someone else. */
+  group: "you" | "also";
+  /** Proposed changes left to decide. */
+  count: number;
+  /** The entry's name, when one change is left. */
+  entry?: string;
   age: string;
+  /** The one person every change counted waits on. */
+  waitsOn?: string;
   forWhom?: ProvenanceActor;
 }

@@ -2,11 +2,13 @@ import { getLocale } from "next-intl/server";
 import { host } from "@host";
 import { notFound } from "next/navigation";
 
+import { listAgents } from "../../api/agents";
 import { getKnowledgeRequest } from "../../api/knowledge";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { decodeSegment } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
+import { readDiscovery } from "../../server/discovery";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
 import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
@@ -18,6 +20,7 @@ import {
 import { readKnowledgeReviewData } from "../../server/knowledge-review";
 import { requireViewer } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
+import { slotContext } from "../../slots";
 import { noticeDate } from "../../tables/notice-change";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
@@ -75,11 +78,38 @@ async function redirectUnpublishedProposal(
   ]);
 }
 
+// The empty page asks for a tool only from a reader with none that can write here.
+async function lacksWritingAgent(namespace: string, space: string) {
+  try {
+    let cursor: string | undefined;
+    do {
+      const page = await call(listAgents, {
+        namespace,
+        space: [space],
+        connection: ["connected"],
+        limit: 100,
+        cursor,
+      });
+      const writes = page.items.some(({ spaces }) =>
+        spaces.some(({ id, role }) => id === space && role === "contributor"),
+      );
+      if (writes) return false;
+      cursor = page.next_cursor ?? undefined;
+    } while (cursor !== undefined);
+    return true;
+  } catch (error) {
+    // "New entry" still works when the agents can't be read.
+    if (error instanceof WebApiError) return false;
+    throw error;
+  }
+}
+
 async function readKnowledgePage(params: Params, search: Search) {
-  const [{ frame }, page, timeZone] = await Promise.all([
+  const [{ frame }, page, timeZone, discovery] = await Promise.all([
     readFrameProjection(),
     readSpacePage({ namespace: params.namespace, space: params.space }),
     readFrameTimeZone(),
+    host.slots.spaceBanner ? readDiscovery() : undefined,
   ]);
   const requestedVersion = parseVersionQuery(search.r);
   const reviewView = singleQuery(search.view) === "review";
@@ -142,9 +172,23 @@ async function readKnowledgePage(params: Params, search: Search) {
       ? { ...resolvedBase, root: review.root }
       : resolvedBase;
 
+  const emptyForWriter =
+    !reviewView &&
+    resolved?.mode === "landing" &&
+    !resolved.root.entries.length &&
+    !resolved.root.folders.length &&
+    page.namespace.permissions.has("write_content") &&
+    Boolean(page.space.role) &&
+    page.space.role !== "viewer" &&
+    page.space.state !== "archived" &&
+    !page.space.held;
+  const needsTool =
+    emptyForWriter && (await lacksWritingAgent(scope.namespace, page.space.id));
+
   return {
     kind: "open",
     ...page,
+    needsTool,
     resolved,
     review,
     reviewMode: reviewView && resolved?.mode === "landing",
@@ -155,6 +199,7 @@ async function readKnowledgePage(params: Params, search: Search) {
     },
     webBase: host.bases.web,
     today: noticeDate(await getLocale(), new Date().toISOString(), timeZone),
+    discovery,
   } as const;
 }
 
@@ -196,6 +241,8 @@ async function KnowledgePage({
     viewer,
     webBase,
     today,
+    needsTool,
+    discovery,
   } = result.value;
   // Not the request's address: the space redirect strips `notice` from it.
   const addressKey = viewStateKey(
@@ -219,6 +266,7 @@ async function KnowledgePage({
     space,
   );
 
+  const locale = await getLocale();
   const readOnly = space.state === "archived" || space.held === true;
   const personalContext:
     { sessionKey: string; access: PersonalContextAccess } | undefined =
@@ -267,6 +315,18 @@ async function KnowledgePage({
         reviewMode={reviewMode}
         focusedRequestKey={focusedRequestKey}
         today={today}
+        needsTool={needsTool}
+        hostBanner={
+          discovery &&
+          host.slots.spaceBanner?.(
+            slotContext(
+              discovery,
+              namespace,
+              { id: space.id, slug: space.slug },
+              locale,
+            ),
+          )
+        }
       />
     </>
   );

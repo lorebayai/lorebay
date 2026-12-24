@@ -541,7 +541,7 @@ const sharedRoutes = {
     built: true,
     audience: { permission: "read_content" },
     frame: "shell",
-    hints: ["files", "comments"],
+    hints: ["files", "comments", "tasks", "requests"],
   },
   space_feed: {
     path: "/[namespace]/[space]/feed",

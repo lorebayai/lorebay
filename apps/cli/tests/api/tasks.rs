@@ -408,6 +408,11 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         expected["state_changed_agent_name"] = serde_json::Value::Null;
         expected["state_changed_agent_id"] = serde_json::Value::Null;
         expected["state_changed_at"] = json!(ended);
+        for files in ["/files", "/result/deliverables"] {
+            for file in expected.pointer_mut(files).unwrap().as_array_mut().unwrap() {
+                file["state"] = json!("canceled");
+            }
+        }
         assert_eq!(after, expected);
         if mode == "json" {
             expected["removed"] = json!([removed]);
@@ -878,7 +883,7 @@ async fn assert_cli_structured_show(server: &Server, space: &str, cp_id: &str) {
     assert!(initial_text.contains("V-1 Unit tests ("), "{initial_text}");
     assert!(
         initial_text.contains(&format!(
-            "Open: Watch for: Pool lag; if happens: Increase connections [checkpoint: {cp_id}]"
+            "Open: Pool lag. If that happens: Increase connections [checkpoint: {cp_id}]"
         )),
         "{initial_text}"
     );

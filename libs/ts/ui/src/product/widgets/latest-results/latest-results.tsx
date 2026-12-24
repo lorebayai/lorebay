@@ -80,7 +80,7 @@ export type LatestResult = {
   title: string;
   href: string;
   space: { id: string; name: string };
-  goal: string;
+  goal?: string;
   agent: Pick<AgentMarkProps, "name" | "letter" | "tone" | "harness">;
   file: {
     name: string;
@@ -128,6 +128,8 @@ export type LatestResultsProps = Omit<
   /** Saved Space IDs for Home, independent of the frame's scope controls. */
   scopeIds?: readonly string[];
   order?: LatestResultsOrder;
+  /** Orders the menu offers. With fewer than two it offers no order. */
+  orders?: readonly LatestResultsOrder[];
   defaultOrder?: LatestResultsOrder;
   onOrderChange?: (order: LatestResultsOrder) => void;
   seeAll?: Destination;
@@ -226,9 +228,11 @@ function ResultCard({ result }: { result: LatestResult }) {
       </span>
       <span className={styles.tags}>
         <StatusLabel className={styles.review} object="review" state={review} />
-        <Tag variant="plain" className={styles.goal} title={goal}>
-          {goal}
-        </Tag>
+        {goal && (
+          <Tag variant="plain" className={styles.goal} title={goal}>
+            {goal}
+          </Tag>
+        )}
       </span>
     </a>
   );
@@ -309,6 +313,7 @@ export function LatestResults({
   spaceId,
   scopeIds,
   order,
+  orders: offeredOrders,
   defaultOrder = "newest-delivered",
   onOrderChange,
   seeAll,
@@ -326,8 +331,14 @@ export function LatestResults({
   ...frameProps
 }: LatestResultsProps) {
   const [localOrder, setLocalOrder] = useState(defaultOrder);
-  const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = boardOrder?.value ?? order ?? localOrder;
+  const options = orders.filter(
+    ({ value }) => offeredOrders?.includes(value) ?? true,
+  );
+  const boardOrder = options.find(({ value }) => value === menu?.order?.value);
+  const chosenOrder = boardOrder?.value ?? order ?? localOrder;
+  const activeOrder = options.some(({ value }) => value === chosenOrder)
+    ? chosenOrder
+    : (options[0]?.value ?? "newest-delivered");
   const inScope = (id: string) =>
     spaceId !== undefined
       ? id === spaceId
@@ -393,20 +404,29 @@ export function LatestResults({
       title={title}
       icon={variant === "cover-shelf" ? undefined : FileText}
       state={frameState}
-      menu={{
-        ...menu,
-        order: {
-          value: activeOrder,
-          options: orders,
-          onChange: (value) => {
-            const next = orders.find((item) => item.value === value)?.value;
-            if (!next) return;
-            setLocalOrder(next);
-            onOrderChange?.(next);
-            menu?.order?.onChange(next);
-          },
-        },
-      }}
+      menu={
+        menu || options.length > 1
+          ? {
+              ...menu,
+              order:
+                options.length > 1
+                  ? {
+                      value: activeOrder,
+                      options,
+                      onChange: (value) => {
+                        const next = options.find(
+                          (item) => item.value === value,
+                        )?.value;
+                        if (!next) return;
+                        setLocalOrder(next);
+                        onOrderChange?.(next);
+                        menu?.order?.onChange(next);
+                      },
+                    }
+                  : undefined,
+            }
+          : undefined
+      }
       headerActions={
         variant === "cover-shelf" && seeAll ? (
           <Button

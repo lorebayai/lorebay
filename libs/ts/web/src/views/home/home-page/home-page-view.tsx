@@ -2501,6 +2501,7 @@ function HomePageContent({
                   variant="compact"
                   action={{
                     id: first.id,
+                    heading: "Waiting on you",
                     actor: (
                       <Tile
                         aria-hidden="true"

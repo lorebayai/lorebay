@@ -49,13 +49,13 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { filled, type AddPeopleForm } from "../../../../slots";
+import { filled } from "../../../../slots";
 import { keepTogether } from "../../space-words";
 import {
   RemoveSomeoneView,
   type RemovalData,
 } from "../remove-someone/remove-someone-view";
-import { AddPeople } from "./add-people";
+import { AddPeople, type AddPeopleFill } from "./add-people";
 import {
   agentAsMember,
   roles,
@@ -116,7 +116,9 @@ export interface MembersViewProps {
   unavailableReason?: string;
   spaceBanner?: ReactNode;
   personalSpaceLineEnd?: ReactNode;
-  addPeopleOutside?: (form: AddPeopleForm) => ReactNode;
+  /** A host's own rows after the members. */
+  spaceMembersEnd?: ReactNode;
+  addPeopleOutside?: AddPeopleFill;
   recordUnavailableReason?: string;
   workspaceDock?: boolean;
   rows: readonly RosterPerson[];
@@ -349,6 +351,7 @@ function Roster({
   unavailableReason,
   spaceBanner,
   personalSpaceLineEnd,
+  spaceMembersEnd,
   addPeopleOutside,
   recordUnavailableReason,
   workspaceDock,
@@ -949,6 +952,7 @@ function Roster({
           </Button>
         </nav>
       )}
+      {spaceMembersEnd}
     </div>
   );
   const candidate = selectedAgent?.waiting;
@@ -1163,6 +1167,7 @@ function Roster({
                 <WaitingCard
                   action={{
                     id: join.id,
+                    heading: "Waiting on you",
                     lead: (
                       <Agent
                         {...selectedAgent}
@@ -1214,7 +1219,7 @@ function Roster({
                           id: waiting.id,
                           heading: selectedAgent.waitingFor
                             ? `Waiting on ${selectedAgent.waitingFor}`
-                            : undefined,
+                            : "Waiting on you",
                           lead: (
                             <Agent
                               {...selectedAgent}

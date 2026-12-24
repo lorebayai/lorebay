@@ -14,12 +14,12 @@
   min-inline-size: 0;
 }
 
-.cover:is([data-variant="folder"], [data-variant="empty"]) {
+.cover[data-variant="folder"] {
   flex-wrap: wrap;
   min-block-size: 124px;
 }
 
-.cover:is([data-variant="folder"], [data-variant="empty"]) > div {
+.cover[data-variant="folder"] > div {
   flex: 1 1 auto;
 }
 

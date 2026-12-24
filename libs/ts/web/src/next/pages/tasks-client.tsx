@@ -3,7 +3,13 @@
 import { useTranslations } from "#translator";
 import type { FilterField, FilterOption } from "@lorebay/ui/filter-bar";
 import { useParams, useRouter } from "next/navigation";
-import { startTransition, useOptimistic, useRef, useState } from "react";
+import {
+  startTransition,
+  useOptimistic,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import {
   listTasks,
@@ -14,6 +20,7 @@ import {
 import {
   allowedRouteHref,
   basedRouteHref,
+  connectToolAddress,
   sceneRouteHref,
   type SceneNavigation,
 } from "../../shell/route-navigation";
@@ -176,6 +183,7 @@ export function TasksClient({
   moreUnopened,
   chosenPerson,
   canConnect,
+  spaceBanner,
 }: {
   scene: SceneNavigation;
   webBase: string;
@@ -190,6 +198,7 @@ export function TasksClient({
   /** The person the address filters by, as the page read it. */
   chosenPerson?: FilterOption;
   canConnect: boolean;
+  spaceBanner?: ReactNode;
 }) {
   const t = useTranslations();
   const router = useRouter();
@@ -350,11 +359,9 @@ export function TasksClient({
       ? {
           kind: "connect" as const,
           onOpen: () => {
-            const url = new URL(agents, window.location.origin);
-            url.searchParams.set("namespace", scene.namespace);
-            // Not `space`, which filters the Agents list.
-            url.searchParams.set("connect", scene.spaceId);
-            router.push(url.href);
+            router.push(
+              connectToolAddress(agents, scene.namespace, scene.spaceId),
+            );
           },
         }
       : undefined;
@@ -362,6 +369,7 @@ export function TasksClient({
     <TasksListView
       {...scene}
       webBase={webBase}
+      spaceBanner={spaceBanner}
       phone={phone}
       presentation="page"
       state={state}

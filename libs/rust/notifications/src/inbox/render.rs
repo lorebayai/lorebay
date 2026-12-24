@@ -50,6 +50,10 @@ pub(crate) struct InboxListItemResponse {
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) record_key: Option<String>,
+    /// The task's title on a New for you item; null on every other.
+    #[schema(required = true)]
+    #[builder(default = None)]
+    pub(crate) record_title: Option<String>,
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) short_link: Option<String>,
@@ -161,6 +165,7 @@ pub(crate) struct RenderedUpdate<'a> {
     pub(crate) kind: &'a UpdateKind,
     pub(crate) names: &'a BTreeMap<Uuid, String>,
     pub(crate) record_id: Option<String>,
+    pub(crate) record_title: Option<String>,
     pub(crate) rendered: &'a RenderedText,
     pub(crate) update: &'a StoredUpdate,
 }
@@ -257,6 +262,7 @@ pub(crate) fn build_list_item(
         read: include_read.then_some(item.update.read),
         record_id: item.record_id.clone(),
         record_key: record_key(item.fields),
+        record_title: item.record_title.clone(),
         short_link: None,
         space: actor_info.space,
         text: item.rendered.lines.join("\n"),

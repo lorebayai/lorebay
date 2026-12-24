@@ -8,6 +8,8 @@ Story: All files.
 
 The library in its undimmed record pane over the Files page, searching "launch"
 within one goal: task groups kept, each match saying where it was found.
+Files of declined or canceled work stay in the library, and their rows say
+"Work declined" or "Work canceled" first.
 
 ## Phone, All files and filters
 

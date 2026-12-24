@@ -15,6 +15,7 @@ use crate::repository::{KnowledgeRepository, PersonRequestRepository, TaskReposi
 pub struct InboxTask {
     /// The public task ID.
     pub id: String,
+    pub title: String,
     /// Done, and no review of its result waits on the reader.
     pub new_for_reader: bool,
 }
@@ -68,6 +69,7 @@ pub async fn inbox_records(
                 task.state == TaskState::Done.as_str() && !waiting.contains(&task.id);
             let read = InboxTask {
                 id: encode_task_id(task.random_id),
+                title: task.title,
                 new_for_reader,
             };
             (task.id, read)

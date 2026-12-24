@@ -32,7 +32,7 @@ state; `tenant_kind_in`, `account_people_in`, `person_identities_in` and
 `change_org_person_in` shares PATCH authorization and changes name/role in a Host write, retaining its caller channel; `change_org_person_checked_in` also runs the Host's check under its locks and returns the facts before the change.
 `create_setup_link` gives/renews 72h org links with codes only on creation; `setup_link_address` builds their URL.
 `create_setup_link_in_transaction` and `accept_setup_link_in_transaction` run one Core entry on the Host's bounded transaction. Each use calls the Host's `SetupLinkUsedCallback`. `give_setup_link` gives one inside the effect of a request kind that changes people, to commit with the decision.
-`read_setup_link_in` and `read_setup_link_by_confirm_code_in` read in that transaction. `normalized_address` and `keyed_hash` share the server's address keys.
+`read_setup_link_in` and `read_setup_link_by_confirm_code_in` read in that transaction. A link may add its person to spaces; `accepted_spaces_in` lists those joined. `normalized_address` and `keyed_hash` share the server's address keys.
 `create_org` owns the org/admin/optional-space write and `create_org_in_write` takes a Host's `Write`. Both retain the required `NewOrg.channel` on creation events. Commit joint rows through `finish_write`, or roll back on error.
 `add_org_person` adds/restores as admin. `invite_org_person` checks admin/policy
 under lock, adds existing accounts in all modes, and provisions new ones without
