@@ -86,7 +86,6 @@ pub(crate) async fn renew_ok(server: &Server, caller: &Value, tokens: &[&str]) -
 #[tokio::test]
 async fn issue_preview_grants_grants_renditions_and_refuses_other_purposes() {
     let server = Server::configured(|settings| {
-        settings["release"]["rich_previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
     .await;
@@ -602,8 +601,8 @@ async fn issue_preview_grants_handles_frame_by_surface_and_kind() {
     for rich in [false, true] {
         let server = Server::configured(|settings| {
             settings["previews"]["grant_key"] = json!(KEY_1);
-            if rich {
-                settings["release"]["rich_previews"] = json!(true);
+            if !rich {
+                settings["release"]["rich_previews"] = json!(false);
             }
         })
         .await;
@@ -628,6 +627,13 @@ async fn issue_preview_grants_handles_frame_by_surface_and_kind() {
             assert_refused_item(&issued["items"][0], "previews.purpose_not_offered");
         }
         assert_refused_item(&issued["items"][1], "previews.purpose_not_offered");
+        let tab = issue_ok(
+            &server,
+            &browser,
+            &[(svg_v["version_id"].as_str().unwrap(), "tab")],
+        )
+        .await;
+        assert_refused_item(&tab["items"][0], "previews.purpose_not_offered");
         server.stop().await;
     }
 }

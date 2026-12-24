@@ -151,7 +151,6 @@ async fn tab_page_shows_preparing_then_failed() {
 async fn tab_survives_a_day_idle() {
     let dir = TempDir::new().unwrap();
     let server = Server::restart_configured(dir, |settings| {
-        settings["release"]["rich_previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
         settings["bases"]["previews"] = json!(PREVIEW_BASE);
     })
@@ -166,7 +165,6 @@ async fn tab_survives_a_day_idle() {
     lapse_grant(&server, tok, 25 * 60).await;
     let dir = server.stop().await;
     let mut server = Server::restart_configured(dir, |settings| {
-        settings["release"]["rich_previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
         settings["bases"]["previews"] = json!(PREVIEW_BASE);
     })
@@ -245,7 +243,6 @@ async fn tab_refuses_other_people() {
         TempDir::new().unwrap(),
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |settings| {
-            settings["release"]["rich_previews"] = json!(true);
             settings["previews"]["grant_key"] = json!(KEY_1);
             settings["bases"]["previews"] = json!(PREVIEW_BASE);
         },

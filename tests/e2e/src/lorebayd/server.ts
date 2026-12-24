@@ -308,7 +308,6 @@ export interface ServerOptions {
   readonly users: string;
   readonly databaseUrl: string;
   readonly previewBase?: string;
-  readonly richPreviews?: boolean;
 }
 
 /** A started `lorebayd` with its own `@lorebay/app`. */
@@ -341,9 +340,6 @@ function serverConfig(
       : { web: options.at.web },
     ...(options.previewBase && {
       previews: { grant_key: grantKey },
-    }),
-    ...(options.richPreviews && {
-      release: { rich_previews: true },
     }),
     org,
     audit: true,

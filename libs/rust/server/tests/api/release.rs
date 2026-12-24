@@ -42,13 +42,13 @@ async fn release_override_turns_a_default_off_surface_on() {
     let fixture = Fixture::new().await;
     let sources = configuration_sources(
         &fixture,
-        json!({"personal_spaces": true, "inbox": false, "web_api": false, "previews": false, "rich_previews": true, "live_view": false}),
+        json!({"personal_spaces": true, "inbox": false, "web_api": false, "previews": false, "rich_previews": false, "live_view": false}),
     );
     let config = ServerConfig::load(&sources).unwrap();
     let actual = reported(config, &[]).await;
     assert!(actual["personal_spaces"]);
     assert!(!actual["previews"]);
-    assert!(actual["rich_previews"]);
+    assert!(!actual["rich_previews"]);
     assert!(!actual["inbox"]);
     assert!(!actual["web_api"]);
     assert!(!actual["live_view"]);
@@ -293,8 +293,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     profile notifications unsubscribe inbox me_tab
     live live_view presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state figures home overview previews rich_previews opened_signal step_up";
-pub(super) const DEFAULT_OFF_SURFACES: &str =
-    "comments personal_spaces overview rich_previews step_up";
+pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces overview step_up";
 const REMOVED_FROM_ORG: &str = "was removed from Our organization";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     webhooks track_record lenses layout_versions quick_cards
@@ -805,7 +804,10 @@ async fn surface_without_a_caller_verifier_answers_501_before_credentials() {
     }
     fixture.close().await;
     for base in [None, Some("https://lorebay.test/previews/edge")] {
-        for overrides in [json!({}), json!({"previews": false, "rich_previews": true})] {
+        for overrides in [
+            json!({}),
+            json!({"previews": false, "rich_previews": false}),
+        ] {
             assert_public_previews(base, overrides).await;
         }
     }
@@ -940,7 +942,7 @@ async fn assert_preview_grant_bearers(address: SocketAddr, authority: &str, bear
 
 async fn assert_public_previews(base: Option<&str>, overrides: Value) {
     let previews_released = overrides["previews"] != false;
-    let rich_released = overrides["rich_previews"] == true;
+    let rich_released = overrides["rich_previews"] != false;
     let fixture = Fixture::new().await;
     let sources = configuration_sources(&fixture, overrides);
     let mut config = ServerConfig::load(&sources).unwrap();

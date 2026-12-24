@@ -53,7 +53,6 @@ async function writeUsers(folder: string, lorebayd: string): Promise<string> {
 
 export interface StartOptions {
   readonly previewBase?: (port: number) => string;
-  readonly richPreviews?: boolean;
 }
 
 /** Starts `lorebayd` and `@lorebay/app` on loopback for one run, and returns their teardown. */
@@ -96,9 +95,6 @@ export async function startLorebaydWith(
         process.env.DATABASE_URL || `sqlite:${join(folder, "lorebay.sqlite3")}`,
       ...(options?.previewBase && {
         previewBase: options.previewBase(at.ports[0]),
-      }),
-      ...(options?.richPreviews !== undefined && {
-        richPreviews: options.richPreviews,
       }),
     });
     process.env[folderVariable] = folder;

@@ -86,7 +86,7 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (HOME_SURFACE, true),
     (OVERVIEW_SURFACE, false),
     (PREVIEWS_SURFACE, true),
-    (RICH_PREVIEWS_SURFACE, false),
+    (RICH_PREVIEWS_SURFACE, true),
     (OPENED_SIGNAL_SURFACE, true),
     (STEP_UP_SURFACE, false),
 ];

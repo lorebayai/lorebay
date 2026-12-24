@@ -141,7 +141,6 @@ pub(crate) async fn start_with_renderer(preview_base: Option<&str>) -> (Renderer
     let renderer = Renderer::start().await;
     let server = Server::configured(|settings| {
         renderer.configure(settings);
-        settings["release"]["rich_previews"] = json!(true);
         if let Some(base) = preview_base {
             settings["bases"]["previews"] = json!(base);
         }
@@ -155,7 +154,6 @@ pub(crate) async fn start_bob_preview_server() -> Server {
         TempDir::new().unwrap(),
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |settings| {
-            settings["release"]["rich_previews"] = json!(true);
             settings["previews"]["grant_key"] = json!(KEY_1);
             settings["bases"]["previews"] = json!(PREVIEW_BASE);
         },

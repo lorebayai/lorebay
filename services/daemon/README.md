@@ -38,7 +38,7 @@ sea-orm-cli generate entity --compact-format --with-prelude none --tables loreba
 
 ## Configuration
 
-`release.rich_previews` is off; Public 404s `preview[/text|/listing]` & grants.
+`release.rich_previews` is on; Public 404s `preview[/text|/listing]` & grants.
 
 Values load from defaults, the `--config` JSON file, the `--dotenv` file and
 `LOREBAY__` environment variables, in that order. Names are case-insensitive;
