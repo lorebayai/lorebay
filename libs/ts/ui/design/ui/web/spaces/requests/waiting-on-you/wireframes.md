@@ -106,11 +106,12 @@ The tab opens with New for you: the finished results the reader hasn't
 opened, newest first, each task once, in the All tab's row form. The heading
 says how many there are. It shows the newest three; with more, "Show all N",
 under them, opens the rest in place, and they stay open until the page is
-loaded again. A row opens its task and leaves once opened. A result whose
-review waits on the reader stays with what waits instead. With nothing new
-there is no heading. With the rest open, Load more finished tasks, under the
-rows, adds the next page while there is one. Mark as read on a row reads every
-result of its task.
+loaded again. With more than three, a phone shows two where a third would
+leave the first waiting item off the first screen. A row opens its task and
+leaves once opened. A result whose review waits on the reader stays with what
+waits instead. With nothing new there is no heading. With the rest open, Load
+more finished tasks, under the rows, adds the next page while there is one.
+Mark as read on a row reads every result of its task.
 
 Stories in Storybook
 
