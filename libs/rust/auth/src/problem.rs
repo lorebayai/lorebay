@@ -703,13 +703,13 @@ pub(crate) fn too_many_sign_ins_sentence(limit: u32, namespace: &str) -> String 
 pub(crate) fn ambiguous_name_message(name: &str) -> Message {
     message!(
         messages,
-        "person-ambiguous-name",
+        "auth-validation-failed-ambiguous-name",
         name = MessageValue::Text(name.to_owned())
     )
 }
 
 pub(crate) fn confirm_removal_message() -> Message {
-    message!(messages, "person-confirm-removal")
+    message!(messages, "auth-validation-failed-confirm-removal")
 }
 
 pub(crate) fn email_unavailable_message() -> Message {
@@ -757,7 +757,7 @@ pub(crate) fn setup_links_not_offered_message(org: &str) -> Message {
 }
 
 pub(crate) fn setup_links_only_message() -> Message {
-    message!(messages, "setup-links-only")
+    message!(messages, "auth-validation-failed-setup-links-only")
 }
 
 pub(crate) fn sign_up_not_allowed_message() -> Message {

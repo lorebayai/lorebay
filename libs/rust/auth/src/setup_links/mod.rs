@@ -113,7 +113,7 @@ pub enum SetupLinkError {
     InvalidLifetime,
     #[error("{}", self.message().english())]
     InvalidSpaces,
-    #[error("Not found")]
+    #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", self.message().english())]
     NotOffered { org: String },
@@ -126,7 +126,7 @@ pub enum SetupLinkError {
 }
 
 impl SetupLinkError {
-    /// The refusal's words; empty for failures answered as generic not-found or server errors.
+    /// The refusal's words; empty for failures answered as server errors.
     pub fn message(&self) -> Message {
         match self {
             Self::AccountDeleted => CallerError::AccountDeleted.message(),
@@ -135,12 +135,13 @@ impl SetupLinkError {
             Self::Changed => message!(messages, "person-setup-link-changed"),
             Self::Ended => message!(messages, "setup-link-ended-link"),
             Self::Idempotency(error) => error.message(),
-            Self::Internal(_) | Self::NotFound => Message::default(),
+            Self::Internal(_) => Message::default(),
             Self::InvalidEmail => message!(messages, "auth-validation-failed-setup-link-email"),
             Self::InvalidLifetime => {
                 message!(messages, "auth-validation-failed-setup-link-lifetime")
             }
             Self::InvalidSpaces => message!(messages, "auth-validation-failed-setup-link-spaces"),
+            Self::NotFound => message!(messages, "auth-not-found-generic-short"),
             Self::NotOffered { org } => setup_links_not_offered_message(org),
             Self::Person(error) => error.message(),
             Self::PersonalNamespace { name } => {
@@ -153,6 +154,7 @@ impl SetupLinkError {
             ),
         }
     }
+
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED.code,

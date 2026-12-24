@@ -35,7 +35,7 @@ pub enum AddOrgPersonError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Org or account not found")]
+    #[error("{}", self.message().english())]
     NotFound,
     #[error(transparent)]
     Person(#[from] PersonError),
@@ -60,14 +60,15 @@ pub struct OrgPersonJoin {
 }
 
 impl AddOrgPersonError {
-    /// The refusal's words; empty for failures answered as generic not-found or server errors.
+    /// The refusal's words; empty for failures answered as server errors.
     pub fn message(&self) -> Message {
         match self {
             Self::AccountDeleted => CallerError::AccountDeleted.message(),
             Self::AccountStopped => CallerError::AccountStopped.message(),
             Self::AlreadyMember => message!(messages, "person-already-member"),
             Self::Caller(error) => error.message(),
-            Self::Internal(_) | Self::NotFound => Message::default(),
+            Self::Internal(_) => Message::default(),
+            Self::NotFound => message!(messages, "auth-not-found-generic-org-or-account"),
             Self::Person(error) => error.message(),
             Self::PersonalNamespace { name } => {
                 TenantError::PersonalNamespace { name: name.clone() }.message()

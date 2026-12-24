@@ -35,7 +35,7 @@ pub enum OrgPersonError {
         field: &'static str,
         detail: Message,
     },
-    #[error("Person not found")]
+    #[error("{}", self.message().english())]
     NotFound,
     #[error(transparent)]
     Person(#[from] PersonError),
@@ -108,14 +108,15 @@ pub struct OrgRoleState {
 }
 
 impl OrgPersonError {
-    /// The refusal's words; empty for failures answered as generic not-found or server errors.
+    /// The refusal's words; empty for failures answered as server errors.
     pub fn message(&self) -> Message {
         match self {
             Self::AccountDeleted => CallerError::AccountDeleted.message(),
             Self::AccountStopped => CallerError::AccountStopped.message(),
             Self::Caller(error) => error.message(),
-            Self::Database(_) | Self::Internal(_) | Self::NotFound => Message::default(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::InvalidChange { detail, .. } => detail.clone(),
+            Self::NotFound => message!(messages, "auth-not-found-generic-person"),
             Self::Person(error) => error.message(),
             Self::PersonalNamespaceRole => personal_namespace_role_message(),
             Self::RoleNotAllowed { tenant_name } => message!(
