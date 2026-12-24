@@ -61,21 +61,172 @@ pub async fn add_finding(
     // The check is part of the address, so an unknown one is a missing record.
     let (number, worded) = check_by_reference(&row, &draft, &identities, check, "check")
         .map_err(|_| GoalError::NotFound)?;
-    let finding = record_finding(
+    let mut findings = record_findings(
         write,
         caller,
         (&row, pursuer, WriteOperation::AddFinding),
-        (number, worded),
-        (input, None),
+        vec![FindingInput {
+            number,
+            check: worded,
+            input,
+            round_id: None,
+        }],
     )
-    .await?;
+    .await
+    .map_err(|(_, err)| err)?;
+    let finding = findings.pop().ok_or(GoalError::NotFound)?;
     let updated = update_goal(write, &row, pursuit.as_ref(), health::now(write)?).await?;
     let at = (write.transaction(), write.state());
     recorded(at, caller, updated, &space, finding).await
 }
 
-/// Validates, inserts and records one finding; callers run `update_goal` once after all findings.
-pub(super) async fn record_finding(
+pub(super) struct FindingInput<'a> {
+    pub number: i64,
+    pub check: &'a space_goal_term_check::Model,
+    pub input: NewFinding,
+    pub round_id: Option<Uuid>,
+}
+
+struct ValidatedFinding<'a> {
+    check: &'a space_goal_term_check::Model,
+    round_id: Option<Uuid>,
+    verdict: &'static str,
+    reading: Option<(f64, String)>,
+    evidence_link: Option<String>,
+    evidence_note: Option<String>,
+}
+
+fn validate_finding<'a>(
+    caller: &Caller,
+    row: &space_goal::Model,
+    item: FindingInput<'a>,
+) -> Result<ValidatedFinding<'a>, GoalError> {
+    require_wording(
+        caller,
+        row,
+        (item.number, item.check),
+        item.input.wording_version,
+    )?;
+    let (verdict, reading) = judge(
+        item.number,
+        item.check,
+        item.input.verdict,
+        item.input.reading,
+    )?;
+    let (evidence_link, evidence_note) = evidence(caller, item.input.evidence, item.input.note)?;
+    Ok(ValidatedFinding {
+        check: item.check,
+        round_id: item.round_id,
+        verdict,
+        reading,
+        evidence_link,
+        evidence_note,
+    })
+}
+
+struct FindingWriteContext {
+    person_id: Uuid,
+    now: chrono::DateTime<chrono::FixedOffset>,
+    independent: bool,
+    absent: HashMap<Uuid, super::check_state::Absence>,
+    latest_by_check: HashMap<Uuid, space_goal_finding::Model>,
+}
+
+async fn load_write_context(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    validated: &[ValidatedFinding<'_>],
+) -> Result<FindingWriteContext, GoalError> {
+    let person_id = require_stored_id(caller.person_id())?;
+    let now = health::now(write)?.fixed_offset();
+    let is_independent = independent(write, caller, row.id).await?;
+    let decider_checks: Vec<_> = validated
+        .iter()
+        .filter_map(|item| item.check.decider_person_id.map(|_| item.check.clone()))
+        .collect();
+    let absent = if caller.is_agent() || decider_checks.is_empty() {
+        HashMap::new()
+    } else {
+        // No member lock: it would turn the lock order around after the goal lock.
+        absent_deciders(write.transaction(), row.space_id, &decider_checks).await?
+    };
+    let latest_rows = GoalFindingRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .latest_by_wording(row.id)
+        .await?;
+    let mut latest_by_check: HashMap<Uuid, space_goal_finding::Model> = HashMap::new();
+    for existing in latest_rows {
+        latest_by_check
+            .entry(existing.check_id)
+            .and_modify(|current| {
+                if existing.number > current.number {
+                    *current = existing.clone();
+                }
+            })
+            .or_insert(existing);
+    }
+    Ok(FindingWriteContext {
+        person_id,
+        now,
+        independent: is_independent,
+        absent,
+        latest_by_check,
+    })
+}
+
+fn build_finding_row(
+    caller: &Caller,
+    row: &space_goal::Model,
+    context: &mut FindingWriteContext,
+    item: &ValidatedFinding<'_>,
+) -> (space_goal_finding::Model, String) {
+    let sets_state = match item.check.decider_person_id {
+        None => true,
+        Some(_) if caller.is_agent() => false,
+        Some(named) => {
+            Some(deciding(named, row.owner_person_id, &context.absent))
+                == stored_id(caller.person_id())
+        }
+    };
+    let (reading_value, reading_unit) = item.reading.clone().unzip();
+    let mut finding = space_goal_finding::Model {
+        id: primary_key(),
+        tenant_id: row.tenant_id,
+        goal_id: row.id,
+        check_id: item.check.check_id,
+        number: 0,
+        wording_version: item.check.wording_version,
+        person_id: context.person_id,
+        agent_id: caller.agent_id(),
+        independent: context.independent,
+        sets_state,
+        verdict: item.verdict.into(),
+        reading_value,
+        reading_unit,
+        evidence_link: item.evidence_link.clone(),
+        evidence_note: item.evidence_note.clone(),
+        state: NOT_CHECKED.into(),
+        state_finding_id: None,
+        failures: 0,
+        failing_since: None,
+        round_id: item.round_id,
+        created_at: context.now,
+    };
+    let last = context.latest_by_check.get(&finding.check_id).cloned();
+    finding.number = last.as_ref().map_or(0, |last| last.number) + 1;
+    let previous = last.filter(|last| last.wording_version == finding.wording_version);
+    advance(previous.as_ref(), &mut finding);
+    let before = previous.map_or_else(|| NOT_CHECKED.into(), |previous| previous.state);
+    context
+        .latest_by_check
+        .insert(finding.check_id, finding.clone());
+    (finding, before)
+}
+
+/// Validates, inserts and records findings in bulk; callers run `update_goal` once afterwards.
+pub(super) async fn record_findings(
     write: &mut Write<'_>,
     caller: &Caller,
     (row, pursuer, operation): (
@@ -83,25 +234,52 @@ pub(super) async fn record_finding(
         Option<&space_goal_pursuit::Model>,
         WriteOperation,
     ),
-    (number, worded): (i64, &space_goal_term_check::Model),
-    (input, round_id): (NewFinding, Option<Uuid>),
-) -> Result<space_goal_finding::Model, GoalError> {
-    require_wording(caller, row, (number, worded), input.wording_version)?;
-    let finding = new_finding(write, caller, (row, number, worded), (input, round_id)).await?;
-    let (finding, before) = insert_finding(write, finding).await?;
-    record(write, caller, row, (&finding, worded, &before), operation);
-    if before != finding.state
-        && let Some(pursuit) = pursuer.filter(|p| caller.agent_id() != Some(p.agent_id))
-    {
-        let arrival = NewArrival::check_flipped(
-            (pursuit.space_id, pursuit.agent_id),
-            finding.id,
-            finding.person_id,
-            finding.created_at,
-        );
-        write.queue_arrival(row.tenant_id, arrival);
+    items: Vec<FindingInput<'_>>,
+) -> Result<Vec<space_goal_finding::Model>, (Option<usize>, GoalError)> {
+    if items.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(finding)
+    let mut validated = Vec::with_capacity(items.len());
+    for (idx, item) in items.into_iter().enumerate() {
+        validated.push(validate_finding(caller, row, item).map_err(|err| (Some(idx), err))?);
+    }
+    let mut context = load_write_context(write, caller, row, &validated)
+        .await
+        .map_err(|err| (None, err))?;
+    let mut findings = Vec::with_capacity(validated.len());
+    let mut befores = Vec::with_capacity(validated.len());
+    for item in &validated {
+        let (finding, before) = build_finding_row(caller, row, &mut context, item);
+        findings.push(finding);
+        befores.push(before);
+    }
+    GoalFindingRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert_many(
+            findings
+                .iter()
+                .cloned()
+                .map(IntoActiveModel::into_active_model)
+                .collect(),
+        )
+        .await
+        .map_err(|err| (None, err.into()))?;
+    for ((finding, item), before) in findings.iter().zip(&validated).zip(&befores) {
+        record(write, caller, row, (finding, item.check, before), operation);
+        if before != &finding.state
+            && let Some(pursuit) = pursuer.filter(|p| caller.agent_id() != Some(p.agent_id))
+        {
+            let arrival = NewArrival::check_flipped(
+                (pursuit.space_id, pursuit.agent_id),
+                finding.id,
+                finding.person_id,
+                finding.created_at,
+            );
+            write.queue_arrival(row.tenant_id, arrival);
+        }
+    }
+    Ok(findings)
 }
 
 /// Reads a recorded finding with its check as it stands, as a repeated write answers.
@@ -357,81 +535,6 @@ fn evidence(
         return Err(invalid("evidence", "Give a link or a note."));
     }
     Ok((link, note))
-}
-
-/// Whether the author's finding on this check counts toward its state.
-async fn sets_state(
-    tx: &DatabaseTransaction,
-    caller: &Caller,
-    row: &space_goal::Model,
-    check: &space_goal_term_check::Model,
-) -> Result<bool, GoalError> {
-    let Some(named) = check.decider_person_id else {
-        return Ok(true);
-    };
-    if caller.is_agent() {
-        return Ok(false);
-    }
-    // No member lock: it would turn the lock order around after the goal lock.
-    let absent = absent_deciders(tx, row.space_id, from_ref(check)).await?;
-    Ok(Some(deciding(named, row.owner_person_id, &absent)) == stored_id(caller.person_id()))
-}
-
-/// The finding as input gives it, before its number and state.
-async fn new_finding(
-    write: &Write<'_>,
-    caller: &Caller,
-    (row, number, check): (&space_goal::Model, i64, &space_goal_term_check::Model),
-    (input, round_id): (NewFinding, Option<Uuid>),
-) -> Result<space_goal_finding::Model, GoalError> {
-    let (verdict, reading) = judge(number, check, input.verdict, input.reading)?;
-    let (evidence_link, evidence_note) = evidence(caller, input.evidence, input.note)?;
-    let (reading_value, reading_unit) = reading.unzip();
-    Ok(space_goal_finding::Model {
-        id: primary_key(),
-        tenant_id: row.tenant_id,
-        goal_id: row.id,
-        check_id: check.check_id,
-        number: 0,
-        wording_version: check.wording_version,
-        person_id: require_stored_id(caller.person_id())?,
-        agent_id: caller.agent_id(),
-        independent: independent(write, caller, row.id).await?,
-        sets_state: sets_state(write.transaction(), caller, row, check).await?,
-        verdict: verdict.into(),
-        reading_value,
-        reading_unit,
-        evidence_link,
-        evidence_note,
-        state: NOT_CHECKED.into(),
-        state_finding_id: None,
-        failures: 0,
-        failing_since: None,
-        round_id,
-        created_at: health::now(write)?.fixed_offset(),
-    })
-}
-
-/// Numbers and stores the finding, returning the state its check had before.
-async fn insert_finding(
-    write: &Write<'_>,
-    mut finding: space_goal_finding::Model,
-) -> Result<(space_goal_finding::Model, String), GoalError> {
-    let repository = GoalFindingRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let last = repository
-        .latest_by_wording(finding.goal_id)
-        .await?
-        .into_iter()
-        .filter(|row| row.check_id == finding.check_id)
-        .max_by_key(|row| row.number);
-    finding.number = last.as_ref().map_or(0, |last| last.number) + 1;
-    let previous = last.filter(|last| last.wording_version == finding.wording_version);
-    advance(previous.as_ref(), &mut finding);
-    let before = previous.map_or_else(|| NOT_CHECKED.into(), |previous| previous.state);
-    let finding = repository.insert(finding.into_active_model()).await?;
-    Ok((finding, before))
 }
 
 fn record(

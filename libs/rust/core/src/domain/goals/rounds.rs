@@ -6,7 +6,10 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::change::{draft, goal_key, require_state};
-use super::findings::{check_by_reference, readable_goal, record_finding, recorded_many};
+use super::findings::{
+    FindingInput, check_by_reference, readable_goal, record_findings as record_goal_findings,
+    recorded_many,
+};
 use super::health;
 use super::input::invalid;
 use super::pursuit::{Pursuit, PursuitTarget, enter, latest_pursuit, update_goal};
@@ -459,22 +462,28 @@ async fn record_findings(
         .build()
         .for_goal(row.id)
         .await?;
-    let mut findings = Vec::with_capacity(items.len());
+    let mut prepared = Vec::with_capacity(items.len());
     for (idx, item) in items.into_iter().enumerate() {
-        let (number, worded) = check_by_reference(row, &draft, &identities, &item.check, "check")
+        let (number, check) = check_by_reference(row, &draft, &identities, &item.check, "check")
             .map_err(|err| round_finding_error(idx, err))?;
-        let finding = record_finding(
-            write,
-            caller,
-            (row, Some(pursuit), WriteOperation::AddRound),
-            (number, worded),
-            (item.finding, Some(round_id)),
-        )
-        .await
-        .map_err(|err| round_finding_error(idx, err))?;
-        findings.push(finding);
+        prepared.push(FindingInput {
+            number,
+            check,
+            input: item.finding,
+            round_id: Some(round_id),
+        });
     }
-    Ok(findings)
+    record_goal_findings(
+        write,
+        caller,
+        (row, Some(pursuit), WriteOperation::AddRound),
+        prepared,
+    )
+    .await
+    .map_err(|(idx, err)| match idx {
+        Some(idx) => round_finding_error(idx, err),
+        None => err,
+    })
 }
 
 fn round_finding_error(index: usize, error: GoalError) -> GoalError {

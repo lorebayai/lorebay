@@ -151,6 +151,7 @@ async fn round_findings_set_check_states_and_health_atomically() {
         let goal = read(&t.state, &t.sam, "G-1").await;
         assert_eq!(goal.goal.health.health, Some(GoalHealthValue::OffTrack));
         assert_finding_rollback(&t).await;
+        assert_same_check_round_findings(&t).await;
     })
     .await;
 }
@@ -213,6 +214,44 @@ async fn assert_finding_rollback(t: &Team) {
         .await
         .unwrap();
     assert_eq!(next.number, 2);
+}
+
+async fn assert_same_check_round_findings(t: &Team) {
+    let reading = |value| NewRoundFinding {
+        check: "C-2".into(),
+        finding: NewFinding {
+            reading: Some(NewGoalReading {
+                value: Some(value),
+                unit: Some("ms".into()),
+            }),
+            ..NewFinding::default()
+        },
+    };
+    let round = NewRound {
+        headline: "Retest latency".into(),
+        findings: vec![reading(140.0), reading(130.0)],
+        ..NewRound::default()
+    };
+    let recorded = send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
+    assert_eq!(recorded.findings.len(), 2);
+    assert!(
+        recorded.findings[0].finding.words.starts_with("Failed 2×"),
+        "{}",
+        recorded.findings[0].finding.words
+    );
+    assert!(
+        recorded.findings[1].finding.words.starts_with("Failed 3×"),
+        "{}",
+        recorded.findings[1].finding.words
+    );
+    let goal = read(&t.state, &t.sam, "G-1").await;
+    assert!(
+        goal.goal.terms.checks[1].findings[0]
+            .words
+            .starts_with("Failed 3×"),
+        "{}",
+        goal.goal.terms.checks[1].findings[0].words
+    );
 }
 
 #[tokio::test]

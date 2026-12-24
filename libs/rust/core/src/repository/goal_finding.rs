@@ -5,8 +5,8 @@ use sea_orm::sea_query::{
     Alias, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement, WindowStatement,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, FromQueryResult,
-    QueryFilter, QueryOrder,
+    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter,
+    QueryOrder,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -32,8 +32,8 @@ pub(crate) struct GoalFindingRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
-    pub async fn insert(&self, row: ActiveModel) -> Result<Model, DbErr> {
-        row.insert(self.connection).await
+    pub async fn insert_many(&self, rows: Vec<ActiveModel>) -> Result<(), DbErr> {
+        super::insert_batched::<Entity, _>(self.connection, rows).await
     }
 
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
