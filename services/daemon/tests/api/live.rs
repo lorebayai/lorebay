@@ -262,6 +262,19 @@ impl Events {
         hints.into_iter().last().context("no hint")
     }
 
+    /// Waits for the feed's `person` hint, or the `resync` a revision poll can send in its place.
+    pub(super) async fn feed_change(&mut self) -> Result<()> {
+        timeout(Duration::from_secs(10), async {
+            loop {
+                if reports_feed_change(&self.frame().await?)? {
+                    return Ok::<_, anyhow::Error>(());
+                }
+            }
+        })
+        .await
+        .context("waiting for the person feed to change")?
+    }
+
     /// The hints up to and including the first of `kind` in `scope`.
     pub(super) async fn hints_until(&mut self, scope: &str, kind: &str) -> Result<Vec<Value>> {
         timeout(Duration::from_secs(10), async {
@@ -312,6 +325,24 @@ pub(super) async fn events(server: &Server, tokens: &Value, path: &str) -> Resul
         response,
         buffer: String::new(),
     })
+}
+
+fn reports_feed_change(frame: &str) -> Result<bool> {
+    if frame.starts_with("event: resync") {
+        let body = hint_body(frame)?;
+        let scopes = body["scopes"].as_array().context("missing resync scopes")?;
+        return Ok(scopes.contains(&json!("person")));
+    }
+    if !frame.starts_with("event: hint") {
+        return Ok(false);
+    }
+    let body = hint_body(frame)?;
+    let kinds = body["kinds"].as_array().context("missing hint kinds")?;
+    let found = body["scope"] == "person" && kinds.contains(&json!("feed"));
+    if found {
+        assert_eq!(body["kinds"], json!(["display", "feed"]));
+    }
+    Ok(found)
 }
 
 fn hint_body(frame: &str) -> Result<Value> {

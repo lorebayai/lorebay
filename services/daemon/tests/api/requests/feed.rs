@@ -264,10 +264,7 @@ async fn mark_seen_refreshes_display_state_across_browser_sessions() -> anyhow::
             .await?;
         assert_eq!(reply, json!({"outcome":"done","marked":marked}));
     }
-    assert_eq!(
-        peer.hint("person", "feed").await?["kinds"],
-        json!(["display", "feed"])
-    );
+    peer.feed_change().await?;
     assert_eq!(
         lorebay_auth::display_revisions_in(&database, &[account]).await?[&account],
         before + 1

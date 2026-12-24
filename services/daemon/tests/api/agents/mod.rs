@@ -2955,13 +2955,7 @@ async fn assert_status_filters(
 
 #[tokio::test]
 async fn list_agents_derives_connection_states_and_filters() {
-    let server = Server::configured_with_users(
-        &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-        |config| {
-            config["timers"]["sign_in_unused"] = json!("2s");
-        },
-    )
-    .await;
+    let server = two_people().await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
     let (viewer, contrib, capped) = seed_connection_spaces(&server, &alice, &bob).await;
@@ -2983,7 +2977,12 @@ async fn list_agents_derives_connection_states_and_filters() {
         (&a_unused, &c_wait_ok, &d_reads, &e_conn, &f_capped),
     )
     .await;
-    sleep(Duration::from_millis(2200)).await;
+    // Every sign-in's last use moves past the unused limit; only those that call again leave it.
+    for column in ["created_at", "last_used_at"] {
+        server
+            .expire_oauth_credential("agent_sign_in", column)
+            .await;
+    }
     for active in [&d_reads, &e_conn, &f_capped] {
         initialize(&server, active, "2025-11-25").await;
         call_version(&server, active, "list_spaces", json!({}), "2025-11-25").await;

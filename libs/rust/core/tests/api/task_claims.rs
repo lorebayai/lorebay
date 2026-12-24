@@ -677,7 +677,7 @@ async fn lease_lifecycle(
     assert_eq!(
         failed.failure,
         Some(TaskFailure {
-            reason: "Ended without a result: nothing recorded for 24 h".to_owned(),
+            reason: "Ended without a result: nothing recorded for 30 s".to_owned(),
             source: TaskFailureSource::Rule,
             tried: None,
             needs: None,
@@ -699,12 +699,16 @@ async fn lease_lifecycle(
     );
     assert_eq!(
         failed.state_reason.as_deref(),
-        Some("Ended without a result: nothing recorded for 24 h")
+        Some("Ended without a result: nothing recorded for 30 s")
     );
     let returned = read_at(state, &fixture.person, &planned).await;
     assert_eq!(returned.state, TaskState::Planned);
     assert!(returned.holder.is_none());
     assert_eq!(returned.person, "alice");
+    assert_eq!(
+        returned.state_reason.as_deref(),
+        Some("Other sponsor recorded nothing for 30 s")
+    );
     let changes = TaskChanges::builder()
         .title(Some("Old write".to_owned().try_into().unwrap()))
         .state(None)
