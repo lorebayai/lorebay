@@ -21,4 +21,5 @@ disallowed-methods = [
   { path = "sea_query::Expr::cust_with_expr", reason = "build statements with SeaORM or sea-query (seaorm.md)" },
   { path = "sea_query::Expr::cust_with_exprs", reason = "build statements with SeaORM or sea-query (seaorm.md)" },
   { path = "sea_query::Expr::custom_keyword", reason = "build statements with SeaORM or sea-query (seaorm.md)" },
+  { path = "lorebay_messages::Message::verbatim", reason = "only a name, an address or text an agent reads" },
 ]

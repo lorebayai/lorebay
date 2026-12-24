@@ -21,7 +21,7 @@ tasks:
     inputs:
       - "@group(rust)"
       - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
+        filter: ["src/**/*", "messages/**/*", "Cargo.toml"]
       - "Dockerfile"
       - "Dockerfile.dockerignore"
       - "tests/probe/**/*"
