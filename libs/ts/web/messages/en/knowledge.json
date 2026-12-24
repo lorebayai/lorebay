@@ -19,5 +19,6 @@
   "details": "Details",
   "writtenFor": "Written for version {version}.",
   "topLevel": "Top level",
-  "position": "{position} of {total}"
+  "position": "{position} of {total}",
+  "ruleUnapprovable": "Rule changes can't be approved here yet. You can still decline this one."
 }
