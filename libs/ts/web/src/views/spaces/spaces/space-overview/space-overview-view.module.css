@@ -54,6 +54,10 @@
   margin: 0;
 }
 
+.menuFocus {
+  display: contents;
+}
+
 .intro:has(.identity[data-phone]) {
   padding-block-start: var(--space-2xs);
 }

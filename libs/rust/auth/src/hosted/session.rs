@@ -1,6 +1,7 @@
 use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use lorebay_core::WriteOperation;
 use lorebay_http::ApiTime;
+use lorebay_messages::{Message, message};
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set, TransactionTrait};
@@ -9,7 +10,6 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::AuthState;
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
 use crate::domain::primary_key;
@@ -27,6 +27,7 @@ use crate::oidc_verifier::OutsideToken;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::session::SessionRepository;
+use crate::{AuthState, messages};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -63,12 +64,22 @@ pub(crate) enum HostedSessionError {
     Inbound(#[from] InboundError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Send a time within an hour of the recovery link's sign-in.")]
+    #[error("{}", self.message().english())]
     RecoveryExpiry,
     #[error("This session ended.")]
     SessionEnded,
     #[error("Sign-in required.")]
     Unauthorized,
+}
+
+impl HostedSessionError {
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::Inbound(error) => error.message(),
+            Self::RecoveryExpiry => message!(messages, "auth-validation-failed-recovery-expiry"),
+            Self::Internal(_) | Self::SessionEnded | Self::Unauthorized => Message::default(),
+        }
+    }
 }
 
 impl From<DbErr> for HostedSessionError {
