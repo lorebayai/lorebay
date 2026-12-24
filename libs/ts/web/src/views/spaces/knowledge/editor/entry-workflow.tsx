@@ -70,15 +70,7 @@ export interface EntryVersion {
   draft?: Draft;
   person: string;
   date: string;
-  kind:
-    | "approved"
-    | "written"
-    | "relayed"
-    | "relayed-taken-back"
-    | "removed"
-    | "restored"
-    | "voided"
-    | "erased";
+  kind: "approved" | "written" | "removed" | "restored" | "voided" | "erased";
   from?: number;
   /** Who wrote an approved version; unset when no one did. */
   writer?: { name: string; forWhom?: string };
@@ -101,15 +93,6 @@ export type EntryDialog =
 
 function versionWords(revision: EntryVersion) {
   switch (revision.kind) {
-    case "relayed":
-    case "relayed-taken-back": {
-      const approval = revision.relayedBy
-        ? `Approved in chat · relayed by ${revision.relayedBy}`
-        : "Approved in chat";
-      return revision.kind === "relayed-taken-back"
-        ? `${approval} · taken back by ${revision.person} (Not me)`
-        : approval;
-    }
     case "removed":
       return "Removed";
     case "restored":
@@ -407,23 +390,20 @@ export function EntryHistory({
             {chosen.kind !== "erased" && chosen.ownParty && (
               <p>{chosen.ownParty}</p>
             )}
-            {(chosen.kind === "relayed" ||
-              chosen.kind === "relayed-taken-back") &&
-              chosen.relayedBy &&
-              chosen.reply && (
-                <div className={css.relayProof}>
-                  <Agent
-                    name={chosen.relayedBy}
-                    label
-                    suffix={
-                      relayTool
-                        ? `relayed the reply from ${relayTool}.`
-                        : "relayed the reply."
-                    }
-                  />
-                  <q>{chosen.reply}</q>
-                </div>
-              )}
+            {chosen.kind !== "erased" && chosen.relayedBy && chosen.reply && (
+              <div className={css.relayProof}>
+                <Agent
+                  name={chosen.relayedBy}
+                  label
+                  suffix={
+                    relayTool
+                      ? `relayed the reply from ${relayTool}.`
+                      : "relayed the reply."
+                  }
+                />
+                <q>{chosen.reply}</q>
+              </div>
+            )}
             {chosenDraft &&
               (chosen.kind === "removed" ? (
                 <p>
