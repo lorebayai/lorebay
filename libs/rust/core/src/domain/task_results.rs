@@ -20,7 +20,7 @@ use super::task_result_sections::{
     place_passages, resolve_decision_checkpoints, resolve_open_note_checkpoints,
     resolve_verified_checkpoints, snapshot_deliverables,
 };
-use super::task_review::{TaskReviewState, unreviewed_to_review_words};
+use super::task_review::{TaskReviewState, append_used_by, unreviewed_to_review_words};
 use super::task_verdicts::{TaskVerdict, VerdictResultMeta, build_verdicts_by_result};
 use super::task_verified::{insert_verified_items, load_verified_for_results};
 use super::tasks::task_in_space;
@@ -33,7 +33,7 @@ use crate::repository::{
     TaskResultRepository, TaskVerdictRepository, TaskVerifiedItemRepository,
     TaskVerifiedOutcomeRepository,
 };
-use crate::{CallTarget, Caller, LibraryState, OperationHandle};
+use crate::{AgentIdentity, CallTarget, Caller, LibraryState, OperationHandle};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -43,6 +43,8 @@ pub struct TaskResultVersion {
     pub review: TaskReviewState,
     pub review_words: String,
     pub review_revision: i64,
+    #[builder(default = None)]
+    pub used_by: Option<AgentIdentity>,
     pub verdicts: Vec<TaskVerdict>,
     pub person: String,
     pub agent_id: String,
@@ -182,6 +184,8 @@ pub(super) async fn promote_draft_to_done(
                 no_reviewer_yet: Set(false),
                 review_state: Set("unreviewed".to_owned()),
                 review_changed_at: Set(None),
+                used_by_agent_id: Set(None),
+                used_at: Set(None),
                 created_at: Set(created_at),
                 updated_at: Set(created_at),
             })
@@ -449,6 +453,8 @@ async fn insert_draft_row(
             no_reviewer_yet: Set(false),
             review_state: Set("unreviewed".to_owned()),
             review_changed_at: Set(None),
+            used_by_agent_id: Set(None),
+            used_at: Set(None),
             created_at: Set(created_at),
             updated_at: Set(created_at),
         })
@@ -534,11 +540,24 @@ pub(super) fn result_version(
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Missing result person name"))?;
     let planner = task_planner_name(task, context.names, context.agents);
+    let used_by = row
+        .used_by_agent_id
+        .map(|id| {
+            Ok::<_, TaskError>(AgentIdentity {
+                id: id.to_string(),
+                name: agent_name(context.agents, id)?,
+            })
+        })
+        .transpose()?;
     let review_words = result_version_review_words(
         &row,
         review,
         (context.open_result, context.last_accepted),
-        (&person, planner.as_deref()),
+        (
+            &person,
+            planner.as_deref(),
+            used_by.as_ref().map(|agent| agent.name.as_str()),
+        ),
     );
     Ok(TaskResultVersion {
         version: row.version,
@@ -546,6 +565,7 @@ pub(super) fn result_version(
         review,
         review_words,
         review_revision,
+        used_by,
         verdicts,
         person,
         agent_id: row.agent_id.to_string(),
@@ -637,21 +657,27 @@ fn result_version_review_words(
     row: &space_task_result::Model,
     review: TaskReviewState,
     (open_result, last_accepted): (Option<&space_person_request::Model>, Option<i64>),
-    (person, planner): (&str, Option<&str>),
+    (person, planner, used_by): (&str, Option<&str>, Option<&str>),
 ) -> String {
     match review {
         TaskReviewState::Accepted
         | TaskReviewState::ChangesRequested
-        | TaskReviewState::Declined => review.group_words().to_owned(),
+        | TaskReviewState::Declined => append_used_by(review.group_words().to_owned(), used_by),
         TaskReviewState::Unreviewed => {
             if open_result.is_some_and(|req| req.target_version == row.version) {
-                unreviewed_to_review_words(row.version, last_accepted)
+                append_used_by(
+                    unreviewed_to_review_words(row.version, last_accepted),
+                    used_by,
+                )
             } else if row.no_reviewer_yet {
-                "No reviewer yet".to_owned()
+                append_used_by("No reviewer yet".to_owned(), used_by)
             } else if let Some(planner) = planner {
-                format!("for {planner}")
+                used_by.map_or_else(
+                    || format!("for {planner}"),
+                    |agent| format!("used by {agent}"),
+                )
             } else {
-                format!("Delivered to {person}")
+                append_used_by(format!("Delivered to {person}"), used_by)
             }
         }
     }

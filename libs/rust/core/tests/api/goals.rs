@@ -5,6 +5,7 @@ mod departure;
 mod findings;
 mod health;
 mod pursuit;
+mod rounds;
 mod tasks;
 mod verifying;
 

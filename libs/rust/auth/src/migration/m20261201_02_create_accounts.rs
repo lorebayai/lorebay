@@ -319,6 +319,7 @@ fn account() -> TableCreateStatement {
         .col(uuid(Account::Id))
         .primary_key(Index::create().name("account_pkey").col(Account::Id))
         .col(uuid(Account::NamespaceTenantId))
+        .col(uuid_null(Account::AddingTenantId))
         .col(text(Account::Name))
         .col(text_null(Account::Email))
         .check((

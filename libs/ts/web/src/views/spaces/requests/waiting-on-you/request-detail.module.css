@@ -20,6 +20,11 @@
   font: var(--type-body-sm);
 }
 
+/* Paints over the shadow under a proposal's held actions. */
+.chat {
+  position: relative;
+}
+
 .requestMeta {
   justify-content: space-between;
   min-block-size: var(--state-chip-height);

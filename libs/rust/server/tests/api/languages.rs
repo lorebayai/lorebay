@@ -261,7 +261,7 @@ async fn startup_reports_language_settings_together() {
     let fixture = Fixture::new().await;
     let mut wrong = fixture.config.clone();
     wrong.default_language = "fr".into();
-    wrong.http.accept_language_entries = 0;
+    wrong.http.accept_language_entries = Some(0);
     let mut checks = Checks::new(Vec::new());
     wrong.check(&mut checks.root());
     let loaded = checks.finish().unwrap_err().to_string();

@@ -389,6 +389,12 @@ pub(super) fn check_index(
     reference: &str,
     field: &'static str,
 ) -> Result<usize, GoalError> {
+    if reference.trim().is_empty() {
+        return Err(invalid(
+            field,
+            format!("Give a check of {}.", goal_key(row)),
+        ));
+    }
     named_check(identities, reference)
         .and_then(|identity| {
             draft

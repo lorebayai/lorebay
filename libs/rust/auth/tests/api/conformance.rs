@@ -8,6 +8,7 @@ mod driver;
 mod email_change;
 pub(crate) mod keys;
 mod password_change;
+mod person_add;
 mod setup_links;
 
 lorebay_testkit::identity_fixture!();

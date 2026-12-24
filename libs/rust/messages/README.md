@@ -28,6 +28,13 @@ takes exactly the values given:
 let detail = message!(messages, "task-title-too-long", limit = Value::Count(200));
 ```
 
+A value is text, a count for a plural, a number, a size, a list, a time or
+another message. English keeps its shapes byte for byte; other languages take
+theirs from ICU4X, joined by the messages in `messages/<locale>/formats.ftl`,
+which `Catalogs` always holds. `render_html` words a message for mail, with
+each value from outside the catalogs in `<bdi>`, except one the message also
+`select`s on: select on a kind, show a name, and pass them as two values.
+
 To convert a crate that still passes strings:
 
 1. Move each sentence to a file in `messages/en/`, one ID a sentence, and add

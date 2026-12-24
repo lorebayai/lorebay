@@ -6,17 +6,20 @@ the command line, only: where the desktop app or the IDE loads the plugin, they
 do nothing. The oldest supported version is `agy` 1.6.3, with Python 3.11 or
 newer on `PATH`.
 
-## Install
+## Connect
+
+Paste into `agy` the message that
+`lorebay space join-prompt <space> --tool antigravity` prints. It adds the
+connection, has you sign in and joins the space, and installs no program.
+
+Or add the connection by hand, where `<mcp>` is your namespace's MCP address,
+found as in [the skill's README](../skill/README.md#usage):
 
 ```bash
-agy plugin install https://github.com/lorebayai/lorebay/tree/<ref>/skill &&
-  agy mcp add lorebay <mcp>
+agy mcp add lorebay '<mcp>'
 ```
 
-`<ref>` is the server's release tag, or `main` for a server built from `main`;
-its `skill/` folder must hold `.antigravity-plugin/`. `<mcp>` is your
-namespace's MCP address, found as in [the skill's
-README](../skill/README.md#usage).
+In `agy`'s sandbox that command fails, so run it in a terminal.
 
 ## Sign in
 
@@ -25,6 +28,17 @@ the browser and paste the code back into `agy`. To reconnect, choose **Sign
 Out** there first, then **Authenticate**.
 
 Then join a space as [the skill's README](../skill/README.md#usage) describes.
+
+## Add the plugin
+
+The plugin is your own choice; connecting doesn't need it.
+
+```bash
+agy plugin install https://github.com/lorebayai/lorebay/tree/<ref>/skill
+```
+
+`<ref>` is the server's release tag, or `main` for a server built from `main`;
+its `skill/` folder must hold `.antigravity-plugin/`.
 
 ## Private certificate authority
 
@@ -102,10 +116,7 @@ means no sign-in.
 To update, run `agy plugin install` again with the new `<ref>`. It replaces the
 installed plugin and keeps the saved choices.
 
-To remove, first sign out under `/mcp`, then:
+To remove the plugin, run `agy plugin uninstall lorebay`. The files in
+`plugin_data/lorebay/` stay; delete that folder to remove them.
 
-```bash
-agy plugin uninstall lorebay && agy mcp remove lorebay
-```
-
-The files in `plugin_data/lorebay/` stay; delete that folder to remove them.
+To disconnect, sign out under `/mcp`, then run `agy mcp remove lorebay`.

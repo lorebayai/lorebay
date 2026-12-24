@@ -421,6 +421,7 @@ export function Evidence({
               spaceId={spaceId}
               phone={phone}
               proposal={current.proposal}
+              around={{ why: request.claim }}
               headingLevel={2}
             />
           </FrameWebBase.Provider>

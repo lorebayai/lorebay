@@ -160,7 +160,7 @@ pub struct ProblemSettings {
     #[builder(default = Arc::new(Catalogs::new(&[&lorebay_problem::MESSAGES, &crate::MESSAGES])))]
     pub catalogs: Arc<Catalogs>,
     /// The `Accept-Language` entries read from a request.
-    #[builder(default = Config::default().accept_language_entries)]
+    #[builder(default = Config::default().accept_language_entries())]
     pub accept_language_entries: usize,
 }
 
@@ -224,7 +224,7 @@ pub fn method_not_allowed(path: &str, method: &Method) -> Problem {
 
 /// Reports the largest body the route accepts, given its limit in bytes.
 pub fn payload_too_large(limit: usize) -> Problem {
-    let size = Value::Text(byte_size(limit));
+    let size = Value::Size(u64::try_from(limit).unwrap_or(u64::MAX));
     Problem::builder()
         .code(VALIDATION_PAYLOAD_TOO_LARGE)
         .detail(message!(
@@ -382,9 +382,6 @@ pub async fn omit_exit_codes(mut response: Response) -> Response {
     response
 }
 
-const KILOBYTE: usize = 1_000;
-const MEGABYTE: usize = 1_000_000;
-const MEBIBYTE: usize = 1_048_576;
 const SECOND: Duration = Duration::from_secs(1);
 
 fn problem_status(code: ErrorCode) -> Option<StatusCode> {
@@ -477,23 +474,4 @@ async fn method_not_allowed_problem(
     method: Method,
 ) -> ProblemResponse {
     method_not_allowed(uri.path(), &method).into()
-}
-
-fn byte_size(limit: usize) -> String {
-    if limit > 0 && limit.is_multiple_of(MEBIBYTE) {
-        return format!("{} MiB", limit / MEBIBYTE);
-    }
-    if limit > 0 && limit < MEGABYTE && limit.is_multiple_of(KILOBYTE) {
-        return format!("{} KB", limit / KILOBYTE);
-    }
-    let digits = limit.to_string();
-    let mut size = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index != 0 && (digits.len() - index).is_multiple_of(3) {
-            size.push(',');
-        }
-        size.push(digit);
-    }
-    size.push_str(" bytes");
-    size
 }
