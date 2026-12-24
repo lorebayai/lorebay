@@ -1,10 +1,11 @@
 use lorebay_core::{
     Caller, CreatedTask, DecisionInput, GoalCheckKind, GoalDirection, GoalError, GoalHealthValue,
     GoalRead, GoalVerdict, LibraryState, NewFinding, NewGoalCheck, NewGoalReading, NewGoalTarget,
-    NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, NewTask, PageOptions, RecordedRound,
-    ReviewTaskInput, ReviewerRef, SpaceRole, TaskEnding, TaskFinishInput, TaskResultDraft,
-    TaskResultInput, add_round, claim_task, create_task, finish_task, get_goal, plan_task,
-    read_person_request, read_task, read_task_results, review_task, set_goal,
+    NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, NewSpace, NewTask, PageOptions,
+    RecordedRound, ReviewTaskInput, ReviewerRef, SpaceRole, TaskEnding, TaskFinishInput,
+    TaskResultDraft, TaskResultInput, add_round, claim_task, create_space, create_task,
+    finish_task, get_goal, plan_task, read_person_request, read_task, read_task_results,
+    review_task, set_goal,
 };
 
 use super::findings::{Team, pass_fail, start, team};
@@ -513,6 +514,7 @@ async fn used_refuses_version_zero_missing_version_and_non_planned_task_without_
                 "{err:?}"
             );
         }
+        assert_cross_scope_used_refused(f, &t).await;
         assert!(read(&t.state, &t.sam, "G-1").await.doing_now.is_none());
         let ok = send_round(&t.state, &t.quill, "G-1", round_input("Clean round"))
             .await
@@ -520,4 +522,65 @@ async fn used_refuses_version_zero_missing_version_and_non_planned_task_without_
         assert_eq!(ok.number, 1);
     })
     .await;
+}
+
+async fn create_space_task(f: &Fixture, sponsor: &Caller, slug: &str, name: &str) -> String {
+    f.state
+        .run_write(async |write| {
+            create_space(
+                write,
+                sponsor,
+                NewSpace::new(name.into(), Some(slug.into())).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let agent = Caller {
+        account_id: None,
+        agent: Some(lorebay_core::AgentIdentity {
+            id: uuid::Uuid::now_v7().to_string(),
+            name: format!("{name} agent"),
+        }),
+        ..sponsor.clone()
+    };
+    f.join_agent(&agent, slug).await;
+    f.state
+        .run_write(async |write| {
+            create_task(
+                write,
+                &agent,
+                slug,
+                NewTask::builder().title(title(name)).build(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .task_id
+        .expose()
+        .clone()
+}
+
+async fn assert_cross_scope_used_refused(f: &Fixture, t: &Team) {
+    let side_task = create_space_task(f, &f.person, "side", "Side").await;
+    let other = crate::isolation::other_tenant(f).await;
+    let other_task = create_space_task(f, &other, "other", "Other").await;
+    for task_id in [side_task, other_task] {
+        let round = NewRound {
+            headline: "Cross scope".into(),
+            used: vec![NewRoundUsed {
+                task: task_id.clone(),
+                version: 1,
+            }],
+            ..NewRound::default()
+        };
+        let err = send_round(&t.state, &t.quill, "G-1", round)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, GoalError::Validation { ref field, .. } if field == "used.0.task"),
+            "{task_id}: {err:?}"
+        );
+    }
 }

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
-use sea_orm::Set;
+use sea_orm::{DatabaseTransaction, Set};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -13,10 +13,9 @@ use super::pursuit::{Pursuit, PursuitTarget, enter, latest_pursuit, update_goal}
 use super::{GoalError, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, RecordedRound};
 use crate::domain::agent_file_links::LinkAddress;
 use crate::domain::format_count;
-use crate::domain::id::primary_key;
-use crate::domain::key::{KeyKind, format_key};
+use crate::domain::id::{decode_task_id, primary_key};
+use crate::domain::key::{ItemRef, KeyKind, format_key};
 use crate::domain::stored::require_stored_id;
-use crate::domain::task_access::resolve_task;
 use crate::domain::task_input::{CHECKPOINT_HEADLINE_MAX_CHARACTERS, validate_one_line};
 use crate::domain::task_result_sections::{DecisionInput, RESULT_SECTION_MAX_CHARACTERS};
 use crate::entity::{
@@ -27,6 +26,7 @@ use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalRoundDecisionRepository,
     GoalRoundFoundRepository, GoalRoundRepository, TaskRepository, TaskResultRepository,
+    unique_uuids,
 };
 use crate::{CallTarget, Caller, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation};
 
@@ -53,7 +53,7 @@ pub async fn add_round(
         .await?
         + 1;
     let cleaned = clean_round(&row, number, input.headline, input.decisions, input.found)?;
-    let used_results = resolve_used(write, caller, (&row, &space.space), &input.used).await?;
+    let used_results = resolve_used(write, (&row, &space.space), &input.used).await?;
     let now = health::now(write)?;
     let round = insert_round(write, caller, (&row, &pursuit.row, number), cleaned, now).await?;
     let findings = record_findings(
@@ -279,7 +279,6 @@ fn char_len(text: Option<&str>) -> usize {
 
 async fn resolve_used(
     write: &Write<'_>,
-    caller: &Caller,
     (row, space): (&space_goal::Model, &space::Model),
     used: &[NewRoundUsed],
 ) -> Result<Vec<Uuid>, GoalError> {
@@ -288,20 +287,7 @@ async fn resolve_used(
     }
     let tx = write.transaction();
     let goal = goal_key(row);
-    let mut resolved = Vec::with_capacity(used.len());
-    for (idx, item) in used.iter().enumerate() {
-        let task = resolve_task(tx, caller, Some(space), &item.task)
-            .await
-            .map_err(|error| anyhow::anyhow!("{error}"))?
-            .filter(|task| task.space_id == space.id)
-            .ok_or_else(|| {
-                invalid(
-                    format!("used.{idx}.task"),
-                    format!("{} isn't a planned task of {goal}.", item.task),
-                )
-            })?;
-        resolved.push(task.id);
-    }
+    let resolved = resolve_used_tasks(tx, space.id, &goal, used).await?;
     let locked: HashMap<Uuid, space_task::Model> = TaskRepository::builder()
         .connection(tx)
         .build()
@@ -339,6 +325,58 @@ async fn resolve_used(
         result_ids.push(result.id);
     }
     Ok(result_ids)
+}
+
+async fn resolve_used_tasks(
+    tx: &DatabaseTransaction,
+    space_id: Uuid,
+    goal: &str,
+    used: &[NewRoundUsed],
+) -> Result<Vec<Uuid>, GoalError> {
+    let refs: Vec<_> = used
+        .iter()
+        .map(|item| ItemRef::parse(KeyKind::Task, &item.task))
+        .collect();
+    let random_ids = unique_uuids(
+        &refs
+            .iter()
+            .filter_map(|reference| match reference {
+                ItemRef::Id(id) => decode_task_id(id),
+                ItemRef::Key(_) => None,
+            })
+            .collect::<Vec<_>>(),
+    );
+    let mut numbers: Vec<_> = refs
+        .iter()
+        .filter_map(|reference| match reference {
+            ItemRef::Id(_) => None,
+            ItemRef::Key(number) => Some(*number),
+        })
+        .collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    let space = space_id.to_string();
+    let repository = TaskRepository::builder().connection(tx).build();
+    let mut rows = repository.by_random_ids(&space, &random_ids).await?;
+    rows.extend(repository.by_numbers(&space, &numbers).await?);
+    used.iter()
+        .zip(refs)
+        .enumerate()
+        .map(|(idx, (item, reference))| {
+            rows.iter()
+                .find(|task| match reference {
+                    ItemRef::Id(id) => decode_task_id(id) == Some(task.random_id),
+                    ItemRef::Key(number) => number == task.number,
+                })
+                .map(|task| task.id)
+                .ok_or_else(|| {
+                    invalid(
+                        format!("used.{idx}.task"),
+                        format!("{} isn't a planned task of {goal}.", item.task),
+                    )
+                })
+        })
+        .collect()
 }
 
 async fn insert_round(
