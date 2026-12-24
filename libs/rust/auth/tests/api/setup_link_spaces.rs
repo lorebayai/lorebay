@@ -402,8 +402,7 @@ impl Team {
         state
             .library
             .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
-            .await
-            .map_err(anyhow::Error::from)?;
+            .await?;
         Ok((outcome.value, outcome.records))
     }
 
