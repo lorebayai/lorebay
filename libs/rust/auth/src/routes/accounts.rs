@@ -12,7 +12,7 @@ use lorebay_http::{
     ClientIp, RequestLanguage, check_idempotency_headers, feature_unsupported, malformed,
     validation_failed,
 };
-use lorebay_messages::Message;
+use lorebay_messages::{Message, message};
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
 use lorebay_types::{Secret, Surface};
 use sea_orm::{DbErr, SqlErr};
@@ -31,12 +31,15 @@ use crate::domain::sign_up::{
 };
 use crate::me::profile::{profile_problem, username_input_problem};
 use crate::oauth::no_store_headers;
-use crate::problem::{AuthProblem, SETUP_LINK_ENDED, read_json, sign_up_not_allowed};
+use crate::problem::{
+    AuthProblem, SETUP_LINK_ENDED, name_length_message, read_json, sign_up_not_allowed,
+    time_zone_message,
+};
 use crate::rate_limit::{RateLimitError, SIGN_UP_PREFIX, check_rate_limit};
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
 use crate::sign_up_policy::address::address_key;
 use crate::sign_up_policy::normalized_address;
-use crate::{AccountFeature, AccountFlow, AuthState, FlowMode};
+use crate::{AccountFeature, AccountFlow, AuthState, FlowMode, messages};
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -258,19 +261,22 @@ fn validate_details(
     let mut errors = Vec::new();
     let name = request.name.trim();
     if validate_name(name).is_err() {
-        errors.push(invalid("name", "A name has 1 to 100 characters."));
+        errors.push(invalid("name", name_length_message()));
     }
     if let Err(error) = password_rule(&request.password) {
-        errors.push(invalid("password", error.to_string()));
+        errors.push(invalid("password", error.message()));
     }
     let username = TenantSlug::try_from(request.username.clone()).map_err(|error| {
         errors.extend(username_input_problem(error).into_problem().errors);
     });
     let time_zone = validate_time_zone(&request.time_zone).inspect_err(|_| {
-        errors.push(invalid("time_zone", "Give an IANA time zone."));
+        errors.push(invalid("time_zone", time_zone_message()));
     });
     if address.is_none() {
-        errors.push(invalid("email", "Give an email address."));
+        errors.push(invalid(
+            "email",
+            message!(messages, "auth-validation-failed-email-required"),
+        ));
     }
     if email_taken {
         errors.push(email_in_use());
@@ -303,7 +309,7 @@ fn sign_up_problem(error: SignUpError, state: &AuthState, username: &str) -> Aut
         SignUpError::NotAllowed => sign_up_not_allowed().into(),
         SignUpError::LinkEnded => Problem::builder()
             .code(SETUP_LINK_ENDED)
-            .detail("This setup link has ended.")
+            .detail(message!(messages, "setup-link-ended-sign-up"))
             .build()
             .into(),
         SignUpError::EmailInUse => validation_failed(vec![email_in_use()]).into(),
@@ -329,7 +335,7 @@ fn email_in_use() -> InvalidField {
     InvalidField::builder()
         .field("email")
         .code("unavailable")
-        .detail("An account already uses this address.")
+        .detail(message!(messages, "auth-validation-failed-email-in-use"))
         .build()
 }
 

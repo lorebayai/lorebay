@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
-use lorebay_core::Event;
+use lorebay_core::{Event, HOME_SURFACE};
 use lorebay_types::Surface;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,6 +19,9 @@ use crate::email::action_url;
 use crate::{CommentNoticeFacts, RequestFacts};
 
 pub use kind::*;
+pub(crate) use knowledge::{
+    KNOWLEDGE_DECLINED, PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields,
+};
 pub use registry::*;
 pub use requests::email_quote;
 pub(crate) use requests::{
@@ -26,7 +29,7 @@ pub(crate) use requests::{
     stored_kind_word,
 };
 pub use setup_links::*;
-pub(crate) use spaces::SPACES_REMOVED;
+pub(crate) use spaces::{SPACES_ADDED, SPACES_REMOVED, added_to, addition};
 pub(crate) use tasks::{TASKS_FINISHED, delivered_result};
 
 /// Releases the account's sign-in and security settings.
@@ -224,7 +227,8 @@ pub struct RenderContext {
     pub released: Arc<dyn Fn(Surface) -> bool + Send + Sync>,
     /// Whether the server's notifier offers `email`.
     pub offers_email: bool,
-    /// Display names of the people, agents, spaces, orgs and tokens the fields and request facts name, by ID.
+    /// Display names of the people, agents, spaces, orgs and tokens the fields and request facts name,
+    /// by ID; a proposal's notice also finds its entry's title and why it was declined.
     #[builder(default = BTreeMap::new())]
     pub names: BTreeMap<Uuid, String>,
     /// Each namespace's current slug by tenant ID, for web addresses.
@@ -355,8 +359,16 @@ impl RenderContext {
     }
 
     pub(crate) fn home_link(&self) -> Option<Link> {
-        // The start page picks Home or the Inbox by what the server releases.
-        self.page_link("/", "Open Home".into())
+        self.page_link("/", self.start_label().into())
+    }
+
+    /// Names the page the start page opens, which is Home only where Home is released.
+    pub(crate) fn start_label(&self) -> &'static str {
+        if (self.released)(HOME_SURFACE) {
+            "Open Home"
+        } else {
+            "Open Inbox"
+        }
     }
 
     pub(crate) fn namespace_page(&self, tenant: Uuid, label: String) -> Option<Link> {

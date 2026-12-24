@@ -18,6 +18,8 @@ const REQUEST_ID: &str = "request_id";
 const REQUEST_KEY: &str = "request_key";
 const TRIGGER: &str = "trigger";
 const AT: &str = "at";
+/// Why a request passed on, as its event names it.
+const CAUSE: &str = "cause";
 const WORDS_LIMIT: usize = 80;
 const BODY_WORDS_LIMIT: usize = 300;
 const QUESTION: &str = "question";
@@ -168,6 +170,9 @@ impl TypeHandler for Waiting {
         fields.insert(BLOCKING.into(), json!(blocking));
         fields.insert(TRIGGER.into(), json!(Trigger::of(event)?.key()));
         fields.insert(ACTOR_PERSON_ID.into(), json!(moments::actor_person(event)));
+        if let Some(cause) = event.metadata.get(CAUSE) {
+            fields.insert(CAUSE.into(), cause.clone());
+        }
         Some(Fields(fields))
     }
 
@@ -186,7 +191,12 @@ impl TypeHandler for Waiting {
 
     fn email_text(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let (view, headline) = waiting(fields, context)?;
-        Some(view.text(headline.heading, headline.holds_words, context))
+        let mut text = view.text(headline.heading, headline.holds_words, context);
+        // It reads under the provenance line, ahead of the asker's words.
+        if let Some(why) = view.why_passed(fields, context) {
+            text.lines.insert(1, why);
+        }
+        Some(text)
     }
 }
 
@@ -355,6 +365,21 @@ impl<'a> View<'a> {
             heading,
             holds_words: false,
         }
+    }
+
+    /// Why a passed-on request is with the reader now.
+    fn why_passed(&self, fields: &Fields, context: &RenderContext) -> Option<String> {
+        if Trigger::parse(fields.text(TRIGGER)?)? != Trigger::PassedOn {
+            return None;
+        }
+        let from = context.name(self.request.passed_from)?;
+        let place = &self.place;
+        Some(match fields.text(CAUSE)? {
+            "role_changed" => {
+                format!("It was waiting on {from}, whose role in {place} no longer allows it.")
+            }
+            _ => format!("It was waiting on {from}, who is no longer in {place}."),
+        })
     }
 
     fn asked_headline(&self) -> Headline {

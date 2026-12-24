@@ -131,6 +131,7 @@ async fn requests_waiting_titles_email_by_trigger() -> Result<()> {
             "each trigger and kind has its own title"
         );
 
+        assert_passed_on_reason(&emails)?;
         assert_trigger_details(&emails)?;
         assert_quote_details(&emails)?;
         Ok(())
@@ -799,6 +800,20 @@ fn assert_chat_footer(emails: &[RenderedEmail]) -> Result<()> {
     Ok(())
 }
 
+fn assert_passed_on_reason(emails: &[RenderedEmail]) -> Result<()> {
+    let passed = by_subject(
+        emails,
+        "Harbor's question on Refunds batch 3 passed to you from Priya · Annual plans",
+    )?;
+    assert!(
+        passed
+            .text
+            .contains("It was waiting on Priya, whose role in Annual plans no longer allows it."),
+        "a passed-on request says why it is with the reader"
+    );
+    Ok(())
+}
+
 fn assert_trigger_details(emails: &[RenderedEmail]) -> Result<()> {
     let approval = by_subject(
         emails,
@@ -918,7 +933,10 @@ fn trigger_asks() -> Result<Vec<(Event, CurrentNotification)>> {
             }),
         ),
         (
-            request_event("request.passed_on", json!({"kind": "question"}))?,
+            request_event(
+                "request.passed_on",
+                json!({"kind": "question", "cause": "role_changed"}),
+            )?,
             ready(RequestFacts {
                 passed_from: Some(PRIYA),
                 ..question("Who signs off?")?

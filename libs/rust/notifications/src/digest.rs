@@ -90,12 +90,15 @@ pub struct DigestUpdateLine {
     pub occurred_at: DateTime<Utc>,
 }
 
-/// Up to five authorized unread items and the total before the line limit.
+/// Up to five lines of authorized unread items and the total before the line limit.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct DigestUpdates {
     pub lines: Vec<DigestUpdateLine>,
     pub total: u64,
+    /// How many of the total the lines say: additions to spaces share one line.
+    #[builder(default = 0)]
+    pub listed: u64,
 }
 
 /// Adds no requests or goals to an Inbox digest.
