@@ -55,7 +55,8 @@ The integration task needs Docker and builds the `lorebay-renderer:test` and
 
 The sidecar reads `.env` from its working directory. Process variables
 override it. Use `LOREBAY_RENDERER__LISTEN_ADDRESS` for the top-level key and
-`LOREBAY_RENDERER__<SECTION>__<FIELD>` for nested keys. Unknown keys are refused.
+`LOREBAY_RENDERER__<SECTION>__<FIELD>` for nested keys. Unknown keys refuse
+startup via `Checks`.
 
 | Config key               | Environment variable                        | Default                       | Meaning                               |
 | ------------------------ | ------------------------------------------- | ----------------------------- | ------------------------------------- |

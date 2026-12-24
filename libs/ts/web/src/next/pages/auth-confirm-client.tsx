@@ -10,7 +10,12 @@ import {
   SignUpUnfinishedView,
 } from "../../views/account/accounts/sign-up/email-link-view";
 import type { ConfirmResult } from "../actions/auth-confirm";
-import { DocumentContinuation, refusalNotice } from "../auth/auth-forms";
+import {
+  DocumentContinuation,
+  refusalNotice,
+  refusedPassword,
+} from "../auth/auth-forms";
+import { deadLink } from "../auth/recovery-refusals";
 import { useAuthSubmission, useStripCode } from "../auth/use-auth-submission";
 
 export function InvalidAuthLink() {
@@ -58,10 +63,7 @@ export function AuthConfirmClient({
   const value = result?.ok ? result.value : undefined;
   const refusal = result?.ok === false ? result : undefined;
   if (refusal?.code === "link.invalid") return <InvalidAuthLink />;
-  if (
-    refusal?.code === "not_found.generic" ||
-    refusal?.code === "sign_in.failed"
-  )
+  if (refusal && deadLink.has(refusal.code))
     return (
       <DeadLink
         href={newLinkHref}
@@ -100,6 +102,7 @@ export function AuthConfirmClient({
             rule: newAccount.rule,
             name: refusal?.draft?.name,
             errors: fields,
+            refused: refusedPassword(result),
           }
         }
         busy={pending}

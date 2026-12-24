@@ -51,7 +51,10 @@ export function namesThisServer(mcpAddress: string, server: string): boolean {
 
 export function joinTool(
   code: JoinPromptTool,
-  answer: JoinPromptAnswer,
+  answer: Pick<
+    JoinPromptAnswer,
+    "mcp_address" | "connect_message" | "connect_step"
+  >,
   { namespaceSlug, webBase }: { namespaceSlug: string; webBase: string },
 ): JoinTool {
   const label = toolLabels[code];
