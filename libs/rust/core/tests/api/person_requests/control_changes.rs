@@ -9,12 +9,12 @@ use lorebay_core::{
     EntitlementsCapabilities, Event, FreedBytes, LibraryState, Limit, LimitSubject, NewSpace,
     PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
     Preview, Refusal, RefusalKind, RemovalConfirmation, RequestApproval, RequestDecline,
-    RequestNotificationRead, SpaceChanges, SpaceError, SpaceInputError, SpaceRole, SpaceVisibility,
-    StorageOrigin, StoreAsk, TenantKind, WriteAsk, WriteOperation, WriteSubject, agent_join_code,
-    approve_request_in_namespace, archive_space, ask_approval, ask_control_operation,
-    change_agent_member_role, change_space, create_space, decline_request, end_agent_work,
-    list_arrivals, list_person_requests, read_person_request_by_id, read_space, remove_agent,
-    remove_space_member,
+    RequestNotificationRead, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole,
+    SpaceVisibility, StorageOrigin, StoreAsk, TenantKind, WriteAsk, WriteOperation, WriteSubject,
+    agent_join_code, approve_request_in_namespace, archive_space, ask_approval,
+    ask_control_operation, change_agent_member_role, change_space, create_space, decline_request,
+    end_agent_work, list_arrivals, list_person_requests, read_person_request_by_id, read_space,
+    remove_agent, remove_space_member,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, TransactionTrait};
@@ -26,6 +26,7 @@ use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TENANT_ID, browser, change_space_member_role, next_pid,
     rm_person, wait_for_events, with_postgres, with_sqlite,
 };
+use super::super::space_hold::hold_for_review;
 use super::writes::{member, person};
 
 /// A Host that lets the tenant hold one private space, judged when asked and when made.
@@ -351,6 +352,13 @@ async fn refuses_past_limit(fixture: &Fixture) -> anyhow::Result<()> {
     state
         .run_write(async |w| ask_approval(w, &fixture.agent, SPACE, plain).await)
         .await?;
+    let tenant = &fixture.person.tenant_id;
+    hold_for_review(&fixture.state, tenant, SpaceHoldScope::Tenant).await?;
+    let private = json!({"visibility": "private"});
+    let error = ask_in(&state, &fixture.agent, SPACE, private)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "space.held");
     Ok(())
 }
 

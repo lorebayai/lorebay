@@ -342,6 +342,7 @@ async fn control_approval(
         operation: control.operation(),
         subject: resolved.subject.as_ref(),
     };
+    open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
     let space = space_id.to_string();
     write
         .allow_write(
@@ -351,7 +352,6 @@ async fn control_approval(
             Some(subject),
         )
         .await??;
-    open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
     let (number, link_token) = next_identifiers(write.transaction(), &space).await?;
     let mut row = new_request(
         caller,
