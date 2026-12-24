@@ -2,16 +2,15 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use lorebay_core::{
-    CallTarget, Caller, DecisionInput, GoalVerdict, NewFinding, NewGoalReading, NewRound,
-    NewRoundFinding, NewRoundFound, NewRoundUsed, PursuitTarget, RecordedRound, TargetKind,
-    WriteCall, WriteOperation, Written, write_once,
+    CallTarget, DecisionInput, GoalVerdict, NewFinding, NewGoalReading, NewRound, NewRoundFinding,
+    NewRoundFound, NewRoundUsed, PursuitTarget, RecordedRound, TargetKind, WriteCall,
+    WriteOperation, Written, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
-use uuid::Uuid;
 
 use super::{GOAL_BODY_LIMIT, GoalPath, keyed_goal_path};
 use crate::WebApiState;
