@@ -339,10 +339,19 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
           focused.requestAddress(org.slug, space.slug, "R-99999").href,
         );
         expect(missingSpaceReq?.status()).toBe(404);
-        for (const request of ["R-99999", "not-a-request"]) {
-          const missing = await session.page.goto(
-            focused.overviewRequestAddress(org.slug, space.slug, request).href,
+        for (const search of [
+          "?request=R-99999",
+          "?request=not-a-request",
+          "?request=",
+          "?request=R-1&request=R-2",
+        ]) {
+          const address = focused.overviewRequestAddress(
+            org.slug,
+            space.slug,
+            "",
           );
+          address.search = search;
+          const missing = await session.page.goto(address.href);
           expect(missing?.status()).toBe(404);
         }
         const invalidNamespaceReq = await session.page.goto(

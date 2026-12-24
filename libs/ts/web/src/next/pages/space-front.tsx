@@ -24,7 +24,7 @@ import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
 import { readOverview } from "./overview";
 import { OverviewClient } from "./overview-client";
-import { type Search, words } from "./query-values";
+import { type Search } from "./query-values";
 import { guardedRead } from "./read-guard";
 import {
   type FocusedRequestModel,
@@ -40,32 +40,38 @@ import {
 
 type Params = { namespace: string; space: string };
 
+/** The request `?request=` names, a key typed in lower case spelled right; else not found. */
+function requestRef(value: Search[string]): string {
+  const ref = getPersonRequest.input.shape.request.safeParse(
+    typeof value === "string" ? value.replace(/^r-/u, "R-") : value,
+  );
+  if (!ref.success) notFound();
+  return ref.data;
+}
+
 // Read apart from the page, so that an outage here leaves the Overview on screen.
 async function readAskedRequest(
   address: string,
   { namespace, space }: Params,
-  request: string,
+  written: Search[string],
   page: Awaited<ReturnType<typeof readSpacePage>>,
 ): Promise<{
   ref: string;
   model?: FocusedRequestModel;
   failure?: { detail?: string };
 }> {
-  // A key typed in lower case is still that request; the redirect below spells it right.
-  const ref = request.replace(/^r-/u, "R-");
-  if (!getPersonRequest.input.shape.request.safeParse(ref).success) {
-    notFound();
-  }
+  const request = requestRef(written);
   const scope = { namespace, space: page.space.slug };
   const read = await guardedRead(address, () =>
-    call(getPersonRequest, { ...scope, request: ref }),
+    call(getPersonRequest, { ...scope, request }),
   );
-  if (read.kind === "failed") return { ref, failure: { detail: read.detail } };
+  if (read.kind === "failed")
+    return { ref: request, failure: { detail: read.detail } };
   const req = read.value;
   if (req.space?.id !== page.space.id) notFound();
   const key = req.key ?? req.id;
   const elsewhere = !opensOnOverview(req, page.navigation);
-  if (elsewhere || request !== key || space !== page.space.slug) {
+  if (elsewhere || written !== key || space !== page.space.slug) {
     const target = webAddress(
       host.bases,
       elsewhere
@@ -101,7 +107,9 @@ async function SpaceFrontPage({
     params,
     searchParams,
   ]);
-  const request = words(search.request);
+  // There or not, as `isBareSpaceRoute` reads the address: empty or repeated is not absent.
+  const request =
+    search.request === undefined ? undefined : requestRef(search.request);
   const result = await guardedRead(address, async () => {
     const access = await gate("space");
     if (access.kind === "notice") return { kind: "notice" } as const;
@@ -116,7 +124,12 @@ async function SpaceFrontPage({
     // Before the Overview's reads, so that a redirect doesn't wait for them.
     const asked =
       drawsOverview && request
-        ? await readAskedRequest(address, { namespace, space }, request, page)
+        ? await readAskedRequest(
+            address,
+            { namespace, space },
+            search.request,
+            page,
+          )
         : undefined;
     const overview = drawsOverview
       ? await readOverview(page, access.viewer?.userId ?? "")
