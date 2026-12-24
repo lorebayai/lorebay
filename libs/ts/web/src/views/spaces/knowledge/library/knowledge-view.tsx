@@ -763,7 +763,7 @@ function KnowledgeLibrary(
         onLocation({ ...location, order: next });
       }}
       fixCount={
-        !listBlocked && activity && !path.length && !entry
+        !listBlocked && activity && !props.empty && !path.length && !entry
           ? counts.fix
           : undefined
       }

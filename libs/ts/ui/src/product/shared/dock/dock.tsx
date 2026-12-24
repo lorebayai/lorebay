@@ -27,6 +27,8 @@ interface WaitingDockProps {
   focusSheetTitle?: boolean;
   className?: string;
   variant?: "default" | "compact";
+  /** The button is secondary: the request waits on someone else. */
+  quiet?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
@@ -78,6 +80,7 @@ function WaitingDock({
   focusSheetTitle,
   className,
   variant = "default",
+  quiet,
   open: openProp,
   onOpenChange,
 }: WaitingDockProps) {
@@ -86,6 +89,7 @@ function WaitingDock({
   const [manualAttempt, setManualAttempt] = useState(0);
   const open = openProp ?? localOpen;
   const setOpen = onOpenChange ?? setLocalOpen;
+  const buttonVariant = quiet ? "secondary" : "primary";
   if (localOpen && !action) setLocalOpen(false);
   if (!action && !receipt) return null;
 
@@ -136,7 +140,7 @@ function WaitingDock({
             {action.copyText !== undefined ? (
               <CopyButton
                 className={styles.button}
-                variant="primary"
+                variant={buttonVariant}
                 size="lg"
                 text={action.copyText}
                 label={action.openLabel}
@@ -152,7 +156,7 @@ function WaitingDock({
             ) : action.openDirect ? (
               <Button
                 className={styles.button}
-                variant="primary"
+                variant={buttonVariant}
                 size="touch"
                 data-decision-dock-button=""
                 onClick={action.openDirect}
@@ -162,7 +166,7 @@ function WaitingDock({
             ) : (
               <DrawerTrigger
                 className={styles.button}
-                render={<Button variant="primary" size="touch" />}
+                render={<Button variant={buttonVariant} size="touch" />}
                 data-decision-dock-button=""
               >
                 {action.openLabel}

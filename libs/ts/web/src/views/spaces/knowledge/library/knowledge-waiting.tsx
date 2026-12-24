@@ -67,6 +67,7 @@ export function KnowledgeWaiting({
       action={action}
       className={styles.dock}
       variant="compact"
+      quiet={waiting.group !== "you"}
       sheetVariant="anchored"
     />
   ) : (
