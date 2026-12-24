@@ -183,10 +183,11 @@ pub fn reads_agent_headers(method: &Method, route: &str) -> bool {
         ]
         .iter()
         .any(|suffix| route.ends_with(suffix))
-        // Adding a person or deciding a tool's sign-in requires no agent headers.
+        // Adding a person, deciding a tool's sign-in, or creating a step-up requires no agent headers.
         && !(*method == Method::POST
             && (route.ends_with("/namespaces/{namespace}/people")
-                || route.ends_with("/namespaces/{namespace}/sign-ins")))
+                || route.ends_with("/namespaces/{namespace}/sign-ins")
+                || route.ends_with("/namespaces/{namespace}/step-ups")))
 }
 
 // `ok` and `decline` refuse every agent, whatever its namespace.

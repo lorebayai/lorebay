@@ -100,6 +100,22 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn clear_request_link(
+        &self,
+        id: Uuid,
+        token: &str,
+        signed_in_after: DateTimeWithTimeZone,
+    ) -> Result<bool, DbErr> {
+        let result = Entity::update_many()
+            .col_expr(Column::RequestLink, Expr::value(Option::<String>::None))
+            .filter(Column::Id.eq(id))
+            .filter(Column::RequestLink.eq(token))
+            .filter(Column::SignedInAt.gt(signed_in_after))
+            .exec(self.connection)
+            .await?;
+        Ok(result.rows_affected > 0)
+    }
+
     /// Ends the listed sessions that are still open.
     pub async fn end_listed(
         &self,

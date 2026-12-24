@@ -1110,11 +1110,8 @@ fn build_review(
         .get(&row.meta.knowledge_id)
         .ok_or_else(|| anyhow::anyhow!("Knowledge entry is missing"))?;
     let base_hash_version = find_content_version(&lookups.versions, entry.id, child.base_version);
-    let latest_version = find_content_version(
-        &lookups.versions,
-        entry.id,
-        entry.latest_version.or(child.base_version),
-    );
+    let latest_num = entry.latest_version.or(child.base_version);
+    let latest_version = find_content_version(&lookups.versions, entry.id, latest_num);
     let hash = proposal_hash(child, entry, base_hash_version)?;
     let rule_change = super::knowledge_rules::is_rule_change(entry, child);
     let resolved = resolve_target(child, entry, latest_version);
@@ -1128,23 +1125,25 @@ fn build_review(
         &row.dest_path_key,
         &siblings,
     );
+    let served = super::step_ups::step_up_served(settings);
     let effects = proposal_effects(
         (child, entry),
         latest_version,
         resolved.after_body,
         (
             lookups.current_rule_chars,
-            unfit_reversal(row, child, entry),
+            !served && !unfit_reversal(row, child, entry),
         ),
+    );
+    let change_extra = (
+        resolved.after_summary,
+        resolved.after_body,
+        hash.clone(),
+        folder,
     );
     let (change, delivered_whole) = build_change(
         (child, entry, resolved.dest_path, resolved.after_name),
-        (
-            resolved.after_summary,
-            resolved.after_body,
-            hash.clone(),
-            folder,
-        ),
+        change_extra,
         &lookups.versions,
     );
     let rights = approval_rights(row, child, entry, rule_change);
@@ -1395,7 +1394,7 @@ fn proposal_effects(
     (child, entry): (&proposal::Model, &entry::Model),
     latest_version: Option<&version::Model>,
     after_body: &str,
-    (current_rule_chars, unfit): (u64, bool),
+    (current_rule_chars, show_unapprovable_rule_note): (u64, bool),
 ) -> Vec<String> {
     let old_is_rule = entry.rule && entry.deleted_at.is_none() && entry.latest_version.is_some();
     let old_chars = if old_is_rule {
@@ -1421,7 +1420,7 @@ fn proposal_effects(
         effects.push(rules_effect(before_share, after_share, new_is_rule));
     }
     // The page offers no way to approve a Rule change, so it says why; an unfit reversal only dismisses.
-    if !unfit && super::knowledge_rules::is_rule_change(entry, child) {
+    if show_unapprovable_rule_note && super::knowledge_rules::is_rule_change(entry, child) {
         effects.push(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned());
     }
     effects
