@@ -199,7 +199,11 @@ impl Catalogs {
             return Message::stored(catalog, id, parsed);
         }
         tracing::warn!(code, "stored message cannot be read from catalogs");
-        message!(messages, "stored-unknown", code = Value::Text(code.to_owned()))
+        message!(
+            messages,
+            "stored-unknown",
+            code = Value::Text(code.to_owned())
+        )
     }
 }
 

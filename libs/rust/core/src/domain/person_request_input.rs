@@ -236,7 +236,6 @@ pub fn validate_proposal_hash(hash: &str) -> Result<(), PersonRequestError> {
 }
 
 #[derive(Debug, Error)]
-#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum PersonRequestError {
     #[error(transparent)]
@@ -245,7 +244,9 @@ pub enum PersonRequestError {
     AlreadyDecided(String),
     #[error("{0}")]
     AlreadyStale(String),
+    #[error("{}", self.message().english())]
     AmbiguousKey,
+    #[error("{}", self.message().english())]
     BrowserOnly,
     #[error(transparent)]
     Caller(#[from] CallerError),
@@ -272,9 +273,11 @@ pub enum PersonRequestError {
         "Expected a valid status, a keyword of 1 to 200 characters without NUL bytes, and space and agent filters without NUL bytes."
     )]
     InvalidFilter,
+    #[error("{}", self.message().english())]
     InvalidHash,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    #[error("{}", self.message().english())]
     InvalidProposal,
     #[error("Provide text of 1 to 2000 characters without NUL bytes.")]
     InvalidReason,

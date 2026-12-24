@@ -20,7 +20,6 @@ use crate::repository::{GoalRepository, PersonRequestRepository, SpaceRepository
 use crate::{Caller, LibraryState, OperationHandle, SpaceEntry, messages, open_space};
 
 #[derive(Debug, Error)]
-#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum TaskAccessError {
     #[error("{0}")]
@@ -37,9 +36,11 @@ pub enum TaskAccessError {
     HeldByAnotherParty(String),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    #[error("{}", self.message().english())]
     NotFound,
     #[error("{0}. Record your work on your own task.")]
     NotHolder(String),
+    #[error("{}", self.message().english())]
     PermissionRequired,
     #[error(transparent)]
     Space(#[from] SpaceAccessError),

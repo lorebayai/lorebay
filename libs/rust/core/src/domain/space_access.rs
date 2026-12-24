@@ -22,13 +22,15 @@ use crate::{
 };
 
 #[derive(Debug, Error)]
-#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum SpaceAccessError {
+    #[error("{}", self.message().english())]
     AgentDeclined { agent: String, space: String },
+    #[error("{}", self.message().english())]
     AgentDisconnected { agent: String, space: String },
     #[error("{detail}")]
     AgentJoinWaiting { detail: String },
+    #[error("{}", self.message().english())]
     Archived { space: String },
     #[error(transparent)]
     Caller(#[from] crate::CallerError),
@@ -52,12 +54,15 @@ pub enum SpaceAccessError {
     Internal(#[from] anyhow::Error),
     #[error("Only Owners and Admins of {space} can change this.")]
     LayoutRoleRequired { space: String },
+    #[error("{}", self.message().english())]
     NotFound,
+    #[error("{}", self.message().english())]
     PermissionRequired,
     #[error("Only Owners and Admins of {space} can pin.")]
     PinRoleRequired { space: String },
     #[error("{0}")]
     SponsorRemoved(String),
+    #[error("{}", self.message().english())]
     StalePlan,
     #[error(transparent)]
     Tenant(#[from] TenantError),

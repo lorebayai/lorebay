@@ -77,7 +77,10 @@ pub enum SpaceError {
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
     NotArchived,
-    SlugTaken { slug: String, suggestion: String },
+    SlugTaken {
+        slug: String,
+        suggestion: String,
+    },
     #[error(transparent)]
     Tenant(#[from] TenantError),
 }
@@ -205,7 +208,9 @@ impl SpaceInputError {
                 max = count(TENANT_SLUG_MAX_BYTES),
                 reserved = MessageValue::Text(SETTINGS_SLUG.to_owned())
             ),
-            Self::InvalidVisibility => message!(messages, "core-validation-failed-space-visibility"),
+            Self::InvalidVisibility => {
+                message!(messages, "core-validation-failed-space-visibility")
+            }
             Self::NameMismatch => message!(messages, "core-validation-failed-space-name-mismatch"),
             Self::NoChanges => message!(messages, "core-validation-failed-space-no-changes"),
             Self::NulByte(_) => message!(messages, "core-validation-failed-nul-byte"),

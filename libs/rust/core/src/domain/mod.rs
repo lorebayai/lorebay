@@ -187,28 +187,37 @@ pub enum CallerError {
     AgentNotFound,
     AgentNotNamed,
     AgentRequired,
-    AgentSignInEnded { reason: String, sentence: Message },
+    AgentSignInEnded {
+        reason: String,
+        sentence: Message,
+    },
     AgentSponsorDeparted(Message),
     AgentTooManyWrites {
         agent: String,
         retry_after: Duration,
         retry_at: ApiTime,
     },
-    CliConfirmationReplaced { challenge: Option<Secret<String>> },
+    CliConfirmationReplaced {
+        challenge: Option<Secret<String>>,
+    },
     #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
     CliSignInEnded {
         device: String,
         reason: CliSignInEndReason,
         host: String,
     },
-    FreshSignInRequired { challenge: Option<Secret<String>> },
+    FreshSignInRequired {
+        challenge: Option<Secret<String>>,
+    },
     /// A `Lorebay-Agent` or `Lorebay-Session` header the call cannot use.
     InvalidCallerHeader {
         header: &'static str,
         too_long: bool,
     },
     InvalidSession,
-    OtherNamespace { own: String },
+    OtherNamespace {
+        own: String,
+    },
     PersonRequired,
     /// The caller policy's or Entitlements' refusal.
     Refused(Refusal),
@@ -298,7 +307,9 @@ impl CallerError {
                     )
                 }
             }
-            Self::InvalidSession => message!(messages, "core-validation-failed-session-key-too-long"),
+            Self::InvalidSession => {
+                message!(messages, "core-validation-failed-session-key-too-long")
+            }
             Self::OtherNamespace { own } => message!(
                 messages,
                 "core-not-found-other-namespace",

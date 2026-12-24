@@ -59,6 +59,7 @@ core-request-invalid-query-ambiguous-request = More than one space has a request
 core-server-timeout-stale-plan = The target changed while the operation was being planned
 core-session-ended = This browser's sign-in ended. Sign in again.
 core-session-fresh-sign-in-required = Sign in again to do this.
+core-session-fresh-sign-in-required-replaced = Another command replaced this confirmation. Run the command again.
 core-session-second-step-required = Finish the second step to sign in.
 core-validation-failed-caller-header-missing = { $header } must appear once, with a value.
 core-validation-failed-caller-header-too-long = { $header } must be at most 256 bytes.

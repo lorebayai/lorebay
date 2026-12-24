@@ -70,9 +70,7 @@ pub async fn archived_agent_refusal(
         CallerError::Refused(Refusal {
             kind: RefusalKind::Conflict,
             code: "space.archived",
-            sentence: SpaceAccessError::Archived { space: space.name }
-                .to_string()
-                .into(),
+            sentence: SpaceAccessError::Archived { space: space.name }.message(),
             members: Default::default(),
         })
     } else {
@@ -81,8 +79,7 @@ pub async fn archived_agent_refusal(
                 agent: member.agent_name.unwrap_or_default(),
                 space: space.name,
             }
-            .to_string()
-            .into(),
+            .message(),
         )
     };
     Ok(Some(error))
