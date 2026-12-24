@@ -25,6 +25,12 @@ use super::helpers::{
 };
 use super::{saved_outline, wait_for_outline};
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration fixture assertions must fail the scenario"
+)]
+mod text;
+
 #[tokio::test]
 async fn read_task_outline_walks_chapters_with_one_revision() {
     with_postgres(check_chapters).await;

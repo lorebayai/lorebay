@@ -689,6 +689,10 @@ impl LibraryState {
         self.hash_key.keyed_digest("task_outline", "v1")
     }
 
+    pub(crate) fn task_outline_text_key(&self) -> [u8; 32] {
+        self.hash_key.keyed_digest("task_outline_text", "v1")
+    }
+
     pub fn settings(&self) -> &LibrarySettings {
         &self.settings
     }

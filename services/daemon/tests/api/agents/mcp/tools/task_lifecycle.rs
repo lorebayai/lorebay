@@ -1457,3 +1457,72 @@ async fn store_verdict_file(server: &Server, agent: &Value, task_id: &str, conte
     )
     .await
 }
+
+#[tokio::test]
+async fn get_task_outline_returns_text_and_validates_arguments_after_access() {
+    let (server, _person, agent) = tasks::setup().await;
+    let task = tasks::create(&server, &agent, SPACE, "Outline over MCP").await;
+    let cp_args =
+        json!({"task_id": task["task_id"], "headline": "First checkpoint", "body": "Ready"});
+    call(&server, &agent, "add_checkpoint", cp_args).await;
+
+    let outline = call(
+        &server,
+        &agent,
+        "get_task_outline",
+        json!({"task_id": task["task_id"]}),
+    )
+    .await;
+    assert_eq!(outline["kind"], "task");
+    assert_eq!(outline["task_id"], task["task_id"]);
+    assert_eq!(outline["key"], task["key"]);
+    assert_eq!(outline["part"], 1);
+    assert_eq!(outline["parts"], 1);
+    assert!(outline.get("short_link").is_none(), "{outline}");
+    assert!(outline["revision"].as_str().is_some_and(|r| !r.is_empty()));
+    let text = outline["text"].as_str().unwrap();
+    assert!(
+        text.contains("Outline over MCP") && text.contains("(you)"),
+        "{text}"
+    );
+    assert!(text.contains("First checkpoint"), "{text}");
+
+    assert_outline_mcp_refusals(&server, &agent, &task).await;
+    server.stop().await;
+}
+
+async fn assert_outline_mcp_refusals(server: &Server, agent: &Value, task: &Value) {
+    let bad_chapter = call_error(
+        server,
+        agent,
+        "get_task_outline",
+        json!({"task_id": task["task_id"], "chapter": 99}),
+    )
+    .await;
+    assert_eq!(bad_chapter["code"], "validation.failed", "{bad_chapter}");
+
+    let bad_part = call_error(
+        server,
+        agent,
+        "get_task_outline",
+        json!({"task_id": task["task_id"], "part": 2}),
+    )
+    .await;
+    assert_eq!(bad_part["code"], "validation.failed", "{bad_part}");
+
+    let bob = login(server, "bob").await;
+    let other = create_space(server, &bob, "Hidden Space").await;
+    let other_slug = other["slug"].as_str().unwrap();
+    let bob_agent = authorize_for(server, &bob, "Bob helper").await;
+    join_agent_in_space(server, &bob, &bob_agent, other_slug, "Bob helper").await;
+    let hidden = tasks::create(server, &bob_agent, other_slug, "Hidden task").await;
+
+    let refused = call_error(
+        server,
+        agent,
+        "get_task_outline",
+        json!({"task_id": hidden["task_id"], "chapter": 99, "part": 2}),
+    )
+    .await;
+    assert_eq!(refused["code"], "not_found.generic", "{refused}");
+}

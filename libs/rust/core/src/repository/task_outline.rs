@@ -16,6 +16,14 @@ use crate::entity::{
 };
 
 type CheckpointHeading = (Uuid, i64, String, DateTimeWithTimeZone);
+type ChildTuple = (
+    Uuid,
+    Uuid,
+    DateTimeWithTimeZone,
+    String,
+    Option<DateTimeWithTimeZone>,
+    Option<DateTimeWithTimeZone>,
+);
 pub(crate) type SectionTimes = HashMap<Uuid, Vec<(Uuid, DateTimeWithTimeZone)>>;
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -24,6 +32,17 @@ pub(crate) struct ResultSectionTimes {
     pub decisions: SectionTimes,
     pub checks: SectionTimes,
     pub notes: SectionTimes,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OutlineChildRow {
+    pub id: Uuid,
+    pub random_id: Uuid,
+    pub created_at: DateTimeWithTimeZone,
+    pub state: String,
+    pub started_at: Option<DateTimeWithTimeZone>,
+    pub ended_at: Option<DateTimeWithTimeZone>,
 }
 
 pub(crate) struct TaskOutlineRepository<'a, C> {
@@ -63,17 +82,56 @@ impl<C: ConnectionTrait> TaskOutlineRepository<'_, C> {
             .await
     }
 
-    pub async fn children(&self) -> Result<Vec<(Uuid, Uuid, DateTimeWithTimeZone)>, DbErr> {
-        task::Entity::find()
+    pub async fn children(&self) -> Result<Vec<OutlineChildRow>, DbErr> {
+        let rows: Vec<ChildTuple> = task::Entity::find()
             .select_only()
             .columns([
                 task::Column::Id,
                 task::Column::RandomId,
                 task::Column::CreatedAt,
+                task::Column::State,
+                task::Column::StartedAt,
+                task::Column::EndedAt,
             ])
             .filter(task::Column::TenantId.eq(self.tenant_id))
             .filter(task::Column::ParentId.eq(self.task_id))
             .filter(task::Column::SpaceId.eq(self.space_id))
+            .into_tuple()
+            .all(self.connection)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(id, random_id, created_at, state, started_at, ended_at)| OutlineChildRow {
+                    id,
+                    random_id,
+                    created_at,
+                    state,
+                    started_at,
+                    ended_at,
+                },
+            )
+            .collect())
+    }
+
+    pub async fn child_checkpoints(
+        &self,
+        child_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, String, DateTimeWithTimeZone)>, DbErr> {
+        if child_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        checkpoint::Entity::find()
+            .select_only()
+            .columns([
+                checkpoint::Column::TaskId,
+                checkpoint::Column::Headline,
+                checkpoint::Column::CreatedAt,
+            ])
+            .filter(checkpoint::Column::TenantId.eq(self.tenant_id))
+            .filter(checkpoint::Column::TaskId.is_in(child_ids.iter().copied()))
+            .order_by_asc(checkpoint::Column::TaskId)
+            .order_by_asc(checkpoint::Column::CreatedAt)
             .into_tuple()
             .all(self.connection)
             .await

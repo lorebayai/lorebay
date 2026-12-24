@@ -43,6 +43,7 @@ pub(crate) enum ToolName {
     GetSpace,
     GetTask,
     GetTaskHistory,
+    GetTaskOutline,
     JoinGoal,
     LinkFile,
     ListArrivals,
@@ -100,6 +101,7 @@ impl ToolName {
             Self::GetSpace => "get_space",
             Self::GetTask => "get_task",
             Self::GetTaskHistory => "get_task_history",
+            Self::GetTaskOutline => "get_task_outline",
             Self::JoinGoal => "join_goal",
             Self::LinkFile => "link_file",
             Self::ListArrivals => "list_arrivals",
@@ -196,6 +198,7 @@ pub(crate) fn tool_target(
         | ToolName::FinishTask
         | ToolName::GetTask
         | ToolName::GetTaskHistory
+        | ToolName::GetTaskOutline
         | ToolName::LinkFile
         | ToolName::ProposeKnowledge
         | ToolName::ReturnTask
@@ -244,16 +247,9 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         finish_task(),
         cancel_task(),
         list_tasks(),
-        tool(
-            ToolName::GetTask,
-            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason, files with each registering agent and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
-            paged(
-                json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
-            ),
-            &["task_id"],
-            true,
-        ),
+        get_task(),
         get_task_history(),
+        get_task_outline(),
         add_checkpoint(),
         claim_task(),
         verify_task(),
@@ -333,6 +329,22 @@ fn get_task_history() -> (ToolName, Tool) {
         ToolName::GetTaskHistory,
         "Read every checkpoint of a task by task_id, oldest first, each with headline, body, steps, chapter, agent and at. count is the task's total checkpoints, not its steps. Follow next_cursor with cursor to read the next page.",
         paged(json!({"task_id":{"type":"string"}})),
+        &["task_id"],
+        true,
+    )
+}
+
+fn get_task_outline() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetTaskOutline,
+        "Read a task's outline as text by task_id, capped at 8,000 characters. Returns kind, task_id, key, revision, part, parts, text, and chapters ({number, name, state}). When parts is more than 1, read every part of the same revision before acting. Pass chapter to read one chapter, part with revision to read another part, and order (oldest or newest) to choose order.",
+        json!({
+            "task_id": {"type":"string"},
+            "chapter": {"type":"integer", "minimum":1, "maximum":i64::MAX},
+            "part": {"type":"integer", "minimum":1, "maximum":i64::MAX},
+            "revision": {"type":"string"},
+            "order": {"type":"string", "enum":["oldest", "newest"]}
+        }),
         &["task_id"],
         true,
     )
@@ -793,6 +805,18 @@ fn list_tasks() -> (ToolName, Tool) {
         "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters.",
         task_list_properties(),
         &["space_id"],
+        true,
+    )
+}
+
+fn get_task() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetTask,
+        "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason, files with each registering agent and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
+        paged(
+            json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
+        ),
+        &["task_id"],
         true,
     )
 }

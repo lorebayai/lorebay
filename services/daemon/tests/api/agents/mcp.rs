@@ -577,6 +577,7 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("list_tasks", true),
     ("get_task", true),
     ("get_task_history", true),
+    ("get_task_outline", true),
     ("add_checkpoint", false),
     ("claim_task", false),
     ("verify_task", false),

@@ -38,6 +38,7 @@ pub const TOOLS: &[&str] = &[
     "get_space",
     "get_task",
     "get_task_history",
+    "get_task_outline",
     "join_space",
     "link_file",
     "list_arrivals",

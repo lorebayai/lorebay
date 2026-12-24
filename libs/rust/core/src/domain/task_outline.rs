@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use sea_orm::DatabaseTransaction;
+use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -10,8 +11,10 @@ use super::key::{KeyKind, format_key};
 use super::live::can_read_live_task;
 use super::stored::wire_time;
 use super::task_marks::{add_agent_marks, outline_slots};
-use super::tasks::{named_checkpoint, task_in_space};
-use super::{Checkpoint, PageArgument, PersonRequest, TaskError, TaskSummary, encode_task_id};
+use super::tasks::{named_checkpoint, readable_task, task_in_space};
+use super::{
+    Checkpoint, PageArgument, PersonRequest, TaskError, TaskSummary, TaskTarget, encode_task_id,
+};
 use crate::entity::space_task;
 use crate::repository::TaskOutlineRepository;
 use crate::{
@@ -22,6 +25,11 @@ use crate::{
 mod changes;
 mod cursor;
 mod records;
+mod text;
+
+pub use text::{
+    TaskOutlineText, TaskOutlineTextChapter, TaskOutlineTextInput, read_task_outline_text,
+};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[non_exhaustive]
@@ -88,7 +96,8 @@ pub struct TaskOutlineChapter {
     pub count: usize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TaskOutlineChapterState {
     Closed,
     Live,

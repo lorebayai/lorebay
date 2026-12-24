@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use aws_lc_rs::digest::{Context, SHA256};
 use lorebay_storage::{TombstoneWindow, read_tombstone_window};
-use lorebay_types::Sha256;
+use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -18,9 +19,9 @@ use crate::events::{
 use crate::repository::{PersonRequestRepository, TaskRepository};
 use crate::{Allowance, CallContext, CallOperation, CallTarget};
 
-const EVENT_LIMIT: u64 = 500;
+pub(super) const EVENT_LIMIT: u64 = 500;
 const TOMBSTONE_LIMIT: u64 = 500;
-const OUTSIDE_OUTLINE: [&str; 4] = [
+pub(super) const OUTSIDE_OUTLINE: [&str; 4] = [
     "request.opened",
     "request.reminder_due",
     "file.store_ended",
@@ -305,7 +306,7 @@ impl Changes {
     }
 }
 
-fn resets_context(read: &OutlineRead<'_>, event: &Event) -> bool {
+pub(super) fn resets_context(read: &OutlineRead<'_>, event: &Event) -> bool {
     let space = event.refs.space_id;
     // A rename updates agent memberships across the tenant in one write.
     matches!(
@@ -383,30 +384,44 @@ pub(super) struct Guard {
     allowed: Vec<bool>,
 }
 
+pub(super) async fn erasure_fingerprint(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    from: Option<DateTimeWithTimeZone>,
+) -> Result<[u8; 32], TaskError> {
+    let window = read_tombstone_window(tx, tenant_id, from, TOMBSTONE_LIMIT)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let mut context = Context::new(&SHA256);
+    match window {
+        TombstoneWindow::Count(count) => {
+            context.update(b"count:");
+            context.update(&count.to_le_bytes());
+        }
+        TombstoneWindow::Ids(mut ids) => {
+            ids.sort_unstable();
+            context.update(b"ids:");
+            for id in ids {
+                context.update(id.as_bytes());
+            }
+        }
+    }
+    let mut digest = [0_u8; 32];
+    digest.copy_from_slice(context.finish().as_ref());
+    Ok(digest)
+}
+
 impl Guard {
     pub async fn read(
         read: &OutlineRead<'_>,
         from: Option<DateTimeWithTimeZone>,
     ) -> Result<Self, TaskError> {
-        let window = read_tombstone_window(
-            read.handle.transaction(),
-            read.task.tenant_id,
-            from,
-            TOMBSTONE_LIMIT,
-        )
-        .await
-        .map_err(anyhow::Error::from)?;
-        let fingerprint = match window {
-            TombstoneWindow::Count(count) => format!("count:{count}"),
-            TombstoneWindow::Ids(mut ids) => {
-                ids.sort_unstable();
-                let mut hash = Sha256::new();
-                for id in ids {
-                    hash.update(id.as_bytes());
-                }
-                hash.finish_hex()
-            }
-        };
+        let digest =
+            erasure_fingerprint(read.handle.transaction(), read.task.tenant_id, from).await?;
+        let fingerprint = digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
         let space = read.task.space_id.to_string();
         let calls = ["get_file", "get_request", "get_knowledge"].map(|operation| CallContext {
             caller: read.caller,
@@ -451,7 +466,7 @@ pub(super) fn reset() -> TaskError {
     }
 }
 
-async fn request_tasks(
+pub(super) async fn request_tasks(
     read: &OutlineRead<'_>,
     events: &[Event],
 ) -> Result<HashMap<Uuid, Uuid>, TaskError> {
@@ -469,7 +484,7 @@ async fn request_tasks(
         .collect())
 }
 
-fn request_id(event: &Event) -> Option<Uuid> {
+pub(super) fn request_id(event: &Event) -> Option<Uuid> {
     let record = event.refs.record.as_ref()?;
     if record.kind == "request" {
         return Some(record.id);

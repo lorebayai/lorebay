@@ -16,9 +16,9 @@ use lorebay_core::{
     SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceView, SpaceVisibility, TaskCancelCode,
     TaskCancelReason, TaskChangeError, TaskChanges, TaskDeclineReason, TaskEnding,
     TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery,
-    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome,
-    VerifiedItemInput, VerifyTaskInput, WriteOperation, decode_task_id,
+    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskOutlineTextInput, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle,
+    VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, WriteOperation, decode_task_id,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -34,6 +34,7 @@ mod knowledge;
 const MAX_UNKNOWN_FIELDS: usize = 16;
 const MAX_UNKNOWN_FIELD_NAME_BYTES: usize = 64;
 const NESTED_FIELDS: &[&str] = &["reason", "result"];
+const OUTLINE_TEXT_FIELDS: &[&str] = &["chapter", "part", "revision", "order"];
 const PAGING_FIELDS: &[&str] = &["limit", "cursor"];
 const UNKNOWN_FIELD_ELLIPSIS: &str = "...";
 
@@ -140,6 +141,16 @@ impl Arguments {
         HistoryPageInput::builder()
             .limit(sent("limit"))
             .cursor(sent("cursor"))
+            .build()
+    }
+
+    pub fn task_outline_text(&self) -> TaskOutlineTextInput {
+        let sent = |name| self.values.get(name).cloned().map(PageArgument::Json);
+        TaskOutlineTextInput::builder()
+            .chapter(sent("chapter"))
+            .part(sent("part"))
+            .revision(sent("revision"))
+            .order(sent("order"))
             .build()
     }
 
@@ -785,6 +796,9 @@ pub(crate) fn validate_schema(
     if skips_paging(tool, caller, values) {
         errors.retain(|error| !PAGING_FIELDS.contains(&error.field.as_ref()));
     }
+    if skips_outline_text_fields(tool) {
+        errors.retain(|error| !OUTLINE_TEXT_FIELDS.contains(&error.field.as_ref()));
+    }
     if skips_personal_context_fields(tool) {
         errors.retain(|error| {
             !FORBIDDEN_PERSONAL_CONTEXT_SELECTORS.contains(&error.field.as_ref())
@@ -795,6 +809,11 @@ pub(crate) fn validate_schema(
         return Err(ToolError::validation_fields(errors));
     }
     Ok(())
+}
+
+// Core checks outline text fields after verifying task access.
+fn skips_outline_text_fields(tool: &RegisteredTool) -> bool {
+    matches!(tool.handler, ToolHandler::Core(ToolName::GetTaskOutline))
 }
 
 // Core checks personal-context selectors and missing revision after caller and space access.

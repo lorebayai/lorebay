@@ -552,6 +552,58 @@ async fn list_arrivals_gives_shared_channel_generic_links() {
 }
 
 #[tokio::test]
+async fn get_task_outline_shows_only_generic_links_for_shared_channel_sign_in() {
+    let (server, owner, creator) = fixture().await;
+    let shared_agent = connect_shared_agent(&server, &owner).await;
+    let task = create_task(&server, &creator, "team", "Shared channel outline").await;
+    call(
+        &server,
+        &creator,
+        "add_checkpoint",
+        json!({"task_id": task["task_id"], "headline": "Initial work", "body": "Working"}),
+    )
+    .await;
+    let answered = ask_question(&server, &creator, "shared", Some(&task), "alice").await;
+    answer_question(&server, &owner, &answered).await;
+    let waiting = ask_question(&server, &creator, "shared", Some(&task), "alice").await;
+    let mut prop = creation("Secret guide");
+    prop["task_id"] = task["task_id"].clone();
+    prop["rationale"] = json!("Secret rationale words");
+    let proposed = submit(&server, &creator, prop).await;
+
+    let outline = call(
+        &server,
+        &shared_agent,
+        "get_task_outline",
+        json!({"task_id": task["task_id"]}),
+    )
+    .await;
+    let text = outline["text"].as_str().unwrap();
+    assert!(
+        text.contains(&format!("/requests/{}", waiting["key"].as_str().unwrap())),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("/requests/{}", proposed["key"].as_str().unwrap())),
+        "{text}"
+    );
+    assert!(
+        !text.contains(&format!("/requests/{}", answered["key"].as_str().unwrap())),
+        "{text}"
+    );
+    assert!(text.contains("A request is waiting"), "{text}");
+    for secret in [
+        "Which lane?",
+        "Use north lane",
+        "Secret guide",
+        "Secret rationale words",
+    ] {
+        assert!(!text.contains(secret), "{secret} leaked in {text}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn get_session_start_answer_carries_arrived_news() {
     let (server, owner, agent) = fixture().await;
     let question = ask_question(&server, &agent, "sess-a", None, "alice").await;
