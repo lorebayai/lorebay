@@ -111,6 +111,9 @@ export function DateRangePicker({
   const pending = draft.to === null;
   const t = useTranslations();
   const { locale, firstWeekday } = useFormats();
+  // A phone's field can't hold a date spelled out in Chinese; typing reads the ISO one.
+  const fieldDate = (day: ISODate) =>
+    narrowLayout && !locale.startsWith("en") ? day : fullDate(locale, day);
   const presetOptions = rangePresets(t, today);
   const firstMonth = narrowLayout
     ? month
@@ -205,7 +208,7 @@ export function DateRangePicker({
           ref={endpoint === "from" ? fromInput : undefined}
           size="sm"
           className={styles.rangeInput}
-          value={text[endpoint] ?? (day ? fullDate(locale, day) : "")}
+          value={text[endpoint] ?? (day ? fieldDate(day) : "")}
           placeholder={endpoint === "from" ? "First day" : undefined}
           autoComplete="off"
           spellCheck={false}
