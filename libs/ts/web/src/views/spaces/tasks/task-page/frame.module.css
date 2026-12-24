@@ -28,7 +28,7 @@
 }
 
 .name {
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .tool {
