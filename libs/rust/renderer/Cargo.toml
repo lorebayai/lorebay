@@ -20,6 +20,7 @@ sidecar = [
     "dep:html5ever",
     "dep:lopdf",
     "dep:lorebay-http",
+    "dep:lorebay-messages",
     "dep:lorebay-problem",
     "dep:lorebay-telemetry",
     "dep:markup5ever_rcdom",
@@ -55,6 +56,7 @@ image = { workspace = true, features = ["jpeg", "png"] }
 lopdf = { workspace = true, optional = true }
 lorebay-config.workspace = true
 lorebay-http = { workspace = true, optional = true }
+lorebay-messages = { workspace = true, optional = true }
 lorebay-problem = { workspace = true, optional = true }
 lorebay-telemetry = { workspace = true, optional = true }
 lorebay-types.workspace = true

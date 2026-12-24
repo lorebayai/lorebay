@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
+use lorebay_messages::{Message, message};
 use lorebay_problem::{ErrorCode, InvalidField, Problem};
 use sea_orm::sea_query::{Alias, Func, OnConflict, Query};
 use sea_orm::{
@@ -18,7 +19,7 @@ use uuid::Uuid;
 
 use super::IdempotencyKey;
 use crate::entity::idempotency_run::{ActiveModel, Column, Entity, Model};
-use crate::{ProblemResponse, server_internal, validation_failed};
+use crate::{ProblemResponse, messages, server_internal, validation_failed};
 
 /// Time a key can be replayed, measured from its first receipt.
 pub const KEY_LIFETIME: Duration = Duration::from_secs(30 * 86_400);
@@ -132,6 +133,19 @@ pub enum IdempotencyError {
     TooManyItems,
 }
 
+impl IdempotencyError {
+    /// The refusal's words; none for a database failure, which answers as a server error.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Database(_) => Message::default(),
+            Self::InProgress => message!(messages, "idempotency-in-progress"),
+            Self::KeyExpired => message!(messages, "idempotency-key-expired"),
+            Self::KeyReused => message!(messages, "idempotency-key-reused"),
+            Self::TooManyItems => message!(messages, "validation-failed-too-many-items"),
+        }
+    }
+}
+
 impl RequestDigest {
     /// Wraps the bytes of a SHA-256 digest the Host decoded from the wire.
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
@@ -195,7 +209,7 @@ impl FreshRun {
 
 impl From<IdempotencyError> for ProblemResponse {
     fn from(error: IdempotencyError) -> Self {
-        let detail = error.to_string();
+        let detail = error.message();
         let code = match error {
             IdempotencyError::Database(error) => {
                 error!(%error, "idempotency database operation failed");
