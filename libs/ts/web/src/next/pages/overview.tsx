@@ -40,9 +40,9 @@ export async function readOverview(
     personalNamespace: namespace.kind === "personal",
     connectCheck: getConfig().connect,
     initialJoin: due
-      ? await readInitialJoin(await requestAddress(), namespace.slug, space.id)
+      ? await readInitialJoin(await requestAddress(), namespace.id, space.id)
       : undefined,
-    setupCardLine: due ? host.slots.setupCardLine?.(context) : undefined,
+    setupCardLine: host.slots.setupCardLine?.(context),
     navigation: {
       namespace: namespace.slug,
       released: [...navigation.released],

@@ -516,6 +516,7 @@ export function OverviewClient(props: OverviewClientProps) {
         }
         headline={props.headline}
         spaceBanner={props.spaceBanner}
+        setupCardLine={props.setupCardLine}
         layout={editor.layout(unpinList)}
         controls={overviewControls}
         widgets={widgets}

@@ -393,7 +393,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     </Link>
   );
   const setup = canWrite && props.setup && (
-    <div className={css.setup} ref={keepFocus}>
+    <div className={css.setup} ref={keepFocus} data-setup-card="">
       <SetupCard
         {...props.setup}
         size={props.phone ? "S" : "L"}

@@ -1,7 +1,13 @@
 "use client";
 
 import { createToaster, ToastRegion } from "@lorebay/ui/toast";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type { SpaceLayoutAnswer } from "../../api/layouts";
 import { newIdempotencyKey } from "../../shell/action-result";
@@ -9,6 +15,7 @@ import { useAppRefresh } from "../../shell/navigation";
 import { OverlayPresence } from "../../shell/overlay-presence";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { JoinFlow } from "../../views/agents/join-prompt/join-view";
+import type { SpaceOverviewViewProps } from "../../views/spaces/spaces/space-overview/space-overview-view";
 import { hideSetupCardAction } from "../actions/space-layout";
 import { joinToolLabel } from "./join-tools";
 import { networkResult } from "./network-result";
@@ -28,7 +35,6 @@ export function useSetupCard(
     webBase,
     connectCheck,
     initialJoin,
-    setupCardLine,
     navigation: { namespace: namespaceSlug },
   }: OverviewClientProps,
   navigation: RouteNavigation,
@@ -42,6 +48,7 @@ export function useSetupCard(
   }>();
   const card = written?.over === layout ? written.card : layout.setup_card;
   const [writing, setWriting] = useState(false);
+  const refresh = useAppRefresh();
   // A ref, so that a second press in the same frame already meets a running write.
   const inFlight = useRef(false);
   // Undo is pressed on a toast that an earlier render made.
@@ -51,7 +58,7 @@ export function useSetupCard(
   }, [layout]);
 
   const say = useCallback(
-    (message: string, undo?: () => void) => {
+    (message: ReactNode, undo?: () => void) => {
       toaster.dismiss();
       toaster(message, undo && { action: { label: "Undo", onAction: undo } });
     },
@@ -61,7 +68,6 @@ export function useSetupCard(
   async function write(hidden: boolean) {
     if (inFlight.current) return;
     inFlight.current = true;
-    const over = latest.current;
     const undo = () => void write(false);
     const unanswered = hidden
       ? "Couldn't hide Get started. Try again."
@@ -89,11 +95,33 @@ export function useSetupCard(
       say(result.detail ?? unanswered, hidden ? undefined : undo);
       return;
     }
-    setWritten({ over, card: result.value });
-    if (hidden) say("Get started is hidden.", undo);
+    // A read may have landed during the write, so the answer stands over the newest one.
+    setWritten({ over: latest.current, card: result.value });
+    refresh();
+    // A Viewer's write answers no card, and news of a joined agent outranks this.
+    if (
+      hidden &&
+      result.value?.hidden &&
+      !result.value.dismissed &&
+      !latest.current.setup_card?.agent?.here
+    )
+      say("Get started is hidden.", undo);
   }
 
   const [stepsOpen, setStepsOpen] = useState(false);
+  const opener = useRef<Element>(null);
+  // The steps can outlast the button that opened them, and the card itself.
+  function returnFromSteps() {
+    const pressed = opener.current;
+    // Safari leaves focus on the body when a button is clicked.
+    if (pressed instanceof HTMLButtonElement && pressed.isConnected)
+      return pressed;
+    return (
+      document.querySelector<HTMLElement>(
+        '[data-setup-card] [aria-current="step"] button',
+      ) ?? document.querySelector<HTMLElement>("[data-overview-root]")
+    );
+  }
   const { join, joinFlow, open } = useJoinControl({
     namespace: { slug: namespaceSlug, name: namespaceName },
     memberSpaces: [
@@ -117,15 +145,18 @@ export function useSetupCard(
   const drawnBefore = useRef(false);
   useEffect(() => {
     if (drawnBefore.current && joined !== undefined)
-      say(`${joined} joined ${space.name}.`);
+      say(
+        <>
+          <bdi>{joined}</bdi> joined <bdi>{space.name}</bdi>.
+        </>,
+      );
     drawnBefore.current = drawn;
   }, [drawn, joined, say, space.name]);
 
-  const refresh = useAppRefresh();
   useReadOnReturn(drawn, refresh);
 
   const needed = personalNamespace || Boolean(card?.agent && !card.agent.here);
-  const setup = shown && {
+  const setup: SpaceOverviewViewProps["setup"] = shown && {
     data: {
       tool:
         shown.connectedTool && shown.connectedTool !== joinToolLabel("other")
@@ -141,8 +172,8 @@ export function useSetupCard(
         : ("connect" as const),
     connected: shown.connected,
     joinPrompt: shown.target.prompt,
-    setupCardLine,
     onConnect: () => {
+      opener.current = document.activeElement;
       open("connect");
       setStepsOpen(true);
     },
@@ -175,17 +206,8 @@ export function useSetupCard(
           <JoinFlow
             {...steps}
             overlay
-            lifecycle={{
-              ...lifecycle,
-              onOpenChangeComplete: (opened) => {
-                lifecycle.onOpenChangeComplete(opened);
-                // With the card gone, ui-sdk returns focus to whichever control followed it.
-                if (!opened && !drawn)
-                  document
-                    .querySelector<HTMLElement>("[data-overview-root]")
-                    ?.focus({ preventScroll: true });
-              },
-            }}
+            lifecycle={lifecycle}
+            focusReturn={returnFromSteps}
           />
         )}
       </OverlayPresence>

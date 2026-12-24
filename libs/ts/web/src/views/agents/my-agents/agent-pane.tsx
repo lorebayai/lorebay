@@ -26,7 +26,8 @@ type PaneProps = {
   children: ReactNode;
   actions?: ReactNode;
   identity?: { face: ReactNode; meta: ReactNode };
-  focusReturn?: AgentPaneFocusReturn;
+  /** A function is asked as the pane closes, for a target known only then. */
+  focusReturn?: AgentPaneFocusReturn | (() => HTMLElement | null);
   phone?: boolean;
   /** On a computer, a dialog where the page has no column for the pane. */
   overlay?: boolean;
@@ -36,7 +37,9 @@ type PaneProps = {
   onOpenChangeComplete?: (open: boolean) => void;
 };
 
-function returnTarget({ trigger, fallbackId }: AgentPaneFocusReturn) {
+function returnTarget(to: NonNullable<PaneProps["focusReturn"]>) {
+  if (typeof to === "function") return to();
+  const { trigger, fallbackId } = to;
   if (trigger.isConnected) return trigger;
 
   const fallback = trigger.ownerDocument.getElementById(fallbackId);
