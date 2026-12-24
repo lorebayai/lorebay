@@ -333,6 +333,12 @@ async fn tokens_stopped_reaches_recipient_who_caused_it() -> Result<()> {
 async fn knowledge_out_of_date_tells_proposer_of_their_agents_proposal() -> Result<()> {
     with_database(async |db| {
         let directory = directory();
+        let entry = Uuid::now_v7();
+        directory
+            .names
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(entry, "Launch notes".into());
         let mut event = moment(
             "knowledge.out_of_date",
             "LandKnowledge",
@@ -350,7 +356,7 @@ async fn knowledge_out_of_date_tells_proposer_of_their_agents_proposal() -> Resu
         );
         event.refs = Refs::builder()
             .space_id(Some(SPACE))
-            .record(Some(record("knowledge", Uuid::now_v7(), Some("launch-notes"))))
+            .record(Some(record("knowledge", entry, Some("launch-notes"))))
             .build();
         raise(db, &directory, &event).await?;
 
@@ -367,7 +373,7 @@ async fn knowledge_out_of_date_tells_proposer_of_their_agents_proposal() -> Resu
         let text = render(&directory, &row, None).await?;
         assert_eq!(
             text.lines,
-            ["Harbor's proposal on launch-notes needs redoing: another version landed first · Annual plans"]
+            ["Harbor's proposal on Launch notes needs redoing: another version landed first · Annual plans"]
         );
         assert_eq!(
             text.action.map(|action| action.sentence),
@@ -1035,6 +1041,9 @@ fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let mut context = context(&directory_names(), HashMap::new())?;
     context.request = Some(Box::new(request_facts()?));
+    context
+        .names
+        .insert(Uuid::from_u128(7), "Launch notes".into());
     for (key, ids, texts) in unreadable_required_cases() {
         let valid = valid_fields(key);
         assert!(
@@ -1081,7 +1090,11 @@ fn unreadable_required_cases() -> &'static [(
             &["task_key", "state"],
         ),
         ("tasks.canceled", &["space_id", "agent_id"], &["task_key"]),
-        ("knowledge.out_of_date", &["space_id"], &["entry_key"]),
+        (
+            "knowledge.out_of_date",
+            &["space_id", "title_id"],
+            &["entry_key"],
+        ),
         (
             "agents.new_sign_in",
             &["agent_id", "tenant_id", "sign_in_id"],
@@ -1187,7 +1200,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     let mut fields = match key {
         "spaces.added" | "spaces.removed" => ids(&["space_id"]),
         "tasks.finished" | "tasks.canceled" => ids(&["space_id", "agent_id"]),
-        "knowledge.out_of_date" => ids(&["space_id"]),
+        "knowledge.out_of_date" => ids(&["space_id", "title_id"]),
         "agents.new_sign_in" => ids(&["agent_id", "tenant_id", "sign_in_id"]),
         "agents.sign_in_unused" | "agents.sign_in_cut_off" => ids(&["sign_in_id", "tenant_id"]),
         "agents.disconnected" => ids(&["agent_id"]),

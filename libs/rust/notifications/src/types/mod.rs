@@ -19,7 +19,9 @@ use crate::email::action_url;
 use crate::{CommentNoticeFacts, RequestFacts};
 
 pub use kind::*;
-pub(crate) use knowledge::{KNOWLEDGE_DECLINED, PROPOSAL_ID, PROPOSAL_KEY, names_proposal};
+pub(crate) use knowledge::{
+    KNOWLEDGE_DECLINED, PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields,
+};
 pub use registry::*;
 pub use requests::email_quote;
 pub(crate) use requests::{

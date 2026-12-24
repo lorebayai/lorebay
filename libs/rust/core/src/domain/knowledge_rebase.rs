@@ -92,6 +92,7 @@ pub(super) async fn rebase_open_proposals(
         let stops_fitting =
             written_against(&proposal, before) && !written_against(&proposal, &after);
         let newly_lost = stops_fitting.then_some(LostProposal {
+            id: proposal.id,
             request_id: proposal.request_id,
             writer_id: proposal.requested_by,
             agent_id: proposal.requester_agent_id,
@@ -109,6 +110,7 @@ pub(super) async fn rebase_open_proposals(
 }
 
 struct LostProposal {
+    id: Uuid,
     request_id: Uuid,
     writer_id: Uuid,
     agent_id: Option<Uuid>,
@@ -156,6 +158,7 @@ async fn record_out_of_date(
                 json!(format_key(KeyKind::Request, number)),
             ),
             ("proposal_request".into(), json!(item.request_id)),
+            ("proposal".into(), json!(item.id)),
             ("recipients".into(), told(caller, item.writer_id)),
         ]);
         metadata.extend(item.agent_id.map(|agent| ("agent".into(), json!(agent))));

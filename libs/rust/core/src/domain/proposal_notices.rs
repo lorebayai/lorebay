@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect};
 use uuid::Uuid;
@@ -14,9 +14,20 @@ use crate::entity::{space_knowledge as entry, space_knowledge_proposal as propos
 /// What a proposal's notice is about, as its event names it.
 #[derive(Clone, Copy)]
 pub(super) enum ProposalSource {
-    Approved { request: Uuid, entry: Uuid },
-    Declined { request: Uuid, decision: Uuid },
-    OutOfDate { request: Option<Uuid>, entry: Uuid },
+    Approved {
+        request: Uuid,
+        entry: Uuid,
+        decision: Uuid,
+    },
+    Declined {
+        request: Uuid,
+        decision: Uuid,
+    },
+    OutOfDate {
+        request: Option<Uuid>,
+        entry: Uuid,
+        proposal: Option<Uuid>,
+    },
 }
 
 struct Entry {
@@ -27,7 +38,7 @@ struct Entry {
 
 /// What each proposal notice says, by event ID: its entry's title, under the entry's ID or the
 /// declining decision's, and under the request's ID why it was declined or the approved entry's path.
-/// A notice whose proposal, request or entry is erased, removed or deleted says nothing of it.
+/// A notice whose proposal, request or entry is erased or deleted says nothing of it.
 pub(super) async fn load_proposal_words(
     connection: &impl ConnectionTrait,
     sources: &[(Uuid, ProposalSource)],
@@ -54,12 +65,19 @@ pub(super) async fn load_proposal_words(
     entry_ids.retain(|id| !gone.contains(id));
     let entries = load_entries(connection, &entry_ids.into_iter().collect::<Vec<_>>()).await?;
     let words = sources.iter().filter_map(|(event, source)| {
-        let row = source.proposal(&proposals);
-        let mut ids = source.request().into_iter().chain(row.map(|row| row.id));
+        let rows: Vec<_> = source.proposals(&proposals).collect();
+        // A request whose proposal is no longer stored says nothing either.
+        if source.request().is_some() && rows.is_empty() {
+            return None;
+        }
+        let mut ids = source
+            .request()
+            .into_iter()
+            .chain(rows.iter().map(|row| row.id));
         if ids.any(|id| gone.contains(&id)) {
             return None;
         }
-        Some((*event, source.words(row, &entries)?))
+        Some((*event, source.words(rows.first().copied(), &entries)?))
     });
     Ok(words.collect())
 }
@@ -72,17 +90,22 @@ impl ProposalSource {
         }
     }
 
-    /// The proposal the notice is about; an approved one's words hold none of its text.
-    fn proposal<'a>(
-        &self,
-        proposals: &'a HashMap<Uuid, Vec<proposal::Model>>,
-    ) -> Option<&'a proposal::Model> {
-        let mut rows = proposals.get(&self.request()?)?.iter();
-        match *self {
-            Self::Approved { .. } => None,
-            Self::Declined { decision, .. } => rows.find(|row| row.decision_id == Some(decision)),
-            Self::OutOfDate { entry, .. } => rows.find(|row| row.knowledge_id == entry),
-        }
+    /// The proposals the notice may be about: one, or each on the entry for an out-of-date event
+    /// recorded without its proposal's ID.
+    fn proposals(
+        self,
+        proposals: &HashMap<Uuid, Vec<proposal::Model>>,
+    ) -> impl Iterator<Item = &proposal::Model> {
+        let rows = self.request().and_then(|request| proposals.get(&request));
+        rows.into_iter().flatten().filter(move |row| match self {
+            Self::Approved { decision, .. } | Self::Declined { decision, .. } => {
+                row.decision_id == Some(decision)
+            }
+            Self::OutOfDate {
+                proposal: Some(id), ..
+            } => row.id == id,
+            Self::OutOfDate { entry, .. } => row.knowledge_id == entry,
+        })
     }
 
     fn words(
@@ -91,7 +114,7 @@ impl ProposalSource {
         entries: &HashMap<Uuid, Entry>,
     ) -> Option<Vec<(Uuid, String)>> {
         match *self {
-            Self::Approved { request, entry } => {
+            Self::Approved { request, entry, .. } => {
                 let found = entries.get(&entry)?;
                 let mut words = vec![(entry, found.title.clone())];
                 words.extend((!found.removed).then(|| (request, found.path.clone())));
@@ -134,7 +157,6 @@ async fn load_proposals(
 ) -> Result<HashMap<Uuid, Vec<proposal::Model>>, DbErr> {
     let requests: BTreeSet<_> = sources
         .iter()
-        .filter(|(_, source)| !matches!(source, ProposalSource::Approved { .. }))
         .filter_map(|(_, source)| source.request())
         .collect();
     let mut proposals: HashMap<_, Vec<_>> = HashMap::new();
@@ -150,7 +172,7 @@ async fn load_proposals(
     Ok(proposals)
 }
 
-/// The records among these that an erasure, removal or deletion tombstone covers.
+/// The records among these that an erasure or deletion covers; what was only removed keeps its name.
 async fn load_tombstoned(
     connection: &impl ConnectionTrait,
     ids: &[Uuid],
@@ -164,7 +186,10 @@ async fn load_tombstoned(
         let rows = covering_tombstones(connection, &scopes)
             .await
             .map_err(|error| DbErr::Custom(error.to_string()))?;
-        gone.extend(rows.into_iter().map(|row| row.scope.id));
+        let gone_rows = rows
+            .into_iter()
+            .filter(|row| row.cause != ErasureCause::Removal);
+        gone.extend(gone_rows.map(|row| row.scope.id));
     }
     Ok(gone)
 }

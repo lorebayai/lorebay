@@ -21,7 +21,7 @@ use crate::{
     KNOWLEDGE_DECLINED, Link, NotificationCandidate, NotificationFacts, NotificationReadKind,
     NotificationReader, NotificationSource, PROPOSAL_ID, RenderContext, RenderedText, SPACES_ADDED,
     SPACES_REMOVED, TaskNames, added_to, addition, delivered_result, email_quote,
-    format_email_quote, with_moment_facts,
+    format_email_quote, is_erased, readable_fields, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -40,7 +40,7 @@ impl DeliveryWorker {
         let namespace = named(&context.names, tenant)?;
         let window = self.digest_window(database, row).await?;
         let Gathering {
-            updates, mailed, ..
+            updates, left_out, ..
         } = self
             .digest_updates(database, &scope, &window, context)
             .await?;
@@ -78,8 +78,8 @@ impl DeliveryWorker {
                 .goals
                 .iter()
                 .all(|space| space.goals.is_empty());
-        // Mail the reader already has is never followed by one that says nothing is new.
-        if quiet && (setting.skip_quiet || mailed) {
+        // News the reader has, or can't have, is never followed by mail that says nothing is new.
+        if quiet && (setting.skip_quiet || left_out) {
             return Err(Resolution::Skipped(Reason::QuietDay));
         }
         let schedule = digest
@@ -153,7 +153,8 @@ impl DeliveryWorker {
             context,
             person,
             updates: DigestUpdates::default(),
-            mailed: false,
+            left_out: false,
+            erased: Vec::new(),
             additions: None,
         };
         loop {
@@ -162,6 +163,7 @@ impl DeliveryWorker {
                 .await
                 .map_err(|_| Resolution::unavailable())?;
             let Some(last) = page.last() else {
+                gathering.list_erased();
                 return Ok(gathering);
             };
             query.before = Some((last.row.occurred_at, last.row.id));
@@ -186,7 +188,7 @@ impl DeliveryWorker {
         readable.retain(|(update, _)| {
             !sent.contains(&(event_key(update.row.event_id), update.row.type_key.clone()))
         });
-        gathering.mailed |= readable.len() < found;
+        gathering.left_out |= readable.len() < found;
         Ok(readable)
     }
 
@@ -243,7 +245,7 @@ impl DeliveryWorker {
                 task_names: TaskNames::Titles(task.map(|task| task.title.clone())),
                 ..gathering.context.clone()
             };
-            if let Some((fields, text)) = self.digest_text(&update, &context) {
+            if let Some((fields, text)) = self.digest_text(&update, facts, &context) {
                 gathering.list_update(&update, &fields, &context, text);
             }
         }
@@ -253,9 +255,12 @@ impl DeliveryWorker {
     fn digest_text(
         &self,
         update: &StoredUpdate,
+        facts: &NotificationFacts,
         context: &RenderContext,
     ) -> Option<(Fields, RenderedText)> {
         let fields = serde_json::from_value::<Fields>(update.row.fields.clone()).ok()?;
+        let row = (&*update.row.type_key, update.row.record_id);
+        let fields = readable_fields(row, fields, &facts.names);
         let text = self
             .registry
             .render(&update.row.type_key, &fields, context)?;
@@ -325,8 +330,9 @@ struct Gathering<'a> {
     context: &'a RenderContext,
     person: Uuid,
     updates: DigestUpdates,
-    /// Whether an update was left out because it was mailed on its own.
-    mailed: bool,
+    /// Whether an unread update is left out of the count: mailed on its own, or erased.
+    left_out: bool,
+    erased: Vec<DigestUpdateLine>,
     additions: Option<Additions>,
 }
 
@@ -359,6 +365,10 @@ impl Gathering<'_> {
         text: RenderedText,
     ) {
         let occurred_at = update.row.occurred_at.to_utc();
+        if is_erased(fields) {
+            self.left_out = true;
+            return self.erased.push(DigestUpdateLine { text, occurred_at });
+        }
         let added = update.row.type_key == SPACES_ADDED;
         let Some((space, actor)) = added.then(|| addition(fields, context)).flatten() else {
             return self.list(text, occurred_at);
@@ -381,11 +391,26 @@ impl Gathering<'_> {
             additions.spaces.push((space.0, space.1.into()));
         }
         let actor = actor.map(|(id, _)| id);
+        let one_actor = additions.actor.is_some();
         additions.actor = additions.actor.take().filter(|one| Some(one.0) == actor);
-        if additions.spaces.len() > 1
+        let several = additions.spaces.len() > 1;
+        if (several || one_actor != additions.actor.is_some())
             && let Some(line) = self.updates.lines.get_mut(additions.line)
         {
-            line.text = additions.sentence(update.row.tenant_id, context);
+            let mut text = additions.sentence(update.row.tenant_id, context);
+            // A line about one space still opens that space.
+            if !several {
+                text.action = line.text.action.take();
+            }
+            line.text = text;
+        }
+    }
+
+    /// Says an erased notice beside other news, in the room the counted ones leave.
+    fn list_erased(&mut self) {
+        if self.updates.total > 0 {
+            let room = INBOX_LINES.saturating_sub(self.updates.lines.len());
+            self.updates.lines.extend(self.erased.drain(..).take(room));
         }
     }
 
@@ -720,9 +745,11 @@ fn digest_names(
     let why = declined
         .then(|| update.row.fields.get(PROPOSAL_ID)?.as_str()?.parse().ok())
         .flatten()
-        .and_then(|id: Uuid| names.get_mut(&id));
-    if let Some(why) = why {
-        *why = email_quote(why).unwrap_or_default();
+        .and_then(|id: Uuid| Some((id, names.remove(&id)?)));
+    if let Some((id, why)) = why
+        && let Some(quote) = email_quote(&why)
+    {
+        names.insert(id, quote);
     }
     names
 }

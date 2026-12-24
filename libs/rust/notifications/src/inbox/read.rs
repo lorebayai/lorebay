@@ -29,7 +29,9 @@ use super::{MarkWork, ReadState, mark_in};
 use crate::directory::RecipientDirectory;
 use crate::pipeline::BusPublish;
 use crate::repository::notification::{InboxBatchQuery, NotificationRows, StoredUpdate};
-use crate::types::{PROPOSAL_ID, PROPOSAL_KEY, TASKS_FINISHED, delivered_result, names_proposal};
+use crate::types::{
+    PROPOSAL_ID, PROPOSAL_KEY, TASKS_FINISHED, delivered_result, is_erased, readable_fields,
+};
 use crate::{
     CommentNoticeFacts, CurrentNotification, Fields, KindGroup, NotificationCandidate,
     NotificationReadKind, NotificationReader, NotificationRefs, NotificationSource,
@@ -236,11 +238,7 @@ pub(crate) async fn show_inbox_update(
         &named,
     );
     let records = reader
-        .records(
-            &resolved.update,
-            &resolved.fields,
-            (&resolved.names, resolved.comment),
-        )
+        .records(&resolved.update, &resolved.fields, resolved.comment)
         .await?;
     let item = RenderedUpdate {
         fields: &resolved.fields,
@@ -959,7 +957,11 @@ impl<'a> InboxReader<'a> {
             match cur.get(&update.row.id) {
                 Some(CurrentNotification::Ready(f)) => resolved.push(Resolved {
                     comment: f.comment.clone(),
-                    fields,
+                    fields: readable_fields(
+                        (&update.row.type_key, update.row.record_id),
+                        fields,
+                        &f.names,
+                    ),
                     kind,
                     names: f.names.clone(),
                     update,
@@ -1021,10 +1023,13 @@ impl<'a> InboxReader<'a> {
         &self,
         u: &StoredUpdate,
         fields: &Fields,
-        (names, comment): (&BTreeMap<Uuid, String>, Option<Box<CommentNoticeFacts>>),
+        comment: Option<Box<CommentNoticeFacts>>,
     ) -> Result<Vec<InboxRecordResponse>> {
         if let Some(comment) = comment {
             return Ok(comment.records.into_iter().map(record_response).collect());
+        }
+        if is_erased(fields) {
+            return Ok(Vec::new());
         }
         let (mut records, mut seen) = (Vec::new(), HashSet::new());
         let proposal = fields.uuid(PROPOSAL_ID).zip(fields.text(PROPOSAL_KEY));
@@ -1046,8 +1051,8 @@ impl<'a> InboxReader<'a> {
                 records.push(record_response(fact));
             }
         }
-        // A proposal that is not the entry's next version opens as its request, unless it is gone.
-        if let Some((id, key)) = proposal.filter(|_| names_proposal(fields, names)) {
+        // A proposal that is not the entry's next version opens as its request.
+        if let Some((id, key)) = proposal {
             records.push(record_response(InboxRecordFact {
                 id: Some(id.to_string()),
                 key: key.to_owned(),

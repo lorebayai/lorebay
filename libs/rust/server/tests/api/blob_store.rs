@@ -1,8 +1,9 @@
 use std::fmt::Debug;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::future::pending;
 use std::io::Error;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
@@ -13,12 +14,13 @@ use axum::http::{Uri, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
 use lorebay_database::{Database, DatabaseOptions};
-use lorebay_server::{Server, ServerCommand};
+use lorebay_server::{Server, ServerCommand, ServerConfig};
 use lorebay_storage::{
     BlobStore, BlobStoreKind, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
     GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError,
-    LocalKeyFile, PurgeClass, S3Config, Scope, ScopeKind, StorageError, WrappedKey,
-    covering_tombstones, default_blob_store, erase, journal_entry, purge_functions,
+    LocalKeyFile, Location, ObjectKind, PurgeClass, Root, S3Config, Scope, ScopeKind, StorageError,
+    WrappedKey, covering_tombstones, default_blob_store, erase, journal_entry, purge_functions,
+    record_bytes,
 };
 use lorebay_testkit::object_store::{LockMode, TestObjectStore, object_store};
 use sea_orm::prelude::DateTimeUtc;
@@ -38,11 +40,13 @@ use uuid::Uuid;
 use crate::auth_boundary::{mounted_body, mounted_request, stored_content};
 use crate::helpers::{Fixture, public_listener};
 use crate::listeners::{configure, serve};
+use crate::notifications::serve_auth;
 
 const JOURNAL_GUARD: Duration = Duration::from_secs(8);
 const JOURNAL_LOCK_XML: &str = "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>42</Days></DefaultRetention></Rule></ObjectLockConfiguration>";
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+const JOB_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[tokio::test]
 async fn server_opens_blob_store_from_config() {
@@ -104,6 +108,67 @@ async fn server_opens_blob_store_from_config() {
     assert!(format!("{error:#}").contains("storage.root"), "{error:#}");
     assert!(!refused.exists());
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn server_runs_storage_jobs() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let blobs = fixture.directory.path().join("blobs");
+    fixture.config.storage.path = Some(blobs.clone());
+    let (store, orphan, purged) = write_orphan_and_purged(&fixture.config, &blobs).await;
+    // The row goes through the server's own database: a second SQLite connection beside it can
+    // find the file locked.
+    let builder = Server::builder(fixture.config.clone());
+    let (serving, _, auth) = serve_auth(builder).await.unwrap();
+    let now = database_now(auth.database.connection()).await;
+
+    auth.database
+        .write(async |tx| record_bytes(tx, &purged, PurgeClass::Hour, now).await)
+        .await
+        .unwrap();
+
+    timeout(JOB_TIMEOUT, async {
+        for location in [orphan, purged] {
+            while !matches!(
+                store.read(location.as_str(), None, 64).await,
+                Err(StorageError::NotFound)
+            ) {
+                sleep(Duration::from_millis(50)).await;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+/// An object no record names, old enough for the orphan scan, and one to record as purged.
+async fn write_orphan_and_purged(
+    config: &ServerConfig,
+    blobs: &Path,
+) -> (Arc<dyn BlobStore>, Location, Location) {
+    let store = default_blob_store(&config.storage).await.unwrap();
+    let root = Root::new(&config.storage.root).unwrap();
+    let tenant = Scope::builder()
+        .kind(ScopeKind::Tenant)
+        .id(Uuid::now_v7())
+        .build();
+    let [orphan, purged] =
+        [(); 2].map(|()| Location::new(&root, &tenant, ObjectKind::Versions, Uuid::now_v7()));
+    let (orphan, purged) = (orphan.unwrap(), purged.unwrap());
+    for location in [&orphan, &purged] {
+        let bytes = Bytes::from_static(b"left behind");
+        store.create(location.as_str(), bytes).await.unwrap();
+    }
+    let file = OpenOptions::new()
+        .write(true)
+        .open(blobs.join(orphan.as_str()))
+        .unwrap();
+    file.set_modified(SystemTime::now() - 2 * DAY).unwrap();
+    (store, orphan, purged)
 }
 
 #[tokio::test]

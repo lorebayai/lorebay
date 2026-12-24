@@ -13,17 +13,43 @@ use super::{
 
 const ENTRY_KEY: &str = "entry_key";
 pub(crate) const KNOWLEDGE_DECLINED: &str = "knowledge.declined";
+const KNOWLEDGE_OUT_OF_DATE: &str = "knowledge.out_of_date";
 /// The proposal's request: Core names under its ID why it was declined, or the approved entry's path.
 pub(crate) const PROPOSAL_ID: &str = "proposal_id";
 pub(crate) const PROPOSAL_KEY: &str = "proposal_key";
 /// The ID Core names with the entry's title: the entry's own, or the declining decision's.
 const TITLE_ID: &str = "title_id";
+/// Never stored: it marks the fields an erased proposal notice is read with.
+const ERASED: &str = "erased";
 
-/// Core names a proposal's entry title only while its proposal, request and entry are all kept.
-pub(crate) fn names_proposal(fields: &Fields, names: &BTreeMap<Uuid, String>) -> bool {
+/// The fields a row is read with. Core names a proposal notice's entry only while its proposal,
+/// request and entry are all kept; without that name, nothing stored but the space may show.
+pub(crate) fn readable_fields(
+    (type_key, record_id): (&str, Option<Uuid>),
+    mut fields: Fields,
+    names: &BTreeMap<Uuid, String>,
+) -> Fields {
+    let notices = [
+        "knowledge.approved",
+        KNOWLEDGE_DECLINED,
+        KNOWLEDGE_OUT_OF_DATE,
+    ];
+    if !notices.contains(&type_key) {
+        return fields;
+    }
+    // Stored out-of-date rows may lack `title_id`; their record is the entry.
+    let title_id = fields.uuid(TITLE_ID).or(record_id);
+    if let Some(id) = title_id.filter(|id| names.contains_key(id)) {
+        fields.0.insert(TITLE_ID.into(), json!(id));
+    } else {
+        fields.0.retain(|name, _| name == SPACE_ID);
+        fields.0.insert(ERASED.into(), json!(true));
+    }
     fields
-        .uuid(TITLE_ID)
-        .is_some_and(|id| names.contains_key(&id))
+}
+
+pub(crate) fn is_erased(fields: &Fields) -> bool {
+    fields.0.contains_key(ERASED)
 }
 
 /// What became of a proposal, told to its proposer.
@@ -38,7 +64,7 @@ pub(super) fn types() -> [NotificationType; 3] {
     [
         notice("knowledge.approved", Outcome::Approved),
         notice(KNOWLEDGE_DECLINED, Outcome::Declined),
-        notice("knowledge.out_of_date", Outcome::OutOfDate),
+        notice(KNOWLEDGE_OUT_OF_DATE, Outcome::OutOfDate),
     ]
 }
 
@@ -92,36 +118,29 @@ impl TypeHandler for Outcome {
         let space = context
             .name(Some(space_id))
             .unwrap_or("a space you were in");
-        let key = match self {
-            Self::OutOfDate => Some(fields.text(ENTRY_KEY)?),
-            Self::Approved | Self::Declined => None,
-        };
-        // Out-of-date rows written without `title_id` name their entry by key.
-        let title_id = match self {
-            Self::OutOfDate => fields.optional_uuid(TITLE_ID)?,
-            Self::Approved | Self::Declined => Some(fields.uuid(TITLE_ID)?),
-        };
-        let title = context.name(title_id).or(key);
-        let to = title.map_or_else(String::new, |title| format!(" to {title}"));
+        if is_erased(fields) {
+            let words = format!("A notice about a proposed change was erased · {space}");
+            return Some(RenderedText::sentence(words, None));
+        }
+        let title = context.name(Some(fields.uuid(TITLE_ID)?))?;
         let actor = context
             .name(fields.optional_uuid(ACTOR_PERSON_ID)?)
             .unwrap_or("Someone");
         let words = match self {
             Self::Approved => {
                 let whose = whose(fields, context, "your")?;
-                format!("{actor} approved {whose} change{to} · {space}")
+                format!("{actor} approved {whose} change to {title} · {space}")
             }
             Self::Declined => {
                 let why = context.name(fields.uuid(PROPOSAL_ID));
                 let why = why.map_or_else(String::new, |why| format!(": \"{why}\""));
                 let whose = whose(fields, context, "your")?;
-                format!("{actor} declined {whose} change{to}{why} · {space}")
+                format!("{actor} declined {whose} change to {title}{why} · {space}")
             }
             Self::OutOfDate => {
-                let on = title.map_or_else(String::new, |title| format!(" on {title}"));
                 let whose = whose(fields, context, "Your")?;
                 format!(
-                    "{whose} proposal{on} needs redoing: another version landed first · {space}"
+                    "{whose} proposal on {title} needs redoing: another version landed first · {space}"
                 )
             }
         };
@@ -136,18 +155,16 @@ impl Outcome {
         self,
         fields: &Fields,
         context: &RenderContext,
-        (space_id, title): (Uuid, Option<&str>),
+        (space_id, title): (Uuid, &str),
     ) -> Option<Action> {
         let path = (self == Self::Approved)
             .then(|| context.name(fields.uuid(PROPOSAL_ID)))
             .flatten();
-        let (name, page, label) = match (fields.text(PROPOSAL_KEY), path.zip(title)) {
+        let (name, page, label) = match (fields.text(PROPOSAL_KEY), path) {
             (Some(key), _) => (key, format!("/requests/{key}"), format!("Open {key}")),
-            (None, Some((path, title))) => {
-                (title, format!("/knowledge/{path}"), format!("Open {title}"))
-            }
+            (None, Some(path)) => (title, format!("/knowledge/{path}"), format!("Open {title}")),
             (None, None) => (
-                fields.text(ENTRY_KEY).unwrap_or("Knowledge"),
+                fields.text(ENTRY_KEY)?,
                 "/knowledge".into(),
                 "Open Knowledge".into(),
             ),

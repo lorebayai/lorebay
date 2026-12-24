@@ -1276,9 +1276,11 @@ async fn role_moment(
     if record.kind != PERSON {
         return Ok(());
     }
+    // Read only to pick the recipient, and no part of the event.
+    let already_viewer = event.metadata.remove(ALREADY_VIEWER).is_some();
     match read_role(transaction, &record.id.to_string(), &space_id.to_string()).await? {
         Some(SpaceRole::Owner) => member_moment(event, operation),
-        Some(SpaceRole::Viewer) if !event.metadata.contains_key(ALREADY_VIEWER) => {
+        Some(SpaceRole::Viewer) if !already_viewer => {
             event.metadata.insert(ROLE.into(), Value::from("viewer"));
             member_moment(event, operation);
         }
@@ -1348,7 +1350,11 @@ async fn keep_names(
         )
         .await?;
     }
-    if let Some(record) = &event.refs.record {
+    // A proposal notice names its entry only as Core does at the read, so no title is kept for one.
+    let notice = [KNOWLEDGE_APPROVED.name, KNOWLEDGE_OUT_OF_DATE.name];
+    if let Some(record) = &event.refs.record
+        && !notice.contains(&event.kind.as_str())
+    {
         keep_reference_name(
             transaction,
             record,
