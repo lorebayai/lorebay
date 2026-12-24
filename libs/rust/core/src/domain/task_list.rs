@@ -132,7 +132,7 @@ async fn run_list_task_groups(
         &[space_id],
         None,
         db_now,
-        state.settings().task_timers.claim_lease,
+        state.settings().core.task_timers.claim_lease,
     )
     .await?;
     let read = GroupRead {
@@ -154,7 +154,7 @@ async fn run_list_task_groups(
             handle,
             (state, caller),
             records,
-            (now, db_now, &state.settings().task_timers),
+            (now, db_now, &state.settings().core.task_timers),
         )
         .await?,
         groups,

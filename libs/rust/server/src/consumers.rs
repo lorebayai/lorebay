@@ -3,16 +3,14 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use lorebay_core::{ChangeConsumer, Entitlements, LiveBus, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK};
 use lorebay_notifications::{
-    Instance, Notifier, PipelineSettings, RecipientDirectory, TypeRegistry,
+    DigestTimer, Instance, Notifier, PipelineSettings, RecipientDirectory, TypeRegistry,
     consumers as build_notification_consumers, digest_defaults_consumer,
 };
 use lorebay_renderer::PreviewKind;
 use lorebay_types::{Clock, Parts, Released, Surface};
 
-use crate::ServerConfig;
-
 pub(crate) fn oss_consumers(
-    config: &ServerConfig,
+    digest: DigestTimer,
     bus: &Arc<dyn LiveBus>,
     entitlements: &Arc<dyn Entitlements>,
     clock: &Arc<dyn Clock>,
@@ -29,7 +27,7 @@ pub(crate) fn oss_consumers(
     .filter(|(kind, _)| kind != REQUEST_HELD.name && kind != REQUEST_HOLD_TAKEN_BACK.name)
     .collect();
     [
-        lorebay_core::consumers(&config.core, renderer),
+        lorebay_core::consumers(renderer),
         vec![lorebay_core::change_index_consumer(
             bus.clone(),
             [lorebay_auth::event_kinds(), lorebay_audit::event_kinds()],
@@ -41,10 +39,7 @@ pub(crate) fn oss_consumers(
                 .flatten()
                 .collect(),
         ),
-        vec![digest_defaults_consumer(
-            clock.clone(),
-            config.timers.digest,
-        )],
+        vec![digest_defaults_consumer(clock.clone(), digest.0)],
         lorebay_audit::consumers(entitlements.clone(), bus.clone(), audit_kinds),
     ]
     .concat()
@@ -52,7 +47,6 @@ pub(crate) fn oss_consumers(
 
 pub(crate) fn notification_consumers(
     parts: &Parts,
-    config: &ServerConfig,
     bus: &Arc<dyn LiveBus>,
     directory: &Arc<dyn RecipientDirectory>,
     instances: &[Instance],
@@ -72,7 +66,7 @@ pub(crate) fn notification_consumers(
             as Arc<dyn Fn(Surface) -> bool + Send + Sync>)
         .notifier(notifier.capabilities())
         .clock(clock)
-        .digest_timer(config.timers.digest)
+        .digest_timer(parts.get::<DigestTimer>().context("missing DigestTimer")?.0)
         .build();
     Ok(build_notification_consumers(
         &registry, &settings, instances,

@@ -17,17 +17,19 @@ async fn get_account_join_prompt_asks_for_first_space_with_namespace_id() {
     let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
     let alice = browser_session(internal, "alice").await;
 
-    let path = format!("{ACCOUNT_PROMPT}?tool=codex");
-    let answer = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    for tool in ["codex", "antigravity"] {
+        let path = format!("{ACCOUNT_PROMPT}?tool={tool}");
+        let answer = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
 
-    let id = answer["namespace"]["id"].as_str().unwrap();
-    for text in ["prompt", "connect_message"] {
-        let text = answer[text].as_str().unwrap();
-        assert!(text.contains("create_space"), "{text}");
-        assert!(text.contains(&format!("namespace {id}")), "{text}");
+        let id = answer["namespace"]["id"].as_str().unwrap();
+        for text in ["prompt", "connect_message"] {
+            let text = answer[text].as_str().unwrap();
+            assert!(text.contains("create_space"), "{text}");
+            assert!(text.contains(&format!("namespace {id}")), "{text}");
+        }
+        assert_eq!(answer["in_space"], false);
+        assert_eq!(answer["connected_tool"], Value::Null);
     }
-    assert_eq!(answer["in_space"], false);
-    assert_eq!(answer["connected_tool"], Value::Null);
 
     serving.abort();
     let _ = serving.await;

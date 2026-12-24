@@ -18,7 +18,7 @@ pub struct AccountJoinPrompt {
     pub mcp_address: String,
     /// Asks a connected tool to make the first space; absent where the person may not make one.
     pub prompt: Option<String>,
-    /// The same for Claude Code and Codex, from before they are connected.
+    /// The same for Claude Code, Codex and Antigravity, from before they are connected.
     pub connect_message: Option<String>,
     pub connect_step: Option<String>,
     pub connected_tool: Option<String>,

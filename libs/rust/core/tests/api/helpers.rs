@@ -1478,11 +1478,11 @@ pub fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
 
 fn test_settings(gates: &mut Gates) -> LibrarySettings {
     let request_kinds = take(&mut gates.request_kinds);
-    let task_timers = gates.task_timers.take().unwrap_or_default();
-    let request_reminder = gates
-        .request_reminder
-        .take()
-        .unwrap_or_else(|| Duration::from_secs(14_400));
+    let mut core = lorebay_core::Settings::default();
+    core.task_timers = gates.task_timers.take().unwrap_or_default();
+    if let Some(reminder) = gates.request_reminder.take() {
+        core.request_reminder = reminder;
+    }
     let mut surfaces = HashSet::from([
         lorebay_core::SHORT_LINKS_SURFACE,
         lorebay_core::COMMENTS_SURFACE,
@@ -1510,8 +1510,7 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         .render_source_url(Url::parse("http://localhost:8082").unwrap())
         .request_kinds(request_kinds)
         .decision_pages(gates.decision_pages)
-        .task_timers(task_timers)
-        .request_reminder(request_reminder)
+        .core(core)
         .web_base("http://localhost")
         .public_url("http://localhost".to_owned())
         .mcp_path("/mcp".to_owned())

@@ -30,8 +30,7 @@ pub struct OutsideTokens {
 }
 
 impl OutsideTokens {
-    pub(crate) fn new(config: &Config) -> Result<Self> {
-        let access_token_lifetime = Duration::from_secs(config.access_token_lifetime_seconds);
+    pub(crate) fn new(config: &Config, access_token_lifetime: Duration) -> Result<Self> {
         let issuers = config
             .issuers
             .iter()
