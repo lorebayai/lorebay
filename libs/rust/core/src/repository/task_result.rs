@@ -57,6 +57,20 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
             .await
     }
 
+    pub async fn for_tasks(&self, task_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let ids = super::unique_uuids(task_ids);
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TaskId.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }
@@ -97,18 +111,21 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
 
     pub async fn mark_used(
         &self,
-        id: Uuid,
+        ids: &[Uuid],
         agent_id: Uuid,
         at: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
-        Entity::update_many()
-            .col_expr(Column::UsedByAgentId, Expr::value(agent_id))
-            .col_expr(Column::UsedAt, Expr::value(at))
-            .col_expr(Column::UpdatedAt, Expr::value(at))
-            .filter(Column::Id.eq(id))
-            .filter(Column::UsedByAgentId.is_null())
-            .exec(self.connection)
-            .await?;
+        let ids = super::unique_uuids(ids);
+        for chunk in ids.chunks(super::RESULT_BATCH) {
+            Entity::update_many()
+                .col_expr(Column::UsedByAgentId, Expr::value(agent_id))
+                .col_expr(Column::UsedAt, Expr::value(at))
+                .col_expr(Column::UpdatedAt, Expr::value(at))
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .filter(Column::UsedByAgentId.is_null())
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 

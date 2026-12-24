@@ -12,6 +12,7 @@ use super::findings::{Team, pass_fail, start, team};
 use super::pursuit::{assert_refused, at, drop_key, pursue, release};
 use super::{databases, input, member};
 use crate::helpers::{Fixture, SPACE, TestCallerResolver, org_member, target, title};
+use crate::isolation::other_tenant;
 
 const EVIDENCE: &str = "https://ci.example.com/runs/4821";
 
@@ -564,7 +565,7 @@ async fn create_space_task(f: &Fixture, sponsor: &Caller, slug: &str, name: &str
 
 async fn assert_cross_scope_used_refused(f: &Fixture, t: &Team) {
     let side_task = create_space_task(f, &f.person, "side", "Side").await;
-    let other = crate::isolation::other_tenant(f).await;
+    let other = other_tenant(f).await;
     let other_task = create_space_task(f, &other, "other", "Other").await;
     for task_id in [side_task, other_task] {
         let round = NewRound {

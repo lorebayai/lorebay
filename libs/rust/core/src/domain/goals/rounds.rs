@@ -6,7 +6,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::change::{draft, goal_key, require_state};
-use super::findings::{check_by_reference, readable_goal, record_finding, recorded};
+use super::findings::{check_by_reference, readable_goal, record_finding, recorded_many};
 use super::health;
 use super::input::invalid;
 use super::pursuit::{Pursuit, PursuitTarget, enter, latest_pursuit, update_goal};
@@ -67,11 +67,8 @@ pub async fn add_round(
     mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
     let updated = update_goal(write, &row, Some(&pursuit.row), now).await?;
     record_round_event(write, caller, &row, &round, (&findings, &used_results));
-    let mut rendered = Vec::with_capacity(findings.len());
-    for finding in findings {
-        let at = (write.transaction(), write.state());
-        rendered.push(recorded(at, caller, updated.clone(), &space, finding).await?);
-    }
+    let at = (write.transaction(), write.state());
+    let rendered = recorded_many(at, caller, updated, &space, findings).await?;
     Ok(RecordedRound {
         id: round.id,
         number: round.number,
@@ -106,11 +103,7 @@ pub async fn read_round(
                     .build()
                     .for_round(round.id)
                     .await?;
-                let mut rendered = Vec::with_capacity(findings.len());
-                for finding in findings {
-                    rendered
-                        .push(recorded((tx, state), caller, row.clone(), &space, finding).await?);
-                }
+                let rendered = recorded_many((tx, state), caller, row, &space, findings).await?;
                 Ok(RecordedRound {
                     id: round.id,
                     number: round.number,
@@ -296,7 +289,14 @@ async fn resolve_used(
         .into_iter()
         .map(|task| (task.id, task))
         .collect();
-    let result_repo = TaskResultRepository::builder().connection(tx).build();
+    let results: HashMap<_, _> = TaskResultRepository::builder()
+        .connection(tx)
+        .build()
+        .for_tasks(&resolved)
+        .await?
+        .into_iter()
+        .map(|result| ((result.task_id, result.version), result.id))
+        .collect();
     let mut result_ids = Vec::with_capacity(used.len());
     for (idx, (item, task_id)) in used.iter().zip(resolved).enumerate() {
         let task = locked.get(&task_id).ok_or(GoalError::NotFound)?;
@@ -313,16 +313,16 @@ async fn resolve_used(
                 format!("{task_key} has no result v{}.", item.version),
             ));
         }
-        let result = result_repo
-            .by_task_version(task.id, item.version)
-            .await?
+        let result_id = results
+            .get(&(task.id, item.version))
+            .copied()
             .ok_or_else(|| {
                 invalid(
                     format!("used.{idx}.version"),
                     format!("{task_key} has no result v{}.", item.version),
                 )
             })?;
-        result_ids.push(result.id);
+        result_ids.push(result_id);
     }
     Ok(result_ids)
 }
@@ -497,13 +497,11 @@ async fn mark_used_results(
     if result_ids.is_empty() {
         return Ok(());
     }
-    let repo = TaskResultRepository::builder()
+    TaskResultRepository::builder()
         .connection(write.transaction())
-        .build();
-    let at = now.fixed_offset();
-    for &id in result_ids {
-        repo.mark_used(id, agent_id, at).await?;
-    }
+        .build()
+        .mark_used(result_ids, agent_id, now.fixed_offset())
+        .await?;
     Ok(())
 }
 
