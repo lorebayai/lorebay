@@ -82,6 +82,8 @@ export type AtWorkNowProps = Omit<
   seeAllLabel?: string;
   /** Tasks in each group, where `records` holds only some of them. */
   counts?: Readonly<Partial<Record<AtWorkNowGroup, number>>>;
+  /** `records` is only part of the live work, so the headline's count is a floor. */
+  atLeast?: boolean;
 };
 
 const orderOptions = [
@@ -321,6 +323,7 @@ export function AtWorkNow({
   seeAll,
   seeAllLabel,
   counts,
+  atLeast,
   menu,
   ...frameProps
 }: AtWorkNowProps) {
@@ -397,6 +400,7 @@ export function AtWorkNow({
         {agentCount > 0 && (
           <div className={styles.summary}>
             <p className={styles.lead} dir="auto">
+              {atLeast && "At least "}
               {count.format(agentCount)} {agentCount === 1 ? "agent" : "agents"}{" "}
               at work
               {spaceName ? (

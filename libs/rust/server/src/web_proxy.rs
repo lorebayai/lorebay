@@ -58,7 +58,8 @@ impl WebProxy {
         Ok(Some(Self {
             client: Client::builder(TokioExecutor::new())
                 .pool_timer(TokioTimer::new())
-                .pool_idle_timeout(Duration::from_secs(90))
+                // Node closes an idle connection after 5 s; reusing one as it closes fails the request.
+                .pool_idle_timeout(Duration::from_secs(4))
                 .pool_max_idle_per_host(8)
                 .build(BoxCloneSyncService::new(Timeout::new(
                     connector,
@@ -153,7 +154,13 @@ async fn dispatch(State(proxy): State<WebProxy>, request: Request, next: Next) -
     }
     match proxy.forward(request).await {
         Ok(response) => response,
-        Err(_) => ProblemResponse::from(server_internal()).into_response(),
+        Err(error) => {
+            tracing::error!(
+                error = format_args!("{error:#}"),
+                "web process request failed"
+            );
+            ProblemResponse::from(server_internal()).into_response()
+        }
     }
 }
 

@@ -323,11 +323,7 @@ export async function readFocusedRequest(
   const row = space
     ? await call(getInboxRequest, { namespace, space: space.slug, request })
     : await call(getInboxNamespaceRequest, { namespace, request });
-  if (
-    row.id !== request ||
-    (row.space?.id ?? null) !== (space?.id ?? null) ||
-    (row.space?.slug ?? null) !== (space?.slug ?? null)
-  )
+  if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
     invalidProjection();
   return row;
 }
@@ -337,7 +333,7 @@ export async function readAuthorizedSpace(
   space: NonNullable<InboxRequestAddress["space"]>,
 ) {
   const record = await readSpace(namespace, space.slug);
-  if (space.id !== record.id || space.slug !== record.slug) invalidProjection();
+  if (space.id !== record.id) invalidProjection();
   return record;
 }
 
