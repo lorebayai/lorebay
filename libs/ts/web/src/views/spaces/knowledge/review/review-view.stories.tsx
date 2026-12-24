@@ -94,6 +94,30 @@ export const ReviewMinePhone: Story = {
   ...story("review-mine", true),
   name: "Review · your own change on a phone",
 };
+export const ReviewMineStale: Story = {
+  ...story("review-mine-stale"),
+  name: "Review · your own change needs redoing",
+};
+export const ReviewMineStalePhone: Story = {
+  ...story("review-mine-stale", true),
+  name: "Review · your own change needs redoing on a phone",
+};
+export const ReviewAgentStale: Story = {
+  ...story("review-agent-stale"),
+  name: "Review · your agent’s change needs redoing",
+};
+export const ReviewAgentStalePhone: Story = {
+  ...story("review-agent-stale", true),
+  name: "Review · your agent’s change needs redoing on a phone",
+};
+export const ReviewReversalStale: Story = {
+  ...story("review-reversal-stale"),
+  name: "Review · a reversal that no longer fits",
+};
+export const ReviewReversalStalePhone: Story = {
+  ...story("review-reversal-stale", true),
+  name: "Review · a reversal that no longer fits on a phone",
+};
 export const ReviewFolder: Story = {
   ...story("review-folder"),
   name: "Review · by folder",

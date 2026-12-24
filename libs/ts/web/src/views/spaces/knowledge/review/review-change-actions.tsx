@@ -256,7 +256,7 @@ export function ReviewChangeActions({
     // An out-of-date change of the reader's own by hand is taken back, not declined.
     const declinable = declines && mine !== "person";
     return (
-      <>
+      <div className={css.outcomes}>
         <p className={css.outcome}>{redoLine(mine, agent, declinable)}</p>
         {(takeBack || declinable) && (
           <div className={css.actions}>
@@ -264,7 +264,7 @@ export function ReviewChangeActions({
             {declinable && decline}
           </div>
         )}
-      </>
+      </div>
     );
   }
 

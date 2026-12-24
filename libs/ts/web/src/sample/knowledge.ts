@@ -1416,6 +1416,33 @@ const mine: ReviewProposal = {
   })),
 };
 
+const mineStale: ReviewProposal = {
+  ...mine,
+  title: stale.title,
+  folder: stale.folder,
+  changes: stale.changes.map((change) => ({
+    ...change,
+    noDeclineDecision: true,
+  })),
+};
+
+const agentStale: ReviewProposal = {
+  ...stale,
+  agent: "Quill",
+  sponsor: approvers.elena.name,
+  condition: "own-party",
+  group: "agents",
+  mine: "agent",
+};
+
+// The text it would undo is no longer in the entry.
+const reversalStale: ReviewProposal = {
+  ...crew,
+  id: "R-52",
+  condition: "reversing",
+  changes: [{ ...crew.changes[0], before: "Crew includes up to 30 users." }],
+};
+
 const decided: ReviewProposal = {
   ...demoProposals[2],
   condition: "decided",
@@ -1521,6 +1548,9 @@ export const reviewOptions = {
   "review-revised": "Review · changed since opened",
   "review-own": "Review · own party",
   "review-mine": "Review · your own change",
+  "review-mine-stale": "Review · your own change needs redoing",
+  "review-agent-stale": "Review · your agent’s change needs redoing",
+  "review-reversal-stale": "Review · a reversal that no longer fits",
   "review-contributor": "Review · Contributor",
   "review-decided": "Review · decided elsewhere",
   "review-mixed": "Review · partly stale, one declined",
@@ -1550,6 +1580,9 @@ const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
   "review-revised": revised,
   "review-own": ownParty,
   "review-mine": mine,
+  "review-mine-stale": mineStale,
+  "review-agent-stale": agentStale,
+  "review-reversal-stale": reversalStale,
   "review-decided": decided,
   "review-mixed": mixed,
 };
@@ -1611,6 +1644,8 @@ export function reviewFixture(state: string) {
     "contributor",
     "review-contributor",
     "review-mine",
+    "review-mine-stale",
+    "review-agent-stale",
   ].includes(state);
   const empty = ["review-empty", "quiet", "empty", "empty-connect"].includes(
     state,
