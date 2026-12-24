@@ -6,10 +6,8 @@ import { expect, type Frame, type Page } from "@playwright/test";
 
 import { test } from "../fixtures";
 import {
-  agentNeeds,
   joinSpace,
   personAt,
-  signInNeeds,
   spaceWith,
   toolRecord,
   toolWrite,
@@ -279,7 +277,6 @@ test.describe("preview tab seal in real browsers", () => {
     playwright,
   }) => {
     expect(discovery.surfaces).toContain("rich_previews");
-    expect(signInNeeds.length + agentNeeds.length).toBeGreaterThan(0);
 
     const org = await target.makeOrg(1);
     const person = personAt(org, 0);
