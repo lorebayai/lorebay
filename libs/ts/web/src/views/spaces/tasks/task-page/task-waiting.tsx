@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { longAge } from "../tasks-list/task-appearance";
 import { Button } from "@lorebay/ui/button";
 import { Dock } from "@lorebay/ui/dock";
@@ -16,7 +17,12 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Controls } from "./decision";
 import { AskForReview, AskSponsorDialog } from "./decision-dialogs";
 import { Mark, Name, useTaskActor } from "./frame";
-import { acceptWords, isAskForReader, isUnrequestedDelivery } from "./model";
+import {
+  acceptWords,
+  isAskForReader,
+  isUnrequestedDelivery,
+  offerWords,
+} from "./model";
 import { QuestionDetails } from "./request-details";
 import { Facts } from "./task-facts";
 import { AsksCount } from "./result-page";
@@ -63,6 +69,7 @@ export function AskSponsor({
 }) {
   const [open, setOpen] = useState(false);
   const [sent, setSent] = useState(false);
+  const t = useTranslations();
   const retry = topic === "retry";
   const sponsor = view.scene.sponsor.split(" ")[0] ?? view.scene.sponsor;
   const message = `Question sent to ${view.scene.sponsor}`;
@@ -91,7 +98,7 @@ export function AskSponsor({
               ? undefined
               : {
                   id: "ask-to-retry",
-                  heading: "Waiting on you",
+                  heading: t("web.tasks.retry"),
                   title: label,
                   actor: <Mark name={view.scene.agent} size="md" />,
                   short:
@@ -106,7 +113,7 @@ export function AskSponsor({
           }
         />
       ) : retry ? (
-        <WaitingNotice heading="Retry">{action}</WaitingNotice>
+        <WaitingNotice heading={t("web.tasks.retry")}>{action}</WaitingNotice>
       ) : (
         action
       )}
@@ -333,22 +340,28 @@ function RecordWaitingMark({ name }: { name: string }) {
   );
 }
 
-export function currentAction(view: TaskView): WaitingAction | undefined {
+export function currentAction(
+  view: TaskView,
+  t: Translate,
+): WaitingAction | undefined {
   if (view.historyRequest) return undefined;
   const ask = view.decisionAsk;
   const prompt = view.phone ? view.quietPrompt : undefined;
-  if (prompt)
+  if (prompt) {
+    const heading = t("web.tasks.continueInChat");
     return {
       id: "quiet-prompt",
-      heading: "Waiting on you",
+      heading,
+      offer: true,
       title: view.scene.title,
       short: view.scene.agent,
       actor: <Mark name={view.scene.agent} size="md" />,
-      subtitle: "Continue in chat",
+      subtitle: heading,
       openLabel: `Copy a prompt for ${view.scene.agent}`,
       copyText: prompt,
       actions: null,
     };
+  }
   if (!ask) return undefined;
   const meanwhile =
     view.embedded && ask.kind === "answer" ? ask.meanwhile : undefined;
@@ -370,7 +383,9 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
       ? ask.kind === "approval"
         ? "Decision recorded"
         : "Answered"
-      : (waitingOnReviewer ?? "Waiting on you");
+      : ask.kind === "prompt"
+        ? offerWords(t, view.scene.kind)
+        : (waitingOnReviewer ?? "Waiting on you");
   return {
     id: ask.id,
     actor: view.embedded ? (
@@ -414,6 +429,7 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
       ),
     settled: Boolean(view.answerRecord && !view.undoable),
     heading,
+    offer: ask.kind === "prompt",
     short: ask.short,
     hint:
       meanwhile && chatHint ? (
@@ -436,7 +452,9 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
         ? ask.kind === "approval"
           ? "Decision recorded"
           : "Answered"
-        : waitingOnReviewer,
+        : ask.kind === "prompt"
+          ? heading
+          : waitingOnReviewer,
     actions: (
       <Controls
         view={view}
