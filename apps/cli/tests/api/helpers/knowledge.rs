@@ -305,11 +305,16 @@ pub async fn confirm_deletion(server: &Server, space: &str, mode: &str, entry: &
         .run(&["knowledge", "show", key, "--space", space])
         .await;
     assert_success(&shown);
-    assert!(
-        String::from_utf8(shown.stdout)
-            .unwrap()
-            .contains("Kind: deletion\n")
-    );
+    let text = String::from_utf8(shown.stdout).unwrap();
+    for row in [
+        "Kind: deletion\n",
+        "State: Removed\n",
+        "Removed by: ",
+        "Removed at: ",
+    ] {
+        assert!(text.contains(row), "{text}");
+    }
+    assert!(!text.contains("Rule:"), "{text}");
     let list = server
         .run(&["knowledge", "list", "--space", space, "--json"])
         .await;

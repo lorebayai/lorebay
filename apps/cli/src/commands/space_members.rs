@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::addressing::Space;
 use crate::args::{MemberCommand, OutputMode, Role};
 use crate::constants::MEMBER_GROUP;
-use crate::constants::{CLI_CONNECTION, NOT_FOUND_GENERIC, VALIDATION_FAILED};
+use crate::constants::{CLI_ALREADY_MEMBER, CLI_CONNECTION, NOT_FOUND_GENERIC, VALIDATION_FAILED};
 use crate::credentials::Store;
 use crate::error::Failure;
 use crate::error::Result;
@@ -97,7 +97,29 @@ async fn add(
             Some(&request),
         )
         .await?;
+    // Adding someone who is already in changes nothing and answers the role they hold.
+    if let Some(asked) = role
+        && body["role"] != asked
+    {
+        let person = body["username"].as_str().unwrap_or(username);
+        return Err(already_member(&space, person, &body["role"], asked));
+    }
     Ok(space_member_output(body))
+}
+
+fn already_member(space: &Space, person: &str, held: &Value, asked: &str) -> Failure {
+    let place = format!("{}/{}", space.session.sign_in.namespace, space.slug);
+    Failure::local(
+        CLI_ALREADY_MEMBER,
+        format!(
+            "{} is already in {} as {}. To change the role, run lorebay member change {} --role {asked} --space {}.",
+            output::safe(person),
+            output::safe(&place),
+            output::safe(held.as_str().unwrap_or_default()),
+            output::shell_word(person),
+            space.argument()
+        ),
+    )
 }
 
 async fn remove(

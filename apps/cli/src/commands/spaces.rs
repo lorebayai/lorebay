@@ -50,10 +50,14 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
         }
         SpaceCommand::Create {
             name,
+            slug,
             agent_ok,
             agent_role,
             visibility,
-        } => create(store, new_space(name, (agent_ok, agent_role), visibility)).await,
+        } => {
+            let request = new_space(name, slug, (agent_ok, agent_role), visibility);
+            create(store, request).await
+        }
         SpaceCommand::Join { space } => join(store, &space).await,
         SpaceCommand::JoinAsOwner { space, yes } => join_as_owner(store, &space, yes, mode).await,
         SpaceCommand::JoinPrompt {
@@ -325,10 +329,15 @@ async fn create(store: &Store, request: Value) -> Result<Outcome> {
 
 fn new_space(
     name: String,
+    slug: Option<String>,
     agents: (Option<bool>, Option<AddedRole>),
     visibility: Option<SpaceVisibility>,
 ) -> Value {
-    space_request(Some(name), None, agents, (visibility, None, None))
+    let mut request = space_request(Some(name), None, agents, (visibility, None, None));
+    if let Some(slug) = slug {
+        request["slug"] = json!(slug);
+    }
+    request
 }
 
 fn space_request(

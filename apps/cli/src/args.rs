@@ -838,7 +838,7 @@ pub(crate) enum MemberCommand {
     Add {
         #[arg(long, help = "Space to add the person to")]
         space: Option<String>,
-        #[arg(help = "Username of the person to add")]
+        #[arg(help = "Username or ID of the person to add")]
         username: String,
         #[arg(
             long,
@@ -1182,6 +1182,11 @@ pub(crate) enum SpaceCommand {
     Create {
         #[arg(help = "Space name, such as \"Annual plans\"")]
         name: String,
+        #[arg(
+            long,
+            help = "Slug for the space's address. Defaults to one made from the name"
+        )]
+        slug: Option<String>,
         #[arg(long, help = "Require a space lead to approve new agents")]
         agent_ok: Option<bool>,
         #[arg(long, value_enum, help = "Default role for joining agents")]
