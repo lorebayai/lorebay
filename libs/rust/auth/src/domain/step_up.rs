@@ -5,13 +5,13 @@ use axum::http::Method;
 use chrono::TimeDelta;
 use lorebay_core::{
     CallerError, CreateStepUpInput, PersonRequestError, SpaceAccessError, StepUp, TenantError,
-    create_step_up as create_core_step_up, read_person_request_in_namespace, read_step_up_by_id,
-    validate_proposal_hash,
+    check_step_up_target, create_step_up as create_core_step_up, read_person_request_in_namespace,
+    read_step_up_by_id, validate_proposal_hash,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
     ApiTime, Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
-    RecordedOutcome, RequestDigest, RouteCall, claim_write,
+    RecordedOutcome, RequestDigest, RouteCall, claim_write, find_outcome,
 };
 use lorebay_problem::ErrorCode;
 use lorebay_types::{LimiterKey, Secret, unix_millis};
@@ -197,6 +197,14 @@ enum StepUpResult {
     Replay(Uuid),
 }
 
+enum PreparedStepUpCall {
+    Proceed {
+        request_id: Uuid,
+        keyed: Option<KeyedWrite>,
+    },
+    Replay(StepUp),
+}
+
 pub(crate) async fn create_step_up(
     state: &AuthState,
     account: SignedInAccount,
@@ -205,22 +213,11 @@ pub(crate) async fn create_step_up(
 ) -> Result<StepUp, StepUpError> {
     validate_fields(&input)?;
     let lib_caller = caller.library_caller();
-    let resolved =
-        read_person_request_in_namespace(&state.library, &lib_caller, &input.request).await?;
-    let request_id = Uuid::parse_str(&resolved.details.id).map_err(anyhow::Error::from)?;
-    let proposal_id =
-        Uuid::parse_str(&input.proposal).map_err(|_| PersonRequestError::InvalidProposal)?;
-    let keyed = input
-        .key
-        .map(|key| {
-            keyed_step_up(
-                state,
-                account.account_id,
-                (input.tenant_id, request_id, proposal_id),
-                key,
-            )
-        })
-        .transpose()?;
+    let (request_id, keyed) =
+        match prepare_step_up_call(state, account.account_id, &lib_caller, &input).await? {
+            PreparedStepUpCall::Proceed { request_id, keyed } => (request_id, keyed),
+            PreparedStepUpCall::Replay(step_up) => return Ok(step_up),
+        };
     let password_check = match input.password.as_ref() {
         Some(password) => {
             Some(verify_password(state, account.account_id, input.address, password).await?)
@@ -251,6 +248,46 @@ pub(crate) async fn create_step_up(
             .await?
             .ok_or(StepUpError::NotFound),
     }
+}
+
+async fn prepare_step_up_call(
+    state: &AuthState,
+    account_id: Uuid,
+    lib_caller: &lorebay_core::Caller,
+    input: &StepUpInput,
+) -> Result<PreparedStepUpCall, StepUpError> {
+    let resolved =
+        read_person_request_in_namespace(&state.library, lib_caller, &input.request).await?;
+    let request_id = Uuid::parse_str(&resolved.details.id).map_err(anyhow::Error::from)?;
+    let proposal_id =
+        Uuid::parse_str(&input.proposal).map_err(|_| PersonRequestError::InvalidProposal)?;
+    let keyed = input
+        .key
+        .map(|key| {
+            keyed_step_up(
+                state,
+                account_id,
+                (input.tenant_id, request_id, proposal_id),
+                key,
+            )
+        })
+        .transpose()?;
+    if let Some(keyed) = keyed.as_ref()
+        && let Some(outcome) = find_outcome(state.database.connection(), keyed).await?
+    {
+        let step_up =
+            read_step_up_by_id(&state.library, lib_caller, recorded_step_up_id(&outcome)?)
+                .await?
+                .ok_or(StepUpError::NotFound)?;
+        return Ok(PreparedStepUpCall::Replay(step_up));
+    }
+    check_step_up_target(
+        state.library.settings(),
+        &resolved,
+        proposal_id,
+        &input.hash,
+    )?;
+    Ok(PreparedStepUpCall::Proceed { request_id, keyed })
 }
 
 fn prepare_step_up_write(
@@ -357,15 +394,16 @@ async fn claim_step_up_write(
     };
     match claim_write(transaction, keyed).await? {
         Claim::Fresh(run) => Ok(Some(run)),
-        Claim::Recorded(outcome) => {
-            let id = outcome
-                .result_ids
-                .first()
-                .copied()
-                .ok_or_else(|| anyhow::anyhow!("Recorded step-up has no ID"))?;
-            Err(StepUpWriteExit::Replay(id))
-        }
+        Claim::Recorded(outcome) => Err(StepUpWriteExit::Replay(recorded_step_up_id(&outcome)?)),
     }
+}
+
+fn recorded_step_up_id(outcome: &RecordedOutcome) -> Result<Uuid, StepUpError> {
+    outcome
+        .result_ids
+        .first()
+        .copied()
+        .ok_or_else(|| StepUpError::Internal(anyhow::anyhow!("Recorded step-up has no ID")))
 }
 
 async fn consume_request_link(
