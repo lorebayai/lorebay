@@ -1,7 +1,7 @@
 use lorebay_core::CliSignInEndReason;
 use lorebay_database::one_unless_held;
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, LockType};
+use sea_orm::sea_query::{Expr, ExprTrait, LockType};
 use sea_orm::{
     ActiveEnum as _, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr,
     DeriveActiveEnum, EntityTrait, EnumIter, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -243,6 +243,52 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
         }
         .one(self.connection)
         .await
+    }
+
+    pub async fn lock_owned_for_no_key_update(
+        &self,
+        id: Uuid,
+        account_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::Id.eq(id))
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::TenantId.eq(tenant_id));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock(LockType::NoKeyUpdate)
+        } else {
+            query
+        }
+        .one(self.connection)
+        .await
+    }
+
+    /// Live sign-ins after `after`, newest first.
+    pub async fn live_page(
+        &self,
+        (account_id, tenant_id): (Uuid, Uuid),
+        (now, last_used_after): (DateTimeWithTimeZone, DateTimeWithTimeZone),
+        after: Option<(DateTimeWithTimeZone, Uuid)>,
+        limit: u64,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::EndedAt.is_null())
+            .filter(Column::ExpiresAt.gt(now))
+            .filter(Column::LastUsedAt.gt(last_used_after));
+        if let Some((created_at, id)) = after {
+            let columns = Expr::tuple([Expr::col(Column::CreatedAt), Expr::col(Column::Id)]);
+            let values = Expr::tuple([Expr::val(created_at), Expr::val(id)]);
+            query = query.filter(columns.lt(values));
+        }
+        query
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .limit(limit)
+            .all(self.connection)
+            .await
     }
 
     pub async fn lock_in_tenant_for_update(

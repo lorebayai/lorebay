@@ -142,6 +142,11 @@ async fn ask_contract(server: &Server, person: &Value, agent: &Value) {
     assert!(waiting["state_reason"].is_null());
     assert_eq!(waiting["waiting_requests"][0]["id"], question["id"]);
     assert_eq!(waiting["waiting_requests"][1]["id"], approval["id"]);
+    assert!(question["short_link"].is_string());
+    assert_eq!(
+        waiting["waiting_requests"][0]["short_link"],
+        question["short_link"]
+    );
     assert!(
         serde_json::from_value::<ApiTime>(waiting["waiting_requests"][0]["asked_at"].clone())
             .is_ok()
@@ -160,6 +165,10 @@ async fn ask_contract(server: &Server, person: &Value, agent: &Value) {
         .find(|item| item["task_id"] == task["task_id"])
         .unwrap();
     assert_eq!(listed_waiting["waiting_request"]["id"], question["id"]);
+    assert_eq!(
+        listed_waiting["waiting_request"]["short_link"],
+        question["short_link"]
+    );
     assert!(
         serde_json::from_value::<ApiTime>(listed_waiting["waiting_request"]["asked_at"].clone())
             .is_ok()

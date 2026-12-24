@@ -7,7 +7,11 @@ import { z } from "zod";
 
 import { getProfile } from "../../api/accounts";
 import { routePath, type RouteId } from "../../routes";
-import { requestAddress, webAddress } from "../../server/address";
+import {
+  requestAddress,
+  returnAddress as webReturnAddress,
+  webAddress,
+} from "../../server/address";
 import type {
   AuthAnswer,
   RecoveryAnswer,
@@ -28,7 +32,6 @@ import {
 import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
-  requireViewer,
 } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 
@@ -102,13 +105,7 @@ export function returnPath(value: unknown): string {
 }
 
 export function returnAddress(value: unknown): URL {
-  const path = returnPath(value);
-  const base = new URL(host.bases.web);
-  const prefix = base.pathname.replace(/\/+$/u, "");
-  const target = new URL(path, base.origin);
-  return target.pathname === prefix || target.pathname.startsWith(prefix + "/")
-    ? target
-    : webAddress(host.bases, target.href.slice(base.origin.length));
+  return webReturnAddress(host.bases, value);
 }
 
 export function localAuthDestination(
@@ -195,7 +192,9 @@ export function documentAddress(
 export async function authAccess(id: RouteId, signedIn = false) {
   const access = await gate(id);
   if (access.kind === "notice") return false;
-  if (signedIn && !access.viewer) await requireViewer(await requestAddress());
+  // `gate` answers no viewer for a refused sign-in, which the cookie still holds.
+  if (signedIn && !access.viewer)
+    redirect(signInAddress(await requestAddress()).href);
   return true;
 }
 

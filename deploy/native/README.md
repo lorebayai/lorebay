@@ -93,8 +93,8 @@ DNS), `--users`, `--certificate`, `--key`, `--data`, `--admin` (Server admin);
 `--org-slug`/`--org-name` default to `team`/`Our organization`. Loopback ports 8080–8083
 must be free; select `--version` explicitly. `/etc/lorebay/lorebayd.json`
 (`root:lorebay`, 0640) and `/etc/lorebay/web.env` (`root:root`, 0600) hold
-addresses and generated keys. nginx forwards IPs (trust 127.0.0.1) with default
-bases and one app budget of 1000. Custom API prefixes update the upload
-location and device map in [nginx.conf.in](../common/nginx.conf.in).
+addresses and keys (`previews.grant_key`). nginx forwards IPs (trust 127.0.0.1)
+with default bases and one app budget of 1000. Custom API prefixes update the
+upload location and device map in [nginx.conf.in](../common/nginx.conf.in).
 Keep its 9 MiB body limit for 8 MiB parts; run `nginx -t` before reload.
 [All keys](../../services/daemon/README.md#configuration).

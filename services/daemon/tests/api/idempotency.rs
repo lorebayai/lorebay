@@ -503,6 +503,13 @@ async fn first_inbox_code(server: &Server, session: &Value) -> String {
     .unwrap()
 }
 
+async fn cli_sign_in_path(server: &Server) -> String {
+    let cli = server.tokens().await;
+    let claims = api_helpers::decode_claims(cli["access_token"].as_str().unwrap());
+    let id = claims["sid"].as_str().unwrap();
+    format!("/v1/namespaces/team/cli-sign-ins/{id}")
+}
+
 async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<WriteCase<'a>> {
     let target = api_helpers::create_password_session_ok(
         server,
@@ -516,6 +523,7 @@ async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<Wri
         .unwrap()
         .to_owned();
     let inbox_code = first_inbox_code(server, session).await;
+    let cli_path = cli_sign_in_path(server).await;
     vec![
         (
             session,
@@ -541,6 +549,7 @@ async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<Wri
             format!("/v1/me/sessions/{id}"),
             Value::Null,
         ),
+        (session, Method::DELETE, cli_path, Value::Null),
         (
             session,
             Method::DELETE,

@@ -4,17 +4,18 @@ use anyhow::anyhow;
 use bytes::BytesMut;
 use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
 use lorebay_renderer::{
-    PackPrefix, PreviewRenderer, RENDER_UNAVAILABLE_CODE, RenderError, RenderRequest,
+    Facts, PackPrefix, PreviewRenderer, RENDER_UNAVAILABLE_CODE, RenderError, RenderRequest,
     RenditionKind, read_pack_index,
 };
 use lorebay_storage::StorageError;
 use lorebay_types::Secret;
+use tokio::sync::oneshot;
 use url::Url;
 use uuid::Uuid;
 
 use super::dispatch::AttemptFailure;
 use super::kinds::{PreviewFileKind, Reason, extension, renderer_kind};
-use super::renditions::RenditionStream;
+use super::renditions::{Rendition, RenditionStream};
 
 /// The rendition of an attempt's file, its pack's index read and checked before anything is stored.
 pub(super) async fn convert(
@@ -44,12 +45,13 @@ pub(super) async fn convert(
     let index = loop {
         match read_pack_index(&head).map_err(|_| failed("the renderer's pack is malformed"))? {
             PackPrefix::Index(index) => break index,
-            PackPrefix::NeedsMore(_) => {
-                let chunk = rendered.bytes.next().await.and_then(Result::ok);
-                let chunk =
-                    chunk.ok_or_else(|| failed("the renderer's stream ended before its index"))?;
-                head.extend_from_slice(&chunk);
-            }
+            PackPrefix::NeedsMore(_) => match rendered.bytes.next().await {
+                Some(Ok(chunk)) => head.extend_from_slice(&chunk),
+                None if head.is_empty() && rendition == RenditionKind::Playable => {
+                    return playing_source(rendered.facts).await;
+                }
+                _ => return Err(failed("the renderer's stream ended before its index")),
+            },
         }
     };
     // Sealing polls once past the end, which a renderer's stream need not allow.
@@ -67,6 +69,23 @@ pub(super) async fn convert(
             .map(|facts| facts.map_err(|_| failed("the renderer sent no facts")))
             .boxed(),
     })
+}
+
+/// A `playable` answered with no bytes: its source plays as it is, so nothing is stored.
+async fn playing_source(
+    facts: oneshot::Receiver<Facts>,
+) -> Result<RenditionStream, AttemptFailure> {
+    let facts = facts
+        .await
+        .map_err(|_| failed("the renderer sent no facts"))?;
+    if facts.plays_from_source != Some(true) {
+        return Err(failed("the renderer sent no rendition"));
+    }
+    let empty = Rendition::builder()
+        .bytes(Vec::new())
+        .parts(0_u32)
+        .facts(facts);
+    Ok(empty.build().into())
 }
 
 /// Fixed sentences in place of the sidecar's words, which could repeat the grant into a log.

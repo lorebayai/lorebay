@@ -174,7 +174,7 @@ pub async fn metadata(
 pub async fn previews(
     server: &RunningServer,
     target: &Target,
-    outsider: &TokenHandle,
+    [cli, browser]: [&TokenHandle; 2],
     ledger: &mut Ledger,
 ) -> Result<()> {
     for (method, template) in [
@@ -185,20 +185,26 @@ pub async fn previews(
         ),
         (
             Method::GET,
-            "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/1/preview",
+            "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview",
         ),
         (
             Method::GET,
-            "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/1/preview/text",
+            "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/text",
         ),
         (
             Method::GET,
-            "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/1/preview/listing",
+            "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/listing",
         ),
     ] {
         let path = target.path(template)?;
+        let read = method == Method::GET;
+        let mut bearers = vec![None, Some("invalid"), Some(cli.bearer.as_str())];
+        // Only the reads take another account's browser session as far as the namespace check.
+        if read {
+            bearers.push(Some(browser.bearer.as_str()));
+        }
         for base in [&server.internal, &server.public_api] {
-            for bearer in [None, Some("invalid"), Some(outsider.bearer.as_str())] {
+            for &bearer in &bearers {
                 let mut request = server
                     .client
                     .request(method.clone(), format!("{base}{path}"))
@@ -206,18 +212,21 @@ pub async fn previews(
                 if let Some(bearer) = bearer {
                     request = request.bearer_auth(bearer);
                 }
-                let read = !template.ends_with("/preview/listing");
-                let (status, code) = if base == &server.public_api && read {
-                    (StatusCode::NOT_FOUND, "not_found.generic")
-                } else if bearer == Some("invalid") {
-                    (StatusCode::UNAUTHORIZED, "auth.unauthorized")
-                } else {
-                    (StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")
+                // A body without a JSON type is refused before the caller is checked.
+                if !read {
+                    request = request.json(&json!({}));
+                }
+                let (status, code) = match bearer {
+                    _ if base == &server.public_api => (StatusCode::NOT_FOUND, "not_found.generic"),
+                    Some(bearer) if bearer == browser.bearer => {
+                        (StatusCode::NOT_FOUND, "not_found.generic")
+                    }
+                    Some(bearer) if bearer == cli.bearer => {
+                        (StatusCode::FORBIDDEN, "caller.browser_only")
+                    }
+                    _ => (StatusCode::UNAUTHORIZED, "auth.unauthorized"),
                 };
                 let body = problem(request.send().await?, status, code).await?;
-                if status == StatusCode::NOT_IMPLEMENTED {
-                    ensure!(body["exit_code"] == 7, "preview exit code");
-                }
                 ensure!(
                     !body.to_string().contains("tenant-private-marker"),
                     "preview leaked content"
@@ -226,7 +235,7 @@ pub async fn previews(
         }
         record(ledger, method.as_str(), template);
     }
-    public_previews(server, outsider, ledger).await
+    public_previews(server, cli, ledger).await
 }
 
 const REDIRECT: &str = "http://127.0.0.1:46137/callback";
@@ -286,20 +295,16 @@ async fn public_previews(
             if let Some(bearer) = bearer {
                 request = request.bearer_auth(bearer);
             }
-            let body = problem(
-                request.send().await?,
-                StatusCode::NOT_IMPLEMENTED,
-                "server.feature_unsupported",
-            )
-            .await?;
-            ensure!(body.get("exit_code").is_none(), "public preview exit_code");
-            let feature = if ["media", "live", "tab", "tab/renewals"].contains(&suffix) {
-                "rich-previews"
+            let rich = ["media", "live", "tab", "tab/renewals"].contains(&suffix);
+            let (status, code) = if rich {
+                (StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")
             } else {
-                "previews"
+                (StatusCode::FORBIDDEN, "previews.grant_refused")
             };
+            let body = problem(request.send().await?, status, code).await?;
+            ensure!(body.get("exit_code").is_none(), "public preview exit_code");
             ensure!(
-                body["detail"] == format!("This Lorebay server doesn't support {feature}."),
+                !rich || body["detail"] == "This Lorebay server doesn't support rich-previews.",
                 "preview surface sentence"
             );
         }

@@ -4,13 +4,13 @@ use std::io::{BufRead, BufReader, Cursor, Read};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
 use typed_builder::TypedBuilder;
 use zip::ZipArchive;
 
 use crate::Facts;
 use crate::convert::{ConvertError, Converted, failed};
 use crate::cut::{Cut, CutUnit};
+use crate::listing::{ArchiveListing, EntryKind, LISTING_PART, ListedEntry};
 use crate::pack::{Pack, write_pack};
 use crate::tool::{SCRATCH, TOOL_LIMIT, Tool, write_source};
 use crate::wire::JSON;
@@ -42,22 +42,6 @@ pub(crate) fn listing(source: &[u8], extension: Option<&str>) -> Result<Converte
         .build())
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct Listing {
-    entries_total: u64,
-    entries: Vec<ListedEntry>,
-    cut: Option<Cut>,
-}
-
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct ListedEntry {
-    path: String,
-    size: u64,
-    kind: EntryKind,
-}
-
 /// The entries a listing keeps until the first past the entry or path-byte cap, and every entry it counts.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -66,13 +50,6 @@ struct Kept {
     entries: Vec<ListedEntry>,
     path_bytes: usize,
     total: u64,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum EntryKind {
-    File,
-    Folder,
 }
 
 impl Kept {
@@ -96,7 +73,7 @@ impl Kept {
         self.closed = true;
     }
 
-    fn listing(self) -> Result<Listing, ConvertError> {
+    fn listing(self) -> Result<ArchiveListing, ConvertError> {
         let shown = u64::try_from(self.entries.len()).map_err(failed)?;
         let cut = (shown < self.total).then(|| {
             Cut::builder()
@@ -105,7 +82,7 @@ impl Kept {
                 .unit(CutUnit::Rows)
                 .build()
         });
-        Ok(Listing::builder()
+        Ok(ArchiveListing::builder()
             .entries_total(self.total)
             .entries(self.entries)
             .cut(cut)
@@ -133,7 +110,6 @@ const KEPT_ENTRIES: usize = 5_000;
 const KEPT_PATH_BYTES: usize = 1_000_000;
 const LINE_LIMIT: u64 = 1 << 20;
 const LINK_SEPARATORS: [&str; 2] = [SYMLINK_SEPARATOR, HARDLINK_SEPARATOR];
-const LISTING_PART: &str = "listing";
 const LOCAL_HEADER_SIGNATURE: &[u8; 4] = b"PK\x03\x04";
 // Word stems match bsdtar's messages in either case, such as "Passphrase required" and "header is encrypted".
 const LOCK_SIGNS: [&str; 2] = ["assphrase", "ncrypt"];
@@ -210,7 +186,7 @@ fn open(path: &Path) -> Result<BufReader<File>, ConvertError> {
 }
 
 /// Lists entries from the verbose rows alone; None when a row that could still be kept splits more than one way.
-fn rows_listing(rows: &mut impl BufRead) -> Result<Option<Listing>, ConvertError> {
+fn rows_listing(rows: &mut impl BufRead) -> Result<Option<ArchiveListing>, ConvertError> {
     let mut row = Vec::new();
     let mut kept = Kept::default();
     while next_line(rows, &mut row)? {
@@ -233,7 +209,7 @@ fn rows_listing(rows: &mut impl BufRead) -> Result<Option<Listing>, ConvertError
 fn paired_listing(
     rows: &mut impl BufRead,
     names: &mut impl BufRead,
-) -> Result<Listing, ConvertError> {
+) -> Result<ArchiveListing, ConvertError> {
     let (mut row, mut name) = (Vec::new(), Vec::new());
     let mut kept = Kept::default();
     while let Some(entry) = next_entry(rows, names, &mut row, &mut name)? {
@@ -670,7 +646,7 @@ mod tests {
         ]
     }
 
-    fn paths(listing: &Listing) -> Vec<String> {
+    fn paths(listing: &ArchiveListing) -> Vec<String> {
         listing
             .entries
             .iter()

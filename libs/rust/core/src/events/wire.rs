@@ -585,6 +585,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::CreateAccount => "CreateAccount",
         WriteOperation::CreateAgentSignIn => "CreateAgentSignIn",
         WriteOperation::CreateCliSignIn => "CreateCliSignIn",
+        WriteOperation::DeleteCliSignIn => "DeleteCliSignIn",
         WriteOperation::CreateExport => "CreateExport",
         WriteOperation::CreateKnowledgeEntry => "CreateKnowledgeEntry",
         WriteOperation::CreateSession => "CreateSession",
@@ -716,6 +717,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::CreateAccount => Some(ACCOUNT_CREATED),
         WriteOperation::CreateAgentSignIn => None,
         WriteOperation::CreateCliSignIn => None,
+        WriteOperation::DeleteCliSignIn => None,
         WriteOperation::CreateKnowledgeEntry => Some(KNOWLEDGE_WRITTEN),
         WriteOperation::CreateSession
         | WriteOperation::CreateSetupLink
@@ -914,6 +916,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::CreateAccount
         | WriteOperation::CreateAgentSignIn
         | WriteOperation::CreateCliSignIn
+        | WriteOperation::DeleteCliSignIn
         | WriteOperation::CreateKnowledgeEntry
         | WriteOperation::CreateSession
         | WriteOperation::CreateSetupLink

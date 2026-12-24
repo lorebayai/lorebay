@@ -478,14 +478,13 @@ async fn person_request_show_marks_outdated() {
 async fn person_request_approve_makes_agent_person_request_readable_as_knowledge() {
     let (server, space) = knowledge_context().await;
     contributor(&server, &space).await;
-    let agent_name = "Writer\n\t\u{1b}[31m";
-    let agent = server.agent_as(agent_name, SECOND_USERNAME).await;
+    let agent = server.agent_as("Writer", SECOND_USERNAME).await;
     let task = create_task(&server, &space, &agent, "Write guide").await;
     let mut person_request = submit_agent_person_request(&server, &space, &agent, &task).await;
     assert_eq!(person_request["task_title"], "Write guide");
     person_request.as_object_mut().unwrap().remove("task_title");
     assert_eq!(person_request["requested_by"], SECOND_USERNAME);
-    assert_eq!(person_request["requester_agent_name"], agent_name);
+    assert_eq!(person_request["requester_agent_name"], "Writer");
     assert_eq!(person_request["from_task_key"], task["key"]);
     assert_eq!(person_request["proposals"][0]["decisions"], json!([]));
     person_request["proposals"][0]["decisions"] = json!([{ "operation":"approve_knowledge", "label":"Approve", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" },{ "operation":"decline_knowledge", "label":"Decline", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" }]);
@@ -502,7 +501,7 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
     assert!(
         String::from_utf8(human.stdout)
             .unwrap()
-            .contains("Submitting agent: Writer\\n\\t\\u{1b}[31m\n")
+            .contains("Proposed summary: Agent guide\\n\\t\\u{1b}[31m\n")
     );
     let approved =
         person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
@@ -892,6 +891,17 @@ async fn request_approve_gives_link_and_approves_nothing_when_request_is_approva
     assert_decision_receipt(&output, &resolved, "approved", "");
     assert_eq!(resolved["resolution"]["decision"], "approve_request");
 
+    let linked = ask_approval_request(&server, &space, &agent, None).await;
+    let link = linked["short_link"].as_str().unwrap();
+    let output = server.run(&["request", "approve", "--json", link]).await;
+    assert_eq!(output.status.code(), Some(5));
+    assert_eq!(body(&output)["short_link"], link);
+    let linked_key = linked["key"].as_str().unwrap();
+    server.web_approve(&space, linked_key).await;
+    for action in ["approve", "show"] {
+        assert_link_prints_as_key(&server, &space, &linked, action).await;
+    }
+
     let by_key = server
         .run(&["request", "show", key, "--space", &space])
         .await;
@@ -926,7 +936,11 @@ async fn request_approve_and_decline_take_id_of_request_outside_space() {
     let output = server.run(&["request", "decline", id]).await;
     assert_success(&output);
     let printed = String::from_utf8_lossy(&output.stdout);
-    assert!(printed.starts_with(&format!("{id} declined")), "{printed}");
+    let named = declined["short_link"].as_str().unwrap();
+    assert!(
+        printed.starts_with(&format!("{named} declined")),
+        "{printed}"
+    );
     proxy.fault.store(0, Ordering::SeqCst);
     for (key, status) in [(approve_key, "pending"), (decline_key, "resolved")] {
         let shown = show_person_request(server, &space, key.unwrap()).await;
@@ -954,6 +968,87 @@ async fn request_decline_declines_approval_with_optional_reason() {
         assert_success(&repeated);
         assert_eq!(done_body(&repeated), shown);
     }
+    let linked = ask_approval_request(&server, &space, &agent, None).await;
+    assert_link_prints_as_key(&server, &space, &linked, "decline").await;
+}
+
+#[tokio::test]
+async fn open_prints_request_then_its_task_by_short_link() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Release agent").await;
+    let task = create_task(&server, &space, &agent, "Release").await;
+    let approval = ask_approval_request(&server, &space, &agent, Some(&task)).await;
+    let link = approval["short_link"].as_str().unwrap();
+    let opened = server.run(&["open", link]).await;
+    assert_success(&opened);
+    let key = approval["key"].as_str().unwrap();
+    let by_key = server.run(&["open", key, "--space", &space]).await;
+    assert_eq!(opened.stdout, by_key.stdout);
+    let request = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&request);
+    let task_key = task["key"].as_str().unwrap();
+    let task = server
+        .run(&["task", "show", task_key, "--space", &space])
+        .await;
+    assert_success(&task);
+    assert!(opened.stdout.starts_with(&request.stdout));
+    assert!(opened.stdout.ends_with(&task.stdout));
+}
+
+#[tokio::test]
+async fn request_commands_take_link_of_request_outside_space() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let agent = server.agent("Release agent").await;
+    let approved = ask_approval_request(server, &space, &agent, None).await;
+    let declined = ask_approval_request(server, &space, &agent, None).await;
+    let question = ask_question_request(server, &space, &agent).await;
+    proxy.fault.store(SPACE_LESS_REQUEST, Ordering::SeqCst);
+    let link = approved["short_link"].as_str().unwrap();
+    for command in [&["open"] as &[&str], &["request", "show"]] {
+        let shown = server.run(&[command, &[link]].concat()).await;
+        assert_success(&shown);
+        assert!(String::from_utf8_lossy(&shown.stdout).contains(link));
+    }
+    let output = server.run(&["request", "approve", "--json", link]).await;
+    assert_eq!(output.status.code(), Some(5));
+    assert_eq!(body(&output)["short_link"], link);
+    server
+        .web_approve(&space, approved["key"].as_str().unwrap())
+        .await;
+    for (request, action, answer, verb) in [
+        (&approved, "approve", &[] as &[&str], "approved"),
+        (&declined, "decline", &[], "declined"),
+        (&question, "answer", &["Tuesday"], "answered"),
+    ] {
+        let link = request["short_link"].as_str().unwrap();
+        let output = server
+            .run(&[&["request", action, link], answer].concat())
+            .await;
+        assert_success(&output);
+        let receipt = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            receipt.starts_with(&format!("{link} {verb} by ")),
+            "{receipt}"
+        );
+    }
+}
+
+/// `request <action>` prints the same with the request's short link as with its key.
+async fn assert_link_prints_as_key(server: &Server, space: &str, request: &Value, action: &str) {
+    let link = request["short_link"].as_str().unwrap_or_default();
+    let by_link = server.run(&["request", action, link]).await;
+    assert_success(&by_link);
+    let key = request["key"].as_str().unwrap_or_default();
+    let by_key = server
+        .run(&["request", action, key, "--space", space])
+        .await;
+    assert_success(&by_key);
+    assert_eq!(by_link.stdout, by_key.stdout);
 }
 
 #[tokio::test]

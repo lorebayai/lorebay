@@ -1758,6 +1758,12 @@ async fn passing_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
         Some(asked.person_request.details.id.as_str())
     );
     assert_eq!(arrivals.items[0].kind, "handoff");
+    let link = serde_json::to_value(&asked.person_request.details)?["short_link"].clone();
+    assert!(link.is_string());
+    assert_eq!(
+        serde_json::to_value(&arrivals.items[0])?["short_link"],
+        link
+    );
     assert_eq!(
         arrivals.items[0].waits_on.as_ref().unwrap().id,
         fixture.person.person_id
@@ -1802,6 +1808,10 @@ async fn assert_inaccessible_arrivals(
         .collect();
     let id = asked.person_request.details.id.as_str();
     assert_eq!(told, [("withdrawal", Some(id))]);
+    assert_eq!(
+        serde_json::to_value(&arrivals.items[0])?["short_link"],
+        serde_json::to_value(&asked.person_request.details)?["short_link"]
+    );
     let current = read_person_request(
         &fixture.state,
         &dave,

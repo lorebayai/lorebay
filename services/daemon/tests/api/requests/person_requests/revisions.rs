@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     DEVICE_A, Server, assert_problem, authorize_for, call, call_error, create_password_session_ok,
-    knowledge_key, list_page, login, millis, named_agent_id, namespace_space_path, request,
-    request_key, with_millis,
+    knowledge_key, list_page, login, millis, named_agent_id, namespace_path, namespace_space_path,
+    request, request_key, with_millis,
 };
 use crate::tasks::helpers::{create as create_task, space_member};
 
@@ -144,6 +144,8 @@ async fn assert_kept_revisions(server: &Server, person: &Value, third: &Value) -
     assert_eq!(revisions, [3, 2, 1]);
     assert_eq!(items[0]["author"]["name"], "alice");
     assert_eq!(items[0]["agent"]["name"], "Submitting agent");
+    assert!(third["short_link"].is_string());
+    assert_eq!(items[0]["short_link"], third["short_link"]);
     assert_eq!(millis(&items[0]["at"]), third["proposals"][0]["revised_at"]);
     assert_eq!(items[2]["content"], "[secret removed by Lorebay]");
 
@@ -458,6 +460,10 @@ async fn assert_waiting_rule_approval(
                 .is_some_and(|d| d.contains("can't be approved here"))
         );
         assert!(waiting.get("destination").is_none());
+        let own = namespace_path(&format!("/requests/{request_id}"));
+        let own = list_page(server, person, &own, &[]).await;
+        assert!(own["short_link"].is_string());
+        assert_eq!(waiting["short_link"], own["short_link"]);
     }
     let web_response = server
         .internal(Method::POST, approve_path, "127.0.0.1")

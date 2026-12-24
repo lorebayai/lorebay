@@ -21,6 +21,7 @@ use super::people::people_names;
 use super::request_decide::{decision_channel, decision_outcome, live_database_now, option_label};
 use super::request_not_me::{apply_due_void, reopened_proposal};
 use super::request_relays::relay_channel;
+use super::short_links::request_short_link;
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::spaces::SpaceIdentity;
 use super::task_verdicts::{VerdictRelayContext, readable_duplicates, verdict_from_row};
@@ -46,7 +47,8 @@ use crate::repository::{
     TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
-    AgentVendorMark, CallTarget, Caller, HostTarget, LibraryState, OperationHandle, VendorStrength,
+    AgentVendorMark, CallTarget, Caller, HostTarget, LibrarySettings, LibraryState,
+    OperationHandle, VendorStrength,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -416,6 +418,7 @@ pub struct PersonRequestListItem {
     pub task: Option<RequestTaskRef>,
     pub id: String,
     pub key: Option<String>,
+    pub short_link: Option<String>,
     pub status: PersonRequestStatus,
     pub state: RequestState,
     pub asker: RequestAsker,
@@ -561,7 +564,8 @@ pub(super) async fn project_requests_at(
         projection_history((handle, state), reader, rows, &ids).await?;
     reopen_voided_proposals(&mut children, &holds, &picks)?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
-    let (relays, not_me) = projection_relays(handle, tenant, caller, (rows, &holds)).await?;
+    let (relays, not_me) =
+        projection_relays((handle, state), tenant, caller, (rows, &holds)).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
     let names = people_names(handle.transaction(), tenant, &people).await?;
@@ -572,7 +576,7 @@ pub(super) async fn project_requests_at(
     let projection = RequestProjection {
         relays: &relays,
         not_me: &not_me,
-        kinds: &state.settings().request_kinds,
+        settings: state.settings(),
         holds: &holds,
         picks: &picks,
         now,
@@ -627,7 +631,7 @@ fn extend_projection_people(
 }
 
 async fn projection_relays(
-    handle: OperationHandle<'_>,
+    (handle, state): (OperationHandle<'_>, &LibraryState),
     tenant: &str,
     caller: Option<&Caller>,
     (rows, holds): (&[space_person_request::Model], &[space_request_hold::Model]),
@@ -669,6 +673,7 @@ async fn projection_relays(
             stored_id(tenant).ok_or(PersonRequestError::NotFound)?,
             stored_id(reader.person_id()).ok_or(PersonRequestError::NotFound)?,
             &targets,
+            state.settings(),
         )
         .await?
     } else {
@@ -778,7 +783,7 @@ fn projection_people(
 struct RequestProjection<'a> {
     relays: &'a HashMap<Uuid, relay::Model>,
     not_me: &'a HashMap<super::DecisionTarget, super::NotMeRead>,
-    kinds: &'a crate::RequestKinds,
+    settings: &'a LibrarySettings,
     holds: &'a [space_request_hold::Model],
     picks: &'a HashMap<Uuid, EffectivePick>,
     now: DateTime<Utc>,
@@ -815,7 +820,6 @@ impl RequestProjection<'_> {
                 !caller.is_agent() && join.waiting_on.iter().any(|id| id == caller.person_id())
             })
         });
-        let state = request_state(row)?;
         let asker = self.asker(row)?;
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
@@ -851,8 +855,9 @@ impl RequestProjection<'_> {
             key: row
                 .number
                 .map(|number| format_key(KeyKind::Request, number)),
+            short_link: request_short_link(self.settings, &row.link_token),
             status: PersonRequestStatus::try_from(row.status.as_str())?,
-            state,
+            state: request_state(row)?,
             asker,
             asked_at: ApiTime(row.created_at.with_timezone(&Utc)),
             requested_by: person_name(self.names, row.requested_by)?,
@@ -988,7 +993,7 @@ impl RequestProjection<'_> {
             if let Some(kind) = row
                 .host_kind
                 .as_deref()
-                .and_then(|name| self.kinds.get(name))
+                .and_then(|name| self.settings.request_kinds.get(name))
             {
                 return kind
                     .decisions()
@@ -1394,6 +1399,8 @@ impl RequestProjection<'_> {
             })
             .collect();
         join.then(|| crate::AgentAdmission {
+            // The record around it carries the link, and an agent's waiting list clears that one.
+            short_link: None,
             sponsor_added: None,
             status: None,
             agent_id: row

@@ -354,7 +354,12 @@ async fn setup_exports() -> (Server, Value, Value) {
     (server, owner, agent)
 }
 
-fn browser_request(server: &Server, tokens: &Value, method: Method, path: &str) -> RequestBuilder {
+pub(crate) fn browser_request(
+    server: &Server,
+    tokens: &Value,
+    method: Method,
+    path: &str,
+) -> RequestBuilder {
     server
         .internal(method, path, "127.0.0.1")
         .bearer_auth(tokens["access_token"].as_str().unwrap())

@@ -1,7 +1,6 @@
 "use server";
 
 import { host } from "@host";
-import { refresh } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect, RedirectType } from "next/navigation";
 
@@ -62,6 +61,5 @@ export async function saveSingleKeyShortcutsAction(
       code: error instanceof WebApiError ? error.code : "unavailable",
     };
   }
-  refresh();
   return { ok: true, value: undefined };
 }

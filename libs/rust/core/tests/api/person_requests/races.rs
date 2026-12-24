@@ -1763,6 +1763,7 @@ async fn assert_relay_race_closed(fixture: &Fixture, sub: &RelayRace, voided: bo
         Uuid::parse_str(&fixture.person.tenant_id).unwrap(),
         Uuid::parse_str(fixture.person.person_id()).unwrap(),
         &[target],
+        fixture.state.settings(),
     )
     .await
     .unwrap();
