@@ -18,16 +18,16 @@ const DAY: u64 = 24 * 3600;
 const EVIDENCE: &str = "https://ci.example.com/runs/4821";
 
 /// A space where Quill works for Sam, beside Dana and Ana.
-struct Team {
-    state: LibraryState,
+pub(super) struct Team {
+    pub(super) state: LibraryState,
     clock: Arc<StepClock>,
-    ana: Caller,
-    dana: Caller,
-    quill: Caller,
-    sam: Caller,
+    pub(super) ana: Caller,
+    pub(super) dana: Caller,
+    pub(super) quill: Caller,
+    pub(super) sam: Caller,
 }
 
-async fn team(f: &Fixture) -> Team {
+pub(super) async fn team(f: &Fixture) -> Team {
     f.space().await;
     let sam = member(f, "sam", SpaceRole::Contributor).await;
     let quill = f.agent_named(&sam, "Quill").await;
@@ -43,7 +43,7 @@ async fn team(f: &Fixture) -> Team {
 }
 
 /// Sets G-1 with these checks and puts Quill to work on it.
-async fn start(f: &Fixture, t: &Team, checks: Vec<NewGoalCheck>) {
+pub(super) async fn start(f: &Fixture, t: &Team, checks: Vec<NewGoalCheck>) {
     let mut terms = input();
     terms.checks = checks;
     t.state
@@ -53,7 +53,7 @@ async fn start(f: &Fixture, t: &Team, checks: Vec<NewGoalCheck>) {
     pursue(&t.state, &t.quill, "G-1").await.unwrap();
 }
 
-fn pass_fail(wording: &str) -> NewGoalCheck {
+pub(super) fn pass_fail(wording: &str) -> NewGoalCheck {
     NewGoalCheck {
         wording: Some(wording.into()),
         evidence_needed: None,
@@ -79,7 +79,7 @@ fn evidenced() -> NewFinding {
     }
 }
 
-fn pass() -> NewFinding {
+pub(super) fn pass() -> NewFinding {
     NewFinding {
         verdict: Some(GoalVerdict::Pass),
         ..evidenced()
@@ -103,7 +103,7 @@ fn reading(value: f64) -> NewFinding {
     }
 }
 
-async fn try_record(
+pub(super) async fn try_record(
     t: &Team,
     caller: &Caller,
     check: &str,
@@ -114,15 +114,20 @@ async fn try_record(
         .await
 }
 
-async fn record(t: &Team, caller: &Caller, check: &str, input: NewFinding) -> RecordedFinding {
+pub(super) async fn record(
+    t: &Team,
+    caller: &Caller,
+    check: &str,
+    input: NewFinding,
+) -> RecordedFinding {
     try_record(t, caller, check, input).await.unwrap()
 }
 
-async fn goal(f: &Fixture, t: &Team) -> Goal {
+pub(super) async fn goal(f: &Fixture, t: &Team) -> Goal {
     read(&t.state, &f.person, "G-1").await
 }
 
-async fn check(f: &Fixture, t: &Team, number: usize) -> GoalCheck {
+pub(super) async fn check(f: &Fixture, t: &Team, number: usize) -> GoalCheck {
     goal(f, t).await.terms.checks.remove(number - 1)
 }
 
@@ -411,14 +416,11 @@ async fn add_finding_refuses_callers_and_goals_it_cannot_take() {
         let viewer = member(f, "viewer", SpaceRole::Viewer).await;
         let resolver = TestCallerResolver::default();
         let (outsider, _) = org_member(&f.state, &resolver, &f.person, "outside", &[]).await;
-        let other = f.agent_named(&t.dana, "Otto").await;
-        let not_joined = "Only the agent working on G-1 can record findings on it.";
-        for (caller, code, detail) in [
-            (&viewer, "access.role_not_allowed", ""),
-            (&outsider, "not_found.generic", ""),
-            (&other, "goal.not_joined", not_joined),
+        for (caller, code) in [
+            (&viewer, "access.role_not_allowed"),
+            (&outsider, "not_found.generic"),
         ] {
-            assert_refused(try_record(&t, caller, "C-1", pass()).await, code, detail);
+            assert_refused(try_record(&t, caller, "C-1", pass()).await, code, "");
         }
         drop_key(&t.state, &f.person, "G-1").await;
         assert_refused(

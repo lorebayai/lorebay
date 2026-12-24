@@ -291,6 +291,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ChangeGoalHealth
             | WriteOperation::DropGoal
             | WriteOperation::AddFinding
+            | WriteOperation::JoinGoal
             | WriteOperation::PursueGoal
             | WriteOperation::ReleaseGoal
             | WriteOperation::ReopenGoal

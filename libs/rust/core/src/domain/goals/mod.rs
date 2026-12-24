@@ -14,9 +14,10 @@ pub(crate) use departure::{goal_successor, pass_ineligible_goals, preview_passin
 pub use findings::{add_finding, goal_check_id, read_finding};
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
-pub(super) use pursuit::end_departed_pursuits;
 pub use pursuit::{PursuitTarget, pursue_goal, release_goal};
+pub(super) use pursuit::{end_departed_pursuits, named_agents};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
+pub use verifying::join_goal;
 pub(super) use words::goal_dropped_reason;
 pub use write::set_goal;
 
@@ -30,6 +31,7 @@ mod health_job;
 mod input;
 mod pursuit;
 mod read;
+mod verifying;
 mod words;
 mod write;
 
@@ -419,6 +421,18 @@ pub struct GoalAgent {
     pub vendor: String,
 }
 
+/// An agent that joined a goal to verify it.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalVerifier {
+    /// The verifying agent.
+    pub agent: GoalAgent,
+    /// The person on whose behalf the agent acts.
+    pub sponsor: PersonRef,
+    /// When the agent joined, in RFC 3339 UTC.
+    pub since: ApiTime,
+}
+
 /// The agent's stated goal mode.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -624,6 +638,8 @@ pub struct Goal {
     /// Why the last agent stopped, while the goal is active and nobody pursues it, or null.
     #[schema(required = true)]
     pub released: Option<GoalReleased>,
+    /// The verifying agents that can still write in the space, in the order they joined.
+    pub verifiers: Vec<GoalVerifier>,
     /// The next update deadline, or null while none is set.
     #[schema(required = true)]
     pub next_update_due: Option<ApiTime>,
@@ -1070,6 +1086,8 @@ pub enum GoalError {
         given: String,
         expected: String,
     },
+    #[error("{0}")]
+    RoleHeld(String),
     #[error("{0}")]
     RoleNotAllowed(String),
     #[error("{0}")]

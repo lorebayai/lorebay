@@ -3020,6 +3020,7 @@ pub enum WriteOperation {
     EndAbandonedStores,
     FinishTask,
     HideHomeSuggestion,
+    JoinGoal,
     JoinSpace,
     JoinSpaceAsOwner,
     LinkFile,

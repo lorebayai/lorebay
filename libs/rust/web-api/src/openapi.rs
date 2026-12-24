@@ -33,6 +33,7 @@ use crate::{
     goals::writes::drop,
     goals::writes::reopen,
     goals::writes::pursue,
+    goals::writes::join,
     goals::writes::release,
     goals::findings::add,
     goals::set,

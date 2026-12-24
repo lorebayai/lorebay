@@ -21,9 +21,9 @@ use crate::entity::{
     agent_arrival as arrival, agent_departure_notice as notice, member, space,
     space_agent_approval as approval, space_checkpoint as checkpoint, space_goal as goal,
     space_goal_check as goal_check, space_goal_finding as finding, space_goal_pursuit as pursuit,
-    space_goal_term_check as term_check, space_goal_terms as terms, space_hold as hold,
-    space_knowledge as knowledge, space_knowledge_proposal as proposal,
-    space_knowledge_proposal_revision as proposal_revision,
+    space_goal_term_check as term_check, space_goal_terms as terms,
+    space_goal_verifier as verifier, space_hold as hold, space_knowledge as knowledge,
+    space_knowledge_proposal as proposal, space_knowledge_proposal_revision as proposal_revision,
     space_knowledge_version as knowledge_version, space_person_request as request,
     space_personal_context as context, space_personal_context_proposal as context_proposal,
     space_request_assignment as assignment, space_request_attachment_span as span,
@@ -195,7 +195,7 @@ pub(super) async fn end_space_access(
 
 const MAX_PURGE_ROWS: u64 = 1_000;
 const PART: &str = "core.space_rows";
-pub(super) const PURGE_STEPS: usize = 35;
+pub(super) const PURGE_STEPS: usize = 36;
 
 struct SpaceRowsPurge;
 
@@ -300,17 +300,18 @@ pub(super) async fn purge_space_batch(
             terms::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        28 => delete_batch(pursuit::Entity, pursuit::Column::SpaceId.eq(id), limit),
-        29 => delete_batch(goal::Entity, goal::Column::SpaceId.eq(id), limit),
-        30 => delete_batch(hold::Entity, hold::Column::SpaceId.eq(id), limit),
-        31 => delete_batch(member::Entity, member::Column::SpaceId.eq(id), limit),
-        32 => delete_batch(slug::Entity, slug::Column::SpaceId.eq(id), limit),
-        33 => delete_batch(
+        28 => delete_batch(verifier::Entity, verifier::Column::SpaceId.eq(id), limit),
+        29 => delete_batch(pursuit::Entity, pursuit::Column::SpaceId.eq(id), limit),
+        30 => delete_batch(goal::Entity, goal::Column::SpaceId.eq(id), limit),
+        31 => delete_batch(hold::Entity, hold::Column::SpaceId.eq(id), limit),
+        32 => delete_batch(member::Entity, member::Column::SpaceId.eq(id), limit),
+        33 => delete_batch(slug::Entity, slug::Column::SpaceId.eq(id), limit),
+        34 => delete_batch(
             search_name::Entity,
             search_name::Column::SpaceId.eq(id),
             limit,
         ),
-        34 => delete_batch(space::Entity, space::Column::Id.eq(id), limit),
+        35 => delete_batch(space::Entity, space::Column::Id.eq(id), limit),
         _ => return Err(DbErr::Custom("Unknown space purge step".into())),
     };
     Ok(tx.execute(&delete).await?.rows_affected())

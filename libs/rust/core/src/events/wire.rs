@@ -54,6 +54,11 @@ pub const FINDING_ADDED: EventKind = EventKind {
     name: "finding.added",
     version: 1,
 };
+/// Records goal.verifier_joined.
+pub const GOAL_VERIFIER_JOINED: EventKind = EventKind {
+    name: "goal.verifier_joined",
+    version: 1,
+};
 /// Records goal.pursuit_started.
 pub const GOAL_PURSUIT_STARTED: EventKind = EventKind {
     name: "goal.pursuit_started",
@@ -435,6 +440,7 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_PURSUIT_STARTED,
     GOAL_PURSUIT_RELEASED,
     FINDING_ADDED,
+    GOAL_VERIFIER_JOINED,
     GOAL_SET,
     GOAL_OWNER_CHANGED,
     KNOWLEDGE_DISMISSED,
@@ -543,6 +549,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
         WriteOperation::DropGoal => "DropGoal",
         WriteOperation::AddFinding => "AddFinding",
+        WriteOperation::JoinGoal => "JoinGoal",
         WriteOperation::PursueGoal => "PursueGoal",
         WriteOperation::ReleaseGoal => "ReleaseGoal",
         WriteOperation::ReopenGoal => "ReopenGoal",
@@ -678,6 +685,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
         WriteOperation::AddFinding => Some(FINDING_ADDED),
+        WriteOperation::JoinGoal => Some(GOAL_VERIFIER_JOINED),
         WriteOperation::PursueGoal => Some(GOAL_PURSUIT_STARTED),
         WriteOperation::ReleaseGoal => Some(GOAL_PURSUIT_RELEASED),
         WriteOperation::ReopenGoal => Some(GOAL_REOPENED),
@@ -869,6 +877,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
         | WriteOperation::AddFinding
+        | WriteOperation::JoinGoal
         | WriteOperation::PursueGoal
         | WriteOperation::ReleaseGoal
         | WriteOperation::ReopenGoal

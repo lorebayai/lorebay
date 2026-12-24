@@ -25,6 +25,7 @@ const GOAL_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}";
 const GATES_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates";
 const DROP_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop";
 const REOPEN_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen";
+const JOIN_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/join";
 const PURSUE_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/pursue";
 const RELEASE_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/release";
 
@@ -174,6 +175,7 @@ enum GoalAction {
     Change(GoalChanges),
     Drop(GoalDrop),
     Gates(GoalGateChanges),
+    Join,
     Pursue,
     Release(ReleaseRequest),
     Reopen,
@@ -185,6 +187,7 @@ impl GoalAction {
             Self::Change(_) => WriteOperation::ChangeGoal,
             Self::Drop(_) => WriteOperation::DropGoal,
             Self::Gates(_) => WriteOperation::ChangeGoalGates,
+            Self::Join => WriteOperation::JoinGoal,
             Self::Pursue => WriteOperation::PursueGoal,
             Self::Release(_) => WriteOperation::ReleaseGoal,
             Self::Reopen => WriteOperation::ReopenGoal,
@@ -195,6 +198,7 @@ impl GoalAction {
             Self::Change(_) => ("PATCH", GOAL_ROUTE),
             Self::Drop(_) => ("POST", DROP_ROUTE),
             Self::Gates(_) => ("PATCH", GATES_ROUTE),
+            Self::Join => ("POST", JOIN_ROUTE),
             Self::Pursue => ("POST", PURSUE_ROUTE),
             Self::Release(_) => ("POST", RELEASE_ROUTE),
             Self::Reopen => ("POST", REOPEN_ROUTE),
@@ -327,6 +331,31 @@ pub(crate) async fn reopen<S: WebApiState>(
     write_goal(&state, caller, path, key, GoalAction::Reopen).await
 }
 
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/join", operation_id = "join_goal",
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 200, body = WriteResult<Goal>),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.role_held; goal.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    )
+)]
+pub(crate) async fn join<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    key: Option<IdempotencyKey>,
+) -> Result<Json<WriteResult<Goal>>, ApiProblem> {
+    write_goal(&state, caller, path, key, GoalAction::Join).await
+}
+
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/pursue", operation_id = "pursue_goal",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
@@ -335,7 +364,7 @@ pub(crate) async fn reopen<S: WebApiState>(
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.pursued; goal.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.pursued; goal.role_held; goal.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
@@ -413,7 +442,10 @@ async fn write_goal<S: WebApiState>(
 ) -> Result<Json<WriteResult<Goal>>, ApiProblem> {
     let (space, goal, ids) = goal_write_target(state, &caller, &path, key).await?;
     let (method, route) = action.route();
-    let body: Option<Value> = if matches!(action, GoalAction::Pursue | GoalAction::Reopen) {
+    let body: Option<Value> = if matches!(
+        action,
+        GoalAction::Join | GoalAction::Pursue | GoalAction::Reopen
+    ) {
         None
     } else {
         Some(serde_json::to_value(&action).map_err(anyhow::Error::from)?)
@@ -475,6 +507,7 @@ async fn apply_action(
         GoalAction::Gates(input) => {
             lorebay_core::change_goal_gates(write, caller, space, goal, input).await
         }
+        GoalAction::Join => lorebay_core::join_goal(write, caller, pursuit).await,
         GoalAction::Pursue => lorebay_core::pursue_goal(write, caller, pursuit).await,
         GoalAction::Release(input) => {
             lorebay_core::release_goal(write, caller, pursuit, &input.reason).await

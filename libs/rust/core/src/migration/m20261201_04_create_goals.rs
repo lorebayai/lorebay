@@ -18,6 +18,7 @@ impl MigrationTrait for Migration {
         manager.create_table(pursuit()).await?;
         create_pursuit_indexes(manager).await?;
         manager.create_table(finding()).await?;
+        manager.create_table(verifier()).await?;
         manager
             .create_index(index(
                 "space_goal_finding_goal_id_idx",
@@ -364,6 +365,39 @@ fn pursuit_constraints(table: &mut TableCreateStatement) {
             "space_goal_pursuit_end_reason_check",
             length(EndReason).between(1, 2_000),
         ));
+}
+
+fn verifier() -> TableCreateStatement {
+    use SpaceGoalVerifier::*;
+    TableBuilder::create()
+        .table(Table)
+        .col(uuid(GoalId))
+        .col(uuid(AgentId))
+        .col(uuid(TenantId))
+        .col(uuid(SpaceId))
+        .col(uuid(SponsorPersonId))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .primary_key(
+            Index::create()
+                .name("space_goal_verifier_pkey")
+                .col(GoalId)
+                .col(AgentId),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_verifier_tenant_id_space_id_goal_id_fkey",
+            SpaceGoalVerifier::Table,
+            (TenantId, SpaceId, GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::SpaceId, SpaceGoal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_verifier_tenant_id_sponsor_person_id_fkey",
+            SpaceGoalVerifier::Table,
+            (TenantId, SponsorPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .to_owned()
 }
 
 async fn create_pursuit_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
