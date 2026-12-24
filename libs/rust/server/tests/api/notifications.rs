@@ -46,7 +46,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::auth_boundary::mounted_body;
+use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::{
     Fixture, browser_session, join_space_agent, json_call, mcp_tool_call, oauth_agent_connection,
     users_file_builder, write_users_file,
@@ -370,8 +370,7 @@ async fn tool(public: SocketAddr, agent: &str, name: &str, arguments: Value) -> 
     Ok(result["structuredContent"].clone())
 }
 
-/// Gives the person an address and a digest that is due within a timer's length.
-async fn send_digests_to(auth: &AuthState, username: &str, timer: Duration) -> Result<()> {
+async fn give_address(auth: &AuthState, username: &str) -> Result<Uuid> {
     let query = qeq("account", "id", "name", username);
     let row = auth.database.connection().query_one(&query).await?;
     let account: Uuid = col(&row.context("no account")?, 0)?;
@@ -379,6 +378,12 @@ async fn send_digests_to(auth: &AuthState, username: &str, timer: Duration) -> R
     AccountInbound::new(auth.clone())
         .change_account_email(account, &address, Utc::now())
         .await?;
+    Ok(account)
+}
+
+/// Gives the person an address and a digest that is due within a timer's length.
+async fn send_digests_to(auth: &AuthState, username: &str, timer: Duration) -> Result<()> {
+    let account = give_address(auth, username).await?;
     let setting = DigestSetting::builder()
         .account_id(account)
         .frequency(DigestFrequency::Daily)
@@ -433,6 +438,51 @@ async fn session_caller(auth: &AuthState, bearer: &str, namespace: &str) -> Resu
         .await
         .map_err(|error| anyhow::anyhow!("session refused: {error:?}"))?
         .library_caller())
+}
+
+#[tokio::test]
+async fn create_export_emails_download_link_to_person_who_started_it_on_web() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.bases.web = Some("http://localhost:8080".parse()?);
+    let mut cfg = fixture.config.clone();
+    cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
+    cfg.identity.fresh_sign_in_for = Some("15m".into());
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    cfg.users_file = Some(users);
+    configure_security_email(&mut cfg, &stub)?;
+    cfg.notifier.transactional_from = Some("account@tx.example.com".into());
+    cfg.notifier.transactional_key = Some(Secret::from("tx-key".to_owned()));
+    let (serving, internal, auth) = serve_auth(users_file_builder(cfg)).await?;
+    let alice = browser_session(internal, "alice").await;
+    give_address(&auth, "alice").await?;
+    let spaces = ("POST", "/v1/namespaces/team/spaces");
+    json_call(internal, spaces, &alice, json!({"name":"Cartography"}), 201).await;
+    let headers = format!(
+        "Content-Type: application/json\r\nIdempotency-Key: {}\r\n",
+        Uuid::now_v7()
+    );
+    let body = json!({"space":"cartography"}).to_string();
+    let exports = "/v1/namespaces/team/exports";
+    let create = ("POST", exports, Some(alice.as_str()), &*headers, &*body);
+    let started = mounted_body(&mounted_request(internal, create).await, 201);
+
+    let mails = stub.wait_for_messages(1, BUDGET).await?;
+
+    assert_eq!(mails.len(), 1);
+    assert_eq!(mails[0].to.as_deref(), Some("alice@example.com"));
+    let subject = mails[0].subject.as_deref();
+    assert_eq!(subject, Some("Your export of Cartography is ready"));
+    let text = mails[0].text.as_deref().context("the mail has no text")?;
+    let export = started["id"].as_str().context("the export has no ID")?;
+    let link = format!("http://localhost:8080/web/exports/{export}?namespace=team");
+    assert!(text.contains(&link), "{text}");
+    assert!(text.contains("Lorebay keeps it until "), "{text}");
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
 }
 
 #[tokio::test]

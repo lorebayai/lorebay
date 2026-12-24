@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::email::action_url;
 use crate::{CommentNoticeFacts, RequestFacts};
 
+pub use exports::*;
 pub use kind::*;
 pub use registry::*;
 pub use requests::email_quote;
@@ -508,6 +509,7 @@ pub(super) fn activity_policy(update_kind: UpdateKind) -> EventPolicy {
 /// Core's declarations in registration order.
 pub fn core_types() -> Vec<NotificationType> {
     let mut types = account::types();
+    types.extend(exports::types());
     types.extend(tenancy::types());
     types.extend(spaces::types());
     types.extend(tasks::types());
@@ -539,6 +541,7 @@ pub fn with_moment_facts(
 mod account;
 mod agents;
 mod comments;
+mod exports;
 pub(crate) use comments::COMMENT_MENTIONED;
 mod kind;
 mod knowledge;
