@@ -86,6 +86,119 @@ async fn assert_database_account_removal_preview() {
 }
 
 #[tokio::test]
+async fn removed_member_returns_and_signs_in_on_database_accounts() {
+    use crate::helpers::namespace_path;
+
+    let server = Server::start().await;
+    let alice = server.tokens().await["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config.as_object_mut().unwrap().remove("users_file");
+        config["server_admins"] = json!([]);
+        config["identity"]["sign_up"] = json!("invite_only");
+        config["release"]["sign_up"] = json!(true);
+    })
+    .await;
+    let ren_id = join_and_remove_ren(&server, &alice).await;
+    let returned = server
+        .json(
+            Method::POST,
+            &namespace_path("/people"),
+            json!({"name": "Ren"}),
+            Some(&alice),
+        )
+        .await;
+    assert_eq!(returned.status(), StatusCode::CREATED);
+    let returned: Value = returned.json().await.unwrap();
+    assert_eq!(returned["person"]["id"], ren_id);
+    assert_eq!(returned["person"]["role"], "member");
+    assert_eq!(returned["message"], "Ren is in Team.");
+    let members: Value = server
+        .json(
+            Method::GET,
+            &namespace_path("/spaces/room/members"),
+            Value::Null,
+            Some(&alice),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        !members["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["person"]["id"] == ren_id)
+    );
+    let sign_in = server
+        .internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
+        .header("Lorebay-Device", DEVICE_A)
+        .json(&json!({"method": "password", "login": "ren", "password": Secret::from("password for the fixture")}))
+        .send()
+        .await
+        .unwrap();
+    let status = sign_in.status();
+    let body = sign_in.text().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    server.stop().await;
+}
+
+async fn join_and_remove_ren(server: &Server, alice: &str) -> String {
+    use crate::helpers::namespace_path;
+
+    let link = seed_link(server, "team").await;
+    let ren_session = create_account(server, Some(&link.code)).await;
+    assert_eq!(ren_session.status(), StatusCode::CREATED);
+    let ren_token = ren_session.json::<Value>().await.unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let people_path = namespace_path("/people");
+    let body = json!({"setup_link": link.id, "revision": 1, "code": link.code});
+    let joined = server
+        .internal(Method::POST, &people_path, "127.0.0.1")
+        .bearer_auth(&ren_token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(joined.status(), StatusCode::CREATED);
+    let ren_id = joined.json::<Value>().await.unwrap()["person"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let space = json!({"name": "Room", "slug": "room", "visibility": "private"});
+    let created = server
+        .json(Method::POST, &namespace_path("/spaces"), space, Some(alice))
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let member = json!({"person": ren_id, "role": "contributor"});
+    let added = server
+        .json(
+            Method::POST,
+            &namespace_path("/spaces/room/members"),
+            member,
+            Some(alice),
+        )
+        .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let removed = server
+        .json(
+            Method::DELETE,
+            &format!("{people_path}/{ren_id}"),
+            json!({"confirm": true}),
+            Some(alice),
+        )
+        .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    ren_id
+}
+
+#[tokio::test]
 async fn recovery_needs_an_email_notifier() {
     let server = start("invite_only").await;
     let capabilities = capabilities(&server).await;

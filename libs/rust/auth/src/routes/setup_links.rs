@@ -1,19 +1,26 @@
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::{PathRejection, QueryRejection};
-use axum::extract::{FromRequest, FromRequestParts, OriginalUri, Path, Query, Request, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::extract::{
+    DefaultBodyLimit, FromRequest, FromRequestParts, OriginalUri, Path, Query, Request, State,
+};
+use axum::http::header::CONTENT_TYPE;
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use lorebay_core::{SetupLinkSpace, SpaceRole, SpaceVisibility, Tenant, tenants_by_id};
+use lorebay_core::{
+    CallerError, SetupLinkSpace, SpaceRole, SpaceVisibility, Tenant, TenantSlug, tenants_by_id,
+};
 use lorebay_database::begin_read;
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
-    ApiTime, CALLER_ACCOUNT_DELETED, IdempotencyError, IdempotencyKey, ProblemResponse,
-    RouteLimits, feature_unsupported, malformed, method_not_allowed as method_problem,
+    ApiTime, CALLER_ACCOUNT_DELETED, DEFAULT_BODY_LIMIT, IdempotencyError, IdempotencyKey,
+    ProblemResponse, RouteLimits, feature_unsupported, malformed,
+    method_not_allowed as method_problem, payload_too_large, validation_failed,
     with_request_limits,
 };
-use lorebay_problem::{Problem, ProblemDocument};
+use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -21,12 +28,21 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::people::{PersonResponse, TENANT_PERSONAL_NAMESPACE, person_response};
-use crate::caller::SignedInAccount;
+use super::people::{
+    PERSON_USERS_FILE, PersonResponse, TENANT_PERSONAL_NAMESPACE, invalid_field, person_response,
+};
+use crate::caller::{SignedInAccount, verified_account};
+use crate::domain::caller::VerifiedCaller;
+use crate::domain::person_add::{
+    AmbiguousPersonChoice, PersonAddError, PersonAddInput, add_person_direct,
+};
+use crate::domain::profile::validate_name;
 use crate::domain::session::retry_at;
+use crate::me::profile::username_input_problem;
 use crate::problem::{
-    AuthProblem, PERSON_SETUP_LINK_CHANGED, SETUP_LINK_ENDED, field_problem, internal, not_found,
-    person_problem, read_json,
+    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, PERSON_SETUP_LINK_CHANGED, PERSON_USERNAME_REQUIRED,
+    SETUP_LINK_ENDED, TENANT_SLUG_TAKEN, field_problem, internal, not_found, person_only,
+    person_problem, read_json, refused,
 };
 use crate::rate_limit::RateLimitError;
 use crate::setup_links::{
@@ -45,17 +61,17 @@ pub(super) struct CodeQuery {
     post,
     path = "/v1/namespaces/{namespace}/people",
     operation_id = "add_person",
-    description = "Accept a setup link with a browser session bearer token whose audience includes the API base. The route is mounted on both listeners, and browser session tokens are accepted only on the Internal listener. A matching idempotency key replays the recorded status after checking that the person is still active and the caller is still authorized.",
+    description = "Add a person to an org directly as an org admin (with a browser session on the Internal listener or a CLI sign-in on either listener), or accept a setup link with a browser session bearer token on the Internal listener. A matching idempotency key replays the recorded status after checking that the person is still active and the caller is still authorized.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
-        ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying acceptance of the same setup link in the same namespace as the same account"),
+        ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same request in the same namespace as the same account"),
     ),
     request_body(
-        content = AcceptRequest,
-        description = "Send the setup link ID and the revision returned by the by-code read. An addressed link accepts a matching verified address without a code, or a confirm code issued to this account. For an addressless link, send its code. If sign-up used the link, only the account it created may accept. Additional fields are rejected.",
+        content = AddPersonBody,
+        description = "Send either a direct add (`name`, optionally `id` or `username`, without `setup_link`), or a setup link acceptance (`setup_link` and `revision`, with optional `code`). Additional fields are rejected.",
     ),
     responses(
-        (status = 200, description = "The account was already an active member", body = AcceptResponse,
+        (status = 200, description = "The person was already an active member", body = AcceptResponse,
             headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))
         ),
         (status = 201, description = "The person joined or rejoined the namespace", body = AcceptResponse,
@@ -66,46 +82,97 @@ pub(super) struct CodeQuery {
             headers(("WWW-Authenticate" = String, description = "Bearer"))
         ),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.browser_only, or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic, including a link outside the namespace, a revision ahead of the stored revision, or a missing or mismatched code or verified address. An unknown, expired, used or unbound confirm code, or one for an ended setup link, also returns this answer.", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "person.setup_link_changed for a stale revision or a concurrent membership change. setup_link.ended for a used or expired link accepted by its own code or by ID. Also returns person.username_taken, setup_link.not_offered, or tenant.personal_namespace.", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed, caller.browser_only, caller.person_only, or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic, including an unknown namespace or person, a link outside the namespace, a revision ahead of the stored revision, or a missing or mismatched code or verified address. An unknown, expired, used or unbound confirm code, or one for an ended setup link, also returns this answer.", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "person.setup_link_changed, setup_link.ended, person.username_taken, person.users_file, setup_link.not_offered, tenant.personal_namespace, or tenant.slug_taken.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed for missing or null setup_link or revision, or malformed idempotency headers. Also returns idempotency.key_expired or idempotency.key_reused.", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed (including missing or invalid fields, ambiguous name choices, or malformed idempotency headers), person.username_required, idempotency.key_expired, or idempotency.key_reused.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout or idempotency.in_progress. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
     ),
-    extensions(("x-internal" = json!(true))),
 )]
 pub(super) async fn accept(
     State(state): State<AuthState>,
-    caller: SignedInAccount,
-    key: Option<IdempotencyKey>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Result<Response, Response> {
+    let (mut parts, body) = request.into_parts();
+    verified_account(&state, &parts)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let key = Option::<IdempotencyKey>::from_request_parts(&mut parts, &state)
+        .await
+        .map_err(IntoResponse::into_response)?;
     let Path(namespace) = path.map_err(|_| not_found().into_response())?;
+    let mut limited = Request::new(body);
+    DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut limited);
+    let body_bytes = Bytes::from_request(limited, &state).await;
+    if let Ok(bytes) = &body_bytes
+        && is_json_content_type(&parts.headers)
+        && is_caller_add_body(bytes)
+    {
+        return handle_direct_add(&state, &mut parts, &namespace, bytes, key).await;
+    }
+    let caller = SignedInAccount::from_request_parts(&mut parts, &state)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let bytes = body_bytes.map_err(|rejection| {
+        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            AuthProblem::from(payload_too_large(DEFAULT_BODY_LIMIT)).into_response()
+        } else {
+            AuthProblem::from(malformed()).into_response()
+        }
+    })?;
+    let request = Request::from_parts(parts, Body::from(bytes));
     let acceptance = read_acceptance(request, &state, key)
         .await
         .map_err(IntoResponse::into_response)?;
     let accepted = accept_setup_link(&state, caller.account_id, &namespace, acceptance)
         .await
         .map_err(acceptance_problem)?;
-    let status = accepted.joined.status();
     let spaces: Vec<_> = accepted
         .spaces
         .into_iter()
         .map(SetupLinkSpaceResponse::from)
         .collect();
-    let (person, description) = match accepted.joined {
+    accept_response(accepted.joined, accepted.org, accepted.role, spaces)
+}
+
+async fn handle_direct_add(
+    state: &AuthState,
+    parts: &mut Parts,
+    namespace: &str,
+    bytes: &[u8],
+    key: Option<IdempotencyKey>,
+) -> Result<Response, Response> {
+    let caller = VerifiedCaller::from_request_parts(parts, state)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let caller = caller.person().map_err(|_| person_only().into_response())?;
+    let input = parse_direct_add(namespace, bytes, key).map_err(IntoResponse::into_response)?;
+    let added = add_person_direct(state, caller, input)
+        .await
+        .map_err(direct_add_problem)?;
+    accept_response(added.joined, added.org, added.role, Vec::new())
+}
+
+fn accept_response(
+    joined: Joined,
+    org: String,
+    role: Option<String>,
+    spaces: Vec<SetupLinkSpaceResponse>,
+) -> Result<Response, Response> {
+    let status = joined.status();
+    let (person, description) = match joined {
         Joined::Added(person) => (person, "is in"),
         Joined::AlreadyIn(person) => (person, "is already in"),
     };
-    let message = format!("{} {description} {}.", person.name, accepted.org);
+    let message = format!("{} {description} {org}.", person.name);
     let body = AcceptResponse::builder()
         .outcome(WriteOutcome::Done)
-        .person(person_response(person, accepted.role).map_err(IntoResponse::into_response)?)
+        .person(person_response(person, role).map_err(IntoResponse::into_response)?)
         .message(message)
         .spaces(spaces)
         .build();
@@ -322,6 +389,28 @@ struct ConfirmLinkResponse {
     outcome: WriteOutcome,
 }
 
+#[derive(Deserialize, ToSchema)]
+#[serde(untagged)]
+#[expect(
+    dead_code,
+    reason = "OpenAPI describes both bodies while the route selects the parser."
+)]
+enum AddPersonBody {
+    Accept(AcceptRequest),
+    Direct(AddPersonRequest),
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct AddPersonRequest {
+    name: String,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    username: Option<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
@@ -462,6 +551,137 @@ impl From<OrgRole> for SetupLinkRole {
             OrgRole::Member => Self::Member,
         }
     }
+}
+
+fn is_json_content_type(headers: &HeaderMap) -> bool {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(|value| value.trim().to_ascii_lowercase())
+        .is_some_and(|mime| {
+            mime == "application/json"
+                || (mime.starts_with("application/") && mime.ends_with("+json"))
+        })
+}
+
+fn is_caller_add_body(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(bytes).is_ok_and(|value| {
+        value
+            .as_object()
+            .is_some_and(|map| map.contains_key("name") && !map.contains_key("setup_link"))
+    })
+}
+
+fn parse_direct_add(
+    namespace: &str,
+    bytes: &[u8],
+    key: Option<IdempotencyKey>,
+) -> Result<PersonAddInput, ProblemResponse> {
+    let request: AddPersonRequest =
+        serde_json::from_slice(bytes).map_err(|_| ProblemResponse::from(malformed()))?;
+    let mut errors = Vec::new();
+    let name = request.name.trim();
+    if validate_name(name).is_err() {
+        errors.push(invalid_field(
+            "name",
+            "invalid",
+            "A name has 1 to 100 characters.",
+        ));
+    }
+    if request.id.is_some() && request.username.is_some() {
+        errors.push(invalid_field(
+            "id",
+            "invalid",
+            "Send either `id` or `username`, not both.",
+        ));
+    }
+    let username = request
+        .username
+        .map(|raw| {
+            TenantSlug::try_from(raw)
+                .map_err(|error| errors.extend(username_input_problem(error).into_problem().errors))
+        })
+        .transpose()
+        .ok()
+        .flatten();
+    if !errors.is_empty() {
+        return Err(validation_failed(errors).into());
+    }
+    Ok(PersonAddInput::builder()
+        .namespace(namespace.to_owned())
+        .name(name.to_owned())
+        .id(request.id)
+        .username(username)
+        .key(key)
+        .build())
+}
+
+fn direct_add_problem(error: PersonAddError) -> Response {
+    let mut response = direct_add_problem_response(error).into_response();
+    if response.status() == StatusCode::UNAUTHORIZED {
+        response
+            .headers_mut()
+            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    }
+    response
+}
+
+fn direct_add_problem_response(error: PersonAddError) -> ProblemResponse {
+    match error {
+        PersonAddError::AccountDeleted => AuthProblem::from(CallerError::AccountDeleted)
+            .into_problem()
+            .into(),
+        PersonAddError::AmbiguousName { name, choices } => ambiguous_name_problem(&name, choices),
+        PersonAddError::Caller(CallerError::PersonRequired) => person_only(),
+        PersonAddError::Caller(CallerError::Refused(refusal)) => refused(refusal),
+        PersonAddError::Caller(other) => AuthProblem::from(other).into_problem().into(),
+        PersonAddError::Database(error) => internal(&error, "person add"),
+        PersonAddError::Idempotency(IdempotencyError::Database(error)) => {
+            internal(&error, "person add idempotency")
+        }
+        PersonAddError::Idempotency(error) => error.into(),
+        PersonAddError::Internal(error) => internal(error.as_ref(), "person add"),
+        PersonAddError::NotFound => not_found(),
+        PersonAddError::Person(error) => person_problem(error),
+        PersonAddError::PersonalNamespace { .. } => code_problem(TENANT_PERSONAL_NAMESPACE, error),
+        PersonAddError::RoleNotAllowed { .. } => code_problem(ACCESS_ROLE_NOT_ALLOWED, error),
+        PersonAddError::SetupLinksOnly => {
+            field_problem("setup_link", "required", error.to_string()).into()
+        }
+        PersonAddError::SlugTaken { ref suggestion, .. } => match suggestion {
+            Some(suggestion) => AuthProblem::slug_taken(error.to_string(), suggestion.clone())
+                .into_problem()
+                .into(),
+            None => code_problem(TENANT_SLUG_TAKEN, error),
+        },
+        PersonAddError::UsernameRequired { .. } => code_problem(PERSON_USERNAME_REQUIRED, error),
+        PersonAddError::UsersFile { .. } => code_problem(PERSON_USERS_FILE, error),
+    }
+}
+
+fn code_problem(code: ErrorCode, error: PersonAddError) -> ProblemResponse {
+    Problem::builder()
+        .code(code)
+        .detail(error.to_string())
+        .build()
+        .into()
+}
+
+fn ambiguous_name_problem(name: &str, choices: Vec<AmbiguousPersonChoice>) -> ProblemResponse {
+    let errors = choices
+        .into_iter()
+        .map(|choice| {
+            invalid_field(
+                "id",
+                "ambiguous",
+                format!("{} · {} · @{}", choice.name, choice.id, choice.username),
+            )
+        })
+        .collect();
+    let mut problem = validation_failed(errors);
+    problem.detail = format!("Several people are named {name}, so add one with --id.");
+    problem.into()
 }
 
 async fn read_acceptance(

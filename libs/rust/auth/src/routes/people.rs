@@ -348,7 +348,7 @@ fn record<const N: usize>(kind: &str, fields: [(&str, Value); N]) -> PreviewItem
     )
 }
 
-const PERSON_USERS_FILE: ErrorCode = ErrorCode {
+pub(crate) const PERSON_USERS_FILE: ErrorCode = ErrorCode {
     code: "person.users_file",
     status: 409,
     title: "Users file",

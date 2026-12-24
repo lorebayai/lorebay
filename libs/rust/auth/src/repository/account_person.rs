@@ -1,7 +1,7 @@
 use sea_orm::ActiveValue::{Set, Unchanged};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Cond, Expr, ExprTrait, JoinType, LockType, Order, Query, SelectStatement,
+    Alias, Cond, Expr, ExprTrait, Func, JoinType, LockType, Order, Query, SelectStatement,
 };
 use sea_orm::{
     ActiveEnum as _, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveIden,
@@ -18,6 +18,16 @@ use crate::repository::account_change::AccountChangeKind;
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AccountPersonRepository<'a, C> {
     pub connection: &'a C,
+}
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PersonLookupRow {
+    pub account_id: Uuid,
+    pub adding_tenant_id: Option<Uuid>,
+    pub name: String,
+    pub username: String,
+    pub org_person_id: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
@@ -264,6 +274,17 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
             .await
     }
 
+    pub async fn lookup_by_folded_name(
+        &self,
+        org_tenant_id: Uuid,
+        folded_name: &str,
+    ) -> Result<Vec<PersonLookupRow>, DbErr> {
+        let query = lookup_by_folded_name_select(org_tenant_id, folded_name);
+        PersonLookupRow::find_by_statement(self.connection.get_database_backend().build(&query))
+            .all(self.connection)
+            .await
+    }
+
     async fn lock_link(
         &self,
         account_id: Uuid,
@@ -299,9 +320,188 @@ pub(crate) fn live_member_ids(tenant: Uuid) -> SelectStatement {
 #[derive(DeriveIden)]
 enum SpacePerson {
     Id,
+    Name,
+    NameFolded,
     RemovedAt,
     Table,
     TenantId,
+}
+
+#[derive(DeriveIden)]
+enum SpaceTenant {
+    DeletedAt,
+    Id,
+    Slug,
+    Table,
+}
+
+fn lookup_by_folded_name_select(org_tenant_id: Uuid, folded_name: &str) -> SelectStatement {
+    let org_link = Alias::new("org_link");
+    let org_person = Alias::new("org_person");
+    let personal_link = Alias::new("personal_link");
+    let personal_person = Alias::new("personal_person");
+    let personal_tenant = Alias::new("personal_tenant");
+    let deletion = Alias::new("deletion");
+    let mut query = Query::select();
+    query
+        .expr_as(
+            Expr::col((account::Entity, account::Column::Id)),
+            Alias::new("account_id"),
+        )
+        .expr_as(
+            Expr::col((account::Entity, account::Column::AddingTenantId)),
+            Alias::new("adding_tenant_id"),
+        )
+        .expr_as(
+            Func::coalesce([
+                Expr::col((org_person.clone(), SpacePerson::Name)),
+                Expr::col((personal_person.clone(), SpacePerson::Name)),
+            ]),
+            Alias::new("name"),
+        )
+        .expr_as(
+            Expr::col((personal_tenant.clone(), SpaceTenant::Slug)),
+            Alias::new("username"),
+        )
+        .expr_as(
+            Expr::col((org_person.clone(), SpacePerson::Id)),
+            Alias::new("org_person_id"),
+        )
+        .from(account::Entity);
+    join_lookup_tables(
+        &mut query,
+        org_tenant_id,
+        (
+            &deletion,
+            &personal_tenant,
+            &personal_link,
+            &personal_person,
+        ),
+        (&org_link, &org_person),
+    );
+    query
+        .and_where(Expr::col((deletion, account_change::Column::Id)).is_null())
+        .and_where(
+            Expr::expr(Func::coalesce([
+                Expr::col((org_person, SpacePerson::NameFolded)),
+                Expr::col((personal_person, SpacePerson::NameFolded)),
+            ]))
+            .eq(folded_name),
+        )
+        .to_owned()
+}
+
+fn join_lookup_tables(
+    query: &mut SelectStatement,
+    org_tenant_id: Uuid,
+    (deletion, personal_tenant, personal_link, personal_person): (&Alias, &Alias, &Alias, &Alias),
+    (org_link, org_person): (&Alias, &Alias),
+) {
+    join_deletion_and_personal(
+        query,
+        deletion,
+        personal_tenant,
+        personal_link,
+        personal_person,
+    );
+    join_org_person(query, org_tenant_id, org_link, org_person);
+}
+
+fn join_deletion_and_personal(
+    query: &mut SelectStatement,
+    deletion: &Alias,
+    personal_tenant: &Alias,
+    personal_link: &Alias,
+    personal_person: &Alias,
+) {
+    query
+        .join_as(
+            JoinType::LeftJoin,
+            account_change::Entity,
+            deletion.clone(),
+            Cond::all()
+                .add(
+                    Expr::col((deletion.clone(), account_change::Column::AccountId))
+                        .equals((account::Entity, account::Column::Id)),
+                )
+                .add(
+                    Expr::col((deletion.clone(), account_change::Column::Kind))
+                        .eq(AccountChangeKind::Deletion.to_value()),
+                ),
+        )
+        .join_as(
+            JoinType::InnerJoin,
+            SpaceTenant::Table,
+            personal_tenant.clone(),
+            Cond::all()
+                .add(
+                    Expr::col((personal_tenant.clone(), SpaceTenant::Id))
+                        .equals((account::Entity, account::Column::NamespaceTenantId)),
+                )
+                .add(Expr::col((personal_tenant.clone(), SpaceTenant::DeletedAt)).is_null()),
+        )
+        .join_as(
+            JoinType::InnerJoin,
+            Entity,
+            personal_link.clone(),
+            Cond::all()
+                .add(
+                    Expr::col((personal_link.clone(), Column::AccountId))
+                        .equals((account::Entity, account::Column::Id)),
+                )
+                .add(
+                    Expr::col((personal_link.clone(), Column::TenantId))
+                        .equals((account::Entity, account::Column::NamespaceTenantId)),
+                ),
+        )
+        .join_as(
+            JoinType::InnerJoin,
+            SpacePerson::Table,
+            personal_person.clone(),
+            Cond::all()
+                .add(
+                    Expr::col((personal_person.clone(), SpacePerson::TenantId))
+                        .equals((personal_link.clone(), Column::TenantId)),
+                )
+                .add(
+                    Expr::col((personal_person.clone(), SpacePerson::Id))
+                        .equals((personal_link.clone(), Column::PersonId)),
+                ),
+        );
+}
+
+fn join_org_person(
+    query: &mut SelectStatement,
+    org_tenant_id: Uuid,
+    org_link: &Alias,
+    org_person: &Alias,
+) {
+    query
+        .join_as(
+            JoinType::LeftJoin,
+            Entity,
+            org_link.clone(),
+            Cond::all()
+                .add(
+                    Expr::col((org_link.clone(), Column::AccountId))
+                        .equals((account::Entity, account::Column::Id)),
+                )
+                .add(Expr::col((org_link.clone(), Column::TenantId)).eq(org_tenant_id)),
+        )
+        .join_as(
+            JoinType::LeftJoin,
+            SpacePerson::Table,
+            org_person.clone(),
+            Cond::all()
+                .add(
+                    Expr::col((org_person.clone(), SpacePerson::TenantId))
+                        .equals((org_link.clone(), Column::TenantId)),
+                )
+                .add(
+                    Expr::col((org_person.clone(), SpacePerson::Id))
+                        .equals((org_link.clone(), Column::PersonId)),
+                ),
+        );
 }
 
 fn active_members_select(tenant: Uuid) -> SelectStatement {

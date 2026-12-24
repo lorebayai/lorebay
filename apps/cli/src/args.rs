@@ -1332,6 +1332,20 @@ pub(crate) enum NamespaceCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum PersonCommand {
+    /// Add a person to the org.
+    Add {
+        #[arg(help = "The person's name")]
+        name: String,
+        #[arg(
+            long,
+            value_name = "ID",
+            conflicts_with = "username",
+            help = "The person's ID or username"
+        )]
+        id: Option<String>,
+        #[arg(long, help = "Username for a new account")]
+        username: Option<String>,
+    },
     /// Change a person's name or org role.
     #[command(group(ArgGroup::new("person_changes").required(true).multiple(true).args(["name", "role"])))]
     Change {

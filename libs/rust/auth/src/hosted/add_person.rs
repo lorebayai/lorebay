@@ -1,6 +1,6 @@
 use lorebay_core::{
-    Caller, CallerError, OrgRole, Person, PersonDetails, PersonError, TenantError, TenantKind,
-    Write, WriteOperation, lock_tenant_for_person_change, person_by_id,
+    Caller, CallerError, OrgRole, Person, PersonDetails, PersonError, Tenant, TenantError,
+    TenantKind, Write, WriteOperation, lock_tenant_for_person_change, person_by_id,
 };
 use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL};
 use lorebay_types::is_id_shaped;
@@ -9,11 +9,13 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::SetupLinkJoined;
 use crate::domain::access::{AccessError, tenant_kind};
 use crate::domain::account::{OrgJoin, add_linked_person};
 use crate::domain::account_deletion::refuse_deleted_account;
 use crate::domain::primary_key;
 use crate::domain::write::{PreparedWrite, finish_write};
+use crate::entity::account;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::{AuthState, begin_org_write};
@@ -110,52 +112,159 @@ pub(super) async fn add_in(
     add_target(write, join).await
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OrgAddAuth<'a> {
+    pub tenant_id: Uuid,
+    pub actor_account_id: Uuid,
+    #[builder(default = None)]
+    pub target_account_id: Option<Uuid>,
+    pub caller: &'a Caller,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct AuthorizedOrgAdd {
+    pub tenant: Tenant,
+    pub target_account: Option<account::Model>,
+}
+
+#[derive(Debug)]
+pub(crate) enum OrgAddAuthError {
+    Add(AddOrgPersonError),
+    TargetDeleted,
+    TargetMissing,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OrgTargetJoin<'a> {
+    pub tenant_id: Uuid,
+    pub actor_account_id: Uuid,
+    pub target_account_id: Uuid,
+    pub username: String,
+    pub name: String,
+    pub role: OrgRole,
+    pub caller: &'a Caller,
+}
+
 pub(super) async fn authorize_org_admin(
     transaction: &DatabaseTransaction,
     join: &OrgPersonJoin,
     target: Option<Uuid>,
 ) -> Result<(), AddOrgPersonError> {
-    join.caller.person()?;
+    let auth = OrgAddAuth::builder()
+        .tenant_id(join.tenant_id)
+        .actor_account_id(join.actor_account_id)
+        .target_account_id(target)
+        .caller(&join.caller)
+        .build();
+    match authorize_org_add(transaction, &auth).await {
+        Ok(_) => Ok(()),
+        Err(OrgAddAuthError::Add(error)) => Err(error),
+        Err(OrgAddAuthError::TargetDeleted) => Err(AddOrgPersonError::AccountDeleted),
+        Err(OrgAddAuthError::TargetMissing) => Err(AddOrgPersonError::NotFound),
+    }
+}
+
+pub(crate) async fn authorize_org_add(
+    transaction: &DatabaseTransaction,
+    auth: &OrgAddAuth<'_>,
+) -> Result<AuthorizedOrgAdd, OrgAddAuthError> {
+    auth.caller
+        .person()
+        .map_err(|error| OrgAddAuthError::Add(error.into()))?;
+    let (actor_present, target_account) =
+        lock_add_accounts(transaction, auth.actor_account_id, auth.target_account_id)
+            .await
+            .map_err(|error| OrgAddAuthError::Add(error.into()))?;
+    if !actor_present {
+        return Err(OrgAddAuthError::Add(AddOrgPersonError::NotFound));
+    }
+    refuse_deleted_account(transaction, auth.actor_account_id)
+        .await
+        .map_err(|error| OrgAddAuthError::Add(error.into()))?;
+    let tenant_id = auth.tenant_id.to_string();
+    let tenant = lock_tenant_for_person_change(transaction, &tenant_id)
+        .await
+        .map_err(|error| OrgAddAuthError::Add(error.into()))?;
+    authorize_locked_org_actor(transaction, auth, &tenant_id, &tenant.name)
+        .await
+        .map_err(OrgAddAuthError::Add)?;
+    if let Some(target_id) = auth.target_account_id {
+        if target_account.is_none() {
+            return Err(OrgAddAuthError::TargetMissing);
+        }
+        if let Err(error) = refuse_deleted_account(transaction, target_id).await {
+            return Err(match error {
+                AccessError::AccountDeleted => OrgAddAuthError::TargetDeleted,
+                other => OrgAddAuthError::Add(other.into()),
+            });
+        }
+    }
+    Ok(AuthorizedOrgAdd {
+        tenant,
+        target_account,
+    })
+}
+
+async fn lock_add_accounts(
+    transaction: &DatabaseTransaction,
+    actor_id: Uuid,
+    target_id: Option<Uuid>,
+) -> Result<(bool, Option<account::Model>), DbErr> {
     let accounts = AccountRepository {
         connection: transaction,
     };
-    let mut ids = vec![join.actor_account_id];
-    ids.extend(target);
-    ids.sort_unstable();
-    ids.dedup();
-    // Account locks precede the tenant lock, in the same order as person changes.
-    for id in ids {
-        accounts
-            .lock_key_share(id)
-            .await?
-            .ok_or(AddOrgPersonError::NotFound)?;
-        refuse_deleted_account(transaction, id).await?;
+    match target_id {
+        Some(target) if target == actor_id => {
+            let model = accounts.lock_for_no_key_update(actor_id).await?;
+            Ok((model.is_some(), model))
+        }
+        Some(target) if actor_id < target => {
+            let actor = accounts.lock_key_share(actor_id).await?.is_some();
+            let target_model = accounts.lock_for_no_key_update(target).await?;
+            Ok((actor, target_model))
+        }
+        Some(target) => {
+            let target_model = accounts.lock_for_no_key_update(target).await?;
+            let actor = accounts.lock_key_share(actor_id).await?.is_some();
+            Ok((actor, target_model))
+        }
+        None => Ok((accounts.lock_key_share(actor_id).await?.is_some(), None)),
     }
-    let tenant_id = join.tenant_id.to_string();
-    let tenant = lock_tenant_for_person_change(transaction, &tenant_id).await?;
+}
+
+async fn authorize_locked_org_actor(
+    transaction: &DatabaseTransaction,
+    auth: &OrgAddAuth<'_>,
+    tenant_id: &str,
+    tenant_name: &str,
+) -> Result<(), AddOrgPersonError> {
     let links = AccountPersonRepository {
         connection: transaction,
     };
     let actor = links
-        .lock_share(join.actor_account_id, join.tenant_id)
+        .lock_share(auth.actor_account_id, auth.tenant_id)
         .await?
         .ok_or(AddOrgPersonError::NotFound)?;
-    let person = person_by_id(transaction, &tenant_id, &actor.person_id.to_string())
+    let person = person_by_id(transaction, tenant_id, &actor.person_id.to_string())
         .await?
         .filter(|person| person.removed_at.is_none())
         .ok_or(AddOrgPersonError::NotFound)?;
-    if join.caller.tenant_id != tenant_id || join.caller.person_id() != person.id {
+    if auth.caller.tenant_id != tenant_id || auth.caller.person_id() != person.id {
         return Err(AddOrgPersonError::NotFound);
     }
-    if tenant_kind(transaction, &tenant_id).await? == TenantKind::Personal {
-        return Err(AddOrgPersonError::PersonalNamespace { name: tenant.name });
+    if tenant_kind(transaction, tenant_id).await? == TenantKind::Personal {
+        return Err(AddOrgPersonError::PersonalNamespace {
+            name: tenant_name.to_owned(),
+        });
     }
-    if join.caller.tenant_kind != TenantKind::Org {
+    if auth.caller.tenant_kind != TenantKind::Org {
         return Err(AddOrgPersonError::NotFound);
     }
     if actor.role.as_deref() != Some(OrgRole::Admin.as_str()) {
         return Err(AddOrgPersonError::RoleNotAllowed {
-            tenant_name: tenant.name,
+            tenant_name: tenant_name.to_owned(),
         });
     }
     Ok(())
@@ -165,6 +274,25 @@ async fn add_target(
     write: &mut Write<'_>,
     join: &OrgPersonJoin,
 ) -> Result<Person, AddOrgPersonError> {
+    let target = OrgTargetJoin::builder()
+        .tenant_id(join.tenant_id)
+        .actor_account_id(join.actor_account_id)
+        .target_account_id(join.target_account_id)
+        .username(join.username.clone())
+        .name(join.name.clone())
+        .role(join.role)
+        .caller(&join.caller)
+        .build();
+    match join_org_target(write, &target).await? {
+        (SetupLinkJoined::Added(person), _) => Ok(person),
+        (SetupLinkJoined::AlreadyIn(_), _) => Err(AddOrgPersonError::AlreadyMember),
+    }
+}
+
+pub(crate) async fn join_org_target(
+    write: &mut Write<'_>,
+    join: &OrgTargetJoin<'_>,
+) -> Result<(SetupLinkJoined, Option<String>), AddOrgPersonError> {
     let links = AccountPersonRepository {
         connection: write.transaction(),
     };
@@ -187,7 +315,8 @@ async fn add_target(
         .await?
         .ok_or(AddOrgPersonError::NotFound)?;
         if person.removed_at.is_none() {
-            return Err(AddOrgPersonError::AlreadyMember);
+            write.finish_without_record();
+            return Ok((SetupLinkJoined::AlreadyIn(person), link.role.clone()));
         }
         (
             link.person_id,
@@ -207,7 +336,7 @@ async fn add_target(
         .person_id(id)
         .details(details)
         .new_link_role(join.role)
-        .caller(Some(&join.caller))
+        .caller(Some(join.caller))
         .has_link(link.is_some())
         .build();
     let person = add_linked_person(write, &input).await?;
@@ -218,5 +347,8 @@ async fn add_target(
         .set_role(join.target_account_id, join.tenant_id, join.role.as_str())
         .await?;
     }
-    Ok(person)
+    Ok((
+        SetupLinkJoined::Added(person),
+        Some(join.role.as_str().to_owned()),
+    ))
 }

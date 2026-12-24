@@ -190,6 +190,16 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn clear_adding_tenant(&self, id: Uuid) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::AddingTenantId, Expr::value(Option::<Uuid>::None))
+            .filter(Column::Id.eq(id))
+            .filter(Column::AddingTenantId.is_not_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn ids_page(&self, after: Option<Uuid>, limit: u64) -> Result<Vec<Uuid>, DbErr> {
         let mut query = Entity::find().select_only().column(Column::Id);
         if let Some(after) = after {

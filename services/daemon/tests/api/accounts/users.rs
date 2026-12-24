@@ -986,7 +986,7 @@ async fn assert_people_write_refusals(
     let alice_path = format!("{people}/{}", listed[0]["id"].as_str().unwrap());
     let bob_path = format!("{people}/{}", listed[1]["id"].as_str().unwrap());
     for (tokens, method, path, body, status, code, detail) in
-        people_write_refusal_cases(callers, &alice_path, &bob_path)
+        people_write_refusal_cases(callers, people, &alice_path, &bob_path)
     {
         let problem = assert_problem(
             request(server, tokens, method, &path, body).await,
@@ -1002,6 +1002,7 @@ async fn assert_people_write_refusals(
 
 fn people_write_refusal_cases<'a>(
     (owner, bob, agent): (&'a Value, &'a Value, &'a Value),
+    people: &str,
     alice_path: &str,
     bob_path: &str,
 ) -> [(
@@ -1012,10 +1013,20 @@ fn people_write_refusal_cases<'a>(
     StatusCode,
     &'static str,
     &'static str,
-); 5] {
+); 6] {
     let users_file = "Team's people come from its Users file, so remove them there.";
+    let users_file_add = "Team's people come from its Users file, so add them there.";
     let admins_only = "Only Team's admins change its people.";
     [
+        (
+            owner,
+            Method::POST,
+            people.to_owned(),
+            json!({"name": "Carol", "username": "carol"}),
+            StatusCode::CONFLICT,
+            "person.users_file",
+            users_file_add,
+        ),
         (
             owner,
             Method::DELETE,

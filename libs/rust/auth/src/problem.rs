@@ -713,6 +713,12 @@ pub(crate) const PERSON_SETUP_LINK_CHANGED: ErrorCode = ErrorCode {
     title: "Setup link changed",
     exit_code: 1,
 };
+pub(crate) const PERSON_USERNAME_REQUIRED: ErrorCode = ErrorCode {
+    code: "person.username_required",
+    status: 422,
+    title: "Username required",
+    exit_code: 2,
+};
 const PERSON_USERNAME_TAKEN: ErrorCode = ErrorCode {
     code: "person.username_taken",
     status: 409,
@@ -847,7 +853,7 @@ pub(crate) const TENANT_SLUG_LIMIT: ErrorCode = ErrorCode {
     title: "Slug limit",
     exit_code: 1,
 };
-const TENANT_SLUG_TAKEN: ErrorCode = ErrorCode {
+pub(crate) const TENANT_SLUG_TAKEN: ErrorCode = ErrorCode {
     code: "tenant.slug_taken",
     status: 409,
     title: "Slug taken",

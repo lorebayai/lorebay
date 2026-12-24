@@ -12,6 +12,42 @@ use crate::helpers::{
 use crate::network::{LOSE_PERSON_REMOVE, Proxy};
 
 #[tokio::test]
+async fn person_add_brings_back_removed_person() {
+    let server = removable_team().await;
+    let anna = person_id(&server, "anna").await;
+    assert_success(&server.run(&["person", "remove", "anna", "--yes"]).await);
+
+    let added = server.run(&["person", "add", "anna"]).await;
+    assert_success(&added);
+    let shown = String::from_utf8_lossy(&added.stdout);
+    assert_eq!(shown.trim(), "anna is in Team.");
+    assert!(!shown.contains("setup"));
+
+    let listed = server.run(&["person", "list", "--json"]).await;
+    assert_success(&listed);
+    let restored = list_items(&listed)
+        .into_iter()
+        .find(|person| person["username"] == "anna")
+        .unwrap_or_default();
+    assert_eq!(restored["id"], anna);
+    assert_eq!(restored["role"], "member");
+
+    let new_person = server
+        .run(&["person", "add", "Lee Park", "--username", "lee"])
+        .await;
+    assert_success(&new_person);
+    assert_eq!(
+        String::from_utf8_lossy(&new_person.stdout).trim(),
+        "Lee Park is in Team."
+    );
+
+    let unknown = server
+        .run(&["person", "add", "Unknown Person", "--json"])
+        .await;
+    assert_json_error(&unknown, 2, "person.username_required");
+}
+
+#[tokio::test]
 async fn person_remove_fails_when_name_is_shared() {
     let server = removable_team().await;
     let anna = person_id(&server, "anna").await;
