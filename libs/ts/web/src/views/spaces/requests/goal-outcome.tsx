@@ -42,14 +42,21 @@ export function goalOutcome(
     name,
   };
   const confirmed = decision === "confirm_goal";
+  const words = confirmed
+    ? "web.requests.resolved.goalConfirmed"
+    : "web.requests.resolved.goalNotYet";
   return {
     verb: confirmed ? "Confirmed" : "Not yet",
     actor: name || undefined,
     answer: "",
     // Empty, so a receipt doesn't say a second time where it was answered.
     channel: "",
-    message: confirmed
-      ? t("web.requests.resolved.goalConfirmed", values)
-      : t("web.requests.resolved.goalNotYet", { ...values, reason }),
+    message: t.markup(words, { ...values, reason, bdi: (text) => text }),
+    // A name or reason in the other direction keeps its own punctuation.
+    rich: t.rich(words, {
+      ...values,
+      reason,
+      bdi: (text) => <bdi>{text}</bdi>,
+    }),
   };
 }

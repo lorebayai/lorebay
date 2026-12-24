@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { ActivityKind, KindActor } from "@lorebay/ui/kind-mark";
 import type { InboxUpdate } from "../../../../api/notifications";
 import {
@@ -50,7 +51,7 @@ export type Activity = {
   updateId?: string;
   unread?: boolean;
   request?: Request;
-  state?: string;
+  state?: ReactNode;
   receiptKey?: string;
   receipt?: {
     verb: string;
@@ -120,7 +121,8 @@ export function requestActivity(
     request,
     state: !outcome
       ? "Waiting on you"
-      : (outcome.message ??
+      : (outcome.rich ??
+        outcome.message ??
         [outcome.verb, outcome.answer].filter(Boolean).join(" · ")),
     receipt:
       outcome && !held

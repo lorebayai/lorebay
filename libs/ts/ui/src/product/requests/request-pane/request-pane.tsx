@@ -185,7 +185,7 @@ export function RequestRef({
 }
 
 export type OutcomeLineProps = Omit<PartProps<"div">, "children"> & {
-  words: string;
+  words: ReactNode;
   detail?: string;
   action?: { label: string; run: () => void };
 };

@@ -529,12 +529,17 @@ export const GoalNotYet: Story = {
   ...scenario("goal-not-yet"),
   name: "Goal left open",
   play: async ({ canvas }) => {
-    // The row and the pane both give the whole sentence.
-    await expect(
-      canvas.getAllByText(
+    const sentences = canvas.getAllByText(
+      sentence(
         "You said not yet: “Northlight still needs a release.” · on the web",
       ),
-    ).toHaveLength(2);
+    );
+    // The row and the pane both give the whole sentence, with the reason isolated.
+    await expect(sentences).toHaveLength(2);
+    for (const drawn of sentences)
+      await expect(drawn.querySelector("bdi")).toHaveTextContent(
+        "Northlight still needs a release.",
+      );
   },
 };
 
@@ -738,6 +743,13 @@ export const OpenQuestionPhone: Story = {
   play: openQuestion,
 };
 
+/** Finds a sentence whose isolated values split it across elements. */
+function sentence(words: string) {
+  return (_: string, element: Element | null) =>
+    element?.textContent === words &&
+    [...element.children].every((child) => child.textContent !== words);
+}
+
 function claimedGoal(
   name: string,
   { checkForms, phone = false }: { checkForms: boolean; phone?: boolean },
@@ -785,7 +797,9 @@ function claimedGoal(
       );
       await expect(
         await canvas.findAllByText(
-          "You said not yet: “Two commands have no page yet.” · on the web",
+          sentence(
+            "You said not yet: “Two commands have no page yet.” · on the web",
+          ),
         ),
       ).not.toHaveLength(0);
       await expect(

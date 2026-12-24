@@ -183,7 +183,9 @@ export function RequestDetail({
     />
   ) : outcome ? (
     <OutcomeLine
-      words={outcome.message ?? `${outcome.verb} ${outcome.answer}`}
+      words={
+        outcome.rich ?? outcome.message ?? `${outcome.verb} ${outcome.answer}`
+      }
       action={onUndo && { label: "Undo", run: onUndo }}
     />
   ) : undefined;

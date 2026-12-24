@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Translate } from "@lorebay/ui/messages";
 import { requestAddress } from "@lorebay/ui/request-address";
 import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
@@ -178,12 +179,14 @@ export type Outcome = {
   actor?: string;
   channel?: string;
   message?: string;
+  /** `message` with its quoted values isolated, for drawing. */
+  rich?: ReactNode;
 };
 
 export type HeldPick = { until: number };
 
 export type Receipt = {
-  words: string;
+  words: ReactNode;
   detail?: string;
   when: string;
   trail?: {

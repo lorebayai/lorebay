@@ -1267,6 +1267,7 @@ export function InboxStory({
                 answer,
                 message: closed?.message ?? details?.reason ?? details?.message,
                 channel: closed?.channel,
+                rich: closed?.rich,
               },
               {
                 version: details?.version ?? binding.version,
