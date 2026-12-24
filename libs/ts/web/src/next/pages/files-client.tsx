@@ -32,6 +32,7 @@ import {
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { useAppRefresh } from "../../shell/navigation";
 import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
+import { workState } from "../../views/spaces/files/file-view/work-state";
 import { FilesPageView } from "../../views/spaces/files/files-page/files-page-view";
 import { ageText } from "../../views/spaces/requests/request";
 import {
@@ -537,18 +538,20 @@ export function FilesClient({
               const coverKind = file.link
                 ? ("link" as const)
                 : fileNameKind(file.title);
-              const detail = file.link
-                ? [linkHost(file.link.address), file.summary]
-                    .filter(Boolean)
-                    .join(" · ")
-                : [
-                    file.size !== undefined
-                      ? sizeText(locale, file.size)
-                      : undefined,
-                    file.summary,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
+              const work = workState(file.state);
+              const detail = [
+                work && `W${work.slice(1)}`,
+                ...(file.link
+                  ? [linkHost(file.link.address)]
+                  : [
+                      file.size !== undefined
+                        ? sizeText(locale, file.size)
+                        : undefined,
+                    ]),
+                file.summary,
+              ]
+                .filter(Boolean)
+                .join(" · ");
               const unscanned = !file.link && file.scanned === false;
               return {
                 id: file.id,

@@ -112,6 +112,7 @@ import type {
 import css from "./file-view.module.css";
 
 import { fileRoutes, fileSource, tombstoneWords } from "./file-record";
+import { workState } from "./work-state";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 
 export interface FileViewProps extends SceneNavigation {
@@ -926,6 +927,7 @@ function FileRecordView({
                 : undefined,
               showVersions ? `File v${String(copy.number)}` : undefined,
               copy.verdict,
+              workState(copy.state),
             ]
               .filter(Boolean)
               .join(" · "),
@@ -1228,7 +1230,7 @@ function FileRecordView({
                 title={
                   version.deleted
                     ? `File v${String(version.number)} deleted`
-                    : `File v${String(version.number)}${version.result ? ` · in result ${String(version.result)}, ${version.verdict ?? ""}` : version.state ? ` · ${version.state}` : ""}`
+                    : `File v${String(version.number)}${version.result ? ` · in result ${String(version.result)}, ${version.verdict ?? ""}` : version.state ? ` · ${workState(version.state) ?? version.state}` : ""}`
                 }
                 reason={
                   <span className={css.versionFacts}>
@@ -1777,7 +1779,7 @@ function FileRecordView({
                   />
                 )}
                 {showVersions && !comparing && copy.state && (
-                  <Dot word={copy.state} />
+                  <Dot word={workState(copy.state) ?? copy.state} />
                 )}
                 {scanNotice}
                 {showLegend && (
