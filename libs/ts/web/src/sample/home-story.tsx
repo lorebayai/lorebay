@@ -481,7 +481,7 @@ function HomeScenario({
         .length,
     })),
     namespace:
-      state === "personal-empty"
+      state === "personal-empty" || state === "connect-ai"
         ? {
             name: world.me.name,
             initial: world.me.initial,

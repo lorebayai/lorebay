@@ -80,17 +80,19 @@ async function readStart(address: string, namespace: PageNamespace) {
     await getLocale(),
   );
   // A Host's banner may resolve to nothing, so only the resolved value says whether one shows.
-  if (filled(await host.slots.inboxBanner?.(ctx))) return undefined;
-  const connect = await readConnect(address, namespace);
-  return (
-    connect && {
-      connect,
-      inboxEmpty:
-        connect.state.kind === "card"
-          ? host.slots.inboxEmpty?.(ctx)
-          : undefined,
-    }
+  const banner = await attempt(address, true, async () =>
+    host.slots.inboxBanner?.(ctx),
   );
+  // Unread, it may hold an invitation that the card would hide.
+  if (!banner.ok || filled(banner.value)) return undefined;
+  const connect = await readConnect(address, namespace);
+  // The states after these speak for the Inbox.
+  if (connect?.state.kind !== "card" && connect?.state.kind !== "next")
+    return undefined;
+  const line = await attempt(address, connect.state.kind === "card", async () =>
+    host.slots.inboxEmpty?.(ctx),
+  );
+  return { connect, inboxEmpty: line.ok ? line.value : undefined };
 }
 
 async function readPage(address: string) {
@@ -132,8 +134,12 @@ async function readPage(address: string) {
     mode === "no-space" && !directory.length
       ? await readContact(address, namespace.slug)
       : undefined;
+  // A personal Home without personal spaces lists Inbox updates, with no place for the card.
   const start =
-    mode === "ready" ? undefined : await readStart(address, namespace);
+    mode === "no-space" ||
+    (mode === "personal" && isReleased("personal_spaces", frame.released))
+      ? await readStart(address, namespace)
+      : undefined;
   return {
     namespace: {
       id: namespace.id,

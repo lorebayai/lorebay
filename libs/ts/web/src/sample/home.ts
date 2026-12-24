@@ -270,6 +270,8 @@ const noActionStates = [
   "ask-owner",
   "ask-long-name",
   "personal-empty",
+  "connect-ai",
+  "connect-ai-org",
   "loading",
 ];
 export const initialEdit = [
@@ -384,6 +386,8 @@ export function sampleHomeData(state: keyof typeof states) {
     "ask-owner",
     "ask-long-name",
     "personal-empty",
+    "connect-ai",
+    "connect-ai-org",
   ].includes(state);
   const accessibleSpaces = spaces
     .filter(

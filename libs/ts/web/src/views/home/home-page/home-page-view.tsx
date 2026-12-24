@@ -2301,7 +2301,9 @@ function HomePageContent({
                 />
               )}
             {noSpace ? (
-              (emptyCard ?? (
+              filled(emptyCard) ? (
+                emptyCard
+              ) : (
                 <PageListState
                   title={sentence.greeting}
                   line={
@@ -2336,7 +2338,7 @@ function HomePageContent({
                     ) : undefined
                   }
                 />
-              ))
+              )
             ) : loading ? (
               <div
                 role="status"
