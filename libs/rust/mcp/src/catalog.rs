@@ -246,7 +246,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         list_tasks(),
         tool(
             ToolName::GetTask,
-            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
+            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason, files with each registering agent and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
             paged(
                 json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
             ),
@@ -353,7 +353,7 @@ fn add_checkpoint() -> (ToolName, Tool) {
 fn claim_task() -> (ToolName, Tool) {
     tool(
         ToolName::ClaimTask,
-        "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim changes nothing. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. Claiming a blocked task succeeds.",
+        "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim changes nothing. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds.",
         json!({"task_id":{"type":"string"}}),
         &["task_id"],
         false,
@@ -460,18 +460,17 @@ fn task_list_properties() -> Value {
 fn upload_agent_file() -> (ToolName, Tool) {
     tool(
         ToolName::UploadAgentFile,
-        "Store a file on a task, in one call or two. To start, pass task_id, name, description and size, the file's exact bytes (at most 100 MB). For a file up to 1 MiB, also pass content with encoding utf-8 or base64: the file is complete when the call answers. Otherwise the answer holds a store's id and its upload address. POST each part to upload with &offset= and the number of bytes already sent, as application/octet-stream, with the MCP bearer token; a part is at most 8 MiB, and every part before the last is whole 64 KiB frames and at least 5 MiB. Then call upload_file again with store_id and sent, the declared size. The start and the report are two writes, each with its own idempotency_key. The server requires exactly those bytes, and repeating the report changes nothing. Before committing, it scans raw text and PDF text for secrets: file.secret_found names the line or PDF page; file.scan_unfinished explains unreadable text. Refusals end the store and remove its bytes. File results carry scanned; Office and other kinds stay unscanned. Only the holder of a working or waiting task may start or publish a file; completed reports replay without publishing again.",
+        "Save a file on a task you hold. At most 1 MiB: pass task_id, name, description, content and encoding (utf-8 or base64), and it is saved. Bigger, up to 100 MB: pass task_id, name, description and size, the file's exact bytes, and no content. The answer has an id and upload, an address that needs no token and works until expires_at, for this file alone. Send the bytes there: curl -H 'Content-Type: application/octet-stream' --data-binary @FILE 'UPLOAD&offset=0'. Over 8 MiB, run split -b 8M and send the parts in order, offset being the bytes already sent. A part before the last is at least 5 MiB and whole 64 KiB blocks. Then call upload_file with only store_id and a new idempotency_key; repeating that changes nothing. Text and PDF are scanned for secrets: file.secret_found names the line or page, file.scan_unfinished says what could not be read, and a refusal removes the bytes. Office and other kinds stay unscanned.",
         json!({
             "task_id":{"type":"string"},
             "name":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Nonempty file name, at most 255 UTF-8 bytes."},
             "description":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_SUMMARY_MAX_CHARACTERS},
-            "size":{"type":"integer", "minimum":0},
+            "size":{"type":"integer", "minimum":0, "description":"The file's exact bytes. Only without content."},
             "role":{"type":"string", "enum":["requested", "supporting"], "default":"requested"},
             "text":{"type":"string", "description":"A text rendition of an image."},
             "content":{"type":"string", "description":"The whole file, at most 1 MiB decoded."},
             "encoding":{"type":"string", "enum":["utf-8", "base64"]},
-            "store_id":{"type":"string", "description":"The id a start returned; pass it with sent."},
-            "sent":{"type":"integer", "minimum":0}
+            "store_id":{"type":"string", "description":"The id a start returned, passed alone once its bytes are sent."}
         }),
         &[],
         false,

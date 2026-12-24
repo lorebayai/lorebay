@@ -16,6 +16,7 @@ use tokio::time::{Duration, sleep, timeout};
 
 use helpers::{complete, content, prepare, register, registration};
 
+mod address;
 mod download;
 pub(crate) mod helpers;
 pub(crate) mod records;
@@ -638,7 +639,6 @@ async fn assert_inline_refusals(server: &Server, agent: &Value, task: &Value) {
         (json!({"content":"x"}), "encoding"),
         (json!({"encoding":"utf-8"}), "content"),
         (json!({"content":"x","encoding":"hex"}), "encoding"),
-        (json!({"content":"long","encoding":"utf-8"}), "content"),
     ] {
         let mut body = json!({"name":"bad.txt","size":1,"description":"Invalid inline"});
         body.as_object_mut()

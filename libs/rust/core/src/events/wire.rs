@@ -599,6 +599,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeSpaceLayout => "ChangeSpaceLayout",
         WriteOperation::ChangeSpaceTemplate => "ChangeSpaceTemplate",
         WriteOperation::RestoreSpaceLayout => "RestoreSpaceLayout",
+        WriteOperation::HideSetupCard => "HideSetupCard",
+        WriteOperation::DismissSetupCard => "DismissSetupCard",
         WriteOperation::ChangeTask => "ChangeTask",
         WriteOperation::ChangeTenant => "ChangeTenant",
         WriteOperation::ClaimTask => "ClaimTask",
@@ -790,7 +792,9 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         | WriteOperation::RestoreHomeLayout
         | WriteOperation::ChangeSpaceLayout
         | WriteOperation::ChangeSpaceTemplate
-        | WriteOperation::RestoreSpaceLayout => None,
+        | WriteOperation::RestoreSpaceLayout
+        | WriteOperation::HideSetupCard
+        | WriteOperation::DismissSetupCard => None,
         WriteOperation::MarkUnusedAgentSignIn => None,
         WriteOperation::OkAgent => Some(AGENT_OK_GIVEN),
         WriteOperation::WithdrawPersonRequest | WriteOperation::WithdrawRequest => {
@@ -914,6 +918,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeSpaceLayout
         | WriteOperation::ChangeSpaceTemplate
         | WriteOperation::RestoreSpaceLayout
+        | WriteOperation::HideSetupCard
+        | WriteOperation::DismissSetupCard
         | WriteOperation::AddComment
         | WriteOperation::AddMember
         | WriteOperation::AddPerson

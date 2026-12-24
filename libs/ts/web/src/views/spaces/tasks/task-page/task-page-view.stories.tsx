@@ -931,6 +931,28 @@ export const WorkingPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const Subtasks: Story = {
+  name: "Working · sub-tasks",
+  args: { state: "subtasks" },
+};
+
+export const SubtasksPhone: Story = {
+  name: "Working · sub-tasks on a phone",
+  args: { state: "subtasks", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const SubTask: Story = {
+  name: "Planned · sub-task",
+  args: { state: "sub-task" },
+};
+
+export const SubTaskPhone: Story = {
+  name: "Planned · sub-task on a phone",
+  args: { state: "sub-task", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const WorkingSteps: Story = {
   name: "Working · steps",
   args: { state: "working-steps" },

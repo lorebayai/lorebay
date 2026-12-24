@@ -174,6 +174,7 @@ export type AgentViewRecord = {
     role: string;
     mark?: ReactNode;
     href?: string;
+    onRemove?: () => void;
   }[];
   privateSpacesCount?: number;
   spaceCount: string;
@@ -464,208 +465,243 @@ function AgentRecordCards({
               ))}
           </Card>
         )}
-        <Card className={layout.work}>
-          <CardTitle>Work</CardTitle>
-          <div className={layout.spread}>
-            <AgentWorkLink
-              task={identity.task}
-              line={identity.line}
-              navigation={navigation}
-            />
-            <span className={layout.line}>
-              <AgentStatus
-                label={record.workWord}
-                tone={statusTones[identity.status]}
-              />{" "}
-              <bdi>{record.workAge}</bdi>
-            </span>
-          </div>
-          {identity.outcome && <p dir="auto">{identity.outcome}</p>}
-          {prompt && (
-            <div className={layout.line}>
-              <AgentPromptCopy
-                variant="ghost"
-                text={prompt}
-                label="Copy a follow-up prompt"
+        {!record.disconnected && (
+          <Card className={layout.work}>
+            <CardTitle>Work</CardTitle>
+            <div className={layout.spread}>
+              <AgentWorkLink
+                task={identity.task}
+                line={identity.line}
+                navigation={navigation}
               />
-              {record.workPromptLink && workPromptHref && (
-                <Button
-                  variant="ghost"
-                  trailingIcon={ChevronRight}
-                  render={<a href={workPromptHref} />}
-                  onClick={(event) => {
-                    followRouteLink(
-                      event,
-                      workPromptHref,
-                      navigation.onNavigate,
-                    );
-                  }}
-                >
-                  {record.workPromptLink.label}
-                </Button>
-              )}
+              <span className={layout.line}>
+                <AgentStatus
+                  label={record.workWord}
+                  tone={statusTones[identity.status]}
+                />{" "}
+                <bdi>{record.workAge}</bdi>
+              </span>
             </div>
-          )}
-        </Card>
+            {identity.outcome && <p dir="auto">{identity.outcome}</p>}
+            {prompt && (
+              <div className={layout.line}>
+                <AgentPromptCopy
+                  variant="ghost"
+                  text={prompt}
+                  label="Copy a follow-up prompt"
+                />
+                {record.workPromptLink && workPromptHref && (
+                  <Button
+                    variant="ghost"
+                    trailingIcon={ChevronRight}
+                    render={<a href={workPromptHref} />}
+                    onClick={(event) => {
+                      followRouteLink(
+                        event,
+                        workPromptHref,
+                        navigation.onNavigate,
+                      );
+                    }}
+                  >
+                    {record.workPromptLink.label}
+                  </Button>
+                )}
+              </div>
+            )}
+          </Card>
+        )}
       </div>
       <Card className={layout.facts}>
-        <CardTitle>
-          Spaces <small>{record.spaceCount}</small>
-        </CardTitle>
-        {record.spaces.length > 0 ? (
-          record.spaces.map((space) => {
-            const href = allowedRouteHref(
-              base,
-              navigation,
-              space.href,
-              "space",
-              { spaceId: space.id },
-            );
-            return (
-              <AgentMembership
-                key={space.id}
-                name={space.name}
-                mark={space.mark}
-                role={space.role}
-                action={
-                  href && (
-                    <IconButton
-                      label={`Open ${space.name}`}
-                      icon={ChevronRight}
-                      size={phone ? "touch" : "md"}
-                      render={<a href={href} />}
-                      onClick={(event) => {
-                        followRouteLink(event, href, navigation.onNavigate);
-                      }}
-                    />
-                  )
-                }
-              />
-            );
-          })
-        ) : !record.privateSpacesCount ? (
-          <p>No spaces connected</p>
-        ) : null}
-        {record.privateSpacesCount ? (
-          <p className={styles.note}>
-            {record.privateSpacesCount === 1
-              ? "1 private space"
-              : `${String(record.privateSpacesCount)} private spaces`}
-          </p>
-        ) : null}
-        {record.onAddSpace && (
-          <Button
-            variant="ghost"
-            size="page-action"
-            leadingIcon={Copy}
-            onClick={record.onAddSpace}
-          >
-            Copy a space’s prompt
-          </Button>
-        )}
-        <CardTitle>
-          Sign-ins <small>{record.signInCount}</small>
-        </CardTitle>
-        {record.signIns.length ? (
-          record.signIns.map((tool) => (
-            <AgentSignInRecord
-              key={tool.id}
-              name={tool.name}
-              harness={tool.harness ?? identity.harness}
-              summary={tool.summary}
-              detail={
-                <>
-                  {signInDetail(tool.detail, tool.personalContext)}
-                  {tool.pluginRequest && (
-                    <span className={styles.signInPlugin}>
-                      <PluginHint request={tool.pluginRequest} phone={phone} />
-                    </span>
-                  )}
-                </>
-              }
-              labelExtra={
-                tool.unverified ? (
-                  <span className={styles.signInTag}>
-                    <InfoTip
-                      label="unverified"
-                      triggerLabel={`About unverified mark for ${tool.name}`}
-                      description={
-                        tool.strength === "self_described"
-                          ? "Self-described by the tool, not verified. Lorebay shows the name the tool sends."
-                          : "Declared by the tool, not verified. Lorebay shows the name and version the tool sends."
-                      }
-                      presentation={phone ? "sheet" : "popover"}
-                    />
-                  </span>
-                ) : undefined
-              }
-              hintExtra={
-                tool.shared ? (
-                  <span className={styles.signInTag}>
-                    <InfoTip
-                      label={tool.shared.label}
-                      triggerLabel={`About shared sign-in for ${tool.name}`}
-                      description={tool.shared.description}
-                      action={
-                        tool.shared.onDisconnect
-                          ? {
-                              label: "Disconnect this tool…",
-                              onClick: tool.shared.onDisconnect,
-                            }
-                          : undefined
-                      }
-                      presentation={phone ? "sheet" : "popover"}
-                    />
-                  </span>
-                ) : undefined
-              }
-              iconAction={Boolean(tool.onOpen && !tool.openLabel)}
-              action={
-                tool.onOpen ? (
-                  tool.openLabel ? (
-                    <Button
-                      size={phone ? "touch" : "md"}
-                      variant="secondary"
-                      onClick={tool.onOpen}
-                    >
-                      {tool.openLabel}
-                    </Button>
-                  ) : (
-                    <IconButton
-                      label={`Open ${tool.name} sign-in, ${tool.detail}`}
-                      icon={ChevronRight}
-                      size={phone ? "touch" : "md"}
-                      onClick={tool.onOpen}
-                    />
-                  )
-                ) : undefined
-              }
-            />
-          ))
-        ) : (
-          <p>No sign-ins connected</p>
-        )}
-        {record.signInHistory?.length ? (
-          <details className={styles.fold}>
-            <summary>Disconnected sign-ins</summary>
-            {record.signInHistory.map(({ id, name, detail }) => (
-              <p key={id}>
-                {name} · {detail}
+        {!record.disconnected && (
+          <>
+            <CardTitle>
+              Spaces <small>{record.spaceCount}</small>
+            </CardTitle>
+            {record.spaces.length > 0 ? (
+              record.spaces.map((space) => {
+                const href = allowedRouteHref(
+                  base,
+                  navigation,
+                  space.href,
+                  "space",
+                  { spaceId: space.id },
+                );
+                return (
+                  <AgentMembership
+                    key={space.id}
+                    name={space.name}
+                    mark={space.mark}
+                    role={space.role}
+                    action={
+                      (href || space.onRemove) && (
+                        <>
+                          {space.onRemove && (
+                            <Menu presentation={phone ? "sheet" : "popover"}>
+                              <MenuTrigger
+                                render={
+                                  <IconButton
+                                    icon={Ellipsis}
+                                    size={phone ? "touch" : "md"}
+                                    label={`Actions for ${space.name}`}
+                                  />
+                                }
+                              />
+                              <MenuContent align="end">
+                                <MenuItem onSelect={space.onRemove}>
+                                  Remove from this space…
+                                </MenuItem>
+                              </MenuContent>
+                            </Menu>
+                          )}
+                          {href && (
+                            <IconButton
+                              label={`Open ${space.name}`}
+                              icon={ChevronRight}
+                              size={phone ? "touch" : "md"}
+                              render={<a href={href} />}
+                              onClick={(event) => {
+                                followRouteLink(
+                                  event,
+                                  href,
+                                  navigation.onNavigate,
+                                );
+                              }}
+                            />
+                          )}
+                        </>
+                      )
+                    }
+                  />
+                );
+              })
+            ) : !record.privateSpacesCount ? (
+              <p>No spaces connected</p>
+            ) : null}
+            {record.privateSpacesCount ? (
+              <p className={styles.note}>
+                {record.privateSpacesCount === 1
+                  ? "1 private space"
+                  : `${String(record.privateSpacesCount)} private spaces`}
               </p>
-            ))}
-          </details>
-        ) : null}
-        {record.unattended && (
-          <details className={styles.fold}>
-            <summary>Advanced</summary>
-            <Button
-              variant="ghost"
-              size="page-action"
-              onClick={record.unattended}
-            >
-              Add an unattended run
-            </Button>
-          </details>
+            ) : null}
+            {record.onAddSpace && (
+              <Button
+                variant="ghost"
+                size="page-action"
+                leadingIcon={Copy}
+                onClick={record.onAddSpace}
+              >
+                Copy a space’s prompt
+              </Button>
+            )}
+            <CardTitle>
+              Sign-ins <small>{record.signInCount}</small>
+            </CardTitle>
+            {record.signIns.length ? (
+              record.signIns.map((tool) => (
+                <AgentSignInRecord
+                  key={tool.id}
+                  name={tool.name}
+                  harness={tool.harness ?? identity.harness}
+                  summary={tool.summary}
+                  detail={
+                    <>
+                      {signInDetail(tool.detail, tool.personalContext)}
+                      {tool.pluginRequest && (
+                        <span className={styles.signInPlugin}>
+                          <PluginHint
+                            request={tool.pluginRequest}
+                            phone={phone}
+                          />
+                        </span>
+                      )}
+                    </>
+                  }
+                  labelExtra={
+                    tool.unverified ? (
+                      <span className={styles.signInTag}>
+                        <InfoTip
+                          label="unverified"
+                          triggerLabel={`About unverified mark for ${tool.name}`}
+                          description={
+                            tool.strength === "self_described"
+                              ? "Self-described by the tool, not verified. Lorebay shows the name the tool sends."
+                              : "Declared by the tool, not verified. Lorebay shows the name and version the tool sends."
+                          }
+                          presentation={phone ? "sheet" : "popover"}
+                        />
+                      </span>
+                    ) : undefined
+                  }
+                  hintExtra={
+                    tool.shared ? (
+                      <span className={styles.signInTag}>
+                        <InfoTip
+                          label={tool.shared.label}
+                          triggerLabel={`About shared sign-in for ${tool.name}`}
+                          description={tool.shared.description}
+                          action={
+                            tool.shared.onDisconnect
+                              ? {
+                                  label: "Disconnect this tool…",
+                                  onClick: tool.shared.onDisconnect,
+                                }
+                              : undefined
+                          }
+                          presentation={phone ? "sheet" : "popover"}
+                        />
+                      </span>
+                    ) : undefined
+                  }
+                  iconAction={Boolean(tool.onOpen && !tool.openLabel)}
+                  action={
+                    tool.onOpen ? (
+                      tool.openLabel ? (
+                        <Button
+                          size={phone ? "touch" : "md"}
+                          variant="secondary"
+                          onClick={tool.onOpen}
+                        >
+                          {tool.openLabel}
+                        </Button>
+                      ) : (
+                        <IconButton
+                          label={`Open ${tool.name} sign-in, ${tool.detail}`}
+                          icon={ChevronRight}
+                          size={phone ? "touch" : "md"}
+                          onClick={tool.onOpen}
+                        />
+                      )
+                    ) : undefined
+                  }
+                />
+              ))
+            ) : (
+              <p>No sign-ins connected</p>
+            )}
+            {record.signInHistory?.length ? (
+              <details className={styles.fold}>
+                <summary>Disconnected sign-ins</summary>
+                {record.signInHistory.map(({ id, name, detail }) => (
+                  <p key={id}>
+                    {name} · {detail}
+                  </p>
+                ))}
+              </details>
+            ) : null}
+            {record.unattended && (
+              <details className={styles.fold}>
+                <summary>Advanced</summary>
+                <Button
+                  variant="ghost"
+                  size="page-action"
+                  onClick={record.unattended}
+                >
+                  Add an unattended run
+                </Button>
+              </details>
+            )}
+          </>
         )}
         <CardTitle>About {identity.name}</CardTitle>
         <FactList
@@ -681,11 +717,15 @@ function AgentRecordCards({
                   {identity.vendor}
                 </span>
               ),
-              detail: strengthLabel(
-                record.vendorStrength,
-                identity.usage?.verified,
-              ),
-              figure: record.onVendor && (
+              detail: record.disconnected
+                ? identity.usage?.verified
+                  ? undefined
+                  : "unverified"
+                : strengthLabel(
+                    record.vendorStrength,
+                    identity.usage?.verified,
+                  ),
+              figure: record.onVendor && !record.disconnected && (
                 <IconButton
                   icon={ChevronRight}
                   label={`About ${identity.vendor}`}

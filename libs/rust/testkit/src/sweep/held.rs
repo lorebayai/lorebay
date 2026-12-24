@@ -165,6 +165,8 @@ async fn refused_person_writes(
                 | "ChangeSpaceLayout"
                 | "ChangeSpaceTemplate"
                 | "RestoreSpaceLayout"
+                | "HideSetupCard"
+                | "DismissSetupCard"
                 | "NotMeKnowledge"
                 | "DismissKnowledge"
                 | "SetGoal"

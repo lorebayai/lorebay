@@ -555,6 +555,16 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(rows)
     }
 
+    pub async fn child_ids(&self, parent: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::ParentId.eq(parent))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     async fn open_under_goal_with(
         &self,
         goal_id: Uuid,

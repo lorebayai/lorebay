@@ -533,39 +533,38 @@ impl Server {
         response.json().await.unwrap()
     }
 
-    /// Approves in the person's signed-in browser, the one place an Approval counts from.
-    pub async fn web_approve(&self, space: &str, key: &str) -> Value {
+    /// The access token of a new browser session.
+    pub async fn web_session(&self, username: &str) -> String {
         let person = self
             .internal_json(
                 Method::POST,
                 "/v1/me/sessions",
-                json!({"method": "password", "login": &self.username, "password": PASSWORD}),
+                json!({"method": "password", "login": username, "password": PASSWORD}),
                 None,
             )
             .await;
+        person["access_token"].as_str().unwrap().to_owned()
+    }
+
+    /// Approves in the person's signed-in browser, the one place an Approval counts from.
+    pub async fn web_approve(&self, space: &str, key: &str) -> Value {
+        let person = self.web_session(&self.username).await;
         self.internal_json(
             Method::POST,
             &format!("/v1/namespaces/team/spaces/{space}/requests/{key}/approve"),
             json!({}),
-            person["access_token"].as_str(),
+            Some(&person),
         )
         .await
     }
 
     pub async fn web_decide_agent(&self, agent: &str, space: &str, decision: &str) -> Value {
-        let person = self
-            .internal_json(
-                Method::POST,
-                "/v1/me/sessions",
-                json!({"method": "password", "login": &self.username, "password": PASSWORD}),
-                None,
-            )
-            .await;
+        let person = self.web_session(&self.username).await;
         self.internal_json(
             Method::POST,
             &format!("/v1/namespaces/team/agents/{agent}/{decision}"),
             json!({"space": space}),
-            person["access_token"].as_str(),
+            Some(&person),
         )
         .await
     }

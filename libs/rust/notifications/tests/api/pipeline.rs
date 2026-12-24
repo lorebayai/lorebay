@@ -22,6 +22,7 @@ use lorebay_core::{
 use lorebay_database::{Database, DatabaseTimeout};
 use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
+use lorebay_messages::AccountLanguage;
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, CurrentNotification, EmailLookup, EmailPace, EmailRule,
     IdenticalAsk, InboxQuery, NOTIFICATIONS_CONSUMER, NoNotifier, NotificationCandidate,
@@ -259,6 +260,13 @@ impl RecipientDirectory for Directory {
             .copied()
             .filter(|id| self.deleting.contains(id))
             .collect())))
+    }
+
+    fn languages<'a>(
+        &'a self,
+        _accounts: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountLanguage>>> {
+        Box::pin(ready(Ok(HashMap::new())))
     }
 
     fn time_zones<'a>(

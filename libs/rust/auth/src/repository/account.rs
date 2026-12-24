@@ -257,6 +257,20 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
             .await
     }
 
+    /// Each account's ID, chosen language tag and detected language tag.
+    pub async fn languages_by_ids(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Option<String>, Option<String>)>, DbErr> {
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::Language, Column::LanguageDetected])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn email_rows_by_ids(&self, ids: &[Uuid]) -> Result<Vec<AccountEmailRow>, DbErr> {
         let query = Query::select()
             .columns([

@@ -321,6 +321,14 @@ pub struct Task {
     /// The tasks this one blocks, under the same rules; at most 100, lowest ID first.
     #[builder(default = Vec::new())]
     pub blocks: Vec<TaskLink>,
+    /// The tasks planned under this one that its reader can read, open ones first; loaded for single-task reads.
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subtasks: Vec<TaskLink>,
+    /// How many more sub-tasks there are than `subtasks` names, such as "and 3 more".
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more_subtasks: Option<String>,
     #[builder(default = Vec::new())]
     pub knowledge: Vec<TaskKnowledgeLink>,
     pub state: TaskState,

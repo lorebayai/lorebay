@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, CaseStatement, Cond, Expr, ExprTrait, Func, IntoColumnRef, IntoIden, JoinType, LockType,
-    Order, Query, SelectStatement, WindowStatement,
+    NullOrdering, Order, Query, SelectStatement, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
@@ -302,6 +302,25 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .exec(self.connection)
             .await?;
         Ok(())
+    }
+
+    /// The person's active agent in the namespace: one in `here` first, then the latest admitted.
+    pub async fn sponsored_agent(
+        &self,
+        (tenant, person): (Uuid, Uuid),
+        here: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::AccountId.eq(person))
+            .filter(Column::AgentId.is_not_null())
+            .filter(Column::State.eq("active"))
+            .filter(addressable_space((Entity, Column::SpaceId)))
+            .order_by_desc(Column::SpaceId.eq(here))
+            .order_by_with_nulls(Column::AdmittedAt, Order::Desc, NullOrdering::Last)
+            .order_by_asc(Column::Id)
+            .one(self.connection)
+            .await
     }
 
     pub async fn by_agent(&self, space: Uuid, agent: Uuid) -> Result<Option<Model>, DbErr> {

@@ -17,6 +17,7 @@ use lorebay_http::{
     RouteCall, RunKey, WriteOutcome, claim_write, find_outcome, find_unresolved_outcome,
     idempotency_layer, server_internal,
 };
+use lorebay_messages::Message;
 use lorebay_problem::ProblemDocument;
 use lorebay_server::AppState;
 use lorebay_storage::{ErasureRecord, Scope, ScopeKind, covering_tombstones, journal_entry};
@@ -111,7 +112,7 @@ pub(super) async fn deletion_preview(
         files: preview.counts.files,
         people: preview.counts.people,
         agents: preview.counts.agents,
-        lines: preview.host.lines,
+        lines: preview.host.lines.iter().map(Message::english).collect(),
         refusal: preview.host.refusal.map(|refusal| refusal.code.to_owned()),
     }))
 }

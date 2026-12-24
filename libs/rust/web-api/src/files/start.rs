@@ -35,8 +35,8 @@ use crate::times::api_time;
 #[serde(deny_unknown_fields)]
 pub(super) struct StartRequest {
     name: String,
-    /// Declared size in bytes, up to 100,000,000.
-    size: u64,
+    /// The file's size in bytes, up to 100,000,000. Required without `content`, and ignored with it.
+    size: Option<u64>,
     #[serde(default)]
     #[schema(value_type = ApiAgentFileRole, default = "requested")]
     role: AgentFileRole,
@@ -192,17 +192,15 @@ impl StartRequest {
                 "Send this file's bytes to the upload address.",
             ));
         }
-        if bytes.len() as u64 != self.size {
-            return Err(ApiProblem::invalid(
-                "content",
-                "invalid",
-                "Decoded content must match size.",
-            ));
-        }
         Ok(Some(bytes))
     }
 
-    fn file(self) -> Result<NewAgentFileStore, ApiProblem> {
+    /// The file this start declares; `content` it came with is counted for its size.
+    fn file(self, content: Option<&[u8]>) -> Result<NewAgentFileStore, ApiProblem> {
+        let counted = content.map(|bytes| bytes.len() as u64);
+        let size = counted.or(self.size).ok_or_else(|| {
+            ApiProblem::invalid("size", "required", "`size` is required without content.")
+        })?;
         let file = NewAgentFile::builder()
             .file_name(
                 AgentFileName::try_from(self.name)
@@ -221,10 +219,7 @@ impl StartRequest {
                     .map_err(|error| ApiProblem::invalid("text", "invalid", error.to_string()))?,
             )
             .build();
-        Ok(NewAgentFileStore {
-            file,
-            size: self.size,
-        })
+        Ok(NewAgentFileStore { file, size })
     }
 }
 
@@ -243,7 +238,7 @@ impl StartRequest {
     request_body(
         content = StartRequest,
         content_type = "application/json",
-        description = "Supply content and encoding together for an inline upload. Encoding is utf-8 or base64. The decoded bytes must match size and fit within 1 MiB. Capture defaults to false. Evidence copies are unavailable."
+        description = "Supply content and encoding together for an inline upload. Encoding is utf-8 or base64. The decoded bytes must fit within 1 MiB, and the server counts them. Without content, supply size. Capture defaults to false. Evidence copies are unavailable."
     ),
     responses(
         (status = 201, description = "An open store for a streamed upload, or the completed file for inline content.", body = StartAnswer),
@@ -279,7 +274,7 @@ pub(super) async fn start<S: WebApiState>(
     if let Some(problem) = store_start_upload_refusal(state.library(), content.is_some()) {
         return Err(problem.into());
     }
-    let input = request.clone().file()?;
+    let input = request.clone().file(content.as_deref())?;
     if input.size > lorebay_core::STORE_SIZE_LIMIT {
         return Err(lorebay_core::AgentFileError::FileTooLarge.into());
     }

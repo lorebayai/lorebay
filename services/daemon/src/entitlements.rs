@@ -77,10 +77,11 @@ impl Entitlements for DaemonEntitlements {
                 if let Some(person) = person_by_id(connection, &caller.tenant_id, id).await?
                     && person.removed_at.is_none()
                 {
-                    preview.lines.push(format!(
+                    let line = format!(
                         "{}'s account {} stops: its password and any setup link stop working.",
                         person.name, person.username
-                    ));
+                    );
+                    preview.lines.push(line.into());
                 }
             }
             Ok(preview)
