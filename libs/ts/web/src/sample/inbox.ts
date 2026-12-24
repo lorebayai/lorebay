@@ -1812,6 +1812,10 @@ export function ownAgentOutcome(
 }
 
 export function decisionActions(request: Request) {
+  // The server offers nothing on a change it keeps from the reader's list.
+  const readOnly =
+    request.review?.kind === "knowledge" &&
+    request.review.proposals.every(({ unlisted }) => unlisted);
   const commands: Readonly<Record<string, string>> =
     request.kind === "Approval" || request.ownAgentApproval
       ? { Approved: "approve_request", Declined: "decline_request" }
@@ -1836,7 +1840,7 @@ export function decisionActions(request: Request) {
   });
   return {
     inline: Object.fromEntries(
-      Object.entries(commands).map(([verb, operation]) => [
+      Object.entries(readOnly ? {} : commands).map(([verb, operation]) => [
         verb,
         action(operation),
       ]),
@@ -1845,7 +1849,7 @@ export function decisionActions(request: Request) {
       request.review?.kind === "knowledge"
         ? Object.fromEntries(
             request.review.proposals
-              .filter(({ state }) => state === "open")
+              .filter(({ state, unlisted }) => state === "open" && !unlisted)
               .map(({ id, out_of_date }) => [
                 id,
                 {

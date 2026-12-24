@@ -11,6 +11,10 @@
     "notTrue": "Not true",
     "wrongPlace": "Wrong place"
   },
+  "whoDecides": {
+    "rule": "An owner or admin decides this Rule change.",
+    "viewer": "Viewers can read this proposal."
+  },
   "changeTag": {
     "incomplete": "Incomplete",
     "needsEvidence": "Needs evidence",
