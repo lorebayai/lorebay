@@ -161,6 +161,9 @@ export interface JoinFlowProps extends JoinCardProps {
   onServerChange: (server: string) => void;
   onClose: () => void;
   lifecycle?: OverlayLifecycle;
+  /** Draws the steps over the page on a computer too. */
+  overlay?: boolean;
+  focusReturn?: () => HTMLElement | null;
 }
 
 function SpacePicker({
@@ -1258,6 +1261,8 @@ export function JoinFlow(props: JoinFlowProps) {
       }
       variant={connectView ? "connect" : "join"}
       phone={phone}
+      overlay={props.overlay}
+      focusReturn={props.focusReturn}
       onClose={onClose}
       {...lifecycle}
     >

@@ -8,6 +8,7 @@ import {
 import { Check, ChevronRight, Copy } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 import { Icon } from "../../../icon";
+import { cx } from "../../../styles/cx";
 import { Button } from "../../../primitives/button";
 import { Spinner } from "../../../primitives/spinner";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
@@ -29,6 +30,8 @@ export type SetupStepsProps = {
   activity?: SetupActivity;
   /** Omit the size to use the standalone card layout. */
   size?: "S" | "M" | "L";
+  /** Checks step 1 when the step is optional. */
+  connected?: boolean;
   /** Renders plain step words and descriptions without links or buttons. */
   plain?: boolean;
   goalHref: string;
@@ -89,30 +92,27 @@ function Step({
 }
 
 function OptionalSteps({
-  connectHref,
   goalHref,
-  defaultBringYourOwnOpen,
-}: SetupStepsProps) {
+  defaultOpen,
+  note,
+  children,
+}: {
+  goalHref: string;
+  defaultOpen?: boolean;
+  /** Makes the whole row the button, with this at its end while closed. */
+  note?: string;
+  children: ReactNode;
+}) {
   return (
     <ul role="list" className={styles.lines}>
       <li>
-        <Collapsible defaultOpen={defaultBringYourOwnOpen}>
-          <CollapsibleTrigger className={styles.go}>
-            Bring your own agent
+        <Collapsible defaultOpen={defaultOpen}>
+          <CollapsibleTrigger className={cx(styles.go, note && styles.quiet)}>
+            <span>Bring your own agent</span>
+            {note && <span className={styles.quietNote}>{note}</span>}
             <Icon icon={ChevronRight} className={styles.chevron} />
           </CollapsibleTrigger>
-          <CollapsiblePanel>
-            <ol role="list" className={styles.substeps}>
-              <Step number={1}>
-                {connectHref ? (
-                  <NextLink href={connectHref}>Connect your tool</NextLink>
-                ) : (
-                  "Connect your tool"
-                )}
-              </Step>
-              <Step number={2}>Paste the join prompt</Step>
-            </ol>
-          </CollapsiblePanel>
+          <CollapsiblePanel>{children}</CollapsiblePanel>
         </Collapsible>
       </li>
       {goalHref && (
@@ -124,53 +124,200 @@ function OptionalSteps({
   );
 }
 
+function OwnAgentLines({ connectHref }: { connectHref: string }) {
+  return (
+    <ol role="list" className={styles.substeps}>
+      <Step number={1}>
+        {connectHref ? (
+          <NextLink href={connectHref}>Connect your tool</NextLink>
+        ) : (
+          "Connect your tool"
+        )}
+      </Step>
+      <Step number={2}>Paste the join prompt</Step>
+    </ol>
+  );
+}
+
 export function SetupSteps(props: SetupStepsProps) {
   return <SetupStepsContent {...props} />;
 }
 
 export function SetupStepsContent({
   joinAction,
+  card = false,
   ...props
-}: SetupStepsProps & { joinAction?: ReactNode }) {
+}: SetupStepsProps & {
+  joinAction?: ReactNode;
+  /** The setup card's own form: no progress bar, and a line at every size. */
+  card?: boolean;
+}) {
   const {
     step,
     activity,
     data,
     size,
+    connected,
     plain = false,
     goalHref,
+    connectHref,
     setupCardLine,
+    defaultBringYourOwnOpen,
     onConnect,
     onCopy,
     actionRef,
     message,
     manualPrompt,
   } = props;
-  if (step === "optional" && !plain)
+  const quiet = card && !plain && step === "optional";
+  if (step === "optional" && !plain && !quiet)
     return (
       <div className={styles.contents} data-size={size}>
-        <OptionalSteps {...props} />
+        <OptionalSteps
+          goalHref={goalHref}
+          defaultOpen={defaultBringYourOwnOpen}
+        >
+          <OwnAgentLines connectHref={connectHref} />
+        </OptionalSteps>
         {setupCardLine}
       </div>
     );
 
-  const joining = !plain && step === "join";
+  const joining = !plain && (step === "join" || (quiet && connected));
+  const both = plain || size !== "S" || quiet;
   const copied = activity === "copied";
-  const waiting = !plain && !size && (copied || activity === "waiting");
+  const waiting =
+    !plain && (!size || card) && (copied || activity === "waiting");
   const joinDescription = waiting ? (
     <>
       <Spinner aria-hidden="true" className={styles.spinner} />
-      Waiting for your agent to join {data.space}…
+      <span>
+        Waiting for your agent to join <bdi>{data.space}</bdi>…
+      </span>
     </>
   ) : (
-    <>
-      Paste it in {data.tool}. Your agent joins {data.space}.
-    </>
+    <span>
+      Paste it in <bdi>{data.tool}</bdi>. Your agent joins{" "}
+      <bdi>{data.space}</bdi>.
+    </span>
   );
   const connectDescription = "Claude, Claude Code or Codex";
+  const connectedDescription = card
+    ? "Connected"
+    : size && size !== "S"
+      ? `${data.tool} is connected`
+      : undefined;
+  const firstDescription = plain
+    ? connectDescription
+    : joining
+      ? connectedDescription
+      : size === "S" && !card
+        ? undefined
+        : connectDescription;
+  const secondDescribed =
+    plain || (size !== "S" && (joining || size === "L")) || (card && joining);
+  const steps = (
+    <ol
+      role="list"
+      className={styles.steps}
+      data-plain={plain ? "" : undefined}
+    >
+      {(both || !joining) && (
+        <Step
+          number={1}
+          current={!plain && !joining}
+          done={joining}
+          description={firstDescription}
+          action={
+            plain ? undefined : joining ? (
+              !size && (
+                <span className={styles.note}>{data.tool} is connected</span>
+              )
+            ) : (
+              <Button
+                ref={actionRef}
+                variant="primary"
+                size={size ? "sm" : undefined}
+                disabled={activity === "connecting" || !onConnect}
+                focusableWhenDisabled={activity === "connecting"}
+                onClick={onConnect}
+              >
+                {activity === "connecting" ? (
+                  <span className={styles.pending}>
+                    <Spinner aria-hidden="true" className={styles.spinner} />
+                    Connecting…
+                  </span>
+                ) : (
+                  "Connect your tool"
+                )}
+              </Button>
+            )
+          }
+        >
+          Connect your tool
+        </Step>
+      )}
+      {(both || joining) && (
+        <Step
+          number={2}
+          current={!plain && joining}
+          description={secondDescribed ? joinDescription : undefined}
+          action={
+            !plain &&
+            joining &&
+            (joinAction ?? (
+              <Button
+                ref={actionRef}
+                variant="primary"
+                size={size ? "sm" : undefined}
+                leadingIcon={Copy}
+                successful={copied}
+                successLabel="Copied"
+                loading={activity === "copying"}
+                disabled={!onCopy}
+                onClick={onCopy}
+              >
+                Copy the join prompt
+              </Button>
+            ))
+          }
+        >
+          Paste the join prompt
+        </Step>
+      )}
+      {!quiet && (plain || (size !== "S" && (!card || goalHref))) && (
+        <Step
+          number={3}
+          description={
+            plain || size === "L"
+              ? "Done once any goal exists in your spaces."
+              : undefined
+          }
+        >
+          Set a goal <span className={styles.note}>· optional</span>
+        </Step>
+      )}
+    </ol>
+  );
+  const notes = !plain && (
+    <>
+      {message && (
+        <p className={styles.message} role="status">
+          {message}
+        </p>
+      )}
+      {manualPrompt && (
+        <ManualCopy value={manualPrompt} label="Join prompt to copy by hand" />
+      )}
+    </>
+  );
   return (
-    <div className={styles.contents} data-size={size}>
-      {!plain && (
+    <div
+      className={styles.contents}
+      data-size={size}
+      data-card={card ? "" : undefined}
+    >
+      {!plain && !card && (
         <div
           className={styles.progress}
           role="img"
@@ -180,113 +327,31 @@ export function SetupStepsContent({
           <span />
         </div>
       )}
-      <ol
-        role="list"
-        className={styles.steps}
-        data-plain={plain ? "" : undefined}
-      >
-        {(plain || size !== "S" || !joining) && (
-          <Step
-            number={1}
-            current={!plain && !joining}
-            done={joining}
-            description={
-              plain
-                ? connectDescription
-                : size === "S"
-                  ? undefined
-                  : joining
-                    ? size && `${data.tool} is connected`
-                    : connectDescription
-            }
-            action={
-              plain ? undefined : joining ? (
-                !size && (
-                  <span className={styles.note}>{data.tool} is connected</span>
-                )
-              ) : (
-                <Button
-                  ref={actionRef}
-                  variant="primary"
-                  size={size ? "sm" : undefined}
-                  disabled={activity === "connecting" || !onConnect}
-                  focusableWhenDisabled={activity === "connecting"}
-                  onClick={onConnect}
-                >
-                  {activity === "connecting" ? (
-                    <span className={styles.pending}>
-                      <Spinner aria-hidden="true" className={styles.spinner} />
-                      Connecting…
-                    </span>
-                  ) : (
-                    "Connect your tool"
-                  )}
-                </Button>
-              )
-            }
-          >
-            Connect your tool
-          </Step>
-        )}
-        {(plain || size !== "S" || joining) && (
-          <Step
-            number={2}
-            current={!plain && joining}
-            description={
-              plain || (size !== "S" && (joining || size === "L"))
-                ? joinDescription
-                : undefined
-            }
-            action={
-              !plain &&
-              joining &&
-              (joinAction ?? (
-                <Button
-                  ref={actionRef}
-                  variant="primary"
-                  size={size ? "sm" : undefined}
-                  leadingIcon={Copy}
-                  successful={copied}
-                  successLabel="Copied"
-                  loading={activity === "copying"}
-                  disabled={!onCopy}
-                  onClick={onCopy}
-                >
-                  Copy the join prompt
-                </Button>
-              ))
-            }
-          >
-            Paste the join prompt
-          </Step>
-        )}
-        {(plain || size !== "S") && (
-          <Step
-            number={3}
-            description={
-              plain || size === "L"
-                ? "Done once any goal exists in your spaces."
-                : undefined
-            }
-          >
-            Set a goal <span className={styles.note}>· optional</span>
-          </Step>
-        )}
-      </ol>
-      {!plain && !joining && !size && goalHref && (
+      {quiet ? (
+        <OptionalSteps
+          goalHref={goalHref}
+          defaultOpen={defaultBringYourOwnOpen}
+          note={
+            joining
+              ? "Paste the join prompt"
+              : "Connect your tool · Paste the join prompt"
+          }
+        >
+          <div className={styles.quietPanel}>
+            {steps}
+            {notes}
+          </div>
+        </OptionalSteps>
+      ) : (
+        steps
+      )}
+      {!plain && !quiet && !joining && (!size || card) && goalHref && (
         <p className={styles.alternative}>
           <NextLink href={goalHref}>Or set a goal first</NextLink>
         </p>
       )}
       {setupCardLine}
-      {!plain && message && (
-        <p className={styles.message} role="status">
-          {message}
-        </p>
-      )}
-      {!plain && manualPrompt && (
-        <ManualCopy value={manualPrompt} label="Join prompt to copy by hand" />
-      )}
+      {!quiet && notes}
     </div>
   );
 }
