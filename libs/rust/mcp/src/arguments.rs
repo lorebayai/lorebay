@@ -984,7 +984,7 @@ fn argument_error(name: &str, value: &Value, schema: &Value) -> Option<String> {
     let kind = matching_type(value, &types);
     let range_error = integer_error(name, value, schema, nullable);
     let valid = match kind {
-        Some("string" | "boolean" | "integer") => true,
+        Some("string" | "boolean" | "integer" | "number") => true,
         Some("array") => array_matches(value, schema),
         Some("object") => object_matches(value, schema),
         _ => false,
@@ -1040,6 +1040,7 @@ fn matching_type<'a>(value: &Value, types: &[&'a str]) -> Option<&'a str> {
         "string" => value.is_string(),
         "boolean" => value.is_boolean(),
         "integer" => value.is_i64() || value.is_u64(),
+        "number" => value.is_number(),
         "array" => value.is_array(),
         "object" => value.is_object(),
         _ => false,
@@ -1053,6 +1054,7 @@ fn expected_types(types: &[&str]) -> String {
             "string" => "a string",
             "boolean" => "a boolean",
             "integer" => "an integer",
+            "number" => "a number",
             "array" => "an array of valid items",
             "object" => "an object with the required fields",
             _ => "a valid value",

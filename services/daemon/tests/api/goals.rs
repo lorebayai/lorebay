@@ -603,13 +603,26 @@ async fn assert_dropped_goal_task_refusal(
 #[tokio::test]
 async fn rounds_answer_the_same_through_web_api_and_mcp() {
     let (server, person, agent) = setup().await;
-    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+    let mut goal_input = input();
+    goal_input["checks"].as_array_mut().unwrap().push(json!({
+        "wording": "Latency stays below 120 ms",
+        "kind": "target",
+        "target": {
+            "name": "Latency",
+            "unit": "ms",
+            "direction": "at_most",
+            "baseline": 180.0,
+            "target": 120.0
+        }
+    }));
+    let goal: Value = request(&server, &person, Method::POST, GOALS, goal_input)
         .await
         .json()
         .await
         .unwrap();
     let goal_id = goal["id"].as_str().unwrap();
     let check_id = goal["terms"]["checks"][0]["id"].as_str().unwrap();
+    let target_check_id = goal["terms"]["checks"][1]["id"].as_str().unwrap();
     call(&server, &agent, "pursue_goal", json!({"goal_id":goal_id})).await;
 
     assert_web_round_parity(&server, &person, &agent, goal_id).await;
@@ -617,16 +630,35 @@ async fn rounds_answer_the_same_through_web_api_and_mcp() {
     let mcp_args = json!({
         "goal_id": goal_id,
         "headline": "MCP round",
-        "findings": [{"check_id": check_id, "verdict": "fail"}],
+        "findings": [
+            {"check_id": check_id, "verdict": "fail"},
+            {"check_id": target_check_id, "reading": {"value": 118.5, "unit": "ms"}, "evidence": "https://ci.example.com/2"}
+        ],
         "idempotency_key": mcp_key
     });
     let mcp_round = call(&server, &agent, "add_round", mcp_args.clone()).await;
     assert_eq!(mcp_round["outcome"], "done");
     assert_eq!(mcp_round["number"], 2);
     assert_eq!(
+        mcp_round["findings"][1]["finding"]["reading"]["value"],
+        118.5
+    );
+    assert_eq!(
         call(&server, &agent, "add_round", mcp_args).await,
         mcp_round
     );
+    let web_after: Value = request(
+        &server,
+        &person,
+        Method::GET,
+        &format!("{GOALS}/G-1"),
+        json!(null),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(web_after["checks"][1], mcp_round["findings"][1]["check"]);
     let refused = call_error(
         &server,
         &agent,
