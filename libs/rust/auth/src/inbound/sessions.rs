@@ -16,7 +16,7 @@ use uuid::{Builder, Uuid};
 use super::events::{AccountEvent, AccountEventKind, append_account_event};
 use super::{AccountInbound, InboundError};
 use crate::domain::account::account_scoped_record;
-use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use crate::domain::device_sign_in::delete_approved_device_requests;
 use crate::domain::session::{SessionError, session_idle_cutoff};
 use crate::domain::session_end::sign_out_metadata;
@@ -272,12 +272,14 @@ impl AccountInbound {
             .lock_for_no_key_update(account_id)
             .await?
             .ok_or(SessionError::NotFound)?;
-        refuse_deleted_account(transaction, account_id).await?;
         if call.is_some() {
+            refuse_inactive_account(transaction, account_id).await?;
             self.state
                 .library
                 .allow_account_write(transaction, account_id, WriteOperation::DeleteSession)
                 .await??;
+        } else {
+            refuse_deleted_account(transaction, account_id).await?;
         }
 
         Ok(account)

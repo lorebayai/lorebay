@@ -183,6 +183,7 @@ pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Resul
         }
         .into()),
         LoginError::AccountDeleted => Err(CallerError::AccountDeleted.into()),
+        LoginError::AccountStopped => Err(CallerError::AccountStopped.into()),
         LoginError::CliSignInEnded {
             device,
             reason,
@@ -457,7 +458,10 @@ impl CallerResolver for SignInResolver {
         Box::pin(async move {
             match lock_notification_account_in(tx, account).await? {
                 LiveAccountStatus::Active { .. } => Ok(Ok(())),
-                _ => Ok(Err(CallerError::AccountDeleted)),
+                LiveAccountStatus::Stopped => Ok(Err(CallerError::AccountStopped)),
+                LiveAccountStatus::Deleting | LiveAccountStatus::Gone => {
+                    Ok(Err(CallerError::AccountDeleted))
+                }
             }
         })
     }
@@ -859,6 +863,7 @@ fn map_transaction_caller(
     match result {
         Ok(caller) => Ok(caller),
         Err(AccessError::AccountDeleted) => Err(CallerError::AccountDeleted.into()),
+        Err(AccessError::AccountStopped) => Err(CallerError::AccountStopped.into()),
         Err(AccessError::Tenant(error)) => Err(error.into()),
         Err(error) => Err(error.into()),
     }

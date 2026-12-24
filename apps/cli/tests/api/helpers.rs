@@ -243,7 +243,7 @@ impl Server {
         DeviceSigningIn::start(child).await
     }
 
-    async fn device_signing_in_as(&self, username: &str) -> DeviceSigningIn {
+    pub async fn device_signing_in_as(&self, username: &str) -> DeviceSigningIn {
         let mut command = self.cli(&[
             "login",
             "--server",

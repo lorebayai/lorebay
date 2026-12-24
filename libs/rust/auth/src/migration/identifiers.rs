@@ -156,6 +156,7 @@ pub(super) enum Account {
     PhotoObjectId,
     SignedInBefore,
     SignedOutBefore,
+    StoppedAt,
     Table,
     TimeZone,
     UpdatedAt,

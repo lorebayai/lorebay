@@ -122,6 +122,8 @@ pub(crate) struct DigestChange {
 pub(crate) enum SettingsError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", CallerError::AccountStopped)]
+    AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -175,6 +177,7 @@ pub(crate) async fn read_settings(
     let time_zone = match read_notification_account_in(&tx, account_id).await? {
         LiveAccountStatus::Active { time_zone } => time_zone,
         LiveAccountStatus::Deleting => return Err(SettingsError::AccountDeleted),
+        LiveAccountStatus::Stopped => return Err(SettingsError::AccountStopped),
         LiveAccountStatus::Gone => return Err(SettingsError::NotFound),
     };
     let prefs = notification_preferences(&tx, account_id).await?;
@@ -268,7 +271,9 @@ pub(crate) async fn unsubscribe_with_token(
         &categories,
         async |tx, account_id| {
             Ok(match lock_notification_account_in(tx, account_id).await? {
-                LiveAccountStatus::Active { .. } => UnsubscribeAccountStatus::Active,
+                LiveAccountStatus::Active { .. } | LiveAccountStatus::Stopped => {
+                    UnsubscribeAccountStatus::Active
+                }
                 LiveAccountStatus::Deleting => UnsubscribeAccountStatus::Deleting,
                 LiveAccountStatus::Gone => UnsubscribeAccountStatus::Gone,
             })
@@ -371,6 +376,7 @@ pub(crate) fn parse_unsubscribe_body(body: &Map<String, Value>) -> Result<String
 pub(crate) fn settings_problem(error: SettingsError) -> AuthProblem {
     match error {
         SettingsError::AccountDeleted => CallerError::AccountDeleted.into(),
+        SettingsError::AccountStopped => CallerError::AccountStopped.into(),
         SettingsError::Caller(error) => error.into(),
         SettingsError::Idempotency(error) => error.into(),
         SettingsError::InvalidUnsubscribeToken => Problem::builder()
@@ -439,6 +445,7 @@ async fn write_settings_change(
     let time_zone = match lock_notification_account_in(tx, account_id).await? {
         LiveAccountStatus::Active { time_zone } => time_zone,
         LiveAccountStatus::Deleting => return Err(SettingsError::AccountDeleted),
+        LiveAccountStatus::Stopped => return Err(SettingsError::AccountStopped),
         LiveAccountStatus::Gone => return Err(SettingsError::NotFound),
     };
     state

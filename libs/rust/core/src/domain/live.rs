@@ -468,12 +468,14 @@ async fn active_live_caller(
         Ok(Some(caller)) => caller,
         Ok(None) => return Ok(None),
         Err(error)
-            if error
-                .downcast_ref::<CallerError>()
-                .is_some_and(|error| matches!(error, CallerError::AccountDeleted))
-                || error
-                    .downcast_ref::<TenantError>()
-                    .is_some_and(|error| matches!(error, TenantError::NotFound)) =>
+            if error.downcast_ref::<CallerError>().is_some_and(|error| {
+                matches!(
+                    error,
+                    CallerError::AccountDeleted | CallerError::AccountStopped
+                )
+            }) || error
+                .downcast_ref::<TenantError>()
+                .is_some_and(|error| matches!(error, TenantError::NotFound)) =>
         {
             return Ok(None);
         }
