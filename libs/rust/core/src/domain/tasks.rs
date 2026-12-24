@@ -36,7 +36,8 @@ use super::space_access::{
 use super::space_files::FileVisibility;
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{
-    TaskAccessError, TaskAction, TaskCheck, check_task, check_task_with_goal, resolve_task,
+    TaskAccessError, TaskAction, TaskCheck, check_task, check_task_with_goal, display_error,
+    resolve_task,
 };
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_history::checkpoint_preview;
@@ -902,16 +903,12 @@ pub async fn plan_task(
     .await?;
     super::task_leases::renew(write, caller, &mut parent).await?;
     if parent.state != "working" {
-        return Err(super::task_access::display_error(
-            write.transaction(),
-            caller,
-            &parent,
-            TaskAccessError::Waiting {
-                requests: String::new(),
-            },
-        )
-        .await?
-        .into());
+        let waiting = TaskAccessError::Waiting {
+            requests: String::new(),
+        };
+        return Err(display_error(write.transaction(), caller, &parent, waiting)
+            .await?
+            .into());
     }
     if let Some(goal) = goal.as_ref() {
         check_active_goal(write.transaction(), &caller.tenant_id, goal, true).await?;

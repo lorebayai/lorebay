@@ -259,6 +259,35 @@ async fn check_named_party(
     }
 }
 
+async fn waiting_error(
+    connection: &DatabaseTransaction,
+    task: &Model,
+) -> Result<TaskAccessError, TaskAccessError> {
+    let rows = PersonRequestRepository::builder()
+        .connection(connection)
+        .build()
+        .effective_holding(
+            &[task.id],
+            super::request_decide::live_database_now(connection).await?,
+        )
+        .await?;
+    let requests = rows
+        .iter()
+        .filter_map(|row| {
+            row.number
+                .map(|number| format_key(KeyKind::Request, number))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(TaskAccessError::Waiting {
+        requests: if requests.is_empty() {
+            "an open request".into()
+        } else {
+            requests
+        },
+    })
+}
+
 pub(super) async fn display_error(
     connection: &DatabaseTransaction,
     caller: &Caller,
@@ -266,29 +295,7 @@ pub(super) async fn display_error(
     error: TaskAccessError,
 ) -> Result<TaskAccessError, TaskAccessError> {
     if matches!(error, TaskAccessError::Waiting { .. }) {
-        let rows = PersonRequestRepository::builder()
-            .connection(connection)
-            .build()
-            .effective_holding(
-                &[task.id],
-                super::request_decide::live_database_now(connection).await?,
-            )
-            .await?;
-        let requests = rows
-            .iter()
-            .filter_map(|row| {
-                row.number
-                    .map(|number| format_key(KeyKind::Request, number))
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Ok(TaskAccessError::Waiting {
-            requests: if requests.is_empty() {
-                "an open request".into()
-            } else {
-                requests
-            },
-        });
+        return waiting_error(connection, task).await;
     }
     if !matches!(
         error,
