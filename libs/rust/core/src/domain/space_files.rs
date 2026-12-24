@@ -22,6 +22,7 @@ use super::people::people_names;
 use super::request_decide::live_database_now;
 use super::space_access::{READ_ROLES, check_space};
 use super::spaces::space_identity;
+use super::task_marks::{add_agent_marks, file_slot};
 use super::turned_down::TurnedDown;
 use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::entity::{space_agent_file, space_agent_file_version, space_task};
@@ -176,18 +177,17 @@ pub async fn list_space_files(
             "list_files",
             CallTarget::Space(space),
             async |handle| {
-                list_file_page(
-                    handle,
-                    caller,
-                    space,
-                    FileRead {
-                        options: &options,
-                        filters: &filters,
-                        after,
-                        binding: &binding,
-                    },
-                )
-                .await
+                let read = FileRead {
+                    options: &options,
+                    filters: &filters,
+                    after,
+                    binding: &binding,
+                };
+                let mut page = list_file_page(handle, caller, space, read).await?;
+                let files = page.items.iter_mut().flat_map(|group| &mut group.files);
+                let slots = files.map(|summary| file_slot(&mut summary.file)).collect();
+                add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
+                Ok(page)
             },
         )
         .await
@@ -300,12 +300,14 @@ pub(super) async fn file_detail(
     let names = agent_names(tx, &[task.space_id]).await?;
     let turned_down = TurnedDown::load(tx, from_ref(&file)).await?;
     let id = file.id;
-    let mut versions = file_history(state, tx, &file, &names).await?;
+    let shown = file_agent(version.map_or(file.agent_id, |row| row.agent_id))?;
+    let (mut versions, mark) = file_history(state, tx, (&file, shown), &names).await?;
     for version in &mut versions {
         turned_down.mark_version(id, version);
     }
     let mut summary = file_summary(file, version, task.number, &names, &people)?;
     turned_down.mark(id, &mut summary.file);
+    summary.file.agent_vendor = mark;
     Ok(AgentFileDetail {
         file: summary,
         space: identity,
@@ -315,20 +317,24 @@ pub(super) async fn file_detail(
     })
 }
 
+/// The file's versions, and the mark of the agent it is shown under, read with theirs.
 async fn file_history(
     state: &LibraryState,
     tx: &DatabaseTransaction,
-    file: &space_agent_file::Model,
+    (file, shown): (&space_agent_file::Model, Uuid),
     names: &HashMap<Uuid, String>,
-) -> Result<Vec<FileVersion>, AgentFileError> {
-    let Some(latest) = file.latest_version else {
-        return Ok(Vec::new());
+) -> Result<(Vec<FileVersion>, Option<Box<KnowledgeProposalVendor>>), AgentFileError> {
+    // A link has no versions.
+    let rows = match file.latest_version {
+        Some(latest) => {
+            AgentFileVersionRepository::builder()
+                .connection(tx)
+                .build()
+                .history(file.id, latest)
+                .await?
+        }
+        None => Vec::new(),
     };
-    let rows = AgentFileVersionRepository::builder()
-        .connection(tx)
-        .build()
-        .history(file.id, latest)
-        .await?;
     let versions = history_tombstones(tx, file, &rows).await?;
     let live = versions
         .iter()
@@ -337,6 +343,7 @@ async fn file_history(
     let agents: Vec<_> = live
         .clone()
         .filter_map(|row| row.agent_id)
+        .chain([shown])
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -353,10 +360,12 @@ async fn file_history(
                 .await?,
         );
     }
-    versions
+    let mark = marks.get(&shown).map(|found| Box::new(found.into()));
+    let versions = versions
         .into_iter()
         .map(|(row, tombstone)| FileVersion::from_row(row, tombstone, names, &people, &marks))
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok((versions, mark))
 }
 
 async fn history_tombstones<'a>(

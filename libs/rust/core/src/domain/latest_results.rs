@@ -15,6 +15,7 @@ use super::done_lately::{NamedSpace, asked_spaces};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::request_decide::live_database_now;
 use super::space_access::check_active_person;
+use super::task_marks::{add_agent_marks, latest_slots};
 use super::task_result_sections::load_deliverables_for_results;
 use super::task_state::TaskState;
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
@@ -28,8 +29,8 @@ use crate::repository::{
 };
 use crate::{
     AgentFileError, AgentFileRole, Allowance, CallContext, CallOperation, CallTarget, Caller,
-    FileTaskIdentity, LibraryState, OperationHandle, Page, PageOptions, ResultDeliverable,
-    SpaceIdentity, TaskReviewState,
+    FileTaskIdentity, KnowledgeProposalVendor, LibraryState, OperationHandle, Page, PageOptions,
+    ResultDeliverable, SpaceIdentity, TaskReviewState,
 };
 
 /// A task's latest finished result, with the requested files it finished with.
@@ -47,6 +48,7 @@ pub struct LatestResult {
     pub waits_on_you: bool,
     pub agent_id: String,
     pub agent_name: String,
+    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub files: Vec<ResultDeliverable>,
 }
 
@@ -87,7 +89,7 @@ pub async fn list_latest_results(
                 let at = SortKey::Integer(wire_time(row.created_at));
                 encode_keyset(&binding, at, row.id)
             });
-            let items = items(handle, caller, &spaces, rows).await?;
+            let items = items(state, handle, (caller, &spaces), rows).await?;
             Ok(Page { items, next_cursor })
         })
         .await
@@ -246,9 +248,9 @@ fn requested_files() -> SelectStatement {
 }
 
 async fn items(
+    state: &LibraryState,
     handle: OperationHandle<'_>,
-    caller: &Caller,
-    spaces: &HashMap<Uuid, SpaceIdentity>,
+    (caller, spaces): (&Caller, &HashMap<Uuid, SpaceIdentity>),
     rows: Vec<result::Model>,
 ) -> Result<Vec<LatestResult>, AgentFileError> {
     let tx = handle.transaction();
@@ -275,7 +277,8 @@ async fn items(
     .await
     .map_err(anyhow::Error::from)?;
     let (asked, yours) = open_reviews(tx, caller, &ids).await?;
-    rows.into_iter()
+    let mut items: Vec<_> = rows
+        .into_iter()
         .map(|row| {
             let task = tasks.get(&row.task_id).ok_or(AgentFileError::NotFound)?;
             let space = spaces.get(&task.space_id).ok_or(AgentFileError::NotFound)?;
@@ -293,10 +296,14 @@ async fn items(
                 waits_on_you: review == TaskReviewState::Unreviewed && yours.contains(&row.task_id),
                 agent_id: row.agent_id.to_string(),
                 agent_name: agent_name(&agents, row.agent_id)?,
+                agent_vendor: None,
                 files: delivered,
             })
         })
-        .collect()
+        .collect::<Result<_, AgentFileError>>()?;
+    let slots = latest_slots(&mut items);
+    add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
+    Ok(items)
 }
 
 /// The tasks a review is asked for, and those of them where it waits on the caller.

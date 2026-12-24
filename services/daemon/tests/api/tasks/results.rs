@@ -1499,6 +1499,14 @@ async fn assert_structured_finish_and_deliverables(
     assert_eq!(finished["result"]["empty_sections"], json!(["verified"]));
     let after_read = read(server, person, finished["key"].as_str().unwrap()).await;
     assert_eq!(after_read["result"], finished["result"]);
+    let results = namespace_path("/files");
+    let latest = list_page(server, person, &results, &[("view", "results")]).await;
+    assert_eq!(
+        latest["items"][0]["agent"]["vendor"]["name"],
+        "Research agent"
+    );
+    let file = &latest["items"][0]["files"][0];
+    assert_eq!(file["agent_vendor"]["name"], "Research agent");
 }
 
 async fn assert_failed_partial_result(server: &Server, person: &Value, agent: &Value) {

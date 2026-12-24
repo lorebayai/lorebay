@@ -1,5 +1,7 @@
 use axum::{Json, extract::State};
-use lorebay_core::{AgentFileError, LatestResult, ResultDeliverable, list_latest_results};
+use lorebay_core::{
+    AgentFileError, KnowledgeProposalVendor, LatestResult, ResultDeliverable, list_latest_results,
+};
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
@@ -40,6 +42,9 @@ pub(crate) struct ViewQuery {
 struct ResultAgentResponse {
     id: String,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    vendor: Option<KnowledgeProposalVendor>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -76,6 +81,7 @@ impl TryFrom<LatestResult> for LatestResultResponse {
             agent: ResultAgentResponse {
                 id: result.agent_id,
                 name: result.agent_name,
+                vendor: result.agent_vendor.map(|mark| *mark),
             },
             files: files.collect::<Result<_, _>>()?,
         })

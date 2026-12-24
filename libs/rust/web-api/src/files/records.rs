@@ -1,8 +1,8 @@
 use axum::{Json, extract::State};
 use lorebay_core::{
-    AgentFileRead, FileAt, FileDetailBody, FileTaskIdentity, FileVersion, FileVersionAuthor, Limit,
-    SpaceFileFilters, SpaceFileStorage, SpaceFileSummary, TaskFileGroup, get_file_storage,
-    list_space_files, read_space_file,
+    AgentFileRead, FileAt, FileDetailBody, FileTaskIdentity, FileVersion, FileVersionAuthor,
+    KnowledgeProposalVendor, Limit, SpaceFileFilters, SpaceFileStorage, SpaceFileSummary,
+    TaskFileGroup, get_file_storage, list_space_files, read_space_file,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -87,6 +87,9 @@ pub(crate) struct SpaceFileResponse {
     agent_id: String,
     agent_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     size: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     scanned: Option<bool>,
@@ -114,6 +117,7 @@ impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
             text: file.file.text,
             agent_id: file.file.agent_id,
             agent_name: file.file.agent_name,
+            agent_vendor: file.file.agent_vendor.map(|mark| *mark),
             size: file.file.size,
             scanned: file.file.scanned,
             link: file.file.link.map(TryInto::try_into).transpose()?,
