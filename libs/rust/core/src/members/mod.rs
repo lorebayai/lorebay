@@ -27,6 +27,10 @@ pub use rules::{
     resolve_tenant_person_id,
 };
 pub(crate) use rules::{authorize_add_member_repeat, may_add_people_to};
+pub use setup_link::{
+    SetupLinkGiver, SetupLinkSpace, SetupLinkSpaceOffer, add_setup_link_spaces_in,
+    are_tenant_spaces, givable_setup_link_spaces, held_setup_link_spaces,
+};
 
 /// Reads one person's memberships in a live tenant.
 pub async fn read_memberships(
@@ -69,10 +73,6 @@ mod person_roles;
 mod reach;
 mod rules;
 mod setup_link;
-pub use setup_link::{
-    SetupLinkGiver, SetupLinkSpace, SetupLinkSpaceOffer, add_setup_link_spaces_in,
-    are_tenant_spaces, givable_setup_link_spaces, held_setup_link_spaces,
-};
 
 mod departure;
 pub(crate) use departure::{

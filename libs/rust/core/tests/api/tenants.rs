@@ -20,18 +20,19 @@ use lorebay_core::{
     CallerPolicy, CallerResolver, Config, CreatedTask, LibraryState, MemberAddition, NewSpace,
     NewTenant, OrgRole, PageOptions, PeopleListOptions, PeopleSort, Person, PersonAddOffer,
     PersonAddVia, PersonChange, PersonDetails, PersonError, Preview, Refusal, RefusalKind,
-    RemovalConfirmation, RoleChange, SpaceAccessError, SpaceAdders, SpaceChanges, SpaceError,
-    SpaceHoldScope, SpaceInputError, SpaceMemberError, SpaceRole, SpaceRoleCapInput,
-    SpaceVisibility, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug,
-    Write, WriteAsk, WriteCall, WriteOperation, WriteScope, WriteSubject, active_space_count_in,
-    add_person, add_person_from_setup_link, add_space_member, archive_space, change_person,
-    change_person_as, change_space, change_space_hold, change_space_role_cap, change_tenant,
-    count_private_spaces, create_space_as_owner, create_task, create_tenant, default_entitlements,
-    delete_tenant, list_directory_people, list_namespace_tasks, list_people, list_spaces,
-    lock_tenant_for_rename, people_in_tenant, person_by_id, plan_task, preview_add_member,
-    read_namespace, read_role, read_space, release_tenant_slug, remove_person, remove_person_as,
-    remove_space_member, resolve_space, restore_space, tenant_slug_availability, tenants_by_id,
-    tenants_by_slug, tenants_without_creator, write_once,
+    RemovalConfirmation, RoleChange, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders,
+    SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceMemberError, SpaceRole,
+    SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails, TenantError, TenantInputError,
+    TenantKind, TenantSlug, Write, WriteAsk, WriteCall, WriteOperation, WriteScope, WriteSubject,
+    active_space_count_in, add_person, add_person_from_setup_link, add_setup_link_spaces_in,
+    add_space_member, archive_space, change_person, change_person_as, change_space,
+    change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
+    create_space_as_owner, create_task, create_tenant, default_entitlements, delete_tenant,
+    list_directory_people, list_namespace_tasks, list_people, list_spaces, lock_tenant_for_rename,
+    people_in_tenant, person_by_id, plan_task, preview_add_member, read_namespace, read_role,
+    read_space, release_tenant_slug, remove_person, remove_person_as, remove_space_member,
+    resolve_space, restore_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    tenants_without_creator, write_once,
 };
 use lorebay_http::RecordedOutcome;
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -930,6 +931,55 @@ async fn setup_link_people(
             .run_write(async |write| remove_person(write, TENANT_ID, caller.person_id()).await)
             .await?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn add_setup_link_spaces_refuses_second_call_in_write() {
+    with_postgres(async |fixture| add_spaces_twice(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| add_spaces_twice(fixture).await.unwrap()).await;
+}
+
+async fn add_spaces_twice(fixture: &Fixture) -> anyhow::Result<()> {
+    let owner = &fixture.person;
+    let mut offers = Vec::new();
+    for slug in ["design", "launch"] {
+        let input = NewSpace::new(slug.to_owned(), None)?;
+        let space = create_space_as_owner(&fixture.state, owner, input).await?;
+        let offer = SetupLinkSpaceOffer::builder()
+            .space_id(Uuid::parse_str(&space.id)?)
+            .role(SpaceRole::Contributor)
+            .given_by(Uuid::parse_str(owner.person_id())?);
+        offers.push(offer.build());
+    }
+    let caller = Caller {
+        person_id: Uuid::now_v7().to_string(),
+        org_role: None,
+        ..owner.clone()
+    };
+    let via = PersonAddVia::SetupLink {
+        id: Uuid::now_v7(),
+        revision: 1,
+    };
+    let join = PersonAddOffer::builder()
+        .account(Uuid::now_v7())
+        .role(OrgRole::Member)
+        .via(via)
+        .build();
+    let details = PersonDetails::new("setup-join".to_owned(), "Setup join".to_owned())?;
+    fixture
+        .state
+        .run_write(async |write| {
+            write.ask_person_add_policy(&caller, via).await??;
+            add_person_from_setup_link(write, &caller, details, join).await?;
+            assert_eq!(
+                add_setup_link_spaces_in(write, &offers[..1]).await?.len(),
+                1
+            );
+            assert!(add_setup_link_spaces_in(write, &offers[1..]).await.is_err());
+            anyhow::Ok(())
+        })
+        .await?;
     Ok(())
 }
 

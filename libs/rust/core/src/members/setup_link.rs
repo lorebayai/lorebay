@@ -71,6 +71,9 @@ pub async fn givable_setup_link_spaces(
     offers: &[SetupLinkSpaceOffer],
     joiner: Option<&Caller>,
 ) -> Result<Vec<SetupLinkSpace>, SpaceMemberError> {
+    if offers.is_empty() {
+        return Ok(Vec::new());
+    }
     let person = joiner.and_then(|caller| Uuid::parse_str(&caller.person_id).ok());
     let offered = Offered::load(tx, tenant, offers, person).await?;
     let mut spaces = Vec::new();
@@ -106,6 +109,9 @@ pub async fn held_setup_link_spaces(
     offers: &[SetupLinkSpaceOffer],
     person: Uuid,
 ) -> Result<Vec<SetupLinkSpace>, SpaceAccessError> {
+    if offers.is_empty() {
+        return Ok(Vec::new());
+    }
     let offered = Offered::load(tx, tenant, offers, Some(person)).await?;
     let mut spaces = Vec::new();
     for offer in offers {
@@ -120,13 +126,16 @@ pub async fn held_setup_link_spaces(
 }
 
 /// Adds the accepting person to each offered space that can still be given, and returns those added.
-/// Refused unless this write asked the caller policy about a setup link; it asks no further one,
-/// and begins `AddMember` where the write began no operation.
+/// Refused unless this write asked the caller policy about a setup link and has since begun at
+/// most the joiner's `AddPerson`; one call per write. It asks no further caller policy.
 pub async fn add_setup_link_spaces_in(
     write: &mut Write<'_>,
     offers: &[SetupLinkSpaceOffer],
 ) -> Result<Vec<Uuid>, SpaceMemberError> {
-    let caller = write.setup_link_joiner()?.clone();
+    let caller = write.take_setup_link_joiner()?;
+    if offers.is_empty() {
+        return Ok(Vec::new());
+    }
     let tenant = Uuid::parse_str(&caller.tenant_id).map_err(anyhow::Error::from)?;
     let tx = write.transaction();
     let person = PersonRepository::builder()
@@ -146,11 +155,11 @@ pub async fn add_setup_link_spaces_in(
     if grants.is_empty() {
         return Ok(Vec::new());
     }
-    write.begin_setup_link_spaces()?;
+    write.begin_setup_link_spaces(&caller)?;
     let mut added = Vec::new();
     for grant in grants {
         let lapsed = offered.lapsed.get(&grant.space.id).cloned();
-        if add_to_space(write, &person, &grant, lapsed).await? {
+        if add_to_space(write, &caller, &person, &grant, lapsed).await? {
             added.push(grant.space.id);
         }
     }
@@ -197,7 +206,9 @@ impl Offered {
             .current_of(&ids)
             .await?;
         let givers: BTreeSet<_> = offers.iter().filter_map(|offer| offer.given_by).collect();
-        let accounts: Vec<_> = givers.iter().copied().chain(person).collect();
+        let mut accounts = givers.clone();
+        accounts.extend(person);
+        let accounts: Vec<_> = accounts.into_iter().collect();
         let members = MemberRepository::builder()
             .connection(tx)
             .build()
@@ -251,7 +262,7 @@ impl Offered {
         &'a self,
         offers: &[SetupLinkSpaceOffer],
     ) -> Result<Vec<Grant<'a>>, SpaceAccessError> {
-        let mut grants = Vec::new();
+        let mut grants: Vec<Grant<'a>> = Vec::new();
         for offer in offers {
             let Some(space) = self.spaces.get(&offer.space_id) else {
                 continue;
@@ -259,7 +270,8 @@ impl Offered {
             let in_it = self
                 .person
                 .is_some_and(|person| self.roles.contains_key(&(space.id, person)));
-            if in_it || space.state == "archived" || self.held.contains(&space.id) {
+            let granted = grants.iter().any(|grant| grant.space.id == space.id);
+            if in_it || granted || space.state == "archived" || self.held.contains(&space.id) {
                 continue;
             }
             if let Some(role) = self.role_for(space, offer)? {
@@ -332,7 +344,8 @@ impl Offered {
 }
 
 fn space_ids(offers: &[SetupLinkSpaceOffer]) -> Vec<Uuid> {
-    offers.iter().map(|offer| offer.space_id).collect()
+    let ids: BTreeSet<_> = offers.iter().map(|offer| offer.space_id).collect();
+    ids.into_iter().collect()
 }
 
 /// The offered spaces that are live and belong to the tenant.
@@ -357,16 +370,16 @@ async fn tenant_spaces(
 /// Adds or restores the person's membership, or answers false where the server's entitlements refuse.
 async fn add_to_space(
     write: &mut Write<'_>,
+    caller: &Caller,
     person: &space_person::Model,
     grant: &Grant<'_>,
     lapsed: Option<member::Model>,
 ) -> Result<bool, SpaceMemberError> {
-    let caller = write.setup_link_joiner()?.clone();
     let space = grant.space.id;
     open_space(write, space, SpaceEntry::Other).await?;
     let asked = write
         .allow_write(
-            &caller,
+            caller,
             WriteOperation::AddMember,
             Some(&space.to_string()),
             Some(WriteSubject::Person(caller.person_id())),
