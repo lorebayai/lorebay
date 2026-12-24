@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { agentNameForReader } from "@lorebay/ui/agent-name";
 import type { FilterField, FilterOption } from "@lorebay/ui/filter-bar";
+import type { Translate } from "@lorebay/ui/messages";
 import { useParams, useRouter } from "next/navigation";
 import {
   startTransition,
@@ -131,7 +132,7 @@ function withChosen(
 }
 
 function taskFilters(
-  t: ReturnType<typeof useTranslations>,
+  t: Translate,
   rows: readonly TaskSummary[],
   person: FilterField,
   query: TasksQuery,

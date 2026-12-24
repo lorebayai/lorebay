@@ -74,7 +74,7 @@ async function inboxPage(query: Search) {
     scope: {
       namespace: namespace.slug,
       namespaceId: namespace.id,
-      viewer: namespace.person_id,
+      viewer: viewer.userId,
     },
     reader: namespace.person_id,
     data,

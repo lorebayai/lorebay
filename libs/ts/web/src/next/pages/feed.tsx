@@ -99,7 +99,7 @@ async function FeedPage({
       discovery,
       seen,
       viewerId: admission.viewer.userId,
-      readerId: admission.namespace.person_id,
+      readerId: namespace.person_id,
     };
   });
 

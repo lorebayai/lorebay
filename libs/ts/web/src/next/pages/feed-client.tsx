@@ -1279,9 +1279,14 @@ export function FeedClient({
           // Core refuses an agent that isn't in the space.
           agent:
             nextSpace === query.space ||
-            actorOptions(allActors, "agent", spaceId(nextSpace)).some(
-              (option) => option.value === agent,
-            )
+            actorOptions(
+              t,
+              allActors,
+              "agent",
+              spaceId(nextSpace),
+              undefined,
+              readerId,
+            ).some((option) => option.value === agent)
               ? agent
               : undefined,
           person: value.person?.[0],
