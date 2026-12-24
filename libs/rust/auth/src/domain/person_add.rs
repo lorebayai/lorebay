@@ -505,23 +505,9 @@ async fn resolve_by_name(
     name: &str,
 ) -> Result<ResolvedTarget, PersonAddError> {
     let folded_name = person_name_search_key(name);
-    let rows = AccountPersonRepository { connection: tx }
+    let matches = AccountPersonRepository { connection: tx }
         .lookup_by_folded_name(org_uuid, &folded_name)
         .await?;
-    let mut matches = Vec::new();
-    for row in rows {
-        if row.adding_tenant_id.is_some()
-            && let Some(account) = AccountRepository::builder()
-                .connection(tx)
-                .build()
-                .by_id(row.account_id)
-                .await?
-            && is_unfinished_account(tx, &account, UnfinishedScope::AnyOrg).await?
-        {
-            continue;
-        }
-        matches.push(row);
-    }
     match matches.as_slice() {
         [] => Err(PersonAddError::UsernameRequired {
             name: name.to_owned(),

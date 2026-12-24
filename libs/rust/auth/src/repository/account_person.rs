@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::SpaceTenant;
 use crate::entity::account_person::{ActiveModel, Column, Entity, Model};
-use crate::entity::{account, account_change};
+use crate::entity::{account, account_change, account_identity, account_password};
 use crate::repository::account_change::AccountChangeKind;
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -25,7 +25,6 @@ pub(crate) struct AccountPersonRepository<'a, C> {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonLookupRow {
     pub account_id: Uuid,
-    pub adding_tenant_id: Option<Uuid>,
     pub name: String,
     pub username: String,
     pub org_person_id: Option<Uuid>,
@@ -342,10 +341,6 @@ fn lookup_by_folded_name_select(org_tenant_id: Uuid, folded_name: &str) -> Selec
             Alias::new("account_id"),
         )
         .expr_as(
-            Expr::col((account::Entity, account::Column::AddingTenantId)),
-            Alias::new("adding_tenant_id"),
-        )
-        .expr_as(
             Func::coalesce([
                 Expr::col((org_person.clone(), SpacePerson::Name)),
                 Expr::col((personal_person.clone(), SpacePerson::Name)),
@@ -361,19 +356,17 @@ fn lookup_by_folded_name_select(org_tenant_id: Uuid, folded_name: &str) -> Selec
             Alias::new("org_person_id"),
         )
         .from(account::Entity);
-    join_lookup_tables(
+    join_deletion_and_personal(
         &mut query,
-        org_tenant_id,
-        (
-            &deletion,
-            &personal_tenant,
-            &personal_link,
-            &personal_person,
-        ),
-        (&org_link, &org_person),
+        &deletion,
+        &personal_tenant,
+        &personal_link,
+        &personal_person,
     );
+    join_org_person(&mut query, org_tenant_id, &org_link, &org_person);
     query
         .and_where(Expr::col((deletion, account_change::Column::Id)).is_null())
+        .and_where(not_unfinished_account())
         .and_where(
             Expr::expr(Func::coalesce([
                 Expr::col((org_person, SpacePerson::NameFolded)),
@@ -384,20 +377,39 @@ fn lookup_by_folded_name_select(org_tenant_id: Uuid, folded_name: &str) -> Selec
         .to_owned()
 }
 
-fn join_lookup_tables(
-    query: &mut SelectStatement,
-    org_tenant_id: Uuid,
-    (deletion, personal_tenant, personal_link, personal_person): (&Alias, &Alias, &Alias, &Alias),
-    (org_link, org_person): (&Alias, &Alias),
-) {
-    join_deletion_and_personal(
-        query,
-        deletion,
-        personal_tenant,
-        personal_link,
-        personal_person,
-    );
-    join_org_person(query, org_tenant_id, org_link, org_person);
+fn account_exists<E: EntityTrait + Copy>(col: E::Column) -> SelectStatement {
+    Query::select()
+        .expr(Expr::val(1))
+        .from(E::default())
+        .and_where(Expr::col((E::default(), col)).equals((account::Entity, account::Column::Id)))
+        .to_owned()
+}
+
+fn not_unfinished_account() -> Expr {
+    let other_link = Alias::new("other_link");
+    let has_other_link = Query::select()
+        .expr(Expr::val(1))
+        .from_as(Entity, other_link.clone())
+        .and_where(
+            Expr::col((other_link.clone(), Column::AccountId))
+                .equals((account::Entity, account::Column::Id)),
+        )
+        .and_where(
+            Expr::col((other_link, Column::TenantId))
+                .not_equals((account::Entity, account::Column::NamespaceTenantId)),
+        )
+        .to_owned();
+    Cond::any()
+        .add(Expr::col((account::Entity, account::Column::AddingTenantId)).is_null())
+        .add(Expr::col((account::Entity, account::Column::SignedInBefore)).eq(true))
+        .add(Expr::exists(account_exists::<account_password::Entity>(
+            account_password::Column::AccountId,
+        )))
+        .add(Expr::exists(account_exists::<account_identity::Entity>(
+            account_identity::Column::AccountId,
+        )))
+        .add(Expr::exists(has_other_link))
+        .into()
 }
 
 fn join_deletion_and_personal(
