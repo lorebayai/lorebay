@@ -3,7 +3,9 @@ use lorebay_core::{
     Space, SpaceError, Tenant, TenantDetails, TenantError, TenantKind, Write, WriteOperation,
     add_person, create_space, create_tenant,
 };
-use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL};
+use lorebay_http::{
+    CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, NOT_FOUND_GENERIC, SERVER_INTERNAL,
+};
 use sea_orm::{DbErr, Set};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -13,7 +15,7 @@ use crate::AuthState;
 use crate::OrgRole;
 use crate::domain::access::AccessError;
 use crate::domain::account_change::read_personal_slug;
-use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::account_deletion::refuse_inactive_account;
 use crate::domain::primary_key;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::account_person;
@@ -45,6 +47,8 @@ pub struct CreatedOrg {
 pub enum CreateOrgError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("This account was stopped. Ask an owner or admin to add you back, or sign in again.")]
+    AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -64,6 +68,7 @@ impl CreateOrgError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED.code,
+            Self::AccountStopped => CALLER_ACCOUNT_STOPPED.code,
             Self::Caller(error) => error.code(),
             Self::Internal(_) => SERVER_INTERNAL.code,
             Self::NotFound => NOT_FOUND_GENERIC.code,
@@ -87,6 +92,7 @@ impl From<AccessError> for CreateOrgError {
     fn from(error: AccessError) -> Self {
         match error {
             AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
             AccessError::Database(error) => error.into(),
             AccessError::Internal(error) => Self::Internal(error),
             error => Self::Internal(error.into()),
@@ -153,7 +159,7 @@ async fn create_org_in(
         .build()
         .lock_for_no_key_update(org.creator)
         .await?;
-    refuse_deleted_account(write.transaction(), org.creator).await?;
+    refuse_inactive_account(write.transaction(), org.creator).await?;
     let account = account.ok_or(CreateOrgError::NotFound)?;
     let username = read_personal_slug(write.transaction(), account.namespace_tenant_id).await?;
 

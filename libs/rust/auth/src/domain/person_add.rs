@@ -20,7 +20,7 @@ use super::access::AccessError;
 use super::access::PersonCaller;
 use super::account::{NewAccountRow, create_database_account};
 use super::account_change::read_personal_slug;
-use super::account_deletion::refuse_deleted_account;
+use super::account_deletion::refuse_inactive_account;
 use super::people_admin::{ClaimedWrite, PeopleError, begin_and_claim, rollback};
 use super::primary_key;
 use super::stored::{require_stored_id, stored_time};
@@ -71,6 +71,8 @@ pub(crate) struct AmbiguousPersonChoice {
 pub(crate) enum PersonAddError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("This account was stopped. Ask an owner or admin to add you back, or sign in again.")]
+    AccountStopped,
     #[error("Several people are named {name}, so add one with --id.")]
     AmbiguousName {
         name: String,
@@ -109,6 +111,7 @@ impl From<AccessError> for PersonAddError {
     fn from(error: AccessError) -> Self {
         match error {
             AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
             AccessError::Database(error) => Self::Database(error),
             AccessError::Tenant(error) => error.into(),
             AccessError::Unauthorized => Self::NotFound,
@@ -123,6 +126,7 @@ impl From<AddOrgPersonError> for PersonAddError {
     fn from(error: AddOrgPersonError) -> Self {
         match error {
             AddOrgPersonError::AccountDeleted => Self::AccountDeleted,
+            AddOrgPersonError::AccountStopped => Self::AccountStopped,
             AddOrgPersonError::AlreadyMember => {
                 Self::Internal(anyhow::anyhow!("direct add must not reject active members"))
             }
@@ -299,7 +303,7 @@ async fn check_actor_and_server(
     context: &AddContext,
     tenant: &Tenant,
 ) -> Result<(), PersonAddError> {
-    refuse_deleted_account(tx, context.actor_account_id).await?;
+    refuse_inactive_account(tx, context.actor_account_id).await?;
     let actor_link = AccountPersonRepository { connection: tx }
         .by_account_and_tenant(context.actor_account_id, context.tenant_uuid)
         .await?;

@@ -1,18 +1,106 @@
 use std::fs::{self, File, OpenOptions};
 use std::process::Output;
 
+use anyhow::{Context as _, Result};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
 use crate::helpers::CREDENTIALS_FILE;
 use crate::helpers::{
-    Server, WAIT, add_namespace, agents_path, api, assert_ended_sign_in,
+    Server, WAIT, add_namespace, agents_path, api, assert_ended_sign_in, assert_json_error,
     assert_logout_unauthorized, assert_refresh_resource, assert_server_sign_in_ended,
     assert_signed_out, assert_success, body, expected_device_name, list_items, output_args,
 };
 
 const SEEDED_DEVICE: &str = "Command line on an unnamed computer";
+
+#[tokio::test]
+async fn cli_keeps_its_sign_in_while_the_account_is_stopped() -> Result<()> {
+    let mut server = Server::signed_in().await;
+    server.add_users(&["anna"]).await;
+    cli_login_in(&server, "anna", "anna").await;
+    cli_login_in(&server, "anna", "team").await;
+    server.enable_username_changes().await;
+    assert_success(&server.run(&["person", "remove", "anna", "--yes"]).await);
+
+    let stopped =
+        "This account was stopped. Ask an owner or admin to add you back, or sign in again.";
+    let live = server
+        .run_as("anna", &["agent", "list", "--namespace", "anna", "--json"])
+        .await;
+    assert_stopped_cli_error(&live, "caller.account_stopped", stopped);
+    assert_saved_namespaces(&server, "anna", &["anna", "team"])?;
+
+    expire_saved_sign_in(&server, "anna", "anna")?;
+    let expired = server
+        .run_as("anna", &["agent", "list", "--namespace", "anna", "--json"])
+        .await;
+    assert_stopped_cli_error(&expired, "access_denied", stopped);
+    assert_saved_namespaces(&server, "anna", &["anna", "team"])?;
+
+    expire_saved_sign_in(&server, "anna", "team")?;
+    let org = server
+        .run_as("anna", &["agent", "list", "--namespace", "team", "--json"])
+        .await;
+    assert_stopped_cli_error(&org, "cli.login_required", "Not signed in");
+    assert_saved_namespaces(&server, "anna", &["anna"])?;
+
+    assert_success(&server.run(&["person", "add", "anna"]).await);
+    assert_success(
+        &server
+            .run_as("anna", &["agent", "list", "--namespace", "anna", "--json"])
+            .await,
+    );
+    Ok(())
+}
+
+async fn cli_login_in(server: &Server, username: &str, namespace: &str) {
+    let login = server.device_signing_in_as(username).await;
+    server
+        .decide_device_in(&login.code, "confirm", username, namespace)
+        .await;
+    assert_success(&login.finish().await);
+}
+
+fn expire_saved_sign_in(server: &Server, username: &str, namespace: &str) -> Result<()> {
+    let path = server
+        .directory
+        .path()
+        .join(username)
+        .join(CREDENTIALS_FILE);
+    let mut saved: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    for entry in saved["sign_ins"].as_array_mut().context("sign_ins array")? {
+        if entry["namespace"] == namespace {
+            entry["expires_at"] = json!(0);
+        }
+    }
+    fs::write(path, saved.to_string())?;
+    Ok(())
+}
+
+fn assert_stopped_cli_error(output: &Output, code: &str, detail_part: &str) {
+    let error = assert_json_error(output, 3, code);
+    let detail = error["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains(detail_part), "{detail}");
+}
+
+fn assert_saved_namespaces(server: &Server, username: &str, expected: &[&str]) -> Result<()> {
+    let path = server
+        .directory
+        .path()
+        .join(username)
+        .join(CREDENTIALS_FILE);
+    let saved: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let actual: Vec<_> = saved["sign_ins"]
+        .as_array()
+        .context("sign_ins array")?
+        .iter()
+        .map(|entry| entry["namespace"].as_str().context("namespace string"))
+        .collect::<Result<Vec<_>>>()?;
+    assert_eq!(actual, expected);
+    Ok(())
+}
 
 #[tokio::test]
 async fn agent_list_fails_with_login_hint_when_not_logged_in() {

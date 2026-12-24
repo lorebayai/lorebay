@@ -802,7 +802,7 @@ fn stale_if_changed(error: SpaceMemberError) -> SpaceMemberError {
         SpaceMemberError::NotFound
         | SpaceMemberError::UserNotFound
         | SpaceMemberError::RemovedByLead { .. }
-        | SpaceMemberError::Caller(CallerError::AccountDeleted)
+        | SpaceMemberError::Caller(CallerError::AccountDeleted | CallerError::AccountStopped)
         | SpaceMemberError::Access(
             SpaceAccessError::NotFound
             | SpaceAccessError::Archived { .. }

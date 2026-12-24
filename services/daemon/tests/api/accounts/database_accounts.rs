@@ -103,6 +103,12 @@ async fn removed_member_returns_and_signs_in_on_database_accounts() {
     })
     .await;
     let ren_id = join_and_remove_ren(&server, &alice).await;
+    assert_problem(
+        sign_in_ren(&server).await,
+        StatusCode::UNAUTHORIZED,
+        "sign_in.failed",
+    )
+    .await;
     let returned = server
         .json(
             Method::POST,
@@ -134,17 +140,25 @@ async fn removed_member_returns_and_signs_in_on_database_accounts() {
             .iter()
             .any(|m| m["person"]["id"] == ren_id)
     );
-    let sign_in = server
-        .internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
-        .header("Lorebay-Device", DEVICE_A)
-        .json(&json!({"method": "password", "login": "ren", "password": Secret::from("password for the fixture")}))
-        .send()
-        .await
-        .unwrap();
+    let sign_in = sign_in_ren(&server).await;
     let status = sign_in.status();
     let body = sign_in.text().await.unwrap();
     assert_eq!(status, StatusCode::CREATED, "{body}");
     server.stop().await;
+}
+
+async fn sign_in_ren(server: &Server) -> Response {
+    server
+        .internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
+        .header("Lorebay-Device", DEVICE_A)
+        .json(&json!({
+            "method": "password",
+            "login": "ren",
+            "password": Secret::from("password for the fixture")
+        }))
+        .send()
+        .await
+        .unwrap()
 }
 
 async fn join_and_remove_ren(server: &Server, alice: &str) -> String {

@@ -60,6 +60,7 @@ impl CallerError {
     pub fn problem(&self) -> Problem {
         let (status, title, exit_code) = match self {
             Self::AccountDeleted => (401, "Account deleted", 3),
+            Self::AccountStopped => (401, "Account stopped", 3),
             Self::AgentDisconnected(_) => (403, "Agent connection refused", 3),
             Self::AgentNoSpace(_) => (403, "Agent in no space", 1),
             Self::AgentNotFound => (404, "Not found", 4),

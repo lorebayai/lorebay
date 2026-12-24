@@ -61,6 +61,8 @@ impl TokenGrant {
 pub(crate) enum TokenError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("This account was stopped. Ask an owner or admin to add you back, or sign in again.")]
+    AccountStopped,
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -102,6 +104,7 @@ impl From<AccessError> for TokenError {
                 Self::InvalidGrant
             }
             AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
             AccessError::Database(error) => Self::Database(error),
             AccessError::Internal(error) => Self::Internal(error),
             AccessError::Tenant(error) => Self::Tenant(error),
@@ -114,6 +117,7 @@ impl From<LoginError> for TokenError {
     fn from(error: LoginError) -> Self {
         match error {
             LoginError::AccountDeleted => Self::AccountDeleted,
+            LoginError::AccountStopped => Self::AccountStopped,
             LoginError::AgentSponsorDeparted(_)
             | LoginError::AgentSignInEnded { .. }
             | LoginError::CliSignInEnded { .. }

@@ -157,8 +157,9 @@ use crate::AGENT_WRITE_LIMIT;
 use chrono::SecondsFormat;
 use lorebay_http::ApiTime;
 use lorebay_types::{
-    CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE,
-    SESSION_FRESH_SIGN_IN_REQUIRED_CODE, SESSION_SECOND_STEP_REQUIRED_CODE, Secret,
+    CALLER_ACCOUNT_DELETED_CODE, CALLER_ACCOUNT_STOPPED_CODE, CLI_SIGN_IN_ENDED_CODE,
+    SESSION_ENDED_CODE, SESSION_FRESH_SIGN_IN_REQUIRED_CODE, SESSION_SECOND_STEP_REQUIRED_CODE,
+    Secret,
 };
 use std::time::Duration;
 use thiserror::Error;
@@ -182,6 +183,8 @@ pub enum CliSignInEndReason {
 pub enum CallerError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("This account was stopped. Ask an owner or admin to add you back, or sign in again.")]
+    AccountStopped,
     #[error("{0}")]
     AgentDisconnected(String),
     #[error("{0}")]
@@ -253,6 +256,7 @@ impl CallerError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED_CODE,
+            Self::AccountStopped => CALLER_ACCOUNT_STOPPED_CODE,
             Self::AgentRequired => "task.agent_only",
             Self::AgentDisconnected(_) => "agent.disconnected",
             Self::AgentNoSpace(_) => "agent.no_space",

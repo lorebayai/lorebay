@@ -20,10 +20,10 @@ use uuid::Uuid;
 
 use crate::agent_shell::{self, AgentShell};
 use crate::constants::{
-    AGENT_HEADER, AUTH_UNAUTHORIZED, CLI_CONNECTION, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED,
-    CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE, DISCOVERY_PATH, ERROR, EXIT_CODE,
-    FAILURE_EXIT, GRANT_TYPE, IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY, INVALID_GRANT,
-    LOGIN_REQUIRED_EXIT, REFRESH_TOKEN, RESOURCE, SESSION_HEADER, SIGN_IN_PATH,
+    ACCESS_DENIED, AGENT_HEADER, AUTH_UNAUTHORIZED, CLI_CONNECTION, CLI_CREDENTIALS,
+    CLI_LOGIN_REQUIRED, CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE, DISCOVERY_PATH,
+    ERROR, EXIT_CODE, FAILURE_EXIT, GRANT_TYPE, IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY,
+    INVALID_GRANT, LOGIN_REQUIRED_EXIT, REFRESH_TOKEN, RESOURCE, SESSION_HEADER, SIGN_IN_PATH,
 };
 
 use crate::credentials::{
@@ -502,6 +502,9 @@ impl Http {
         let result = self.refresh_grant(&sign_in).await;
         let tokens = match result {
             Ok(tokens) => tokens,
+            Err(error) if error.body()[CODE] == ACCESS_DENIED => {
+                return Err(error.require_login());
+            }
             Err(error) if error.is_ended() || error.body()[CODE] == INVALID_GRANT => {
                 store.remove_sign_in(&sign_in)?;
                 if error.is_ended() {
@@ -858,7 +861,9 @@ async fn within_retry<T>(
 }
 
 pub(crate) fn can_refresh(error: &Failure) -> bool {
-    error.body()["status"] == StatusCode::UNAUTHORIZED.as_u16() && !error.is_ended()
+    error.body()["status"] == StatusCode::UNAUTHORIZED.as_u16()
+        && !error.is_ended()
+        && !error.is_stopped()
 }
 
 pub(crate) fn redact(value: &mut Value, secrets: &[&str]) {

@@ -449,6 +449,7 @@ async fn insert_account(
                 photo_object_id: None,
                 signed_in_before: false,
                 signed_out_before: None,
+                stopped_at: None,
                 display_revision: 0,
                 created_at: now,
                 updated_at: now,
@@ -606,7 +607,7 @@ async fn remove_member(
         AccountRepository::builder()
             .connection(&transaction)
             .build()
-            .lock_key_share(account_id)
+            .lock_for_no_key_update(account_id)
             .await?
             .context("missing account")?;
         lock_tenant_for_person_change(&transaction, org_tenant_id).await?;

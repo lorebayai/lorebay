@@ -53,6 +53,8 @@ pub(crate) struct HostedClaim {
 pub(crate) enum EmailChangeError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("This account was stopped. Ask an owner or admin to add you back, or sign in again.")]
+    AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -75,6 +77,7 @@ impl From<ProfileError> for EmailChangeError {
     fn from(error: ProfileError) -> Self {
         match error {
             ProfileError::AccountDeleted => Self::AccountDeleted,
+            ProfileError::AccountStopped => Self::AccountStopped,
             ProfileError::Caller(error) => Self::Caller(error),
             ProfileError::Idempotency(error) => Self::Idempotency(error),
             ProfileError::NotFound => Self::NotFound,

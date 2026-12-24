@@ -273,6 +273,7 @@ macro_rules! isolation_sweep {
             ChangeProfile => $crate::IsolationWriteDriver::Http("POST", "/v1/me/username/accept"),
             ChangeSpace => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}"),
             CancelTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel"),
+            ChangeAccountStop => $crate::IsolationWriteDriver::Library("services/daemon/tests/api"),
             ChangeLapsedClaims => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api/task_claims.rs"),
             ChangeQuietFlags => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api/task_claims.rs"),
             ChangeTask => $crate::IsolationWriteDriver::Tool("change_task"),

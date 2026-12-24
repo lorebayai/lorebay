@@ -112,6 +112,7 @@ impl From<AccessError> for NamedAgentError {
                 Self::NotFound
             }
             AccessError::AccountDeleted => Self::Caller(CallerError::AccountDeleted),
+            AccessError::AccountStopped => Self::Caller(CallerError::AccountStopped),
             AccessError::AgentSponsorDeparted(sentence) => {
                 Self::Caller(CallerError::AgentSponsorDeparted(sentence))
             }

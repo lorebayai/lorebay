@@ -23,6 +23,8 @@ use crate::rate_limit::RateLimitError;
 pub(super) enum OAuthError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("This account was stopped. Ask an owner or admin to add you back, or sign in again.")]
+    AccountStopped,
     #[error("device sign-in request failed")]
     Device(&'static str, &'static str),
     #[error("device request rate limit exceeded")]
@@ -67,6 +69,9 @@ impl From<DeviceError> for OAuthError {
             DeviceError::AccountDeleted | DeviceError::Login(LoginError::AccountDeleted) => {
                 Self::AccountDeleted
             }
+            DeviceError::AccountStopped | DeviceError::Login(LoginError::AccountStopped) => {
+                Self::AccountStopped
+            }
             DeviceError::Tenant(error) | DeviceError::Login(LoginError::Tenant(error)) => {
                 error.into()
             }
@@ -106,6 +111,7 @@ impl From<TokenError> for OAuthError {
     fn from(error: TokenError) -> Self {
         match error {
             TokenError::AccountDeleted => Self::AccountDeleted,
+            TokenError::AccountStopped => Self::AccountStopped,
             TokenError::Tenant(error) => error.into(),
             TokenError::Device(error) => error.into(),
             TokenError::InvalidGrant => Self::InvalidGrant,
@@ -189,6 +195,7 @@ impl OAuthError {
                 "invalid_grant",
                 "This account was deleted.",
             ),
+            Self::AccountStopped => account_stopped_details(),
             Self::DeviceRateLimited(_) => device_rate_limit_details(),
             Self::Device(code, description) => (StatusCode::BAD_REQUEST, code, description),
             Self::InvalidDeviceRequest(status) => (
@@ -356,5 +363,13 @@ fn invalid_grant_details() -> (StatusCode, &'static str, &'static str) {
         StatusCode::BAD_REQUEST,
         "invalid_grant",
         "The authorization grant is invalid, expired or belongs to another client.",
+    )
+}
+
+fn account_stopped_details() -> (StatusCode, &'static str, &'static str) {
+    (
+        StatusCode::BAD_REQUEST,
+        "access_denied",
+        "This account was stopped. Ask an owner or admin to add you back, or sign in again.",
     )
 }

@@ -564,6 +564,7 @@ async fn held_caller(
 fn deletion_access_error(error: AccessError) -> TenantDeletionError {
     match error {
         AccessError::AccountDeleted => TenantError::Caller(CallerError::AccountDeleted).into(),
+        AccessError::AccountStopped => TenantError::Caller(CallerError::AccountStopped).into(),
         AccessError::Tenant(error) => error.into(),
         other => TenantDeletionError::Unavailable(other.into()),
     }

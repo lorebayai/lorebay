@@ -204,6 +204,7 @@ impl From<AccessError> for AuthProblem {
                 CallerError::AgentSignInEnded { reason, sentence }.into()
             }
             AccessError::AccountDeleted => account_deleted().into(),
+            AccessError::AccountStopped => account_stopped().into(),
             AccessError::Tenant(error) => error.into(),
             AccessError::Unauthorized => Self::unauthorized(),
             error => internal_problem(&error, "caller verification failed").into(),
@@ -233,6 +234,7 @@ impl From<EmailChangeError> for AuthProblem {
     fn from(error: EmailChangeError) -> Self {
         match error {
             EmailChangeError::AccountDeleted => account_deleted().into(),
+            EmailChangeError::AccountStopped => account_stopped().into(),
             EmailChangeError::Caller(error) => error.into(),
             EmailChangeError::Idempotency(error) => idempotency_problem(error),
             EmailChangeError::NotFound => not_found_problem().into(),
@@ -250,6 +252,7 @@ impl From<PasswordChangeError> for AuthProblem {
     fn from(error: PasswordChangeError) -> Self {
         match error {
             PasswordChangeError::AccountDeleted => account_deleted().into(),
+            PasswordChangeError::AccountStopped => account_stopped().into(),
             PasswordChangeError::Caller(error) => error.into(),
             PasswordChangeError::Idempotency(error) => idempotency_problem(error),
             PasswordChangeError::NotFound => not_found_problem().into(),
@@ -285,6 +288,7 @@ fn account_change_problem(
 ) -> AuthProblem {
     match error {
         AccountChangeError::AccountDeleted => account_deleted().into(),
+        AccountChangeError::AccountStopped => account_stopped().into(),
         AccountChangeError::EmailUnavailable => Problem::builder()
             .code(PROFILE_EMAIL_UNAVAILABLE)
             .detail(error.to_string())
@@ -312,6 +316,7 @@ impl From<InboundError> for AuthProblem {
     fn from(error: InboundError) -> Self {
         match error {
             InboundError::AccountDeleted => account_deleted(),
+            InboundError::AccountStopped => account_stopped(),
             InboundError::EmailUnavailable => Problem::builder()
                 .code(PROFILE_EMAIL_UNAVAILABLE)
                 .detail(error.to_string())
@@ -338,6 +343,7 @@ impl From<LoginError> for AuthProblem {
             }
             LoginError::Idempotency(error) => idempotency_problem(error),
             LoginError::AccountDeleted => account_deleted().into(),
+            LoginError::AccountStopped => account_stopped().into(),
             LoginError::CliSignInEnded { .. } => Problem::builder()
                 .code(CLI_SIGN_IN_ENDED)
                 .detail(error.to_string())
@@ -366,6 +372,7 @@ impl From<DeviceError> for AuthProblem {
         match error {
             DeviceError::Idempotency(error) => idempotency_problem(error),
             DeviceError::AccountDeleted => account_deleted().into(),
+            DeviceError::AccountStopped => account_stopped().into(),
             DeviceError::Caller(error) => error.into(),
             DeviceError::Tenant(error) => error.into(),
             DeviceError::Login(error) => error.into(),
@@ -394,6 +401,7 @@ impl From<AuthorizationError> for AuthProblem {
     fn from(error: AuthorizationError) -> Self {
         match error {
             AuthorizationError::AccountDeleted => account_deleted().into(),
+            AuthorizationError::AccountStopped => account_stopped().into(),
             AuthorizationError::AppRefused { refusal, host } => {
                 Self::app_refused(refusal, host.as_deref())
             }
@@ -458,6 +466,7 @@ impl From<SessionError> for AuthProblem {
     fn from(error: SessionError) -> Self {
         match error {
             SessionError::AccountDeleted => account_deleted().into(),
+            SessionError::AccountStopped => account_stopped().into(),
             SessionError::Caller(error) => error.into(),
             SessionError::Idempotency(error) => idempotency_problem(error),
             SessionError::Inbound(error) => error.into(),
@@ -871,6 +880,10 @@ struct AuthProblemInner {
 
 pub(crate) fn account_deleted() -> Problem {
     CallerError::AccountDeleted.problem()
+}
+
+pub(crate) fn account_stopped() -> Problem {
+    CallerError::AccountStopped.problem()
 }
 
 fn person_only_problem() -> Problem {

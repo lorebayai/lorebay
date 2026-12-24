@@ -1912,15 +1912,15 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         AcceptTask, AddAccountEvent, AddCheckpoint, AddComment, AddExportContents, AddHomeOpen,
         AddMember, AddPerson, AddPin, AddRenditions, AddRequestReminders, AnswerRequest,
         ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace,
-        AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeHomeLayout, ChangeHomePins,
-        ChangeHomeTemplate, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
-        ChangeNotificationSettings, ChangePassword, ChangePerson, ChangePersonGrants,
-        ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold,
-        ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask, ChangeTenant,
-        ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn,
-        CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry, CreateSession,
-        CreateSetupLink, CreateSpace, CreateStepUp, CreateTask, CreateTenant, DeclineAgent,
-        DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
+        AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeAccountStop,
+        ChangeHomeLayout, ChangeHomePins, ChangeHomeTemplate, ChangeKnowledgeEntry,
+        ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings, ChangePassword, ChangePerson,
+        ChangePersonGrants, ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace,
+        ChangeSpaceHold, ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask,
+        ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
+        CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry,
+        CreateSession, CreateSetupLink, CreateSpace, CreateStepUp, CreateTask, CreateTenant,
+        DeclineAgent, DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
         DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAuthorizationCodes,
         DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
         DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
@@ -2012,6 +2012,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | AskQuestion
         | BindAgentSession
         | CancelTask
+        | ChangeAccountStop
         | ChangeLapsedClaims
         | ChangeNotificationSettings
         | ChangePerson

@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::access::AccessError;
 use super::account::account_scoped_record;
 use super::account_change::read_personal_slug;
-use super::account_deletion::refuse_deleted_account;
+use super::account_deletion::refuse_inactive_account;
 use super::primary_key;
 use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write};
@@ -54,6 +54,8 @@ pub struct ProfileChange {
 pub enum ProfileError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("This account was stopped. Ask an owner or admin to add you back, or sign in again.")]
+    AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -82,6 +84,7 @@ impl From<AccessError> for ProfileError {
                 Self::Unavailable(anyhow::anyhow!("This tool connection ended: {reason}"))
             }
             AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
             AccessError::Database(error) => Self::Unavailable(error.into()),
             AccessError::Tenant(error) => Self::Tenant(error),
             AccessError::Internal(error) => Self::Unavailable(error),
@@ -161,7 +164,7 @@ pub(crate) async fn read_profile(
         .by_id(account_id)
         .await?
         .ok_or(ProfileError::NotFound)?;
-    refuse_deleted_account(&transaction, account.id).await?;
+    refuse_inactive_account(&transaction, account.id).await?;
     let username = read_personal_slug(&transaction, account.namespace_tenant_id).await?;
     let now = stored_time(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)?;
     let email_change = AccountEmailChangeRepository::builder()
@@ -401,7 +404,7 @@ pub(crate) async fn lock_profile_account(
         .lock_for_no_key_update(account_id)
         .await?
         .ok_or(ProfileError::NotFound)?;
-    refuse_deleted_account(transaction, account.id).await?;
+    refuse_inactive_account(transaction, account.id).await?;
     if call.is_some() {
         state
             .library

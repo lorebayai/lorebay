@@ -71,6 +71,7 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
                 )),
             )
             .and_where(Expr::col((SpaceTenant::Table, SpaceTenant::DeletedAt)).is_null())
+            .and_where(Expr::col((Entity, Column::StoppedAt)).is_null())
             .and_where(filter)
             .to_owned();
         self.connection
@@ -158,6 +159,20 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
+    }
+
+    pub async fn set_stopped_at(
+        &self,
+        id: Uuid,
+        stopped_at: Option<DateTimeWithTimeZone>,
+    ) -> Result<Model, DbErr> {
+        ActiveModel {
+            id: Unchanged(id),
+            stopped_at: Set(stopped_at),
+            ..Default::default()
+        }
+        .update(self.connection)
+        .await
     }
 
     pub async fn mark_signed_in(&self, account: &Model) -> Result<(), DbErr> {
