@@ -211,7 +211,7 @@ async fn read_context(
     Ok(context)
 }
 
-/// Passes a current person of the namespace, or a caller with proof of the link they send.
+/// Passes a current person of the namespace, or a caller with proof of a live link they send.
 async fn check_named_by_id(
     state: &AuthState,
     transaction: &DatabaseTransaction,
@@ -244,8 +244,14 @@ async fn check_named_by_id(
     .await?
     .ok_or(SetupLinkError::NotFound)?;
     let proof = (acceptance.code.as_ref(), ProofAccess::Read);
-    acceptance_proof(transaction, state, &link, proof, &account).await?;
-    Ok(())
+    let confirm = acceptance_proof(transaction, state, &link, proof, &account).await?;
+    let now = DateTime::<Utc>::from(state.clock.now());
+    match check_offer(&link, acceptance.revision, confirm.as_ref(), now) {
+        // An older revision of a live link goes on to answer that the link changed.
+        Err(SetupLinkError::Changed) => Ok(()),
+        Err(SetupLinkError::Ended) => Err(SetupLinkError::NotFound),
+        checked => checked,
+    }
 }
 
 pub(super) async fn read_context_in(

@@ -1,16 +1,18 @@
 use std::future::ready;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result};
+use axum::http::{Method, StatusCode};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AuthState, ClaimsConfig, NewOrg, NewSetupLink, OrgRole, SetupLinkAcceptance, SetupLinkError,
-    SetupLinkJoined, SetupLinkUsed, SetupLinkUsedCallback, accept_setup_link_in_transaction,
-    create_org, create_setup_link, create_setup_link_in_transaction, delete_account,
-    give_setup_link, keyed_hash, normalized_address, org_role_in, preview_add_person,
-    read_setup_link_in,
+    AuthState, ClaimsConfig, ConfirmLinkEmail, NewOrg, NewSetupLink, OrgRole, SetupLinkAcceptance,
+    SetupLinkError, SetupLinkJoined, SetupLinkUsed, SetupLinkUsedCallback,
+    accept_setup_link_in_transaction, confirm_link_send_in, create_org, create_setup_link,
+    create_setup_link_in_transaction, delete_account, give_setup_link, keyed_hash,
+    normalized_address, org_role_in, preview_add_person, read_setup_link_in,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, AskHostRequest, CallContext, Caller, CallerPolicy,
@@ -27,7 +29,10 @@ use serde_json::json;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use super::super::helpers::{TestDatabase, wait_for_events, with_database};
+use super::super::helpers::{
+    TestDatabase, auth_request_with_headers, create_browser_session, response_json, token,
+    wait_for_events, with_database,
+};
 use super::driver::IdentityDriver;
 use crate::org_creation::{TestHostRows, create_host_rows, host_row_count, setup_link_rule};
 
@@ -417,6 +422,86 @@ async fn setup_link_accept_by_existing_member_answers_already_in_without_person_
         driver.finish().await
     })
     .await
+}
+
+#[tokio::test]
+async fn setup_link_accept_by_org_id_answers_not_found_for_used_link_or_dead_code() -> Result<()> {
+    with_database(async |db| {
+        let (driver, _, org, account) = fixture(db).await?;
+        let mut state = driver.state().clone();
+        // The confirm-link route answers only where its email is set up.
+        state.confirm_link_email = ConfirmLinkEmail(true);
+        let state = &state;
+        let link = create_setup_link(state, offer(org, OrgRole::Member)).await?;
+        let holder = create_browser_session(state, "bob").await?;
+        let key = Uuid::now_v7().to_string();
+        let code = confirm_code(state, link.id, token(&holder)?, &key).await?;
+        let tx = state.database.begin_write().await?;
+        let accepted = request(org, account, link.id, link.revision);
+        let outcome = accept_setup_link_in_transaction(state, &tx, accepted).await?;
+        let SetupLinkJoined::Added(person) = outcome.value.joined else {
+            anyhow::bail!("the link adds alice");
+        };
+        state
+            .library
+            .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
+            .await?;
+        state
+            .library
+            .run_write(async |write| remove_person(write, &org.to_string(), &person.id).await)
+            .await?;
+        let former = create_browser_session(state, "alice").await?;
+        let spent = [("Idempotency-Key", key.as_str())];
+        for (session, code, headers) in [
+            (&former, None, &[][..]),
+            (&holder, Some(code.expose()), &spent[..]),
+        ] {
+            let response = auth_request_with_headers(
+                state,
+                (Method::POST, &format!("/namespaces/{org}/people")),
+                json!({"setup_link": link.id, "revision": link.revision, "code": code}),
+                Some(token(session)?),
+                headers,
+            )
+            .await?;
+            let body = response_json(response, StatusCode::NOT_FOUND).await?;
+            assert_eq!(body["code"], "not_found.generic");
+        }
+        driver.finish().await
+    })
+    .await
+}
+
+/// Asks for a confirm link and reads the code its email would carry.
+async fn confirm_code(
+    state: &AuthState,
+    link: Uuid,
+    bearer: &str,
+    key: &str,
+) -> Result<Secret<String>> {
+    let response = auth_request_with_headers(
+        state,
+        (
+            Method::POST,
+            &format!("/me/setup-links/{link}/confirm-links"),
+        ),
+        json!({}),
+        Some(bearer),
+        &[("Idempotency-Key", key)],
+    )
+    .await?;
+    anyhow::ensure!(response.status() == StatusCode::OK);
+    let events = wait_for_events(state.database.connection(), 1, |event| {
+        event.kind == "setup_links.confirm_link"
+    })
+    .await?;
+    let confirm = events[0].refs.record.as_ref().context("confirm record")?.id;
+    let read = begin_read(state.database.connection()).await?;
+    let hash_key = state.identity.hash_key();
+    let send = confirm_link_send_in(&read, &hash_key, confirm, SystemTime::now()).await?;
+    let code = send.context("owed confirm email")?.code;
+    read.commit().await?;
+    Ok(code)
 }
 
 /// Invites one person from the effect of its Approval.
