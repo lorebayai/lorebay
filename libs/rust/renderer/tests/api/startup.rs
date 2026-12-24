@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use anyhow::Result;
 use lorebay_config::{SectionSources, SectionsError, load_sections};
+use lorebay_messages::Catalogs;
 use lorebay_renderer::{SandboxConfig, SandboxRuntime, SidecarConfig, SidecarError};
 use reqwest::{Client, StatusCode};
 use wiremock::MockServer;
@@ -56,6 +57,16 @@ async fn sidecar_refuses_invalid_sandbox_configuration() -> Result<()> {
         answer.status(),
         StatusCode::OK,
         "the compose stack can serve with runc"
+    );
+    let catalogs = Catalogs::new(&[
+        &lorebay_problem::MESSAGES,
+        &lorebay_http::MESSAGES,
+        &lorebay_renderer::MESSAGES,
+    ]);
+    assert_eq!(
+        catalogs.check(),
+        Vec::<String>::new(),
+        "the sidecar's catalogs are whole"
     );
     app.stop().await
 }

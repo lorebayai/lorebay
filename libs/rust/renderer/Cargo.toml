@@ -80,7 +80,6 @@ zip = { workspace = true, optional = true, features = ["deflate-flate2-zlib-rs"]
 
 [dev-dependencies]
 cfb.workspace = true
-lorebay-messages = { workspace = true, features = ["fixture-locale"] }
 lorebay-renderer = { path = ".", features = ["sidecar"] }
 sha2.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
