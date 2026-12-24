@@ -4,12 +4,13 @@ use serde_json::Value;
 
 use crate::output::{self, Field};
 
+use super::AgentReader;
 use super::display_value;
 use super::goals::attributed_text;
 use super::tasks::multiline_indent;
 
 /// What a request asks, in its asker's words; a Knowledge request says it in its proposals.
-pub(super) fn words_fields(request: &Value) -> Vec<Field> {
+pub(super) fn words_fields(reader: &AgentReader, request: &Value) -> Vec<Field> {
     let words = &request["words"];
     let mut fields = if words["question"].is_string() {
         question_fields(words)
@@ -22,7 +23,7 @@ pub(super) fn words_fields(request: &Value) -> Vec<Field> {
     } else {
         return Vec::new();
     };
-    fields.insert(0, asker_field(request));
+    fields.insert(0, asker_field(reader, request));
     fields
 }
 
@@ -64,14 +65,15 @@ fn check_fields(words: &Value) -> Vec<Field> {
         .collect()
 }
 
-fn asker_field(request: &Value) -> Field {
+fn asker_field(reader: &AgentReader, request: &Value) -> Field {
     let person = display_value(&request["requested_by"]);
     if request["asker"]["kind"] != "agent" {
         return Field::SingleLine("Asked by", person);
     }
     let name = request["asker"]["name"].as_str();
     let agent = name.filter(|name| !name.is_empty()).unwrap_or("an agent");
-    Field::SingleLine("Asked by", format!("{agent} for {person}"))
+    let sponsor_id = request["asker"]["sponsor"].as_str();
+    Field::SingleLine("Asked by", reader.name(agent, sponsor_id, Some(&person)))
 }
 
 fn question_fields(words: &Value) -> Vec<Field> {

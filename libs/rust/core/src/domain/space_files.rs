@@ -22,7 +22,7 @@ use super::people::people_names;
 use super::request_decide::live_database_now;
 use super::space_access::{READ_ROLES, check_space};
 use super::spaces::space_identity;
-use super::task_marks::{add_agent_marks, file_slot};
+use super::task_marks::{add_agent_details, add_agent_sponsors, file_slot, file_sponsor_slot};
 use super::turned_down::TurnedDown;
 use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::entity::{space_agent_file, space_agent_file_version, space_task};
@@ -186,7 +186,7 @@ pub async fn list_space_files(
                 let mut page = list_file_page(handle, caller, space, read).await?;
                 let files = page.items.iter_mut().flat_map(|group| &mut group.files);
                 let slots = files.map(|summary| file_slot(&mut summary.file)).collect();
-                add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
+                add_agent_details(state, handle.transaction(), &caller.tenant_id, slots).await?;
                 Ok(page)
             },
         )
@@ -308,6 +308,8 @@ pub(super) async fn file_detail(
     let mut summary = file_summary(file, version, task.number, &names, &people)?;
     turned_down.mark(id, &mut summary.file);
     summary.file.agent_vendor = mark;
+    let slots = vec![file_sponsor_slot(&mut summary.file)];
+    add_agent_sponsors(tx, &caller.tenant_id, slots).await?;
     Ok(AgentFileDetail {
         file: summary,
         space: identity,
@@ -546,7 +548,7 @@ async fn list_task_file_page(
     let people = link_person_names(handle.transaction(), &caller.tenant_id, &files).await?;
     let versions = FileVisibility::load(handle.transaction(), &files).await?;
     let turned_down = TurnedDown::load(handle.transaction(), &files).await?;
-    let items = files
+    let mut items = files
         .into_iter()
         .filter(|file| versions.visible(file))
         .map(|file| {
@@ -559,6 +561,11 @@ async fn list_task_file_page(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let slots = items
+        .iter_mut()
+        .map(|summary| file_sponsor_slot(&mut summary.file))
+        .collect();
+    add_agent_sponsors(handle.transaction(), &caller.tenant_id, slots).await?;
     Ok(Page { items, next_cursor })
 }
 

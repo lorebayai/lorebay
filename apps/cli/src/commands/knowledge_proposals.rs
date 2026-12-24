@@ -11,7 +11,7 @@ use crate::http::{Http, invalid_response};
 use crate::output::{self, Outcome, Render};
 
 use super::records::{self, RecordKind};
-use super::{Listing, next_page, read_page};
+use super::{AgentReader, Listing, next_page, read_page};
 
 /// Finds a proposal's space and ID from its ID, or from its request's key, address or short link,
 /// followed by `/K-<n>` when the request holds several proposals. A request also gives the
@@ -98,10 +98,11 @@ pub(super) async fn list(store: &Store, options: ProposalListOptions) -> Result<
         .fields(Vec::new())
         .build();
     let body = read_page(&space.session, &options.page, &listing).await?;
-    build_outcome(&listing, body)
+    let reader = AgentReader::from_session(&space.session);
+    build_outcome(&listing, reader, body)
 }
 
-fn build_outcome(listing: &Listing, body: Value) -> Result<Outcome> {
+fn build_outcome(listing: &Listing, reader: AgentReader, body: Value) -> Result<Outcome> {
     let groups = body["items"]
         .as_array()
         .ok_or_else(invalid_response)?
@@ -122,13 +123,21 @@ fn build_outcome(listing: &Listing, body: Value) -> Result<Outcome> {
         .as_str()
         .filter(|cursor| !cursor.is_empty())
         .map(|cursor| next_page(&listing.command, cursor));
-    let mut outcome = Outcome::list(json_items, ProposalReviewRender { body, groups });
+    let mut outcome = Outcome::list(
+        json_items,
+        ProposalReviewRender {
+            reader,
+            body,
+            groups,
+        },
+    );
     outcome.next = next;
     Ok(outcome)
 }
 
 #[derive(Clone, Debug)]
 struct ProposalReviewRender {
+    reader: AgentReader,
     body: Value,
     groups: Vec<Value>,
 }
@@ -140,7 +149,7 @@ impl Render for ProposalReviewRender {
             sections.push(output::safe(line));
         }
         for group in &self.groups {
-            sections.push(render_group(group));
+            sections.push(render_group(&self.reader, group));
         }
         let mut footer = Vec::new();
         if let Some(line) = self.body["other_people_line"].as_str() {
@@ -157,7 +166,7 @@ impl Render for ProposalReviewRender {
     }
 }
 
-fn render_group(group: &Value) -> String {
+fn render_group(reader: &AgentReader, group: &Value) -> String {
     let mut lines = Vec::new();
     let title = output::safe(group["title"].as_str().unwrap_or_default());
     let mut heading = if let Some(key) = group["request"]["key"].as_str() {
@@ -179,13 +188,13 @@ fn render_group(group: &Value) -> String {
     }
     if let Some(proposals) = group["proposals"].as_array() {
         for proposal in proposals {
-            lines.push(render_proposal(proposal));
+            lines.push(render_proposal(reader, proposal));
         }
     }
     lines.join("\n")
 }
 
-fn render_proposal(proposal: &Value) -> String {
+fn render_proposal(reader: &AgentReader, proposal: &Value) -> String {
     let mut lines = Vec::new();
     let key = output::safe(proposal["entry"]["key"].as_str().unwrap_or_default());
     let title = output::safe(proposal["title"].as_str().unwrap_or_default());
@@ -193,7 +202,7 @@ fn render_proposal(proposal: &Value) -> String {
     lines.push(format!("  {key} · {title} ({path})"));
     lines.push(format!(
         "    Proposed by: {}",
-        format_proposer(&proposal["proposed_by"])
+        format_proposer(reader, &proposal["proposed_by"])
     ));
     if let Some(rationale) = proposal["rationale"].as_str() {
         lines.push(format!("    Rationale: {}", output::safe(rationale)));
@@ -219,19 +228,20 @@ fn render_proposal(proposal: &Value) -> String {
     lines.join("\n")
 }
 
-fn format_proposer(proposer: &Value) -> String {
-    let name = if proposer["kind"].as_str() == Some("lorebay") {
-        "Lorebay".to_owned()
-    } else {
-        output::safe(proposer["name"].as_str().unwrap_or_default())
-    };
+fn format_proposer(reader: &AgentReader, proposer: &Value) -> String {
     let vendor = proposer["vendor"]["name"]
         .as_str()
         .map(|vendor| format!(" ({})", output::safe(vendor)))
         .unwrap_or_default();
-    let for_name = output::safe(proposer["for"]["name"].as_str().unwrap_or_default());
+    let for_id = proposer["for"]["id"].as_str();
+    let for_name = proposer["for"]["name"].as_str().unwrap_or_default();
     let at = output::safe(proposer["at"].as_str().unwrap_or_default());
-    format!("{name}{vendor} for {for_name} at {at}")
+    if proposer["kind"].as_str() == Some("lorebay") {
+        return format!("Lorebay{vendor} for {} at {at}", output::safe(for_name));
+    }
+    let raw = proposer["name"].as_str().unwrap_or_default();
+    let agent = output::safe(&reader.name(raw, for_id, Some(for_name)));
+    format!("{agent}{vendor} at {at}")
 }
 
 fn render_change(lines: &mut Vec<String>, change: &Value) {

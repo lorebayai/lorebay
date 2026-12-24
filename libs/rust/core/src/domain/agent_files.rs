@@ -149,6 +149,9 @@ pub struct AgentFile {
     /// The Web API's alone: MCP's answers and the export leave the tool out.
     #[serde(skip)]
     pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub agent_sponsor: Option<Box<super::agent_names::AgentPerson>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -238,6 +241,7 @@ impl AgentFile {
             .agent_id(file_agent(model.agent_id)?.to_string())
             .agent_name(agent_name)
             .agent_vendor(None)
+            .agent_sponsor(None)
             .file_name(None)
             .summary(model.summary)
             .role(None)
@@ -285,6 +289,7 @@ impl AgentFile {
             .agent_id(file_agent(stored.agent_id)?.to_string())
             .agent_name(agent_name)
             .agent_vendor(None)
+            .agent_sponsor(None)
             .file_name(Some(file_name))
             .summary(stored.summary.clone())
             .role(Some(role))

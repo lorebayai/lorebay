@@ -45,7 +45,7 @@ use super::task_links::{
     add_task_links, blocked_flags, check_link_counts, checked_links, clean_brief, insert_links,
     resolve_blockers,
 };
-use super::task_marks::{add_agent_marks, checkpoint_slot, read_slots, summary_slots};
+use super::task_marks::{add_agent_details, checkpoint_slot, read_slots, summary_slots};
 use super::task_result_sections::ResultSection;
 use super::task_results::{delete_results_for_task, hydrate_task_results, result_page};
 use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review, used_by_name};
@@ -266,6 +266,9 @@ pub struct Checkpoint {
     #[builder(default = None)]
     #[serde(skip)]
     pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub agent_sponsor: Option<Box<super::agent_names::AgentPerson>>,
     pub headline: String,
     pub body: Option<String>,
     pub steps: Option<CheckpointSteps>,
@@ -302,14 +305,23 @@ pub struct Task {
     #[builder(default = None)]
     #[serde(skip)]
     pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub agent_sponsor: Option<Box<super::agent_names::AgentPerson>>,
     pub planner_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
     pub planner_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub planner_agent_sponsor: Option<Box<super::agent_names::AgentPerson>>,
     pub state_changed_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
     pub state_changed_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub state_changed_agent_sponsor: Option<Box<super::agent_names::AgentPerson>>,
     pub holder_id: Option<String>,
     pub key: String,
     pub task_id: Secret<String>,
@@ -721,10 +733,16 @@ pub struct TaskSummary {
     #[builder(default = None)]
     #[serde(skip)]
     pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub agent_sponsor: Option<Box<super::agent_names::AgentPerson>>,
     pub planner_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
     pub planner_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub planner_agent_sponsor: Option<Box<super::agent_names::AgentPerson>>,
     pub key: String,
     pub task_id: Secret<String>,
     pub title: String,
@@ -769,8 +787,10 @@ impl From<Task> for TaskSummary {
             goal: task.goal,
             agent_name: task.agent_name,
             agent_vendor: task.agent_vendor,
+            agent_sponsor: task.agent_sponsor,
             planner_agent_name: task.planner_agent_name,
             planner_agent_vendor: task.planner_agent_vendor,
+            planner_agent_sponsor: task.planner_agent_sponsor,
             key: task.key,
             task_id: task.task_id,
             title: task.title,
@@ -1300,7 +1320,7 @@ pub async fn list_namespace_tasks(
             )
             .await?;
             let slots = summary_slots(items.iter_mut().map(|item| &mut item.summary));
-            add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
+            add_agent_details(state, handle.transaction(), &caller.tenant_id, slots).await?;
             Ok(Page { items, next_cursor })
         })
         .await
@@ -1974,7 +1994,7 @@ async fn complete_read(
     read.waiting_requests = waiting_request_records(holding, names, state.settings())?;
     if marks == ToolMarks::Fill {
         let slots = read_slots(read);
-        add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
+        add_agent_details(state, tx, &caller.tenant_id, slots).await?;
     }
     Ok(())
 }
@@ -2369,7 +2389,7 @@ async fn checkpoint_added(
     let names = agent_names_for_caller(transaction, from_ref(&task.space_id), caller).await?;
     let mut checkpoint = named_checkpoint(&names, checkpoint)?;
     let slots = vec![checkpoint_slot(&mut checkpoint)];
-    add_agent_marks(state, transaction, &caller.tenant_id, slots).await?;
+    add_agent_details(state, transaction, &caller.tenant_id, slots).await?;
     Ok(CheckpointAdded {
         task_id: Secret::from(encode_task_id(task.random_id)),
         key: format_key(KeyKind::Task, task.number),
@@ -2523,7 +2543,7 @@ async fn task_with(
     read.preview = preview;
     read.results = results;
     let slots = read_slots(&mut read);
-    add_agent_marks(state, transaction, &caller.tenant_id, slots).await?;
+    add_agent_details(state, transaction, &caller.tenant_id, slots).await?;
     Ok(read)
 }
 

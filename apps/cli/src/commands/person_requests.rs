@@ -303,10 +303,10 @@ pub(super) async fn request(
     let response = Http::new()?
         .authorized_input(session, (method, &path), body, digest)
         .await?;
-    Ok(request_outcome(response))
+    Ok(request_outcome(&super::AgentReader::from_session(session), response))
 }
 
-pub(super) fn request_outcome(response: Value) -> Outcome {
+pub(super) fn request_outcome(reader: &super::AgentReader, response: Value) -> Outcome {
     let body = response
         .get("requests")
         .and_then(Value::as_array)
@@ -333,7 +333,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         Field::SingleLine(label, value)
     })
     .collect::<Vec<_>>();
-    values.splice(1..1, words_fields(request));
+    values.splice(1..1, words_fields(reader, request));
     values.extend(assignment_fields(request));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
         values.extend(proposal_fields(&body["words"], proposal));

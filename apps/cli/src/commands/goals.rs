@@ -101,7 +101,8 @@ pub(super) async fn read(space: &Space, goal: &str, version: Option<i64>) -> Res
     let body = Http::new()?
         .authorized(&space.session, Method::GET, &path, None)
         .await?;
-    let mut lines = goal_lines(&body);
+    let reader = super::AgentReader::from_session(&space.session);
+    let mut lines = goal_lines(&reader, &body);
     no_agent_lines(&body, space, &mut lines);
     Ok(Outcome::new(
         body,
@@ -669,7 +670,8 @@ async fn pursuit_write(
     let mut lines = vec![record_line(&body)];
     lines.extend(pursuit_line(&body));
     if verb == "join" {
-        lines.extend(verifier_lines(&body));
+        let reader = super::AgentReader::from_session(&space.session);
+        lines.extend(verifier_lines(&reader, &body));
     }
     Ok(Outcome::new(
         body,
@@ -743,11 +745,14 @@ fn pursuit_line(body: &Value) -> Option<String> {
 }
 
 /// Who verifies the goal, one agent a line.
-fn verifier_lines(body: &Value) -> Vec<String> {
+fn verifier_lines(reader: &super::AgentReader, body: &Value) -> Vec<String> {
     let verifiers = body["verifiers"].as_array().into_iter().flatten();
     verifiers
         .map(|verifier| {
-            let mut agent = display_value(&verifier["agent"]["name"]);
+            let raw = display_value(&verifier["agent"]["name"]);
+            let sponsor_id = verifier["sponsor"]["id"].as_str();
+            let sponsor_name = verifier["sponsor"]["name"].as_str();
+            let mut agent = reader.name(&raw, sponsor_id, sponsor_name);
             if let Some(vendor) = verifier["agent"]["vendor"]
                 .as_str()
                 .filter(|vendor| !vendor.is_empty())
@@ -757,11 +762,7 @@ fn verifier_lines(body: &Value) -> Vec<String> {
             let since = display_value(&verifier["since"]);
             let day = DateTime::parse_from_rfc3339(&since)
                 .map_or(since, |at| at.format("%b %-d").to_string());
-            format!(
-                "{agent} for {} · verifying {} since {day}",
-                display_value(&verifier["sponsor"]["name"]),
-                display_value(&body["key"])
-            )
+            format!("{agent} · verifying {} since {day}", display_value(&body["key"]))
         })
         .collect()
 }
@@ -1188,7 +1189,7 @@ pub(super) fn attributed_text(value: &Value) -> String {
         .join("")
 }
 
-fn goal_lines(body: &Value) -> Vec<String> {
+fn goal_lines(reader: &super::AgentReader, body: &Value) -> Vec<String> {
     let terms = &body["terms"];
     let mut lines = vec![record_line(body), terms_line(body, Some("made"))];
     lines.push(attributed_text(&terms["outcome"]));
@@ -1224,7 +1225,7 @@ fn goal_lines(body: &Value) -> Vec<String> {
             display_value(&body["doing_now"]["age"])
         ));
     }
-    lines.extend(verifier_lines(body));
+    lines.extend(verifier_lines(reader, body));
     if !body["passed_on"].is_null() {
         lines.push(display_value(&body["passed_on"]["words"]));
     }

@@ -14,7 +14,7 @@ use crate::extract::{ApiQuery, NamespaceCaller};
 use crate::figures::space_names;
 use crate::pagination::{api_page, page_options};
 use crate::problems::ApiProblem;
-use crate::tasks::{ApiTaskReviewState, TaskSpaceResponse};
+use crate::tasks::{AgentPersonResponse, ApiTaskReviewState, TaskSpaceResponse};
 use crate::times::api_time;
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -45,6 +45,9 @@ struct ResultAgentResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    sponsor: Option<AgentPersonResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -82,6 +85,7 @@ impl TryFrom<LatestResult> for LatestResultResponse {
                 id: result.agent_id,
                 name: result.agent_name,
                 vendor: result.agent_vendor.map(|mark| *mark),
+                sponsor: result.agent_sponsor.map(|person| (*person).into()),
             },
             files: files.collect::<Result<_, _>>()?,
         })

@@ -10,12 +10,13 @@ use crate::constants::{CLI_USAGE, DESTINATION, KNOWLEDGE_GROUP};
 use crate::credentials::{Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
-use crate::output::{self, Field, Fields, Outcome};
+use crate::output::{self, Field, Fields, Outcome, Table};
 use crate::writes::WriteKey;
 
 use super::records::{self, RecordKind};
 use super::{
-    Listing, content, display_field, display_value, knowledge_proposals, knowledge_rules, list_page,
+    AgentReader, Listing, content, display_field, display_value, knowledge_proposals,
+    knowledge_rules, list_page, next_page, read_page,
 };
 
 pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
@@ -258,7 +259,8 @@ async fn versioned_request(
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
-    result.map(entry_outcome)
+    let reader = AgentReader::from_session(&space.session);
+    result.map(|body| entry_outcome(&reader, body))
 }
 
 async fn mark_rule(
@@ -303,36 +305,59 @@ async fn history(
 ) -> Result<Outcome> {
     let (space, entry, _) =
         entry_named(store, supplied.as_deref(), &entry, KNOWLEDGE_GROUP).await?;
-    list_page(
-        &space.session,
-        page,
-        Listing::builder()
-            .path(space.knowledge_path(&entry, Some("history"))?)
-            .command(format!(
-                "knowledge history {} --space {}",
-                output::shell_word(&entry),
-                space.argument()
-            ))
-            .columns(vec![
-                "Version",
-                "Kind",
-                "Written by",
-                "Approved by",
-                "At",
-                "Request",
-            ])
-            .fields(vec![
-                "version",
-                "kind",
-                "written_by",
-                "approved_by",
-                "at",
-                "request_key",
-            ])
-            .display_field(version_field as fn(&Value, &str) -> String)
+    let listing = Listing::builder()
+        .path(space.knowledge_path(&entry, Some("history"))?)
+        .command(format!(
+            "knowledge history {} --space {}",
+            output::shell_word(&entry),
+            space.argument()
+        ))
+        .columns(vec![
+            "Version",
+            "Kind",
+            "Written by",
+            "Approved by",
+            "At",
+            "Request",
+        ])
+        .fields(vec![
+            "version",
+            "kind",
+            "written_by",
+            "approved_by",
+            "at",
+            "request_key",
+        ])
+        .build();
+    let body = read_page(&space.session, &page, &listing).await?;
+    let reader = AgentReader::from_session(&space.session);
+    let items = body["items"]
+        .as_array()
+        .ok_or_else(invalid_response)?
+        .clone();
+    let rows = items
+        .iter()
+        .map(|item| {
+            listing
+                .fields
+                .iter()
+                .map(|field| version_field(&reader, item, field))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let mut outcome = Outcome::list(
+        items,
+        Table::builder()
+            .columns(listing.columns)
+            .rows(rows)
             .build(),
-    )
-    .await
+    );
+    outcome.delivery = output::extract_delivery(&body);
+    outcome.next = body["next_cursor"]
+        .as_str()
+        .filter(|cursor| !cursor.is_empty())
+        .map(|cursor| next_page(&listing.command, cursor));
+    Ok(outcome)
 }
 
 async fn list(
@@ -374,12 +399,13 @@ async fn request(
     let body = Http::new()?
         .authorized_input(&space.session, (method, &path), body, digest)
         .await?;
-    Ok(entry_outcome(body))
+    let reader = AgentReader::from_session(&space.session);
+    Ok(entry_outcome(&reader, body))
 }
 
-fn entry_outcome(body: Value) -> Outcome {
+fn entry_outcome(reader: &AgentReader, body: Value) -> Outcome {
     if body.get("requests").is_some() {
-        return super::person_requests::request_outcome(body);
+        return super::person_requests::request_outcome(reader, body);
     }
     // The API reports a removed entry as in force, so the text output says it from `kind`.
     let removed = body["kind"] == "deletion";
@@ -408,7 +434,7 @@ fn entry_outcome(body: Value) -> Outcome {
         let value = match field {
             "state" if removed => "Removed".to_owned(),
             "approved_by" if removed => remover(&body),
-            field => version_field(&body, field),
+            field => version_field(reader, &body, field),
         };
         // A version written directly has no approver, and a reversal no writer.
         if value.is_empty() && matches!(field, "written_by" | "approved_by") {
@@ -430,14 +456,15 @@ fn entry_outcome(body: Value) -> Outcome {
 }
 
 /// Reads a field of an entry or a History version, whose writer and approver sit in `provenance`.
-fn version_field(body: &Value, field: &str) -> String {
+fn version_field(reader: &AgentReader, body: &Value, field: &str) -> String {
     let provenance = &body["provenance"];
     match field {
         "written_by" => {
             let writer = &provenance["written_by"];
+            let person_id = writer["person"]["id"].as_str();
             let person = display_value(&writer["person"]["name"]);
             match writer["agent"]["name"].as_str() {
-                Some(agent) => format!("{agent} for {person}"),
+                Some(agent) => reader.name(agent, person_id, Some(&person)),
                 None => person,
             }
         }
@@ -479,7 +506,8 @@ async fn approve_proposal(
         let session = &space.session;
         return super::person_requests::hand_off_step_up(session, response, id, no_wait).await;
     }
-    Ok(super::person_requests::request_outcome(response))
+    let reader = AgentReader::from_session(&space.session);
+    Ok(super::person_requests::request_outcome(&reader, response))
 }
 
 async fn decline_proposal(

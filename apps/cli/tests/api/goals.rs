@@ -691,8 +691,11 @@ async fn goal_release_takes_an_agent_off_from_the_terminal() {
         .await;
     let shown = goal_command(&server, &space, "show", &[]).await;
     let text = String::from_utf8_lossy(&shown.stdout);
-    let sponsor = format!(" for {} · verifying G-1 since ", server.username);
-    assert!(text.contains(&sponsor), "{text}");
+    assert!(text.contains(" · verifying G-1 since "), "{text}");
+    assert!(
+        !text.contains(&format!(" for {} · verifying G-1 since ", server.username)),
+        "{text}"
+    );
 }
 
 #[tokio::test]

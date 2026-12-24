@@ -15,7 +15,7 @@ use super::done_lately::{NamedSpace, asked_spaces};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::request_decide::live_database_now;
 use super::space_access::check_active_person;
-use super::task_marks::{add_agent_marks, latest_slots};
+use super::task_marks::{add_agent_details, latest_slots};
 use super::task_result_sections::load_deliverables_for_results;
 use super::task_state::TaskState;
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
@@ -49,6 +49,7 @@ pub struct LatestResult {
     pub agent_id: String,
     pub agent_name: String,
     pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_sponsor: Option<Box<super::agent_names::AgentPerson>>,
     pub files: Vec<ResultDeliverable>,
 }
 
@@ -297,12 +298,13 @@ async fn items(
                 agent_id: row.agent_id.to_string(),
                 agent_name: agent_name(&agents, row.agent_id)?,
                 agent_vendor: None,
+                agent_sponsor: None,
                 files: delivered,
             })
         })
         .collect::<Result<_, AgentFileError>>()?;
     let slots = latest_slots(&mut items);
-    add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
+    add_agent_details(state, tx, &caller.tenant_id, slots).await?;
     Ok(items)
 }
 

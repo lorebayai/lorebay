@@ -1,12 +1,22 @@
 use std::collections::{BTreeSet, HashMap};
 
 use sea_orm::{ConnectionTrait, DbErr};
+use serde::Serialize;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::people::people_names;
 use super::stored::stored_id;
 use crate::Caller;
 use crate::repository::MemberRepository;
+
+/// The person an agent acts for, carried on web answers so clients qualify names without guessing.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentPerson {
+    pub id: String,
+    pub name: String,
+}
 
 /// Names an agent to a reader, adding the agent's person when they differ.
 pub fn qualified_agent_name(agent: &str, person: Option<&str>) -> String {

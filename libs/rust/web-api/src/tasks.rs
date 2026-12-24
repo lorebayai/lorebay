@@ -102,6 +102,22 @@ pub(crate) struct CreateTaskRequest {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentPersonResponse {
+    id: String,
+    name: String,
+}
+
+impl From<lorebay_core::AgentPerson> for AgentPersonResponse {
+    fn from(person: lorebay_core::AgentPerson) -> Self {
+        Self {
+            id: person.id,
+            name: person.name,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskLinkResponse {
     #[schema(value_type = String)]
     task_id: Secret<String>,
@@ -114,6 +130,9 @@ pub(crate) struct TaskLinkResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_sponsor: Option<AgentPersonResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -760,6 +779,9 @@ pub(crate) struct VerifiedActorResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    sponsor: Option<AgentPersonResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -938,6 +960,9 @@ pub(crate) struct TaskSummaryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_sponsor: Option<AgentPersonResponse>,
     #[schema(required = true)]
     holder_id: Option<String>,
     holder: Option<String>,
@@ -951,6 +976,9 @@ pub(crate) struct TaskSummaryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     planner_agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    planner_agent_sponsor: Option<AgentPersonResponse>,
     last_activity_at: ApiTime,
     #[schema(required = true)]
     latest_checkpoint: Option<LatestCheckpointResponse>,
@@ -1025,6 +1053,9 @@ pub(crate) struct TaskResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     state_changed_agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    state_changed_agent_sponsor: Option<AgentPersonResponse>,
     #[schema(required = true)]
     result: Option<TaskResultResponse>,
     result_version: i64,
@@ -1108,6 +1139,9 @@ pub(crate) struct CheckpointResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_sponsor: Option<AgentPersonResponse>,
     headline: String,
     #[schema(required = true)]
     body: Option<String>,
@@ -1140,6 +1174,9 @@ pub(crate) struct TaskResultVersionResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_sponsor: Option<AgentPersonResponse>,
     created_at: ApiTime,
     review: ApiTaskReviewState,
     review_words: String,
@@ -1156,6 +1193,9 @@ pub(crate) struct AgentFileResponse {
     key: String,
     agent_id: String,
     agent_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_sponsor: Option<AgentPersonResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     file_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1437,6 +1477,7 @@ impl TryFrom<VerifiedOutcome> for VerifiedOutcomeResponse {
                 .id(outcome.by.id)
                 .name(outcome.by.name)
                 .vendor(outcome.by.vendor.map(|mark| *mark))
+                .sponsor(outcome.by.sponsor.map(|person| (*person).into()))
                 .build())
             .evidence(outcome.evidence)
             .note(outcome.note)
@@ -1964,6 +2005,7 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .agent_id(task.agent_id)
             .agent_name(task.agent_name)
             .agent_vendor(task.agent_vendor.map(|mark| *mark))
+            .agent_sponsor(task.agent_sponsor.map(|person| (*person).into()))
             .holder_id(task.holder_id)
             .holder(task.holder)
             .state_reason(task.state_reason)
@@ -1971,6 +2013,7 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .planner_agent_id(task.planner_agent_id)
             .planner_agent_name(task.planner_agent_name)
             .planner_agent_vendor(task.planner_agent_vendor.map(|mark| *mark))
+            .planner_agent_sponsor(task.planner_agent_sponsor.map(|person| (*person).into()))
             .last_activity_at(api_time(task.last_activity_at)?)
             .latest_checkpoint(task.latest_checkpoint.map(TryInto::try_into).transpose()?)
             .build())
@@ -2093,6 +2136,7 @@ fn link_responses(links: Vec<TaskLink>) -> Vec<TaskLinkResponse> {
             state: link.state.into(),
             agent_name: link.agent_name,
             agent_vendor: link.agent_vendor.map(|mark| *mark),
+            agent_sponsor: link.agent_sponsor.map(|person| (*person).into()),
         })
         .collect()
 }
@@ -2130,6 +2174,12 @@ impl TryFrom<TaskRead> for TaskResponse {
             .state_changed_agent_id(task.state_changed_agent_id.clone())
             .state_changed_agent_name(task.state_changed_agent_name.clone())
             .state_changed_agent_vendor(task.state_changed_agent_vendor.as_deref().cloned())
+            .state_changed_agent_sponsor(
+                task.state_changed_agent_sponsor
+                    .as_deref()
+                    .cloned()
+                    .map(Into::into),
+            )
             .result(
                 task.result
                     .clone()
@@ -2211,6 +2261,7 @@ impl TryFrom<Checkpoint> for CheckpointResponse {
                     .build(),
             )
             .agent_vendor(checkpoint.agent_vendor.map(|mark| *mark))
+            .agent_sponsor(checkpoint.agent_sponsor.map(|person| (*person).into()))
             .headline(checkpoint.headline)
             .body(checkpoint.body)
             .steps(checkpoint.steps.map(Into::into))
@@ -2245,6 +2296,7 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
             .agent_id(version.agent_id)
             .agent_name(version.agent_name)
             .agent_vendor(version.agent_vendor.map(|mark| *mark))
+            .agent_sponsor(version.agent_sponsor.map(|person| (*person).into()))
             .created_at(api_time(version.created_at)?)
             .review(version.review)
             .review_words(version.review_words)
@@ -2271,6 +2323,7 @@ impl TryFrom<AgentFile> for AgentFileResponse {
             .key(file.key)
             .agent_id(file.agent_id)
             .agent_name(file.agent_name)
+            .agent_sponsor(file.agent_sponsor.map(|person| (*person).into()))
             .file_name(file.file_name)
             .summary(file.summary)
             .role(file.role.map(Into::into))
