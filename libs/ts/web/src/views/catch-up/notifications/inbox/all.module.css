@@ -239,6 +239,31 @@
   background: var(--color-surface-hover);
 }
 
+.activityList[data-phone] .activityRow {
+  block-size: auto;
+  min-block-size: max(60px, 2.5rem);
+  padding-block: var(--space-xs);
+}
+
+.activityList[data-phone]
+  .activityRow
+  > :is(.activityDot, .activitySentence, .activityWhen) {
+  align-self: first baseline;
+}
+
+.activityList[data-phone] .activityRow > .activityMark {
+  align-self: start;
+  margin-block-start: calc((1lh - 28px) / 2);
+}
+
+.activityList[data-phone] .activityRow > .activitySentence {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .activityKind,
 .activityIdentity {
   display: flex;
