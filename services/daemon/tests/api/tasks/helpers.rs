@@ -225,6 +225,7 @@ pub async fn assert_task_schema(server: &Server) {
         assert!(schema["properties"].get("id").is_none());
     }
     assert_checkpoint_schema(&document, summary, &space_summary["allOf"][1]);
+    assert_passage_422_routes(&document);
     assert_task_flag_schema(&document, summary);
     let space = &task["properties"]["space"];
     assert_task_space_schema(&document, space);
@@ -517,6 +518,40 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {
                 "Checkpoint schemas require every response member"
             );
         }
+    }
+}
+
+fn assert_passage_422_routes(document: &Value) {
+    let checkpoint_422 = document["paths"]
+        ["/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints"]["post"]["responses"]
+        ["422"]["description"]
+        .as_str()
+        .unwrap();
+    for code in [
+        "task.passage_not_deliverable",
+        "task.passage_not_text",
+        "task.passage_version_mismatch",
+        "task.passage_out_of_range",
+    ] {
+        assert!(checkpoint_422.contains(code), "missing {code}");
+    }
+    for path in [
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/return",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/review",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
+    ] {
+        let description = document["paths"][path]["post"]["responses"]["422"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(
+            !description.contains("task.passage_"),
+            "{path} 422 should not document passage errors: {description}"
+        );
     }
 }
 
