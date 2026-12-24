@@ -11,7 +11,7 @@ use url::form_urlencoded::Serializer;
 use uuid::Uuid;
 
 use super::spaces::{check_offers, offers, stored_offers};
-use super::{NewSetupLink, SetupLinkError, SetupLinkGiven};
+use super::{NewSetupLink, SETUP_LINK_MAX_LIFETIME, SetupLinkError, SetupLinkGiven};
 use crate::domain::access::tenant_kind;
 use crate::domain::account_deletion::account_is_live_in;
 use crate::domain::write::{PreparedWrite, finish_write};
@@ -82,7 +82,6 @@ pub fn setup_link_address(bases: &Bases, code: &Secret<String>) -> String {
 }
 
 const SETUP_LINK_CODE_BYTES: usize = 32;
-const SETUP_LINK_MAX_LIFETIME: Duration = Duration::from_secs(30 * 24 * 3600);
 
 /// Checks a link's lifetime and address, and keys the address.
 fn checked_link(
@@ -141,16 +140,7 @@ async fn give_link_in(
         }
         ended => {
             if let Some(row) = ended {
-                let was_unused = row.used_at.is_none();
-                let mut retired = row.into_active_model();
-                retired.email = Set(None);
-                retired.email_key = Set(None);
-                retired.updated_at = Set(now.fixed_offset());
-                if was_unused {
-                    // The use timestamp also records replacement by a newer link.
-                    retired.used_at = Set(Some(now.fixed_offset()));
-                }
-                links.update(retired).await.map_err(anyhow::Error::from)?;
+                retire_link(transaction, row, now).await?;
             }
             let mut bytes = [0; SETUP_LINK_CODE_BYTES];
             fill(&mut bytes).map_err(|_| anyhow::anyhow!("generate setup-link code"))?;
@@ -179,6 +169,29 @@ fn changes_offer(row: &Model, link: &NewSetupLink) -> Result<bool, SetupLinkErro
         None => false,
     };
     Ok(spaces_change || row.role != link.role.as_str())
+}
+
+async fn retire_link(
+    transaction: &DatabaseTransaction,
+    row: Model,
+    now: DateTime<Utc>,
+) -> Result<(), SetupLinkError> {
+    let was_unused = row.used_at.is_none();
+    let mut retired = row.into_active_model();
+    retired.email = Set(None);
+    retired.email_key = Set(None);
+    retired.updated_at = Set(now.fixed_offset());
+    if was_unused {
+        // The use timestamp also records replacement by a newer link.
+        retired.used_at = Set(Some(now.fixed_offset()));
+    }
+    SetupLinkRepository::builder()
+        .connection(transaction)
+        .build()
+        .update(retired)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(())
 }
 
 async fn bound_account_is_live(

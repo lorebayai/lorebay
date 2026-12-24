@@ -37,6 +37,8 @@ pub use spaces::accepted_spaces_in;
 pub use used::{SetupLinkUsed, SetupLinkUsedCallback};
 
 pub const SETUP_LINK_LIFETIME: Duration = Duration::from_secs(72 * 3600);
+/// A setup link given a longer lifetime is refused as `InvalidLifetime`.
+pub const SETUP_LINK_MAX_LIFETIME: Duration = Duration::from_secs(30 * 24 * 3600);
 
 /// A signed-in account's offer and actual channel, supplied by a trusted Host.
 #[derive(Clone, Debug, TypedBuilder)]
