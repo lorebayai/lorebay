@@ -36,7 +36,7 @@ export interface FormDraft {
 
 export function UnapprovableRule() {
   return (
-    <CapabilityLine cause="unsupported" className={css.outcome}>
+    <CapabilityLine cause="unsupported">
       Nobody can approve a Rule change on this server yet: it takes a step-up,
       which this server doesn’t offer. It can still be declined.
     </CapabilityLine>
