@@ -501,6 +501,11 @@ async fn refuses_asks(fixture: &Fixture) -> anyhow::Result<()> {
         error,
         PersonRequestError::Space(SpaceError::Input(SpaceInputError::PersonalVisibility))
     ));
+    let unset = json!({"name": null, "slug": "crew"});
+    let error = ask(fixture, &fixture.agent, "change_space", unset)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "validation.failed");
     for operation in ["restore_space", "delete_space"] {
         let error = ask(fixture, &fixture.agent, operation, json!({}))
             .await

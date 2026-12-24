@@ -65,14 +65,22 @@ pub(crate) struct CreateSpaceRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChangeSpaceRequest {
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schema(nullable = false)]
     name: Option<String>,
     /// The About line, at most 120 characters; null clears it.
     #[serde(default, deserialize_with = "present_nullable_string")]
     #[serde(skip_serializing_if = "Option::is_none")]
     about: Option<Option<String>>,
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schema(nullable = false)]
     slug: Option<String>,
     #[serde(default)]

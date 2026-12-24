@@ -689,24 +689,24 @@ pub struct SpaceChanges {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct SpaceChangeArguments {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(
         deserialize_with = "present_about",
         skip_serializing_if = "Option::is_none"
     )]
     pub about: Option<Option<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_ok: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_role: Option<SpaceRole>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub visibility: Option<SpaceVisibility>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub joining_role: Option<SpaceRole>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub adders: Option<SpaceAdders>,
 }
 
@@ -722,6 +722,13 @@ impl TryFrom<SpaceChangeArguments> for SpaceChanges {
             (asked.visibility, asked.joining_role, asked.adders),
         )
     }
+}
+
+// Only `about` takes null, which clears it, as on the person's own change.
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 fn present_about<'de, D: Deserializer<'de>>(
