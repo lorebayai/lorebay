@@ -779,7 +779,7 @@ fn single_value_problem(field: &str) -> ProblemResponse {
     path = "/v1/namespaces/{namespace}/agents",
     operation_id = "list_agents",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         PageQuery,
         ListAgentsQuery,
     ),
@@ -852,7 +852,7 @@ pub(crate) struct DisconnectedAgentResponse {
     effects: Option<AgentEffectsResponse>,
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/disconnect",operation_id="disconnect_agent",params(("namespace"=String,Path),("agent"=String,Path)),request_body=AgentControlRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=DisconnectedAgentResponse)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/disconnect",operation_id="disconnect_agent",params(("namespace"=String,Path,description="The namespace's slug or ID"),("agent"=String,Path)),request_body=AgentControlRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=DisconnectedAgentResponse)))]
 pub(crate) async fn disconnect(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -920,7 +920,7 @@ pub(crate) async fn disconnect(
     post,
     path = "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",
     operation_id = "disconnect_sign_in",
-    params(("namespace" = String, Path), ("sign_in" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("sign_in" = String, Path)),
     request_body = ControlRequest,
     responses(
         (status = 200, body = AgentControlResponse),
@@ -1003,7 +1003,7 @@ enum JoinedSpace {
 
 #[utoipa::path(
     post, path = "/v1/namespaces/{namespace}/spaces/{space}/join", operation_id = "join_space",
-    params(("namespace" = String, Path), ("space" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)),
     request_body = JoinBody,
     responses(
         (status = 200, body = JoinedSpace),
@@ -1118,7 +1118,7 @@ fn no_store_header() -> [(header::HeaderName, &'static str); 1] {
     post,
     path = "/v1/namespaces/{namespace}/agents/{agent}/ok",
     operation_id = "ok_agent",
-    params(("namespace" = String, Path), ("agent" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("agent" = String, Path)),
     request_body = JoinDecision,
     responses(
         (status = 503, description = "idempotency.in_progress", body = ProblemDocument, headers(("Retry-After" = u64, description = "Seconds before retrying"))),
@@ -1173,7 +1173,7 @@ pub(crate) async fn approve(
     post,
     path = "/v1/namespaces/{namespace}/agents/{agent}/decline",
     operation_id = "decline_agent",
-    params(("namespace" = String, Path), ("agent" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("agent" = String, Path)),
     request_body = AgentDeclineRequest,
     responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),
         (status = 200, body = DecidedAgentResponse),
@@ -1343,7 +1343,7 @@ pub(crate) struct SessionQuery {
     path="/v1/namespaces/{namespace}/session-start",
     operation_id="get_session_start",
     params(
-        ("namespace"=String,Path),
+        ("namespace"=String,Path,description="The namespace's slug or ID"),
         ("agent_id"=Option<String>,Query),
         ("check"=Option<bool>,Query),
         ("session_id"=Option<String>,Query),
@@ -1419,7 +1419,7 @@ pub(crate) struct ArrivalsQuery {
     path="/v1/namespaces/{namespace}/agents/{agent}/arrivals",
     operation_id="list_arrivals",
     params(
-        ("namespace"=String,Path),
+        ("namespace"=String,Path,description="The namespace's slug or ID"),
         ("agent"=String,Path),
         ArrivalsQuery,
     ),
@@ -1456,7 +1456,7 @@ pub(crate) async fn agent_arrivals(
     path="/v1/namespaces/{namespace}/agents/{agent}/session-start",
     operation_id="get_agent_session_start",
     params(
-        ("namespace"=String,Path),
+        ("namespace"=String,Path,description="The namespace's slug or ID"),
         ("agent"=String,Path),
         ("session_id"=Option<String>,Query),
         ("space"=Option<String>,Query)
@@ -1521,7 +1521,7 @@ pub(crate) struct GetAgentQuery {
     path = "/v1/namespaces/{namespace}/agents/{agent}",
     operation_id = "get_agent",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("agent" = String, Path, description = "The agent's ID or name"),
         GetAgentQuery,
     ),
@@ -1572,7 +1572,7 @@ pub(crate) async fn read(
     path = "/v1/namespaces/{namespace}/agents/{agent}/prompt",
     operation_id = "get_agent_prompt",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("agent" = String, Path, description = "The agent's ID or name"),
         ("kind" = inline(AgentPromptKind), Query, description = "Prompt kind (`stop`, `follow_up`, `retry`, or `rename`)."),
         ("task" = Option<String>, Query, description = "Failed task ID or key; required when `kind` is `retry` and ignored otherwise."),
@@ -1608,7 +1608,7 @@ pub(crate) async fn prompt(
     Ok(Json(response))
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/sign-ins",operation_id="list_sign_ins",params(("namespace"=String,Path),PageQuery),responses((status=200,body=Page<agents::AgentSignIn>)))]
+#[utoipa::path(get,path="/v1/namespaces/{namespace}/sign-ins",operation_id="list_sign_ins",params(("namespace"=String,Path,description="The namespace's slug or ID"),PageQuery),responses((status=200,body=Page<agents::AgentSignIn>)))]
 pub(crate) async fn list_sign_ins(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -1632,7 +1632,7 @@ pub(crate) async fn list_sign_ins(
     path = "/v1/namespaces/{namespace}/agents/{agent}/sign-ins",
     operation_id = "list_agent_sign_ins",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("agent" = String, Path, description = "The agent's ID or name"),
         PageQuery,
         GetAgentQuery,
@@ -1681,7 +1681,7 @@ pub(crate) async fn list_agent_sign_ins(
     ))
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/sign-ins/{sign_in}",operation_id="get_agent_sign_in",params(("namespace"=String,Path),("sign_in"=String,Path)),responses((status=200,body=agents::AgentSignIn)))]
+#[utoipa::path(get,path="/v1/namespaces/{namespace}/sign-ins/{sign_in}",operation_id="get_agent_sign_in",params(("namespace"=String,Path,description="The namespace's slug or ID"),("sign_in"=String,Path)),responses((status=200,body=agents::AgentSignIn)))]
 pub(crate) async fn read_sign_in(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -1707,7 +1707,7 @@ pub(crate) async fn read_sign_in(
     post,
     path = "/v1/namespaces/{namespace}/sign-ins/current/renewal-token",
     operation_id = "mint_renewal_token",
-    params(("namespace" = String, Path, description = "The namespace's slug")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")),
     request_body = Option<RenewalTokenRequest>,
     responses(
         (status = 200, body = RenewalTokenResponse, headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))),
@@ -1759,7 +1759,7 @@ pub(crate) async fn mint_renewal_token(
     post,
     path = "/v1/namespaces/{namespace}/sign-ins/current/claim-renewals",
     operation_id = "renew_claim",
-    params(("namespace" = String, Path, description = "The namespace's slug")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")),
     request_body = ClaimRenewalRequest,
     responses(
         (status = 200, body = ClaimRenewalResponse),

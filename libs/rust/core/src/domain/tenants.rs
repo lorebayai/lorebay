@@ -6,7 +6,7 @@ use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry, PurgeClass, Scope,
     ScopeKind, StorageError, covering_tombstones, erase,
 };
-use lorebay_types::is_reserved;
+use lorebay_types::{Reference, is_reserved};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel,
     QueryFilter, Set,
@@ -584,14 +584,17 @@ pub async fn tenants_by_slug(
         .collect())
 }
 
-pub async fn resolve_tenant_slug(
+/// The live tenant an ID or a slug, current or kept, names. An ID is never read as a slug.
+pub async fn resolve_tenant(
     transaction: &DatabaseTransaction,
-    slug: &str,
+    reference: &str,
 ) -> Result<Tenant, TenantError> {
-    tenants_by_slug(transaction, &[slug.to_owned()])
-        .await?
-        .remove(slug)
-        .ok_or(TenantError::NotFound)
+    let asked = [reference.to_owned()];
+    let mut found = match Reference::parse(reference) {
+        Reference::Id(_) => tenants_by_id(transaction, &asked).await?,
+        Reference::Name(_) => tenants_by_slug(transaction, &asked).await?,
+    };
+    found.remove(reference).ok_or(TenantError::NotFound)
 }
 
 /// A suggestion is free at this read's snapshot and is not reserved.

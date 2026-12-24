@@ -87,7 +87,7 @@ impl TryFrom<LatestResult> for LatestResultResponse {
     path = "/v1/namespaces/{namespace}/files",
     operation_id = "list_namespace_files",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ViewQuery,
         PageQuery,
     ),

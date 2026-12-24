@@ -82,7 +82,7 @@ pub fn pin_routes<S: WebApiState>() -> Router<S> {
     get, path = "/v1/namespaces/{namespace}/spaces/{space}/pins",
     operation_id = "list_pins",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("kind" = Option<PinTargetKind>, Query, description = "The kind of target to list"),
         PageQuery,
@@ -139,7 +139,7 @@ pub(crate) async fn list<S: WebApiState>(
     operation_id = "add_pin",
     request_body = AddPinRequest,
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("Idempotency-Key" = Option<String>, Header, description = "A UUIDv7 for this write"),
     ),
@@ -181,7 +181,7 @@ pub(crate) async fn add<S: WebApiState>(
     operation_id = "move_pin",
     request_body = MovePinRequest,
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("record" = String, Path, description = "The pinned target's ID"),
         ("Idempotency-Key" = Option<String>, Header, description = "A UUIDv7 for this write"),
@@ -226,7 +226,7 @@ pub(crate) async fn move_to<S: WebApiState>(
     delete, path = "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}",
     operation_id = "remove_pin",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("record" = String, Path, description = "The pinned target's ID"),
         ("Idempotency-Key" = Option<String>, Header, description = "A UUIDv7 for this write"),

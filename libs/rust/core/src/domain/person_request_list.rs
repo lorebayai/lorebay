@@ -26,9 +26,9 @@ use super::spaces::SpaceIdentity;
 use super::task_verdicts::{VerdictRelayContext, readable_duplicates, verdict_from_row};
 use super::tasks::ParentTask;
 use super::{
-    ApprovalValue, DeclineReason, DuplicateEntryRef, IfNoAnswer, Page, PageOptions,
-    PersonRequestAction, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
-    TaskKeyword,
+    ApprovalValue, DeclineReason, DuplicateEntryRef, IfNoAnswer, KnowledgeProposalVendor, Page,
+    PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
+    PersonRequestStatus, TaskKeyword,
 };
 use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
 use crate::entity::{
@@ -377,6 +377,9 @@ pub enum RequestAsker {
         id: String,
         name: String,
         sponsor: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schema(nullable = false)]
+        vendor: Option<KnowledgeProposalVendor>,
     },
     Person {
         id: String,
@@ -565,7 +568,7 @@ pub(super) async fn project_requests_at(
     let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
     let agents = request_agents(handle, tenant, rows).await?;
-    let vendor_marks = join_vendor_marks(handle, state, tenant, rows, now).await?;
+    let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
     let projection = RequestProjection {
         relays: &relays,
         not_me: &not_me,
@@ -697,7 +700,7 @@ async fn project_picks(
     Ok((holds, picks))
 }
 
-async fn join_vendor_marks(
+async fn asker_vendor_marks(
     handle: OperationHandle<'_>,
     state: &LibraryState,
     tenant: &str,
@@ -706,7 +709,6 @@ async fn join_vendor_marks(
 ) -> Result<HashMap<Uuid, AgentVendorMark>, PersonRequestError> {
     let agent_ids: Vec<Uuid> = rows
         .iter()
-        .filter(|row| row.kind == "agent_join")
         .filter_map(|row| row.requester_agent_id)
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -869,11 +871,17 @@ impl RequestProjection<'_> {
 
     fn asker(&self, row: &space_person_request::Model) -> Result<RequestAsker, PersonRequestError> {
         Ok(match row.requester_agent_id {
-            Some(id) => RequestAsker::Agent {
-                id: id.to_string(),
-                name: self.agents.get(&id).cloned().unwrap_or_default(),
-                sponsor: row.requested_by.to_string(),
-            },
+            Some(id) => {
+                let name = self.agents.get(&id);
+                RequestAsker::Agent {
+                    id: id.to_string(),
+                    name: name.cloned().unwrap_or_default(),
+                    sponsor: row.requested_by.to_string(),
+                    vendor: name
+                        .and_then(|_| self.vendor_marks.get(&id))
+                        .map(KnowledgeProposalVendor::from),
+                }
+            }
             None => RequestAsker::Person {
                 id: row.requested_by.to_string(),
                 name: person_name(self.names, row.requested_by)?,

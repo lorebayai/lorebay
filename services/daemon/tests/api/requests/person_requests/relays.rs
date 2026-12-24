@@ -103,6 +103,22 @@ async fn feed_answer_lines_keep_their_own_decisions_after_not_me() {
         lines,
         vec![json!("answer: Approved"), json!("answer: Declined")]
     );
+    let feed = list_page(
+        &server,
+        &sam,
+        &namespace_path("/feed"),
+        &[("space", "team")],
+    )
+    .await;
+    let proposed = feed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|card| card["lines"].as_array().unwrap())
+        .flat_map(|line| once(line).chain(line["folded"].as_array().into_iter().flatten()))
+        .find(|line| line["actor"]["name"] == "Harbor")
+        .unwrap_or_else(|| panic!("no line by Harbor: {feed}"));
+    assert_eq!(proposed["actor"]["vendor"]["name"], "Harbor");
 }
 
 /// The request's answer lines, once Activity has indexed `count` of them.

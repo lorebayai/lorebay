@@ -9,7 +9,7 @@ import type { WidgetRequest } from "@lorebay/ui/widget-content";
 import type { ReactNode } from "react";
 import type { WidgetKind } from "./catalog";
 import type { LayoutItem } from "./edit";
-import type { HomeSpace } from "@lorebay/ui/widget-content";
+import type { HomeContributor, HomeSpace } from "@lorebay/ui/widget-content";
 import { requestHref } from "../../spaces/requests/request";
 
 export {
@@ -28,6 +28,14 @@ export {
 } from "@lorebay/ui/widget-content";
 
 export { requestHref };
+
+/** By agent ID, as two agents can share a name. */
+export function agentEntry(
+  contributors: Readonly<Record<string, HomeContributor>>,
+  agentId: string | undefined,
+) {
+  return agentId === undefined ? undefined : contributors[agentId];
+}
 export type HomeLayout = {
   id: string;
   items: readonly LayoutItem[];

@@ -258,7 +258,7 @@ pub(crate) async fn dispatch_entry<S: WebApiState>(
     post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/comments",
     operation_id = "refuse_request_comments",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("request" = String, Path, description = "The request's key or ID"),
     ),
@@ -286,7 +286,7 @@ pub(crate) async fn refuse_request<S: WebApiState>(
     get, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments",
     operation_id = "list_result_comments",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
         PageQuery,
@@ -319,7 +319,7 @@ pub(crate) async fn list<S: WebApiState>(
     post, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments",
     operation_id = "add_result_comment",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
     ),
@@ -348,7 +348,7 @@ pub(crate) async fn add<S: WebApiState>(
     patch, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}",
     operation_id = "edit_result_comment",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
         ("comment" = i64, Path, description = "The comment's number on the record"),
@@ -378,7 +378,7 @@ pub(crate) async fn edit<S: WebApiState>(
     delete, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}",
     operation_id = "delete_result_comment",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
         ("comment" = i64, Path, description = "The comment's number on the record"),
@@ -407,7 +407,7 @@ pub(crate) async fn remove<S: WebApiState>(
     operation_id = "remove_result_comment",
     request_body = RemoveCommentTextRequest,
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
         ("comment" = i64, Path, description = "The comment's number on the record"),

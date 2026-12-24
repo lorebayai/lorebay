@@ -418,6 +418,10 @@ async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
         assert_eq!(item["asker"]["kind"], "agent");
         assert!(item["asker"]["id"].is_string());
         assert_eq!(item["asker"]["sponsor"], to);
+        assert_eq!(
+            item["asker"]["vendor"],
+            json!({"name":"Asker","strength":"self_described"})
+        );
         assert!(item["asked_at"].is_string());
         assert!(item["receipts"].is_object());
     }

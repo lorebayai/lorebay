@@ -2,6 +2,7 @@ import { useLocale, useTranslations } from "#translator";
 import type { Activity } from "../../catch-up/notifications/inbox/activity";
 import { routePath, type RouteId } from "../../../routes";
 import { ageText, type Request } from "../../spaces/requests/request";
+import { AgentMark } from "@lorebay/ui/agent-mark";
 import {
   HomeAgentSpend,
   type AgentSpendProps,
@@ -39,7 +40,6 @@ import {
 } from "@lorebay/ui/storage";
 import { HomeThisWeek } from "@lorebay/ui/this-week";
 import {
-  Agent,
   Count,
   Empty,
   Person,
@@ -50,12 +50,13 @@ import {
   inScope,
   minute,
   sizeLimit,
+  widgetTint,
   type HomeGoal,
   type WidgetContentProps,
 } from "@lorebay/ui/widget-content";
 import { BookOpen, Link2Off, Radio, Target } from "lucide-react";
-import type { ReactNode } from "react";
-import { healthWords, linkedRequests, requestHref } from "./model";
+import type { ComponentProps, ReactNode } from "react";
+import { agentEntry, healthWords, linkedRequests, requestHref } from "./model";
 import { PinUndoScope, usePinUndoFeedback } from "../../../shell/pin-undo";
 
 export type { ResultCard } from "@lorebay/ui/latest-results";
@@ -95,6 +96,32 @@ type AcceptedResult = Activity & {
   href: string;
 };
 
+/** `byId` and `byHarness` are the acting agent's; `by` is only its name. */
+export type HomeFeedRow = Activity & { byId?: string; byHarness?: string };
+
+function HomeAgentMark({
+  agent,
+  contributors,
+}: {
+  agent: {
+    id?: string;
+    name: string;
+    harness?: string;
+    tone?: ComponentProps<typeof AgentMark>["tone"];
+  };
+  contributors: WidgetContentProps["contributors"];
+}) {
+  const tint = agentEntry(contributors, agent.id)?.tint;
+  return (
+    <AgentMark
+      name={agent.name}
+      tone={agent.tone ?? (tint && widgetTint[tint])}
+      harness={agent.harness}
+      nested
+    />
+  );
+}
+
 export type HomeSecondaryData = {
   today: string;
   asOf: number;
@@ -103,7 +130,7 @@ export type HomeSecondaryData = {
   latestResults: readonly ResultCard[];
   reviewedResultId?: string;
   askedByYou: readonly { person: string; request: Request }[];
-  feed: readonly Activity[];
+  feed: readonly HomeFeedRow[];
   live: readonly LiveReading[];
   spend: readonly HomeSpendReading[];
   spendDays?: AgentSpendProps["days"];
@@ -342,7 +369,14 @@ function Feed({
         id: record.id,
         title: record.object ?? record.title ?? record.text ?? record.note,
         note: record.by ? (
-          <Agent name={record.by} contributors={contributors} />
+          <HomeAgentMark
+            agent={{
+              id: record.byId,
+              name: record.by,
+              harness: record.byHarness,
+            }}
+            contributors={contributors}
+          />
         ) : record.actor && record.actor !== "Lorebay" ? (
           <Person name={record.actor} contributors={contributors} />
         ) : (
@@ -454,8 +488,8 @@ function Knowledge({
                 title,
                 note:
                   batch.proposer.kind === "agent" ? (
-                    <Agent
-                      name={batch.proposer.name}
+                    <HomeAgentMark
+                      agent={batch.proposer}
                       contributors={contributors}
                     />
                   ) : (
@@ -718,8 +752,12 @@ function Connected({
             title: record.name,
             note: (
               <>
-                {signInAgents(record).map(({ id, name }) => (
-                  <Agent key={id} name={name} contributors={contributors} />
+                {signInAgents(record).map((agent) => (
+                  <HomeAgentMark
+                    key={agent.id}
+                    agent={agent}
+                    contributors={contributors}
+                  />
                 ))}
                 {size === "L" && <span>{usedWords(record)}</span>}
                 {size === "M" && "note" in record && <span>{record.note}</span>}

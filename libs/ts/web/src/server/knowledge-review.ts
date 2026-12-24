@@ -311,7 +311,8 @@ export async function readKnowledgeReviewData({
     title: proposalTitle(waitingRow),
     age: ageAndHours(t, waitingRow.created_at, nowMs).age,
     actor: waitingRow.requester_agent_name ?? waitingRow.requested_by,
-    harness: "",
+    agent: Boolean(waitingRow.requester_agent_name),
+    harness: waitingRow.asker?.vendor?.name,
   };
   const hiddenRules = proposalRows.filter(hidesRule).length;
   const otherWaits = proposalRows
@@ -565,7 +566,7 @@ export async function readKnowledgeReviewData({
       age,
       hours,
       agent: req.requester_agent_name ?? req.requested_by,
-      harness: "",
+      harness: req.asker?.vendor?.name,
       sponsor: req.requested_by,
       ...(person ? { person } : {}),
       rationale: first?.rationale ?? "",
