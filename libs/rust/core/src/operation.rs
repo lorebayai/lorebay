@@ -2,7 +2,7 @@ use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::take;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -455,6 +455,8 @@ pub struct LibrarySettings {
     pub agent_activity_saved_every: Duration,
     #[builder(default = crate::Config::default().kept_slugs_max)]
     pub kept_slugs_max: NonZeroU32,
+    #[builder(default = crate::Config::default().exports_at_once)]
+    pub exports_at_once: NonZeroUsize,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
