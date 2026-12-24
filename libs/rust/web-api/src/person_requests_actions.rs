@@ -689,13 +689,13 @@ async fn perform<S: WebApiState>(
         Ok::<_, ApproveExit>((result, outcome))
     })
     .await;
-    finish_action(state, caller, status, written).await
+    finish_action(state, caller, (status, operation), written).await
 }
 
 async fn finish_action<S: WebApiState>(
     state: &S,
     caller: &Caller,
-    status: StatusCode,
+    (status, operation): (StatusCode, WriteOperation),
     written: ActionWriteResult,
 ) -> Result<Response, ApiProblem> {
     let (request, say, removed) = match written {
@@ -707,7 +707,12 @@ async fn finish_action<S: WebApiState>(
                 &outcome.result_ids[0].to_string(),
             )
             .await?;
-            let say = approval_words(state.library(), caller, &request).await?;
+            // Only an ask says where to click the first time, so only its repeat does.
+            let say = if operation == WriteOperation::AskApproval {
+                approval_words(state.library(), caller, &request).await?
+            } else {
+                None
+            };
             (request, say, Vec::new())
         }
         Err(ApproveExit::Waiting(wait)) => {

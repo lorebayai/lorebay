@@ -84,6 +84,32 @@ async fn ask_approval_gives_link_again_when_ask_is_repeated() {
 }
 
 #[tokio::test]
+async fn decline_request_repeat_gives_no_link_when_approval_is_open_again() {
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &alice, "alice").await;
+    let input = json!({"space_id":server.space_id(),"to":to,"action":"Deploy"});
+    let asked = call(&server, &agent, "ask_approval", input).await;
+    let id = asked["id"].as_str().unwrap();
+    let path = format!("{}/{id}/decline", requests_path());
+    let relayed = json!({"quote":"No."});
+    let decline = (Method::POST, path.as_str());
+    let sent = (relayed.clone(), None);
+    let (declined, key) = replay(&server, &agent, decline, sent, StatusCode::OK).await;
+    let not_me = format!("{}/{id}/not-me", requests_path());
+    let taken = json!({"decision":declined["resolution"]["not_me"]["decision"]});
+    let response = request(&server, &alice, Method::POST, &not_me, taken).await;
+    body(response, StatusCode::OK).await;
+    let again = send(&server, &agent, (Method::POST, &path, &key), relayed).await;
+    let again = body(again, StatusCode::OK).await;
+    assert_eq!(again["status"], "pending");
+    assert_eq!(again["say"], Value::Null);
+    server.stop().await;
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "one HTTP request journey includes its required refusals and readback"
