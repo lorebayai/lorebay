@@ -21,9 +21,10 @@ cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --ch
 cargo run -p lorebay-cli -- goal list --space acme/team
 cargo run -p lorebay-cli -- goal drop G-1 --reason "Partner pulled out" --space acme/team --yes
 cargo run -p lorebay-cli -- goal check G-1 C-1 --reading '117 ms' --evidence https://ci.example.com/runs/4821 --wording-version 1 --space acme/team
+cargo run -p lorebay-cli -- goal join G-1 --space acme/team
 cargo run -p lorebay-cli -- goal release G-1 --reason "Wrong goal" --space acme/team
 cargo run -p lorebay-cli -- space list --visibility open --json
-cargo run -p lorebay-cli -- space create Team --visibility private
+cargo run -p lorebay-cli -- space create Team --slug team --visibility private
 cargo run -p lorebay-cli -- space change acme/team --visibility open --joining-role viewer
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
 cargo run -p lorebay-cli -- space join acme/team
@@ -39,7 +40,7 @@ cargo run -p lorebay-cli -- member change alice --role contributor --space acme/
 cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --goal G-1 --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team --results
-cargo run -p lorebay-cli -- task history T-1 --space acme/team
+cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # as its agent
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file list --space acme/team
@@ -89,7 +90,6 @@ Org spaces default to Open. `member add` uses the joining role unless you supply
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
 Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash. Knowledge targets also take paths. `--name` sets the name and `move --to` sets the path.
 Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write. Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
-
 ## Configuration
 | Environment variable | Default | Values |
 | --- | --- | --- |

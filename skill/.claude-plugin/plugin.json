@@ -1,5 +1,6 @@
 {
   "name": "lorebay",
+  "version": "0.1.4",
   "description": "Tells a coding agent how to record its work in a Lorebay space",
   "author": { "name": "Lorebay" },
   "homepage": "https://github.com/lorebayai/lorebay/tree/main/skill",
@@ -12,19 +13,5 @@
     "./skills/clear-choice",
     "./skills/status"
   ],
-  "hooks": "./hooks/hooks.json",
-  "userConfig": {
-    "mcp_url": {
-      "type": "string",
-      "title": "Lorebay MCP address",
-      "description": "Lorebay namespace MCP address",
-      "sensitive": false
-    }
-  },
-  "mcpServers": {
-    "lorebay": {
-      "type": "http",
-      "url": "${user_config.mcp_url}"
-    }
-  }
+  "hooks": "./hooks/hooks.json"
 }

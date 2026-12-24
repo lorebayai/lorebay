@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::env;
-use std::fmt::{self, Debug, Display, Formatter};
+use std::fmt::{self, Debug, Display, Formatter, Write as _};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,8 @@ use serde_ignored::{Deserializer as IgnoredDeserializer, Path as IgnoredPath};
 use serde_json::{Map, Value};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+
+use crate::checks::{Problem, format_problems};
 
 /// Input layers above the target type's serde defaults, in increasing precedence.
 #[derive(Clone, Default, TypedBuilder)]
@@ -63,7 +65,16 @@ pub struct ConfigDiagnostic {
     pub message: String,
 }
 
-/// Names the file or key that prevents configuration from loading.
+/// Deserialized settings beside every ignored key path.
+#[must_use]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Loaded<T> {
+    pub settings: T,
+    pub unknown: Vec<String>,
+}
+
+/// Names the file, key or problems that prevent configuration from loading.
 #[derive(Clone, Debug, Error)]
 pub enum SectionsError {
     #[error("could not parse env file {path} at line {line}")]
@@ -76,10 +87,10 @@ pub enum SectionsError {
         line: usize,
         column: usize,
     },
+    #[error("{}", format_problems(.0))]
+    Problems(Vec<Problem>),
     #[error("could not read file {path}: {kind:?}")]
     Read { path: PathBuf, kind: ErrorKind },
-    #[error("unknown configuration key {key}")]
-    UnknownKey { key: String },
 }
 
 impl Debug for SectionSources {
@@ -94,10 +105,12 @@ impl Debug for SectionSources {
     }
 }
 
-/// Loads JSON, dotenv and supplied environment over serde defaults, rejecting unknown nested keys.
+/// Loads JSON, dotenv and supplied environment over serde defaults, returning every ignored key path.
 ///
 /// `T` is built from plain structs, unit-variant enums, maps, lists and scalars; a choice with data is a struct with a unit-enum `kind` field beside its data fields.
-pub fn load_sections<T: DeserializeOwned>(sources: &SectionSources) -> Result<T, SectionsError> {
+pub fn load_sections<T: DeserializeOwned>(
+    sources: &SectionSources,
+) -> Result<Loaded<T>, SectionsError> {
     let mut builder = Config::builder();
     if let Some(path) = &sources.json_file {
         builder = builder.add_source(File::from_str(&read_json(path)?, FileFormat::Json));
@@ -114,21 +127,19 @@ pub fn load_sections<T: DeserializeOwned>(sources: &SectionSources) -> Result<T,
         .build()
         .map_err(|_| invalid(".".into()))?;
 
-    let mut ignored = Vec::new();
+    let mut unknown = Vec::new();
     let mut collect_ignored = |path: IgnoredPath<'_>| {
-        let mut segments = Vec::new();
-        push_segments(&path, &mut segments);
-        if segments.len() >= 2 {
-            ignored.push(segments.join("."));
+        let key = format_ignored_path(&path);
+        if !key.is_empty() {
+            unknown.push(key);
         }
     };
     let deserializer = IgnoredDeserializer::new(values, &mut collect_ignored);
     let settings = serde_path_to_error::deserialize(deserializer)
         .map_err(|error| invalid(error.path().to_string()))?;
-    if let Some(key) = ignored.into_iter().next() {
-        return Err(SectionsError::UnknownKey { key });
-    }
-    Ok(settings)
+    unknown.sort();
+    unknown.dedup();
+    Ok(Loaded { settings, unknown })
 }
 
 /// Deserializes a list from a JSON array or from one comma-separated string, trimming each item; an empty or blank string is an empty list.
@@ -221,20 +232,29 @@ fn read_dotenv(
         })
 }
 
-fn push_segments(path: &IgnoredPath<'_>, segments: &mut Vec<String>) {
+fn format_ignored_path(path: &IgnoredPath<'_>) -> String {
+    let mut out = String::new();
+    push_segments(path, &mut out);
+    out
+}
+
+fn push_segments(path: &IgnoredPath<'_>, out: &mut String) {
     match path {
         IgnoredPath::Root => (),
         IgnoredPath::Map { parent, key } => {
-            push_segments(parent, segments);
-            segments.push(key.clone());
+            push_segments(parent, out);
+            if !out.is_empty() {
+                out.push('.');
+            }
+            out.push_str(key);
         }
         IgnoredPath::Seq { parent, index } => {
-            push_segments(parent, segments);
-            segments.push(index.to_string());
+            push_segments(parent, out);
+            let _ = write!(out, "[{index}]");
         }
         IgnoredPath::Some { parent }
         | IgnoredPath::NewtypeStruct { parent }
-        | IgnoredPath::NewtypeVariant { parent } => push_segments(parent, segments),
+        | IgnoredPath::NewtypeVariant { parent } => push_segments(parent, out),
     }
 }
 

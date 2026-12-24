@@ -64,6 +64,9 @@ pub struct ServerWordsInput {
     pub namespace: String,
     #[builder(default = false)]
     pub inbox_released: bool,
+    /// The kind of the asked request, such as `question` or `approval`.
+    #[builder(default = String::new())]
+    pub request_kind: String,
     #[builder(default = String::new())]
     pub action: String,
     #[builder(default = false)]
@@ -94,14 +97,14 @@ impl ServerWords {
             ServerWordPlace::DepartedSponsorBringBack => {
                 format!("a Server admin can add {} back.", input.sponsor)
             }
-            ServerWordPlace::FirstSpaceNextStep => {
-                let create = if input.sponsor_can_create_spaces && !input.agent.is_empty() {
-                    format!(", or create a space for {}", input.sponsor)
-                } else {
-                    String::new()
-                };
-                format!("You're in no space yet. Ask {} to paste a space's join prompt here{create}. {} can copy one from Agents in Lorebay.", input.sponsor, input.sponsor)
-            }
+            ServerWordPlace::FirstSpaceNextStep if input.sponsor_can_create_spaces => format!(
+                "You're in no space yet. Ask {} what they want to work on, then make a space for it with create_space. If they paste a space's join prompt, join that space instead.",
+                input.sponsor
+            ),
+            ServerWordPlace::FirstSpaceNextStep => format!(
+                "You're in no space yet. Ask {} to paste a space's join prompt here.",
+                input.sponsor
+            ),
             ServerWordPlace::InboxTail => {
                 if input.inbox_released {
                     // TODO(#1525): name the namespace by ID once `?namespace=` takes one.
@@ -139,8 +142,22 @@ fn request_waiting(input: &ServerWordsInput) -> String {
         request_class,
         has_chat,
         destination,
+        inbox_released,
+        request_kind,
         ..
     } = input;
+    if *inbox_released {
+        let sent = format!("{key} is in {person}'s Inbox; you don't need to send anything.");
+        return match request_kind.as_str() {
+            "approval" => format!(
+                "{sent} Only {person} can decide it. Share its address only if your person asks."
+            ),
+            "question" => format!(
+                "{sent} Only {person}'s own words answer it. Share its address only if your person asks."
+            ),
+            _ => format!("{sent} Share its address only if your person asks."),
+        };
+    }
     match (request_class, has_chat) {
         (RequestWordClass::Urgent, true) => format!(
             "{key} is waiting on {person}; {person}'s agent brings it at its next session start. To reach {person} sooner, tell {person}, or have {person} ask their agent."

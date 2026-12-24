@@ -10,12 +10,12 @@ from pathlib import Path
 import re
 import shlex
 import sys
+import tomllib
 import urllib.parse
 
 errors = []
 URL_PATTERN = re.compile(r"""https?://[^\s"'`<>)\]]+""")
 MCP_PATH_PATTERN = re.compile(r"""(?<![A-Za-z0-9_.-])/mcp(?=$|[\s"'`)\]/.,:?#])""")
-USER_CONFIG_URL_PATTERN = re.compile(r"^\$\{user_config\.([A-Za-z0-9_]+)\}$")
 
 
 def load(path):
@@ -83,8 +83,15 @@ for path, manifest in ((claude_path, claude), (codex_path, codex)):
         errors.append(f"{path}: is not the plugin lorebay with ./lorebay first and required command skills")
     if manifest.get("hooks") != "./hooks/hooks.json":
         errors.append(f"{path}: hooks is not ./hooks/hooks.json")
-    if "version" in manifest:
-        errors.append(f"{path}: has version")
+
+# Anthropic's directory requires a version; Claude Code updates an install only when it changes.
+release = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
+if claude.get("version") != release:
+    errors.append(f"{claude_path}: version is not the workspace version {release}")
+if "version" in codex:
+    errors.append(f"{codex_path}: has version")
+if not Path("skill/.claude-plugin/icon.png").is_file():
+    errors.append("skill/.claude-plugin/icon.png: missing")
 
 listed_skills = claude.get("skills") if isinstance(claude.get("skills"), list) else []
 for skill_rel in listed_skills:
@@ -104,31 +111,10 @@ for skill_rel in listed_skills:
         if not re.search(r"(?m)^\s*allow_implicit_invocation:\s*false\s*$", yaml_text):
             errors.append(f"{openai_yaml}: does not set allow_implicit_invocation: false")
 
-for key in ("mcpServers", "userConfig"):
-    if key in codex:
-        errors.append(f"{codex_path}: has {key}")
-
-user_config = claude.get("userConfig", {})
-if "userConfig" in claude and not isinstance(user_config, dict):
-    errors.append(f"{claude_path}: userConfig is not an object")
-    user_config = {}
-
-mcp_servers = claude.get("mcpServers")
-if mcp_servers is not None:
-    if not isinstance(mcp_servers, dict) or not mcp_servers:
-        errors.append(f"{claude_path}: mcpServers must be a non-empty object")
-    else:
-        for server_name, server_cfg in mcp_servers.items():
-            url = server_cfg.get("url") if isinstance(server_cfg, dict) else None
-            match = USER_CONFIG_URL_PATTERN.match(url) if isinstance(url, str) else None
-            if not match:
-                errors.append(
-                    f"{claude_path}: mcpServers.{server_name}.url must use ${{user_config.<key>}}"
-                )
-            elif match.group(1) not in user_config:
-                errors.append(
-                    f"{claude_path}: mcpServers.{server_name}.url references undeclared userConfig key {match.group(1)}"
-                )
+for path, manifest in ((claude_path, claude), (codex_path, codex)):
+    for key in ("mcpServers", "userConfig"):
+        if key in manifest:
+            errors.append(f"{path}: has {key}")
 
 if Path("skill/.mcp.json").exists():
     errors.append("skill/.mcp.json: the plugin declares an MCP server")

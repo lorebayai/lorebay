@@ -18,7 +18,7 @@ use crate::helpers::{
     knowledge_context, knowledge_json, knowledge_key, list_items, next_command, output_args,
     parent_submission, person_request_json, propose_rollback, read_entry_version, request_key,
     request_proposal_id, run_list_hint, show_entry, show_person_request, space_path,
-    submit_agent_person_request, team,
+    submit_agent_person_request, team, while_waiting,
 };
 use crate::network::{Proxy, SPACE_LESS_REQUEST};
 use tokio::time::timeout;
@@ -69,7 +69,7 @@ async fn person_request_create_submits_pending_person_request() {
     assert_person_request_fields(&shown, &person_request, "guide.md");
     let text = String::from_utf8(shown.stdout).unwrap();
     assert!(text.contains("Proposed summary: Summary\\n\\t\\u{1b}[31m\n"));
-    assert!(text.contains("Content: # Guide\n\t**source**\\r\\u{1b}[31m\\u{9b}\n"));
+    assert!(text.contains("Content: # Guide\n  \t**source**\\r\\u{1b}[31m\\u{9b}\n"));
     assert!(!text.contains(['\u{1b}', '\r', '\u{9b}']));
     assert_eq!(
         knowledge_json(&server, &["list", "--space", &space]).await,
@@ -122,8 +122,8 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
             json!({"kind":"entry","id":expected["id"],"key":expected["key"],"path":expected["path"],"title":expected["name"],"version":expected["version"]})
         );
         assert_eq!(
-            &show_entry(&server, &space, expected["key"].as_str().unwrap()).await,
-            expected
+            show_entry(&server, &space, expected["key"].as_str().unwrap()).await,
+            while_waiting(expected)
         );
         if mode == "json" {
             assert_eq!(parent_submission(done_body(&output)), person_request);
@@ -185,7 +185,7 @@ async fn person_request_change_proposes_prior_version_as_rollback() {
         assert_proposal_snapshot(&person_request, &prior, &current);
         assert_eq!(
             show_entry(&server, &space, &knowledge_key(1)).await,
-            current
+            while_waiting(&current)
         );
         person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
         let restored = show_entry(&server, &space, &knowledge_key(1)).await;
@@ -240,7 +240,7 @@ async fn knowledge_rule_prints_that_nobody_can_approve_rule_change() {
     let output = server.run_as(SECOND_USERNAME, &rule).await;
     assert_success(&output);
     let printed = String::from_utf8_lossy(&output.stdout);
-    let note = "Note: Nobody can approve a Rule change";
+    let note = "Note: Rule changes can't be approved here yet";
     assert!(printed.contains(note), "{printed}");
 }
 
@@ -568,7 +568,9 @@ async fn assert_rule_proposal_waiting_and_decline(server: &Server, space: &str) 
     let shown_text = String::from_utf8_lossy(&shown.stdout);
     assert!(shown_text.contains("Rule change: true\n"));
     assert!(shown_text.contains("Proposed rule: true\n"));
-    assert!(shown_text.contains("Decisions: Approve (requires step-up · step_up_page), Decline\n"));
+    assert!(shown_text.contains(
+        "Decisions: Decline. Rule changes can't be approved here yet. You can still decline this one.\n"
+    ));
 
     assert_cli_waiting_approval(server, space, req_key, proposal_id, hash).await;
 
@@ -619,7 +621,7 @@ async fn assert_cli_waiting_approval(
         assert!(
             parsed["detail"]
                 .as_str()
-                .is_some_and(|d| d.contains("step-up"))
+                .is_some_and(|d| d.contains("can't be approved here"))
         );
         assert!(parsed.get("destination").is_none());
     }
@@ -1066,10 +1068,10 @@ async fn request_approve_refuses_request_that_isnt_approval_or_single_proposal()
         2
     );
     for (request, sentence) in [
-        (&question, "Use answer_request to decide a Question."),
+        (&question, "is a question. Use lorebay request answer."),
         (
             &batch["requests"][0],
-            "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal.",
+            "is a Knowledge proposal. Use lorebay knowledge approve or lorebay knowledge decline.",
         ),
     ] {
         let key = request["key"].as_str().unwrap();
@@ -1077,7 +1079,7 @@ async fn request_approve_refuses_request_that_isnt_approval_or_single_proposal()
             let problem =
                 assert_request_decision_failure(&server, &space, key, action, "validation.failed")
                     .await;
-            assert_eq!(problem["errors"][0]["detail"], sentence);
+            assert_eq!(problem["errors"][0]["detail"], format!("{key} {sentence}"));
         }
         assert_eq!(
             show_person_request(&server, &space, key).await["status"],
@@ -1294,6 +1296,50 @@ async fn request_answer_records_option_and_resumes_after_last_request() {
 }
 
 #[tokio::test]
+async fn request_show_prints_question_in_its_words() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Writer").await;
+    let input = json!({"question":"Which release?\nStatus: answered","options":[{"label":"Hold"}]});
+    let asked = ask_request(&server, &space, &agent, ("ask", input)).await;
+    let key = asked["key"].as_str().unwrap();
+    let option = asked["words"]["options"][0]["id"].as_str().unwrap();
+    let output = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout);
+    let question = "\nQuestion: Which release?\n  Status: answered\n";
+    assert!(text.contains(question), "{text}");
+    assert!(
+        text.contains(&format!("\nOption: Hold · {option}\n")),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn request_show_says_where_approval_is_clicked() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Writer").await;
+    let value = json!({"name":"Amount","value":"40 EUR\nStatus: approved"});
+    let input = json!({"action":"Pay the invoice","values":[value]});
+    let asked = ask_request(&server, &space, &agent, ("ask-approval", input)).await;
+    let key = asked["key"].as_str().unwrap();
+    let output = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout);
+    let action = "\nAsks to do, in its own words: Pay the invoice\n";
+    assert!(text.contains(action), "{text}");
+    let values = "\n  Amount: 40 EUR\n    Status: approved\n";
+    assert!(text.contains(values), "{text}");
+    let link = format!("{}/team/{space}/requests/{key}", server.url);
+    let note = format!("\nNote: Only a click in your browser approves {key}: {link}.");
+    assert!(text.contains(&note), "{text}");
+    assert!(!text.contains("request approve"), "{text}");
+}
+
+#[tokio::test]
 async fn request_answer_refuses_wrong_kind() {
     let (server, space) = knowledge_context().await;
     let agent = server.agent("Release agent").await;
@@ -1301,15 +1347,16 @@ async fn request_answer_refuses_wrong_kind() {
     let proposal = create_person_request(&server, &space, "answer.md", "Draft", "Draft").await;
     let key = approval["key"].as_str().unwrap();
     let answered_approval = format!(
-        "This is an Approval. Its person approves it at {}/team/{space}/requests/{key}; decline_request records a no.",
+        "{key} is an Approval. Only a click in your browser approves it: {}/team/{space}/requests/{key}. To decline it, use lorebay request decline.",
         server.url
+    );
+    let answered_proposal = format!(
+        "{} is a Knowledge proposal. Use lorebay knowledge approve or lorebay knowledge decline.",
+        proposal["key"].as_str().unwrap()
     );
     for (request, sentence) in [
         (&approval, answered_approval.as_str()),
-        (
-            &proposal,
-            "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal.",
-        ),
+        (&proposal, answered_proposal.as_str()),
     ] {
         let key = request["key"].as_str().unwrap();
         let problem = assert_request_command_failure(

@@ -10,7 +10,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::{GrantPurpose, GrantRequest, IssueItem, RenewItem, UploadSlots};
+use crate::{ClientHints, GrantPurpose, GrantRequest, IssueItem, RenewItem, UploadSlots};
 
 /// What a live preview token stands for: its person now, one version and one purpose.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -37,6 +37,17 @@ pub trait WebApiState: Clone + Send + Sync + 'static {
         tenant_id: &str,
         person_id: &str,
     ) -> BoxFuture<'_, anyhow::Result<Vec<String>>>;
+
+    /// Tells whether the join prompt offers the Claude Code plugin's request to the person.
+    ///
+    /// A Host without agents keeps the default, which offers nothing.
+    fn plugin_suggested<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _person_id: &'a str,
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async { Ok(false) })
+    }
 
     /// Creates a space for the agent's sponsor, as the Owner, and admits the agent.
     ///
@@ -68,6 +79,7 @@ pub trait WebApiState: Clone + Send + Sync + 'static {
         caller: &'a Caller,
         namespace: &'a str,
         items: &'a [GrantRequest],
+        client_hints: Option<&'a ClientHints>,
     ) -> BoxFuture<'a, Result<Vec<IssueItem>, PreviewError>>;
 
     /// Renews existing browser preview grants against the caller's own session.

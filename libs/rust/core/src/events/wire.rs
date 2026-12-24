@@ -54,6 +54,11 @@ pub const FINDING_ADDED: EventKind = EventKind {
     name: "finding.added",
     version: 1,
 };
+/// Records goal.verifier_joined.
+pub const GOAL_VERIFIER_JOINED: EventKind = EventKind {
+    name: "goal.verifier_joined",
+    version: 1,
+};
 /// Records goal.pursuit_started.
 pub const GOAL_PURSUIT_STARTED: EventKind = EventKind {
     name: "goal.pursuit_started",
@@ -198,6 +203,11 @@ pub const KNOWLEDGE_DECLINED: EventKind = EventKind {
 /// `ChangeKnowledgeEntry`.
 pub const KNOWLEDGE_EDITED: EventKind = EventKind {
     name: "knowledge.edited",
+    version: 1,
+};
+/// A new version left an open proposal that no longer applies.
+pub const KNOWLEDGE_OUT_OF_DATE: EventKind = EventKind {
+    name: "knowledge.out_of_date",
     version: 1,
 };
 /// `SubmitPersonRequest`: proposals opened on a new parent or appended to an already open parent.
@@ -434,6 +444,7 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_PURSUIT_STARTED,
     GOAL_PURSUIT_RELEASED,
     FINDING_ADDED,
+    GOAL_VERIFIER_JOINED,
     GOAL_SET,
     GOAL_OWNER_CHANGED,
     KNOWLEDGE_DISMISSED,
@@ -460,6 +471,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_APPROVED,
     KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
+    KNOWLEDGE_OUT_OF_DATE,
     KNOWLEDGE_PROPOSED,
     KNOWLEDGE_REMOVED,
     KNOWLEDGE_RESTORED,
@@ -543,6 +555,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
         WriteOperation::DropGoal => "DropGoal",
         WriteOperation::AddFinding => "AddFinding",
+        WriteOperation::JoinGoal => "JoinGoal",
         WriteOperation::PursueGoal => "PursueGoal",
         WriteOperation::ReleaseGoal => "ReleaseGoal",
         WriteOperation::ReopenGoal => "ReopenGoal",
@@ -681,6 +694,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
         WriteOperation::AddFinding => Some(FINDING_ADDED),
+        WriteOperation::JoinGoal => Some(GOAL_VERIFIER_JOINED),
         WriteOperation::PursueGoal => Some(GOAL_PURSUIT_STARTED),
         WriteOperation::ReleaseGoal => Some(GOAL_PURSUIT_RELEASED),
         WriteOperation::ReopenGoal => Some(GOAL_REOPENED),
@@ -874,6 +888,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
         | WriteOperation::AddFinding
+        | WriteOperation::JoinGoal
         | WriteOperation::PursueGoal
         | WriteOperation::ReleaseGoal
         | WriteOperation::ReopenGoal
@@ -1057,7 +1072,7 @@ async fn complete(
     complete_task_event(transaction, record.operation, event).await?;
     request_moment(kind, event)?;
     match kind {
-        COMMENT_ADDED | COMMENT_EDITED => take_recipients(event),
+        COMMENT_ADDED | COMMENT_EDITED | KNOWLEDGE_OUT_OF_DATE => take_recipients(event),
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {

@@ -1031,6 +1031,17 @@ pub(super) enum SpaceGoalTermCheck {
     WordingVersion,
 }
 
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalVerifier {
+    AgentId,
+    CreatedAt,
+    GoalId,
+    SpaceId,
+    SponsorPersonId,
+    Table,
+    TenantId,
+}
+
 #[derive(DeriveIden)]
 pub(super) enum SpaceTaskBlocker {
     BlockedById,

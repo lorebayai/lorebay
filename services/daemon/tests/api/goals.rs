@@ -141,6 +141,32 @@ async fn findings_answer_the_same_through_web_api_and_mcp() {
 }
 
 #[tokio::test]
+async fn join_goal_answers_the_same_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let goal_id = goal["id"].as_str().unwrap();
+    let arguments = json!({"goal_id":goal_id, "idempotency_key":Uuid::now_v7()});
+    let joined = call(&server, &agent, "join_goal", arguments.clone()).await;
+    assert_eq!(joined["outcome"], "done", "{joined}");
+    assert_eq!(joined["verifiers"][0]["agent"]["name"], "Research agent");
+    let again = call(&server, &agent, "join_goal", arguments).await;
+    assert_eq!(again["verifiers"], joined["verifiers"]);
+    let path = format!("{GOALS}/G-1");
+    let join = format!("{path}/join");
+    let response = request(&server, &agent, Method::POST, &join, json!(null)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let read = list_page(&server, &person, &path, &[]).await;
+    assert_eq!(read["verifiers"], joined["verifiers"]);
+    let mcp = call(&server, &agent, "get_goal", json!({"goal_id":goal_id})).await;
+    assert_eq!(read["verifiers"], mcp["verifiers"]);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn keyed_finding_repeats_after_its_check_is_removed() {
     let (server, person, _) = setup().await;
     request(&server, &person, Method::POST, GOALS, input())

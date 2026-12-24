@@ -480,6 +480,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
         | WriteOperation::AddFinding
+        | WriteOperation::JoinGoal
         | WriteOperation::PursueGoal
         | WriteOperation::ReleaseGoal
         | WriteOperation::ReopenGoal

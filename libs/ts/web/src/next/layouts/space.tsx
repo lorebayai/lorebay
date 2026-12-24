@@ -14,6 +14,7 @@ import { directorySpace } from "../pages/namespace-projection";
 import { redirectToCurrentSpace } from "../pages/space-page";
 import { withAreas } from "../messages";
 import { DrawnNamespace } from "./current-namespace";
+import { MovedAddress } from "./moved-address";
 import { SpaceMoved } from "./space-moved";
 import { SpacePanel } from "./space-panel";
 
@@ -37,13 +38,10 @@ async function SpaceLayout({
         relativeWebPath(host.bases.web, parsed.pathname),
         readPageRoutes(),
       );
-      const record = await readSpaceAddress(
-        namespace,
-        space,
-        isBareSpaceRoute(match?.id, parsed.searchParams),
-      );
+      const record = await readSpaceAddress(namespace, space, true);
       const tenant = "joinable" in record ? await pageNamespace() : undefined;
-      return { record, match, tenant, space };
+      const linked = !isBareSpaceRoute(match?.id, parsed.searchParams);
+      return { record, match, tenant, space, linked };
     }
     return undefined;
   });
@@ -74,11 +72,19 @@ async function SpaceLayout({
           <JoinSpaceClient
             namespace={read.tenant.slug}
             space={directorySpace(read.record, 0, "")}
+            linked={read.linked}
           />
         </>
       ) : (
         <SpacePanel panel={panel}>{children}</SpacePanel>
       )}
+      <MovedAddress
+        moved={Boolean(
+          read?.match &&
+          read.match.params.space === read.space &&
+          "moved" in read.record,
+        )}
+      />
     </>
   );
 }

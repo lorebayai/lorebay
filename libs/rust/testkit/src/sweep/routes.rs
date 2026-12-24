@@ -29,6 +29,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/join",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/pursue",
     ),
     (
@@ -175,6 +179,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/cli-sign-ins/{cli_sign_in}",
     ),
     ("GET", "/v1/namespaces/{namespace}/audit-events"),
+    ("GET", "/v1/namespaces/{namespace}/join-prompt"),
     ("GET", "/v1/namespaces/{namespace}/session-start"),
     ("GET", "/v1/namespaces/{namespace}/sign-ins"),
     ("GET", "/v1/namespaces/{namespace}/sign-ins/{sign_in}"),

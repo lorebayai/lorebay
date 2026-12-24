@@ -55,6 +55,9 @@ const plannedLaunchTask = {
 
 const provider = "lorebay.example.com";
 export const agentServer = provider;
+/** What the server words for a person to paste into Claude Code. */
+export const pluginRequest =
+  "Please add Lorebay's plugin to Claude Code. First tell me what it runs, and wait for my yes. Then run: `claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#main`. If that is refused, tell me and don't try another way.";
 const addressFor = () => agentsHref;
 const codes = { crew: "crew-48q", research: "research-92m", ops: "ops-13r" };
 export function joinTargets(name?: string) {
@@ -70,7 +73,18 @@ export const namespaceTarget: JoinTarget = {
   prompt: `Join ${world.org.name} through ${addressFor()}. Keep ${world.org.name}’s material out of other organizations.`,
 };
 
-const pluginRepository = "https://github.com/lorebayai/lorebay.git";
+const keep = `Keep what you learn there out of other organizations.`;
+
+/** What a person in no space is given to paste. */
+export const firstSpace = {
+  prompt: `Please make my first Lorebay space in ${world.org.slug}. Ask me what I want to work on, then call create_space of the Lorebay connection at ${agentServer}. ${keep}`,
+  message: (label: string) =>
+    [
+      `Please connect ${label} to Lorebay and make my first space. Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, https://${agentServer}.`,
+      "1. Add the connection.",
+      `2. When I've signed in, ask me what I want to work on and call create_space. ${keep}`,
+    ].join("\n\n"),
+};
 
 function messageTool(
   id: "claude-code" | "codex",
@@ -80,26 +94,27 @@ function messageTool(
   const quoted = "'" + address.replaceAll("'", "'\\''") + "'";
   const codex = id === "codex";
   const label = codex ? "Codex" : "Claude Code";
-  const install = codex
-    ? `codex plugin marketplace add ${pluginRepository} --ref v0.1.4 && codex plugin add lorebay@lorebay && codex mcp add lorebay --url ${quoted}`
-    : `claude plugin install lorebay --marketplace ${pluginRepository}#v0.1.4 --config mcp_url=${quoted}`;
-  const run = codex
-    ? "Run it in a terminal and sign in when your browser opens:"
-    : "Start a new chat, paste this and press Enter:";
+  const connection = codex ? "lorebay" : `lorebay-${world.org.slug}`;
+  const add = codex
+    ? `codex mcp add ${connection} --url ${quoted}`
+    : `claude mcp add --transport http --scope user ${connection} ${quoted}`;
+  const before = codex
+    ? "This replaces any other organization in Lorebay that Codex is connected to. Run it in a terminal and sign in when your browser opens:"
+    : "This adds Lorebay's address to your Claude Code settings, for all your folders, and leaves other organizations as they are. It installs no program. Start a new chat, paste this and press Enter:";
   const then = codex
     ? "Then start a new chat in Codex and paste the message above."
-    : "Type /reload-plugins, then /mcp. Choose lorebay, then Authenticate, and sign in. Then paste the message above.";
+    : `Type /reload-plugins, then /mcp. Choose ${connection}, then Authenticate, and sign in. Then paste the message above.`;
   return {
     id,
     label,
     kind: "message",
     message: [
       `Please connect ${label} to Lorebay and join my space "${crew.id}". Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, ${origin}.`,
-      `1. Install Lorebay's plugin and add its connection.\n${install}`,
+      `1. Add the connection.\n${add}`,
       `2. When I've signed in, call join_space with code ${codes.crew}.`,
-      "Do only these steps. If one fails, stop and tell me why.",
+      "Do only these steps. If one is refused, by me or by a safety check, tell me in one sentence what was refused, don't try it again or another way, and go on with the steps that don't need it. If none are left, stop.",
     ].join("\n\n"),
-    byHand: `This replaces any other organization in Lorebay that ${label} is connected to. ${run}\n\`\`\`bash\n${codex ? "" : "! "}${install}\n\`\`\`\n${then}`,
+    byHand: `${before}\n\`\`\`bash\n${codex ? "" : "! "}${add}\n\`\`\`\n${then}`,
   };
 }
 
@@ -381,12 +396,6 @@ export function spaceAgentMembers(spaceId: string) {
 }
 
 export const crewAgentMembers = spaceAgentMembers("crew");
-export const sampleAgent: AgentRecord = {
-  ...moss,
-  name: "Your agent",
-  line: "Drafting the launch email",
-};
-
 const lastRead: Record<string, string> = {
   crew: "Crew launch notes\u00a0· 1\u00a0h\u00a0ago",
   research: "Customer interview notes\u00a0· 2\u00a0h\u00a0ago",

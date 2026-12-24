@@ -28,10 +28,15 @@ use crate::writes::WriteKey;
 
 use super::knowledge::entry_named;
 use super::records::{self, RecordKind};
+use super::request_words::{change_field, words_fields};
+use super::tasks::multiline_indent;
 use super::{
     Listing, api_path, content, display_field, display_value, list_page, namespaces, next_page,
     page_outcome, read_page,
 };
+
+const RULE_APPROVAL_UNAVAILABLE: &str =
+    "Rule changes can't be approved here yet. You can still decline this one.";
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -270,12 +275,16 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         Field::SingleLine(label, value)
     })
     .collect::<Vec<_>>();
+    values.splice(1..1, words_fields(request));
     values.extend(assignment_fields(request));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
-        values.extend(proposal_fields(proposal));
+        values.extend(proposal_fields(&body["words"], proposal));
     }
     if let Some(say) = body.get("say") {
         values.push(Field::SingleLine("Note", display_value(say)));
+    }
+    if let Some(note) = body["words"]["note"].as_str() {
+        values.push(Field::SingleLine("Note", note.to_owned()));
     }
     if let Some(was_outdated) = body.get("was_outdated") {
         values.push(Field::SingleLine(
@@ -646,27 +655,40 @@ fn person_request_field(request: &Value, field: &str) -> String {
         "rationale" => proposal_rationale(request),
         "decisions" => request["decisions"]
             .as_array()
-            .map(|decisions| {
-                decisions
-                    .iter()
-                    .map(|decision| {
-                        let label = decision["label"]
-                            .as_str()
-                            .or_else(|| decision["operation"].as_str())
-                            .unwrap_or_default();
-                        if decision["requires_step_up"].as_bool() == Some(true) {
-                            let limit =
-                                decision["channel_limit"].as_str().unwrap_or("step_up_page");
-                            format!("{label} (requires step-up · {limit})")
-                        } else {
-                            label.to_owned()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
+            .map(|decisions| decision_line(decisions))
             .unwrap_or_default(),
         field => display_field(request, field),
+    }
+}
+
+fn decision_line(decisions: &[Value]) -> String {
+    // No server offers the step-up a Rule change takes, so its Approve is explained, not listed.
+    let (rule_approvals, offered): (Vec<&Value>, Vec<&Value>) =
+        decisions.iter().partition(|decision| {
+            decision["operation"] == "approve_knowledge" && decision["requires_step_up"] == true
+        });
+    let line = offered
+        .into_iter()
+        .map(decision_label)
+        .collect::<Vec<_>>()
+        .join(", ");
+    match (rule_approvals.is_empty(), line.is_empty()) {
+        (true, _) => line,
+        (false, true) => RULE_APPROVAL_UNAVAILABLE.to_owned(),
+        (false, false) => format!("{line}. {RULE_APPROVAL_UNAVAILABLE}"),
+    }
+}
+
+fn decision_label(decision: &Value) -> String {
+    let label = decision["label"]
+        .as_str()
+        .or_else(|| decision["operation"].as_str())
+        .unwrap_or_default();
+    if decision["requires_step_up"] == true {
+        let limit = decision["channel_limit"].as_str().unwrap_or("step_up_page");
+        format!("{label} (requires step-up · {limit})")
+    } else {
+        label.to_owned()
     }
 }
 
@@ -1182,7 +1204,7 @@ fn utc_hh_mm(timestamp: &str) -> Option<&str> {
     timestamp.get(11..16)
 }
 
-fn proposal_fields(proposal: &Value) -> Vec<Field> {
+fn proposal_fields(words: &Value, proposal: &Value) -> Vec<Field> {
     [
         ("Proposal", "id"),
         ("Action", "action"),
@@ -1213,13 +1235,15 @@ fn proposal_fields(proposal: &Value) -> Vec<Field> {
     ]
     .into_iter()
     .filter(|(_, field)| *field != "new_rule" || !proposal["new_rule"].is_null())
-    .map(|(label, field)| {
+    .flat_map(|(label, field)| {
         let value = person_request_field(proposal, field);
         if field == "new_content" {
-            Field::Multiline(label, value)
+            let content = Field::Multiline(label, multiline_indent(&value));
+            [Some(content), change_field(words, proposal)]
         } else {
-            Field::SingleLine(label, value)
+            [Some(Field::SingleLine(label, value)), None]
         }
     })
+    .flatten()
     .collect()
 }

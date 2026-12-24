@@ -67,6 +67,8 @@ export type OverviewClientProps = {
   /** A new one for each server render, which reads every source again. */
   asOf: number;
   spaceBanner?: ReactNode;
+  /** A request stands beside the Overview, so no See all panel does. */
+  requestOpen?: boolean;
 };
 
 type Panel = "waiting" | "deadlines" | "pinned";
@@ -225,11 +227,14 @@ export function OverviewClient(props: OverviewClientProps) {
   const frame = useContext(FrameContext);
   const phone = usePhone();
   const [panel, setPanel] = useState<Panel>();
+  // A request can open without `onNavigate`, from search or history.
+  if (props.requestOpen && panel) setPanel(undefined);
   const navigation: RouteNavigation = {
     ...props.navigation,
     released: new Set(props.navigation.released),
     permissions: new Set(props.navigation.permissions),
     onNavigate: (href) => {
+      setPanel(undefined);
       if (frame?.navigate) void frame.navigate(href);
       else router.push(href);
     },

@@ -204,6 +204,7 @@ export function FocusedReview({
     (!first ||
       !reversalEntry ||
       Boolean(reversalEntry.removed) ||
+      Boolean(first.noApproveDecision) ||
       !reversalApplies(reversalEntry.body, first));
   const { reviewer, space: crew } = context;
   const headingId = useId();

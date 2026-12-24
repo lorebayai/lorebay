@@ -19,8 +19,8 @@ use lorebay_core::{
 };
 use lorebay_database::Database;
 use lorebay_live::{
-    Config, DisplayRevisions, EndReason, Frame, Hub, InProcessLiveBus, LiveStream, LiveViewScope,
-    PageScope, QUEUE_LIMIT, ScopeCheck, StreamPresence, StreamScopes,
+    DisplayRevisions, EndReason, Frame, Hub, InProcessLiveBus, LiveStream, LiveViewScope,
+    PageScope, QUEUE_LIMIT, Replay, ScopeCheck, StreamPresence, StreamScopes,
 };
 use sea_orm::DatabaseTransaction;
 use serde_json::json;
@@ -45,7 +45,7 @@ async fn hub_recovers_missed_display_write_without_repeating_a_delivered_hint() 
         EventWake::default(),
         stop.clone(),
         revisions.clone(),
-        &Config::default(),
+        Replay::default(),
     )
     .await?;
     let account = Uuid::now_v7();

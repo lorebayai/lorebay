@@ -139,6 +139,7 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "goals",
     "home",
     "inbox",
+    "join-prompt",
     "links",
     "mark-seen",
     "people",

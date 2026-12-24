@@ -27,6 +27,7 @@ mod live;
 
 mod preview_grants;
 mod previews;
+mod previews_live;
 mod previews_media;
 mod previews_renderer;
 mod previews_route;

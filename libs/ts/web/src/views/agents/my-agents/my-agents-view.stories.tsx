@@ -16,6 +16,9 @@ import {
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { PeopleAgentsStory } from "../../../sample/people-agents-story";
+import { agentServer, joinTools } from "../../../sample/people";
+import { routePath } from "../../../routes";
+import { ConnectAiCard } from "../connect-ai/connect-ai";
 
 const meta = {
   title: "Agents/My agents",
@@ -110,6 +113,24 @@ export const TheAgentList: Story = { ...story("list"), name: "The agent list" };
 export const TheAgentListPhone: Story = {
   ...story("list", true),
   name: "The agent list on a phone",
+};
+export const PluginSuggestedOnRow: Story = {
+  ...story("plugin-row"),
+  name: "Plugin suggested",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Suggested: add the plugin" }),
+    );
+    const added = await page.findByText("Added it already? Start a new chat.");
+    // The popover or sheet opens with a fade.
+    await waitFor(() => expect(added).toBeVisible());
+  },
+};
+export const PluginSuggestedOnRowPhone: Story = {
+  ...PluginSuggestedOnRow,
+  ...story("plugin-row", true),
+  name: "Plugin suggested on a phone",
 };
 export const Roster: Story = { ...story("roster-threshold"), name: "Roster" };
 export const RosterPhone: Story = {
@@ -226,6 +247,24 @@ export const MyAgentsInAnEmptyAccount: Story = {
 export const MyAgentsInAnEmptyAccountPhone: Story = {
   ...story("empty-account", true),
   name: "Empty account on a phone",
+};
+const connectCard = (phone: boolean) => (
+  <ConnectAiCard
+    tools={joinTools(agentServer)}
+    phone={phone}
+    address={`https://${agentServer}${routePath("my_agents")}?namespace=01981c3e-7b10-7cc2-9f0e-4a7d2b6c8e15`}
+    onChoose={() => undefined}
+  />
+);
+export const ConnectYourAi: Story = {
+  ...story("empty-account"),
+  args: { mode: "empty-account", connect: connectCard(false) },
+  name: "Connect your AI",
+};
+export const ConnectYourAiPhone: Story = {
+  ...story("empty-account", true),
+  args: { mode: "empty-account", phone: true, connect: connectCard(true) },
+  name: "Connect your AI on a phone",
 };
 export const RecentlyDisconnected: Story = {
   ...story("disconnected"),

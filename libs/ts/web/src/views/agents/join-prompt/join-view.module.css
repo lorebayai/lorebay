@@ -218,3 +218,40 @@
   align-items: center;
   gap: var(--space-xs);
 }
+
+.plugin {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+:is(.stack, .promptStack) > .plugin {
+  padding-block-start: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.pluginActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--space-xs);
+}
+
+.pluginCopy {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.pluginActions[data-phone],
+.pluginActions[data-phone] .pluginCopy {
+  display: grid;
+  justify-items: stretch;
+}
+
+/* A ghost button's words line up with the row's text. */
+.pluginTrigger.pluginTrigger {
+  justify-self: start;
+  margin-inline-start: calc(-1 * var(--space-sm));
+}

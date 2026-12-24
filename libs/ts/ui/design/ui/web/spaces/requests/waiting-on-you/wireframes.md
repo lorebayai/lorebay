@@ -114,6 +114,59 @@ Stories in Storybook
 - New for you
 - New for you on a phone
 
+## Connect your AI
+
+Where Home isn't released, a person with nothing to decide and no tool signed
+in gets the Connect your AI card in place of "Nothing is waiting on you". It
+shows with no filter set, nothing waiting and nothing resolved today, to
+someone who may write in a space or create one. Where the server shows a
+banner above the Inbox, such as an invitation, the banner shows and the card
+doesn't. In an organization the card's title names the organization. A server
+may put one line under the card, in its `inboxEmpty` place.
+
+The card offers Claude, Claude Code and Codex, with the rest under More. A
+choice opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
+over the page. On a phone the card first says to set this up on the computer,
+with this page's address to copy.
+
+The card reads the connection again when the page is focused and when the
+steps close. With a tool signed in and no agent in a space it says the next
+step: go back to Claude Code and say you're signed in, paste the message again
+in a new Codex chat, or paste the prompt into any other tool. Under every
+connected line, a quiet row holds Connect another tool, which shows the tool
+choice in place, and for Claude Code also Copy the message again. While Lorebay
+hasn't heard from Claude Code's plugin, the card then holds the
+[suggestion to add it](../../../agents/join-prompt/wireframes.md). Once an agent
+works in a space, "Nothing is waiting on you" says which agent and space, or,
+with several, where their questions show. What follows a connection shows
+whenever nothing waits and no filter is set, above the resolved requests; only
+a request resolved today keeps the card itself away.
+
+Stories in Storybook
+
+- Connect your AI
+- Connect your AI on a phone
+- Connect your AI in an organization
+- Connect your AI in an organization on a phone
+- Claude Code steps
+- Claude Code steps on a phone
+- Codex steps
+- Codex steps on a phone
+- Claude steps
+- Claude steps on a phone
+- Another tool’s steps
+- Another tool’s steps on a phone
+- Claude Code connected
+- Claude Code connected on a phone
+- Codex connected
+- Codex connected on a phone
+- Another tool connected
+- Another tool connected on a phone
+- One agent at work
+- One agent at work on a phone
+- Several agents at work
+- Several agents at work on a phone
+
 ## Waiting on you on a phone
 
 The Inbox tab opens on Waiting on you. Opening any row shows the

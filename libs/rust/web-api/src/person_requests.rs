@@ -9,9 +9,10 @@ use axum::{Json, Router};
 use chrono::DateTime;
 use lorebay_core::{
     ActorChannel, AgentIdentity, AgentWaitingRequestsPage, ApprovePersonRequestOutcome, CallTarget,
-    LibrarySettings, RequestDecision, RequestHold, RequestReceipts, RequestResolution,
-    RequestStepUp, RequestWords, SpaceError, StepUpWait, WriteCall, WriteOperation, Written,
-    list_agent_waiting_requests, read_request_step_up, record_step_up_opener, write_once,
+    Caller, LibrarySettings, LibraryState, RequestDecision, RequestHold, RequestReceipts,
+    RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait, WriteCall,
+    WriteOperation, Written, approval_words, list_agent_waiting_requests, read_request_step_up,
+    record_step_up_opener, write_once,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -472,10 +473,20 @@ pub(crate) struct PersonRequestResponse {
     decided_by: Option<String>,
     #[schema(required = true)]
     decided_at: Option<ApiTime>,
+}
+/// One request as it is read, with where the reader's waiting Approval is clicked.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ReadRequestResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    say: Option<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     step_up: Option<RequestStepUp>,
+    #[serde(flatten)]
+    request: PersonRequestResponse,
 }
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingApprovalResponse {
@@ -508,6 +519,8 @@ impl From<StepUpWait> for WaitingApprovalResponse {
 pub(crate) struct SubmittedResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     say: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    address: Option<String>,
     #[serde(flatten)]
     request: PersonRequestResponse,
     proposal_ids: Vec<String>,
@@ -988,7 +1001,6 @@ impl TryFrom<PersonRequest> for PersonRequestResponse {
             from_task_key: request.from_task_key,
             decided_by: request.decided_by,
             decided_at: optional_time(request.decided_at)?,
-            step_up: None,
         })
     }
 }
@@ -997,6 +1009,7 @@ impl TryFrom<SubmittedPersonRequest> for SubmittedResponse {
     fn try_from(submitted: SubmittedPersonRequest) -> Result<Self, Self::Error> {
         Ok(Self {
             say: submitted.say,
+            address: submitted.address,
             request: submitted.person_request.try_into()?,
             removed: submitted.removed,
             proposal_ids: submitted.proposal_ids,
@@ -1217,7 +1230,7 @@ pub(crate) async fn list<S: WebApiState>(
         OpeningQuery,
     ),
     responses(
-        (status = 200, body = PersonRequestResponse),
+        (status = 200, body = ReadRequestResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -1235,16 +1248,28 @@ pub(crate) async fn read<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<RequestPath>,
     ApiQuery(query): ApiQuery<OpeningQuery>,
-) -> Result<Json<PersonRequestResponse>, ApiProblem> {
+) -> Result<Json<ReadRequestResponse>, ApiProblem> {
     let opening = opening_id(&state, query.opening.as_deref())?;
     let mut request =
         read_person_request(state.library(), &caller, &path.space, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
     record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    let step_up = read_request_step_up(state.library(), &caller, &request).await?;
-    let mut response: PersonRequestResponse = request.try_into()?;
-    response.step_up = step_up;
-    Ok(Json(response))
+    read_answer(state.library(), &caller, request).await
+}
+
+async fn read_answer(
+    state: &LibraryState,
+    caller: &Caller,
+    request: PersonRequest,
+) -> Result<Json<ReadRequestResponse>, ApiProblem> {
+    let say = approval_words(state, caller, &request).await?;
+    let step_up = read_request_step_up(state, caller, &request).await?;
+    let request = request.try_into()?;
+    Ok(Json(ReadRequestResponse {
+        say,
+        step_up,
+        request,
+    }))
 }
 
 #[utoipa::path(
@@ -2004,7 +2029,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
         OpeningQuery,
     ),
     responses(
-        (status = 200, body = PersonRequestResponse),
+        (status = 200, body = ReadRequestResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -2022,16 +2047,13 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<NamespaceRequestPath>,
     ApiQuery(query): ApiQuery<OpeningQuery>,
-) -> Result<Json<PersonRequestResponse>, ApiProblem> {
+) -> Result<Json<ReadRequestResponse>, ApiProblem> {
     let opening = opening_id(&state, query.opening.as_deref())?;
     let mut request =
         read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
     record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    let step_up = read_request_step_up(state.library(), &caller, &request).await?;
-    let mut response: PersonRequestResponse = request.try_into()?;
-    response.step_up = step_up;
-    Ok(Json(response))
+    read_answer(state.library(), &caller, request).await
 }
 
 fn is_step_up_channel(headers: &HeaderMap) -> bool {

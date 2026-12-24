@@ -256,7 +256,7 @@ async fn lead_approves_rule_change_with_step_up() {
     let team = RuleTeam::start(RuleMode::StepUp).await;
     let req = propose_rule_via_mcp(&team, "Rule guide").await;
     let say = req["say"].as_str().unwrap();
-    assert!(!say.contains("Nobody can approve"), "{say}");
+    assert!(!say.contains("can't be approved here"), "{say}");
 
     assert_cli_waits_for_step_up(&team, &req).await;
 
@@ -713,6 +713,6 @@ async fn step_up_off_returns_501_and_short_links_off_proposes_legacy() {
     let no_links = RuleTeam::start(RuleMode::NoShortLinks).await;
     let legacy = propose_rule_via_mcp(&no_links, "Legacy words").await;
     let say = legacy["say"].as_str().unwrap();
-    assert!(say.contains("Nobody can approve a Rule change"), "{say}");
+    assert!(say.contains("Rule changes can't be approved here yet"), "{say}");
     no_links.server.stop().await;
 }

@@ -12,6 +12,7 @@ import {
   emailInput,
   signInInput,
 } from "../../views/account/accounts/sign-up/account-validation";
+import { emailSignInOnly } from "../auth/account-entry";
 import {
   authAccess,
   formFields,
@@ -131,7 +132,11 @@ export async function signInAction(
 
   if (intent !== "password" || !methods.password)
     return { ok: false, code: "unavailable", draft };
-  const input = signInInput.safeParse({
+  const input = (
+    emailSignInOnly(discovery)
+      ? signInInput.extend({ login: emailInput })
+      : signInInput
+  ).safeParse({
     login: login ?? "",
     password: formText(form, "password") ?? "",
   });

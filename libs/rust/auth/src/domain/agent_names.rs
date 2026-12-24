@@ -1,7 +1,6 @@
 //! What a new agent name must pass. A stored name is never checked again.
 
 use std::collections::HashSet;
-use std::iter;
 use std::ops::RangeInclusive;
 
 use lorebay_core::{active_person_names, fold_search_text};
@@ -47,9 +46,12 @@ pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
         .into_iter()
         .map(|agent| agent.name_key)
         .collect();
-    let suggestion = free_name(vendor_name, &reserved, &taken);
+    let choose = match free_tool_name(vendor_name, &reserved, &taken) {
+        Some(tool) => format!("Choose another name, such as \"{tool}\"."),
+        None => "Choose a name that says what this agent is for.".to_owned(),
+    };
     Ok(Some(format!(
-        "An agent can't be named Lorebay or after a person. Choose another name, such as \"{suggestion}\"."
+        "An agent can't be named Lorebay or after a person. {choose}"
     )))
 }
 
@@ -64,7 +66,6 @@ pub(crate) fn refused_name_text(name: &str) -> Option<&'static str> {
     }
 }
 
-const FALLBACK_NAME: &str = "Agent";
 const HIDDEN_CHARACTERS: &str =
     "An agent's name can't hold hidden characters or line breaks. Send it again without them.";
 const ID_SHAPE: &str = "An agent's name can't look like an ID. Choose another name.";
@@ -114,27 +115,17 @@ fn is_word_part(character: char) -> bool {
     ) && !UNSEEN.iter().any(|range| range.contains(&character))
 }
 
-// The tool's name, numbered if it must be. One that no number can mend gives way to a plain word.
-fn free_name(vendor_name: &str, reserved: &HashSet<String>, taken: &HashSet<String>) -> String {
-    let fits = |name: &str| {
-        validate_agent_name(name).is_ok()
-            && refused_name_text(name).is_none()
-            && !name.contains('"')
-    };
-    let free = |name: &String| {
-        fits(name)
-            && !reserved.contains(&compare_key(name))
-            && !taken.contains(&name.to_lowercase())
-    };
+// The tool's own name, if the sponsor's new agent can take it. A number is never added to it.
+fn free_tool_name<'a>(
+    vendor_name: &'a str,
+    reserved: &HashSet<String>,
+    taken: &HashSet<String>,
+) -> Option<&'a str> {
     let tool = vendor_name.trim();
-    let usable = fits(tool) && compare_key(tool) != PRODUCT_KEY;
-    numbered(tool)
-        .take_while(|name| usable && validate_agent_name(name).is_ok())
-        .find(free)
-        .or_else(|| numbered(FALLBACK_NAME).find(free))
-        .unwrap_or_else(|| FALLBACK_NAME.to_owned())
-}
-
-fn numbered(base: &str) -> impl Iterator<Item = String> {
-    iter::once(base.to_owned()).chain((2_u64..).map(move |number| format!("{base} {number}")))
+    let free = validate_agent_name(tool).is_ok()
+        && refused_name_text(tool).is_none()
+        && !tool.contains('"')
+        && !reserved.contains(&compare_key(tool))
+        && !taken.contains(&tool.to_lowercase());
+    free.then_some(tool)
 }

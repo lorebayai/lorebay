@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use lorebay_config::{SectionSources, SectionsError, comma_list, load_sections};
+use lorebay_config::{Checks, SectionSources, SectionsError, comma_list, load_sections};
 use lorebay_types::Secret;
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -73,11 +74,11 @@ enum StoreKind {
 }
 
 #[test]
-fn load_sections_applies_sources_in_order() -> io::Result<()> {
+fn load_sections_applies_sources_in_order() -> Result<(), Box<dyn Error>> {
     let directory = TempDir::new()?;
     let mut sources = layered_sources(&directory)?;
 
-    let settings = load_sections::<Settings>(&sources).expect("sources can set independent fields");
+    let settings = load_sections::<Settings>(&sources)?.settings;
     assert_eq!(settings.http.body_limit, 20, "dotenv can override the file");
     assert_eq!(
         settings.http.trusted_proxies,
@@ -118,8 +119,7 @@ fn load_sections_applies_sources_in_order() -> io::Result<()> {
         "LOREBAY__HTTP__TRUSTED_PROXIES".into(),
         "10.0.0.0/8, 192.168.1.1".into(),
     );
-    let settings =
-        load_sections::<Settings>(&sources).expect("operators can set lists in one variable");
+    let settings = load_sections::<Settings>(&sources)?.settings;
     assert_eq!(
         settings.http.trusted_proxies,
         ["10.0.0.0/8", "192.168.1.1"],
@@ -129,8 +129,7 @@ fn load_sections_applies_sources_in_order() -> io::Result<()> {
     sources
         .environment
         .insert("LOREBAY__HTTP__TRUSTED_PROXIES".into(), String::new());
-    let settings = load_sections::<Settings>(&sources)
-        .expect("operators can clear lists through the environment");
+    let settings = load_sections::<Settings>(&sources)?.settings;
     assert!(
         settings.http.trusted_proxies.is_empty(),
         "an empty override clears the file's list"
@@ -141,11 +140,13 @@ fn load_sections_applies_sources_in_order() -> io::Result<()> {
 #[test]
 fn load_sections_refuses_unknown_key_in_known_section() -> io::Result<()> {
     let sources = with_environment([("LOREBAY__HTTP__BOGUS", "1")]);
-    let error = load_sections::<Settings>(&sources)
+    let loaded = load_sections::<Settings>(&sources).expect("sources load");
+    let error = Checks::new(loaded.unknown)
+        .finish()
         .expect_err("typos in supported sections need correction");
     assert!(
-        matches!(error, SectionsError::UnknownKey { key } if key == "http.bogus"),
-        "an operator can locate the offending variable"
+        matches!(&error, SectionsError::Problems(problems) if problems.iter().any(|p| p.key() == "http.bogus")),
+        "an operator can locate the offending variable: {error}"
     );
 
     let directory = TempDir::new()?;
@@ -158,40 +159,44 @@ fn load_sections_refuses_unknown_key_in_known_section() -> io::Result<()> {
         .env_prefix("LOREBAY")
         .json_file(Some(json_file))
         .build();
-    let error = load_sections::<Settings>(&sources).expect_err("the same key rules apply to files");
+    let loaded = load_sections::<Settings>(&sources).expect("sources load");
+    let error = Checks::new(loaded.unknown)
+        .finish()
+        .expect_err("the same key rules apply to files");
     assert!(
-        matches!(error, SectionsError::UnknownKey { key } if key == "telemetry.bogus"),
-        "an operator can locate the offending field"
+        matches!(&error, SectionsError::Problems(problems) if problems.iter().any(|p| p.key() == "telemetry.bogus")),
+        "an operator can locate the offending field: {error}"
     );
     Ok(())
 }
 
 #[test]
-fn load_sections_ignores_unknown_section() {
-    let sources = with_environment([("LOREBAY__REFHOST__COLOR", "blue"), ("LOREBAY__STRAY", "1")]);
-    let settings =
-        load_sections::<Settings>(&sources).expect("applications can share the environment prefix");
-
-    assert!(
-        settings.database_url.is_none(),
-        "a connection URL must be supplied explicitly"
-    );
-    assert_eq!(
-        settings.http.body_limit, 0,
-        "unrelated settings leave HTTP at its default"
-    );
-    assert!(
-        settings.http.trusted_proxies.is_empty(),
-        "only configured proxies are trusted"
-    );
-    assert_eq!(
-        settings.telemetry.log_filter, "info",
-        "unrelated settings leave telemetry at its default"
-    );
-    assert_eq!(
-        settings.telemetry.export_interval_ms, 10_000,
-        "unrelated settings leave the export interval at its default"
-    );
+fn load_sections_lists_every_unknown_key() -> io::Result<()> {
+    let directory = TempDir::new()?;
+    let json_file = write_file(
+        &directory,
+        "settings.json",
+        r#"{"http": {"bogus": 1}, "refhost": {"color": "blue"}}"#,
+    )?;
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(json_file))
+        .environment(BTreeMap::from([
+            ("LOREBAY__STRAY".into(), "1".into()),
+            ("LOREBAY_HOME".into(), "/tmp/ignored".into()),
+        ]))
+        .build();
+    let loaded = load_sections::<Settings>(&sources).expect("sources load");
+    assert_eq!(loaded.unknown, ["http.bogus", "refhost", "stray"]);
+    let error = Checks::new(loaded.unknown)
+        .finish()
+        .expect_err("unknown keys are refused");
+    let message = error.to_string();
+    assert!(message.contains("http.bogus isn't a setting."), "{message}");
+    assert!(message.contains("refhost isn't a setting."), "{message}");
+    assert!(message.contains("stray isn't a setting."), "{message}");
+    assert!(!message.contains("LOREBAY_HOME"), "{message}");
+    Ok(())
 }
 
 #[test]
@@ -218,7 +223,8 @@ fn load_sections_reads_a_choice_as_a_kind_struct() {
         ("LOREBAY__LOGS__STORE__PATH", "/x"),
     ]);
     let settings = load_sections::<LoggingSettings>(&sources)
-        .expect("logging can select a format and a storage destination through the environment");
+        .expect("logging can select a format and a storage destination through the environment")
+        .settings;
     assert_eq!(
         settings.logs,
         Logs {
@@ -255,10 +261,12 @@ fn load_sections_reads_a_choice_as_a_kind_struct() {
     sources
         .environment
         .insert("LOREBAY__LOGS__STORE__BOGUS".into(), "1".into());
-    let error = load_sections::<LoggingSettings>(&sources)
+    let loaded = load_sections::<LoggingSettings>(&sources).expect("sources load");
+    let error = Checks::new(loaded.unknown)
+        .finish()
         .expect_err("typos in the storage settings need correction");
     assert!(
-        matches!(error, SectionsError::UnknownKey { key } if key == "logs.store.bogus"),
+        matches!(error, SectionsError::Problems(problems) if problems.iter().any(|p| p.key() == "logs.store.bogus")),
         "an operator can locate the offending field"
     );
 }

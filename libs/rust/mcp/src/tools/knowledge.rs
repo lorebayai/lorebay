@@ -1,10 +1,11 @@
 use lorebay_core::{
-    CallTarget, Caller, DecidedRequest, KnowledgeChanges, LibraryState, PersonRequestRevision,
-    PersonRequestSource, PersonRequestTarget, RequestAnswer, RequestDecline, SpaceIdentity,
-    SubmittedPersonRequest, TargetKind, Write, WriteOperation, answer_request_in_namespace,
-    approval_words, decline_request_in_namespace, list_knowledge, list_person_requests,
-    read_knowledge_entry, read_knowledge_entry_by_id, read_person_request_after_withdrawal,
-    read_person_request_by_id, read_person_request_by_proposal_id, read_task_by_id,
+    CallTarget, Caller, DecidedRequest, KnowledgeChanges, LibraryState, PersonRequest,
+    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
+    RequestAnswer, RequestDecline, SpaceIdentity, SubmittedPersonRequest, TargetKind, Write,
+    WriteOperation, answer_request_in_namespace, approval_words, decline_request_in_namespace,
+    list_knowledge, list_person_requests, read_knowledge_entry, read_knowledge_entry_by_id,
+    read_person_request_after_withdrawal, read_person_request_by_id,
+    read_person_request_by_proposal_id, read_task_by_id, resent_approval_words,
     revise_person_request_by_id, rule_words, submit_person_request_with_space,
     withdraw_person_request,
 };
@@ -50,10 +51,11 @@ pub(super) async fn ask(
         Written::Repeated(outcome) => {
             let (request, _) =
                 read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
-            let say = approval_words(state, caller, &request).await?;
+            let say = resent_approval_words(state, caller, &request).await?;
             lorebay_core::AskedRequest {
                 request,
                 say,
+                address: None,
                 inbox: None,
                 removed: Vec::new(),
             }
@@ -63,6 +65,9 @@ pub(super) async fn ask(
     let mut body = value(WriteResult::done(asked.request))?;
     if let Some(say) = asked.say {
         body["say"] = json!(say);
+    }
+    if let Some(address) = asked.address {
+        body["address"] = json!(address);
     }
     if !asked.removed.is_empty() {
         body["removed"] = json!(asked.removed);
@@ -137,6 +142,7 @@ pub(super) async fn propose(
             (
                 SubmittedPersonRequest {
                     say: rule_words(state.settings(), &request).map(str::to_owned),
+                    address: None,
                     removed: Vec::new(),
                     person_request: request,
                     task_title: Some(read.task.title),
@@ -176,8 +182,19 @@ pub(super) async fn person_request(
     lorebay_core::record_pickup_if_needed(state, caller, &mut request).await?;
     let say = approval_words(state, caller, &request)
         .await?
-        .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));
+        .or_else(|| rule_words(state.settings(), &request).map(str::to_owned))
+        .or_else(|| question_words(&request));
     request_result(with_say(value(request)?, say.as_deref()), space)
+}
+
+/// Said of a Question that still waits: who it asks and whose words answer it.
+fn question_words(request: &PersonRequest) -> Option<String> {
+    let details = &request.details;
+    let asked = details.waits_on.as_ref()?;
+    (details.kind == "question" && details.status == PersonRequestStatus::Pending).then(|| {
+        let name = &asked.name;
+        format!("This Question asks {name}; only {name}'s own words answer it.")
+    })
 }
 
 pub(super) async fn revise(

@@ -1,13 +1,18 @@
 use std::sync::Arc;
 
 use futures_util::FutureExt;
-use lorebay_auth::{AuthState, JoinSpaceInput, NamedAgentError, create_space_key, join_space_key};
-use lorebay_core::{Caller, CreatedAgentSpace, SessionStart};
+use lorebay_auth::{
+    AuthState, JoinSpaceInput, NamedAgentError, create_space_key, join_space_key, named_space_key,
+};
+use lorebay_core::{
+    Caller, CreatedAgentSpace, NamespaceIdentity, NewSpace, SessionStart, SpaceVisibility,
+    TenantKind,
+};
 use lorebay_http::{IdempotencyKey, KeyedWrite, RouteCall, validation_failed};
 use lorebay_mcp::{McpTool, McpToolFailure};
 use lorebay_problem::InvalidField;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -63,7 +68,7 @@ async fn join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::R
 
 fn start_tool(state: AuthState) -> McpTool {
     McpTool::builder().origin(lorebay_mcp::ToolOrigin::ServerBuiltIn).name("get_session_start")
-        .description("Read your identity, session binding, held tasks, waiting requests, space Rules, any Personal context for the space and its map. Supply agent_id to bind a carried agent to this session, and space_id for the session's space.")
+        .description("Call this first in every new chat, unless your Lorebay session is already shown. Read what's new (arrived news, returned or declined tasks, waiting requests), your identity, session binding, held tasks, space Rules, any Personal context for the space and its map. Supply agent_id to bind a carried agent to this session, and space_id for the session's space.")
         .input_schema(json!({"type":"object","properties":{"agent_id":{"type":"string","format":"uuid"},"session_id":{"type":"string"},"space_id":{"type":"string","format":"uuid"}},"additionalProperties":false}).as_object().cloned().unwrap_or_default())
         .handler(Arc::new(move |caller:Caller,value:Value|{let state=state.clone();async move {
             let args:StartArguments=serde_json::from_value(value).map_err(invalid_input)?;
@@ -129,6 +134,9 @@ struct CreateArguments {
     session_id: Option<String>,
     visibility: Option<String>,
     idempotency_key: Option<String>,
+    agent_name: Option<String>,
+    #[expect(dead_code, reason = "the MCP server checks it before the call runs")]
+    namespace: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -138,6 +146,8 @@ struct CreateSpaceDigest<'a> {
     slug: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     visibility: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_name: Option<&'a str>,
 }
 
 fn create_failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
@@ -148,6 +158,9 @@ fn create_failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
                 input_error.field_code(),
                 input_error.to_string(),
             )])
+        }
+        NamedAgentError::InvalidName(detail) => {
+            validation_failure(vec![invalid_field("agent_name", "invalid", detail)])
         }
         NamedAgentError::SpaceFailure(error) => error.into(),
         NamedAgentError::Database(error) => lorebay_core::SpaceError::Database(error).into(),
@@ -176,7 +189,7 @@ fn validation_failure(errors: Vec<InvalidField>) -> anyhow::Error {
 pub(crate) async fn create_agent_space(
     state: &AuthState,
     caller: &Caller,
-    input: lorebay_core::NewSpace,
+    input: NewSpace,
     keyed: Option<KeyedWrite>,
     session: Option<&str>,
 ) -> Result<(CreatedAgentSpace, SessionStart), NamedAgentError> {
@@ -192,72 +205,164 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
     let args: CreateArguments = serde_json::from_value(value).map_err(invalid_input)?;
     let input = create_space_input(&args)
         .map_err(|error| create_failure(state, lorebay_core::SpaceError::from(error).into()))?;
-    let idempotency_key = args
-        .idempotency_key
-        .as_deref()
-        .map(|key| {
-            IdempotencyKey::parse_any(key)
-                .ok_or_else(|| anyhow::anyhow!("validated idempotency_key invalid"))
-        })
-        .transpose()?;
-    let keyed = idempotency_key
-        .map(|key| {
-            let digest = CreateSpaceDigest {
-                name: &args.name,
-                slug: args.slug.as_deref(),
-                visibility: args.visibility.as_deref(),
-            };
-            let call = RouteCall::builder()
-                .method("tools/call")
-                .route("create_space")
-                .tenant_id(Some(Uuid::parse_str(&caller.tenant_id)?))
-                .build();
-            create_space_key(&caller, &digest, key, call, state.clock.now())
-                .map_err(|error| create_failure(state, error))
-        })
-        .transpose()?;
-    let (space, session_start) =
-        create_agent_space(state, &caller, input, keyed, args.session_id.as_deref())
+    // A create naming no agent is the sign-in's one agent's, and so is its key.
+    let caller = if args.agent_name.is_none() && caller.agent.is_none() {
+        lorebay_auth::sole_carried_caller(state, &caller)
+            .await
+            .map_err(|error| create_failure(state, error))?
+    } else {
+        caller
+    };
+    let keyed = create_keyed(state, &caller, &args)?;
+    let session = args.session_id.as_deref();
+    // Read first: a create that names its agent may give the sign-in its first.
+    let suggests = args.agent_name.is_some()
+        && lorebay_auth::plugin_suggestion_due(state, &caller)
             .await
             .map_err(|error| create_failure(state, error))?;
-    let session_start = serde_json::to_value(session_start)?;
-    Ok(json!({"outcome":"done", "space":space, "session_start":session_start}))
+    let created = match args.agent_name.as_deref() {
+        Some(name) => create_named_space(state, caller, (name, session), input, keyed).await,
+        None => create_agent_space(state, &caller, input, keyed, session)
+            .await
+            .map(|(space, session_start)| (space, session_start, None)),
+    };
+    let (space, session_start, notice) = created.map_err(|error| create_failure(state, error))?;
+    let namespace = &session_start.namespace.identity;
+    let mut answer = json!({
+        "outcome": "done",
+        "space": space,
+        "existing": space.existing,
+        "namespace": {"id": namespace.id, "slug": namespace.slug, "name": namespace.name},
+        "message": created_message(&space, namespace),
+        "session_start": serde_json::to_value(session_start)?,
+    });
+    if let Some(notice) = notice {
+        answer["notice"] = json!(notice);
+    }
+    if suggests && space.first_agent {
+        let source_ref = &state.library.settings().source_ref;
+        let suggestion = lorebay_core::plugin_suggestion(source_ref, &space.space.name);
+        answer["plugin_suggestion"] = json!(suggestion);
+    }
+    Ok(answer)
 }
 
-fn create_space_input(
+fn create_keyed(
+    state: &AuthState,
+    caller: &Caller,
     args: &CreateArguments,
-) -> Result<lorebay_core::NewSpace, lorebay_core::SpaceInputError> {
-    let input = lorebay_core::NewSpace::new(args.name.clone(), args.slug.clone())?;
+) -> anyhow::Result<Option<KeyedWrite>> {
+    let Some(key) = args.idempotency_key.as_deref() else {
+        return Ok(None);
+    };
+    let key = IdempotencyKey::parse_any(key)
+        .ok_or_else(|| anyhow::anyhow!("validated idempotency_key invalid"))?;
+    let digest = CreateSpaceDigest {
+        name: &args.name,
+        slug: args.slug.as_deref(),
+        visibility: args.visibility.as_deref(),
+        agent_name: args.agent_name.as_deref(),
+    };
+    let call = RouteCall::builder()
+        .method("tools/call")
+        .route("create_space")
+        .tenant_id(Some(Uuid::parse_str(&caller.tenant_id)?))
+        .build();
+    let now = state.clock.now();
+    let keyed = if args.agent_name.is_some() {
+        named_space_key(caller, &digest, key, call, now)
+    } else {
+        create_space_key(caller, &digest, key, call, now)
+    };
+    keyed
+        .map(Some)
+        .map_err(|error| create_failure(state, error))
+}
+
+async fn create_named_space(
+    state: &AuthState,
+    caller: Caller,
+    (agent_name, session): (&str, Option<&str>),
+    input: NewSpace,
+    keyed: Option<KeyedWrite>,
+) -> Result<(CreatedAgentSpace, SessionStart, Option<String>), NamedAgentError> {
+    let caller = Caller {
+        agent_session_key: session.map(str::to_owned),
+        ..caller
+    };
+    let (space, fresh_caller, notice) =
+        lorebay_auth::create_space_as_named(state, &caller, agent_name, input, keyed).await?;
+    let session_start =
+        lorebay_auth::read_space_session_start(state, &fresh_caller, &space.space.id, session)
+            .await?;
+    Ok((space, session_start, notice))
+}
+
+/// What the agent tells its person about the space.
+fn created_message(created: &CreatedAgentSpace, namespace: &NamespaceIdentity) -> String {
+    let space = &created.space.name;
+    let person = &created.space.caller_person;
+    let organization = &namespace.name;
+    let link = created
+        .space
+        .short_link
+        .as_ref()
+        .unwrap_or(&created.address);
+    if created.existing {
+        format!(
+            "{space} already exists: {link}. Keep working there, or choose another name to make a new one."
+        )
+    } else if namespace.kind == TenantKind::Personal {
+        format!(
+            "{space} is ready in {person}'s own spaces: {link}. Only {person} and their agents can see it."
+        )
+    } else if created.space.visibility == Some(SpaceVisibility::Private) {
+        format!(
+            "{space} is ready in {organization}: {link}. {person} owns it, and only people added to it can see it."
+        )
+    } else {
+        format!(
+            "{space} is ready in {organization}: {link}. {person} owns it, and anyone in {organization} can find and join it."
+        )
+    }
+}
+
+fn create_space_input(args: &CreateArguments) -> Result<NewSpace, lorebay_core::SpaceInputError> {
+    let input = NewSpace::for_agent(args.name.clone(), args.slug.clone())?;
     let Some(visibility) = args.visibility.as_deref() else {
         return Ok(input);
     };
-    Ok(input.with_visibility(lorebay_core::SpaceVisibility::try_from(visibility)?))
+    Ok(input.with_visibility(SpaceVisibility::try_from(visibility)?))
 }
 
 fn create_tool(state: AuthState) -> McpTool {
     McpTool::builder()
         .origin(lorebay_mcp::ToolOrigin::ServerBuiltIn)
         .name("create_space")
-        .description("Create a space for your sponsor and join it immediately.")
-        .input_schema(
-            json!({
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string"},
-                    "slug": {"type": "string"},
-                    "visibility": {"type": "string", "enum": ["open", "private"]},
-                    "idempotency_key": {"type": "string", "format": "uuid"}
-                },
-                "required": ["name"],
-                "additionalProperties": false
-            })
-            .as_object()
-            .cloned()
-            .unwrap_or_default(),
-        )
+        .description("Create a new space for your person and start working in it. Use this when they ask for a space, project area or workspace, such as \"make me a space for the spring campaign\". No join code is needed, even if you are in no space yet. Take name from their words; ask only if they gave none. If it has no English letters or digits, also send slug. If you have no agent name in Lorebay yet, send agent_name: the name your person calls you, or your product's name. In an organization, ask whether the space is open (anyone there can find it) or private, unless they said. The space is made in the organization this connection belongs to; if you have several Lorebay connections and it isn't clear which one they mean, ask first. If no answer comes, send the same call again: you get the space you made, never a second one. If the address is taken, offer your person the suggested one. Then tell your person, in their language, what the message in the answer says, with its link. Keep the space's ID for later calls.")
+        .input_schema(create_schema())
         .handler(Arc::new(move |caller: Caller, value: Value| {
             let state = state.clone();
             async move { create_call(&state, caller, value).await }.boxed()
         }))
         .build()
+}
+
+fn create_schema() -> Map<String, Value> {
+    json!({
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "The space's name, such as Spring campaign, in your person's own words and script."},
+            "agent_name": {"type": "string", "description": "Your own name, not the space's. Send it if you have none in Lorebay yet, and again when you repeat the call."},
+            "visibility": {"type": "string", "enum": ["open", "private"], "description": "open or private. Only in an organization."},
+            "slug": {"type": "string", "description": "The last part of the space's address: lowercase English letters, digits and hyphens. Leave it out if the name has English letters or digits. Otherwise make a short one from the name's meaning, such as spring-campaign."},
+            "namespace": {"type": "string", "description": "The ID of the organization the space must be made in, if you were given one. The address name works too."},
+            "idempotency_key": {"type": "string", "format": "uuid", "description": "A new UUID for each new space. Send the same one when you repeat a call."}
+        },
+        "required": ["name"],
+        "additionalProperties": false
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default()
 }

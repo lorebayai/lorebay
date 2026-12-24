@@ -3337,6 +3337,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "fluent-uri",
+ "lorebay-config",
  "lorebay-testkit",
  "lorebay-types",
  "opentelemetry",
@@ -3655,6 +3656,7 @@ dependencies = [
 name = "lorebay-telemetry"
 version = "0.1.4"
 dependencies = [
+ "lorebay-config",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
@@ -3695,6 +3697,7 @@ version = "0.1.4"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
+ "http",
  "serde",
  "serde_json",
  "thiserror",
@@ -3721,6 +3724,7 @@ dependencies = [
  "lorebay-types",
  "serde",
  "serde_json",
+ "sfv",
  "thiserror",
  "tracing",
  "typed-builder",
@@ -4178,6 +4182,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7bb71e1b3fa6ca1c61f383464aaf2bb0e2f8e772a1f01d486832464de363b951"
 dependencies = [
  "num-traits",
+]
+
+[[package]]
+name = "ordermap"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16a756ddcdeb6c0efc8927bdf0ed112885815a35ba350472a467be5104f01ca1"
+dependencies = [
+ "indexmap 2.14.2",
 ]
 
 [[package]]
@@ -5507,6 +5520,17 @@ dependencies = [
  "ryu",
  "serde",
  "unsafe-libyaml",
+]
+
+[[package]]
+name = "sfv"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2f5da0bc47d47695d52d9edddfc354dff81088534e3551f66b675bc4ad9baee"
+dependencies = [
+ "base64 0.23.1",
+ "ordermap",
+ "ref-cast",
 ]
 
 [[package]]

@@ -40,6 +40,7 @@ pub mod space_goal_finding;
 pub mod space_goal_pursuit;
 pub mod space_goal_term_check;
 pub mod space_goal_terms;
+pub mod space_goal_verifier;
 pub mod space_hold;
 pub mod space_knowledge;
 pub mod space_knowledge_proposal;

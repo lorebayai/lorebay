@@ -18,7 +18,7 @@ use lorebay_auth::{
     default_account_store, default_bot_check, default_sign_in_methods, default_sign_up_policy,
     rotate_signing_key, space_purge_functions, token_verifier,
 };
-use lorebay_config::DiagnosticLevel;
+use lorebay_config::{Checks, DiagnosticLevel};
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, DecisionPages, Entitlements, EventLog,
     EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE, LibraryState, LiveBus,
@@ -37,7 +37,7 @@ use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobRunner, LeaseBackend, PostgresLeases, ProcessRole,
     RunnerSettings, RunningJobs,
 };
-use lorebay_live::{Hub, LiveOutboxJob, default_live_bus};
+use lorebay_live::{Hub, LiveOutboxJob, Replay, default_live_bus};
 use lorebay_mcp::McpTool;
 use lorebay_notifications::{
     EmailClass, NotificationType, Notifier, RecipientDirectory, TypeRegistry, UnsubscribeKeys,
@@ -191,7 +191,10 @@ impl ServerBuilder {
     /// Bootstraps or renames the org and synchronizes users-file people,
     /// removing absent people's credentials and memberships.
     pub async fn build(mut self) -> Result<Router> {
-        self.config.validate()?;
+        let mut checks = Checks::new(Vec::new());
+        let replay = self.config.check_parts(&mut checks.root());
+        checks.finish()?;
+        self.parts.insert(replay);
         let bases = self.validate_static()?;
         let (routers, ready, _, _) = self.assemble(bases).await?;
         ready.store(true, Ordering::Release);
@@ -360,7 +363,9 @@ impl ServerBuilder {
     }
 
     async fn run_command(mut self, command: ServerCommand) -> Result<()> {
-        self.config.validate()?;
+        let mut checks = Checks::new(Vec::new());
+        self.config.check_parts(&mut checks.root());
+        checks.finish()?;
         create_data_directory(&self.config.data_directory).with_context(|| {
             format!(
                 "could not create data_directory {}",
@@ -422,8 +427,13 @@ impl ServerBuilder {
     }
 
     async fn run_server(self) -> Result<()> {
-        self.config.validate()?;
+        let mut checks = Checks::new(Vec::new());
+        self.config.check_parts(&mut checks.root());
+        checks.finish()?;
         self.validate_static()?;
+        let mut listener_checks = Checks::new(Vec::new());
+        self.config.check_listeners(&mut listener_checks.root());
+        listener_checks.finish()?;
         let listeners = ServerListeners::bind(&self.config).await?;
         let mut interrupt = signal(SignalKind::interrupt()).context("cannot watch SIGINT")?;
         let mut terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
@@ -447,7 +457,10 @@ impl ServerBuilder {
         listeners: ServerListeners,
         shutdown: impl Future<Output = ()> + Send,
     ) -> Result<()> {
-        self.config.validate()?;
+        let mut checks = Checks::new(Vec::new());
+        let replay = self.config.check_parts(&mut checks.root());
+        checks.finish()?;
+        self.parts.insert(replay);
         listeners.validate(&self.config.roles)?;
         let addresses = listeners.addresses()?;
         if let Some(render) = addresses.render {
@@ -777,10 +790,10 @@ impl ServerBuilder {
             .context("missing ErasureRegistry")?;
         self.build_jobs(blobs, &erasure, root.clone(), (&bus, &directory))?;
         let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
+        let replay = self.parts.get::<Replay>().context("missing Replay")?;
         let revisions = Arc::new(database.clone());
         self.parts.insert(
-            Hub::start_with_revisions(bus, wake, hub_stop.clone(), revisions, &self.config.live)
-                .await?,
+            Hub::start_with_revisions(bus, wake, hub_stop.clone(), revisions, replay).await?,
         );
         Ok(erasure)
     }

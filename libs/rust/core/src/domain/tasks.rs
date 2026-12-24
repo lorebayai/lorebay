@@ -44,6 +44,7 @@ use super::task_links::{
     add_task_links, blocked_flags, check_link_counts, checked_links, clean_brief, insert_links,
     resolve_blockers,
 };
+use super::task_marks::{add_agent_marks, checkpoint_slot, read_slots, summary_slots};
 use super::task_result_sections::ResultSection;
 use super::task_results::{delete_results_for_task, hydrate_task_results, result_page};
 use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review};
@@ -52,10 +53,10 @@ use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_
 use super::turned_down::TurnedDown;
 use super::{
     AgentCheckpointPreview, AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody,
-    CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint, TaskCancelCode,
-    TaskCancellation, TaskFailure, TaskFailureSource, TaskFilterError, TaskFilters, TaskGroup,
-    TaskKeyword, TaskKnowledgeLink, TaskLink, TaskPassageError, TaskResult, TaskResultInput,
-    TaskResultVersion, TaskState, TaskTextError, TaskTitle,
+    CheckpointHeadline, CheckpointSize, CheckpointSteps, KnowledgeProposalVendor, NewCheckpoint,
+    TaskCancelCode, TaskCancellation, TaskFailure, TaskFailureSource, TaskFilterError, TaskFilters,
+    TaskGroup, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskPassageError, TaskResult,
+    TaskResultInput, TaskResultVersion, TaskState, TaskTextError, TaskTitle,
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
@@ -261,6 +262,9 @@ pub struct Checkpoint {
     pub id: String,
     pub at: i64,
     pub agent: AgentIdentity,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub headline: String,
     pub body: Option<String>,
     pub steps: Option<CheckpointSteps>,
@@ -294,8 +298,17 @@ pub struct Task {
     pub parent: Option<ParentTask>,
     pub goal: Option<TaskGoal>,
     pub agent_name: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub planner_agent_name: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub planner_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub state_changed_agent_name: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub state_changed_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub holder_id: Option<String>,
     pub key: String,
     pub task_id: Secret<String>,
@@ -402,6 +415,8 @@ pub struct TaskWrite {
     pub read: TaskRead,
     pub removed: Vec<String>,
     pub say: Option<String>,
+    /// The review request's web address, given with `say`.
+    pub address: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -692,7 +707,13 @@ pub struct TaskSummary {
     pub goal: Option<TaskGoal>,
     pub holder_id: Option<String>,
     pub agent_name: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub planner_agent_name: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub planner_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub key: String,
     pub task_id: Secret<String>,
     pub title: String,
@@ -736,7 +757,9 @@ impl From<Task> for TaskSummary {
             parent: task.parent,
             goal: task.goal,
             agent_name: task.agent_name,
+            agent_vendor: task.agent_vendor,
             planner_agent_name: task.planner_agent_name,
+            planner_agent_vendor: task.planner_agent_vendor,
             key: task.key,
             task_id: task.task_id,
             title: task.title,
@@ -946,7 +969,8 @@ pub async fn add_checkpoint(
             created_at: Set(stored_time(time)?),
         })
         .await?;
-    let mut added = checkpoint_added(transaction, &task, checkpoint.clone()).await?;
+    let marks = (write.state(), caller.tenant_id.as_str());
+    let mut added = checkpoint_added(marks, transaction, &task, checkpoint.clone()).await?;
     added.removed = removed;
     let mut refs = object_refs("checkpoint", checkpoint.id, Some(task.space_id));
     refs.outermost = Some(object_ref("task", task.id));
@@ -1018,7 +1042,7 @@ pub(super) async fn task_write_response(
     Ok(TaskWrite {
         // Boxed: inline, the read overflows a debug worker's stack under a write.
         read: Box::pin(full_task(
-            (write.state(), caller),
+            (write.state(), caller, ToolMarks::Fill),
             write.handle(),
             task,
             None,
@@ -1031,6 +1055,7 @@ pub(super) async fn task_write_response(
         .await?,
         removed,
         say: None,
+        address: None,
     })
 }
 
@@ -1256,13 +1281,15 @@ pub async fn list_namespace_tasks(
                     row.id,
                 )
             });
-            let items = namespace_task_items(
+            let mut items = namespace_task_items(
                 handle,
                 (state, caller),
                 records,
                 (now, db_now, &state.settings().task_timers),
             )
             .await?;
+            let slots = summary_slots(items.iter_mut().map(|item| &mut item.summary));
+            add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
             Ok(Page { items, next_cursor })
         })
         .await
@@ -1328,7 +1355,8 @@ pub async fn read_checkpoint(
                     .by_id(&task.id.to_string(), checkpoint_id)
                     .await?
                     .ok_or(TaskError::CheckpointNotFound)?;
-                checkpoint_added(handle.transaction(), &task, checkpoint).await
+                let marks = (state, caller.tenant_id.as_str());
+                checkpoint_added(marks, handle.transaction(), &task, checkpoint).await
             },
         )
         .await
@@ -1851,8 +1879,15 @@ pub(super) fn named_task(
     Ok(result)
 }
 
+/// `Skip` for an answer that shows no agent, or that fills its marks after adding to the read.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum ToolMarks {
+    Fill,
+    Skip,
+}
+
 pub(super) async fn full_task(
-    (state, caller): (&LibraryState, &Caller),
+    (state, caller, marks): (&LibraryState, &Caller, ToolMarks),
     handle: OperationHandle<'_>,
     task: task::Model,
     checkpoints: Option<Page<Checkpoint>>,
@@ -1914,8 +1949,22 @@ pub(super) async fn full_task(
     )
     .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
-    read.waiting_requests = waiting_request_records(holding, &names, state.settings())?;
+    complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
     Ok(read)
+}
+
+async fn complete_read(
+    (state, caller, marks): (&LibraryState, &Caller, ToolMarks),
+    tx: &DatabaseTransaction,
+    read: &mut TaskRead,
+    (holding, names): (Vec<space_person_request::Model>, &HashMap<String, String>),
+) -> Result<(), TaskError> {
+    read.waiting_requests = waiting_request_records(holding, names, state.settings())?;
+    if marks == ToolMarks::Fill {
+        let slots = read_slots(read);
+        add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
+    }
+    Ok(())
 }
 
 async fn populate_full_task_review(
@@ -2298,16 +2347,20 @@ pub(super) async fn filter_goal(
 }
 
 async fn checkpoint_added(
+    (state, tenant): (&LibraryState, &str),
     transaction: &DatabaseTransaction,
     task: &task::Model,
     checkpoint: checkpoint::Model,
 ) -> Result<CheckpointAdded, TaskError> {
     let names = agent_names(transaction, from_ref(&task.space_id)).await?;
+    let mut checkpoint = named_checkpoint(&names, checkpoint)?;
+    let slots = vec![checkpoint_slot(&mut checkpoint)];
+    add_agent_marks(state, transaction, tenant, slots).await?;
     Ok(CheckpointAdded {
         task_id: Secret::from(encode_task_id(task.random_id)),
         key: format_key(KeyKind::Task, task.number),
         title: task.title.clone(),
-        checkpoint: named_checkpoint(&names, checkpoint)?,
+        checkpoint,
         removed: Vec::new(),
     })
 }
@@ -2442,7 +2495,7 @@ async fn task_with(
     }
     let db_now = live_database_now(transaction).await?;
     let mut read = full_task(
-        (state, caller),
+        (state, caller, ToolMarks::Skip),
         handle,
         task,
         outline,
@@ -2451,6 +2504,8 @@ async fn task_with(
     .await?;
     read.preview = preview;
     read.results = results;
+    let slots = read_slots(&mut read);
+    add_agent_marks(state, transaction, &caller.tenant_id, slots).await?;
     Ok(read)
 }
 

@@ -69,7 +69,7 @@ impl ChangeConsumer for PreviewsConsumer {
 
 impl LogHandler for PreviewsConsumer {
     fn handler_version(&self) -> HandlerVersion {
-        HandlerVersion::builder().library(2).build()
+        HandlerVersion::builder().library(3).build()
     }
     fn lease_key(&self) -> LeaseKey {
         LeaseKey::new(22)

@@ -1178,15 +1178,16 @@ async fn assert_connect_steps(server: &Server, person: &Value, space: &str) {
 
 fn assert_connect_message(tool: &str, answer: &Value) {
     let address = answer["mcp_address"].as_str().unwrap();
+    let org = address.rsplit('/').next().unwrap();
     // The code goes only to the server the message checked, so the call names it.
-    let (install, server_named) = match tool {
+    let (add, server_named) = match tool {
         "claude-code" => (
-            format!("lorebay.git#main --config mcp_url='{address}'"),
-            "the plugin's lorebay server",
+            format!("claude mcp add --transport http --scope user lorebay-{org} '{address}'"),
+            format!("lorebay-{org}"),
         ),
         "codex" => (
             format!("codex mcp add lorebay --url '{address}'"),
-            "the lorebay server",
+            "the lorebay server".to_owned(),
         ),
         _ => {
             assert!(answer["connect_message"].is_null());
@@ -1199,9 +1200,14 @@ fn assert_connect_message(tool: &str, answer: &Value) {
         "join_space of {server_named} with code {}.",
         answer["join_code"].as_str().unwrap()
     );
-    assert!(message.contains(&install), "{message}");
+    assert!(message.contains(&add), "{message}");
     assert!(message.contains(&join), "{message}");
-    assert!(step.contains(&install), "{step}");
+    assert!(step.contains(&add), "{step}");
+    // Connecting installs no program and asks for no setting.
+    for install in ["plugin install", "plugin add", "plugin marketplace"] {
+        assert!(!message.contains(install), "{message}");
+        assert!(!step.contains(install), "{step}");
+    }
     for setting in ["[mcp_servers", "sandbox_mode", "approve"] {
         assert!(!step.contains(setting), "{step}");
     }

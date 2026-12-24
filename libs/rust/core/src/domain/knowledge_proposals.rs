@@ -13,7 +13,10 @@ use uuid::Uuid;
 use super::agent_names::agent_names;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
-use super::knowledge_diff::{find_content_version, proposal_difference_within_budget};
+use super::knowledge_diff::{
+    KnowledgeProposalBefore, find_content_version, proposal_before,
+    proposal_difference_within_budget,
+};
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_input::{
     KNOWLEDGE_CONTENT_MAX_CHARACTERS, derive_knowledge_display_name, validate_knowledge_path,
@@ -46,6 +49,7 @@ const MINUTES_PER_HOUR: u64 = 60;
 const MINUTES_PER_DAY: u64 = 1440;
 const BUCKET_THREE_DAYS_MAX_MINUTES: u64 = 5759;
 const BUCKET_SEVEN_DAYS_MAX_MINUTES: u64 = 11519;
+const TOP_LEVEL: &str = "Top level";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -163,7 +167,7 @@ pub struct KnowledgeProposalActor {
     pub name: String,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeProposalVendor {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -256,6 +260,8 @@ pub struct KnowledgeProposalChange {
     pub entry: Option<KnowledgeProposalEntryAfter>,
     pub difference: KnowledgeProposalDifference,
     pub folder: Vec<String>,
+    /// The difference's last row compares the text.
+    pub text_changed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -274,6 +280,8 @@ pub struct KnowledgeProposalReview {
     pub viewed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub similar: Option<Vec<String>>,
+    /// The entry in force; nothing for a new entry.
+    pub before: Option<KnowledgeProposalBefore>,
     pub placement: String,
     pub effects: Vec<String>,
     pub change: KnowledgeProposalChange,
@@ -866,7 +874,11 @@ async fn load_lookups(
         .by_ids(&ids.proposals)
         .await?
         .into_iter()
-        .map(|model| (model.id, model))
+        .map(|mut model| {
+            // A due Not me lists its proposal as open before the settle stores that.
+            "pending".clone_into(&mut model.status);
+            (model.id, model)
+        })
         .collect();
     let entries: HashMap<Uuid, entry::Model> = knowledge_repo
         .by_ids(&ids.knowledge)
@@ -946,11 +958,13 @@ fn build_group(
     for row in &group.rows {
         reviews.push(build_review(row, lookups, settings)?);
     }
-    let approvable = group.rows.iter().filter(|row| row.can_approve).count();
+    let approvable = reviews
+        .iter()
+        .filter(|review| offers_approval(review))
+        .count();
     let viewed_approvable = reviews
         .iter()
-        .zip(&group.rows)
-        .filter(|(review, row)| row.can_approve && review.viewed)
+        .filter(|review| offers_approval(review) && review.viewed)
         .count();
     let first = &group.rows[0].meta;
     let title = match group.kind {
@@ -967,7 +981,7 @@ fn build_group(
             .folder_display
             .as_deref()
             .map(derive_knowledge_display_name)
-            .unwrap_or_else(|| "Root".to_owned()),
+            .unwrap_or_else(|| TOP_LEVEL.to_owned()),
     };
     let request = match group.kind {
         KnowledgeProposalGroupKind::Batch => Some(request_link(settings, first)?),
@@ -1116,8 +1130,10 @@ fn build_review(
         (child, entry),
         latest_version,
         resolved.after_body,
-        lookups.current_rule_chars,
-        served,
+        (
+            lookups.current_rule_chars,
+            !served && !unfit_reversal(row, child, entry),
+        ),
     );
     let change_extra = (
         resolved.after_summary,
@@ -1130,32 +1146,55 @@ fn build_review(
         change_extra,
         &lookups.versions,
     );
-    let rights = if row.can_approve {
-        ApprovalRights::Approvable { rule_change }
-    } else {
-        ApprovalRights::DeclineOnly
-    };
+    let rights = approval_rights(row, child, entry, rule_change);
     let reverses = row.meta.reverses_decision;
     let parts = ReviewParts {
         title: resolved.title,
         rule_change,
+        before: proposal_before(child, entry, &lookups.versions),
         placement,
         effects,
         change,
-        delivered_whole,
+        viewed: matches!(rights, ApprovalRights::Approvable { .. }) && delivered_whole,
         proposed_by: build_proposer(child, lookups, reverses)?,
         decisions: build_decisions(child, &hash, rights, lookups.held, reverses),
     };
     assemble_review(row, child, entry, (parts, settings))
 }
 
+// Approving a reversal that no longer fits is refused, and it never reads as out of date.
+fn approval_rights(
+    row: &ClassifiedRow,
+    child: &proposal::Model,
+    entry: &entry::Model,
+    rule_change: bool,
+) -> ApprovalRights {
+    if row.can_approve && !unfit_reversal(row, child, entry) {
+        ApprovalRights::Approvable { rule_change }
+    } else {
+        ApprovalRights::DeclineOnly
+    }
+}
+
+fn unfit_reversal(row: &ClassifiedRow, child: &proposal::Model, entry: &entry::Model) -> bool {
+    row.meta.reverses_decision.is_some() && proposal_outdated(child, entry)
+}
+
+fn offers_approval(review: &KnowledgeProposalReview) -> bool {
+    review
+        .decisions
+        .iter()
+        .any(|decision| decision.operation == "approve_knowledge")
+}
+
 struct ReviewParts {
     title: String,
     rule_change: bool,
+    before: Option<KnowledgeProposalBefore>,
     placement: String,
     effects: Vec<String>,
     change: KnowledgeProposalChange,
-    delivered_whole: bool,
+    viewed: bool,
     proposed_by: KnowledgeProposalProposer,
     decisions: Vec<RequestDecision>,
 }
@@ -1180,10 +1219,11 @@ fn assemble_review(
         rationale: child.rationale.clone(),
         written_for: child.base_version,
         state: "open".to_owned(),
-        out_of_date: proposal_outdated(child, entry),
+        out_of_date: row.meta.reverses_decision.is_none() && proposal_outdated(child, entry),
         rule_change: parts.rule_change,
-        viewed: row.can_approve && parts.delivered_whole,
+        viewed: parts.viewed,
         similar: None,
+        before: parts.before,
         placement: parts.placement,
         effects: parts.effects,
         change: parts.change,
@@ -1297,7 +1337,7 @@ fn placement_and_folder(
     let dest_folder = parent_folder(dest_path);
     let folder_label = dest_folder
         .map(derive_knowledge_display_name)
-        .unwrap_or_else(|| "Root".to_owned());
+        .unwrap_or_else(|| TOP_LEVEL.to_owned());
     let old_folder = parent_folder(&entry.path);
     let old_folder_key = old_folder.map(str::to_lowercase).unwrap_or_default();
     let dest_folder_key = dest_folder.map(str::to_lowercase).unwrap_or_default();
@@ -1314,7 +1354,7 @@ fn placement_and_folder(
             if siblings.is_empty() && dest_folder.is_some() {
                 let old_label = old_folder
                     .map(derive_knowledge_display_name)
-                    .unwrap_or_else(|| "Root".to_owned());
+                    .unwrap_or_else(|| TOP_LEVEL.to_owned());
                 format!("Moves from {old_label} to new {folder_label}")
             } else {
                 format!("Moves to {folder_label} ({}){neighbors}", siblings.len())
@@ -1354,8 +1394,7 @@ fn proposal_effects(
     (child, entry): (&proposal::Model, &entry::Model),
     latest_version: Option<&version::Model>,
     after_body: &str,
-    current_rule_chars: u64,
-    step_up_served: bool,
+    (current_rule_chars, show_unapprovable_rule_note): (u64, bool),
 ) -> Vec<String> {
     let old_is_rule = entry.rule && entry.deleted_at.is_none() && entry.latest_version.is_some();
     let old_chars = if old_is_rule {
@@ -1380,8 +1419,8 @@ fn proposal_effects(
         let after_share = usage(0, after_chars).share;
         effects.push(rules_effect(before_share, after_share, new_is_rule));
     }
-    // The page offers no way to approve a Rule change, so it says why.
-    if !step_up_served && super::knowledge_rules::is_rule_change(entry, child) {
+    // The page offers no way to approve a Rule change, so it says why; an unfit reversal only dismisses.
+    if show_unapprovable_rule_note && super::knowledge_rules::is_rule_change(entry, child) {
         effects.push(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned());
     }
     effects
@@ -1417,7 +1456,7 @@ fn build_change(
             files: Vec::new(),
         })
     };
-    let diff = proposal_difference_within_budget(child, entry, versions);
+    let (diff, text_changed) = proposal_difference_within_budget(child, entry, versions);
     let diff_too_large = diff.is_err();
     let difference = match diff {
         Ok(lines) => KnowledgeProposalDifference::Lines(lines),
@@ -1430,6 +1469,7 @@ fn build_change(
         entry: entry_after,
         difference,
         folder,
+        text_changed,
     };
     (change, !body_too_large && !diff_too_large)
 }

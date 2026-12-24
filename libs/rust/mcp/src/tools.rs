@@ -41,6 +41,7 @@ pub(super) async fn call(
         ToolName::GetGoal => goals::read(state, caller, &arguments).await,
         ToolName::ListGoals => goals::list(state, caller, &arguments).await,
         ToolName::PursueGoal => goals::pursue(state, caller, &arguments).await,
+        ToolName::JoinGoal => goals::join(state, caller, &arguments).await,
         ToolName::ReleaseGoal => goals::release(state, caller, &arguments).await,
         ToolName::AddFinding => goals::add_finding(state, caller, &arguments).await,
         ToolName::ListSpaces => spaces(state, caller, &arguments).await,
@@ -288,6 +289,7 @@ async fn start_or_plan(
                 read: read_task_by_id(state, caller, &encode_task_id(id), None).await?,
                 removed: Vec::new(),
                 say: None,
+                address: None,
             }
         }
     };
@@ -380,7 +382,12 @@ async fn task(
 }
 
 fn task_write_response(read: TaskWrite) -> Result<Value, ToolError> {
-    let TaskWrite { read, removed, say } = read;
+    let TaskWrite {
+        read,
+        removed,
+        say,
+        address,
+    } = read;
     let task_title = read.task.title.clone();
     let mut response = task_response(read)?;
     if !removed.is_empty() {
@@ -388,6 +395,9 @@ fn task_write_response(read: TaskWrite) -> Result<Value, ToolError> {
     }
     if let Some(say) = say {
         response["say"] = json!(say);
+    }
+    if let Some(address) = address {
+        response["address"] = json!(address);
     }
     response["task_title"] = json!(task_title);
     value(WriteResult::done(response))
@@ -607,6 +617,7 @@ async fn hold(
                     read,
                     removed: Vec::new(),
                     say: None,
+                    address: None,
                 })
         },
     )
@@ -636,6 +647,7 @@ async fn write_task(
             read: read_task_by_id(state, caller, &task_id, None).await?,
             removed: Vec::new(),
             say: None,
+            address: None,
         }),
     }
 }

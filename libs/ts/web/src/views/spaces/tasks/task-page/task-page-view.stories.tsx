@@ -2000,6 +2000,7 @@ function DecisionHarness({
               label: "Agent",
               value: sample.scene.agent,
               who: sample.scene.agent,
+              harness: sample.scene.harness,
             },
           ],
         }
@@ -2436,6 +2437,7 @@ function MultiHoldHarness({
         forReader: true,
         canDecide: true,
         who: "Harbor",
+        harness: questionSample.scene.harness,
         age: "4 h",
         title: "Send launch notice to 4,200 Starter subscribers?",
         short: "Send launch notice?",

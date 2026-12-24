@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::future::{pending, ready};
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -239,7 +240,7 @@ async fn empty_roles_refuse_loading_with_their_key() {
         }
         let error = ServerConfig::load(&sources).unwrap_err();
         assert!(
-            matches!(&error, SectionsError::Invalid { key, .. } if key == "roles"),
+            matches!(&error, SectionsError::Problems(problems) if problems.iter().any(|p| p.key() == "roles")),
             "{error}",
         );
     }
@@ -410,16 +411,7 @@ async fn missing_listener_address_refuses_startup_naming_it() {
             continue;
         }
         settings.as_object_mut().unwrap().remove(key);
-        let config = ServerConfig::load(&configuration_sources(&fixture, settings)).unwrap();
-        let error = timeout(
-            STARTUP_TIMEOUT,
-            Server::builder(config).command(ServerCommand::Serve).run(),
-        )
-        .await
-        .expect("missing address must refuse startup promptly")
-        .unwrap_err();
-        assert_eq!(error.to_string(), format!("missing {key}"));
-        assert!(!data.exists(), "startup must refuse before opening stores");
+        assert_missing_listener(&fixture, &data, settings, key).await;
     }
     if fixture.postgres.is_none() {
         fixture.close().await;
@@ -448,6 +440,25 @@ async fn missing_listener_address_refuses_startup_naming_it() {
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+async fn assert_missing_listener(fixture: &Fixture, data: &Path, settings: Value, key: &str) {
+    let config = ServerConfig::load(&configuration_sources(fixture, settings)).unwrap();
+    let error = timeout(
+        STARTUP_TIMEOUT,
+        Server::builder(config).command(ServerCommand::Serve).run(),
+    )
+    .await
+    .expect("missing address must refuse startup promptly")
+    .unwrap_err();
+    assert!(
+        matches!(
+            error.downcast_ref::<SectionsError>(),
+            Some(SectionsError::Problems(problems)) if problems.iter().any(|p| p.key() == key)
+        ),
+        "{error}"
+    );
+    assert!(!data.exists(), "startup must refuse before opening stores");
 }
 
 pub(super) fn configuration_sources(fixture: &Fixture, mut settings: Value) -> SectionSources {
@@ -821,7 +832,7 @@ async fn single_role_process_refuses_in_process_live_bus() {
         );
         let error = ServerConfig::load(&sources).unwrap_err();
         assert!(
-            matches!(error, SectionsError::Invalid { ref key, .. } if key == "live.bus"),
+            matches!(&error, SectionsError::Problems(problems) if problems.iter().any(|p| p.key() == "live.bus")),
             "{error:?}"
         );
     }

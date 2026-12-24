@@ -236,6 +236,15 @@ pub(crate) struct JoinResponse {
     destination: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plugin_suggestion: Option<PluginSuggestionResponse>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PluginSuggestionResponse {
+    command: String,
+    message: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1246,13 +1255,18 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         error => error,
     };
     let (code, status, exit_code) = match &error {
+        NamedAgentError::AgentsDisagree => {
+            return field_problem("agent_name", "disagree", error.to_string()).into();
+        }
         NamedAgentError::InvalidName(_) => {
             return field_problem("name", "invalid", error.to_string()).into();
         }
         NamedAgentError::InvalidSession => {
             return lorebay_core::CallerError::InvalidSession.into();
         }
-        NamedAgentError::NameTaken => ("agent.name_taken", 409, 1),
+        NamedAgentError::CreateNameHeld(_)
+        | NamedAgentError::NameHeld { .. }
+        | NamedAgentError::NameTaken => ("agent.name_taken", 409, 1),
         NamedAgentError::NotFound => return not_found_problem().into(),
         NamedAgentError::NotNamed(_) => ("agent.not_named", 422, 2),
         NamedAgentError::OnlyOne => ("agent_sign_in.only_one", 409, 1),

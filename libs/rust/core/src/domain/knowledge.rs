@@ -76,6 +76,7 @@ pub struct KnowledgeEntryWrite {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KnowledgeEntryState {
+    ChangeWaiting,
     InForce,
     Proposed,
 }
@@ -180,8 +181,8 @@ pub async fn change_knowledge_entry(
     let changes = clean_changes(changes, &mut sanitizer, &entry.path)?;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let entry = apply_changes(write.transaction(), caller, entry, changes, (None, None)).await?;
-    let after = EntrySnapshot::read(write.transaction(), &entry).await?;
-    rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
+    let operation = WriteOperation::ChangeKnowledgeEntry;
+    rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
@@ -501,6 +502,7 @@ pub(super) async fn named_entry(
     } else {
         None
     };
+    let state = entry_state(handle.transaction(), &entry, &version).await?;
     let approval_mark = if let Some(req_id) = version.person_request_id {
         let req = PersonRequestRepository::builder()
             .connection(handle.transaction())
@@ -522,12 +524,32 @@ pub(super) async fn named_entry(
         path: entry.path,
         version: Some(version.version),
         kind: Some(kind),
-        state: KnowledgeEntryState::InForce,
+        state,
         summary: version.summary,
         content: version.content,
         applied_by: Some(applied_by),
         applied_at: Some(wire_time(version.created_at)),
         approval_mark,
+    })
+}
+
+async fn entry_state(
+    transaction: &DatabaseTransaction,
+    entry: &entry::Model,
+    version: &version::Model,
+) -> Result<KnowledgeEntryState, KnowledgeError> {
+    if entry.deleted_at.is_some() || entry.latest_version != Some(version.version) {
+        return Ok(KnowledgeEntryState::InForce);
+    }
+    let waiting = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_parent_ids_for_entry(entry.id)
+        .await?;
+    Ok(if waiting.is_empty() {
+        KnowledgeEntryState::InForce
+    } else {
+        KnowledgeEntryState::ChangeWaiting
     })
 }
 
@@ -830,8 +852,7 @@ async fn apply_direct_change(
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let entry = apply_changes(write.transaction(), caller, entry, changes, (None, None)).await?;
-    let after = EntrySnapshot::read(write.transaction(), &entry).await?;
-    rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
+    rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
