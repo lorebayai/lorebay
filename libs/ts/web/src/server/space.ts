@@ -39,9 +39,9 @@ export function isBareSpaceRoute(
 export async function readSpaceAddress(
   namespace: string,
   space: string,
-  bare: boolean,
+  orJoinable: boolean,
 ) {
-  if (!bare) return readSpace(namespace, space);
+  if (!orJoinable) return readSpace(namespace, space);
   const record = await readDirectorySpace(namespace, space);
   if ("caller_person" in record || "joinable" in record)
     return asAsked(record, space);
