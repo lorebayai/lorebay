@@ -22,7 +22,6 @@ import {
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
-import { RequestChip } from "@lorebay/ui/request-chip";
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -50,6 +49,7 @@ import {
   viewStateKey,
 } from "../../../../shell/route-navigation";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
+import { keepTogether } from "../../space-words";
 import {
   CommentsPanel,
   commentLauncher,
@@ -65,11 +65,7 @@ import {
   type FormMode,
 } from "./review-change-actions";
 import { WithdrawnMeta, WithdrawnOutcome } from "./review-withdrawn";
-import {
-  ChangeEvidence,
-  ResultPreview,
-  type DiffLayout,
-} from "./review-evidence";
+import { ChangeEvidence, type DiffLayout } from "./review-evidence";
 import {
   changeRevision,
   changeStatus,
@@ -226,7 +222,6 @@ export function FocusedReview({
     !phone && opening.collapsed ? "" : (changes[0]?.id ?? ""),
   );
   const [layout, setLayout] = useState<DiffLayout>("inline");
-  const [showResult, setShowResult] = useState(!!opening.preview);
   const [confirmation, setConfirmation] = useState<string | null>(
     opening.confirmation && first && ruleIds.has(first.id)
       ? (revisions.get(first.id) ?? null)
@@ -518,7 +513,6 @@ export function FocusedReview({
 
   function revealChange(id: string) {
     leaveComments();
-    setShowResult(false);
     setForm(null);
     if (phone) {
       focusNext.current = true;
@@ -641,6 +635,7 @@ export function FocusedReview({
     ruleDrafts,
     ruleIds,
     editOnApprove,
+    approveAll,
     editTrigger,
     declineTrigger,
     isViewed,
@@ -695,6 +690,18 @@ export function FocusedReview({
     showComments(false);
   }
 
+  const words =
+    pending.length === 0
+      ? stale.length
+        ? "Needs redoing"
+        : "Review complete"
+      : rule
+        ? `Review the Rule change to ${proposal.title}.`
+        : `Review ${leftToDecide(t, proposal, pending, "one")}.`;
+  // The visible title is the entry's, so the sentence that says what is reviewed names the pane.
+  const paneName =
+    pending.length > 0 && !proposal.erasure && !reversing ? words : undefined;
+
   function renderPane(body: ReactNode, foot?: ReactNode) {
     const completed =
       !proposal.erasure &&
@@ -712,7 +719,8 @@ export function FocusedReview({
         className={css.review}
         ref={paneRef}
         data-phone={phone || undefined}
-        aria-labelledby={phone ? undefined : headingId}
+        aria-label={paneName}
+        aria-labelledby={paneName || phone ? undefined : headingId}
       >
         <div
           className={css.paneBody}
@@ -826,42 +834,46 @@ export function FocusedReview({
     : (reversalEntry?.name ?? proposal.title);
   const requestMeta = (
     <div className={css.requestMeta}>
-      {rule ? <Tag icon={Eye}>Rule change</Tag> : <RequestChip kind="Review" />}
+      {rule && <Tag icon={Eye}>Rule change</Tag>}
       <span>{proposal.age}</span>
     </div>
   );
+  const spaceLink = (name: ReactNode) =>
+    spaceHref ? (
+      <Link
+        href={spaceHref}
+        onClick={(event) => {
+          followRouteLink(event, spaceHref, navigation.onNavigate);
+        }}
+      >
+        {name}
+      </Link>
+    ) : (
+      name
+    );
+  const entryLink = (name: ReactNode) =>
+    entryId && entryHref ? (
+      <Link
+        href={entryHref}
+        onClick={(event) => {
+          if (onEntry && isPlainLinkClick(event)) {
+            event.preventDefault();
+            onEntry(entryId);
+          } else followRouteLink(event, entryHref, navigation.onNavigate);
+        }}
+      >
+        {name}
+      </Link>
+    ) : (
+      <span>{name}</span>
+    );
   const reference = (
     <div className={css.reference}>
-      {spaceHref ? (
-        <Link
-          href={spaceHref}
-          onClick={(event) => {
-            followRouteLink(event, spaceHref, navigation.onNavigate);
-          }}
-        >
-          {crew.name}
-        </Link>
-      ) : (
-        crew.name
-      )}
+      {spaceLink(crew.name)}
       {entryTitle && (
         <>
           <span aria-hidden="true">·</span>
-          {entryId && entryHref ? (
-            <Link
-              href={entryHref}
-              onClick={(event) => {
-                if (onEntry && isPlainLinkClick(event)) {
-                  event.preventDefault();
-                  onEntry(entryId);
-                } else followRouteLink(event, entryHref, navigation.onNavigate);
-              }}
-            >
-              {entryTitle}
-            </Link>
-          ) : (
-            <span>{entryTitle}</span>
-          )}
+          {entryLink(entryTitle)}
         </>
       )}
     </div>
@@ -881,6 +893,31 @@ export function FocusedReview({
         </>
       )}
     </span>
+  );
+  /** Who asks, for whom and when; one change also says what it does and where. */
+  const secondLine = (change?: Change) => (
+    <p className={css.second}>
+      {change
+        ? t.rich("web.knowledge.actIn", {
+            act:
+              change.kind === "new"
+                ? "new"
+                : change.kind === "remove"
+                  ? "removal"
+                  : ruleIds.has(change.id)
+                    ? "rule"
+                    : change.kind === "move"
+                      ? "move"
+                      : "change",
+            space: crew.name,
+            link: spaceLink,
+          })
+        : spaceLink(crew.name)}
+      {keepTogether(" · ")}
+      {byline}
+      {keepTogether(" · ")}
+      {proposal.age}
+    </p>
   );
   const commentsLauncher = comments && (
     <Button
@@ -963,10 +1000,8 @@ export function FocusedReview({
     return renderPane(
       <>
         <header className={css.requestHead}>
-          {requestMeta}
-          {reference}
-          {byline}
           <Heading {...headingProps}>{proposal.title}</Heading>
+          {secondLine(first)}
           {!clean && (
             <p className={css.outcome}>
               This reversal does not apply cleanly to the current text.
@@ -978,7 +1013,6 @@ export function FocusedReview({
           change={first}
           context={context}
           layout={layout}
-          result={false}
           decisions={decisions}
           drafts={ruleDrafts}
           links={links}
@@ -1117,14 +1151,6 @@ export function FocusedReview({
     );
   }
 
-  const words =
-    pending.length === 0
-      ? stale.length
-        ? "Needs redoing"
-        : "Review complete"
-      : rule
-        ? `Review the Rule change to ${proposal.title}.`
-        : `Review ${leftToDecide(t, proposal, pending, "one")}.`;
   const notices = (
     <>
       {proposal.condition === "revised" && (
@@ -1145,49 +1171,42 @@ export function FocusedReview({
       <q>{proposal.rationale}</q>
     </p>
   ) : null;
+  const why = proposal.rationale || undefined;
   const header = (
     <header className={css.requestHead}>
-      {requestMeta}
-      {reference}
-      {byline}
-      <Heading {...headingProps}>{words}</Heading>
+      <Heading {...headingProps}>
+        {pending.length === 0
+          ? words
+          : single
+            ? entryLink(entryTitle)
+            : proposal.title}
+      </Heading>
+      {pending.length === 0 && <p>{single ? entryTitle : proposal.title}</p>}
+      {secondLine(single ? first : undefined)}
       {notices}
       {outcome && <OutcomeLine outcome={outcome} />}
-      {rationale}
+      {!single && rationale}
       {commentsLauncher}
     </header>
   );
-  const tools = (
-    <div className={css.tools}>
-      <SegmentedControl
-        className={css.wideToggle}
-        aria-label="Difference layout"
-        value={layout}
-        onValueChange={(value) => {
-          if (value === "inline" || value === "side-by-side") {
-            setShowResult(false);
-            setLayout(value);
-          }
-        }}
-      >
-        <SegmentedControlItem className={css.toolOption} value="inline">
-          Inline
-        </SegmentedControlItem>
-        <SegmentedControlItem className={css.toolOption} value="side-by-side">
-          Side by side
-        </SegmentedControlItem>
-      </SegmentedControl>
-      <Button
-        size="lg"
-        variant="ghost"
-        onClick={() => {
-          setForm(null);
-          setShowResult((value) => !value);
-        }}
-      >
-        {showResult ? "Back to changes" : "Preview as approved"}
-      </Button>
-    </div>
+  const textChanges = (change: Change) =>
+    change.kind !== "new" && !change.textUnchanged;
+  const layoutControl = (
+    <SegmentedControl
+      className={css.wideToggle}
+      aria-label="Difference layout"
+      value={layout}
+      onValueChange={(value) => {
+        if (value === "inline" || value === "side-by-side") setLayout(value);
+      }}
+    >
+      <SegmentedControlItem className={css.toolOption} value="inline">
+        Inline
+      </SegmentedControlItem>
+      <SegmentedControlItem className={css.toolOption} value="side-by-side">
+        Side by side
+      </SegmentedControlItem>
+    </SegmentedControl>
   );
 
   if (decidedElsewhere) {
@@ -1276,14 +1295,13 @@ export function FocusedReview({
     function openEnd() {
       leaveComments();
       focusNext.current = true;
-      setShowResult(false);
       setPhoneEnd(true);
     }
     if (phoneEnd && !single) {
       return renderPane(
         <>
           {header}
-          {!ownParty && (
+          {!ownParty && (approveAll || pending.length === 0) && (
             <p role="status" className={css.outcome}>
               {batchReceipt}
             </p>
@@ -1292,7 +1310,7 @@ export function FocusedReview({
             {changes.map((change) => {
               const status = changeStatus(
                 decisions[change.id],
-                ownParty ? undefined : isViewed(change.id),
+                ownParty || !approveAll ? undefined : isViewed(change.id),
                 change.stale,
                 Boolean(change.withdrawn),
               );
@@ -1342,55 +1360,35 @@ export function FocusedReview({
     }
     const status = changeStatus(
       decisions[phoneChange.id],
-      ownParty ? undefined : isViewed(phoneChange.id),
+      ownParty || !approveAll ? undefined : isViewed(phoneChange.id),
       phoneChange.stale,
       Boolean(phoneChange.withdrawn),
     );
-    const kind = changeKinds[phoneChange.kind];
     const followingChange = changes[phoneIndex + 1];
     const reviewComplete =
       single && Boolean(decisions[phoneChange.id]) && !phoneChange.stale;
+    const title = single ? entryTitle : phoneChange.title;
     return renderPane(
       <>
         <header className={css.requestHead}>
-          <p className={css.meta} aria-live="polite">
-            Change {phoneIndex + 1} of {changes.length}
-            {status && ` · ${status.toLowerCase()}`}
-          </p>
-          <div className={css.changeHeading}>
-            <Heading {...headingProps}>
-              {reviewComplete ? "Review complete" : phoneChange.title}
-            </Heading>
-            {kind && <span className={css.kind}>{kind}</span>}
-          </div>
-          {reviewComplete && <p>{phoneChange.title}</p>}
-          {reference}
-          <div className={css.phoneAttribution}>
-            {byline}
-            <span>{proposal.age}</span>
-          </div>
+          {!single && (
+            <p className={css.meta} aria-live="polite">
+              {t("web.knowledge.position", {
+                position: phoneIndex + 1,
+                total: changes.length,
+              })}
+              {status && ` · ${status.toLowerCase()}`}
+            </p>
+          )}
+          <Heading {...headingProps}>
+            {reviewComplete ? "Review complete" : title}
+          </Heading>
+          {reviewComplete && <p>{title}</p>}
+          {secondLine(phoneChange)}
           {notices}
           {outcome && <OutcomeLine outcome={outcome} />}
-          {rationale}
           {commentsLauncher}
         </header>
-        <SegmentedControl
-          className={css.phoneToggle}
-          aria-label="Change preview"
-          value={showResult ? "result" : "changes"}
-          onValueChange={(value) => {
-            if (!value) return;
-            setForm(null);
-            setShowResult(value === "result");
-          }}
-        >
-          <SegmentedControlItem className={css.phoneToggleItem} value="changes">
-            Changes
-          </SegmentedControlItem>
-          <SegmentedControlItem className={css.phoneToggleItem} value="result">
-            Result
-          </SegmentedControlItem>
-        </SegmentedControl>
         <ChangeEvidence
           context={context}
           key={phoneChange.id}
@@ -1398,7 +1396,8 @@ export function FocusedReview({
           change={evidenceChange(phoneChange)}
           titleLevel={2}
           layout="inline"
-          result={showResult}
+          why={why}
+          detailsOpen={opening.preview}
           decisions={decisions}
           drafts={ruleDrafts}
           links={links}
@@ -1425,7 +1424,7 @@ export function FocusedReview({
               else openEnd();
             }}
           >
-            {followingChange ? "Next change" : "Finish review"}
+            {followingChange ? "Next" : "Finish review"}
           </Button>
         </div>
       ),
@@ -1433,34 +1432,32 @@ export function FocusedReview({
   }
 
   if (current) {
-    const kind = changeKinds[current.kind];
     return renderPane(
       <>
         {header}
-        {commentsPanel || (
+        {commentsPanel ? (
           <>
-            {tools}
-            <article className={css.article}>
-              {!showResult && (
-                <div className={css.changeHeading}>
-                  <h3>{current.title}</h3>
-                  {kind && <span className={css.kind}>{kind}</span>}
-                </div>
-              )}
-              <ChangeEvidence
-                context={context}
-                key={current.id}
-                proposal={proposal}
-                change={evidenceChange(current)}
-                layout={layout}
-                result={showResult}
-                decisions={decisions}
-                drafts={ruleDrafts}
-                links={links}
-                onViewed={markViewed}
-              />
-            </article>
+            {single && rationale}
+            {commentsPanel}
           </>
+        ) : (
+          <article>
+            <ChangeEvidence
+              context={context}
+              key={current.id}
+              proposal={proposal}
+              change={evidenceChange(current)}
+              titleLevel={2}
+              layout={layout}
+              why={single ? why : undefined}
+              tools={textChanges(current) && layoutControl}
+              detailsOpen={opening.preview}
+              decisions={decisions}
+              drafts={ruleDrafts}
+              links={links}
+              onViewed={markViewed}
+            />
+          </article>
         )}
       </>,
       changeFoot(current),
@@ -1469,99 +1466,96 @@ export function FocusedReview({
 
   // Comments covers the open change, so its form moves into the foot beside the thread.
   const openChange = changes.find(({ id }) => id === open);
+  const batchFoot =
+    pending.length === 0 ? (
+      <p className={css.outcome} role="status">
+        {batchReceipt}
+      </p>
+    ) : viewer ? (
+      viewerFoot
+    ) : (
+      approveAll && (
+        <ChangeActions
+          className={css.actions}
+          progressClassName={css.outcome}
+          changes={reviewable}
+          viewed={[...seen.keys()]}
+          settled={settled}
+          nextChange={nextChange}
+          onReviewReady={() => focusReady.current?.focus()}
+          approveRemaining={submitBatch}
+          actionSize="lg"
+          canApprove={!hasPendingRule}
+          canReviewMore={hasPendingRule}
+          approvalLabel={approvalLabel}
+          actionRef={focusReady}
+        />
+      )
+    );
   return renderPane(
     <>
       {header}
-      {commentsPanel || tools}
-      {commentsPanel ? null : showResult ? (
-        <ResultPreview
-          context={context}
-          proposal={proposal}
-          decisions={decisions}
-          drafts={ruleDrafts}
-        />
-      ) : (
-        <Accordion
-          value={open ? [open] : []}
-          onValueChange={(value) => {
-            setOpen(value.at(-1) ?? "");
-            setForm(null);
-          }}
-        >
-          {changes.map((change) => (
-            <AccordionItem key={change.id} value={change.id}>
-              <AccordionHeader>
-                <AccordionTrigger
-                  className={css.changeTrigger}
-                  ref={(button) => {
-                    if (button) itemTriggers.current.set(change.id, button);
-                    else itemTriggers.current.delete(change.id);
-                  }}
-                >
-                  <ChangeRowLabel
-                    change={change}
-                    status={changeStatus(
-                      decisions[change.id],
-                      ownParty ? undefined : isViewed(change.id),
-                      change.stale,
-                      Boolean(change.withdrawn),
-                    )}
-                  />
-                </AccordionTrigger>
-              </AccordionHeader>
-              <AccordionPanel>
-                {open === change.id && (
-                  <div className={css.article}>
-                    <ChangeEvidence
-                      context={context}
-                      proposal={proposal}
-                      change={evidenceChange(change)}
-                      layout={phone ? "inline" : layout}
-                      result={false}
-                      decisions={decisions}
-                      drafts={ruleDrafts}
-                      links={links}
-                      onViewed={markViewed}
+      {commentsPanel || (
+        <>
+          {changes.some(textChanges) && layoutControl}
+          <Accordion
+            value={open ? [open] : []}
+            onValueChange={(value) => {
+              setOpen(value.at(-1) ?? "");
+              setForm(null);
+            }}
+          >
+            {changes.map((change) => (
+              <AccordionItem key={change.id} value={change.id}>
+                <AccordionHeader>
+                  <AccordionTrigger
+                    className={css.changeTrigger}
+                    ref={(button) => {
+                      if (button) itemTriggers.current.set(change.id, button);
+                      else itemTriggers.current.delete(change.id);
+                    }}
+                  >
+                    <ChangeRowLabel
+                      change={change}
+                      status={changeStatus(
+                        decisions[change.id],
+                        ownParty || !approveAll
+                          ? undefined
+                          : isViewed(change.id),
+                        change.stale,
+                        Boolean(change.withdrawn),
+                      )}
                     />
-                    {changeFoot(change)}
-                  </div>
-                )}
-              </AccordionPanel>
-            </AccordionItem>
-          ))}
-        </Accordion>
+                  </AccordionTrigger>
+                </AccordionHeader>
+                <AccordionPanel>
+                  {open === change.id && (
+                    <div className={css.article}>
+                      <ChangeEvidence
+                        context={context}
+                        proposal={proposal}
+                        change={evidenceChange(change)}
+                        layout={phone ? "inline" : layout}
+                        detailsOpen={opening.preview}
+                        decisions={decisions}
+                        drafts={ruleDrafts}
+                        links={links}
+                        onViewed={markViewed}
+                      />
+                      {changeFoot(change)}
+                    </div>
+                  )}
+                </AccordionPanel>
+              </AccordionItem>
+            ))}
+          </Accordion>
+        </>
       )}
     </>,
     form
       ? commentsPanel && openChange && (
           <ReviewChangeActions change={openChange} {...actions} />
         )
-      : !ownParty && (
-          <div className={css.footer}>
-            {pending.length > 0 && viewer ? (
-              viewerFoot
-            ) : pending.length > 0 ? (
-              <ChangeActions
-                className={css.actions}
-                progressClassName={css.outcome}
-                changes={reviewable}
-                viewed={[...seen.keys()]}
-                settled={settled}
-                nextChange={nextChange}
-                onReviewReady={() => focusReady.current?.focus()}
-                approveRemaining={approveAll ? submitBatch : undefined}
-                actionSize="lg"
-                canApprove={approveAll && !hasPendingRule}
-                canReviewMore={approveAll && hasPendingRule}
-                approvalLabel={approvalLabel}
-                actionRef={focusReady}
-              />
-            ) : (
-              <p className={css.outcome} role="status">
-                {batchReceipt}
-              </p>
-            )}
-          </div>
-        ),
+      : !ownParty && batchFoot && <div className={css.footer}>{batchFoot}</div>,
   );
 }

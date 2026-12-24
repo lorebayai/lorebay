@@ -6,13 +6,8 @@
   overflow-wrap: anywhere;
 }
 
-.change :is(h2, h3, p, q, ul) {
+.change :is(p, q, ul) {
   margin: 0;
-}
-
-.head {
-  display: grid;
-  gap: var(--space-3xs);
 }
 
 .context {

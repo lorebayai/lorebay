@@ -5,8 +5,10 @@ import {
   MarkdownView,
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
-import { useContext, useLayoutEffect, useRef } from "react";
+import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useTranslations } from "#translator";
 import { FrameWebBase } from "../../../../shell/app-frame";
+import { keepTogether } from "../../space-words";
 import {
   entriesIn,
   entryAddress,
@@ -27,6 +29,7 @@ import {
   type ReviewChange as Change,
   type ReviewProposal as Proposal,
 } from "./review-model";
+import { ChangeToDecide, type ChangeFacts } from "./change-to-decide";
 import css from "./focused-review.module.css";
 
 export type DiffLayout = "inline" | "side-by-side";
@@ -42,13 +45,11 @@ export function ResultPreview({
   proposal: Proposal;
   decisions: Decisions;
   drafts: ReviewDrafts;
-  selected?: Change;
+  selected: Change;
 }) {
   const inheritedBase = useContext(FrameWebBase);
-  const changes = selected
-    ? proposal.changes.filter(({ id }) => id === selected.id)
-    : proposal.changes;
-  const approved = previewApprovals(proposal, decisions, drafts, selected?.id);
+  const changes = proposal.changes.filter(({ id }) => id === selected.id);
+  const approved = previewApprovals(proposal, decisions, drafts, selected.id);
   const root = context.preview(proposal, approved);
   const entries = entriesIn(root);
   const { markdown } = knowledgeLinks(root, context.baseHref, entries, {
@@ -82,7 +83,7 @@ export function ResultPreview({
   return (
     <div className={css.preview}>
       <header className={css.head}>
-        <h3>{selected ? "Result" : "Preview as approved"}</h3>
+        <h3>Preview as approved</h3>
         <p className={css.meta}>Folder · {folder}</p>
       </header>
       {subjects.map(({ id, entry, folder: place, removed }) => (
@@ -114,26 +115,32 @@ export function ChangeEvidence({
   proposal,
   change,
   layout,
-  result,
   decisions,
   drafts,
   links,
   onViewed,
   context,
+  why,
+  tools,
+  detailsOpen,
   titleLevel = 3,
 }: {
   context: ReviewContext;
   proposal: Proposal;
   change: Change;
   layout: DiffLayout;
-  result: boolean;
   decisions: Decisions;
   drafts: ReviewDrafts;
   links: Readonly<Record<string, MarkdownEntryLink>>;
   onViewed: (id: string, revision: string) => void;
+  why?: string;
+  /** Controls that stand right above the text. */
+  tools?: ReactNode;
+  detailsOpen?: boolean;
   /** Level of the heading that titles this change; the change's Markdown headings rank below it. */
   titleLevel?: 2 | 3;
 }) {
+  const t = useTranslations();
   const start = useRef<HTMLSpanElement>(null);
   const end = useRef<HTMLSpanElement>(null);
   const { id } = change;
@@ -144,7 +151,6 @@ export function ChangeEvidence({
 
   useLayoutEffect(() => {
     if (
-      result ||
       change.stale ||
       revision === undefined ||
       !start.current ||
@@ -175,68 +181,104 @@ export function ChangeEvidence({
       active = false;
       observer.disconnect();
     };
-  }, [change.stale, id, layout, onViewed, result, revision]);
+  }, [change.stale, id, layout, onViewed, revision]);
 
-  const full =
-    isRuleChange(change, context) ||
-    Math.max(change.before.split(/\s+/u).length, after.split(/\s+/u).length) >
-      200;
-
-  const summary = summaryRevision(change);
-  const omitBody =
-    summary !== undefined &&
-    change.before === after &&
-    !isRuleChange(change, context);
-
-  if (result) {
-    return (
-      <ResultPreview
-        context={context}
-        proposal={proposal}
-        selected={change}
-        decisions={decisions}
-        drafts={drafts}
-      />
-    );
-  }
+  const rule = isRuleChange(change, context);
+  const isNew = change.kind === "new";
+  const edited =
+    edits?.destinationPath &&
+    folderLabel(context.folders, edits.destinationPath);
+  const folder = edited ?? change.destinationFolder;
+  const leaf = change.address?.split("/").at(-1);
+  const facts: ChangeFacts = {
+    goesIn: isNew ? folder : undefined,
+    movesTo:
+      change.kind === "move" || change.destinationPath ? folder : undefined,
+    address:
+      leaf && edits?.destinationPath
+        ? [...edits.destinationPath, leaf].join("/")
+        : change.address,
+    title: change.nameBefore ? (edits?.name ?? change.name) : undefined,
+    summary: isNew ? undefined : summaryRevision(change),
+    rule:
+      (change.rule ?? change.kind === "rule") && !change.ruleBefore
+        ? "becomes"
+        : change.ruleBefore &&
+            (change.rule === false || change.kind === "remove")
+          ? "stops"
+          : undefined,
+    effects: change.effects,
+    removes: change.kind === "remove",
+  };
 
   return (
     <div className={css.evidence}>
       <span ref={start} className={css.sentinel} aria-hidden="true" />
-      <DiffView
-        className={css.changeDiff}
-        path=""
-        title=""
-        changes={[
-          {
-            byline: null,
-            ...(omitBody ? {} : { body: { before: change.before, after } }),
-            ...(summary ? { summary } : {}),
-          },
-        ]}
-        entries={links}
-        surface="embedded"
-        context={full ? "full" : "folded"}
-        header="legend"
-        headingLevel={titleLevel}
-        layout={layout}
-      />
-      {["move", "new"].includes(change.kind) && (
-        <p className={css.effect}>
-          {change.kind === "move" && edits?.destinationPath
-            ? `Moves to ${folderLabel(context.folders, edits.destinationPath) ?? context.folderName}.`
-            : change.placement}
-        </p>
-      )}
-      {change.similar?.length && change.kind === "new" ? (
-        <p className={css.effect}>
-          Similar entries · {change.similar.join(" · ")}
-        </p>
-      ) : null}
-      {change.effects.length > 0 && (
-        <p className={css.effect}>{change.effects.join(" ")}</p>
-      )}
-      <span ref={end} className={css.sentinel} aria-hidden="true" />
+      <ChangeToDecide
+        summary={isNew ? change.summary : undefined}
+        why={why}
+        facts={facts}
+        detailsOpen={detailsOpen}
+        details={
+          <>
+            {(change.key || change.path) && (
+              <p className={css.effect}>
+                {keepTogether(
+                  [change.key, change.path].filter(Boolean).join(" · "),
+                )}
+              </p>
+            )}
+            {change.writtenFor && (
+              <p className={css.effect}>
+                {t("web.knowledge.writtenFor", { version: change.writtenFor })}
+              </p>
+            )}
+            {!!change.similar?.length && (
+              <p className={css.effect}>
+                Similar entries · {change.similar.join(" · ")}
+              </p>
+            )}
+            <p className={css.effect}>
+              {edited ? `Moves to ${edited}.` : change.placement}
+            </p>
+            <ResultPreview
+              context={context}
+              proposal={proposal}
+              selected={change}
+              decisions={decisions}
+              drafts={drafts}
+            />
+          </>
+        }
+      >
+        {tools}
+        {isNew ? (
+          <MarkdownView
+            markdown={after}
+            entries={links}
+            headingLevel={titleLevel === 2 ? 3 : 4}
+            variant="compact"
+          />
+        ) : (
+          !change.textUnchanged &&
+          (rule || change.before !== after) && (
+            <DiffView
+              path=""
+              title=""
+              changes={[
+                { byline: null, body: { before: change.before, after } },
+              ]}
+              entries={links}
+              surface="embedded"
+              context={rule ? "full" : "folded"}
+              header="legend"
+              headingLevel={titleLevel}
+              layout={layout}
+            />
+          )
+        )}
+        <span ref={end} className={css.sentinel} aria-hidden="true" />
+      </ChangeToDecide>
     </div>
   );
 }

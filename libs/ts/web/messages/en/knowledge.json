@@ -9,12 +9,14 @@
   "newEntry": "New entry",
   "connectTool": "Connect your tool",
   "act": "{act, select, new {New entry} rule {Rule change} move {Move} removal {Removal} other {Change}}",
-  "actIn": "{act, select, new {New entry in <space>{space}</space>} rule {Rule change in <space>{space}</space>} move {Move in <space>{space}</space>} removal {Removal from <space>{space}</space>} other {Change in <space>{space}</space>}}",
+  "actIn": "{act, select, new {New entry in <link>{space}</link>} rule {Rule change in <link>{space}</link>} move {Move in <link>{space}</link>} removal {Removal from <link>{space}</link>} other {Change in <link>{space}</link>}}",
   "goesIn": "Goes in {folder}.",
   "movesTo": "Moves to {folder}.",
   "newAddress": "New address: {path}.",
   "newTitle": "New title: {title}",
   "ruleMark": "{rule, select, becomes {Becomes a Rule.} stops {No longer a Rule.} other {Changes a Rule.}}",
   "removes": "Removes this entry.",
-  "details": "Details"
+  "details": "Details",
+  "writtenFor": "Written for version {version}.",
+  "position": "{position} of {total}"
 }

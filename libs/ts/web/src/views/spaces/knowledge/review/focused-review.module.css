@@ -76,6 +76,12 @@
   font-variation-settings: var(--type-headline-md-variation);
 }
 
+/* A linked title keeps the heading's type. */
+.requestHead h2 a {
+  font: inherit;
+  font-variation-settings: inherit;
+}
+
 .decisionTitle {
   display: flex;
   align-items: baseline;
@@ -84,7 +90,6 @@
 
 .head h3,
 .requestHead h2,
-.changeHeading h3,
 .previewEntry h4,
 .meta,
 .rationale,
@@ -94,7 +99,6 @@
 }
 
 .head h3,
-.changeHeading h3,
 .previewEntry h4 {
   font: var(--type-headline-sm);
 }
@@ -109,10 +113,8 @@
   color: var(--color-on-surface-muted);
 }
 
-.changeHeading,
 .requestMeta,
 .reference,
-.phoneAttribution,
 .outcome {
   display: flex;
   min-inline-size: 0;
@@ -121,7 +123,6 @@
   gap: var(--space-2xs) var(--space-xs);
 }
 
-.changeHeading,
 .reference {
   align-items: baseline;
 }
@@ -133,9 +134,17 @@
   font-variant-numeric: tabular-nums;
 }
 
-.phoneAttribution {
-  font: var(--type-body-xs);
+.second {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
   font-variant-numeric: tabular-nums;
+}
+
+.second .byline {
+  display: inline-flex;
+  vertical-align: middle;
+  font: inherit;
 }
 
 .byline {
@@ -152,7 +161,6 @@
   font: var(--type-body-sm);
 }
 
-.tools,
 .actions,
 .footer {
   display: flex;
@@ -163,11 +171,6 @@
 
 :is(.actions, .footer, .phoneStack) {
   --duration-button-hover: 0ms;
-}
-
-.tools {
-  align-items: stretch;
-  justify-content: space-between;
 }
 
 .toolOption {
@@ -280,16 +283,6 @@
   min-block-size: var(--space-target-touch);
 }
 
-.review[data-phone] .phoneToggle {
-  display: grid;
-  inline-size: 100%;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.review[data-phone] .phoneToggleItem {
-  min-block-size: var(--space-target-touch);
-}
-
 .review[data-phone] .footer > .outcome,
 .sheetFoot .footer > .outcome {
   order: -1;
@@ -366,13 +359,13 @@
   transform: none;
 }
 
-@container focused-review (inline-size <= 576px) {
-  .tools .wideToggle {
-    display: none;
-  }
+.wideToggle {
+  justify-self: start;
+}
 
-  .tools {
-    justify-content: flex-end;
+@container focused-review (inline-size <= 576px) {
+  .wideToggle {
+    display: none;
   }
 }
 
@@ -416,10 +409,6 @@
 .phoneSummaryWords > span {
   font: var(--type-body-sm);
   color: var(--color-on-surface-muted);
-}
-
-.changeDiff header:has(> [data-variant="legend"]) {
-  display: none;
 }
 
 .phoneBack {

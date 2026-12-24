@@ -66,39 +66,34 @@ function Facts({
 
 /** One change as a person decides it: everything an approval does stands above Details. */
 export function ChangeToDecide({
-  heading,
   context,
   notices,
   summary,
   why,
   facts,
   details,
+  detailsOpen,
   children,
 }: {
-  heading?: ReactNode;
   context?: ReactNode;
   notices?: ReactNode;
   summary?: string;
   why?: string;
   facts: ChangeFacts;
   details: ReactNode;
+  detailsOpen?: boolean;
   children?: ReactNode;
 }) {
   const t = useTranslations();
   return (
     <div className={css.change}>
-      {(heading || context) && (
-        <div className={css.head}>
-          {heading}
-          {context && <p className={css.context}>{context}</p>}
-        </div>
-      )}
+      {context && <p className={css.context}>{context}</p>}
       {notices}
       {summary && <p dir="auto">{summary}</p>}
       {why && <q>{why}</q>}
       <Facts {...facts} />
       {children}
-      <Disclosure>
+      <Disclosure defaultOpen={detailsOpen}>
         <DisclosureTrigger>{t("web.knowledge.details")}</DisclosureTrigger>
         <DisclosurePanel>
           <div className={css.details}>{details}</div>

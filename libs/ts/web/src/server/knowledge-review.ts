@@ -542,6 +542,7 @@ export async function readKnowledgeReviewData({
       const fromSegments = parentSegments(basePath);
       const targetSegments = parentSegments(proposedPath);
       const placementFolder = folderPathLabel(nextRoot, targetSegments);
+      const folderName = targetSegments.length ? placementFolder : "Top level";
       const decision = mapDecision(locale, item, req, timeZone);
       if (decision) decisions[item.id] = decision;
       bindings[item.id] = {
@@ -553,8 +554,6 @@ export async function readKnowledgeReviewData({
         requestId: requestKey,
         entryPath: item.target.path || (item.new_path ?? ""),
       };
-      const withName = (name: string, body: string) =>
-        renamed ? `Name: ${name}\n\n${body}` : body;
       let before: string;
       let after: string;
       if (item.action === "create") {
@@ -570,8 +569,8 @@ export async function readKnowledgeReviewData({
         before = `${folderPathLabel(nextRoot, fromSegments)} / ${leafChanged ? baseLeaf : baseName}`;
         after = `${placementFolder} / ${leafChanged ? newLeaf : newName}`;
       } else {
-        before = withName(baseName, baseContent);
-        after = withName(newName, item.new_content ?? baseContent);
+        before = baseContent;
+        after = item.new_content ?? baseContent;
       }
       const existingIsRule = Boolean(
         baseEntry?.rule || liveEntries.get(entryRefOf(item))?.rule,
@@ -590,8 +589,23 @@ export async function readKnowledgeReviewData({
           ? { summary, summaryBefore: baseSummary }
           : {}),
         ...(proposedRule !== undefined ? { rule: proposedRule } : {}),
+        ...(existingIsRule && item.action !== "create"
+          ? { ruleBefore: true }
+          : {}),
+        ...(renamed && item.action !== "create"
+          ? { nameBefore: baseName }
+          : {}),
+        ...(leafChanged && item.action === "change"
+          ? { address: proposedPath }
+          : {}),
         before,
         after,
+        ...(!bodyChanged && (kind === "move" || kind === "rename")
+          ? { textUnchanged: true }
+          : {}),
+        ...(item.target.key ? { key: item.target.key } : {}),
+        ...(item.target.path ? { path: item.target.path } : {}),
+        ...(item.base_version ? { writtenFor: item.base_version } : {}),
         ...(item.action !== "delete" && item.new_content !== undefined
           ? { body: item.new_content }
           : {}),
@@ -600,10 +614,11 @@ export async function readKnowledgeReviewData({
           ? `Moves to ${placementFolder}${leafChanged ? ` / ${newLeaf}` : ""}.`
           : placementFolder,
         effects: [],
+        ...(item.action === "create" ? { destinationFolder: folderName } : {}),
         ...(moves
           ? {
               destinationPath: targetSegments,
-              destinationFolder: placementFolder,
+              destinationFolder: folderName,
               ...(leafChanged ? { destinationSlug: newLeaf } : {}),
             }
           : {}),

@@ -68,6 +68,7 @@ export function ReviewChangeActions({
   onDecision,
   onMarkViewed,
   editOnApprove = true,
+  approveAll,
 }: {
   change: ReviewChange;
   decisions: Decisions;
@@ -93,6 +94,7 @@ export function ReviewChangeActions({
   onDecision: (change: ReviewChange, decision: Decision) => void;
   onMarkViewed: (id: string) => void;
   editOnApprove?: boolean;
+  approveAll: boolean;
 }) {
   const t = useTranslations();
   const { id, kind, stale, staleRevision, withdrawn } = change;
@@ -241,7 +243,7 @@ export function ReviewChangeActions({
       >
         Decline…
       </Button>
-      {!phone && !ownParty && !single && !viewed && (
+      {approveAll && !phone && !ownParty && !single && !viewed && (
         <Button
           size={actionSize}
           variant="ghost"
