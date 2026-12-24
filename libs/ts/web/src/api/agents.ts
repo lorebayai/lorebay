@@ -279,6 +279,25 @@ export const disconnectAgent = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+export const removeAgentFromSpace = {
+  method: "DELETE",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",
+  input: z.object({
+    namespace: z.string().min(1),
+    space: z.string().min(1),
+    agent: z.string().min(1),
+    confirm: z.boolean(),
+    /** Set to remove another person's agent without leading the space. */
+    sponsor: z.string().optional(),
+  }),
+  answer: z.object({
+    outcome: z.enum(["preview", "done"]),
+    effects: agentEffects,
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
 export const getAgent = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/agents/{agent}",

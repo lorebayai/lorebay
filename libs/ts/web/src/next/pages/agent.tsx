@@ -4,7 +4,7 @@ import { getLocale } from "next-intl/server";
 
 import { getAgent } from "../../api/agents";
 import { decodeSegment } from "../../routes/web-address";
-import { readFrameTimeZone } from "../../server/frame";
+import { readAllSpaces, readFrameTimeZone } from "../../server/frame";
 import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
@@ -57,7 +57,10 @@ async function readAgentPage(
     agent: decodeSegment(name),
   });
   const viewerId = namespace.person_id ?? viewer.userId;
-  const facts = await readAgentPageFacts(namespace.slug, [detail], viewerId);
+  const [facts, spaces] = await Promise.all([
+    readAgentPageFacts(namespace.slug, [detail], viewerId),
+    readAllSpaces(namespace.slug),
+  ]);
 
   return {
     kind: "ready" as const,
@@ -67,6 +70,12 @@ async function readAgentPage(
     preservedNamespace,
     detail,
     facts,
+    /** Spaces whose members the reader manages. */
+    managedSpaceIds: spaces
+      .filter(({ role }) => role === "admin" || role === "owner")
+      .map(({ id }) => id),
+    // Where a disconnected agent comes back: a space the reader may write in.
+    rejoinSpaceId: spaces.find(({ role }) => role !== "viewer")?.id,
     timeZone,
     nowMs: Date.now(),
   };
@@ -115,6 +124,8 @@ export async function AgentRoute({
     preservedNamespace,
     detail,
     facts,
+    managedSpaceIds,
+    rejoinSpaceId,
     timeZone,
     nowMs,
   } = result.value;
@@ -142,6 +153,8 @@ export async function AgentRoute({
         preservedNamespace={preservedNamespace}
         detail={detail}
         facts={facts}
+        managedSpaceIds={managedSpaceIds}
+        rejoinSpaceId={rejoinSpaceId}
         nowMs={nowMs}
         timeZone={timeZone}
         backHref={basedRouteHref(host.bases.web, "my_agents")}

@@ -6,7 +6,7 @@ use crate::helpers::{
     Server, assert_problem, call, call_error, create_space, list_page, login, request,
 };
 use crate::idempotency::send;
-use crate::tasks::helpers::{setup, space_member};
+use crate::tasks::helpers::{setup, setup_on, space_member};
 
 const GOALS: &str = "/v1/namespaces/team/spaces/team/goals";
 
@@ -395,6 +395,95 @@ async fn reopen_and_read(server: &Server, person: &Value, agent: &Value, path: &
         read,
         call(server, agent, "get_goal", json!({"goal_id":reopened["id"]})).await
     );
+}
+
+#[tokio::test]
+async fn passed_checks_open_no_achievement_request_by_default() {
+    let (server, person, agent) = setup().await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    request(&server, &person, Method::POST, &findings, pass)
+        .await
+        .error_for_status()
+        .unwrap();
+    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(goal["terms"]["checks"][0]["state"], "passed");
+    assert_eq!(goal["confirmation"], Value::Null);
+    assert_eq!(goal["waiting"], json!([]));
+    let requests = "/v1/namespaces/team/requests";
+    let waiting = list_page(&server, &person, requests, &[("view", "waiting")]).await;
+    assert_eq!(waiting["items"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn owner_confirms_goal_over_web_api() {
+    let released =
+        Server::configured(|config| config["release"]["achievement_requests"] = json!(true));
+    let (server, person, agent) = setup_on(released.await).await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    let path = format!("{GOALS}/G-1/confirm");
+    let claimed = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let response = send(&server, &person, (Method::POST, &path, &claimed), json!({})).await;
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["outcome"],
+            "waiting"
+        );
+    }
+    request(&server, &person, Method::POST, &findings, pass)
+        .await
+        .error_for_status()
+        .unwrap();
+    let response = request(&server, &person, Method::POST, &path, json!({})).await;
+    let preview = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let confirmed = json!({"revision":preview["preview"][0]["revision"], "confirm":true});
+    let key = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let response = send(
+            &server,
+            &person,
+            (Method::POST, &path, &key),
+            confirmed.clone(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.json::<Value>().await.unwrap()["state"], "achieved");
+    }
+    let not_yet = format!("{GOALS}/G-1/not-yet");
+    let response = request(
+        &server,
+        &person,
+        Method::POST,
+        &not_yet,
+        json!({"reason":"No"}),
+    )
+    .await;
+    assert_problem(response, StatusCode::CONFLICT, "goal.state_invalid").await;
+    server.stop().await;
+}
+
+/// G-1 with its one check passed by the pursuing agent; the address and body of that finding.
+async fn claim_pass(server: &Server, person: &Value, agent: &Value) -> (String, Value) {
+    let goal: Value = request(server, person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(server, agent, "pursue_goal", json!({"goal_id":goal["id"]})).await;
+    let pass =
+        json!({"verdict":"pass", "evidence":"https://ci.example.com/runs/1", "wording_version":1});
+    let findings = format!("{GOALS}/G-1/checks/C-1/findings");
+    request(server, agent, Method::POST, &findings, pass.clone())
+        .await
+        .error_for_status()
+        .unwrap();
+    (findings, pass)
 }
 
 #[tokio::test]

@@ -151,6 +151,7 @@ pub use tenant_counts::*;
 pub use tenant_input::*;
 pub use tenant_rows_purge::tenant_purge_functions;
 pub use tenants::*;
+pub use upload_address::upload_address_caller;
 pub use waiting_requests::*;
 
 use crate::AGENT_WRITE_LIMIT;
@@ -369,6 +370,7 @@ mod tenant_input;
 mod tenant_rows_purge;
 mod tenants;
 mod time;
+mod upload_address;
 mod waiting_requests;
 
 mod account_join_prompt;
