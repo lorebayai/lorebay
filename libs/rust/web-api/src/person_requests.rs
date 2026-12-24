@@ -474,6 +474,9 @@ pub(crate) struct WaitingApprovalResponse {
     waiting_on: String,
     request_id: String,
     detail: String,
+    /// Where the person approves, when only their click in a browser is missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    destination: Option<String>,
 }
 
 impl From<StepUpWait> for WaitingApprovalResponse {
@@ -483,6 +486,7 @@ impl From<StepUpWait> for WaitingApprovalResponse {
             waiting_on: wait.waiting_on,
             request_id: wait.request_id,
             detail: wait.detail,
+            destination: wait.destination,
         }
     }
 }

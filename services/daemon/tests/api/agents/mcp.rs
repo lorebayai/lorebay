@@ -651,7 +651,6 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("decline_knowledge", false),
     ("not_me_request", false),
     ("answer_request", false),
-    ("approve_request", false),
     ("decline_request", false),
     ("get_personal_context", true),
     ("set_personal_context", false),
@@ -729,7 +728,6 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
             | "decline_knowledge"
             | "not_me_request"
             | "answer_request"
-            | "approve_request"
             | "decline_request"
     ) {
         assert_eq!(

@@ -81,7 +81,7 @@ pub(super) async fn call(
         ToolName::NotMeKnowledge => return knowledge::take_back(state, caller, &arguments).await,
         ToolName::DeclineKnowledge => return knowledge::decline(state, caller, &arguments).await,
         ToolName::NotMeRequest => return knowledge::not_me(state, caller, &arguments).await,
-        ToolName::AnswerRequest | ToolName::ApproveRequest | ToolName::DeclineRequest => {
+        ToolName::AnswerRequest | ToolName::DeclineRequest => {
             return knowledge::decide_request(state, caller, name, &arguments).await;
         }
         ToolName::WithdrawRequest => return knowledge::withdraw(state, caller, &arguments).await,

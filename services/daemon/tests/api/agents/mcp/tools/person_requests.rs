@@ -184,14 +184,8 @@ async fn ask_contract(server: &Server, person: &Value, agent: &Value) {
         .await["state"],
         "waiting"
     );
-    let response = request(
-        server,
-        &bob,
-        Method::POST,
-        &format!("{requests}/{}/approve", approval["id"].as_str().unwrap()),
-        json!({}),
-    )
-    .await;
+    let path = format!("{requests}/{}/approve", approval["id"].as_str().unwrap());
+    let response = server.browser_post("bob", &path, &json!({})).await;
     assert_eq!(response.status(), StatusCode::OK);
     let working = call(
         server,

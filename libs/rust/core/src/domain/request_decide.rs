@@ -22,10 +22,11 @@ use super::person_requests::{
     is_asking_agent, person_request_result, project_request_result, unknown_request,
 };
 use super::request_arrivals::queue_withdrawal;
-use super::request_ask::{clean_optional, invalid};
+use super::request_ask::{approval_page, clean_optional, invalid};
 use super::request_not_me::{record_hold, settle_void};
 use super::request_relays::{
-    RelayAct, RelayContext, RelayTarget, kept_for_web, refusal_words, relay_channel, relay_context,
+    RelayAct, RelayContext, RelayTarget, kept_for_web, needs_click, refusal_words, relay_channel,
+    relay_context,
 };
 use super::request_routing::{caller_error, lock_caller_for_people_change, lock_request_space};
 use super::space_access::{
@@ -368,6 +369,7 @@ async fn non_web_join_approve(
             waiting_on,
             request_id: parent.id.to_string(),
             detail: JOIN_OK_WEB_ONLY_DETAIL.to_owned(),
+            destination: None,
         }));
     }
     if parent.status == "resolved" && parent.resolution_decision.as_deref() == Some("ok_agent") {
@@ -1222,24 +1224,19 @@ async fn decide(
     };
     let hold = Box::pin(settle_or_take_back(write, &mut row, now, action)).await?;
     Box::pin(super::task_leases::reconcile_request(write, &row)).await?;
-    if row.status == "pending" {
+    // No agent approves, whoever the request waits on, so the click test below answers each one.
+    if row.status == "pending" && !(caller.is_agent() && approves(&row, operation)) {
         validate_decider(write, caller, &row, operation).await?;
     }
     open_request_spaces(write, &row, entry, Some(caller)).await?;
-    let quote = input.quote.take();
-    let relay_target = RelayTarget::Request(&row);
-    let act_name = relay_act(operation);
-    let relay = Box::pin(relay_context(
-        write,
-        caller,
-        relay_target,
-        (quote, act_name),
-    ))
-    .await?;
-    let mut cleaner = TextSanitizer::new();
-    clean_decision(&row, operation, &mut input, &mut cleaner)?;
-    let mut removed = cleaner.into_removals();
-    removed.extend(relay.iter().flat_map(|relay| relay.removed.clone()));
+    // A shell agent can use its person's CLI sign-in, so only a browser session proves a click.
+    let clicked = !caller.is_agent() && caller.channel == Some(ActorChannel::Web);
+    // Tested after the settle, which can reopen a decided request in this same call.
+    if approves(&row, operation) && row.status == "pending" && !clicked {
+        return Err(needs_click(write, caller, &row).await?);
+    }
+    let call = (operation, &mut input);
+    let (relay, removed) = Box::pin(decision_words(write, caller, &row, call)).await?;
     let repeated = check_state(write, caller, &row, operation, &input).await?;
     if !repeated {
         validate_host_parts(write, &row, operation, &input)?;
@@ -1256,6 +1253,50 @@ async fn decide(
         write.finish_without_record();
     }
     decided_response(write, caller, &row, removed).await
+}
+
+fn approves(row: &space_person_request::Model, operation: WriteOperation) -> bool {
+    row.kind == "approval" && operation == WriteOperation::ApproveRequest
+}
+
+/// The relay this decision records, and what was removed from the text it sent.
+async fn decision_words(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    (operation, input): (WriteOperation, &mut RequestAnswer),
+) -> Result<(Option<RelayContext>, Vec<String>), PersonRequestError> {
+    let quote = input.quote.take();
+    // An agent's approve gets this far only for a closed request, which `check_state` answers.
+    let relay = if caller.is_agent() && approves(row, operation) {
+        None
+    } else {
+        let act = (quote, relay_act(operation));
+        relay_context(write, caller, RelayTarget::Request(row), act).await?
+    };
+    if operation == WriteOperation::AnswerRequest && row.kind == "approval" {
+        return Err(answered_approval(write, caller, row).await?);
+    }
+    let mut cleaner = TextSanitizer::new();
+    clean_decision(row, operation, input, &mut cleaner)?;
+    let mut removed = cleaner.into_removals();
+    removed.extend(relay.iter().flat_map(|relay| relay.removed.clone()));
+    Ok((relay, removed))
+}
+
+async fn answered_approval(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<PersonRequestError, PersonRequestError> {
+    let page = approval_page((write.transaction(), write.state()), &caller.tenant_id, row).await?;
+    let detail = match page {
+        Some(link) => format!(
+            "This is an Approval. Its person approves it at {link}; decline_request records a no."
+        ),
+        None => "This is an Approval; decline_request records a no.".to_owned(),
+    };
+    Ok(invalid("request", &detail))
 }
 
 async fn decided_response(
@@ -1291,7 +1332,10 @@ async fn refuse_before_settle(
         open_request_spaces(write, row, entry, Some(caller)).await?;
         return Err(kind_refusal(row));
     }
-    if caller.is_agent() && (row.kind == "agent_join" || row.host_kind.is_some()) {
+    if caller.is_agent()
+        && (row.kind == "agent_join" || row.host_kind.is_some())
+        && !approves(row, operation)
+    {
         return Err(kept_for_web(write, caller, row).await?);
     }
     Ok(())

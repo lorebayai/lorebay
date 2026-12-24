@@ -243,7 +243,6 @@ async fn refused_mcp(
         ("decline_knowledge", "RejectPersonRequest"),
         ("not_me_request", "NotMeRequest"),
         ("answer_request", "AnswerRequest"),
-        ("approve_request", "ApproveRequest"),
         ("decline_request", "DeclineRequest"),
         ("not_me_knowledge", "NotMeKnowledge"),
         ("set_personal_context", "SetPersonalContext"),
@@ -255,10 +254,7 @@ async fn refused_mcp(
             )
         } else {
             let mut args = arguments(name, target);
-            if matches!(
-                name,
-                "answer_request" | "approve_request" | "decline_request"
-            ) {
+            if matches!(name, "answer_request" | "decline_request") {
                 args["request_id"] = own["id"].clone();
             }
             (&target.agent, args)

@@ -1,8 +1,8 @@
 use super::helpers::*;
 use super::knowledge_proposals::authorize_claude_agent;
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, call_error, create_space, list_page, login,
-    namespace_path, namespace_space_path, request, two_people,
+    Server, TEST_USERNAME, assert_problem, authorize_for, call, call_error, create_space,
+    list_page, login, namespace_path, namespace_space_path, request, two_people,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -901,23 +901,34 @@ async fn ask_approval(server: &Server, agent: &Value, to: &Value) -> Value {
 }
 
 #[tokio::test]
-async fn approve_and_decline_request_record_relays_by_juno() {
+async fn approve_request_takes_browser_click_and_decline_request_records_relay() {
     let (server, sam, juno, harbor, _) = setup_team().await;
     let spaces = call(&server, &juno, "list_spaces", json!({})).await;
     let sam_id = &spaces["items"][0]["caller_person_id"];
-    let asked = ask_approval(&server, &harbor, sam_id).await;
+    let ask = json!({"space_id":server.space_id(),"to":sam_id,"action":"Deploy","idempotency_key":uuid::Uuid::now_v7()});
+    let asked = call(&server, &harbor, "ask_approval", ask.clone()).await;
     let id = asked["id"].as_str().unwrap();
+    let link = format!("/team/team/requests/{}", asked["key"].as_str().unwrap());
+    assert!(asked["say"].as_str().unwrap().contains(&link));
+    let repeated = call(&server, &harbor, "ask_approval", ask).await;
+    assert!(repeated["say"].as_str().unwrap().contains(&link));
     let path = format!("{}/approve", by_key(id));
-    body(
-        request(&server, &juno, Method::POST, &path, json!({"quote":WORDS})).await,
-        StatusCode::OK,
+    let quoted = json!({"quote":WORDS});
+    let refused = assert_problem(
+        request(&server, &juno, Method::POST, &path, quoted).await,
+        StatusCode::FORBIDDEN,
+        "request.relay_not_allowed",
     )
     .await;
-    let current = read(&server, &sam, id).await;
+    assert!(refused["detail"].as_str().unwrap().contains(&link));
+    let read_by_asker = call(&server, &harbor, "get_request", json!({"request_id":id})).await;
+    assert!(read_by_asker["say"].as_str().unwrap().contains(&link));
+    let clicked = server.browser_post(TEST_USERNAME, &path, &json!({})).await;
+    body(clicked, StatusCode::OK).await;
+    let current = call(&server, &harbor, "get_request", json!({"request_id":id})).await;
     assert_eq!(current["resolution"]["by"]["name"], "alice");
     assert_eq!(current["resolution"]["outcome"], "Approved");
-    assert_eq!(current["resolution"]["channel"], "relayed by Juno (Claude)");
-    assert!(current["resolution"]["relay"]["attribution"].is_null());
+    assert!(current["say"].is_null());
     let own = ask_approval(&server, &juno, sam_id).await;
     call(
         &server,

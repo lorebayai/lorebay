@@ -2,8 +2,10 @@ use sea_orm::Set;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
+use super::person_request_apply::{StepUpWait, waiting_person_name};
 use super::request_ask::{
-    clean_text, inbox_with_request, invalid, space_request_destination, space_task_destination,
+    approval_page, clean_text, inbox_with_request, invalid, space_request_destination,
+    space_task_destination, unapprovable,
 };
 use super::{CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination, people_names};
 use crate::domain::stored::{require_stored_id, stored_time};
@@ -499,6 +501,48 @@ pub(super) async fn kept_for_web(
         "{} Only {person} can decide this, at {}. Give {person} this link; a yes in chat doesn't count.",
         words.prefix, words.link,
     )))
+}
+
+/// Refuses an approval that no browser click made, saying where its person clicks.
+pub(super) async fn needs_click(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<PersonRequestError, PersonRequestError> {
+    let at = (write.transaction(), write.state());
+    let page = approval_page(at, &caller.tenant_id, row).await?;
+    let decider = waiting_person_name(write.transaction(), &caller.tenant_id, row, caller).await?;
+    if caller.is_agent() {
+        let detail = match &page {
+            Some(link) => {
+                let target = RelayTarget::Request(row);
+                let act = RelayAct::ApproveRequest;
+                let RelayWords { prefix, .. } = refusal_words(write, caller, target, act).await?;
+                format!(
+                    "{prefix} Only {decider} can approve it, with a click at {link}. Give {decider} this link and wait. A yes in chat doesn't count, and trying again won't help."
+                )
+            }
+            None => unapprovable(row),
+        };
+        return Ok(PersonRequestError::RelayNotAllowed(detail));
+    }
+    let detail = match &page {
+        Some(link) => {
+            let named = row.number.map_or_else(
+                || "this request".to_owned(),
+                |number| format_key(KeyKind::Request, number),
+            );
+            format!("Only a click in your browser approves {named}: {link}. Nothing was approved.")
+        }
+        None => unapprovable(row),
+    };
+    let wait = StepUpWait::builder()
+        .waiting_on(decider)
+        .request_id(row.id.to_string())
+        .detail(detail)
+        .destination(page)
+        .build();
+    Ok(PersonRequestError::NeedsClick(wait))
 }
 
 /// The channel words of a relayed decision, such as "in chat, relayed by Juno (Claude)".

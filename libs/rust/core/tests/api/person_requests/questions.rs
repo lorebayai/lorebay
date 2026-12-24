@@ -33,7 +33,7 @@ use uuid::Uuid;
 
 use super::super::catch_up::{index_change_at, request_event};
 use super::super::helpers::{
-    Fixture, Gates, SPACE, append, change_space_member_role, new_task, target, title,
+    Fixture, Gates, SPACE, append, browser, change_space_member_role, new_task, target, title,
     wait_for_events, with_postgres, with_sqlite,
 };
 use super::writes::{member, person, proposal};
@@ -711,7 +711,7 @@ async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |write| {
             approve_request(
                 write,
-                &bob,
+                &browser(&bob),
                 SPACE,
                 &approval.request.details.id,
                 RequestApproval::default(),
@@ -947,7 +947,7 @@ async fn approval_decisions(fixture: &Fixture, bob: &Caller) -> anyhow::Result<(
         .run_write(async |write| {
             approve_request(
                 write,
-                bob,
+                &browser(bob),
                 SPACE,
                 &one.request.details.id,
                 RequestApproval::default(),
@@ -1799,7 +1799,7 @@ pub(super) async fn hold_question(
     .await
 }
 
-async fn approval(
+pub(super) async fn approval(
     fixture: &Fixture,
     asker: &Caller,
     to: &Caller,

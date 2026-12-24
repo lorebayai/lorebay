@@ -23,8 +23,8 @@ use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, Pause, SPACE, TIMEOUT, change_space_member_role, new_task, next_pid, page,
-    target, with_postgres,
+    Fixture, Gates, Pause, SPACE, TIMEOUT, browser, change_space_member_role, new_task, next_pid,
+    page, target, with_postgres,
 };
 use super::host_kinds::{approve_outside, ask_outside, registered_people, registered_with};
 use super::writes::{create, grants, member, person, proposal, rejection, role, submitted_hash};
@@ -1959,7 +1959,7 @@ async fn approval_before_removal(fixture: &Fixture) -> anyhow::Result<()> {
     let paused = Pause::default();
     let (state, _) = registered_people(fixture, Some(paused.gate()));
     let id = ask_outside(&state, &agent, &bob).await?;
-    let approver = bob.clone();
+    let approver = browser(&bob);
     let approval = tokio::spawn(async move { approve_outside(&state, &approver, &id).await });
     paused.reached().await;
     let (removing, mut pid) = fixture.state_reporting_pid();

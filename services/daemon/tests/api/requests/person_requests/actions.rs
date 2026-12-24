@@ -10,6 +10,50 @@ use crate::idempotency::{replay, send};
 use crate::tasks::helpers::{create as create_task, space_member};
 
 #[tokio::test]
+async fn ask_approval_is_refused_when_server_has_no_web_process() {
+    let server = Server::configured(|config| {
+        config.as_object_mut().unwrap().remove("web_process_url");
+    })
+    .await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &alice, "alice").await;
+    let path = format!("{}/ask-approval", requests_path());
+    let input = json!({"to":to,"action":"Deploy"});
+    assert_problem(
+        request(&server, &agent, Method::POST, &path, input).await,
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
+    )
+    .await;
+    let left = list_page(&server, &alice, &requests_path(), &[]).await;
+    assert_eq!(left["items"], json!([]));
+    let path = format!("{}/ask", requests_path());
+    let question = json!({"to":to,"question":"Which region?"});
+    let asked = request(&server, &agent, Method::POST, &path, question).await;
+    assert_eq!(asked.status(), StatusCode::CREATED);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ask_approval_links_into_inbox_when_space_pages_are_off() {
+    let server = Server::configured(|config| config["release"]["space_pages"] = json!(false)).await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &alice, "alice").await;
+    let input = json!({"space_id":server.space_id(),"to":to,"action":"Deploy"});
+    let asked = call(&server, &agent, "ask_approval", input).await;
+    let link = format!(
+        "/inbox?namespace=team&request={}",
+        asked["id"].as_str().unwrap()
+    );
+    assert!(asked["say"].as_str().unwrap().contains(&link), "{asked}");
+    server.stop().await;
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "one HTTP request journey includes its required refusals and readback"
@@ -345,14 +389,16 @@ async fn approval_flow(server: &Server, agent: &Value, bob: &Value, to: &str) {
                 .await;
             }
         }
-        let (decided, _) = replay(
-            server,
-            bob,
-            (Method::POST, &format!("{path}/{id}/{decision}")),
-            (input, None),
-            StatusCode::OK,
-        )
-        .await;
+        let decide = format!("{path}/{id}/{decision}");
+        let decided = if decision == "approve" {
+            let clicked = server.browser_post("bob", &decide, &input).await;
+            body(clicked, StatusCode::OK).await
+        } else {
+            let decline = (Method::POST, decide.as_str());
+            replay(server, bob, decline, (input, None), StatusCode::OK)
+                .await
+                .0
+        };
         assert_eq!(
             decided["resolution"]["decision"],
             format!("{decision}_request")

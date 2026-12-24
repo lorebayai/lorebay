@@ -7,15 +7,16 @@ use chrono::Utc;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentDepartureInput, AgentListFactsRequest, AgentMembershipEffect, AllowAll,
-    Allowance, ApprovalValue, ApproveRequestOutcome, AskHostRequest, AskQuestionOption,
-    AskedRequest, CallContext, CallTarget, Caller, CallerError, CallerPolicy, CancelTaskInput,
-    CreatedTask, DecisionRequiredParts, HostReason, HostRequestKind, HostRequestWords, HostTarget,
-    KindDecision, KindDecisionAsk, KindDetails, KindOperation, KindReadAsk, LibraryState,
-    PageOptions, PersonRequestError, PersonRequestFilters, PersonRequestListItem,
-    PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind, RequestAnswer, RequestApproval,
-    RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceRole, TaskCancelReason, TaskGroup,
-    TaskGroupQuery, TaskState, WaitingRequestFilters, Write, WriteOperation, add_space_member,
-    answer_request, approve_request, approve_request_in_namespace, archive_space, ask_request,
+    Allowance, ApprovalValue, ApproveRequestOutcome, AskApproval, AskHostRequest,
+    AskQuestionOption, AskedRequest, CallContext, CallTarget, Caller, CallerError, CallerPolicy,
+    CancelTaskInput, CreatedTask, DecisionPages, DecisionRequiredParts, HostReason,
+    HostRequestKind, HostRequestWords, HostTarget, KindDecision, KindDecisionAsk, KindDetails,
+    KindOperation, KindReadAsk, LibraryState, PageOptions, PersonRequestError,
+    PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget, Refusal,
+    RefusalKind, RequestAnswer, RequestApproval, RequestDecline, RequestForm, RequestKinds,
+    RouteAsk, SpaceRole, TaskCancelReason, TaskGroup, TaskGroupQuery, TaskState,
+    WaitingRequestFilters, Write, WriteOperation, add_space_member, answer_request,
+    approve_request, approve_request_in_namespace, archive_space, ask_approval, ask_request,
     cancel_task, decline_request, end_agent_work, list_arrivals, list_person_requests,
     list_task_groups, list_waiting_requests, load_agent_list_facts, lock_tenant_for_person_change,
     preview_agent_departure, preview_person_departure, read_person_request,
@@ -29,8 +30,9 @@ use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, Gate, Gates, PERSON_ID, Pause, RefuseRead, SPACE, TENANT_ID, change_space_member_role,
-    filters, next_pid, rm_person, space_uuid, target, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gate, Gates, PERSON_ID, Pause, RefuseRead, SPACE, TENANT_ID, browser,
+    change_space_member_role, filters, next_pid, rm_person, space_uuid, target, wait_for_events,
+    with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use super::questions::{backdate, change_result, request_events, settlement_job_with};
@@ -466,7 +468,7 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |write| {
             approve_request(
                 write,
-                &fixture.person,
+                &browser(&fixture.person),
                 SPACE,
                 id,
                 RequestApproval::default(),
@@ -484,7 +486,7 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |write| {
             approve_request(
                 write,
-                &fixture.person,
+                &browser(&fixture.person),
                 SPACE,
                 id,
                 RequestApproval::default(),
@@ -550,7 +552,7 @@ async fn assert_resolved_agent_target_filtering(
         .run_write(async |write| {
             approve_request(
                 write,
-                &fixture.person,
+                &browser(&fixture.person),
                 SPACE,
                 &agent_request_id,
                 RequestApproval::default(),
@@ -620,7 +622,7 @@ async fn decides_task_linked_at_result_v2(
         .run_write(async |write| {
             approve_request(
                 write,
-                &fixture.person,
+                &browser(&fixture.person),
                 SPACE,
                 &opened.request.details.id,
                 RequestApproval {
@@ -672,7 +674,7 @@ async fn refuses_decision(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |write| {
             approve_request(
                 write,
-                &fixture.person,
+                &browser(&fixture.person),
                 SPACE,
                 id,
                 RequestApproval::default(),
@@ -716,7 +718,7 @@ async fn refuses_decision(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |write| {
             approve_request(
                 write,
-                &fixture.person,
+                &browser(&fixture.person),
                 SPACE,
                 id,
                 RequestApproval::default(),
@@ -969,8 +971,8 @@ async fn approves_once(fixture: &Fixture) -> anyhow::Result<()> {
     let (state, counts) = registered_people(fixture, None);
     arrival_words(&state, &fixture.agent).await?;
     let id = ask_outside(&state, &fixture.agent, &fixture.person).await?;
-    approve_outside(&state, &fixture.person, &id).await?;
-    approve_outside(&state, &fixture.person, &id).await?;
+    approve_outside(&state, &browser(&fixture.person), &id).await?;
+    approve_outside(&state, &browser(&fixture.person), &id).await?;
     assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
     let changed = |event: &lorebay_core::Event| event.kind == "tenant.changed";
     let events = wait_for_events(&fixture.database, 1, changed).await?;
@@ -999,8 +1001,114 @@ async fn names_decider(fixture: &Fixture) -> anyhow::Result<()> {
         .await
         .unwrap_err()
         .to_string();
-    assert!(error.contains("Only bob can decide this"), "{error}");
-    assert!(error.contains(&format!("&request={id}")), "{error}");
+    assert!(error.contains("Only bob can approve it"), "{error}");
+    assert!(error.contains(&format!("&request={id}.")), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_counts_only_click_in_person_browser() {
+    with_postgres(async |fixture| counts_click_alone(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| counts_click_alone(fixture).await.unwrap()).await;
+}
+
+async fn counts_click_alone(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, counts) = registered(fixture, RequestForm::Approval);
+    let other = fixture.agent_named(&fixture.person, "Other").await;
+    let command_line = Caller {
+        channel: Some(ActorChannel::Cli),
+        ..fixture.person.clone()
+    };
+    let plain = json!({"to": fixture.person.person_id, "action": "Archive the plan"});
+    let plain: AskApproval = serde_json::from_value(plain)?;
+    let plain = state
+        .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, plain).await)
+        .await?;
+    let host = input(&fixture.person, RequestForm::Approval);
+    let host = ask(&state, &fixture.agent, host).await?;
+    for id in [plain.request.details.id, host.request.details.id] {
+        for caller in [&fixture.agent, &other, &command_line, &fixture.person] {
+            let error = approve_as(&state, caller, &id).await.unwrap_err();
+            let expected = if caller.is_agent() {
+                "request.relay_not_allowed"
+            } else {
+                "caller.browser_only"
+            };
+            assert_eq!(error.code(), expected);
+        }
+        let (read, _) = read_person_request_by_id(&state, &fixture.person, &id).await?;
+        assert_eq!(read.details.status, PersonRequestStatus::Pending);
+        assert_eq!(counts.effect.load(Ordering::SeqCst), 0);
+        approve_as(&state, &browser(&fixture.person), &id).await?;
+        // Once its person has clicked, the agent's own approve reads as done.
+        approve_as(&state, &fixture.agent, &id).await?;
+    }
+    assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+async fn approve_as(
+    state: &LibraryState,
+    caller: &Caller,
+    id: &str,
+) -> Result<ApproveRequestOutcome, PersonRequestError> {
+    let input = RequestApproval {
+        quote: caller.is_agent().then(|| "Yes, go ahead.".into()),
+        ..RequestApproval::default()
+    };
+    state
+        .run_write(async |write| approve_request(write, caller, SPACE, id, input).await)
+        .await
+}
+
+#[tokio::test]
+async fn answer_request_refuses_agent_relay_for_server_question() {
+    with_postgres(async |fixture| refuses_question_relay(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_question_relay(fixture).await.unwrap()).await;
+}
+
+async fn refuses_question_relay(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, counts) = registered(fixture, RequestForm::Question);
+    let question = input(&fixture.person, RequestForm::Question);
+    let id = ask(&state, &fixture.agent, question)
+        .await?
+        .request
+        .details
+        .id;
+    let relayed = RequestAnswer {
+        text: Some("Vendor 42".into()),
+        quote: Some("Yes.".into()),
+        ..RequestAnswer::default()
+    };
+    let error = state
+        .run_write(async |w| answer_request(w, &fixture.agent, SPACE, &id, relayed).await)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.relay_not_allowed");
+    assert_eq!(counts.effect.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ask_request_is_refused_when_no_page_can_approve_it() {
+    with_postgres(async |fixture| refuses_unapprovable(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_unapprovable(fixture).await.unwrap()).await;
+}
+
+/// A request in no space has no page of its own, so the space pages don't count.
+async fn refuses_unapprovable(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let gates = Gates {
+        decision_pages: DecisionPages::builder().inbox(false).build(),
+        ..Gates::default()
+    };
+    let (state, _) = registered_with(fixture, RequestForm::Approval, gates);
+    let error = ask_outside(&state, &fixture.agent, &fixture.person).await;
+    let error = error.unwrap_err().downcast::<PersonRequestError>()?;
+    assert_eq!(error.code(), "server.feature_unsupported");
+    assert!(request_events(fixture).await?.is_empty());
     Ok(())
 }
 
@@ -1018,7 +1126,7 @@ async fn approves_in_space(fixture: &Fixture) -> anyhow::Result<()> {
     let id = asked.request.details.id;
     // The server now says the kind changes people, with this request still open.
     let (state, counts) = registered_people(fixture, None);
-    let error = approve_outside(&state, &fixture.person, &id)
+    let error = approve_outside(&state, &browser(&fixture.person), &id)
         .await
         .unwrap_err();
     assert_eq!(error.code(), "validation.failed");
@@ -1069,7 +1177,7 @@ async fn shows_details(fixture: &Fixture) -> anyhow::Result<()> {
     let filters = WaitingRequestFilters::default();
     let listed = list_waiting_requests(&state, &bob, page, filters, None).await?;
     assert_eq!(rows_and_sentence(&listed.items[0])?, (0, false));
-    approve_outside(&state, &bob, &id).await?;
+    approve_outside(&state, &browser(&bob), &id).await?;
     assert_eq!(shown(&state, &bob, &id).await?, (0, false));
     let target = PersonRequestTarget::Id(&by_person);
     state
@@ -1145,7 +1253,9 @@ async fn policy_refuses(fixture: &Fixture) -> anyhow::Result<()> {
         .id;
     let approval = RequestApproval::default();
     let error = state
-        .run_write(async |w| approve_request(w, &fixture.person, SPACE, &id, approval).await)
+        .run_write(async |w| {
+            approve_request(w, &browser(&fixture.person), SPACE, &id, approval).await
+        })
         .await
         .unwrap_err();
     assert_eq!(error.code(), "test.kind_refused");
@@ -1200,7 +1310,7 @@ async fn tells_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(arrival.words.as_deref(), Some(said));
     let link = format!("&request={stale}");
     assert!(arrival.address.as_ref().unwrap().ends_with(&link));
-    let late = approve_outside(&state, &fixture.person, &stale)
+    let late = approve_outside(&state, &browser(&fixture.person), &stale)
         .await
         .unwrap_err();
     assert_eq!(late.to_string(), format!("Nothing was recorded. {said}"));

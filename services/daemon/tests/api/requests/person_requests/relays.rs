@@ -1,7 +1,7 @@
 use super::helpers::*;
 use super::knowledge_proposals::authorize_claude_agent;
 use crate::helpers::{
-    DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, assert_problem, authorize_for,
+    DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
     authorize_for_client_with, call, call_error, create_password_session_ok, create_space,
     grant_org_admin, list_page, login, named_agent_id, namespace_path, namespace_space_path,
     password_session, request, two_people,
@@ -159,9 +159,9 @@ async fn feed_keeps_outcomes_of_taken_back_question_and_approval_relays() {
     let arguments = json!({"space_id":server.space_id(),"to":sam_id,"action":"Deploy"});
     let approval = call(&server, &harbor, "ask_approval", arguments).await;
     let arguments = json!({"request_id":approval["id"],"quote":ANSWER_WORDS});
-    call(&server, &juno, "approve_request", arguments).await;
-    let approved = read(&server, &sam, approval["id"].as_str().unwrap()).await;
-    for (relayed, outcome) in [(&answered, "Coast"), (&approved, "Approved")] {
+    call(&server, &juno, "decline_request", arguments).await;
+    let declined = read(&server, &sam, approval["id"].as_str().unwrap()).await;
+    for (relayed, outcome) in [(&answered, "Coast"), (&declined, "Declined")] {
         body(
             take_back(&server, &sam, relayed, None).await,
             StatusCode::OK,
@@ -891,15 +891,9 @@ async fn assert_quote_and_hold_refused(
     )
     .await;
     let path = format!("{}/approve", by_key(approval["id"].as_str().unwrap()));
+    let quoted = json!({"quote":ANSWER_WORDS});
     assert_problem(
-        request(
-            server,
-            sam,
-            Method::POST,
-            &path,
-            json!({"quote":ANSWER_WORDS}),
-        )
-        .await,
+        server.browser_post(TEST_USERNAME, &path, &quoted).await,
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation.failed",
     )
@@ -971,11 +965,14 @@ async fn assert_join_relay_refused(server: &Server, sam: &Value, juno: &Value) {
         .iter()
         .find(|item| item["agent_join"].is_object())
         .unwrap();
-    let arguments = json!({"request_id":join["id"],"quote":ANSWER_WORDS});
-    assert_eq!(
-        call_error(server, juno, "approve_request", arguments).await["code"],
-        "request.relay_not_allowed"
-    );
+    let path = format!("{}/approve", by_key(join["id"].as_str().unwrap()));
+    let quoted = json!({"quote":ANSWER_WORDS});
+    assert_problem(
+        request(server, juno, Method::POST, &path, quoted).await,
+        StatusCode::FORBIDDEN,
+        "request.relay_not_allowed",
+    )
+    .await;
     assert_open(server, sam, join).await;
 }
 

@@ -3,15 +3,15 @@ use lorebay_core::{
     ActorChannel, Caller, CancelTaskInput, Event, KnowledgeChanges, KnowledgeTarget, LibraryState,
     NewCheckpoint, NewKnowledgeEntry, NotMeRead, PageArgument, PageOptions, PersonRequest,
     PersonRequestContent, PersonRequestError, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, RequestAnswer, SpaceRole, TaskCancelCode, TaskCancelReason,
-    TaskOutlineContent, TaskOutlineInput, TaskTarget, TaskTitle, VersionedKnowledgeTarget,
-    WaitingRequestFilters, add_checkpoint, answer_request, approve_person_request, archive_space,
-    cancel_task, change_quiet_flags, count_waiting_requests, create_knowledge_entry,
-    delete_knowledge_entry, delete_task, list_agent_waiting_requests, list_arrivals,
-    list_waiting_requests, not_me_request, read_knowledge_entry, read_not_me_states,
-    read_person_request, read_submitted_person_requests, read_task_by_id, read_task_outline,
-    record_request_pickup, reject_person_request, rule_knowledge, submit_person_request,
-    submit_person_requests, withdraw_person_request,
+    PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, SpaceRole, TaskCancelCode,
+    TaskCancelReason, TaskOutlineContent, TaskOutlineInput, TaskTarget, TaskTitle,
+    VersionedKnowledgeTarget, WaitingRequestFilters, add_checkpoint, answer_request,
+    approve_person_request, approve_request, archive_space, cancel_task, change_quiet_flags,
+    count_waiting_requests, create_knowledge_entry, decline_request, delete_knowledge_entry,
+    delete_task, list_agent_waiting_requests, list_arrivals, list_waiting_requests, not_me_request,
+    read_knowledge_entry, read_not_me_states, read_person_request, read_submitted_person_requests,
+    read_task_by_id, read_task_outline, record_request_pickup, reject_person_request,
+    rule_knowledge, submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -564,6 +564,51 @@ async fn declined(fixture: &Fixture, relayed: &Relayed, request: &PersonRequest)
         decision: decision(fixture, &id).await,
         id,
     }
+}
+
+#[tokio::test]
+async fn approve_request_stays_browser_only_when_held_not_me_is_due() {
+    with_postgres(async |fixture| approves_after_not_me(fixture).await).await;
+    with_sqlite(async |fixture, _| approves_after_not_me(fixture).await).await;
+}
+
+/// A due Not me reopens its decided request inside the approving call itself.
+async fn approves_after_not_me(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let web = web(&fixture.person);
+    let asked = questions::approval(fixture, &fixture.agent, &web, None)
+        .await
+        .unwrap();
+    let id = asked.request.details.id;
+    let relayed = RequestDecline {
+        reason: Some("Not today".into()),
+        quote: Some("No.".into()),
+        ..RequestDecline::default()
+    };
+    state
+        .run_write(async |write| decline_request(write, &agent, SPACE, &id, relayed).await)
+        .await
+        .unwrap();
+    let input = json!({"decision":decision(fixture, &id).await,"hold":true});
+    not_me(&state, &web, &id, input).await.unwrap();
+    questions::backdate(fixture, &id).await.unwrap();
+    let command_line = Caller {
+        channel: Some(ActorChannel::Cli),
+        ..fixture.person.clone()
+    };
+    for caller in [&command_line, &agent] {
+        let input = RequestApproval::default();
+        let error = state
+            .run_write(async |write| approve_request(write, caller, SPACE, &id, input).await)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error.code(),
+            "caller.browser_only" | "request.relay_not_allowed"
+        ));
+    }
+    settle(fixture, &state, 1).await;
+    assert_eq!(read(&state, &web, &id).await["status"], "pending");
 }
 
 #[tokio::test]

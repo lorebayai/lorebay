@@ -57,6 +57,9 @@ pub struct StepUpWait {
     pub waiting_on: String,
     pub request_id: String,
     pub detail: String,
+    /// Where the person approves, when only their click in a browser is missing.
+    #[builder(default = None)]
+    pub destination: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -915,7 +918,7 @@ enum BoundProposalApply {
     Waiting(StepUpWait),
 }
 
-async fn waiting_person_name(
+pub(super) async fn waiting_person_name(
     transaction: &DatabaseTransaction,
     tenant: &str,
     parent: &person_request::Model,
@@ -958,6 +961,7 @@ async fn apply_bound_proposal(
             waiting_on,
             request_id: parent.id.to_string(),
             detail: super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned(),
+            destination: None,
         }));
     }
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;

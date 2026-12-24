@@ -13,6 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
+use super::people::people_names;
 use super::person_requests::person_request_result;
 use super::request_decide::{is_task_holding_caller, request_event};
 use super::request_routing::{lock_caller, lock_caller_for_people_change, lock_request_space};
@@ -30,8 +31,9 @@ use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, HostRequestKind, HostTarget, RequestForm, RequestWordClass,
-    ServerWordPlace, ServerWordsInput, TextSanitizer, Write, WriteOperation, lock_tenant_for_write,
+    CallTarget, Caller, HostRequestKind, HostTarget, LibraryState, RequestForm, RequestWordClass,
+    ServerWordPlace, ServerWordsInput, TargetKind, TextSanitizer, Write, WriteOperation,
+    lock_tenant_for_write,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -332,6 +334,74 @@ async fn space_record_destination(
     ))
 }
 
+/// The page where this request's person approves it; none where this server shows no such page.
+pub(super) async fn approval_page(
+    (transaction, state): (&DatabaseTransaction, &LibraryState),
+    tenant_id: &str,
+    row: &space_person_request::Model,
+) -> Result<Option<String>, PersonRequestError> {
+    let settings = state.settings();
+    let pages = settings.decision_pages;
+    let base = &settings.web_base;
+    if let Some((space_id, number)) = row.space_id.zip(row.number)
+        && pages.space
+    {
+        return space_request_destination(transaction, base, tenant_id, space_id, number)
+            .await
+            .map(Some);
+    }
+    if !pages.inbox {
+        return Ok(None);
+    }
+    let key = tenant_id.to_owned();
+    let namespace = super::tenants_by_id(transaction, from_ref(&key))
+        .await
+        .map_err(anyhow::Error::from)?
+        .remove(tenant_id)
+        .ok_or(PersonRequestError::NotFound)?;
+    let inbox = inbox_destination(base, &namespace.slug);
+    Ok(Some(inbox_with_request(&inbox, row.id)))
+}
+
+/// Said of a waiting Approval where this server shows no page to approve it on.
+pub(super) fn unapprovable(row: &space_person_request::Model) -> String {
+    let named = row.number.map_or_else(
+        || "this request".to_owned(),
+        |number| format_key(KeyKind::Request, number),
+    );
+    format!(
+        "Nobody can approve {named} now: this Lorebay server shows no page for it. It can still be declined."
+    )
+}
+
+/// What an agent tells its person about a request it reads: where a waiting Approval is clicked.
+pub async fn approval_words(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &PersonRequest,
+) -> Result<Option<String>, PersonRequestError> {
+    let id = request.details.id.as_str();
+    if !caller.is_agent() || request.details.kind != "approval" {
+        return Ok(None);
+    }
+    state
+        .run_read(
+            caller,
+            "get_request",
+            CallTarget::Object(TargetKind::Request, id),
+            async |handle| {
+                let row = PersonRequestRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .read_in_tenant(&caller.tenant_id, id)
+                    .await?
+                    .ok_or(PersonRequestError::NotFound)?;
+                waiting_approval_words((handle.transaction(), state), caller, &row).await
+            },
+        )
+        .await
+}
+
 pub(super) fn invalid(field: &'static str, detail: &str) -> PersonRequestError {
     PersonRequestError::Validation {
         field,
@@ -440,6 +510,81 @@ async fn waiting_destination(
         number,
     )
     .await
+}
+
+async fn ask_words(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<Option<String>, PersonRequestError> {
+    let waiting = waiting_words(write, caller, row, RequestWordClass::Urgent).await?;
+    let at = (write.transaction(), write.state());
+    let approval = waiting_approval_words(at, caller, row).await?;
+    Ok(match (waiting, approval) {
+        (Some(waiting), Some(approval)) => Some(format!("{waiting} {approval}")),
+        (waiting, approval) => waiting.or(approval),
+    })
+}
+
+async fn waiting_approval_words(
+    (transaction, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<Option<String>, PersonRequestError> {
+    let waiting = caller.is_agent() && row.kind == "approval" && row.status == "pending";
+    let Some(to) = row.waits_on.filter(|_| waiting) else {
+        return Ok(None);
+    };
+    let Some(link) = approval_page((transaction, state), &caller.tenant_id, row).await? else {
+        return Ok(Some(unapprovable(row)));
+    };
+    let person = approver_name(transaction, caller, to).await?;
+    let key = row
+        .number
+        .map(|number| format_key(KeyKind::Request, number));
+    Ok(Some(
+        match (Some(to) == stored_id(caller.person_id()), key) {
+            (true, Some(key)) => format!(
+                "{key} waits for {person}. Give {person} this link and ask for a click on Approve: {link}. A yes in chat doesn't approve it. Don't do it until Lorebay says {key} was approved."
+            ),
+            (true, None) => format!(
+                "This request waits for {person}. Give {person} this link and ask for a click on Approve: {link}. A yes in chat doesn't approve it."
+            ),
+            (false, Some(key)) => format!(
+                "Only {person}'s click on Approve at {link} counts. Don't do it until Lorebay says {key} was approved."
+            ),
+            (false, None) => format!("Only {person}'s click on Approve at {link} counts."),
+        },
+    ))
+}
+
+async fn approver_name(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    person: Uuid,
+) -> Result<String, PersonRequestError> {
+    let id = person.to_string();
+    people_names(transaction, &caller.tenant_id, from_ref(&id))
+        .await?
+        .remove(&id)
+        .ok_or_else(|| anyhow::anyhow!("Missing approver name").into())
+}
+
+/// Refuses an ask for an Approval that no page of this server could approve.
+async fn check_approval_page(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    let pages = write.state().settings().decision_pages;
+    let shown = pages.inbox || (row.space_id.is_some() && pages.space);
+    let Some(recipient) = row.waits_on.filter(|_| row.kind == "approval" && !shown) else {
+        return Ok(());
+    };
+    let person = approver_name(write.transaction(), caller, recipient).await?;
+    Err(PersonRequestError::NoApprovalPage(format!(
+        "Nothing was asked. A person approves only on the web, and this Lorebay server shows no page for it. Don't do it on a yes in chat. Tell {person} that whoever runs this server has to turn on its web pages first."
+    )))
 }
 
 fn clean_options(
@@ -648,6 +793,7 @@ async fn persist_ask(
     operation: WriteOperation,
     cleaner: TextSanitizer,
 ) -> Result<AskedRequest, PersonRequestError> {
+    check_approval_page(write, caller, &row).await?;
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -667,10 +813,7 @@ async fn persist_ask(
     }
     request_event(write, caller, &row, operation, None).await?;
     let (say, inbox) = match row.space_id {
-        Some(_) => (
-            waiting_words(write, caller, &row, RequestWordClass::Urgent).await?,
-            None,
-        ),
+        Some(_) => (ask_words(write, caller, &row).await?, None),
         None => {
             let namespace = super::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
                 .await

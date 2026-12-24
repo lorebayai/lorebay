@@ -1,12 +1,11 @@
 use lorebay_core::{
-    ApproveRequestOutcome, CallTarget, Caller, DecidedRequest, KnowledgeChanges, LibraryState,
-    PersonRequestRevision, PersonRequestSource, PersonRequestTarget, RequestAnswer,
-    RequestApproval, RequestDecline, SpaceIdentity, SubmittedPersonRequest, TargetKind, Write,
-    WriteOperation, answer_request_in_namespace, approve_request_in_namespace,
-    decline_request_in_namespace, list_knowledge, list_person_requests, read_knowledge_entry,
-    read_knowledge_entry_by_id, read_person_request_after_withdrawal, read_person_request_by_id,
-    read_person_request_by_proposal_id, read_task_by_id, revise_person_request_by_id,
-    submit_person_request_with_space, withdraw_person_request,
+    CallTarget, Caller, DecidedRequest, KnowledgeChanges, LibraryState, PersonRequestRevision,
+    PersonRequestSource, PersonRequestTarget, RequestAnswer, RequestDecline, SpaceIdentity,
+    SubmittedPersonRequest, TargetKind, Write, WriteOperation, answer_request_in_namespace,
+    approval_words, decline_request_in_namespace, list_knowledge, list_person_requests,
+    read_knowledge_entry, read_knowledge_entry_by_id, read_person_request_after_withdrawal,
+    read_person_request_by_id, read_person_request_by_proposal_id, read_task_by_id,
+    revise_person_request_by_id, submit_person_request_with_space, withdraw_person_request,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
@@ -50,9 +49,10 @@ pub(super) async fn ask(
         Written::Repeated(outcome) => {
             let (request, _) =
                 read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
+            let say = approval_words(state, caller, &request).await?;
             lorebay_core::AskedRequest {
                 request,
-                say: None,
+                say,
                 inbox: None,
                 removed: Vec::new(),
             }
@@ -173,7 +173,12 @@ pub(super) async fn person_request(
     let (mut request, space) =
         read_person_request_by_id(state, caller, &arguments.string("request_id")?).await?;
     lorebay_core::record_pickup_if_needed(state, caller, &mut request).await?;
-    request_result(request, space)
+    let say = approval_words(state, caller, &request).await?;
+    let mut body = value(request)?;
+    if let Some(say) = say {
+        body["say"] = json!(say);
+    }
+    request_result(body, space)
 }
 
 pub(super) async fn revise(
@@ -375,7 +380,6 @@ pub(super) async fn decide_request(
     let request_id = arguments.id("request_id")?;
     let operation = match name {
         ToolName::AnswerRequest => WriteOperation::AnswerRequest,
-        ToolName::ApproveRequest => WriteOperation::ApproveRequest,
         _ => WriteOperation::DeclineRequest,
     };
     let call = arguments.write_call(
@@ -410,14 +414,6 @@ async fn relay_decision(
                 ..RequestAnswer::default()
             };
             answer_request_in_namespace(write, caller, request, input).await?
-        }
-        ToolName::ApproveRequest => {
-            let input = RequestApproval { version, quote };
-            match approve_request_in_namespace(write, caller, request, input).await? {
-                ApproveRequestOutcome::Done(result) => *result,
-                // Only an agent's join waits on a step-up, and no agent decides one.
-                ApproveRequestOutcome::Waiting(_) => return Err(ToolError::internal()),
-            }
         }
         _ => {
             let input = RequestDecline {

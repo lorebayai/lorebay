@@ -20,9 +20,9 @@ use lorebay_auth::{
 };
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
-    AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventLog, EventWake,
-    EventWakeJob, FileStreams, HostRequestKind, LibraryState, LiveBus, RequestKinds,
-    WidgetKindEntry, WidgetKinds, comment_purge_functions, default_entitlements,
+    AllowAll, AuditLog, CallerPolicy, ChangeConsumer, DecisionPages, Entitlements, EventLog,
+    EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE, LibraryState, LiveBus,
+    RequestKinds, WidgetKindEntry, WidgetKinds, comment_purge_functions, default_entitlements,
     export_location_owners, export_purge_functions, file_location_owners, file_purge_functions,
     home_purge_functions, log_jobs, moment_fact_purge_functions, personal_context_purge_function,
     pin_purge_functions, record_deletion_purge_functions, register_positions,
@@ -108,6 +108,7 @@ pub struct ServerBuilder {
     routes: Vec<HostRoute>,
     openapi: Option<OpenApi>,
     surfaces: &'static [Surface],
+    serves_pages: bool,
 }
 
 impl Server {
@@ -156,6 +157,7 @@ impl Server {
             routes: Vec::new(),
             openapi: None,
             surfaces: &[],
+            serves_pages: true,
         }
     }
 }
@@ -311,6 +313,14 @@ impl ServerBuilder {
     /// Adds the host's own routes beside the OSS crates' routes.
     pub fn routes(mut self, routes: Vec<HostRoute>) -> Self {
         self.routes = routes;
+        self
+    }
+
+    /// Says whether web pages reach people through this server's host; true unless it says
+    /// otherwise. With none, an ask for an Approval is refused, since a click on a page is all that
+    /// approves one.
+    pub fn serves_pages(mut self, serves_pages: bool) -> Self {
+        self.serves_pages = serves_pages;
         self
     }
 
@@ -1066,6 +1076,7 @@ impl ServerBuilder {
         if let Some(released) = self.parts.get::<lorebay_types::Released>() {
             settings.released = released.clone();
         }
+        settings.decision_pages = decision_pages(self.serves_pages, &settings.released);
         let library = library_state(settings, database, &self.parts)?;
         if let Some(accounts) = self.parts.get::<Arc<DatabaseAccounts>>() {
             let account_library = Arc::new(library.clone());
@@ -1078,6 +1089,14 @@ impl ServerBuilder {
 }
 
 type Initializer = Box<dyn FnOnce(&AppState) -> Result<()> + Send + Sync>;
+
+fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
+    let web = serves_pages && released.contains(Surface("web"));
+    DecisionPages::builder()
+        .space(web && released.contains(Surface("space_pages")))
+        .inbox(web && released.contains(INBOX_SURFACE))
+        .build()
+}
 
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
     parts.insert(config.identity.clone());
