@@ -11,6 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@lorebay/ui/dialog";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Check, X } from "lucide-react";
@@ -19,7 +24,12 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { PageListState } from "../../../shell/state-view";
 import { CopyValue } from "../join-prompt/copy-value";
 import { messageWords } from "../join-prompt/connect-message";
-import { JoinPromptPreview, ToolList } from "../join-prompt/join-view";
+import {
+  JoinPromptPreview,
+  OfferedPlugin,
+  ToolList,
+  type PluginOffer,
+} from "../join-prompt/join-view";
 import styles from "./connect-ai.module.css";
 
 export type ConnectTool = {
@@ -100,17 +110,24 @@ export function ConnectedNextStep({
   prompt,
   phone,
   offline = false,
+  tools,
+  onChoose,
+  plugin,
 }: {
   tool: string;
   label: string;
-  /** Codex's message, to paste again into a new chat. */
+  /** Claude Code's or Codex's message, to paste again. */
   message?: string;
   /** What any other tool is given to paste. */
   prompt?: string;
   phone: boolean;
   offline?: boolean;
+  tools: readonly ConnectTool[];
+  onChoose: (id: string) => void;
+  plugin?: PluginOffer;
 }) {
   const field = useRef<HTMLQuoteElement>(null);
+  const connectedLine = useRef<HTMLParagraphElement>(null);
   const line = useId();
   const [refused, setRefused] = useState(false);
   const size = phone ? "touch" : "lg";
@@ -120,9 +137,17 @@ export function ConnectedNextStep({
       : `${tool === "other" ? "Your tool" : label} is connected. Paste this into it.`;
   const text =
     tool === "codex" ? message : tool === "claude-code" ? undefined : prompt;
+  // Claude Code's line has nothing under it, so its message stays one click away.
+  const again = tool === "claude-code" ? message : undefined;
   return (
     <div className={styles.next}>
-      <p className={styles.connected} id={line} role="status">
+      <p
+        className={styles.connected}
+        id={line}
+        ref={connectedLine}
+        tabIndex={-1}
+        role="status"
+      >
         <Check size={18} aria-hidden="true" />
         {words}
       </p>
@@ -151,6 +176,51 @@ export function ConnectedNextStep({
             <ManualCopy value={text} label="Message to copy by hand" />
           )}
         </>
+      )}
+      <Disclosure className={styles.ways}>
+        {again !== undefined && (
+          <CopyButton
+            className={styles.again}
+            text={again}
+            label="Copy the message again"
+            variant="ghost"
+            persistFailure
+            failureAnnouncement=""
+            onResult={(result) => {
+              setRefused(result === "failed");
+            }}
+            disabled={offline}
+          />
+        )}
+        <DisclosureTrigger variant="inline" className={styles.another}>
+          Connect another tool
+        </DisclosureTrigger>
+        {again !== undefined && refused && (
+          <div className={styles.below}>
+            <ManualCopy value={again} label="Message to copy by hand" />
+          </div>
+        )}
+        <DisclosurePanel className={styles.choice}>
+          <div>
+            <ToolList
+              tools={tools}
+              phone={phone}
+              rows={phone}
+              offline={offline}
+              onToolChange={onChoose}
+            />
+          </div>
+        </DisclosurePanel>
+      </Disclosure>
+      {plugin && (
+        <div className={styles.offer}>
+          <OfferedPlugin
+            plugin={plugin}
+            phone={phone}
+            offline={offline}
+            returnFocus={connectedLine}
+          />
+        </div>
       )}
     </div>
   );

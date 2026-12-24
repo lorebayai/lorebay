@@ -32,6 +32,7 @@ use super::agent_names::check_new_agent_name;
 use super::authorization::{AuthorizationError, validate_agent_name};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::personal_context::is_personal_tool;
+use super::plugin_offer::{awaits_plugin, holds_second_organization};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::wire_client_id;
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
@@ -454,6 +455,11 @@ pub(crate) struct AgentSignIn {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub disconnects_at: Option<ApiTime>,
+    /// The request a person copies into the tool; present only to the sponsor, while Lorebay
+    /// suggests the plugin there and hasn't heard from it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub plugin_request: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -488,6 +494,8 @@ struct AgentFacts {
     connections: Vec<(agent_sign_in::Model, Option<oauth_client::Model>)>,
     links: Vec<agent_sign_in_agent::Model>,
     spaces: HashMap<Uuid, AgentTaskSpace>,
+    /// The reader's sign-ins in every organization, read only while one here awaits the plugin.
+    reader_sign_ins: Vec<agent_sign_in::Model>,
 }
 
 #[derive(Clone, Copy, Debug, TypedBuilder)]
@@ -496,6 +504,7 @@ struct ProjectionTime<'a> {
     now: i64,
     unused: i64,
     timers: &'a AgentSignInTimers,
+    source_ref: &'a str,
 }
 
 const MAX_AGENT_PAGE_LIMIT: u64 = 100;
@@ -523,12 +532,26 @@ async fn facts_for_connections(
         .by_ids_by_name(tenant, &agent_ids)
         .await?;
     let spaces = run_spaces(transaction, (tenant, reader), &connections).await?;
+    let reader_awaits_plugin = connections
+        .iter()
+        .find(|(row, _)| row.sponsor_person_id == reader && awaits_plugin(row));
+    let reader_sign_ins = match reader_awaits_plugin {
+        Some((row, _)) => {
+            AgentSignInRepository::builder()
+                .connection(transaction)
+                .build()
+                .for_account(row.account_id)
+                .await?
+        }
+        None => Vec::new(),
+    };
     Ok(AgentFacts {
         reader,
         agents,
         connections,
         links,
         spaces,
+        reader_sign_ins,
     })
 }
 
@@ -582,7 +605,7 @@ async fn facts_for_agents(
     facts_for_connections(transaction, (tenant, reader), connections).await
 }
 
-fn retention_cutoff(state: &AuthState) -> Result<i64, DbErr> {
+pub(super) fn retention_cutoff(state: &AuthState) -> Result<i64, DbErr> {
     state
         .agent_timers
         .retention_cutoff(state.clock.as_ref())
@@ -595,6 +618,7 @@ fn projection_time(state: &AuthState) -> Result<ProjectionTime<'_>, DbErr> {
         unused: i64::try_from(state.agent_timers.unused.as_millis())
             .map_err(|error| DbErr::Custom(error.to_string()))?,
         timers: &state.agent_timers,
+        source_ref: &state.library.settings().source_ref,
     })
 }
 
@@ -622,30 +646,43 @@ pub async fn live_agent_tools(
     now: SystemTime,
     unused: Duration,
 ) -> anyhow::Result<Vec<String>> {
+    let ids = (require_stored_id(tenant)?, require_stored_id(person)?);
+    let rows = live_sign_ins(database, ids, now, unused).await?;
+    let mut tools = Vec::new();
+    for row in &rows {
+        let code = sign_in_tool(row);
+        if !tools.iter().any(|tool| tool == code) {
+            tools.push(code.to_owned());
+        }
+    }
+    Ok(tools)
+}
+
+/// The person's live sign-ins in the tenant, most recently used first.
+pub(super) async fn live_sign_ins(
+    database: &lorebay_database::Database,
+    (tenant, person): (Uuid, Uuid),
+    now: SystemTime,
+    unused: Duration,
+) -> anyhow::Result<Vec<agent_sign_in::Model>> {
     let now_ms = unix_millis(now)?;
     let unused_ms = i64::try_from(unused.as_millis())?;
     let mut rows = AgentSignInRepository::builder()
         .connection(database.connection())
         .build()
-        .live_for_person(
-            require_stored_id(tenant)?,
-            require_stored_id(person)?,
-            now_ms,
-        )
+        .live_for_person(tenant, person, now_ms)
         .await?;
     rows.retain(|row| {
         let last_used = wire_time(row.last_used_at.unwrap_or(row.created_at));
         now_ms.saturating_sub(last_used) < unused_ms
     });
     rows.sort_by_key(|row| Reverse((row.last_used_at.unwrap_or(row.created_at), row.id)));
-    let mut tools = Vec::new();
-    for row in rows {
-        let code = coding_tool(row.tool_code.as_deref(), &row.tool_name).to_owned();
-        if !tools.contains(&code) {
-            tools.push(code);
-        }
-    }
-    Ok(tools)
+    Ok(rows)
+}
+
+/// The tool a sign-in connected, as `get_join_prompt` names it.
+pub(super) fn sign_in_tool(row: &agent_sign_in::Model) -> &'static str {
+    coding_tool(row.tool_code.as_deref(), &row.tool_name)
 }
 
 /// The join-prompt tool behind a connection: by its declared code, else by the name it gives.
@@ -1775,6 +1812,7 @@ struct AgentFactsIndex<'a> {
     links_by_agent: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>>,
     links_by_connection: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>>,
     spaces: &'a HashMap<Uuid, AgentTaskSpace>,
+    reader_sign_ins: &'a [agent_sign_in::Model],
 }
 
 impl<'a> AgentFactsIndex<'a> {
@@ -1807,6 +1845,7 @@ impl<'a> AgentFactsIndex<'a> {
             .links_by_agent(links_by_agent)
             .links_by_connection(links_by_connection)
             .spaces(&facts.spaces)
+            .reader_sign_ins(facts.reader_sign_ins.as_slice())
             .build()
     }
 
@@ -2294,6 +2333,11 @@ fn project_connection(
         state: state.into(),
         ending,
         disconnects_at,
+        plugin_request: (state == "live"
+            && row.sponsor_person_id == index.reader
+            && awaits_plugin(row)
+            && !holds_second_organization(index.reader_sign_ins, row.tenant_id, time.now))
+        .then(|| lorebay_core::plugin_request(time.source_ref)),
     })
 }
 

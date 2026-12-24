@@ -105,6 +105,8 @@ type ProfileState =
       onSaveField: (field: ProfileField, value: string) => void;
       onSavePhoto?: (file: File | null) => void;
       exportHref?: string;
+      /** The reader arrived from an export download the server refused. */
+      downloadRefused?: boolean;
       deletionRefusal?: string;
       deletion?: DeleteAccount;
       deleteError?: string;

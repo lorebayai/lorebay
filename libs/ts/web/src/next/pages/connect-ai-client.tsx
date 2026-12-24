@@ -82,11 +82,37 @@ export function ConnectAi({
   const refresh = useAppRefresh();
   const [chosen, setChosen] = useState<Read>();
   const [admin, setAdmin] = useState(false);
+  const [pluginDismissed, setPluginDismissed] = useState(false);
   const connecting = state.kind === "card" || state.kind === "next";
   useReadOnReturn(connecting, refresh);
   // The steps close themselves when the card goes; a later card must not reopen them.
   if (!connecting && chosen) setChosen(undefined);
-  const space = state.kind === "card" ? state.space : undefined;
+  const space =
+    state.kind === "card" || state.kind === "next" ? state.space : undefined;
+  const [connectedAtChoice, setConnectedAtChoice] = useState<string>();
+  const choose = (id: string) => {
+    setConnectedAtChoice(state.kind === "next" ? state.tool : undefined);
+    void read(id as JoinPromptTool);
+  };
+  const next =
+    state.kind === "next"
+      ? {
+          ...state,
+          label: joinToolLabel(state.tool),
+          phone,
+          tools,
+          onChoose: choose,
+          plugin:
+            state.pluginRequest && !pluginDismissed
+              ? {
+                  request: state.pluginRequest,
+                  onDismiss: () => {
+                    setPluginDismissed(true);
+                  },
+                }
+              : undefined,
+        }
+      : undefined;
 
   async function read(tool: JoinPromptTool) {
     setChosen({ tool });
@@ -138,9 +164,9 @@ export function ConnectAi({
   }
 
   function steps({ tool, answer, failed }: Read) {
-    const label = joinToolLabel(tool);
-    if (state.kind === "next" && state.tool === tool)
-      return <ConnectedNextStep {...state} label={label} phone={phone} />;
+    // A tool chosen again once connected shows its steps; the card behind has the rest.
+    if (next?.tool === tool && connectedAtChoice !== tool)
+      return <ConnectedNextStep {...next} />;
     if (failed)
       return <ConnectAiFailed phone={phone} onRetry={() => void read(tool)} />;
     if (!answer) return <Spinner size="md" label="Getting the steps…" />;
@@ -197,17 +223,11 @@ export function ConnectAi({
           tools={tools}
           phone={phone}
           address={`${href}?namespace=${namespace.id}`}
-          onChoose={(id) => void read(id as JoinPromptTool)}
+          onChoose={choose}
           line={line}
         />
       )}
-      {state.kind === "next" && (
-        <ConnectedNextCard
-          {...state}
-          label={joinToolLabel(state.tool)}
-          phone={phone}
-        />
-      )}
+      {next && <ConnectedNextCard {...next} />}
       {state.kind === "works" && (
         <AgentsAtWork
           agent={state.agent}

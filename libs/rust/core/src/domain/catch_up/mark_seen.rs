@@ -306,10 +306,11 @@ impl Marker<'_> {
         else {
             return Ok(None);
         };
+        // The mark locks a task next, and a write holding that task updates this space row.
         let Some(space) = SpaceRepository::builder()
             .connection(tx)
             .build()
-            .share_by_id(self.tenant, id)
+            .key_share_by_id(self.tenant, id)
             .await?
         else {
             return Ok(None);

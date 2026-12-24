@@ -56,6 +56,14 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .await
     }
 
+    /// The account's sign-ins in every namespace.
+    pub async fn for_account(&self, account_id: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn count_non_ended_for_account_tenant(
         &self,
         account_id: Uuid,

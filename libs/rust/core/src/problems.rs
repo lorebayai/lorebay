@@ -6,7 +6,7 @@ use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
 use serde_json::{Value, json};
 
 use crate::{
-    AgentMembershipError, CallerError, CommentError, HomeError, KnowledgeError,
+    AgentMembershipError, CallerError, CommentError, HomeError, KnowledgeError, PassingGoalPreview,
     PersonalContextError, PersonalContextSharePreview, PinError, Refusal, RefusalKind, SearchError,
     SpaceAccessError, SpaceLayoutError, SpaceRoleCapError, SpaceRoleCapPreview, TenantError,
 };
@@ -149,6 +149,26 @@ impl Refusal {
             );
         }
         PreviewItem::Record(record)
+    }
+}
+
+impl PassingGoalPreview {
+    /// The `goal` record of a confirmation preview: the goal and who takes it.
+    pub fn preview_record(&self) -> BTreeMap<String, Value> {
+        BTreeMap::from([
+            ("kind".into(), json!("goal")),
+            ("goal_id".into(), json!(self.goal_id)),
+            ("key".into(), json!(self.key)),
+            ("title".into(), json!(self.title)),
+            (
+                "recipient".into(),
+                json!({
+                    "id": self.recipient.id,
+                    "username": self.recipient.username,
+                    "name": self.recipient.name,
+                }),
+            ),
+        ])
     }
 }
 
@@ -531,6 +551,11 @@ fn render_space_role_cap_preview(preview: &SpaceRoleCapPreview) -> Vec<PreviewIt
             ("to".into(), json!(space.to)),
             ("new_owners".into(), json!(new_owners)),
         ])));
+        items.extend(space.goals.iter().map(|goal| {
+            let mut record = goal.preview_record();
+            record.insert("space_id".into(), json!(space.space_id));
+            PreviewItem::Record(record)
+        }));
         items.extend(space.agents.iter().map(|agent| {
             PreviewItem::Record(BTreeMap::from([
                 ("kind".into(), json!("agent")),

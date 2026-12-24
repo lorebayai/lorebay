@@ -6,7 +6,12 @@ import { useState } from "react";
 import { routePath } from "../../../../routes";
 import { everySurface } from "../../../../sample/frame";
 import { InboxStory } from "../../../../sample/inbox-story";
-import { agentServer, firstSpace, joinTools } from "../../../../sample/people";
+import {
+  agentServer,
+  firstSpace,
+  joinTools,
+  pluginRequest,
+} from "../../../../sample/people";
 import {
   AgentsAtWork,
   ConnectAiCard,
@@ -87,6 +92,7 @@ function Steps({ tool, phone }: { tool: JoinTool; phone: boolean }) {
 function Empty({ state, phone }: { state: State; phone: boolean }) {
   const chosen = toolOf(state);
   const [open, setOpen] = useState(true);
+  const [dismissed, setDismissed] = useState(false);
   if (state === "one-agent")
     return (
       <AgentsAtWork
@@ -97,26 +103,42 @@ function Empty({ state, phone }: { state: State; phone: boolean }) {
     );
   if (state === "several-agents")
     return <AgentsAtWork href={routePath("my_agents")} />;
+  const ways = { phone, tools, onChoose: () => undefined };
   if (state === "claude-code-connected")
     return (
-      <ConnectedNextCard tool="claude-code" label="Claude Code" phone={phone} />
+      <ConnectedNextCard
+        {...ways}
+        tool="claude-code"
+        label="Claude Code"
+        message={firstSpace.message("Claude Code")}
+        plugin={
+          dismissed
+            ? undefined
+            : {
+                request: pluginRequest,
+                onDismiss: () => {
+                  setDismissed(true);
+                },
+              }
+        }
+      />
     );
   if (state === "codex-connected")
     return (
       <ConnectedNextCard
+        {...ways}
         tool="codex"
         label="Codex"
         message={firstSpace.message("Codex")}
-        phone={phone}
       />
     );
   if (state === "other-connected")
     return (
       <ConnectedNextCard
+        {...ways}
         tool="claude-app"
         label="Claude"
         prompt={firstSpace.prompt}
-        phone={phone}
       />
     );
   return (

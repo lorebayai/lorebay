@@ -47,6 +47,7 @@ export function LoadingTask({
       className={[pageCss.page, css.loading].join(" ")}
       data-wide=""
       data-server-markup={serverMarkup || undefined}
+      data-phone-header-pending=""
       data-phone={phone || undefined}
       data-tight={tight || undefined}
       data-decision={decision || undefined}
