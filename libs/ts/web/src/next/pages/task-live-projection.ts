@@ -20,7 +20,6 @@ import {
   taskAgent,
   taskFile,
   type TaskClock,
-  type TaskReading,
 } from "./task-projection";
 import { standingVerdict } from "./task-review";
 
@@ -453,7 +452,7 @@ function questions(
   task: TaskDetail,
   requests: readonly OutlineRequest[],
   agent: Named,
-  clock: TaskReading,
+  clock: TaskClock,
   taskHref: string,
 ): TaskLiveQuestion[] {
   return requests.map((request) => {
@@ -612,7 +611,7 @@ export function projectLiveScene({
   open: OpenChapter;
   people: readonly Person[];
   reader: string;
-  clock: TaskReading;
+  clock: TaskClock;
   liveHref: string;
   taskHref: string;
   chapterHref: (chapter: number) => string | undefined;

@@ -198,6 +198,7 @@ function mapDecision(
   item: KnowledgeProposalItem,
   req: SpaceRequestDetail,
   timeZone: string,
+  nowMs: number,
 ): Decision | undefined {
   if (
     item.status === "pending" ||
@@ -223,7 +224,7 @@ function mapDecision(
               name: actor,
               initials: initials(actor),
             },
-            at: formats(locale, timeZone).date(at, Date.now()),
+            at: formats(locale, timeZone).date(at, nowMs),
           },
         }
       : {}),
@@ -644,7 +645,7 @@ export async function readKnowledgeReviewData({
       const folderName = targetSegments.length
         ? placementFolder
         : t("web.knowledge.topLevel");
-      const decision = mapDecision(locale, item, req, timeZone);
+      const decision = mapDecision(locale, item, req, timeZone, nowMs);
       if (decision) decisions[item.id] = decision;
       bindings[item.id] = {
         proposalUuid: item.id,

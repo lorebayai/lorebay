@@ -1,4 +1,3 @@
-import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
 import type {
   TaskCheckpoint,
@@ -48,9 +47,6 @@ export interface TaskClock {
   now: number;
   timeZone: string;
 }
-
-/** A clock with the words a projection writes ages in. */
-export type TaskReading = TaskClock & { t: Translate };
 
 /** Compares person IDs: two people can share a name. */
 export function isTaskSponsor(task: TaskDetail, reader: string | undefined) {
@@ -103,7 +99,7 @@ function stateActor(task: TaskDetail) {
       };
 }
 
-export function age(at: string, { locale, now }: TaskReading) {
+export function age(at: string, { locale, now }: TaskClock) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
   return formats(locale).age(minutes, "words");
 }
@@ -120,7 +116,7 @@ function requestKind(kind: string) {
 function waitingLabel(
   request: WaitingRequest,
   reader: string | undefined,
-  clock: TaskReading,
+  clock: TaskClock,
 ) {
   const waitsOnYou = Boolean(reader && request.waits_on?.id === reader);
   const person = request.waits_on?.name;
@@ -138,7 +134,7 @@ function waitingLabel(
 function waitFact(
   request: WaitingRequest,
   reader: string | undefined,
-  clock: TaskReading,
+  clock: TaskClock,
   href?: string,
 ): Fact {
   const hold = waitingLabel(request, reader, clock);
@@ -182,7 +178,7 @@ function extraWaitingRequests(task: TaskDetail, primaryRequestId?: string) {
 function taskFacts(
   task: TaskDetail,
   reader: string | undefined,
-  clock: TaskReading,
+  clock: TaskClock,
   requestHref?: (key: string) => string | undefined,
   primaryRequestId?: string,
 ): Fact[] {
@@ -229,7 +225,7 @@ function settledStatus(
 function waitingStatus(
   task: TaskDetail,
   reader: string | undefined,
-  clock: TaskReading,
+  clock: TaskClock,
   primaryRequestId?: string,
 ): Status {
   const selected = selectedWaitingRequest(task, primaryRequestId);
@@ -267,7 +263,7 @@ function waitingStatus(
 function taskStatus(
   task: TaskDetail,
   reader: string | undefined,
-  clock: TaskReading,
+  clock: TaskClock,
   primaryRequestId?: string,
 ): Status {
   switch (task.state) {
@@ -653,7 +649,7 @@ export function requester(
 function waitingAsk(
   task: TaskDetail,
   reader: string | undefined,
-  clock: TaskReading,
+  clock: TaskClock,
   request: TaskRequestDetail | undefined,
   requestHref?: (key: string) => string | undefined,
 ): Ask | undefined {
@@ -742,7 +738,7 @@ function waitingAsk(
 function failedRetryAsk(
   task: TaskDetail,
   isSponsor: boolean,
-  clock: TaskReading,
+  clock: TaskClock,
   taskHref?: string,
 ): Ask | undefined {
   if (task.state !== "failed" || !isSponsor) return undefined;
@@ -855,7 +851,7 @@ export function projectTask(
     reader: string | undefined;
     space: TaskSpaceAccess;
     writable: boolean;
-    clock: TaskReading;
+    clock: TaskClock;
     checkpoints: readonly TaskCheckpoint[];
     /** The result of the version on screen, or null before the first write. */
     result: TaskResult | null;

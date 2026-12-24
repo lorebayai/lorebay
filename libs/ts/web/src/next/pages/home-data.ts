@@ -473,10 +473,10 @@ async function readResults(context: HomeContext) {
 
 function doneWeeks(
   figure: DoneLatelyFigure,
+  locale: string,
 ): HomeSecondaryData["done"]["weeks"] {
   const zone = figure.window.time_zone;
-  // A calendar day reads the same in every language.
-  const { isoDay } = formats("en", zone);
+  const { isoDay } = formats(locale, zone);
   return figure.items.flatMap(({ refs, points }) => {
     const space = refs[0];
     return space
@@ -495,7 +495,7 @@ async function readDone(context: HomeContext) {
     namespace: context.namespace,
     goals: context.allGoals ? "all" : undefined,
   });
-  return doneWeeks(figure);
+  return doneWeeks(figure, context.locale);
 }
 
 const sources = {

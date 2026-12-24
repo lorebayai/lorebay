@@ -103,6 +103,7 @@ export interface SpaceSettingsClientProps {
   readonly webBase: string;
   readonly personal: boolean;
   readonly timeZone: string;
+  readonly readAt: number;
   readonly spaceBanner?: ReactNode;
   readonly visibilityConfirmNotice?: ReactNode;
   readonly spaceAdvancedSettings?: ReactNode;
@@ -261,6 +262,7 @@ export function SpaceSettingsClient({
   webBase,
   personal,
   timeZone,
+  readAt,
   spaceBanner,
   visibilityConfirmNotice,
   spaceAdvancedSettings,
@@ -1260,7 +1262,7 @@ export function SpaceSettingsClient({
                         <time dateTime={space.archivedAt}>
                           {formats(locale, timeZone).date(
                             space.archivedAt,
-                            new Date(),
+                            readAt,
                           )}
                         </time>
                       </>

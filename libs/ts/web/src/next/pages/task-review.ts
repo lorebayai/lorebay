@@ -18,7 +18,6 @@ import type { EarlierVerdict } from "../../views/spaces/tasks/task-page/use-task
 import {
   canActInSpace,
   type TaskClock,
-  type TaskReading,
   type TaskSpaceAccess,
 } from "./task-projection";
 
@@ -38,7 +37,7 @@ function day(at: string, { locale, now, timeZone }: TaskClock) {
   return formats(locale, timeZone).date(at, now);
 }
 
-function age(at: string, { locale, now }: TaskReading) {
+function age(at: string, { locale, now }: TaskClock) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
   return formats(locale).age(minutes, "words");
 }
@@ -81,7 +80,7 @@ export function returnedSponsorAsk(
   standing: TaskVerdictResponse | undefined,
   isSponsor: boolean,
   isCurrentSelection: boolean,
-  clock: TaskReading,
+  clock: TaskClock,
   taskHref?: string,
 ): Ask | undefined {
   if (
@@ -271,7 +270,7 @@ export function projectCompletedReview(
     space: TaskSpaceAccess;
     writable: boolean;
     isSponsor: boolean;
-    clock: TaskReading;
+    clock: TaskClock;
     taskHref?: string;
   },
 ): CompletedReviewProjection {

@@ -56,6 +56,7 @@ async function SpaceSettingsPage({
       joinPrompt,
       discovery,
       timeZone,
+      readAt: Date.now(),
     };
   });
 
@@ -74,8 +75,15 @@ async function SpaceSettingsPage({
     return null;
   }
 
-  const { namespace, space, navigation, joinPrompt, discovery, timeZone } =
-    result.value;
+  const {
+    namespace,
+    space,
+    navigation,
+    joinPrompt,
+    discovery,
+    timeZone,
+    readAt,
+  } = result.value;
   const ctx = slotContext(
     discovery,
     namespace,
@@ -115,6 +123,7 @@ async function SpaceSettingsPage({
         navigation={navigation}
         webBase={host.bases.web}
         timeZone={timeZone}
+        readAt={readAt}
         personal={namespace.kind === "personal"}
         spaceBanner={host.slots.spaceBanner?.(ctx)}
         visibilityConfirmNotice={host.slots.visibilityConfirmNotice?.(ctx)}
