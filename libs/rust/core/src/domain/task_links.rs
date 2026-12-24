@@ -100,10 +100,10 @@ pub(super) async fn add_task_links(
     {
         links.apply(task);
     }
-    Ok(())
+    add_subtasks((state, caller), tx, (id, task), timing).await
 }
 
-pub(super) async fn add_subtasks(
+async fn add_subtasks(
     (state, caller): (&LibraryState, &Caller),
     tx: &DatabaseTransaction,
     (id, task): (Uuid, &mut Task),

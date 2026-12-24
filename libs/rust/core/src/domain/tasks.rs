@@ -41,8 +41,8 @@ use super::task_access::{
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_history::checkpoint_preview;
 use super::task_links::{
-    add_subtasks, add_task_links, blocked_flags, check_link_counts, checked_links, clean_brief,
-    insert_links, resolve_blockers,
+    add_task_links, blocked_flags, check_link_counts, checked_links, clean_brief, insert_links,
+    resolve_blockers,
 };
 use super::task_marks::{add_agent_marks, checkpoint_slot, read_slots, summary_slots};
 use super::task_result_sections::ResultSection;
@@ -1949,7 +1949,6 @@ pub(super) async fn full_task(
     task.flags.extend(silent_flag);
     let timing = (db_now, timers.claim_lease);
     add_task_links((state, caller), tx, (task_id, &mut task), timing).await?;
-    add_subtasks((state, caller), tx, (task_id, &mut task), timing).await?;
     populate_full_task_review(
         ((state, caller), task_id),
         handle,
