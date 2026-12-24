@@ -1,5 +1,7 @@
+use std::ops::Range;
+
 use axum::http::header::{self, InvalidHeaderValue};
-use axum::http::{HeaderMap, HeaderValue};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 
 pub(crate) fn download_headers(
     file_name: &str,
@@ -32,6 +34,21 @@ pub(crate) fn download_headers(
             HeaderValue::from_str(&disposition)?,
         ),
     ]))
+}
+
+/// Adds what says ranges are taken and which `range` of `size` bytes is sent, and gives the answer's status.
+pub(crate) fn range_headers(
+    headers: &mut HeaderMap,
+    range: Option<&Range<u64>>,
+    size: u64,
+) -> Result<StatusCode, InvalidHeaderValue> {
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    let Some(range) = range else {
+        return Ok(StatusCode::OK);
+    };
+    let sent = format!("bytes {}-{}/{size}", range.start, range.end - 1);
+    headers.insert(header::CONTENT_RANGE, HeaderValue::from_str(&sent)?);
+    Ok(StatusCode::PARTIAL_CONTENT)
 }
 
 const HEX: &[u8; 16] = b"0123456789ABCDEF";

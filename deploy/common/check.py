@@ -27,6 +27,7 @@ assert rows == [
     ("default", "$uri"),
     ('"~^/previews/[^/]+/still/[^/]+$"', '"/previews/{token}/still/{width}"'),
     ('"~^/previews/[^/]+/display$"', '"/previews/{token}/display"'),
+    ('"~^/previews/[^/]+/media$"', '"/previews/{token}/media"'),
     ('"~^/previews/"', "unmatched"),
 ], rows
 assert re.search(r"log_format lorebay_redacted [^;]*\$lorebay_logged_uri\b", rendered), "log_format"
