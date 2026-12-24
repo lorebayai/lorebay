@@ -7,6 +7,20 @@
         "timeout": 3
       }
     ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./hooks/run.sh user-prompt-submit antigravity",
+        "timeout": 3
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./hooks/run.sh stop antigravity",
+        "timeout": 3
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "call_mcp_tool|mcp_lorebay_.*",

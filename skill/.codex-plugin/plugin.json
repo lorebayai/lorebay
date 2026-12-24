@@ -7,10 +7,10 @@
   "license": "Apache-2.0",
   "skills": [
     "./lorebay",
-    "./stop-reminder",
-    "./choose",
-    "./clear-choice",
-    "./status"
+    "./skills/stop-reminder",
+    "./skills/choose",
+    "./skills/clear-choice",
+    "./skills/status"
   ],
   "hooks": "./hooks/hooks.json"
 }
