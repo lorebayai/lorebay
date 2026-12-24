@@ -695,6 +695,7 @@ impl<'a> Search<'a> {
             };
             let details = request.details;
             let name = match details.words {
+                Some(RequestWords::Achievement(_)) => details.achievement_title.unwrap_or_default(),
                 Some(RequestWords::Question(words)) => words.question,
                 Some(RequestWords::Approval(words)) => words.action,
                 Some(RequestWords::Result(words)) => words.headline,

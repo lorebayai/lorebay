@@ -171,6 +171,8 @@ async fn refused_person_writes(
                 | "ChangeGoal"
                 | "ChangeGoalGates"
                 | "DropGoal"
+                | "ConfirmGoal"
+                | "NotYetGoal"
                 | "ReopenGoal"
         ) {
             continue;

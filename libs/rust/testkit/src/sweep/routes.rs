@@ -29,6 +29,14 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/confirm",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/join",
     ),
     (
@@ -855,6 +863,8 @@ fn namespace_payload(
         request.json(&json!({"add":{"wording":"Ask first","person":target.owner.username}}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/drop") {
         request.json(&json!({"reason":"Not needed","confirm":true}))
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/not-yet") {
+        request.json(&json!({"reason":"foreign not yet"}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/release") {
         request.json(&json!({"reason":"foreign release"}))
     } else if template.ends_with("/findings") {

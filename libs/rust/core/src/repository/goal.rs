@@ -1,5 +1,7 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockBehavior, LockType, Order, Query};
+use sea_orm::sea_query::{
+    Expr, ExprTrait, JoinType, LockBehavior, LockType, Order, Query, SelectStatement,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect,
@@ -13,6 +15,7 @@ use crate::domain::stored::stored_id;
 use crate::entity::space_goal::{ActiveModel, Column, Entity, Model};
 use crate::entity::space_goal_terms as terms;
 use crate::entity::space_hold as hold;
+use crate::entity::space_person_request as request;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -29,6 +32,8 @@ pub(crate) struct GoalPageQuery<'a> {
     pub pursuers: Option<&'a [Uuid]>,
     pub health: Option<&'a str>,
     pub standing: bool,
+    /// Only goals whose Achievement request is open.
+    pub waiting: bool,
     pub deadline: bool,
     pub after: Option<(String, i64, Uuid)>,
     pub limit: u64,
@@ -268,6 +273,9 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
         if input.standing {
             query = query.filter(Column::Kind.eq("standing"));
         }
+        if input.waiting {
+            query = query.filter(Expr::exists(open_achievement()));
+        }
         if let Some((value, after_number, after_id)) = input.after {
             let value = if input.deadline {
                 Expr::val(value)
@@ -302,6 +310,19 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             .all(self.connection)
             .await
     }
+}
+
+/// The open Achievement request of the goal in the outer query.
+fn open_achievement() -> SelectStatement {
+    Query::select()
+        .expr(Expr::val(1))
+        .from(request::Entity)
+        .and_where(
+            Expr::col((request::Entity, request::Column::GoalId)).equals((Entity, Column::Id)),
+        )
+        .and_where(Expr::col((request::Entity, request::Column::Kind)).eq("achievement"))
+        .and_where(Expr::col((request::Entity, request::Column::Status)).eq("pending"))
+        .to_owned()
 }
 
 fn people_query(owner: Option<Uuid>, pursuers: Option<&[Uuid]>) -> sea_orm::Select<Entity> {

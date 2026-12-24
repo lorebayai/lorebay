@@ -1,0 +1,596 @@
+//! The owner's two decisions on a finite goal: confirm it achieved, or answer Not yet.
+
+use std::collections::BTreeMap;
+use std::slice;
+
+use serde::Serialize;
+use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::change::goal_key;
+use super::confirmation::{self, ConfirmEvidence, StandingCheck};
+use super::finish::{Ending, end_goal, ending_preview_lines};
+use super::health;
+use super::input::invalid;
+use super::pursuit::{latest_row, pursuer_name, update_goal};
+use super::read::render;
+use super::{GoalError, GoalText, GoalTextPart, GoalWrite};
+use crate::domain::agent_members::and_list;
+use crate::domain::key::{ItemRef, KeyKind};
+use crate::domain::people::people_names;
+use crate::domain::person_request_apply::waiting_person_name;
+use crate::domain::person_request_withdraw::withdrawn_error;
+use crate::domain::request_arrivals::NewArrival;
+use crate::domain::request_decide::{decided_channel_and_device, request_label};
+use crate::domain::short_links::request_short_link;
+use crate::domain::space_access::{
+    AuthorizedSpace, READ_ROLES, SpaceRole, check_space, check_space_membership,
+};
+use crate::domain::space_state::{SpaceEntry, open_space};
+use crate::domain::stored::{require_stored_id, stored_id, stored_time};
+use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
+use crate::entity::{space_goal, space_person_request, space_task};
+use crate::operation::object_refs;
+use crate::repository::{
+    GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository, TaskRepository,
+};
+use crate::{
+    CallTarget, Caller, OperationAccess, OperationHandle, PersonRequestError, REQUEST_RESOLVED,
+    SpaceAccessError, SpaceError, StepUpWait, TargetKind, TextSanitizer, Write, WriteOperation,
+};
+
+const CONFIRMED: &str = "confirm_goal";
+const DEFERRED: &str = "not_yet_goal";
+
+/// What confirming a goal achieved takes.
+#[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalConfirm {
+    /// The Achievement request that carries the decision, by ID or key.
+    pub request: Option<String>,
+    /// The revision the preview gave; a confirmation needs it.
+    pub revision: Option<i64>,
+    /// Every check only an agent says passes, by key.
+    pub passes: Vec<String>,
+    /// True confirms; otherwise the refusal carries the preview and nothing changes.
+    pub confirm: bool,
+}
+
+/// The owner's Not yet.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalNotYetAnswer {
+    /// The Achievement request that carries the answer, by ID or key.
+    pub request: Option<String>,
+    /// A nonempty, one-line reason.
+    pub reason: String,
+}
+
+/// A confirmation that was recorded, or that waits for its owner to check what agents claim.
+#[derive(Debug)]
+pub enum ConfirmGoalOutcome {
+    Done(Box<GoalWrite>),
+    Waiting(StepUpWait),
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PreviewCheck {
+    key: String,
+    wording: String,
+    state: String,
+    state_line: String,
+    source: String,
+    evidence: Vec<ConfirmEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    corroboration: Option<String>,
+}
+
+/// The answer a call gives a request, to tell its repeat from another decision.
+#[derive(Clone, Copy, Debug)]
+enum Answer<'a> {
+    Confirm(Option<i64>),
+    NotYet(&'a str),
+}
+
+impl Answer<'_> {
+    fn repeats(self, caller: &Caller, row: &space_person_request::Model) -> bool {
+        let same = match self {
+            Self::Confirm(revision) => {
+                row.resolution_decision.as_deref() == Some(CONFIRMED)
+                    && revision.is_some_and(|revision| revision >= row.target_version)
+            }
+            Self::NotYet(reason) => {
+                row.resolution_decision.as_deref() == Some(DEFERRED)
+                    && row.resolution_text.as_deref() == Some(reason)
+            }
+        };
+        same && row.decided_by == stored_id(caller.person_id())
+    }
+}
+
+/// Confirms a finite goal achieved, or previews what confirming does.
+pub async fn confirm_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, goal): (&str, &str),
+    input: GoalConfirm,
+) -> Result<ConfirmGoalOutcome, GoalError> {
+    let operation = WriteOperation::ConfirmGoal;
+    let (space, row) = lock_decided_goal(write, caller, (space, goal), operation).await?;
+    if input.confirm && input.revision.is_none() {
+        return Err(invalid("revision", "Give the revision the preview gave."));
+    }
+    // Tasks lock before the request, as every writer of the goal takes them.
+    let open = if input.confirm {
+        TaskRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_open_under_goal(row.id)
+            .await?
+    } else {
+        Vec::new()
+    };
+    let answer = Answer::Confirm(input.revision);
+    let named = input.request.as_deref();
+    if already_answered(write, caller, &row, (named, answer)).await? {
+        write.finish_without_record();
+        return done(write, caller, row, &space).await;
+    }
+    require_confirmable(&row)?;
+    let (request, opened) = open_achievement(write, (caller, &space), &row).await?;
+    let checks = confirmation::standing_checks(write, &row, &space).await?;
+    require_revision(write, caller, (&row, &request), (input.revision, &checks)).await?;
+    if let Some(wait) = claimed_wait(write, caller, (&row, &request), &checks).await? {
+        // A request opened here stays, so the goal no longer wants an agent.
+        if opened {
+            refresh_health(write, &row).await?;
+        } else {
+            write.finish_without_record();
+        }
+        return Ok(ConfirmGoalOutcome::Waiting(wait));
+    }
+    if !input.confirm {
+        return Err(GoalError::ConfirmPreview {
+            goal: goal_key(&row),
+            preview: preview(write, caller, (&row, &request), &checks).await?,
+        });
+    }
+    let updated = end_goal(write, caller, &row, (Ending::Achieved, open)).await?;
+    resolve(write, caller, request, (CONFIRMED, None)).await?;
+    done(write, caller, updated, &space).await
+}
+
+/// Answers that a goal isn't achieved yet, for a one-line reason; a new finding asks again.
+pub async fn not_yet_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, goal): (&str, &str),
+    mut input: GoalNotYetAnswer,
+) -> Result<GoalWrite, GoalError> {
+    let operation = WriteOperation::NotYetGoal;
+    let (space, row) = lock_decided_goal(write, caller, (space, goal), operation).await?;
+    TextSanitizer::new().clean(&mut input.reason, "reason");
+    validate_one_line(&input.reason, TASK_REASON_MAX_CHARACTERS)
+        .map_err(|_| invalid("reason", "Give a one-line reason."))?;
+    let answer = Answer::NotYet(&input.reason);
+    let named = input.request.as_deref();
+    if already_answered(write, caller, &row, (named, answer)).await? {
+        write.finish_without_record();
+        return render(
+            (write.transaction(), write.state(), caller),
+            row,
+            &space,
+            None,
+        )
+        .await;
+    }
+    require_confirmable(&row)?;
+    let (request, _) = open_achievement(write, (caller, &space), &row).await?;
+    let request_id = request.id;
+    resolve(write, caller, request, (DEFERRED, Some(input.reason))).await?;
+    write.record_metadata(
+        operation,
+        &caller.tenant_id,
+        vec![object_refs("goal", row.id, Some(row.space_id))],
+        [].into(),
+    );
+    let updated = refresh_health(write, &row).await?;
+    tell_pursuer_not_yet(write, caller, (row.id, request_id)).await?;
+    render(
+        (write.transaction(), write.state(), caller),
+        updated,
+        &space,
+        None,
+    )
+    .await
+}
+
+/// Checks a keyed repeat of either decision against the goal's owner as it is now.
+pub(crate) async fn authorize_decision_repeat(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    target: CallTarget<'_>,
+) -> Result<(), SpaceError> {
+    let CallTarget::Object(TargetKind::Goal, id) = target else {
+        return Err(SpaceAccessError::NotFound.into());
+    };
+    let row = GoalRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(id)
+        .await?
+        .filter(|row| Some(row.tenant_id) == stored_id(&caller.tenant_id))
+        .ok_or(SpaceAccessError::NotFound)?;
+    check_space(
+        OperationAccess::Read(handle),
+        caller,
+        &row.space_id.to_string(),
+        READ_ROLES,
+    )
+    .await?;
+    require_decider(handle, caller, operation, &row).await?;
+    Ok(())
+}
+
+/// Locks the caller's role, then the goal, for a decision only its owner takes.
+async fn lock_decided_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, goal): (&str, &str),
+    operation: WriteOperation,
+) -> Result<(AuthorizedSpace, space_goal::Model), GoalError> {
+    write
+        .begin_operation(caller, operation, CallTarget::Space(space))
+        .await??;
+    let mut authorized =
+        check_space_membership(write.access(), caller, space, READ_ROLES, true).await?;
+    // A person's role must outlast the goal lock, so their member row locks before the goal.
+    let member = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .share_person(authorized.space.id, caller.person_id())
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    authorized.role = SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
+    let row = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_in_space(authorized.space.id, goal)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    require_decider(write.handle(), caller, operation, &row).await?;
+    authorized.space = open_space(
+        write,
+        authorized.space.id,
+        SpaceEntry::Target(authorized.role),
+    )
+    .await?;
+    Ok((authorized, row))
+}
+
+async fn require_decider(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    row: &space_goal::Model,
+) -> Result<(), SpaceAccessError> {
+    if !caller.is_agent() && Some(row.owner_person_id) == stored_id(caller.person_id()) {
+        return Ok(());
+    }
+    let owner = PersonRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(&caller.tenant_id, &row.owner_person_id.to_string())
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?
+        .name;
+    let detail = if operation == WriteOperation::ConfirmGoal {
+        let key = goal_key(row);
+        format!("{key} isn't confirmed. Only {owner} can confirm it.")
+    } else {
+        format!("Only {owner} can answer it.")
+    };
+    Err(SpaceAccessError::GoalDecisionOwnerRequired(detail))
+}
+
+fn require_confirmable(row: &space_goal::Model) -> Result<(), GoalError> {
+    let key = goal_key(row);
+    let why = if row.kind != "finite" {
+        "repeats".to_owned()
+    } else {
+        match row.state.as_str() {
+            "active" => return Ok(()),
+            "proposed" => "isn't started yet".to_owned(),
+            "declined" => "was declined".to_owned(),
+            state => format!("is {state}"),
+        }
+    };
+    Err(GoalError::StateInvalid(format!(
+        "{key} {why}, so it isn't confirmed."
+    )))
+}
+
+/// Refuses a named request that closed another way; true when this same answer closed it.
+async fn already_answered(
+    write: &Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    (reference, answer): (Option<&str>, Answer<'_>),
+) -> Result<bool, GoalError> {
+    let Some(reference) = reference else {
+        return Ok(false);
+    };
+    let row = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked(
+            &goal.space_id.to_string(),
+            ItemRef::parse(KeyKind::Request, reference),
+        )
+        .await?
+        .filter(|row| row.goal_id == Some(goal.id))
+        .ok_or(GoalError::NotFound)?;
+    let label = request_label(&row);
+    match row.status.as_str() {
+        "pending" => Ok(false),
+        "resolved" if answer.repeats(caller, &row) => Ok(true),
+        "stale" => Err(GoalError::RequestStale(format!(
+            "Nothing was recorded. {label} went stale: {}.",
+            row.reason.as_deref().unwrap_or_default()
+        ))),
+        "withdrawn" => Err(withdrawn(write, caller, &row).await?),
+        _ => Err(decided(write, caller, &row).await?),
+    }
+}
+
+async fn withdrawn(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<GoalError, GoalError> {
+    let refusal = withdrawn_error(write, caller, row, row.decided_at)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(match refusal {
+        PersonRequestError::Withdrawn(detail) => GoalError::RequestWithdrawn(detail),
+        other => anyhow::Error::from(other).into(),
+    })
+}
+
+async fn decided(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<GoalError, GoalError> {
+    let by = row.decided_by.map(|id| id.to_string()).unwrap_or_default();
+    let names = people_names(write.transaction(), &caller.tenant_id, slice::from_ref(&by)).await?;
+    let name = names.get(&by).map_or("Someone", String::as_str);
+    let answered = if row.resolution_decision.as_deref() == Some(CONFIRMED) {
+        "confirmed"
+    } else {
+        "answered Not yet"
+    };
+    Ok(GoalError::RequestDecided(format!(
+        "Nothing new was recorded. {} was already {answered} by {name}.",
+        request_label(row)
+    )))
+}
+
+/// The goal's open Achievement request, opening one when the goal is ready; true when this did.
+async fn open_achievement(
+    write: &mut Write<'_>,
+    (caller, space): (&Caller, &AuthorizedSpace),
+    goal: &space_goal::Model,
+) -> Result<(space_person_request::Model, bool), GoalError> {
+    if let Some(row) = pending_achievement(write, goal).await? {
+        return Ok((row, false));
+    }
+    // Checks can pass with no request open: an archive withdrew it, or none was released yet.
+    if confirmation::sync(write, (caller, space), goal, None).await?
+        && let Some(row) = pending_achievement(write, goal).await?
+    {
+        return Ok((row, true));
+    }
+    Err(not_ready(write, space, goal).await?)
+}
+
+async fn pending_achievement(
+    write: &Write<'_>,
+    goal: &space_goal::Model,
+) -> Result<Option<space_person_request::Model>, GoalError> {
+    Ok(PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_latest_achievement(goal.id)
+        .await?
+        .filter(|row| row.status == "pending"))
+}
+
+async fn not_ready(
+    write: &Write<'_>,
+    space: &AuthorizedSpace,
+    goal: &space_goal::Model,
+) -> Result<GoalError, GoalError> {
+    let missing: Vec<String> = confirmation::standing_checks(write, goal, space)
+        .await?
+        .into_iter()
+        .filter(|check| !check.passes())
+        .map(|check| check.check.key)
+        .collect();
+    let why = if missing.is_empty() {
+        "no finding came since the Not yet".to_owned()
+    } else {
+        let have = if missing.len() == 1 { "has" } else { "have" };
+        format!("{} {have} no pass", and_list(&missing))
+    };
+    let key = goal_key(goal);
+    Ok(GoalError::NotReady(format!(
+        "{key} isn't ready to confirm: {why}."
+    )))
+}
+
+async fn require_revision(
+    write: &Write<'_>,
+    caller: &Caller,
+    (goal, request): (&space_goal::Model, &space_person_request::Model),
+    (given, checks): (Option<i64>, &[StandingCheck]),
+) -> Result<(), GoalError> {
+    let Some(given) = given else {
+        return Ok(());
+    };
+    if given > goal.revision {
+        return Err(invalid("revision", "Give the revision the preview gave."));
+    }
+    if given >= request.target_version {
+        return Ok(());
+    }
+    Err(GoalError::ChecksChanged {
+        goal: goal_key(goal),
+        preview: preview(write, caller, (goal, request), checks).await?,
+    })
+}
+
+/// What the owner is told while a check has only an agent's claim.
+async fn claimed_wait(
+    write: &Write<'_>,
+    caller: &Caller,
+    (goal, request): (&space_goal::Model, &space_person_request::Model),
+    checks: &[StandingCheck],
+) -> Result<Option<StepUpWait>, GoalError> {
+    let claimed: Vec<String> = checks
+        .iter()
+        .filter(|check| check.claimant().is_some())
+        .map(|check| check.check.key.clone())
+        .collect();
+    if claimed.is_empty() {
+        return Ok(None);
+    }
+    let who = confirmation::claimants(checks);
+    let pass = if claimed.len() == 1 { "passes" } else { "pass" };
+    let keys = and_list(&claimed);
+    let key = goal_key(goal);
+    let waiting_on = waiting_person_name(write.transaction(), &caller.tenant_id, request, caller)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let wait = StepUpWait::builder()
+        .waiting_on(waiting_on)
+        .request_id(request.id.to_string())
+        .short_link(request_short_link(write.state().settings(), &request.link_token))
+        .detail(format!(
+            "Only {who} {keys} {pass}. This server has no step-up page, so check {keys} yourself, then confirm {key}."
+        ))
+        .build();
+    Ok(Some(wait))
+}
+
+/// What the owner reads before confirming.
+async fn preview(
+    write: &Write<'_>,
+    caller: &Caller,
+    (goal, request): (&space_goal::Model, &space_person_request::Model),
+    checks: &[StandingCheck],
+) -> Result<BTreeMap<String, Value>, GoalError> {
+    let pursuer = pursuer_name(write, caller, goal.id).await?;
+    let open: Vec<space_task::Model> = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .open_under_goal(goal.id)
+        .await?;
+    let mut effects = ending_preview_lines(goal, pursuer.as_ref(), &open);
+    // The lines read on as one sentence, so only the first keeps its capital.
+    for effect in effects.iter_mut().skip(1) {
+        if let Some(first) = effect.get_mut(0..1) {
+            first.make_ascii_lowercase();
+        }
+    }
+    let checks: Vec<_> = checks.iter().map(preview_check).collect();
+    Ok(BTreeMap::from([
+        ("revision".to_owned(), json!(request.target_version)),
+        ("checks".to_owned(), json!(checks)),
+        ("effects".to_owned(), json!(effects)),
+        ("spend".to_owned(), json!([])),
+    ]))
+}
+
+fn preview_check(check: &StandingCheck) -> PreviewCheck {
+    PreviewCheck {
+        key: check.check.key.clone(),
+        wording: joined(&check.check.wording),
+        state: check.check.state.clone(),
+        state_line: check.check.state_line.clone(),
+        source: check.source(),
+        evidence: check.evidence(),
+        corroboration: check.corroboration.clone(),
+    }
+}
+
+fn joined(text: &GoalText) -> String {
+    text.parts
+        .iter()
+        .map(|part| match part {
+            GoalTextPart::Inferred { inferred } => inferred.as_str(),
+            GoalTextPart::Quoted { quoted, .. } => quoted.as_str(),
+        })
+        .collect()
+}
+
+async fn resolve(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    mut row: space_person_request::Model,
+    (decision, text): (&str, Option<String>),
+) -> Result<(), GoalError> {
+    let (channel, device) = decided_channel_and_device(caller);
+    row.status = "resolved".into();
+    row.decided_by = Some(require_stored_id(caller.person_id())?);
+    row.decided_at = Some(stored_time(write.now_millis()?)?);
+    row.decided_channel = Some(channel.into());
+    row.decided_device = device;
+    row.resolution_decision = Some(decision.into());
+    row.resolution_text = text;
+    confirmation::save(write, caller, &row, REQUEST_RESOLVED).await
+}
+
+async fn refresh_health(
+    write: &mut Write<'_>,
+    row: &space_goal::Model,
+) -> Result<space_goal::Model, GoalError> {
+    let latest = latest_row(write, row.id).await?;
+    let now = health::now(write)?;
+    update_goal(write, row, latest.as_ref(), now).await
+}
+
+async fn tell_pursuer_not_yet(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (goal, request): (Uuid, Uuid),
+) -> Result<(), GoalError> {
+    let Some(pursuit) = latest_row(write, goal)
+        .await?
+        .filter(|pursuit| pursuit.ended_at.is_none())
+    else {
+        return Ok(());
+    };
+    let arrival = NewArrival::goal_not_yet(
+        (pursuit.space_id, pursuit.agent_id),
+        (pursuit.id, request),
+        require_stored_id(caller.person_id())?,
+        stored_time(write.now_millis()?)?,
+    );
+    write.queue_arrival(pursuit.tenant_id, arrival);
+    Ok(())
+}
+
+async fn done(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: space_goal::Model,
+    space: &AuthorizedSpace,
+) -> Result<ConfirmGoalOutcome, GoalError> {
+    let at = (write.transaction(), write.state(), caller);
+    let goal = render(at, row, space, None).await?;
+    Ok(ConfirmGoalOutcome::Done(Box::new(goal)))
+}

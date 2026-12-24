@@ -1334,7 +1334,7 @@ async fn refuse_before_settle(
     (operation, entry): (WriteOperation, SpaceEntry),
 ) -> Result<(), PersonRequestError> {
     // Settling a Knowledge batch writes its entry, which the lock order puts before the request.
-    if matches!(row.kind.as_str(), "knowledge" | "result") {
+    if matches!(row.kind.as_str(), "achievement" | "knowledge" | "result") {
         caller.person()?;
         if row.status == "pending" {
             validate_decider(write, caller, row, operation).await?;
@@ -1488,6 +1488,12 @@ fn kind_refusal(caller: &Caller, row: &space_person_request::Model) -> PersonReq
         "decline"
     };
     let detail = match (row.kind.as_str(), person_in_cli(caller)) {
+        ("achievement", false) => {
+            "Use confirm_goal or not_yet_goal to decide an Achievement request."
+        }
+        ("achievement", true) => &format!(
+            "{named} asks you to confirm a goal. Use lorebay request confirm or lorebay request not-yet."
+        ),
         ("agent_join", false) => {
             "Use approve_request or decline_request to decide an agent's request to join."
         }
@@ -1639,6 +1645,7 @@ pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
         .unwrap_or_else(|| match row.resolution_decision.as_deref() {
             Some("approve_request" | "ok_agent") => "Approved".into(),
             Some("accept_task") => "Accepted".into(),
+            Some("confirm_goal") => "Confirmed".into(),
             Some("return_task") => "Returned".into(),
             _ => "Declined".into(),
         })

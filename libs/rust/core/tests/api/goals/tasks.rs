@@ -3,18 +3,20 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    ActorChannel, AgentDepartureKey, AskedRequest, Caller, CreatedTask, GoalChanges, GoalDrop,
-    GoalError, GoalGateChanges, GoalWrite, LibraryState, NewGoalGate, NewSpace, NewTask,
-    PageOptions, PersonDetails, PersonRequestStatus, PursuitTarget, REQUEST_WITHDRAWN, SpaceRole,
-    TASK_CANCELED, Task, TaskEnding, TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind,
-    TaskGroup, TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft, TaskResultInput, TaskState,
-    TaskTimers, answer_request, ask_question, change_goal, change_goal_gates, change_lapsed_claims,
-    change_person, claim_task, create_space, create_task, deliver_ordinary_arrivals, drop_goal,
-    finish_task, get_goal, list_arrivals, list_namespace_tasks, list_task_groups, plan_task,
-    pursue_goal, read_person_request, read_task, remove_agent,
+    ActorChannel, AgentDepartureKey, AskedRequest, Caller, CreatedTask, GoalChanges, GoalConfirm,
+    GoalDrop, GoalError, GoalGateChanges, GoalVerdict, GoalWrite, LibraryState, NewFinding,
+    NewGoalGate, NewSpace, NewTask, PageOptions, PersonDetails, PersonRequestStatus, PursuitTarget,
+    REQUEST_WITHDRAWN, SpaceRole, TASK_CANCELED, Task, TaskEnding, TaskError, TaskFailureInput,
+    TaskFinishInput, TaskFlagKind, TaskGroup, TaskGroupQuery, TaskGroups, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskState, TaskTimers, add_finding, answer_request,
+    ask_question, change_goal, change_goal_gates, change_lapsed_claims, change_person, claim_task,
+    confirm_goal, create_space, create_task, deliver_ordinary_arrivals, drop_goal, finish_task,
+    get_goal, list_arrivals, list_namespace_tasks, list_task_groups, plan_task, pursue_goal,
+    read_person_request, read_task, remove_agent,
 };
 use serde_json::{Value, json};
 
+use super::pursuit::at;
 use super::{databases, input, member, set};
 use crate::helpers::{
     Fixture, Gates, Pause, SPACE, filters, next_pid, page, target, title,
@@ -41,7 +43,7 @@ async fn try_start(
         .await
 }
 
-async fn start(
+pub(super) async fn start(
     state: &LibraryState,
     caller: &Caller,
     space: &str,
@@ -51,7 +53,7 @@ async fn start(
     try_start(state, caller, space, name, goal).await.unwrap()
 }
 
-async fn try_plan(
+pub(super) async fn try_plan(
     state: &LibraryState,
     (caller, space): (&Caller, &str),
     parent: &str,
@@ -653,16 +655,74 @@ async fn lapsed_planned_task_under_a_dropped_goal_is_canceled() {
                 .iter()
                 .any(|i| i.kind == "goal_dropped")
         );
-        assert_lapse_effects(f, &state, &clock, &goal.owner.name, (&t_drop, &t_keep)).await;
+        let ended = format!("not needed: G-1 was dropped by {}", goal.owner.name);
+        assert_lapse_effects(f, &state, &clock, &ended, (&t_drop, &t_keep)).await;
     })
     .await;
+}
+
+#[tokio::test]
+async fn lapsed_planned_task_under_an_achieved_goal_is_canceled() {
+    databases(async |f| {
+        f.space().await;
+        let mut terms = input();
+        terms.checks[0].evidence_needed = None;
+        set(f, &f.person, SPACE, terms).await.unwrap();
+        let _active = set(f, &f.person, SPACE, input()).await.unwrap();
+        let clock = Arc::new(StepClock::at(SystemTime::now()));
+        let timers = TaskTimers {
+            claim_lease: Duration::from_secs(1800),
+            ..Default::default()
+        };
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            task_timers: Some(timers),
+            ..Default::default()
+        });
+        let (t_done, t_keep) = seed_lapsed_goals(f, &state).await;
+        clock.advance(1_801);
+        achieve_g1(&state, &f.person).await;
+        let ended = "not needed: G-1 was achieved";
+        assert_lapse_effects(f, &state, &clock, ended, (&t_done, &t_keep)).await;
+    })
+    .await;
+}
+
+/// The owner's own pass makes G-1 wait, and they confirm it.
+async fn achieve_g1(state: &LibraryState, owner: &Caller) {
+    let pass = NewFinding {
+        verdict: Some(GoalVerdict::Pass),
+        evidence: Some("https://ci.example.com/runs/4821".into()),
+        wording_version: Some(1),
+        ..NewFinding::default()
+    };
+    state
+        .run_write(async |w| add_finding(w, owner, at("G-1"), "C-1", pass.clone()).await)
+        .await
+        .unwrap();
+    let preview = state
+        .run_write(async |w| confirm_goal(w, owner, (SPACE, "G-1"), GoalConfirm::default()).await)
+        .await;
+    let shown = match preview {
+        Err(GoalError::ConfirmPreview { preview, .. }) => Some(preview),
+        _ => None,
+    };
+    let confirmed = GoalConfirm {
+        revision: shown.unwrap()["revision"].as_i64(),
+        confirm: true,
+        ..GoalConfirm::default()
+    };
+    state
+        .run_write(async |w| confirm_goal(w, owner, (SPACE, "G-1"), confirmed.clone()).await)
+        .await
+        .unwrap();
 }
 
 async fn assert_lapse_effects(
     f: &Fixture,
     state: &LibraryState,
     clock: &StepClock,
-    owner: &str,
+    ended: &str,
     (t_drop, t_keep): (&CreatedTask, &CreatedTask),
 ) {
     clock.advance(86_402);
@@ -677,10 +737,7 @@ async fn assert_lapse_effects(
     let dropped = read_t(state, &f.person, SPACE, &t_drop.key).await;
     assert_eq!(
         (dropped.state, dropped.state_reason.as_deref()),
-        (
-            TaskState::Canceled,
-            Some(format!("not needed: G-1 was dropped by {owner}").as_str())
-        )
+        (TaskState::Canceled, Some(ended))
     );
     let kept = read_t(state, &f.person, SPACE, &t_keep.key).await;
     assert_eq!(kept.state, TaskState::Planned);

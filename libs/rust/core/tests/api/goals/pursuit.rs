@@ -470,7 +470,7 @@ async fn end_access(f: &Fixture, (sponsor, agent): (&Caller, &Caller), (name, mo
     }
 }
 
-async fn disconnect(f: &Fixture, agent: &str) {
+pub(super) async fn disconnect(f: &Fixture, agent: &str) {
     let input = AgentDepartureInput::builder()
         .agent_id(agent)
         .space_id(None)

@@ -30,8 +30,10 @@ const IGNORED: &[&str] = &[
     "file.version_deleted",
     "file_version.preview_changed",
     "finding.added",
+    "goal.achieved",
     "goal.dropped",
     "goal.health_changed",
+    "goal.not_yet",
     "goal.reopened",
     "goal.verifier_joined",
     "goal.terms_changed",
@@ -511,7 +513,7 @@ fn change_values(event: &Event) -> Value {
                 ),
                 "kind" => json!(input.as_str().filter(|value| matches!(
                     *value,
-                    "approval" | "proposal" | "question" | "result"
+                    "achievement" | "approval" | "proposal" | "question" | "result"
                 ))?),
                 "verdict" => json!(input.as_str().filter(|value| matches!(
                     *value,

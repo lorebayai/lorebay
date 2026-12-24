@@ -8,6 +8,24 @@ use sea_orm_migration::schema::{
 use super::identifiers::*;
 use super::{composite_fk, index, length};
 
+const ARRIVAL_KINDS: [&str; 15] = [
+    "handoff",
+    "answer",
+    "cancellation",
+    "request",
+    "acceptance",
+    "return",
+    "decline",
+    "goal_changed",
+    "goal_dropped",
+    "goal_achieved",
+    "goal_not_yet",
+    "pursuit_released",
+    "upstream_canceled",
+    "check_flipped",
+    "withdrawal",
+];
+
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
 
@@ -91,6 +109,7 @@ fn person_request() -> TableCreateStatement {
         .col(uuid_null(SpacePersonRequest::FromTaskId))
         .col(boolean(SpacePersonRequest::FromTaskDeleted).default(false))
         .col(uuid_null(SpacePersonRequest::OpenTaskId))
+        .col(uuid_null(SpacePersonRequest::GoalId))
         .col(uuid_null(SpacePersonRequest::WaitsOn))
         .col(text(SpacePersonRequest::Status))
         .col(text(SpacePersonRequest::Kind))
@@ -190,6 +209,17 @@ fn person_request_foreign_keys(table: &mut TableCreateStatement) {
             (SpacePersonRequest::TenantId, SpacePersonRequest::OpenTaskId),
             SpaceTask::Table,
             (SpaceTask::TenantId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_person_request_tenant_id_space_id_goal_id_fkey",
+            SpacePersonRequest::Table,
+            (
+                SpacePersonRequest::TenantId,
+                SpacePersonRequest::SpaceId,
+                SpacePersonRequest::GoalId,
+            ),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::SpaceId, SpaceGoal::Id),
         ))
         .foreign_key(&mut composite_fk(
             "space_person_request_tenant_id_waits_on_fkey",
@@ -877,9 +907,11 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
                 "accept_task",
                 "answer_request",
                 "approve_request",
+                "confirm_goal",
                 "decline_agent",
                 "decline_request",
                 "decline_task",
+                "not_yet_goal",
                 "ok_agent",
                 "return_task",
             ]),
@@ -899,6 +931,11 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
                 .add(
                     Cond::all()
                         .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("answer_request"))
+                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("not_yet_goal"))
                         .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
                 ),
         ));
@@ -1107,7 +1144,19 @@ fn request_checks(table: &mut TableCreateStatement) {
                 "question",
                 "approval",
                 "result",
+                "achievement",
             ]),
+        ))
+        .check((
+            "space_person_request_achievement_check",
+            Cond::any()
+                .add(Expr::col(SpacePersonRequest::Kind).ne("achievement"))
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpacePersonRequest::GoalId).is_not_null())
+                        .add(Expr::col(SpacePersonRequest::SpaceId).is_not_null())
+                        .add(Expr::col(SpacePersonRequest::Blocking).eq(false)),
+                ),
         ))
         .check((
             "space_person_request_host_target_kind_check",
@@ -1223,7 +1272,29 @@ async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     ] {
         manager.create_index(definition).await?;
     }
+    goal_request_indexes(manager).await?;
     arrival_indexes(manager).await
+}
+
+async fn goal_request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let one_pending = Index::create()
+        .name("space_person_request_goal_id_key")
+        .table(SpacePersonRequest::Table)
+        .col(SpacePersonRequest::GoalId)
+        .unique()
+        .and_where(
+            Expr::col(SpacePersonRequest::Kind)
+                .eq("achievement")
+                .and(Expr::col(SpacePersonRequest::Status).eq("pending")),
+        )
+        .to_owned();
+    manager.create_index(one_pending).await?;
+    let latest = index(
+        "space_person_request_goal_id_created_at_idx",
+        SpacePersonRequest::Table,
+        [SpacePersonRequest::GoalId, SpacePersonRequest::CreatedAt],
+    );
+    manager.create_index(latest).await
 }
 
 async fn arrival_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
@@ -1336,21 +1407,7 @@ fn arrival_checks(table: &mut TableCreateStatement) {
         ))
         .check((
             "agent_arrival_kind_check",
-            Expr::col(AgentArrival::Kind).is_in([
-                "handoff",
-                "answer",
-                "cancellation",
-                "request",
-                "acceptance",
-                "return",
-                "decline",
-                "goal_changed",
-                "goal_dropped",
-                "pursuit_released",
-                "upstream_canceled",
-                "check_flipped",
-                "withdrawal",
-            ]),
+            Expr::col(AgentArrival::Kind).is_in(ARRIVAL_KINDS),
         ))
         .check((
             "agent_arrival_version_check",

@@ -4,11 +4,12 @@ use sea_orm::{IntoActiveModel, Set};
 use serde_json::json;
 
 use super::change::{draft, goal_key, lock_owned_goal, next_version, require_state};
+use super::confirmation;
 use super::health;
 use super::input::invalid;
 use super::pursuit::{end_pursuits, pursuer_name, queue_pursuer_notice};
 use super::read::render;
-use super::words::{goal_dropped_reason, queue_goal_task_notices};
+use super::words::{goal_achieved_reason, goal_dropped_reason, queue_goal_task_notices};
 use super::{GoalDrop, GoalError, GoalWrite};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
@@ -22,6 +23,45 @@ use crate::entity::{space_goal, space_goal_pursuit, space_task};
 use crate::operation::object_refs;
 use crate::repository::{GoalFindingRepository, GoalRepository, TaskRepository};
 use crate::{Caller, TASK_CANCELED, TextSanitizer, Write, WriteOperation};
+
+/// How an active goal ends.
+#[derive(Clone, Debug)]
+pub(super) enum Ending {
+    Achieved,
+    /// Dropped for its owner's one-line reason.
+    Dropped(String),
+}
+
+impl Ending {
+    const fn state(&self) -> &'static str {
+        match self {
+            Self::Achieved => "achieved",
+            Self::Dropped(_) => "dropped",
+        }
+    }
+
+    const fn operation(&self) -> WriteOperation {
+        match self {
+            Self::Achieved => WriteOperation::ConfirmGoal,
+            Self::Dropped(_) => WriteOperation::DropGoal,
+        }
+    }
+
+    /// The kind of notice the pursuing agent reads.
+    const fn notice(&self) -> &'static str {
+        match self {
+            Self::Achieved => "goal_achieved",
+            Self::Dropped(_) => "goal_dropped",
+        }
+    }
+
+    fn drop_reason(&self) -> Option<String> {
+        match self {
+            Self::Achieved => None,
+            Self::Dropped(reason) => Some(reason.clone()),
+        }
+    }
+}
 
 /// Drops an active goal only after confirming its preview and one-line reason.
 pub async fn drop_goal(
@@ -37,8 +77,8 @@ pub async fn drop_goal(
     TextSanitizer::new().clean(&mut input.reason, "reason");
     validate_one_line(&input.reason, TASK_REASON_MAX_CHARACTERS)
         .map_err(|_| invalid("reason", "Give a one-line reason."))?;
-    let pursuer = pursuer_name(write, caller, row.id).await?;
     if !input.confirm {
+        let pursuer = pursuer_name(write, caller, row.id).await?;
         let open = TaskRepository::builder()
             .connection(write.transaction())
             .build()
@@ -46,7 +86,7 @@ pub async fn drop_goal(
             .await?;
         return Err(GoalError::DropPreview {
             goal: goal_key(&row),
-            preview: drop_preview_lines(&row, pursuer.as_ref(), &open),
+            preview: ending_preview_lines(&row, pursuer.as_ref(), &open),
         });
     }
     let open = TaskRepository::builder()
@@ -54,22 +94,9 @@ pub async fn drop_goal(
         .build()
         .lock_open_under_goal(row.id)
         .await?;
-    let now = health::now(write)?;
-    let updated = update_dropped_goal(write, caller, &row, input.reason, now).await?;
-    write.record_metadata(
-        WriteOperation::DropGoal,
-        &caller.tenant_id,
-        vec![object_refs("goal", row.id, Some(row.space_id))],
-        [].into(),
-    );
-    let reason = dropped_reason(write, caller, &row).await?;
-    if let Some((_, pursuit)) = &pursuer {
-        let groups = BTreeMap::from([(reason.as_str(), vec![pursuit])]);
-        end_pursuits(write, &caller.tenant_id, &groups, now).await?;
-        queue_pursuer_notice(write, caller, "goal_dropped", (pursuit, None), now)?;
-    }
-    let cancel = (open, reason);
-    cancel_and_notify_open_tasks(write, caller, &updated, cancel, now.timestamp_millis()).await?;
+    let ending = Ending::Dropped(input.reason);
+    let updated = end_goal(write, caller, &row, (ending, open)).await?;
+    confirmation::sync(write, (caller, &authorized), &updated, None).await?;
     render(
         (write.transaction(), write.state(), caller),
         updated,
@@ -79,7 +106,8 @@ pub async fn drop_goal(
     .await
 }
 
-fn drop_preview_lines(
+/// What ending a goal does to its pursuit and open tasks, a line each.
+pub(super) fn ending_preview_lines(
     goal: &space_goal::Model,
     pursuer: Option<&(String, space_goal_pursuit::Model)>,
     open: &[space_task::Model],
@@ -113,18 +141,45 @@ fn drop_preview_lines(
     preview
 }
 
-async fn update_dropped_goal(
+/// Finishes an active goal: its pursuit and planned tasks end, and its agents are told.
+pub(super) async fn end_goal(
     write: &mut Write<'_>,
     caller: &Caller,
     row: &space_goal::Model,
-    reason: String,
+    (ending, open): (Ending, Vec<space_task::Model>),
+) -> Result<space_goal::Model, GoalError> {
+    let pursuer = pursuer_name(write, caller, row.id).await?;
+    let now = health::now(write)?;
+    let updated = update_ended_goal(write, caller, row, &ending, now).await?;
+    write.record_metadata(
+        ending.operation(),
+        &caller.tenant_id,
+        vec![object_refs("goal", row.id, Some(row.space_id))],
+        [].into(),
+    );
+    let reason = ending_reason(write, caller, row, &ending).await?;
+    if let Some((_, pursuit)) = &pursuer {
+        let groups = BTreeMap::from([(reason.as_str(), vec![pursuit])]);
+        end_pursuits(write, &caller.tenant_id, &groups, now).await?;
+        queue_pursuer_notice(write, caller, ending.notice(), (pursuit, None), now)?;
+    }
+    let cancel = (open, reason);
+    cancel_and_notify_open_tasks(write, caller, &updated, cancel, now.timestamp_millis()).await?;
+    Ok(updated)
+}
+
+async fn update_ended_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    ending: &Ending,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<space_goal::Model, GoalError> {
     let mut active = row.clone().into_active_model();
-    active.state = Set("dropped".into());
+    active.state = Set(ending.state().into());
     active.finished_at = Set(Some(now.fixed_offset()));
     active.finished_by_person_id = Set(Some(require_stored_id(caller.person_id())?));
-    active.drop_reason = Set(Some(reason));
+    active.drop_reason = Set(ending.drop_reason());
     active.revision = Set(row.revision + 1);
     active.updated_at = Set(now.fixed_offset());
     health::apply(
@@ -143,12 +198,16 @@ async fn update_dropped_goal(
         .await?)
 }
 
-/// Why a drop ends the goal's planned tasks and its pursuit.
-async fn dropped_reason(
+/// Why the end cancels the goal's planned tasks and ends its pursuit.
+async fn ending_reason(
     write: &Write<'_>,
     caller: &Caller,
     goal: &space_goal::Model,
+    ending: &Ending,
 ) -> Result<String, GoalError> {
+    if matches!(ending, Ending::Achieved) {
+        return Ok(goal_achieved_reason(&goal_key(goal)));
+    }
     let names = people_names(
         write.transaction(),
         &caller.tenant_id,
@@ -253,13 +312,17 @@ pub async fn reopen_goal(
     let mut facts = row.clone();
     facts.state = "active".into();
     facts.active_since = now.fixed_offset();
+    facts.terms_version = draft.terms.version;
+    facts.revision = row.revision + 1;
+    let actor = (caller, &authorized);
+    let waiting = confirmation::sync(write, actor, &facts, Some(facts.revision)).await?;
     let standings = GoalFindingRepository::builder()
         .connection(write.transaction())
         .build()
         .states_at(&[(row.id, draft.terms.version)])
         .await?;
     // A dropped goal holds no pursuit, and any earlier one ended before this new start.
-    let derived = health::for_goal(&facts, &draft.terms, None, &standings, now);
+    let derived = health::for_goal(&facts, &draft.terms, (None, waiting), &standings, now);
     let mut active = row.clone().into_active_model();
     active.state = Set("active".into());
     active.active_since = Set(now.fixed_offset());

@@ -5,10 +5,13 @@ use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::change::{Draft, check_index, draft, goal_key, named_check, require_state, text_words};
+use super::change::{
+    Draft, check_index, draft, goal_key, named_check, preserve_check, require_state, text_words,
+};
 use super::check_state::{
     Board, FAILED, NOT_CHECKED, PASSED, absent_deciders, advance, deciding, has_evidence,
 };
+use super::confirmation;
 use super::health;
 use super::input::{TEXT_LIMIT, UNIT_LIMIT, clean, invalid};
 use super::pursuit::{PursuitTarget, enter, latest_row, named_agents, update_goal};
@@ -25,7 +28,7 @@ use crate::entity::{space_goal, space_goal_finding, space_goal_pursuit, space_go
 use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPursuitRepository, GoalRepository,
-    GoalTermCheckRepository, GoalVerifierRepository,
+    GoalTermCheckRepository, GoalTermsRepository, GoalVerifierRepository,
 };
 use crate::{
     CallTarget, Caller, LibraryState, OperationAccess, OperationHandle, TargetKind, Write,
@@ -51,9 +54,11 @@ pub async fn add_finding(
     require_role(write, caller, &row, pursuer).await?;
     let draft = draft(write, &row).await?;
     let (number, worded) = find_check(write, &row, &draft, check).await?;
-    require_wording(caller, &row, (number, worded), input.wording_version)?;
+    require_wording(write, caller, &row, (number, worded), input.wording_version).await?;
     let finding = new_finding(write, caller, &row, (number, worded), input).await?;
     let (finding, before) = insert_finding(write, finding).await?;
+    let touched = Some(row.revision + 1);
+    confirmation::sync(write, (caller, &space), &row, touched).await?;
     let updated = update_goal(write, &row, pursuit.as_ref(), health::now(write)?).await?;
     record(write, caller, &row, (&finding, worded, &before));
     if before != finding.state
@@ -207,7 +212,8 @@ async fn find_check<'a>(
     Ok((number, check))
 }
 
-fn require_wording(
+async fn require_wording(
+    write: &Write<'_>,
     caller: &Caller,
     row: &space_goal::Model,
     (number, check): (i64, &space_goal_term_check::Model),
@@ -232,7 +238,7 @@ fn require_wording(
             ),
         ));
     }
-    if given >= check.wording_version {
+    if given >= check.wording_version || only_reopened(write, check, given).await? {
         return Ok(());
     }
     let again = if check.kind == "target" {
@@ -246,6 +252,38 @@ fn require_wording(
         check.wording_version,
         text_words(&check.wording)?
     )))
+}
+
+/// Whether reopening alone moved the check past the version given, so its words still hold.
+async fn only_reopened(
+    write: &Write<'_>,
+    check: &space_goal_term_check::Model,
+    given: i64,
+) -> Result<bool, GoalError> {
+    let tx = write.transaction();
+    let reopened = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .at_version(check.goal_id, check.wording_version)
+        .await?
+        .is_some_and(|terms| terms.reopened_from_achieved);
+    if !reopened {
+        return Ok(false);
+    }
+    let read = GoalTermCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .at_version(check.goal_id, given)
+        .await?
+        .into_iter()
+        .find(|read| read.check_id == check.check_id);
+    let Some(read) = read else {
+        return Ok(false);
+    };
+    let mut kept = check.clone();
+    kept.wording_version = 0;
+    preserve_check(&read, &mut kept, &None)?;
+    Ok(kept.wording_version == read.wording_version)
 }
 
 /// The verdict the input gives, with the reading it came from on a target check.

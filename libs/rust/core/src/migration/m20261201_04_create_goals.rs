@@ -159,6 +159,7 @@ fn terms() -> TableCreateStatement {
         .col(text_null(BudgetUnit))
         .col(json_binary_null(BudgetWords))
         .col(json_binary(Gates))
+        .col(boolean(ReopenedFromAchieved).default(false))
         .col(uuid(MadeByPersonId))
         .col(text(MadeChannel))
         .col(timestamp_with_time_zone(MadeAt))

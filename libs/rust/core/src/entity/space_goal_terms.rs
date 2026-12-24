@@ -37,6 +37,7 @@ pub struct Model {
     pub budget_words: Option<Json>,
     #[sea_orm(column_type = "JsonBinary")]
     pub gates: Json,
+    pub reopened_from_achieved: bool,
     pub made_by_person_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub made_channel: String,

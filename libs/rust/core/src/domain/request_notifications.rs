@@ -18,7 +18,7 @@ use crate::entity::{
     space as sspace, space_person_request as spr, space_request_assignment as sra,
     space_slug as spslug, space_task as stask,
 };
-use crate::repository::PersonRequestRepository;
+use crate::repository::{GoalRepository, PersonRequestRepository};
 
 const READ_BATCH: usize = 500;
 
@@ -69,6 +69,7 @@ struct OpenContext<'a> {
     web_base: &'a str,
     namespace_slug: Option<String>,
     tasks: HashMap<Uuid, (i64, String)>,
+    goals: HashMap<Uuid, (i64, String)>,
     assignments: HashMap<Uuid, (DateTime<Utc>, Option<Uuid>)>,
     space_slugs: HashMap<Uuid, String>,
     space_names: HashMap<Uuid, String>,
@@ -190,6 +191,7 @@ async fn load_open_context<'a>(
         .await?
         .remove(&tenant_id);
     let tasks = load_task_targets(c, tenant_id, open).await?;
+    let goals = load_goal_targets(c, open).await?;
     let assignments = load_assignments(c, tenant_id, person_id, open).await?;
     let space_slugs = load_space_slugs(c, tenant_id, open).await?;
     let (space_names, agent_names) = load_join_names(c, tenant_id, open).await?;
@@ -198,6 +200,7 @@ async fn load_open_context<'a>(
         web_base,
         namespace_slug,
         tasks,
+        goals,
         assignments,
         space_slugs,
         space_names,
@@ -419,12 +422,34 @@ fn build_open_facts(
     })
 }
 
+async fn load_goal_targets(
+    c: &impl ConnectionTrait,
+    open: &[spr::Model],
+) -> Result<HashMap<Uuid, (i64, String)>, DbErr> {
+    let ids: Vec<Uuid> = open.iter().filter_map(|row| row.goal_id).collect();
+    let goals = GoalRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(&unique_ids(&ids))
+        .await?;
+    Ok(goals
+        .into_iter()
+        .map(|goal| (goal.id, (goal.number, goal.title)))
+        .collect())
+}
+
 fn target(row: &spr::Model, context: &OpenContext<'_>) -> (Option<String>, Option<String>) {
     if let Some(value) = &row.host_target {
         let title = serde_json::from_value::<HostTarget>(value.clone())
             .ok()
             .map(|target| target.title);
         return (None, title);
+    }
+    if let Some((number, title)) = row.goal_id.and_then(|id| context.goals.get(&id)) {
+        return (
+            Some(format_key(KeyKind::Goal, *number)),
+            Some(title.clone()),
+        );
     }
     if matches!(row.kind.as_str(), "question" | "approval" | "result") {
         let task = row.from_task_id.and_then(|id| context.tasks.get(&id));

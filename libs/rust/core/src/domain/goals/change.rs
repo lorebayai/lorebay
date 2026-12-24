@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::confirmation;
 use super::health;
 use super::input::{clean, deciding_person, invalid, validate_check, validate_terms};
 use super::pursuit::{latest_row, queue_pursuer_notice};
@@ -203,7 +204,10 @@ pub(super) async fn require_state(
     let finding = write.current_operation() == Some(WriteOperation::AddFinding);
     let join = write.current_operation() == Some(WriteOperation::JoinGoal);
     let detail = match row.state.as_str() {
-        "dropped" if finding => format!("{key} is dropped, so its checks take no findings."),
+        "achieved" | "dropped" if finding => {
+            format!("{key} is {}, so its checks take no findings.", row.state)
+        }
+        "declined" if finding => format!("{key} was declined, so its checks take no findings."),
         "achieved" | "dropped" if pursue => {
             format!("{key} is {}, so no agent can work on it.", row.state)
         }
@@ -615,6 +619,8 @@ pub(super) async fn next_version(
     draft.terms.made_channel = channel(caller).into();
     draft.terms.made_at = now;
     draft.terms.created_at = now;
+    draft.terms.reopened_from_achieved =
+        write.current_operation() == Some(WriteOperation::ReopenGoal) && row.state == "achieved";
     GoalTermsRepository::builder()
         .connection(write.transaction())
         .build()
@@ -626,7 +632,8 @@ pub(super) async fn next_version(
         check.tenant_id = row.tenant_id;
         check.version = version;
         check.position = i32::try_from(position).map_err(anyhow::Error::from)?;
-        if check.wording_version == 0 {
+        // A pass from before a confirmation no longer counts once the goal reopens.
+        if check.wording_version == 0 || draft.terms.reopened_from_achieved {
             check.wording_version = version;
         }
         checks.push(check.clone().into_active_model());
@@ -648,12 +655,19 @@ async fn save_version(
 ) -> Result<GoalWrite, GoalError> {
     let now = health::now(write)?;
     let latest = latest_row(write, row.id).await?;
+    let open = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_open_under_goal(row.id)
+        .await?;
+    let waiting = sync_confirmation(write, (caller, space), (&row, &draft)).await?;
     let standings = GoalFindingRepository::builder()
         .connection(write.transaction())
         .build()
         .states_at(&[(row.id, draft.terms.version)])
         .await?;
-    let derived = health::for_goal(&row, &draft.terms, latest.as_ref(), &standings, now);
+    let pursuit = (latest.as_ref(), waiting);
+    let derived = health::for_goal(&row, &draft.terms, pursuit, &standings, now);
     let mut active = row.clone().into_active_model();
     active.title = Set(draft.terms.title);
     active.terms_version = Set(draft.terms.version);
@@ -665,11 +679,6 @@ async fn save_version(
         .connection(write.transaction())
         .build()
         .update(active)
-        .await?;
-    let open = TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_open_under_goal(updated.id)
         .await?;
     super::words::queue_goal_task_notices(
         write,
@@ -699,6 +708,32 @@ async fn save_version(
         None,
     )
     .await
+}
+
+/// Brings the confirmation request up to date with a new terms version.
+async fn sync_confirmation(
+    write: &mut Write<'_>,
+    actor: (&Caller, &AuthorizedSpace),
+    (row, draft): (&space_goal::Model, &Draft),
+) -> Result<bool, GoalError> {
+    let before = GoalTermCheckRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .at_version(row.id, row.terms_version)
+        .await?;
+    let wordings = |checks: &[space_goal_term_check::Model]| {
+        checks
+            .iter()
+            .map(|check| (check.check_id, check.wording_version))
+            .collect::<Vec<_>>()
+    };
+    let facts = space_goal::Model {
+        terms_version: draft.terms.version,
+        revision: row.revision + 1,
+        ..row.clone()
+    };
+    let touched = (wordings(&before) != wordings(&draft.checks)).then_some(facts.revision);
+    confirmation::sync(write, actor, &facts, touched).await
 }
 
 async fn change_gates(
@@ -788,7 +823,7 @@ async fn gate_person(
         })
 }
 
-fn preserve_check(
+pub(super) fn preserve_check(
     current: &space_goal_term_check::Model,
     row: &mut space_goal_term_check::Model,
     evidence: &Option<String>,

@@ -843,8 +843,10 @@ fn eligible(
                 && (matches!(member.role.as_str(), "owner" | "admin")
                     || (!rule_change
                         && member.role == "contributor"
-                        && (matches!(request.kind.as_str(), "question" | "approval")
-                            || request.reverses_decision.is_some()
+                        && (matches!(
+                            request.kind.as_str(),
+                            "achievement" | "approval" | "question"
+                        ) || request.reverses_decision.is_some()
                             || member.account_id != request.requested_by)))
         })
 }

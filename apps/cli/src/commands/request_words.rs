@@ -1,8 +1,11 @@
+use std::iter::once;
+
 use serde_json::Value;
 
 use crate::output::{self, Field};
 
 use super::display_value;
+use super::goals::attributed_text;
 use super::tasks::multiline_indent;
 
 /// What a request asks, in its asker's words; a Knowledge request says it in its proposals.
@@ -14,6 +17,8 @@ pub(super) fn words_fields(request: &Value) -> Vec<Field> {
         approval_fields(words)
     } else if words["headline"].is_string() {
         vec![result_field(request, words)]
+    } else if words["checks"].is_array() {
+        check_fields(words)
     } else {
         return Vec::new();
     };
@@ -36,6 +41,27 @@ pub(super) fn change_field(words: &Value, proposal: &Value) -> Option<Field> {
         .map(|line| format!("\n  {}", multiline_indent(line)))
         .collect::<String>();
     (!lines.is_empty()).then_some(Field::Multiline("Change", lines))
+}
+
+/// What a confirmation rests on: each check, then its evidence.
+fn check_fields(words: &Value) -> Vec<Field> {
+    let checks = words["checks"].as_array().into_iter().flatten();
+    checks
+        .flat_map(|check| {
+            let line = format!(
+                "{} · {} · {}",
+                display_value(&check["key"]),
+                attributed_text(&check["wording"]),
+                display_value(&check["source"])
+            );
+            let evidence = check["evidence"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|line| Field::SingleLine("Evidence", display_value(line)));
+            once(Field::SingleLine("Check", line)).chain(evidence)
+        })
+        .collect()
 }
 
 fn asker_field(request: &Value) -> Field {

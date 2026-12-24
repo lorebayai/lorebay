@@ -26,6 +26,7 @@ pub struct Model {
     pub from_task_deleted: bool,
     #[sea_orm(unique)]
     pub open_task_id: Option<Uuid>,
+    pub goal_id: Option<Uuid>,
     pub waits_on: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub status: String,
@@ -90,6 +91,14 @@ pub enum Relation {
     Space,
     #[sea_orm(has_many = "super::space_agent_approval::Entity")]
     SpaceAgentApproval,
+    #[sea_orm(
+        belongs_to = "super::space_goal::Entity",
+        from = "(Column::TenantId, Column::SpaceId, Column::GoalId)",
+        to = "(super::space_goal::Column::TenantId, super::space_goal::Column::SpaceId, super::space_goal::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceGoal,
     #[sea_orm(has_many = "super::space_knowledge_proposal::Entity")]
     SpaceKnowledgeProposal,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
@@ -167,6 +176,12 @@ impl Related<super::space::Entity> for Entity {
 impl Related<super::space_agent_approval::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceAgentApproval.def()
+    }
+}
+
+impl Related<super::space_goal::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoal.def()
     }
 }
 

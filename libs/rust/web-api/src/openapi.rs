@@ -32,6 +32,8 @@ use crate::{
     goals::writes::gates,
     goals::writes::drop,
     goals::writes::reopen,
+    goals::writes::confirm,
+    goals::writes::not_yet,
     goals::writes::pursue,
     goals::writes::join,
     goals::writes::release,

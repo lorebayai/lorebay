@@ -595,6 +595,7 @@ async fn insert_result_request(
         reverses_decision: None,
         from_task_id: Some(task.id),
         open_task_id: None,
+        goal_id: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,

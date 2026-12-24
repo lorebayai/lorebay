@@ -11,6 +11,7 @@ use super::*;
 use crate::domain::TASK_REASON_MAX_CHARACTERS;
 use crate::domain::agent_departure::bounded_reason_name;
 use crate::domain::key::{KeyKind, format_key};
+use crate::domain::notification_reads::format_month_day;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
@@ -94,6 +95,8 @@ pub(super) fn health(
     row: &goal::Model,
     deadline: Option<&str>,
     (today, pursued): (chrono::NaiveDate, bool),
+    // What the goal reads as in place of a rule's reason: its wait, or how it ended.
+    instead: Option<String>,
 ) -> Result<GoalHealth, GoalError> {
     let rules: Vec<super::health::HealthRule> = row
         .health_rules
@@ -105,11 +108,11 @@ pub(super) fn health(
     let deadline =
         deadline.and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok());
     let key = format_key(KeyKind::Goal, row.number);
-    let reason = if row.state == "dropped" {
-        format!(
-            "Dropped: '{}'",
-            row.drop_reason.as_deref().unwrap_or_default()
-        )
+    let listed = usize::from(instead.is_none());
+    let reason = if let Some(instead) = instead {
+        instead
+    } else if row.state == "dropped" {
+        dropped(row)
     } else {
         rules.first().map_or_else(
             || {
@@ -128,7 +131,7 @@ pub(super) fn health(
         stated: None,
         fired: rules
             .iter()
-            .skip(1)
+            .skip(listed)
             .map(|rule| GoalHealthReason {
                 health: rule.health(),
                 reason: rule.reason(deadline, today, &key),
@@ -143,13 +146,33 @@ pub(super) fn finished(
     names: &Names,
 ) -> Result<Option<GoalFinished>, GoalError> {
     match (row.finished_at, row.finished_by_person_id) {
-        (Some(at), Some(by)) => Ok(Some(GoalFinished {
-            at: api_time(at),
-            by: person(names, by)?,
-            reason: row.drop_reason.clone(),
-        })),
+        (Some(at), Some(by)) => {
+            let by = person(names, by)?;
+            let words = if row.state == "achieved" {
+                format!(
+                    "Achieved {} · confirmed by {}",
+                    format_month_day(at),
+                    by.name
+                )
+            } else {
+                dropped(row)
+            };
+            Ok(Some(GoalFinished {
+                at: api_time(at),
+                by,
+                reason: row.drop_reason.clone(),
+                words,
+            }))
+        }
         _ => Ok(None),
     }
+}
+
+fn dropped(row: &goal::Model) -> String {
+    format!(
+        "Dropped: '{}'",
+        row.drop_reason.as_deref().unwrap_or_default()
+    )
 }
 
 pub(super) fn spend(budget: Option<GoalBudget>) -> GoalSpend {
@@ -347,6 +370,10 @@ pub(in crate::domain) fn goal_dropped_reason(goal_key: &str, dropper: &str) -> S
     format!("{prefix}{}", bounded_reason_name(dropper, limit))
 }
 
+pub(in crate::domain) fn goal_achieved_reason(goal_key: &str) -> String {
+    format!("not needed: {goal_key} was achieved")
+}
+
 pub(super) fn queue_goal_task_notices(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -378,9 +405,9 @@ pub(super) fn queue_goal_task_notices(
                 target_session,
                 goal.updated_at,
             ),
-            None => NewArrival::goal_dropped(
+            None => NewArrival::goal_ended(
+                (ended_notice(goal), task.id),
                 (goal.space_id, agent_id),
-                task.id,
                 actor_person_id,
                 target_session,
                 goal.updated_at,
@@ -393,4 +420,12 @@ pub(super) fn queue_goal_task_notices(
 
 pub(super) fn api_time(time: DateTimeWithTimeZone) -> ApiTime {
     ApiTime(time.with_timezone(&chrono::Utc))
+}
+
+fn ended_notice(goal: &goal::Model) -> &'static str {
+    if goal.state == "achieved" {
+        "goal_achieved"
+    } else {
+        "goal_dropped"
+    }
 }

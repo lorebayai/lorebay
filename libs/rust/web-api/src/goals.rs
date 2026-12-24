@@ -43,6 +43,14 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(writes::reopen::<S>),
         )
         .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/confirm",
+            post(writes::confirm::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet",
+            post(writes::not_yet::<S>),
+        )
+        .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/join",
             post(writes::join::<S>),
         )

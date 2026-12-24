@@ -8,6 +8,7 @@ use sea_orm::{IntoActiveModel, Set};
 use serde_json::json;
 use uuid::Uuid;
 
+use super::confirmation::waiting_goals;
 use super::health;
 use super::pursuit::latest_row;
 use crate::domain::space_state::open_job_space;
@@ -112,7 +113,9 @@ async fn refresh_health(
         .build()
         .states_at(&[(row.id, row.terms_version)])
         .await?;
-    let derived = health::for_goal(&row, &terms, latest.as_ref(), &standings, now);
+    let waiting = waiting_goals(write, &[row.id]).await?.contains(&row.id);
+    let pursuit = (latest.as_ref(), waiting);
+    let derived = health::for_goal(&row, &terms, pursuit, &standings, now);
     let visible = row.health != derived.health() || row.health_rules != derived.rules_json();
     if !visible && row.health_due_at == derived.due_at.map(|at| at.fixed_offset()) {
         write.finish_without_record();

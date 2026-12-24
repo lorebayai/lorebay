@@ -1,5 +1,5 @@
 use lorebay_types::CursorBinding;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::iter;
 use std::slice::from_ref;
 
@@ -8,6 +8,7 @@ use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
 use super::check_state::{Board, PASSED};
+use super::confirmation;
 use super::input::invalid;
 use super::pursuit::{current_pursuers, latest_pursuit};
 use super::verifying::verifiers;
@@ -24,7 +25,9 @@ use crate::domain::space_access::{
 };
 use crate::domain::stored::require_stored_id;
 use crate::domain::task_list;
-use crate::entity::{space_goal, space_goal_terms};
+use crate::entity::{
+    space_goal, space_goal_check, space_goal_term_check, space_goal_terms, space_person_request,
+};
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPageQuery, GoalPursuitRepository,
     GoalRepository, GoalTermCheckRepository, GoalTermsRepository, MemberRepository,
@@ -291,18 +294,9 @@ pub(super) async fn render(
     version: Option<i64>,
 ) -> Result<Goal, GoalError> {
     let terms = terms_at(tx, row.id, version.unwrap_or(row.terms_version)).await?;
-    let checks = GoalTermCheckRepository::builder()
-        .connection(tx)
-        .build()
-        .at_version(row.id, terms.version)
-        .await?;
-    let identities = GoalCheckRepository::builder()
-        .connection(tx)
-        .build()
-        .for_goal(row.id)
-        .await?;
+    let (checks, identities) = check_rows(tx, row.id, terms.version).await?;
     let board = Board::load((tx, state), &row, space, (&checks, terms.version), &[]).await?;
-    let names = words::names(
+    let mut names = words::names(
         tx,
         &caller.tenant_id,
         (from_ref(&row), board.findings()),
@@ -310,10 +304,15 @@ pub(super) async fn render(
         &checks,
     )
     .await?;
+    let answers = confirmation::answers(tx, &caller.tenant_id, &[row.id], &mut names).await?;
+    let reader = (&names, caller.person_id());
+    let (confirmation, waiting) = confirmation::view(&row, answers.get(&row.id), reader)?;
+    let finished = words::finished(&row, &names)?;
     let title = terms.title.clone();
     let pursuit = latest_pursuit((tx, state), &caller.tenant_id, row.id).await?;
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
-    let health = render_health((tx, state), &row, &terms, pursuer.is_some()).await?;
+    let said = (&confirmation, finished.as_ref());
+    let health = render_health((tx, state), &row, &terms, (pursuer.is_some(), said)).await?;
     let verifiers = verifiers((tx, state), &caller.tenant_id, &row).await?;
     let checks = words::checks(&identities, &checks, &names, &board)?;
     let terms = words::terms(&terms, checks, &names)?;
@@ -338,10 +337,10 @@ pub(super) async fn render(
         released: pursuit.as_ref().and_then(|latest| latest.released(&row)),
         verifiers,
         next_update_due: None,
-        waiting: Vec::new(),
+        waiting,
         changes_waiting: None,
-        confirmation: None,
-        finished: words::finished(&row, &names)?,
+        confirmation,
+        finished,
         passed_on: words::passed_on(&row, &names)?,
         created_at: words::api_time(row.created_at),
         updated_at: words::api_time(row.updated_at),
@@ -458,19 +457,19 @@ async fn list_in_spaces(
     let after = position(&binding, page.cursor.as_deref())?;
     let own = namespace || query.view.as_deref() == Some("mine");
     let filter = people_filter(tx, caller, spaces, (&query, own)).await?;
-    let empty_filter = query.view.as_deref() == Some("waiting") || filter.excludes_all;
     let empty = Vec::new();
     let states = states(&query);
     let mut rows = GoalRepository::builder()
         .connection(tx)
         .build()
         .page(GoalPageQuery {
-            spaces: if empty_filter { &empty } else { spaces },
+            spaces: if filter.excludes_all { &empty } else { spaces },
             states: &states,
             owner: filter.owner,
             pursuers: filter.pursuers.as_deref(),
             health: query.health.as_deref(),
             standing: query.view.as_deref() == Some("repeating"),
+            waiting: query.view.as_deref() == Some("waiting"),
             deadline: query.order.as_deref() == Some("deadline"),
             after,
             limit: page.page_size + 1,
@@ -611,14 +610,7 @@ async fn summaries(
         .build()
         .for_versions(&pairs)
         .await?;
-    let names = words::names(
-        tx,
-        &caller.tenant_id,
-        (&rows, iter::empty()),
-        &terms,
-        &checks,
-    )
-    .await?;
+    let (names, answers) = named_answers(tx, &caller.tenant_id, (&rows, &terms, &checks)).await?;
     let passed = passed_counts(tx, &pairs).await?;
     let slugs = space_slugs(tx, &rows).await?;
     let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
@@ -629,6 +621,10 @@ async fn summaries(
                 .get(&row.id)
                 .ok_or_else(|| anyhow::anyhow!("Missing current goal terms"))?;
             let pursuer = pursuers.remove(&row.id);
+            let reader = (&names, caller.person_id());
+            let (confirmation, _) = confirmation::view(&row, answers.get(&row.id), reader)?;
+            let finished = words::finished(&row, &names)?;
+            let instead = said_instead(&confirmation, finished.as_ref(), &row.state);
             Ok(GoalSummary {
                 id: row.id,
                 key: format_key(KeyKind::Goal, row.number),
@@ -646,6 +642,7 @@ async fn summaries(
                     &row,
                     terms.deadline.as_deref(),
                     (state.read_time().date_naive(), pursuer.is_some()),
+                    instead,
                 )?,
                 checks_passed: checks_passed(
                     passed.get(&row.id).copied().unwrap_or(0),
@@ -657,8 +654,8 @@ async fn summaries(
                 spend: words::spend(words::budget(terms, &names)?),
                 pursuer,
                 update_age: None,
-                confirmation: None,
-                finished: words::finished(&row, &names)?,
+                confirmation,
+                finished,
                 passed_on: words::passed_on(&row, &names)?,
             })
         })
@@ -666,6 +663,45 @@ async fn summaries(
 }
 
 /// How many checks of each goal stand passed.
+async fn check_rows(
+    tx: &DatabaseTransaction,
+    goal: Uuid,
+    version: i64,
+) -> Result<
+    (
+        Vec<space_goal_term_check::Model>,
+        Vec<space_goal_check::Model>,
+    ),
+    GoalError,
+> {
+    let checks = GoalTermCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .at_version(goal, version)
+        .await?;
+    let identities = GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(goal)
+        .await?;
+    Ok((checks, identities))
+}
+
+async fn named_answers(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    (rows, terms, checks): (
+        &[space_goal::Model],
+        &[space_goal_terms::Model],
+        &[space_goal_term_check::Model],
+    ),
+) -> Result<(words::Names, BTreeMap<Uuid, space_person_request::Model>), GoalError> {
+    let mut names = words::names(tx, tenant, (rows, iter::empty()), terms, checks).await?;
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let answers = confirmation::answers(tx, tenant, &ids, &mut names).await?;
+    Ok((names, answers))
+}
+
 async fn passed_counts(
     tx: &DatabaseTransaction,
     pairs: &[(Uuid, i64)],
@@ -745,15 +781,30 @@ fn page_cursor(
     })
 }
 
+/// What a goal reads as in place of a health rule's reason: its wait, or that it was achieved.
+fn said_instead(
+    confirmation: &Option<GoalConfirmation>,
+    finished: Option<&GoalFinished>,
+    state: &str,
+) -> Option<String> {
+    match confirmation {
+        Some(GoalConfirmation::Label { label }) => Some(label.clone()),
+        _ => finished
+            .filter(|_| state == "achieved")
+            .map(|finished| finished.words.clone()),
+    }
+}
+
 async fn render_health(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     row: &space_goal::Model,
     terms: &space_goal_terms::Model,
-    pursued: bool,
+    (pursued, (confirmation, finished)): (bool, (&Option<GoalConfirmation>, Option<&GoalFinished>)),
 ) -> Result<GoalHealth, GoalError> {
     let today = (state.read_time().date_naive(), pursued);
+    let instead = said_instead(confirmation, finished, &row.state);
     if terms.version == row.terms_version {
-        return words::health(row, terms.deadline.as_deref(), today);
+        return words::health(row, terms.deadline.as_deref(), today, instead);
     }
     let current = GoalTermsRepository::builder()
         .connection(tx)
@@ -761,7 +812,7 @@ async fn render_health(
         .at_version(row.id, row.terms_version)
         .await?
         .ok_or(GoalError::NotFound)?;
-    words::health(row, current.deadline.as_deref(), today)
+    words::health(row, current.deadline.as_deref(), today, instead)
 }
 
 fn summary_space(

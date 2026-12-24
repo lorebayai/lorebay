@@ -1319,6 +1319,9 @@ pub(super) fn inactive_goal_reason(
         return None;
     }
     let goal_key = format_key(KeyKind::Goal, goal.number);
+    if goal.state == "achieved" {
+        return Some(super::goals::goal_achieved_reason(&goal_key));
+    }
     let dropper = goal
         .finished_by_person_id
         .and_then(|id| names.get(&id.to_string()))

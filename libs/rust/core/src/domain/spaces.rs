@@ -1349,6 +1349,10 @@ async fn authorize_repeat_in(
             reach_space(handle, caller, slug).await?;
             return Ok(());
         }
+        RepeatAccess::GoalDecision => {
+            return super::goals::authorize_decision_repeat(handle, caller, operation, target)
+                .await;
+        }
         RepeatAccess::GoalOwner => {
             return super::goals::authorize_owner_repeat(handle, caller, target).await;
         }
@@ -1764,6 +1768,7 @@ pub async fn create_space_for_agent(
 
 enum RepeatAccess {
     Export,
+    GoalDecision,
     GoalOwner,
     PersonalContext(super::personal_context::PersonalContextAction),
     Pin,
@@ -1810,6 +1815,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | WriteOperation::ChangeGoalGates
         | WriteOperation::DropGoal
         | WriteOperation::ReopenGoal => Ok(RepeatAccess::GoalOwner),
+        WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal => Ok(RepeatAccess::GoalDecision),
         WriteOperation::AddFinding
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::JoinGoal

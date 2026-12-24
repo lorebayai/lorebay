@@ -1,5 +1,5 @@
 use lorebay_http::ApiTime;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -116,7 +116,7 @@ pub struct CommentVersion {
     pub is_latest: bool,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRef {
     #[schema(value_type = String, format = "uuid")]

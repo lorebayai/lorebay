@@ -13,6 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_names::{agent_name, agent_names};
+use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::knowledge::readable_entries;
@@ -27,21 +28,21 @@ use super::spaces::SpaceIdentity;
 use super::task_verdicts::{VerdictRelayContext, readable_duplicates, verdict_from_row};
 use super::tasks::ParentTask;
 use super::{
-    ApprovalValue, DeclineReason, DuplicateEntryRef, IfNoAnswer, KnowledgeProposalVendor, Page,
-    PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
+    ApprovalValue, DeclineReason, DuplicateEntryRef, GoalText, IfNoAnswer, KnowledgeProposalVendor,
+    Page, PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, TaskKeyword,
 };
 use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
 use crate::entity::{
-    space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_knowledge_version as version, space_person_request,
+    space_agent_approval, space_goal, space_knowledge as entry,
+    space_knowledge_proposal as proposal, space_knowledge_version as version, space_person_request,
     space_request_assignment as assignment, space_request_hold, space_request_relay as relay,
     space_task, space_task_result, space_task_verdict,
 };
 use crate::operation::OperationAccess;
 use crate::repository::pending_attachments;
 use crate::repository::{
-    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository,
+    AgentApprovalRepository, GoalRepository, KnowledgeProposalRepository, KnowledgeRepository,
     KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
     PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
     TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
@@ -55,6 +56,8 @@ use crate::{
 #[serde(untagged)]
 pub enum DecisionBound {
     Agent { agent: String, space: String },
+    Goal { goal: String },
+    GoalRevision { goal: String, revision: i64 },
     Proposal { proposal: String, hash: String },
     ProposalId { proposal: String },
     Task { task: String, version: i64 },
@@ -64,6 +67,7 @@ pub enum DecisionBound {
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(untagged)]
 pub enum RequestWords {
+    Achievement(AchievementWords),
     Approval(ApprovalWords),
     Proposal(ProposalWords),
     Question(QuestionWords),
@@ -92,6 +96,24 @@ pub struct ProposalWordTarget {
     pub kind: String,
     pub id: String,
     pub key: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AchievementWords {
+    pub checks: Vec<AchievementCheck>,
+}
+
+/// One check as the owner confirms it.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AchievementCheck {
+    pub key: String,
+    pub wording: GoalText,
+    /// What the passing finding attached, a line each.
+    pub evidence: Vec<String>,
+    /// Who the passing finding came from.
+    pub source: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -435,6 +457,10 @@ pub struct PersonRequestListItem {
     #[serde(skip)]
     #[builder(default = None)]
     pub(super) opened_by: Option<Uuid>,
+    /// An Achievement request's title as it prints, which its words don't hold.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub(super) achievement_title: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -570,6 +596,7 @@ pub(super) async fn project_requests_at(
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
     let names = people_names(handle.transaction(), tenant, &people).await?;
     let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
+    let goals = request_goals(handle, rows).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
     let agents = request_agents(handle, tenant, rows).await?;
     let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
@@ -592,6 +619,7 @@ pub(super) async fn project_requests_at(
         spaces: &spaces,
         attached: &attached,
         tasks: &tasks,
+        goals: &goals,
         results: &results,
         verdicts: &verdicts,
         decline_tasks: &decline_tasks,
@@ -799,6 +827,7 @@ struct RequestProjection<'a> {
     spaces: &'a HashMap<Uuid, SpaceIdentity>,
     attached: &'a HashMap<Uuid, Vec<Uuid>>,
     tasks: &'a HashMap<Uuid, space_task::Model>,
+    goals: &'a HashMap<Uuid, space_goal::Model>,
     results: &'a HashMap<Uuid, space_task_result::Model>,
     verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
     decline_tasks: &'a HashMap<Uuid, ParentTask>,
@@ -815,11 +844,7 @@ impl RequestProjection<'_> {
         let proposals = self.proposals(row)?;
         let history = self.history(row)?;
         let admission = self.join_admission(row);
-        let may_decide = admission.as_ref().is_some_and(|join| {
-            self.caller.is_some_and(|caller| {
-                !caller.is_agent() && join.waiting_on.iter().any(|id| id == caller.person_id())
-            })
-        });
+        let may_decide = self.may_decide_join(admission.as_ref());
         let asker = self.asker(row)?;
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
@@ -871,6 +896,15 @@ impl RequestProjection<'_> {
             assignments: history,
             created_at: wire_time(row.created_at),
             opened_by: row.opened_by,
+            achievement_title: self.achievement_title(row),
+        })
+    }
+
+    fn may_decide_join(&self, admission: Option<&crate::AgentAdmission>) -> bool {
+        admission.is_some_and(|join| {
+            self.caller.is_some_and(|caller| {
+                !caller.is_agent() && join.waiting_on.iter().any(|id| id == caller.person_id())
+            })
         })
     }
 
@@ -965,14 +999,12 @@ impl RequestProjection<'_> {
     ) -> Vec<RequestDecision> {
         if row.status != "pending" || self.held_spaces(row).next().is_some() {
             Vec::new()
+        } else if row.kind == "achievement" {
+            self.achievement_decisions(row)
         } else if row.kind == "result" {
             self.result_decisions(row)
         } else if row.kind == "knowledge" {
-            proposals
-                .iter()
-                .filter(|proposal| proposal.status == PersonRequestStatus::Pending)
-                .flat_map(|proposal| proposal.decisions.clone())
-                .collect()
+            pending_decisions(proposals)
         } else if may_decide {
             [
                 agent_join_decision(row, "ok_agent", "Approve"),
@@ -1025,11 +1057,64 @@ impl RequestProjection<'_> {
         }
     }
 
+    /// Only the goal's owner confirms it or answers Not yet.
+    fn achievement_decisions(&self, row: &space_person_request::Model) -> Vec<RequestDecision> {
+        let owns = self
+            .goal(row)
+            .zip(self.caller.filter(|caller| !caller.is_agent()))
+            .is_some_and(|(goal, caller)| goal.owner_person_id.to_string() == caller.person_id());
+        if !owns {
+            return Vec::new();
+        }
+        let claimed = AchievementValues::read(row).is_ok_and(|values| values.claimed > 0);
+        let passes = claimed.then(|| DecisionRequiredParts::Name("passes".into()));
+        let confirm = result_decision(
+            "confirm_goal",
+            "Confirm",
+            passes.into_iter().collect(),
+            achievement_bound(row, "confirm_goal"),
+        );
+        let not_yet = result_decision(
+            "not_yet_goal",
+            "Not yet",
+            vec![DecisionRequiredParts::Name("reason".into())],
+            achievement_bound(row, "not_yet_goal"),
+        );
+        vec![
+            RequestDecision {
+                requires_step_up: claimed,
+                ..confirm
+            },
+            not_yet,
+        ]
+    }
+
+    fn goal(&self, row: &space_person_request::Model) -> Option<&space_goal::Model> {
+        row.goal_id.and_then(|id| self.goals.get(&id))
+    }
+
+    fn achievement_title(&self, row: &space_person_request::Model) -> Option<String> {
+        let goal = self.goal(row)?;
+        let key = format_key(KeyKind::Goal, goal.number);
+        let label = row.prompt.as_deref()?;
+        Some(format!("{key} {}: {label}", goal.title))
+    }
+
     fn target(
         &self,
         row: &space_person_request::Model,
         proposals: &[KnowledgeProposal],
     ) -> Option<PersonRequestEntry> {
+        if let Some(goal) = self.goal(row) {
+            return Some(PersonRequestEntry {
+                kind: "goal".into(),
+                id: goal.id.to_string(),
+                key: Some(format_key(KeyKind::Goal, goal.number)),
+                path: String::new(),
+                title: goal.title.clone(),
+                version: Some(row.target_version),
+            });
+        }
         if row.host_kind.is_some() {
             return row
                 .host_target
@@ -1163,6 +1248,8 @@ impl RequestProjection<'_> {
     fn resolution_bound(&self, row: &space_person_request::Model) -> DecisionBound {
         if row.kind == "agent_join" {
             agent_bound(row)
+        } else if row.kind == "achievement" {
+            achievement_bound(row, row.resolution_decision.as_deref().unwrap_or_default())
         } else if row.kind == "result" {
             row.from_task_id.and_then(|id| self.tasks.get(&id)).map_or(
                 DecisionBound::Version {
@@ -1962,6 +2049,33 @@ async fn request_tasks(
     Ok(tasks)
 }
 
+async fn request_goals(
+    handle: OperationHandle<'_>,
+    rows: &[space_person_request::Model],
+) -> Result<HashMap<Uuid, space_goal::Model>, PersonRequestError> {
+    let ids: BTreeSet<_> = rows.iter().filter_map(|row| row.goal_id).collect();
+    Ok(GoalRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_ids(&ids.into_iter().collect::<Vec<_>>())
+        .await?
+        .into_iter()
+        .map(|goal| (goal.id, goal))
+        .collect())
+}
+
+fn achievement_bound(row: &space_person_request::Model, operation: &str) -> DecisionBound {
+    let goal = row.goal_id.map(|id| id.to_string()).unwrap_or_default();
+    if operation == "not_yet_goal" {
+        DecisionBound::Goal { goal }
+    } else {
+        DecisionBound::GoalRevision {
+            goal,
+            revision: row.target_version,
+        }
+    }
+}
+
 fn agent_bound(row: &space_person_request::Model) -> DecisionBound {
     DecisionBound::Agent {
         agent: row
@@ -2011,6 +2125,14 @@ fn request_decision(operation: &str, label: &str, version: i64) -> RequestDecisi
     }
 }
 
+fn pending_decisions(proposals: &[KnowledgeProposal]) -> Vec<RequestDecision> {
+    proposals
+        .iter()
+        .filter(|proposal| proposal.status == PersonRequestStatus::Pending)
+        .flat_map(|proposal| proposal.decisions.clone())
+        .collect()
+}
+
 fn result_decision(
     operation: &str,
     label: &str,
@@ -2031,6 +2153,9 @@ fn request_words(
     row: &space_person_request::Model,
 ) -> Result<Option<RequestWords>, PersonRequestError> {
     let words = match row.kind.as_str() {
+        "achievement" => RequestWords::Achievement(AchievementWords {
+            checks: AchievementValues::read(row)?.checks,
+        }),
         "question" => RequestWords::Question(QuestionWords {
             question: row.prompt.clone().unwrap_or_default(),
             options: serde_json::from_value(row.options.clone().unwrap_or_else(|| json!([])))
@@ -2289,6 +2414,7 @@ pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {
 fn request_wire_verb(kind: &str) -> &'static str {
     match kind {
         "agent_join" | "approval" => "approve",
+        "achievement" => "decide",
         "question" => "answer",
         "knowledge" | "result" => "review",
         _ => "review",

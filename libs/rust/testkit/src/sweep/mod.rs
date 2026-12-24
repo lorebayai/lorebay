@@ -238,6 +238,8 @@ macro_rules! isolation_sweep {
             ChangeGoal => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}"),
             ChangeGoalGates => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates"),
             DropGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop"),
+            ConfirmGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/confirm"),
+            NotYetGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet"),
             AddFinding => $crate::IsolationWriteDriver::Tool("add_finding"),
             JoinGoal => $crate::IsolationWriteDriver::Tool("join_goal"),
             PursueGoal => $crate::IsolationWriteDriver::Tool("pursue_goal"),

@@ -1,3 +1,5 @@
+use std::io::{self, IsTerminal, Write};
+
 use chrono::{DateTime, NaiveDate};
 use clap::ArgMatches;
 use lorebay_types::is_reserved;
@@ -11,13 +13,16 @@ use crate::args::{
     GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalReference, GoalSet, OutputMode,
     Page,
 };
-use crate::constants::{CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, VALIDATION_FAILED};
+use crate::constants::{
+    CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, VALIDATION_FAILED,
+};
 use crate::credentials::{Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
 use crate::output::{self, Outcome, Render};
 use crate::writes::WriteKey;
 
+use super::context::confirm_or_preview;
 use super::records::{self, RecordKind};
 use super::space_members;
 use super::{Listing, api_path, display_value, page_outcome, read_page, spaces};
@@ -33,6 +38,14 @@ pub(super) async fn run(
             change(store, *options, goal_matches(matches, "change")?).await
         }
         GoalCommand::Check(options) => check(store, options).await,
+        GoalCommand::Confirm { target, yes } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            confirm((&space, &goal), None, (yes, mode)).await
+        }
+        GoalCommand::NotYet { target, reason } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            not_yet((&space, &goal), None, &reason).await
+        }
         GoalCommand::Drop {
             target,
             reason,
@@ -50,18 +63,7 @@ pub(super) async fn run(
             let body = json!({"reason": reason});
             pursuit_write(store, &target, "release", Some(&body)).await
         }
-        GoalCommand::Reopen(target) => {
-            let (space, goal) = goal_named(store, &target).await?;
-            let body = Http::new()?
-                .authorized(
-                    &space.session,
-                    Method::POST,
-                    &space.path(&[GOALS, &goal, "reopen"])?,
-                    None,
-                )
-                .await?;
-            Ok(terms_outcome(body, None))
-        }
+        GoalCommand::Reopen(target) => reopen(store, &target).await,
         GoalCommand::List {
             space,
             filters,
@@ -414,6 +416,15 @@ async fn change_gates(store: &Store, options: GoalGate, matches: &ArgMatches) ->
     ))
 }
 
+async fn reopen(store: &Store, target: &GoalReference) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    let path = space.path(&[GOALS, &goal, "reopen"])?;
+    let body = Http::new()?
+        .authorized(&space.session, Method::POST, &path, None)
+        .await?;
+    Ok(terms_outcome(body, None))
+}
+
 async fn drop_goal(
     space: &Space,
     goal: &str,
@@ -475,6 +486,170 @@ async fn drop_goal(
         body,
         GoalLines::builder().lines(lines).build(),
     ))
+}
+
+/// What the call without confirmation answers: the preview, or what the confirmation waits for.
+enum Previewed {
+    Ready(Value),
+    Waiting(Value),
+}
+
+/// Previews what confirming a goal achieved does, asks, then confirms it.
+pub(super) async fn confirm(
+    (space, goal): (&Space, &str),
+    request: Option<&str>,
+    (yes, mode): (bool, OutputMode),
+) -> Result<Outcome> {
+    let store = &space.session.store;
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let result = confirm_bound((space, goal), request, (yes, mode), &write).await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result
+}
+
+/// Binds the previewed revision to the write, so a retry sends what was confirmed.
+async fn confirm_bound(
+    (space, goal): (&Space, &str),
+    request: Option<&str>,
+    (yes, mode): (bool, OutputMode),
+    write: &WriteKey,
+) -> Result<Outcome> {
+    let store = &space.session.store;
+    let http = Http::new()?;
+    let target = match write.target(store).await? {
+        Some(target) => target,
+        None => {
+            let current = http
+                .authorized(
+                    &space.session,
+                    Method::GET,
+                    &space.path(&[GOALS, goal])?,
+                    None,
+                )
+                .await?;
+            let id = current["id"]
+                .as_str()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                .ok_or_else(invalid_response)?;
+            let preview = match previewed(&http, space, (&id.to_string(), request)).await? {
+                Previewed::Ready(preview) => preview,
+                Previewed::Waiting(body) => return Ok(goal_outcome(body, Vec::new())),
+            };
+            print_confirm_preview(&preview, mode, yes)?;
+            let revision = preview[0]["revision"]
+                .as_i64()
+                .ok_or_else(invalid_response)?;
+            confirm_or_preview("Confirm", goal, preview, yes, mode)?;
+            let observed = WriteTarget::builder().id(id).version(Some(revision));
+            write.bind_target(store, observed.build()).await?
+        }
+    };
+    let path = space.path(&[GOALS, &target.id.to_string(), "confirm"])?;
+    let input = json!({"request": request, "revision": target.version, "confirm": true});
+    let body = http
+        .authorized_write(&space.session, (Method::POST, &path), &input, write)
+        .await?;
+    let mut lines = vec![record_line(&body)];
+    if let Some(words) = body["finished"]["words"].as_str() {
+        lines.push(words.to_owned());
+    }
+    Ok(goal_outcome(body, lines))
+}
+
+async fn previewed(
+    http: &Http,
+    space: &Space,
+    (goal, request): (&str, Option<&str>),
+) -> Result<Previewed> {
+    let result = http
+        .authorized_without_key(
+            &space.session,
+            Method::POST,
+            &space.path(&[GOALS, goal, "confirm"])?,
+            Some(&json!({"request": request, "confirm": false})),
+        )
+        .await;
+    match result {
+        Err(Failure::Server { body, .. })
+            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
+        {
+            Ok(Previewed::Ready(body["preview"].clone()))
+        }
+        Err(error) => Err(error),
+        Ok(body) if body["outcome"] == OUTCOME_WAITING => Ok(Previewed::Waiting(body)),
+        Ok(_) => Err(invalid_response()),
+    }
+}
+
+/// Lists each check with what it rests on, then what confirming does.
+fn print_confirm_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result<()> {
+    if matches!(mode, OutputMode::Json) {
+        if yes || io::stdin().is_terminal() {
+            writeln!(io::stderr().lock(), "{}", json!({"preview": preview}))?;
+        }
+        return Ok(());
+    }
+    let mut lines = Vec::new();
+    for check in preview[0]["checks"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "{} · {} · {}",
+            display_value(&check["key"]),
+            display_value(&check["wording"]),
+            display_value(&check["state_line"])
+        ));
+        lines.push(format!("  {}", display_value(&check["source"])));
+        for evidence in check["evidence"].as_array().into_iter().flatten() {
+            let mut line = format!("  {}", display_value(&evidence["label"]));
+            if let Some(attached) = evidence["attached"].as_str() {
+                line.push_str(&format!(" · {attached}"));
+            }
+            lines.push(line);
+        }
+        if let Some(claim) = check["corroboration"].as_str() {
+            lines.push(format!("  {claim}"));
+        }
+    }
+    let effects: Vec<_> = preview[0]["effects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !effects.is_empty() {
+        lines.push(format!("{}.", effects.join(", ")));
+    }
+    let mut stdout = io::stdout().lock();
+    for line in lines {
+        writeln!(stdout, "{}", output::safe(&line))?;
+    }
+    Ok(())
+}
+
+/// Answers that a goal isn't achieved yet.
+pub(super) async fn not_yet(
+    (space, goal): (&Space, &str),
+    request: Option<&str>,
+    reason: &str,
+) -> Result<Outcome> {
+    let path = space.path(&[GOALS, goal, "not-yet"])?;
+    let input = json!({"request": request, "reason": reason});
+    let body = Http::new()?
+        .authorized(&space.session, Method::POST, &path, Some(&input))
+        .await?;
+    let mut lines = vec![record_line(&body)];
+    lines.extend(not_yet_line(&body));
+    Ok(goal_outcome(body, lines))
+}
+
+fn not_yet_line(body: &Value) -> Option<String> {
+    let words = body["confirmation"]["not_yet"]["words"].as_str()?;
+    Some(words.to_owned())
+}
+
+fn goal_outcome(body: Value, lines: Vec<String>) -> Outcome {
+    Outcome::new(body, GoalLines::builder().lines(lines).build())
 }
 
 /// Starts or ends an agent's work on a goal, or joins it as verifying.
@@ -966,7 +1141,7 @@ fn record_line(body: &Value) -> String {
     )
 }
 
-fn attributed_text(value: &Value) -> String {
+pub(super) fn attributed_text(value: &Value) -> String {
     value["parts"]
         .as_array()
         .into_iter()
@@ -1008,6 +1183,7 @@ fn goal_lines(body: &Value) -> Vec<String> {
     for fired in body["health"]["fired"].as_array().into_iter().flatten() {
         lines.push(health_line(fired));
     }
+    lines.extend(not_yet_line(body));
     lines.extend(pursuit_line(body));
     lines.extend(verifier_lines(body));
     if !body["passed_on"].is_null() {

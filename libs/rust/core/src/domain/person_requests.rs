@@ -1006,6 +1006,7 @@ pub(super) fn new_parent(
         reverses_decision: None,
         from_task_id: task,
         open_task_id: task.filter(|_| agent.is_some()),
+        goal_id: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,

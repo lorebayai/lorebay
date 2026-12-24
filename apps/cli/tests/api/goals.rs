@@ -521,6 +521,66 @@ async fn goal_change_gate_drop_and_reopen_from_the_terminal() {
     assert_goal_current(&server, &space, 5, "active").await;
 }
 
+#[tokio::test]
+async fn goal_confirm_and_not_yet_from_the_terminal() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let first = pass_and_read_request(&server, &space).await;
+    let refused = goal_command(&server, &space, "confirm", &[]).await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("C-1 · Ready · "));
+    assert_eq!(pass_and_read_request(&server, &space).await, first);
+    let answered = goal_command(&server, &space, "not-yet", &["--reason", "No EU page"]).await;
+    assert_success(&answered);
+    assert!(String::from_utf8_lossy(&answered.stdout).contains("said not yet: 'No EU page'"));
+    let second = pass_and_read_request(&server, &space).await;
+    let args = [
+        "request",
+        "not-yet",
+        &second,
+        "--reason",
+        "Still none",
+        "--space",
+        &space,
+    ];
+    let answered = server.run(&args).await;
+    assert_success(&answered);
+    assert!(String::from_utf8_lossy(&answered.stdout).contains("said not yet: 'Still none'"));
+    let third = pass_and_read_request(&server, &space).await;
+    let args = ["request", "confirm", &third, "--yes", "--space", &space];
+    let confirmed = server.run(&args).await;
+    assert_success(&confirmed);
+    assert!(String::from_utf8_lossy(&confirmed.stdout).contains(" · Achieved · "));
+    assert_success(&goal_command(&server, &space, "reopen", &[]).await);
+    pass_and_read_request(&server, &space).await;
+    let confirmed = goal_command(&server, &space, "confirm", &["--yes"]).await;
+    assert_success(&confirmed);
+    assert!(String::from_utf8_lossy(&confirmed.stdout).contains("confirmed by "));
+}
+
+/// Passes C-1 when the goal isn't waiting yet, and gives the open request's key.
+async fn pass_and_read_request(server: &Server, space: &str) -> String {
+    let path = format!("{}/goals/G-1", space_path(space));
+    if get(server, &path).await["waiting"][0].is_null() {
+        let flags = [
+            "C-1",
+            "--pass",
+            "--evidence",
+            "https://ci.example.com/runs/1",
+        ];
+        let goal = get(server, &path).await;
+        let wording = goal["terms"]["checks"][0]["wording_version"].to_string();
+        let mut flags = flags.to_vec();
+        flags.extend_from_slice(&["--wording-version", &wording]);
+        assert_success(&goal_command(server, space, "check", &flags).await);
+    }
+    let goal = get(server, &path).await;
+    goal["waiting"][0]["request"]["key"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
 async fn goal_command(server: &Server, space: &str, verb: &str, flags: &[&str]) -> Output {
     let mut args = vec!["goal", verb, "G-1", "--space", space];
     args.extend_from_slice(flags);

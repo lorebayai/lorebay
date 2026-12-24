@@ -77,6 +77,29 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
             .await
     }
 
+    /// The checks' failures that counted and claimed passes with evidence, newest first.
+    pub async fn claims_and_failures(&self, checks: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if checks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let evidence = Condition::any()
+            .add(Column::EvidenceLink.is_not_null())
+            .add(Column::EvidenceNote.is_not_null());
+        let claim = Condition::all()
+            .add(Column::Verdict.eq("passed"))
+            .add(Column::Independent.eq(false))
+            .add(evidence);
+        let failure = Condition::all()
+            .add(Column::Verdict.eq("failed"))
+            .add(Column::SetsState.eq(true));
+        Entity::find()
+            .filter(Column::CheckId.is_in(checks.iter().copied()))
+            .filter(Condition::any().add(claim).add(failure))
+            .order_by_desc(Column::Number)
+            .all(self.connection)
+            .await
+    }
+
     /// Each check's newest `shown` entries on wordings up to `version`, newest first.
     pub async fn recent(
         &self,

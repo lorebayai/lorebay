@@ -267,6 +267,12 @@ pub async fn withdraw_person_request(
     if parent.kind == "result" {
         return Err(invalid("request", "Result requests cannot be withdrawn."));
     }
+    if parent.kind == "achievement" {
+        return Err(invalid(
+            "request",
+            "Achievement requests cannot be withdrawn.",
+        ));
+    }
     let request_id = parent.id.to_string();
     let space = parent.space_id.map(|id| id.to_string());
     let item = ItemRef::Id(&request_id);

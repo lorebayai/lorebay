@@ -108,7 +108,7 @@ pub(super) fn derive(facts: HealthFacts<'_>, today: NaiveDate, now: DateTime<Utc
 pub(super) fn for_goal(
     row: &space_goal::Model,
     terms: &space_goal_terms::Model,
-    latest: Option<&space_goal_pursuit::Model>,
+    (latest, waiting): (Option<&space_goal_pursuit::Model>, bool),
     standings: &[CheckStanding],
     now: DateTime<Utc>,
 ) -> Derived {
@@ -126,7 +126,8 @@ pub(super) fn for_goal(
                 .deadline
                 .as_deref()
                 .and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()),
-            unpursued_since,
+            // A goal that waits for its owner needs no agent.
+            unpursued_since: unpursued_since.filter(|_| !waiting),
             standings,
         },
         now.date_naive(),

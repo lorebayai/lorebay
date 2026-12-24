@@ -156,6 +156,34 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    /// The goal's open or last answered Achievement request, locked.
+    pub async fn lock_latest_achievement(&self, goal_id: Uuid) -> Result<Option<Model>, DbErr> {
+        let mut query = latest_achievements(Column::GoalId.eq(goal_id));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.one(self.connection).await
+    }
+
+    /// Each goal's open or last answered Achievement request.
+    pub async fn latest_achievements_for_goals(
+        &self,
+        goal_ids: &[Uuid],
+    ) -> Result<BTreeMap<Uuid, Model>, DbErr> {
+        let mut latest = BTreeMap::new();
+        for chunk in goal_ids.chunks(500) {
+            let rows = latest_achievements(Column::GoalId.is_in(chunk.iter().copied()))
+                .all(self.connection)
+                .await?;
+            for row in rows {
+                if let Some(goal_id) = row.goal_id {
+                    latest.entry(goal_id).or_insert(row);
+                }
+            }
+        }
+        Ok(latest)
+    }
+
     pub async fn latest_result_for_task_version(
         &self,
         task_id: Uuid,
@@ -436,7 +464,8 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     .add(Column::Id.in_subquery(joins))
                     .add(
                         Condition::all()
-                            .add(Column::Kind.ne("agent_join"))
+                            // A goal's confirmation outlasts the agent whose finding asked for it.
+                            .add(Column::Kind.is_not_in(["achievement", "agent_join"]))
                             .add(Column::FromTaskId.is_null())
                             .add(Column::RequesterAgentId.is_in(agents.iter().copied()))
                             .add(Column::SpaceId.is_not_null())
@@ -931,6 +960,15 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         };
         found.try_get_by_index(0)
     }
+}
+
+fn latest_achievements(goals: SimpleExpr) -> sea_orm::Select<Entity> {
+    Entity::find()
+        .filter(goals)
+        .filter(Column::Kind.eq("achievement"))
+        .filter(Column::Status.is_in(["pending", "resolved"]))
+        .order_by_desc(Column::CreatedAt)
+        .order_by_desc(Column::Id)
 }
 
 fn resolved_agent_requests_query(tenant: Uuid) -> sea_orm::Select<Entity> {

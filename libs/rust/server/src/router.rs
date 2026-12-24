@@ -11,8 +11,8 @@ use axum::routing::any;
 use axum::{Extension, Router};
 use lorebay_auth::{MCP_SURFACE, SecondStepRoute, WEB_API_SURFACE};
 use lorebay_core::{
-    FIGURES_SURFACE, HOME_SURFACE, OVERVIEW_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE,
-    SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE,
+    ACHIEVEMENT_REQUESTS_SURFACE, FIGURES_SURFACE, HOME_SURFACE, OVERVIEW_SURFACE, PINS_SURFACE,
+    PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE,
 };
 use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
@@ -440,7 +440,7 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 
 fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut routes = lorebay_auth::routes()
-        .merge(gate_entry_comments(lorebay_web_api::routes(), state))
+        .merge(document_routes(state, listener))
         .merge(gate_feed(lorebay_web_api::feed_routes(), state))
         .merge(cli_step_routes(state))
         .merge(search_routes(state))
@@ -482,6 +482,31 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     routes = routes.merge(browser_session_routes(state, listener));
     let routes = routes.layer(from_fn_with_state(state.clone(), delivery::attach_delivery));
     gate(routes, state, WEB_API_SURFACE, Some(WEB_API_SURFACE))
+}
+
+/// The shared document routes, without those of surfaces that are off.
+fn document_routes(state: &AppState, listener: Listener) -> Router<AppState> {
+    let mounted = match listener {
+        Listener::Internal => "/v1".to_owned(),
+        Listener::Public => join(&state.bases.api, "/v1"),
+    };
+    let decision = |path| {
+        MethodSurface::builder()
+            .method(Method::POST)
+            .path(path)
+            .surface(ACHIEVEMENT_REQUESTS_SURFACE)
+            .build()
+    };
+    gate_methods(
+        gate_entry_comments(lorebay_web_api::routes(), state),
+        state,
+        &mounted,
+        vec![
+            decision("/namespaces/{namespace}/spaces/{space}/goals/{goal}/confirm"),
+            decision("/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet"),
+        ],
+        Some(WEB_API_SURFACE),
+    )
 }
 
 fn internal_web_api_routes(state: &AppState) -> Router<AppState> {

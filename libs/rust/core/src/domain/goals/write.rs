@@ -193,6 +193,7 @@ async fn insert_terms(
                 .and_then(|b| b.words.as_deref())
                 .map(|s| quoted(s, caller))),
             gates: Set(gates),
+            reopened_from_achieved: Set(false),
             made_by_person_id: Set(require_stored_id(caller.person_id())?),
             made_channel: Set(channel(caller).into()),
             made_at: Set(now),

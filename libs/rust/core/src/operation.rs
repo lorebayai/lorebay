@@ -433,6 +433,7 @@ pub const FIGURES_SURFACE: Surface = Surface("figures");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
+pub const ACHIEVEMENT_REQUESTS_SURFACE: Surface = Surface("achievement_requests");
 
 // Searches that may run at once: SQLite serves every read and write on one connection.
 const SEARCH_SLOTS: usize = 2;
@@ -3016,6 +3017,7 @@ pub enum WriteOperation {
     ChangeTenant,
     ClaimTask,
     CompleteAgentFile,
+    ConfirmGoal,
     CreateAccount,
     CreateAgentSignIn,
     CreateCliSignIn,
@@ -3068,6 +3070,7 @@ pub enum WriteOperation {
     MovePin,
     NotMeKnowledge,
     NotMeRequest,
+    NotYetGoal,
     OkAgent,
     PassPersonRequest,
     ProposePersonalContext,

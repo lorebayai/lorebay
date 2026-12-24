@@ -16,8 +16,8 @@ use crate::args::{
     PersonRequestStatus,
 };
 use crate::constants::{
-    AGENT_NOT_WAITING, CLI_CANCELLED, CODE, NAMESPACES, OUTCOME_WAITING, REQUEST_ALREADY_DECIDED,
-    REQUEST_ALREADY_STALE, REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP,
+    AGENT_NOT_WAITING, CLI_CANCELLED, CLI_USAGE, CODE, NAMESPACES, OUTCOME_WAITING,
+    REQUEST_ALREADY_DECIDED, REQUEST_ALREADY_STALE, REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP,
 };
 use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
 use crate::error::{Failure, Result};
@@ -26,6 +26,7 @@ use crate::login::launch_browser;
 use crate::output::{self, Field, Fields, Outcome, Render};
 use crate::writes::WriteKey;
 
+use super::goals;
 use super::knowledge::entry_named;
 use super::records::{self, RecordKind};
 use super::request_words::{change_field, words_fields};
@@ -75,17 +76,19 @@ pub(super) async fn run(
             duplicate_of,
             text,
         } => {
-            let named = records::named(
-                store,
-                space.as_deref(),
-                &person_request,
-                RecordKind::Request,
-            )
-            .await?;
             let input = decline_input(reason, duplicate_of, text);
-            let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
-            decide_request(store, (&place, &key), "decline", input, current).await
+            decline(store, (space.as_deref(), &person_request), input).await
         }
+        PersonRequestCommand::Confirm {
+            space,
+            person_request,
+            yes,
+        } => confirm_asked(store, (space.as_deref(), &person_request), (yes, mode)).await,
+        PersonRequestCommand::NotYet {
+            space,
+            person_request,
+            reason,
+        } => answer_not_yet(store, (space.as_deref(), &person_request), &reason).await,
         PersonRequestCommand::List {
             space: Some(space),
             status,
@@ -221,6 +224,59 @@ async fn placed(
         _ => place,
     };
     Ok((place, key, Some(current)))
+}
+
+/// The goal an Achievement request asks about, with its space and the request's ID.
+async fn decline(
+    store: &Store,
+    (space, person_request): (Option<&str>, &str),
+    input: Value,
+) -> Result<Outcome> {
+    let named = records::named(store, space, person_request, RecordKind::Request).await?;
+    let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
+    decide_request(store, (&place, &key), "decline", input, current).await
+}
+
+async fn confirm_asked(
+    store: &Store,
+    (space, person_request): (Option<&str>, &str),
+    (yes, mode): (bool, OutputMode),
+) -> Result<Outcome> {
+    let (space, goal, id) = asked_goal(store, space, person_request).await?;
+    goals::confirm((&space, &goal), Some(&id), (yes, mode)).await
+}
+
+async fn answer_not_yet(
+    store: &Store,
+    (space, person_request): (Option<&str>, &str),
+    reason: &str,
+) -> Result<Outcome> {
+    let (space, goal, id) = asked_goal(store, space, person_request).await?;
+    goals::not_yet((&space, &goal), Some(&id), reason).await
+}
+
+async fn asked_goal(
+    store: &Store,
+    supplied: Option<&str>,
+    reference: &str,
+) -> Result<(Space, String, String)> {
+    let named = records::named(store, supplied, reference, RecordKind::Request).await?;
+    let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
+    let current = match current {
+        Some(current) => current,
+        None => place.read(&key).await?,
+    };
+    let goal = current["target"]["id"]
+        .as_str()
+        .filter(|_| current["target"]["kind"] == "goal");
+    let (RequestPlace::Space(space), Some(goal), Some(id)) = (place, goal, current["id"].as_str())
+    else {
+        return Err(Failure::local(
+            CLI_USAGE,
+            format!("{key} doesn't ask you to confirm a goal."),
+        ));
+    };
+    Ok((space, goal.to_owned(), id.to_owned()))
 }
 
 pub(super) async fn show(space: &Space, person_request: &str) -> Result<Outcome> {

@@ -861,6 +861,7 @@ fn new_request(
         reverses_decision: None,
         from_task_id: task.as_ref().map(|task| task.id),
         open_task_id: None,
+        goal_id: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,
