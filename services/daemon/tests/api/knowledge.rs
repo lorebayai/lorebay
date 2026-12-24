@@ -477,8 +477,8 @@ async fn read_knowledge_version_returns_deletion_version() {
     assert_eq!(deleted["state"], "in_force");
     assert_eq!(prior, deleted);
     assert_eq!(prior["kind"], "deletion");
-    assert_eq!(prior["applied_by"], "alice");
-    assert!(prior["applied_at"].is_string());
+    assert_eq!(prior["provenance"]["written_by"]["person"]["name"], "alice");
+    assert!(prior["provenance"]["at"].is_string());
     assert!(prior["summary"].is_null());
     assert!(prior["content"].is_null());
     assert_eq!(read(&server, &owner, &format!("{target}?r=1")).await, first);
@@ -513,8 +513,9 @@ async fn roll_back_knowledge_entry_adds_version_copying_prior_content() {
     assert_eq!(rolled["version"], 4);
     assert_eq!(rolled["content"], first["content"]);
     assert_eq!(rolled["summary"], first["summary"]);
-    assert_eq!(rolled["applied_by"], "bob");
-    assert!(rolled["applied_at"].as_str().unwrap() >= third["applied_at"].as_str().unwrap());
+    assert_eq!(rolled["provenance"]["written_by"]["person"]["name"], "bob");
+    let at = |entry: &Value| entry["provenance"]["at"].as_str().unwrap().to_owned();
+    assert!(at(&rolled) >= at(&third));
     assert_eq!(read(&server, &owner, &by_key(&key)).await, rolled);
     for (version, expected) in [(1, first.clone()), (2, second), (3, third)] {
         assert_eq!(
@@ -741,8 +742,11 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
     assert_eq!(created["path"], "deploy/Guide.md");
     assert_eq!(created["summary"], "Summary");
     assert_eq!(created["content"], "Content");
-    assert_eq!(created["applied_by"], "alice");
-    assert!(created["applied_at"].is_string());
+    assert_eq!(
+        created["provenance"]["written_by"]["person"]["name"],
+        "alice"
+    );
+    assert!(created["provenance"]["at"].is_string());
     assert_eq!(
         read(&server, &owner, &by_key(&knowledge_key(1))).await,
         created
@@ -780,7 +784,10 @@ async fn contributor_knowledge_writes_open_proposals_and_owner_writes_stay_direc
 
     space_member(&server, &owner, Method::PATCH, "admin").await;
     let admin_direct = seed(&server, &bob, "AdminDirect").await;
-    assert_eq!(admin_direct["applied_by"], "bob");
+    assert_eq!(
+        admin_direct["provenance"]["written_by"]["person"]["name"],
+        "bob"
+    );
     assert_rule_permissions(
         &server,
         &owner,
@@ -1697,7 +1704,10 @@ async fn change_knowledge_entry_adds_version_that_readers_see() {
         ]))
     );
     assert_eq!(changed["summary"], "New summary");
-    assert_eq!(changed["applied_by"], "alice");
+    assert_eq!(
+        changed["provenance"]["written_by"]["person"]["name"],
+        "alice"
+    );
     assert_eq!(
         read(&server, &agent, &by_key(&knowledge_key(1))).await,
         changed
@@ -1815,7 +1825,7 @@ async fn move_knowledge_entry_keeps_key_and_adds_content_version() {
     assert_eq!(changed["key"], first["key"]);
     assert_eq!(changed["version"], 2);
     assert_eq!(changed["content"], first["content"]);
-    assert!(changed["applied_at"].as_str() >= first["applied_at"].as_str());
+    assert!(changed["provenance"]["at"].as_str() >= first["provenance"]["at"].as_str());
     assert_eq!(
         read(&server, &owner, &by_key(&knowledge_key(1))).await,
         changed
@@ -1968,8 +1978,11 @@ async fn read_knowledge_entry_returns_deletion_when_person_reads_deleted_entry()
     let (server, owner) = setup().await;
     seed(&server, &owner, "Guide").await;
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
-    assert_eq!(deleted["applied_by"], "alice");
-    assert!(deleted["applied_at"].is_string());
+    assert_eq!(
+        deleted["provenance"]["written_by"]["person"]["name"],
+        "alice"
+    );
+    assert!(deleted["provenance"]["at"].is_string());
     assert_eq!(deleted["summary"], Value::Null);
     assert_eq!(deleted["content"], Value::Null);
     assert_eq!(

@@ -301,7 +301,10 @@ pub async fn confirm_deletion(server: &Server, space: &str, mode: &str, entry: &
     assert_eq!(latest["version"], 2);
     assert_eq!(latest["content"], json!(null));
     assert_eq!(latest["summary"], json!(null));
-    assert_eq!(latest["applied_by"], server.username);
+    assert_eq!(
+        latest["provenance"]["written_by"]["person"]["name"],
+        server.username
+    );
     if mode == "json" {
         assert_eq!(done_body(&deleted), latest);
     } else {

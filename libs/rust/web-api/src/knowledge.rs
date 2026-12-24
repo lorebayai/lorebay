@@ -8,13 +8,15 @@ use axum::{Json, Router};
 use lorebay_core::{
     CallOperation, Caller, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES,
     KNOWLEDGE_NAME_MAX_CHARACTERS, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
-    KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeTarget, KnowledgeVersion,
-    KnowledgeVersionKind, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
-    PROPOSAL_RATIONALE_MAX_CHARACTERS, SubmittedPersonRequest, VersionedKnowledgeTarget,
-    change_knowledge_entry, create_knowledge_entry, delete_knowledge_entry, entry_comment_address,
-    list_knowledge, list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
-    read_knowledge_entry_by_id, read_knowledge_version, read_space, read_submitted_person_requests,
-    resolve_knowledge_target_id, roll_back_knowledge_entry,
+    KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeProposalVendor,
+    KnowledgeProvenance, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
+    KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
+    PROPOSAL_RATIONALE_MAX_CHARACTERS, PersonRequestPerson, SubmittedPersonRequest,
+    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
+    delete_knowledge_entry, entry_comment_address, list_knowledge, list_knowledge_versions,
+    move_knowledge_entry, read_knowledge_entry, read_knowledge_entry_by_id, read_knowledge_version,
+    read_space, read_submitted_person_requests, resolve_knowledge_target_id,
+    roll_back_knowledge_entry,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -36,7 +38,7 @@ use crate::person_requests::SubmittedBatchResponse;
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 use crate::tasks::TaskSpaceResponse;
-use crate::times::{api_time, optional_time};
+use crate::times::api_time;
 
 mod not_me;
 pub(crate) use not_me::{__path_not_me, not_me};
@@ -148,6 +150,39 @@ pub(crate) struct KnowledgeListItemResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeProvenanceResponse {
+    #[schema(required = true)]
+    written_by: Option<KnowledgeWriterResponse>,
+    #[schema(required = true)]
+    approved_by: Option<PersonRequestPerson>,
+    at: ApiTime,
+    #[schema(required = true)]
+    channel: Option<String>,
+    #[schema(required = true)]
+    mark: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeWriterResponse {
+    person: PersonRequestPerson,
+    #[schema(required = true)]
+    agent: Option<KnowledgeWriterAgentResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeWriterAgentResponse {
+    id: String,
+    name: String,
+    /// The mark of the tool the agent runs in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    vendor: Option<KnowledgeProposalVendor>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeEntryResponse {
     space: Option<TaskSpaceResponse>,
     rule: bool,
@@ -168,13 +203,7 @@ pub(crate) struct KnowledgeEntryResponse {
     #[schema(required = true)]
     content: Option<String>,
     #[schema(required = true)]
-    applied_by: Option<String>,
-    #[schema(required = true)]
-    applied_at: Option<ApiTime>,
-    #[builder(default = None)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    approval_mark: Option<String>,
+    provenance: Option<KnowledgeProvenanceResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -183,14 +212,9 @@ pub(crate) struct KnowledgeVersionResponse {
     rule: bool,
     version: i64,
     kind: ApiKnowledgeVersionKind,
-    applied_by: String,
-    applied_at: ApiTime,
+    provenance: KnowledgeProvenanceResponse,
     #[schema(required = true)]
     request_key: Option<String>,
-    #[builder(default = None)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    approval_mark: Option<String>,
     #[schema(required = true)]
     not_me: Option<lorebay_core::NotMe>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -249,6 +273,39 @@ impl TryFrom<ChangeRequest> for KnowledgeChanges {
     }
 }
 
+impl TryFrom<KnowledgeProvenance> for KnowledgeProvenanceResponse {
+    type Error = ApiProblem;
+
+    fn try_from(provenance: KnowledgeProvenance) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .written_by(provenance.written_by.map(Into::into))
+            .approved_by(provenance.approved_by)
+            .at(api_time(provenance.at)?)
+            .channel(provenance.channel)
+            .mark(provenance.mark)
+            .build())
+    }
+}
+
+impl From<KnowledgeWriter> for KnowledgeWriterResponse {
+    fn from(writer: KnowledgeWriter) -> Self {
+        Self::builder()
+            .person(writer.person)
+            .agent(writer.agent.map(Into::into))
+            .build()
+    }
+}
+
+impl From<KnowledgeWriterAgent> for KnowledgeWriterAgentResponse {
+    fn from(agent: KnowledgeWriterAgent) -> Self {
+        Self::builder()
+            .id(agent.id)
+            .name(agent.name)
+            .vendor(agent.vendor.map(|mark| *mark))
+            .build()
+    }
+}
+
 impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
     type Error = ApiProblem;
 
@@ -270,9 +327,12 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             })
             .summary(entry.summary)
             .content(entry.content)
-            .applied_by(entry.applied_by)
-            .applied_at(optional_time(entry.applied_at)?)
-            .approval_mark(entry.approval_mark)
+            .provenance(
+                entry
+                    .provenance
+                    .map(KnowledgeProvenanceResponse::try_from)
+                    .transpose()?,
+            )
             .build())
     }
 }
@@ -285,12 +345,10 @@ impl TryFrom<KnowledgeVersion> for KnowledgeVersionResponse {
             .rule(version.rule)
             .version(version.version)
             .kind(version.kind)
-            .applied_by(version.applied_by)
-            .applied_at(api_time(version.applied_at)?)
+            .provenance(KnowledgeProvenanceResponse::try_from(version.provenance)?)
             .not_me(version.not_me)
             .taken_back(version.taken_back)
             .request_key(version.request_key)
-            .approval_mark(version.approval_mark)
             .build())
     }
 }

@@ -53,8 +53,8 @@ pub async fn read_entry_version(server: &Server, space: &str, entry: &str, versi
 
 pub async fn assert_history_pages(server: &Server, space: &str, entry: &str, versions: &[Value]) {
     let expected: Vec<_> = versions.iter().rev().map(|version| json!({
-        "version":version["version"],"kind":version["kind"],"rule":version["rule"],"applied_by":version["applied_by"],
-        "applied_at":version["applied_at"],"request_key":null,"not_me":null,
+        "version":version["version"],"kind":version["kind"],"rule":version["rule"],"provenance":version["provenance"],
+        "request_key":null,"not_me":null,
     })).collect();
     for mode in ["human", "json"] {
         let mut output = server
@@ -68,14 +68,15 @@ pub async fn assert_history_pages(server: &Server, space: &str, entry: &str, ver
             if mode == "json" {
                 assert_eq!(list_items(&output), chunk);
             } else {
-                let mut text = "Version\tKind\tApplied by\tApplied at\tRequest\n".to_owned();
+                let mut text = "Version\tKind\tWritten by\tApproved by\tAt\tRequest\n".to_owned();
                 for row in chunk {
+                    let provenance = &row["provenance"];
                     text.push_str(&format!(
-                        "{}\t{}\t{}\t{}\t\n",
+                        "{}\t{}\t{}\t\t{}\t\n",
                         row["version"],
                         row["kind"].as_str().unwrap(),
-                        row["applied_by"].as_str().unwrap(),
-                        human_time(&row["applied_at"])
+                        provenance["written_by"]["person"]["name"].as_str().unwrap(),
+                        human_time(&provenance["at"])
                     ));
                 }
                 assert_eq!(String::from_utf8_lossy(&output.stdout), text);
@@ -282,8 +283,9 @@ pub fn assert_rollback_content(restored: &Value, original: &Value, name: &str, v
     assert_eq!(restored["kind"], "content");
     assert_eq!(restored["content"], original["content"]);
     assert_eq!(restored["summary"], original["summary"]);
-    assert_eq!(restored["applied_by"], original["applied_by"]);
-    assert!(restored["applied_at"].as_str().unwrap() >= original["applied_at"].as_str().unwrap());
+    let (restored, original) = (&restored["provenance"], &original["provenance"]);
+    assert_eq!(restored["written_by"], original["written_by"]);
+    assert!(restored["at"].as_str().unwrap() >= original["at"].as_str().unwrap());
 }
 
 pub async fn assert_changed_history(server: &Server, space: &str, mut versions: Vec<Value>) {
@@ -418,6 +420,6 @@ pub async fn assert_prior_knowledge_version(
 }
 
 fn assert_deletion_author(text: &str, username: &str, deleted: &Value) {
-    let time = human_time(&deleted["applied_at"]);
+    let time = human_time(&deleted["provenance"]["at"]);
     assert!(text.contains(&format!("Removed by: {username}\nRemoved at: {time}\n")));
 }

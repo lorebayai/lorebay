@@ -32,8 +32,9 @@ async fn knowledge_write_then_show_prints_content() {
     assert_eq!(entry["kind"], "content");
     assert_eq!(entry["summary"], summary);
     assert_eq!(entry["content"], content);
-    assert_eq!(entry["applied_by"], server.username);
-    assert!(entry["applied_at"].as_str().unwrap().ends_with('Z'));
+    let provenance = &entry["provenance"];
+    assert_eq!(provenance["written_by"]["person"]["name"], server.username);
+    assert!(provenance["at"].as_str().unwrap().ends_with('Z'));
     assert_eq!(
         show_entry(&server, &space, entry["id"].as_str().unwrap()).await,
         entry
