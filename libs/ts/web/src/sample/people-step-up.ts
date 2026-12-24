@@ -574,7 +574,7 @@ export const stepUpRecords = {
                 entry: {
                   path: ruleEntry.path,
                   name: ruleLink.title,
-                  summary: rule.summary ?? ruleProposal.rationale,
+                  summary: "What an agent may claim about Crew.",
                   body: rule.after,
                   rule: true,
                   files: [],

@@ -302,6 +302,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeGoalHealth
         | DropGoal
         | AddFinding
+        | AddRound
         | JoinGoal
         | PursueGoal
         | ReleaseGoal
@@ -467,6 +468,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeGoalHealth
         | DropGoal
         | AddFinding
+        | AddRound
         | JoinGoal
         | PursueGoal
         | ReleaseGoal

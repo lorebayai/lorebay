@@ -325,8 +325,12 @@ export function RequestDetail({
         </div>
       )
     ));
-  const footer = (!declining || actionOverride || currentReceipt || outcome) &&
-    (error || actions || afterActions) && (
+  const chat = !actionOverride && !currentReceipt && !outcome && (
+    <WaitingHint>{chatHint}</WaitingHint>
+  );
+  const footer =
+    (!declining || actionOverride || currentReceipt || outcome) &&
+    (error || actions || afterActions) ? (
       <>
         {error && (
           <Notice tone="danger" role="alert">
@@ -334,12 +338,10 @@ export function RequestDetail({
           </Notice>
         )}
         {actions}
-        {!actionOverride && !currentReceipt && !outcome && (
-          <WaitingHint>{chatHint}</WaitingHint>
-        )}
+        {chat}
         {afterActions}
       </>
-    );
+    ) : undefined;
   return (
     <RequestPane
       footer={
@@ -431,6 +433,7 @@ export function RequestDetail({
           phone={phone}
           knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
           knowledgeSuspended={actionsSuspended}
+          headShown
         />
       ) : changes ? (
         <div ref={evidence}>
@@ -456,6 +459,9 @@ export function RequestDetail({
         </div>
       ) : (
         <DecisionEvidence request={request} navigation={navigation} />
+      )}
+      {!footer && !declining && chatHint && (
+        <div className={css.chat}>{chat}</div>
       )}
       {receipt?.trail && (
         <ol className={css.answerTrail} aria-label="Answer receipt">

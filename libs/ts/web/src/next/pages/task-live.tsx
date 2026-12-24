@@ -154,6 +154,7 @@ export default withAreas(
     "catchUp",
     "files",
     "goals",
+    "knowledge",
     "outlines",
     "requests",
     "spaces",

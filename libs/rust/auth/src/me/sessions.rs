@@ -24,7 +24,7 @@ use crate::AuthState;
 use crate::caller::{SignedInAccount, bearer};
 use crate::domain::named_agents::build_keyed_write;
 use crate::domain::session::{SessionError, session_idle_cutoff};
-use crate::domain::session_end::{EndSessionInput, end_sessions_keyed};
+use crate::domain::session_end::{EndSessionInput, end_sessions_keyed, wait_for_next_second};
 use crate::entity::{device, session};
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, internal_problem, not_found_problem};
@@ -232,14 +232,13 @@ async fn delete_named(
     )
     .await
     .map_err(AuthProblem::from)?;
-    if target.is_none() && committed {
-        end_platform_sessions(
-            state,
-            credential,
-            caller,
-            key.unwrap_or_else(IdempotencyKey::mint),
-        )
-        .await;
+    if target.is_none() {
+        let ended_at = state.clock.now();
+        if committed {
+            let key = key.unwrap_or_else(IdempotencyKey::mint);
+            end_platform_sessions(state, credential, caller, key).await;
+        }
+        wait_for_next_second(state, ended_at).await;
     }
     let body = SessionsEnded {
         ended: EndedCounts {

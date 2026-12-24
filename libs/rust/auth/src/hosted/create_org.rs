@@ -187,6 +187,11 @@ async fn create_org_in(
             role: Set(Some(OrgRole::Admin.as_str().into())),
         })
         .await?;
+    AccountRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .clear_adding_tenant(org.creator)
+        .await?;
     let space = match org.first_space {
         Some(space) => Some(create_space(write, caller, space).await?.0),
         None => None,

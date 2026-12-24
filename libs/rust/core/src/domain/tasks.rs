@@ -47,7 +47,7 @@ use super::task_links::{
 use super::task_marks::{add_agent_marks, checkpoint_slot, read_slots, summary_slots};
 use super::task_result_sections::ResultSection;
 use super::task_results::{delete_results_for_task, hydrate_task_results, result_page};
-use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review};
+use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review, used_by_name};
 use super::task_state::change_state;
 use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_task_verdicts};
 use super::turned_down::TurnedDown;
@@ -341,6 +341,8 @@ pub struct Task {
     pub waiting_request: Option<TaskWaitingRequest>,
     #[builder(default = Vec::new())]
     pub verdicts: Vec<TaskVerdict>,
+    #[builder(default = None)]
+    pub used_by: Option<AgentIdentity>,
     #[builder(default = None)]
     pub return_reason: Option<String>,
     #[builder(default = None)]
@@ -2050,6 +2052,7 @@ async fn populate_done_task_review(
                 .find(|row| row.sequence == latest.sequence)
         });
     task.verdicts = built;
+    let used_by = used_by_name(result_row.used_by_agent_id, names)?;
     apply_task_review(
         task,
         TaskReviewContext {
@@ -2057,6 +2060,7 @@ async fn populate_done_task_review(
             open_result,
             latest_verdict,
             last_accepted_version: last_accepted,
+            used_by,
             space_name: Some(space_name),
             settings: state.settings(),
         },
