@@ -163,28 +163,29 @@ impl DeliveryWorker {
                 return Ok(gathering);
             };
             query.before = Some((last.row.occurred_at, last.row.id));
-            let page = self.unmailed(&mut gathering, page).await?;
             self.digest_page(&mut gathering, page).await?;
         }
     }
 
-    /// Leaves out what was already mailed on its own.
-    async fn unmailed(
+    /// Leaves out what was already mailed on its own, of the updates the reader may see.
+    async fn unmailed<'a>(
         &self,
         gathering: &mut Gathering<'_>,
-        mut page: Vec<StoredUpdate>,
-    ) -> Result<Vec<StoredUpdate>, Resolution> {
-        let events = page.iter().map(|update| event_key(update.row.event_id));
+        mut readable: Vec<(StoredUpdate, &'a NotificationFacts)>,
+    ) -> Result<Vec<(StoredUpdate, &'a NotificationFacts)>, Resolution> {
+        let events = readable
+            .iter()
+            .map(|(update, _)| event_key(update.row.event_id));
         let sent = DeliveryRows::new(gathering.database.connection())
             .sent_notices(gathering.scope.account_id, events.collect())
             .await
             .map_err(|_| Resolution::unavailable())?;
-        let found = page.len();
-        page.retain(|update| {
+        let found = readable.len();
+        readable.retain(|(update, _)| {
             !sent.contains(&(event_key(update.row.event_id), update.row.type_key.clone()))
         });
-        gathering.mailed |= page.len() < found;
-        Ok(page)
+        gathering.mailed |= readable.len() < found;
+        Ok(readable)
     }
 
     async fn digest_page(
@@ -209,9 +210,11 @@ impl DeliveryWorker {
             .await
             .map_err(|_| Resolution::unavailable())?;
         let space_paths = self.space_paths(&page, &candidates, &current).await?;
-        let events: Vec<_> = page
+        let readable = readable(page, &candidates, &current)?;
+        let readable = self.unmailed(gathering, readable).await?;
+        let events: Vec<_> = readable
             .iter()
-            .map(|update| update.row.event_id)
+            .map(|(update, _)| update.row.event_id)
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
@@ -219,7 +222,6 @@ impl DeliveryWorker {
             .moment_facts(gathering.scope, &events)
             .await
             .map_err(|_| Resolution::unavailable())?;
-        let readable = readable(page, &candidates, &current)?;
         let records: Vec<_> = readable
             .iter()
             .filter_map(|(update, _)| update.row.record_id)
@@ -228,9 +230,6 @@ impl DeliveryWorker {
             .await
             .map_err(|_| Resolution::unavailable())?;
         for (update, facts) in readable {
-            let Ok(fields) = serde_json::from_value::<Fields>(update.row.fields.clone()) else {
-                continue;
-            };
             let task = update.row.record_id.and_then(|id| named.tasks.get(&id));
             let context = RenderContext {
                 comment: digest_comment(facts),
@@ -243,14 +242,16 @@ impl DeliveryWorker {
                 task_names: TaskNames::Titles(task.map(|task| task.title.clone())),
                 ..gathering.context.clone()
             };
-            if let Some(text) = self
-                .registry
-                .render(&update.row.type_key, &fields, &context)
-            {
+            if let Some(text) = self.digest_text(&update, &context) {
                 gathering.list(text, update.row.occurred_at.to_utc());
             }
         }
         Ok(())
+    }
+
+    fn digest_text(&self, update: &StoredUpdate, context: &RenderContext) -> Option<RenderedText> {
+        let fields = serde_json::from_value::<Fields>(update.row.fields.clone()).ok()?;
+        self.registry.render(&update.row.type_key, &fields, context)
     }
 
     async fn space_paths(

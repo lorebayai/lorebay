@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sea_orm::prelude::{DateTimeWithTimeZone, Json};
 use sea_orm::sea_query::{
@@ -67,11 +67,14 @@ impl<'a, C: ConnectionTrait> DeliveryRows<'a, C> {
         recipient: Uuid,
         source_keys: Vec<String>,
     ) -> Result<HashSet<(String, String)>, DbErr> {
+        if source_keys.is_empty() {
+            return Ok(HashSet::new());
+        }
         // The state is checked here: a term on it leads SQLite to the state index and every sent row.
         let notices: Vec<(String, String, DeliveryState)> = Entity::find()
             .select_only()
             .columns([Column::SourceKey, Column::TypeKey, Column::State])
-            .filter(Column::SourceKey.is_in(source_keys))
+            .filter(Column::SourceKey.is_in(BTreeSet::from_iter(source_keys)))
             .filter(Column::RecipientId.eq(recipient))
             .filter(Column::Purpose.eq(NOTICE_PURPOSE))
             .into_tuple()

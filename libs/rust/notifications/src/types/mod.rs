@@ -20,6 +20,7 @@ use crate::{CommentNoticeFacts, RequestFacts};
 
 pub use kind::*;
 pub use registry::*;
+pub use requests::email_quote;
 pub(crate) use requests::{
     WAITING_KEY, format_email_quote, is_question, is_request_type, is_waiting_question,
     stored_kind_word,
@@ -238,7 +239,7 @@ pub struct RenderContext {
     /// The current authorized facts for a comment mention.
     #[builder(default = None)]
     pub comment: Option<Box<CommentNoticeFacts>>,
-    #[builder(default)]
+    #[builder(default = TaskNames::default())]
     pub task_names: TaskNames,
 }
 

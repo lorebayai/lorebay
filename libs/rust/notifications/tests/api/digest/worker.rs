@@ -618,59 +618,81 @@ impl DigestSections for Sections {
 #[tokio::test]
 async fn digest_is_not_sent_when_its_only_news_was_mailed() -> Result<()> {
     with_database(async |db| {
-        let at = FLOOR.parse::<DateTime<Utc>>()?;
-        let clock = Arc::new(TestClock::new(at));
-        let (mut event, mut directory) = fan_out(1)?;
-        event.occurred_at = at;
-        let tenant = event.tenant_id.context("missing tenant")?;
-        let person = event.recipients[0];
-        add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
-        directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
-        directory
-            .digest_scopes
-            .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
-        for current in [&mut directory.current, &mut directory.current_digest] {
-            current.insert((ACCOUNT, event.id), current_org(tenant, "Acme"));
-        }
-        let mut types = core_types();
-        let added = types
-            .iter_mut()
-            .find(|notice| notice.key == "tenancy.added_to_org")
-            .context("missing the mailed type")?;
-        added.class = NotificationClass::Transactional;
-        added.email = always();
-        seed_directory(db, Some(tenant), &directory).await?;
-        seed_daily_digest(db, &clock).await?;
-        queue_mail(db, types.clone(), &directory, &clock, &[event]).await?;
-        let notifier = Arc::new(CapturingNotifier::default());
-        let settings = worker_settings(
-            directory.clone(),
-            clock.clone(),
-            notifier.clone(),
-            Some(keys()?),
-        )?;
-        let jobs = run_worker(db, TypeRegistry::new(types)?, settings).await?;
-        let digest = async {
-            delivery_when(db, ACCOUNT, |row| {
-                row.purpose == "notice" && row.state == DeliveryState::Sent
-            })
-            .await?;
-            clock.set(FIRST.parse()?);
-            run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
-            namespace_digest(db, tenant).await
-        }
-        .await;
-        jobs.stop().await;
-        let digest = digest?;
+        let (digest, mailed) = digest_after_mail(db, None).await?;
 
         assert_eq!(
             (digest.state, digest.reason.as_deref()),
             (DeliveryState::Skipped, Some("quiet_day"))
         );
-        assert_eq!(notifier.emails().len(), 1, "only the notice is mailed");
+        assert_eq!(mailed.len(), 1, "only the notice is mailed");
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn digest_is_sent_when_mailed_news_can_no_longer_be_read() -> Result<()> {
+    with_database(async |db| {
+        let denied = Some(CurrentNotification::Denied);
+        let (digest, _) = digest_after_mail(db, denied).await?;
+
+        assert_eq!(digest.state, DeliveryState::Sent);
+        Ok(())
+    })
+    .await
+}
+
+/// Mails one update on its own, then composes a digest set to send on quiet days, whose read of
+/// that update answers `later`, or what the mail's did.
+async fn digest_after_mail(
+    db: &TestDatabase,
+    later: Option<CurrentNotification>,
+) -> Result<(DeliveryIntent, Vec<RenderedEmail>)> {
+    let at = FLOOR.parse::<DateTime<Utc>>()?;
+    let clock = Arc::new(TestClock::new(at));
+    let (mut event, mut directory) = fan_out(1)?;
+    event.occurred_at = at;
+    let tenant = event.tenant_id.context("missing tenant")?;
+    let person = event.recipients[0];
+    add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
+    directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+    directory
+        .digest_scopes
+        .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+    let now = current_org(tenant, "Acme");
+    directory.current.insert((ACCOUNT, event.id), now.clone());
+    let later = later.unwrap_or(now);
+    directory.current_digest.insert((ACCOUNT, event.id), later);
+    let mut types = core_types();
+    let added = types
+        .iter_mut()
+        .find(|notice| notice.key == "tenancy.added_to_org")
+        .context("missing the mailed type")?;
+    added.class = NotificationClass::Transactional;
+    added.email = always();
+    seed_directory(db, Some(tenant), &directory).await?;
+    seed_daily_digest(db, &clock).await?;
+    queue_mail(db, types.clone(), &directory, &clock, &[event]).await?;
+    let notifier = Arc::new(CapturingNotifier::default());
+    let settings = worker_settings(
+        directory.clone(),
+        clock.clone(),
+        notifier.clone(),
+        Some(keys()?),
+    )?;
+    let jobs = run_worker(db, TypeRegistry::new(types)?, settings).await?;
+    let digest = async {
+        delivery_when(db, ACCOUNT, |row| {
+            row.purpose == "notice" && row.state == DeliveryState::Sent
+        })
+        .await?;
+        clock.set(FIRST.parse()?);
+        run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
+        namespace_digest(db, tenant).await
+    }
+    .await;
+    jobs.stop().await;
+    Ok((digest?, notifier.emails()))
 }
 
 /// A digest that would be sent even on a day with nothing new.
@@ -690,46 +712,12 @@ async fn seed_daily_digest(db: &TestDatabase, clock: &TestClock) -> Result<()> {
 async fn digest_names_finished_task_by_its_title() -> Result<()> {
     with_database(async |db| {
         let harness = InboxHarness::new(db).await?;
-        harness.space("alice").await?;
-        finished_task(&harness, "alice", None).await?;
-        let mut event = until(async || {
-            let events = read_events(db.database.connection(), Position::START, 100).await?;
-            Ok(events
-                .into_iter()
-                .find(|event| event.kind == "task.finished"))
-        })
-        .await?;
-        let at = FLOOR.parse::<DateTime<Utc>>()?;
-        let clock = Arc::new(TestClock::new(at));
-        event.occurred_at = at;
-        event.recipients = vec![harness.person];
+        let event = finished_task_event(db, &harness).await?;
+        let clock = Arc::new(TestClock::new(event.occurred_at));
         let (account, tenant) = (harness.account, harness.tenant);
-        let mut directory = Directory {
-            accounts: HashMap::from([(harness.person, account)]),
-            ..Directory::default()
-        };
-        add_member(
-            &mut directory,
-            account,
-            tenant,
-            harness.person,
-            "Europe/Berlin",
-        );
-        directory.addresses.insert(account, TEST_ADDRESS.into());
-        directory
-            .digest_scopes
-            .insert((account, tenant), current_org(tenant, "Acme"));
-        directory
-            .current_digest
-            .insert((account, event.id), current_org(tenant, "Acme"));
-        seed_schedule(
-            db,
-            &clock,
-            account,
-            (8, "Europe/Berlin"),
-            DEFAULT_DIGEST_TIMER,
-        )
-        .await?;
+        let directory = acme_reader(&harness, event.id);
+        let timer = DEFAULT_DIGEST_TIMER;
+        seed_schedule(db, &clock, account, (8, "Europe/Berlin"), timer).await?;
         let bus = Arc::new(InProcessLiveBus::default());
         let producer = consumer(core_types(), directory.clone(), bus, 0)?;
         db.register(producer.clone()).await?;
@@ -737,7 +725,7 @@ async fn digest_names_finished_task_by_its_title() -> Result<()> {
         let read = producer.read(&db.database, &events).await?;
         commit_part(&db.database, &producer, &events[0], &read, None).await?;
         clock.set(FIRST.parse()?);
-        run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (account, 1)).await?;
+        run_digest(db, &directory, &clock, timer, (account, 1)).await?;
         let notifier = Arc::new(CapturingNotifier::default());
         let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
         let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
@@ -746,7 +734,10 @@ async fn digest_names_finished_task_by_its_title() -> Result<()> {
         sent?;
 
         let emails = notifier.emails();
-        let text = &emails.first().context("missing digest")?.text;
+        let text = &emails
+            .first()
+            .with_context(|| format!("no digest for {tenant}"))?
+            .text;
         assert!(text.contains("delivered a result on Ship it"), "{text}");
         assert!(
             !text.contains("T-1\n"),
@@ -755,6 +746,40 @@ async fn digest_names_finished_task_by_its_title() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+/// Alice's agent finishes "Ship it"; returns the event, addressed to her at the digest floor.
+async fn finished_task_event(db: &TestDatabase, harness: &InboxHarness) -> Result<Event> {
+    harness.space("alice").await?;
+    finished_task(harness, "alice", None).await?;
+    let mut event = until(async || {
+        let events = read_events(db.database.connection(), Position::START, 100).await?;
+        Ok(events
+            .into_iter()
+            .find(|event| event.kind == "task.finished"))
+    })
+    .await?;
+    event.occurred_at = FLOOR.parse()?;
+    event.recipients = vec![harness.person];
+    Ok(event)
+}
+
+/// A directory where Alice, in Acme, may read the event.
+fn acme_reader(harness: &InboxHarness, event: Uuid) -> Directory {
+    let (account, tenant, person) = (harness.account, harness.tenant, harness.person);
+    let mut directory = Directory {
+        accounts: HashMap::from([(person, account)]),
+        ..Directory::default()
+    };
+    add_member(&mut directory, account, tenant, person, "Europe/Berlin");
+    directory.addresses.insert(account, TEST_ADDRESS.into());
+    directory
+        .digest_scopes
+        .insert((account, tenant), current_org(tenant, "Acme"));
+    directory
+        .current_digest
+        .insert((account, event), current_org(tenant, "Acme"));
+    directory
 }
 
 #[tokio::test]
