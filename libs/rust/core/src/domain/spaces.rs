@@ -354,6 +354,7 @@ pub struct SpaceNamespace {
     pub slug: String,
 }
 
+/// People by the role their cap allows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceRoleCounts {
@@ -1408,6 +1409,14 @@ async fn authorize_repeat_target(
             }
             .into());
         }
+        if matches!(
+            operation,
+            WriteOperation::ChangeSpaceLayout
+                | WriteOperation::ChangeSpaceTemplate
+                | WriteOperation::RestoreSpaceLayout
+        ) {
+            super::space_layout::require_lead(&authorized)?;
+        }
         if operation == WriteOperation::RemoveComment {
             super::comments::require_removal_owner(&authorized)?;
         }
@@ -1774,11 +1783,12 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ChangeHomeTemplate, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
         ChangeNotificationSettings, ChangePassword, ChangePerson, ChangePersonGrants,
         ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold,
-        ChangeSpaceRoleCap, ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount,
-        CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout,
-        CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace, CreateTask,
-        CreateTenant, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest, DeclineTask,
-        DeleteAccount, DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
+        ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask, ChangeTenant,
+        ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn,
+        CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry, CreateSession,
+        CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
+        DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
+        DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
         DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
         DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
@@ -1788,10 +1798,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal,
         RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
         RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson,
-        RemovePin, RestoreHomeLayout, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
-        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
-        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        RemovePin, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask,
+        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask,
+        WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -1839,7 +1849,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         }
         MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
         | ChangeHomePins | ChangeHomeTemplate | CreateHomeLayout | HideHomeSuggestion
-        | RestoreHomeLayout => {
+        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }

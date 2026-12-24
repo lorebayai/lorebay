@@ -513,6 +513,7 @@ impl Arguments {
             .role(role)
             .person_ids(person_ids)
             .sort(sort)
+            .space(self.optional_id("space_id"))
             .page(self.page()?)
             .build())
     }

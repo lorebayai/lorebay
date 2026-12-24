@@ -66,7 +66,7 @@ const OVERVIEW_KINDS: &[(&str, &[&str])] = &[
 ];
 
 /// Whether the gallery offers this kind, size and filters; a kind from a space's page takes that page's filters.
-pub(super) fn offers(
+pub(in crate::domain) fn offers(
     host: &WidgetKinds,
     (kind, size, from_space): (&str, &str, bool),
     filters: &HomeFilters,

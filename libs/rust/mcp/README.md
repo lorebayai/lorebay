@@ -38,7 +38,9 @@ handoffs in spaces the asking agent can still read are included.
 `list_people` reads namespace people with name search, role and person-ID
 filters, former people, name or role ordering, cursor paging and totals.
 It returns live sponsored-agent counts and epoch-millisecond join and departure
-times, and never searches by email address.
+times, and never searches by email address. An org admin's agent also gets each
+person's `space_role_cap`; any other agent gets it only when it names, in
+`space_id`, a space it has joined where its person may add people.
 
 `list_spaces` and `get_space(space_id)` read only spaces the agent has joined
 with an active sponsor membership. The list takes `q`, `view`, and
@@ -53,7 +55,8 @@ state alone.
 
 `list_members` groups people by name with their agents and pending state. It
 accepts `space_id`, `role`, `kind`, `q`, `former`, `limit` and `cursor`, and
-returns whole-space active member counts on every page. Times are epoch
+returns whole-space active member counts on every page. The counts and `role`
+filter use the role a person's `space_role_cap` allows. Times are epoch
 milliseconds.
 
 On protocol versions with an initialization handshake, `initialize.instructions`

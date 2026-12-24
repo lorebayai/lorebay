@@ -82,10 +82,13 @@ impl Job for PurgeJob {
         let job = self.clone();
         let tick_context = context.clone();
         async move {
+            let mut journal_after = None;
             every(context, PURGE_INTERVAL, async move || {
                 let context = tick_context.clone();
                 let job = job.clone();
-                job.run_round(&context).await.map_err(anyhow::Error::from)
+                job.run_round(&context, &mut journal_after)
+                    .await
+                    .map_err(anyhow::Error::from)
             })
             .await
         }
@@ -127,8 +130,12 @@ struct FunctionOutcome {
 }
 
 impl PurgeJob {
-    async fn run_round(&self, context: &JobContext) -> Result<(), StorageError> {
-        if !self.prepare_round(context).await? {
+    async fn run_round(
+        &self,
+        context: &JobContext,
+        journal_after: &mut Option<(DateTimeWithTimeZone, Uuid)>,
+    ) -> Result<(), StorageError> {
+        if !self.prepare_round(context, journal_after).await? {
             return Ok(());
         }
         let mut active: Option<Model> = None;
@@ -182,11 +189,16 @@ impl PurgeJob {
         Ok(())
     }
 
-    async fn prepare_round(&self, context: &JobContext) -> Result<bool, StorageError> {
+    async fn prepare_round(
+        &self,
+        context: &JobContext,
+        journal_after: &mut Option<(DateTimeWithTimeZone, Uuid)>,
+    ) -> Result<bool, StorageError> {
         context
             .step(self.alert(context.database().connection()))
             .await?;
-        journal_pending(context, self.store.as_ref()).await?;
+        let store = self.store.as_ref();
+        journal_pending(context, store, self.clock.as_ref(), journal_after).await?;
         if context.is_stopping() {
             return Ok(false);
         }

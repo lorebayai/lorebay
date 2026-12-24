@@ -74,6 +74,7 @@ pub(crate) struct MemberPath {
 pub(crate) struct ListMembersQuery {
     /// The membership kind, `person` or `agent`.
     kind: Option<String>,
+    /// The role a person's cap allows, which may be below the `role` listed for them.
     role: Option<String>,
     q: Option<String>,
     #[param(value_type = Option<bool>)]

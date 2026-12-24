@@ -4,13 +4,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    AGENT_RENAMED, AgentAdmissionInput, AllowAll, Allowance, CallContext, CallTarget, Caller,
-    CallerPolicy, CreatedTask, LibraryState, NewCheckpoint, PageArgument, TASK_CHECKPOINT_ADDED,
-    TASK_STARTED, TargetKind, TaskEnding, TaskError, TaskFinishInput, TaskGroup, TaskOutline,
+    AGENT_RENAMED, AgentAdmissionInput, AllowAll, Allowance, CHECKPOINT_PREVIEW_MAX_CHARACTERS,
+    CallContext, CallTarget, Caller, CallerPolicy, Checkpoint, CreatedTask, HistoryPageInput,
+    LibraryState, NewCheckpoint, PageArgument, TASK_CHECKPOINT_ADDED, TASK_STARTED, TargetKind,
+    TaskEnding, TaskError, TaskFinishInput, TaskGroup, TaskInclude, TaskOutline,
     TaskOutlineChapterState, TaskOutlineContent, TaskOutlineHeaderField, TaskOutlineInput,
     TaskOutlineObject, TaskResultDraft, TaskResultInput, TaskReviewState, TaskState, TaskSummary,
     add_checkpoint, agent_join_code, answer_request, ask_question, claim_task, finish_task,
-    plan_task, read_task_outline, rename_agent_memberships, resolve_space,
+    plan_task, read_task, read_task_history, read_task_outline, rename_agent_memberships,
+    resolve_space,
 };
 use sea_orm::sea_query::{Alias, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -44,6 +46,53 @@ async fn read_task_outline_lists_waiting_children_in_plan_order() {
 #[tokio::test]
 async fn read_task_outline_resumes_from_committed_prefix() {
     with_postgres(check_committed_prefix).await;
+}
+
+#[tokio::test]
+async fn read_task_cuts_newest_checkpoint_when_it_alone_is_too_long() {
+    with_postgres(check_cut_checkpoint).await;
+    with_sqlite(async |fixture, _| check_cut_checkpoint(fixture).await).await;
+}
+
+async fn check_cut_checkpoint(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Long notes").await;
+    append(&fixture.state, &fixture.agent, &task, "Older").await;
+    // A line break takes two places in JSON, so the room can't be counted in characters.
+    let body = "é\n".repeat(10_000);
+    let newest = NewCheckpoint {
+        headline: "Newest".to_owned().try_into().unwrap(),
+        body: Some(body.clone().try_into().unwrap()),
+        steps: None,
+    };
+    fixture
+        .state
+        .run_write(async |write| add_checkpoint(write, &fixture.agent, target(&task), newest).await)
+        .await
+        .unwrap();
+
+    let include = Some(TaskInclude::Preview(json_size));
+    let read = read_task(&fixture.state, &fixture.agent, SPACE, &task.key, include)
+        .await
+        .unwrap();
+
+    let preview = read.preview.unwrap();
+    assert_eq!((preview.items.len(), preview.omitted), (1, 1));
+    assert!(body.starts_with(preview.items[0].body.as_deref().unwrap()));
+    let answer = serde_json::to_value(&preview).unwrap();
+    assert!(answer["body_cut"].is_string());
+    let used = answer.to_string().chars().count();
+    assert!(used <= CHECKPOINT_PREVIEW_MAX_CHARACTERS, "{used}");
+    assert!(used > CHECKPOINT_PREVIEW_MAX_CHARACTERS - 10, "{used}");
+    let page = HistoryPageInput::builder().build();
+    let history = read_task_history(&fixture.state, &fixture.agent, target(&task), page)
+        .await
+        .unwrap();
+    assert_eq!(history.items.last().unwrap().body.as_ref(), Some(&body));
+}
+
+fn json_size(checkpoint: &Checkpoint) -> anyhow::Result<usize> {
+    Ok(serde_json::to_string(checkpoint)?.chars().count())
 }
 
 async fn check_committed_prefix(fixture: &Fixture) {

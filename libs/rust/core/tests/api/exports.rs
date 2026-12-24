@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::iter::repeat_with;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::SystemTime;
 
 use anyhow::Result;
@@ -8,8 +9,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    Caller, CallerResolver, Export, ExportError, ExportRead, ExportScope, ExportState, FreshAsk,
-    KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, OrgRole, create_export_in,
+    Caller, CallerResolver, Export, ExportError, ExportRead, ExportScope, ExportState, FileStreams,
+    FreshAsk, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, OrgRole, create_export_in,
     create_knowledge_entry, export_location_owners, export_purge_functions, get_export,
 };
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall};
@@ -18,7 +19,7 @@ use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeJob, Scope, ScopeChain,
     ScopeKind, StorageError, erase,
 };
-use lorebay_types::SystemClock;
+use lorebay_types::{Parts, SystemClock};
 use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query, SimpleExpr};
@@ -29,8 +30,8 @@ use sea_orm::{
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
 
-use super::agent_file_stores::run_jobs;
-use super::agent_file_stores::support::{StoreFixture, listing};
+use super::agent_file_stores::support::{LostPart, StoreFixture, listing};
+use super::agent_file_stores::{run_jobs, run_jobs_with, uploaded_as};
 use super::helpers::{
     Gates, Pause, Records, SPACE, TIMEOUT, space_uuid, uid, with_blob_stores,
     with_postgres_blob_store,
@@ -266,6 +267,28 @@ async fn retain_exports_frees_scope_of_abandoned_build() {
 }
 
 #[tokio::test]
+async fn start_export_starts_when_conflicting_export_is_removed() {
+    with_postgres_blob_store(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let abandoned = start_export(&state, person, ExportScope::Space(SPACE)).await;
+        update_export(
+            &store.fixture.database,
+            abandoned.id,
+            "retain_until",
+            Expr::val((Utc::now() - TimeDelta::hours(1)).fixed_offset()),
+        )
+        .await;
+        remove_expired_export_after_conflict(&store.fixture.database).await;
+
+        let fresh = start_export(&state, person, ExportScope::Space(SPACE)).await;
+        assert_ne!(fresh.id, abandoned.id);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn space_and_tenant_purge_remove_export_bytes() {
     with_blob_stores(async |store| {
         store.fixture.space().await;
@@ -342,6 +365,60 @@ async fn build_exports_publishes_other_tenant_when_oldest_is_stuck() {
         build.stop().await;
     })
     .await;
+}
+
+#[tokio::test]
+async fn build_exports_builds_two_namespaces_side_by_side() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let task = store.fixture.task("Export").await;
+        let target = (&store.fixture.agent, SPACE);
+        uploaded_as(store, target, &task, "report.bin", b"ok").await;
+        let state = fresh_state(store, Gates::default());
+        let admin = Caller {
+            org_role: Some(OrgRole::Admin),
+            ..store.fixture.person.clone()
+        };
+        let pause = Pause::default();
+        let build = run_jobs_with(
+            store,
+            parts_holding_first_read(store, &state, &pause),
+            vec![core_job("core.build_exports")],
+        )
+        .await;
+        start_export(&state, &store.fixture.person, ExportScope::Space(SPACE)).await;
+        pause.reached().await;
+
+        let own = start_export(&state, &admin, ExportScope::Namespace).await;
+        let other = other_tenant(&store.fixture).await;
+        let others = start_export(&state, &other, ExportScope::Space(SPACE)).await;
+        wait_ready(&state, &other, others.id).await;
+
+        let waiting = get_export(&state, &admin, ExportRead::Id(&own.id.to_string()))
+            .await
+            .unwrap();
+        assert!(matches!(waiting.state, ExportState::Running));
+        pause.release();
+        wait_ready(&state, &admin, own.id).await;
+        build.stop().await;
+    })
+    .await;
+}
+
+fn parts_holding_first_read(store: &StoreFixture, state: &LibraryState, pause: &Pause) -> Parts {
+    let held = Arc::new(LostPart {
+        inner: store.blobs.clone(),
+        fail: AtomicBool::new(false),
+        calls: AtomicUsize::new(0),
+        aborts: AtomicUsize::new(0),
+        erase_on_create: None,
+        before_read: Some(pause.gate()),
+    });
+    let keys = store.streams.keys.clone();
+    let mut parts = Parts::default();
+    parts.insert(state.clone());
+    parts.insert(FileStreams::new(held, keys, store.streams.root.clone()));
+    parts
 }
 
 #[tokio::test]
@@ -563,6 +640,30 @@ async fn update_export(db: &DatabaseConnection, id: Uuid, column: &str, value: S
             .table(Alias::new("export"))
             .value(Alias::new(column), value)
             .and_where(Expr::col(Alias::new("id")).eq(id)),
+    )
+    .await
+    .unwrap();
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no statement trigger with a transition table"
+)]
+async fn remove_expired_export_after_conflict(db: &DatabaseConnection) {
+    db.execute_unprepared(
+        "CREATE FUNCTION remove_expired_export_after_conflict() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM inserted_exports) THEN
+                DELETE FROM export WHERE retain_until < clock_timestamp();
+            END IF;
+            RETURN NULL;
+        END;
+        $$;
+
+        CREATE TRIGGER remove_expired_export_after_conflict AFTER INSERT ON export
+        REFERENCING NEW TABLE AS inserted_exports
+        FOR EACH STATEMENT EXECUTE FUNCTION remove_expired_export_after_conflict();",
     )
     .await
     .unwrap();

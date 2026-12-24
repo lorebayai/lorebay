@@ -36,7 +36,7 @@ pub struct SpaceMemberCounts {
 #[derive(Debug, FromQueryResult)]
 struct SpaceMemberCountRow {
     space_id: Uuid,
-    own_role: String,
+    role: String,
     kind: String,
     total: i64,
 }
@@ -880,7 +880,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         let mut query = active_roster_base(tenant);
         query
             .column((Entity, Column::SpaceId))
-            .column((Entity, Column::OwnRole))
+            .column((Entity, Column::Role))
             .expr_as(
                 CaseStatement::new()
                     .case(
@@ -892,7 +892,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             )
             .expr_as(Expr::col((Entity, Column::Id)).count(), Roster::Total)
             .and_where(Expr::col((Entity, Column::SpaceId)).is_in(spaces.iter().copied()))
-            .group_by_columns([(Entity, Column::SpaceId), (Entity, Column::OwnRole)])
+            .group_by_columns([(Entity, Column::SpaceId), (Entity, Column::Role)])
             .group_by_col(Roster::Kind);
         let rows = SpaceMemberCountRow::find_by_statement(
             self.connection.get_database_backend().build(&query),
@@ -905,7 +905,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             let entry = counts.entry(row.space_id).or_default();
             if row.kind == "human" {
                 entry.people += total;
-                match row.own_role.as_str() {
+                match row.role.as_str() {
                     "owner" => entry.by_role.owner += total,
                     "admin" => entry.by_role.admin += total,
                     "contributor" => entry.by_role.contributor += total,
@@ -1145,7 +1145,7 @@ fn grouped_match(backend: DbBackend, roster: &GroupedRosterQuery<'_>) -> Conditi
         person = person.add(Expr::col((Entity, Column::State)).eq("removed"));
     }
     if let Some(role) = filters.role {
-        person = person.add(Expr::col((Entity, Column::OwnRole)).eq(role.as_str()));
+        person = person.add(capped_role_condition(role));
     }
     let agents = agent_match_query(backend, roster, names);
     let matches = match filters.kind {
@@ -1191,6 +1191,35 @@ fn agent_match_query(
         });
     }
     agents
+}
+
+// A former member's `role` column keeps its value from when they left, so the cap is applied here.
+fn capped_role_condition(role: SpaceRole) -> Condition {
+    let own_role = Expr::col((Entity, Column::OwnRole));
+    let cap = Expr::col((SpacePerson::Table, SpacePerson::SpaceRoleCap));
+    let (below, above): (Vec<_>, Vec<_>) = [
+        SpaceRole::Owner,
+        SpaceRole::Admin,
+        SpaceRole::Contributor,
+        SpaceRole::Viewer,
+    ]
+    .into_iter()
+    .filter(|other| *other != role)
+    .partition(|other| other.rank() < role.rank());
+    Cond::any()
+        .add(
+            Cond::all().add(own_role.clone().eq(role.as_str())).add(
+                Cond::any().add(cap.clone().is_null()).add(
+                    cap.clone()
+                        .is_not_in(below.into_iter().map(SpaceRole::as_str)),
+                ),
+            ),
+        )
+        .add(
+            Cond::all()
+                .add(cap.eq(role.as_str()))
+                .add(own_role.is_in(above.into_iter().map(SpaceRole::as_str))),
+        )
 }
 
 fn agent_role_condition(role: SpaceRole) -> Condition {

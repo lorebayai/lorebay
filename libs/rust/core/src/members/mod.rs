@@ -14,7 +14,6 @@ pub(crate) use join::{
     may_join_open, person_join_target, save_joining_person, sponsor_may_join_open,
 };
 pub use reach::{ReachJoin, join_space_as_owner_in};
-pub(crate) use rules::authorize_add_member_repeat;
 pub use rules::{
     AgentMemberTarget, AgentRemovalPreview, MemberAddition, MemberRemovalPreview,
     PassingGoalPreview, PassingRequestsPreview, PreviewPerson, RemovalConfirmation, SpaceMember,
@@ -27,6 +26,7 @@ pub use rules::{
     remove_space_member_in, resolve_add_member_space, resolve_space_agent_member,
     resolve_tenant_person_id,
 };
+pub(crate) use rules::{authorize_add_member_repeat, may_add_people_to};
 
 /// Reads one person's memberships in a live tenant.
 pub async fn read_memberships(
