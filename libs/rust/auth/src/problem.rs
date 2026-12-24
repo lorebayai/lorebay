@@ -18,6 +18,7 @@ use lorebay_http::{
     payload_too_large, prepend_problem_notice, server_internal, server_timeout,
     unsupported_media_type, validation_failed,
 };
+use lorebay_messages::Message;
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemMembers};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -59,7 +60,7 @@ impl AuthProblem {
     pub(crate) fn with_departure(mut self, sentence: &str) -> Self {
         if !sentence.is_empty()
             && self.inner.problem.detail != sentence
-            && !self.inner.problem.detail.starts_with(sentence)
+            && !self.inner.problem.detail.english().starts_with(sentence)
         {
             self.inner.notice = Some(sentence.to_owned());
         }
@@ -160,11 +161,11 @@ impl AuthProblem {
             .into()
     }
 
-    pub(crate) fn slug_taken(detail: impl Into<String>, suggestion: String) -> Self {
+    pub(crate) fn slug_taken(detail: impl Into<Message>, suggestion: String) -> Self {
         Problem::builder()
             .code(TENANT_SLUG_TAKEN)
             .detail(detail)
-            .suggestion(Some(suggestion.into_boxed_str()))
+            .suggestion(Some(suggestion.into()))
             .build()
             .into()
     }
@@ -487,7 +488,7 @@ impl IntoResponse for AuthProblem {
             .or((status == StatusCode::SERVICE_UNAVAILABLE).then_some(SECOND));
         let document = if let Some(sentence) = notice.as_deref() {
             let mut rendered = problem.clone();
-            prepend_problem_notice(&mut rendered, sentence);
+            prepend_problem_notice(&mut rendered, &sentence.into());
             rendered.document(ExitCodes::Include)
         } else {
             problem.document(ExitCodes::Include)
@@ -511,7 +512,9 @@ impl IntoResponse for AuthProblem {
         }
         response.extensions_mut().insert(Box::new(problem));
         if let Some(sentence) = notice {
-            response.extensions_mut().insert(ProblemNotice(sentence));
+            response
+                .extensions_mut()
+                .insert(ProblemNotice(sentence.into()));
         }
         response
     }
@@ -520,7 +523,7 @@ impl IntoResponse for AuthProblem {
 pub(crate) fn field_problem(
     field: impl Into<String>,
     code: impl Into<String>,
-    detail: impl Into<String>,
+    detail: impl Into<Message>,
 ) -> Problem {
     validation_failed(vec![
         InvalidField::builder()

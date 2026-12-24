@@ -1517,7 +1517,7 @@ async fn agent_writes_refuse_removed_sponsor() -> Result<()> {
                 ("agent_sign_in.ended", 401, 3)
             );
             assert!(
-                problem.detail.contains("bob was removed from"),
+                problem.detail.english().contains("bob was removed from"),
                 "{problem:?}"
             );
         }

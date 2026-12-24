@@ -335,7 +335,9 @@ fn problem_response(problem: Problem, notice: Option<String>) -> Response {
             .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
     }
     if let Some(notice) = notice {
-        response.extensions_mut().insert(ProblemNotice(notice));
+        response
+            .extensions_mut()
+            .insert(ProblemNotice(notice.into()));
     }
     response
 }

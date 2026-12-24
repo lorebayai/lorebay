@@ -1327,7 +1327,7 @@ fn space_failure_problem(error: SpaceError) -> AuthProblem {
         SpaceError::SlugTaken { ref suggestion, .. } => Problem::builder()
             .code(SPACE_SLUG_TAKEN)
             .detail(error.to_string())
-            .suggestion(Some(suggestion.clone().into_boxed_str()))
+            .suggestion(Some(suggestion.clone().into()))
             .build()
             .into(),
         error => internal_problem(&error, "space operation failed").into(),

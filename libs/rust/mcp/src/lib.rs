@@ -37,6 +37,7 @@ use registry::{RegisteredTool, ToolHandler, ToolRegistry};
 
 pub use address::verify_call;
 pub use mcp_tool::*;
+pub use messages::*;
 pub use routes::*;
 pub use state::*;
 
@@ -691,6 +692,7 @@ mod catalog;
 mod error;
 mod idempotency;
 mod mcp_tool;
+mod messages;
 mod registry;
 mod request_card;
 mod routes;

@@ -10,6 +10,7 @@ dependsOn:
   - "lorebay-http"
   - "lorebay-jobs"
   - "lorebay-live"
+  - "lorebay-messages"
   - "lorebay-problem"
   - "lorebay-renderer"
   - "lorebay-storage"

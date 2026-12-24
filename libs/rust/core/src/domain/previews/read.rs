@@ -247,7 +247,7 @@ pub(crate) fn browser_only_refusal(state: &LibraryState) -> String {
     let host = web.as_ref().map_or("this host", |url| {
         &url[Position::BeforeHost..Position::AfterPort]
     });
-    lorebay_http::browser_only_detail(host)
+    lorebay_http::browser_only_detail(host).english()
 }
 
 /// A live version the caller may read, and the name and size that decide its renditions.

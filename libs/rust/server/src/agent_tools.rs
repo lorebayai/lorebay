@@ -159,7 +159,7 @@ fn create_failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
 fn invalid_field(
     field: impl Into<String>,
     code: impl Into<String>,
-    detail: impl Into<String>,
+    detail: impl Into<lorebay_messages::Message>,
 ) -> InvalidField {
     InvalidField::builder()
         .field(field)

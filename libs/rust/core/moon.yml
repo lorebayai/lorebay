@@ -6,6 +6,7 @@ dependsOn:
   - "lorebay-database"
   - "lorebay-http"
   - "lorebay-jobs"
+  - "lorebay-messages"
   - "lorebay-problem"
   - "lorebay-renderer"
   - "lorebay-storage"

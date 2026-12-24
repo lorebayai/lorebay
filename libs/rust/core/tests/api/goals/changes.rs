@@ -9,6 +9,7 @@ use lorebay_core::{
 use super::*;
 use crate::helpers::{Gates, change_space_member_role};
 use crate::task_claims::StepClock;
+use lorebay_problem::ExitCodes;
 
 pub(super) fn title_change(version: i64) -> GoalChanges {
     GoalChanges {
@@ -475,7 +476,8 @@ async fn drop_goal_previews_then_drops_and_reopen_makes_it_active() {
             .problem()
             .unwrap();
         assert_eq!(preview.code.code, "validation.failed");
-        assert_eq!(serde_json::to_value(preview.preview).unwrap(), json!([]));
+        let items = preview.document(ExitCodes::Omit).preview;
+        assert_eq!(serde_json::to_value(items).unwrap(), json!([]));
         assert_eq!(preview.detail, "Confirm dropping G-1.");
         assert_eq!(preview.errors[0].field, "confirm");
         assert_eq!(preview.errors[0].code, "required");

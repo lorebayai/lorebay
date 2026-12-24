@@ -9,6 +9,7 @@ pub use client_document::*;
 pub use config::*;
 pub use database_accounts::*;
 pub use domain::account_deletion::account_is_live;
+pub use messages::*;
 
 pub use domain::{
     access::{AgentCaller, PersonCaller, PersonSignIn},
@@ -96,6 +97,7 @@ mod hosted;
 mod inbound;
 mod jobs;
 mod me;
+mod messages;
 mod migration;
 mod notification_reads;
 mod oauth;

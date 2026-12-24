@@ -9,6 +9,7 @@ dependsOn:
   - "lorebay-http"
   - "lorebay-jobs"
   - "lorebay-mcp"
+  - "lorebay-messages"
   - "lorebay-problem"
   - "lorebay-renderer"
   - "lorebay-storage"

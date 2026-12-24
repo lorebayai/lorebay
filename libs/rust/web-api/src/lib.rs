@@ -7,6 +7,7 @@ pub use feed::feed_routes;
 pub use figures::figure_routes;
 pub use files::{UploadSlots, routes as file_routes};
 pub use home::home_routes;
+pub use messages::*;
 pub use openapi::openapi;
 pub use pins::pin_routes;
 pub use preview_grants::{
@@ -32,6 +33,7 @@ mod goals;
 mod home;
 mod idempotency;
 mod knowledge;
+mod messages;
 mod namespaces;
 mod nullable;
 mod openapi;

@@ -11,6 +11,7 @@ dependsOn:
   - "lorebay-jobs"
   - "lorebay-live"
   - "lorebay-mcp"
+  - "lorebay-messages"
   - "lorebay-notifications"
   - "lorebay-problem"
   - "lorebay-renderer"

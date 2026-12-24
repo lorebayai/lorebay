@@ -2726,7 +2726,8 @@ async fn refusal_members_reach_preview_and_route_problem() -> Result<()> {
             ("count".into(), json!(1)),
             ("sentence".into(), json!("Host value")),
         ]))?;
-        let account_item = serde_json::to_value(refusal.account_deletion_preview_item())?;
+        let account_item =
+            serde_json::to_value(refusal.account_deletion_preview_item().english())?;
         assert_eq!(account_item, json!({
             "kind": "host_refusal", "status": 409, "code": refusal.code,
             "sentence": refusal.sentence, "members": refusal.members.as_map()
