@@ -39,26 +39,6 @@ export const getSpace = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-export const listSpaceMembers = {
-  method: "GET",
-  path: "/v1/namespaces/{namespace}/spaces/{space}/members",
-  input: scope.extend({ kind: z.literal("person"), limit: z.literal(100) }),
-  answer: z.object({
-    items: z.array(
-      z.object({
-        person: z.object({
-          username: z.string(),
-          name: z.string(),
-        }),
-        role: spaceRole,
-      }),
-    ),
-    next_cursor: z.string().nullable(),
-  }),
-  surface: "web_api",
-  caller: "web_session",
-} as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
 export const getGoal = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}",

@@ -39,6 +39,7 @@ export type FrameData = Pick<
   | "counts"
   | "spaces"
   | "singleKeyShortcuts"
+  | "helpEmail"
   | "released"
   | "restrictedTo"
   | "navItems"
@@ -148,10 +149,6 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
         )
       : null;
 
-  const namespaceName =
-    namespace.kind === "personal" && profile?.name
-      ? (profile.name.trim().split(/\s+/u)[0] ?? namespace.name)
-      : namespace.name;
   const personalSettingsNavItems = (
     host.slots.settingsNavItems?.(slotContext(discovery, null, null, locale)) ??
     []
@@ -169,8 +166,9 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     ),
     pageNames: readPageNames(locale),
     namespace: {
-      name: namespaceName,
-      initial: initials(namespaceName, 1),
+      name: namespace.name,
+      person: namespace.person_name,
+      initial: initials(namespace.person_name ?? namespace.name, 1),
       href: webAddress(
         host.bases,
         routePath("namespace", { namespace: namespace.slug }),
@@ -205,6 +203,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
       lead: role === "owner" || role === "admin",
     })),
     singleKeyShortcuts,
+    helpEmail: discovery.help_email || undefined,
     released,
     restrictedTo,
     navItems: (host.slots.navItems?.(ctx) ?? []).filter(

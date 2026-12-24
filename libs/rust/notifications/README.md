@@ -35,11 +35,12 @@ Held-only relay copies are due when the decision's day ends, with 24 h to send.
 
 `list_inbox` and `unread_count` serve library-level queries; `routes()` serves `GET
 /namespaces/{namespace}/inbox` (keyset paging by ID in `newest`/`oldest`, `after`
-code or `position`, filters, omitting `read` for non-browser callers) and `GET
+code or `position`, filters, omitting `read` for non-browser callers, `new_work`
+for New for you) and `GET
 /namespaces/{namespace}/inbox/{update}` (with live, removed or key-only record
 facts; leaves unread), `inbox_routes()` serves browser-only `counts` and `POST
-/namespaces/{namespace}/inbox/mark-read` (`inbox_scope_in`, `{update, read}` or
-`{through}`, idempotent, bumps `display_revision`), `settings_routes()` serves
+/namespaces/{namespace}/inbox/mark-read` (`inbox_scope_in`, `{update, read}`,
+`{task}` or `{through}`, idempotent, bumps `display_revision`), `settings_routes()` serves
 `GET`/`PATCH /me/notification-settings` (`501` without email, `422
 notifications.unsubscribe_token_invalid` when unaccepted), and `openapi()`
 describes all six operations. `state(parts)` reads Config, `DigestTimer`,

@@ -461,9 +461,11 @@ function useOwnedSpaceStorySession(
           }
         : personalSpaceOwner,
   );
+  const viewerName = personalIdentity?.viewer.name ?? world.me.name;
   const personalNamespace = {
     slug: namespace,
-    name: namespace,
+    name: `${viewerName}'s org`,
+    person: viewerName,
     initial: personalIdentity?.viewer.initial ?? world.me.initial,
     href: routePath("namespace", { namespace }),
   };

@@ -539,6 +539,7 @@ async fn base_that_is_not_https_fails_startup_with_its_key() {
             "https://lorebay.test/api%2Fx",
             "https://lorebay.test/api/:archive",
             "https://lorebay.test/api/*archive",
+            "https://lorebay.test/api/it's",
             "https://lorebay.test/healthz",
             "https://lorebay.test/readyz",
         ] {

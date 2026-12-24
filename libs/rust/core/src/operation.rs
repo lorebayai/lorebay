@@ -2,7 +2,7 @@ use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::take;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -428,12 +428,32 @@ pub const PINS_SURFACE: Surface = Surface("pins");
 pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
 pub const SEARCH_BY_NAME_SURFACE: Surface = Surface("search_by_name");
 pub const HOME_SURFACE: Surface = Surface("home");
+pub const OVERVIEW_SURFACE: Surface = Surface("overview");
+pub const FIGURES_SURFACE: Surface = Surface("figures");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
 
 // Searches that may run at once: SQLite serves every read and write on one connection.
 const SEARCH_SLOTS: usize = 2;
+
+/// The pages this server shows on which a person approves an Approval.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DecisionPages {
+    /// A request's own page, among its space's pages.
+    #[builder(default = true)]
+    pub space: bool,
+    /// The Inbox, with the request open.
+    #[builder(default = true)]
+    pub inbox: bool,
+}
+
+impl Default for DecisionPages {
+    fn default() -> Self {
+        Self::builder().build()
+    }
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -450,6 +470,12 @@ pub struct LibrarySettings {
     pub request_reminder: Duration,
     #[builder(default = crate::Config::default().check_findings_shown)]
     pub check_findings_shown: NonZeroU32,
+    #[builder(default = crate::Config::default().agent_activity_saved_every)]
+    pub agent_activity_saved_every: Duration,
+    #[builder(default = crate::Config::default().kept_slugs_max)]
+    pub kept_slugs_max: NonZeroU32,
+    #[builder(default = crate::Config::default().exports_at_once)]
+    pub exports_at_once: NonZeroUsize,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
@@ -458,11 +484,17 @@ pub struct LibrarySettings {
     pub widget_kinds: crate::WidgetKinds,
     #[builder(default = Released::builder().surfaces(HashSet::from([SHORT_LINKS_SURFACE])).build())]
     pub released: Released,
+    /// Where an Approval can be approved; with neither page, an ask for one is refused.
+    #[builder(default = DecisionPages::default())]
+    pub decision_pages: DecisionPages,
     pub public_url: String,
     pub web_base: String,
     pub mcp_path: String,
     pub server_name: String,
     pub server_version: String,
+    /// The git ref of the Lorebay repository that connect messages and steps install from.
+    #[builder(default = "main".into())]
+    pub source_ref: String,
     pub authorization_server: String,
 }
 
@@ -715,6 +747,7 @@ impl LibraryState {
                 space: None,
                 person_add: Some(origin),
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await
@@ -935,6 +968,7 @@ impl LibraryState {
             unchanged_person: None,
             write_limit_charged: false,
             join_new_agent: false,
+            setup_link_tenant: None,
             archived_removal: None,
             pending_arrival_moves: BTreeMap::new(),
             pending_arrivals: Vec::new(),
@@ -1046,6 +1080,7 @@ impl LibraryState {
                     space: space.as_ref(),
                     person_add: None,
                     new_agent: false,
+                    host_kind: None,
                 };
                 self.allow_call(handle.transaction(), &call)
                     .await?
@@ -1151,6 +1186,7 @@ impl LibraryState {
             space: None,
             person_add: None,
             new_agent: false,
+            host_kind: None,
         };
         if allowed(self.caller_policy.allow(transaction, &call).await?).is_err() {
             return Ok(false);
@@ -1233,6 +1269,7 @@ impl LibraryState {
                 person_add: (operation == WriteOperation::AddPerson)
                     .then_some(PersonAddVia::Caller),
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await
@@ -1421,6 +1458,8 @@ pub struct Write<'a> {
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
     pub(crate) join_new_agent: bool,
+    /// The tenant of the approval whose effect may give a setup link.
+    pub(crate) setup_link_tenant: Option<String>,
     /// The archived space a Host's removal may open while it runs.
     pub(crate) archived_removal: Option<Uuid>,
     pending_arrival_moves: BTreeMap<(Uuid, Uuid, Uuid), (Uuid, String)>,
@@ -1438,12 +1477,12 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
     if item.kind == "request" {
         return ArrivalRoute::Person;
     }
+    if let Some((sign_in, session)) = &item.captured_target {
+        return ArrivalRoute::Session(*sign_in, session.clone());
+    }
     // The planner plans the blocked task without holding it, so its next response must carry the notice.
     if item.kind == "upstream_canceled" {
         return ArrivalRoute::Agent;
-    }
-    if let Some((sign_in, session)) = &item.captured_target {
-        return ArrivalRoute::Session(*sign_in, session.clone());
     }
     let Some(task) = task else {
         return ArrivalRoute::Agent;
@@ -1502,7 +1541,7 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
     for mut row in moved {
         let target = row
             .agent_id
-            .zip(row.task_id)
+            .zip(moved_arrival_task(&row))
             .and_then(|(agent, task)| {
                 write
                     .pending_arrival_moves
@@ -1520,6 +1559,14 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
         flush_tenant_arrivals(&repo, tenant, moved, new, &tasks).await?;
     }
     Ok(())
+}
+
+fn moved_arrival_task(row: &agent_arrival::Model) -> Option<Uuid> {
+    if row.kind == "upstream_canceled" {
+        row.source_id
+    } else {
+        row.task_id
+    }
 }
 
 async fn flush_tenant_arrivals(
@@ -1642,6 +1689,7 @@ impl<'a> Write<'a> {
             space: None,
             person_add,
             new_agent: false,
+            host_kind: None,
         };
         if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
             return Ok(Err(refused));
@@ -1756,20 +1804,14 @@ impl<'a> Write<'a> {
             space,
             person_add,
             new_agent: false,
+            host_kind: None,
         };
         if !(matches_asked || first)
             && let Err(refused) = self.state.allow_call(self.transaction, &call).await?
         {
             return Ok(Err(refused));
         }
-        let defer_allowance = matches!(
-            operation,
-            WriteOperation::AddMember
-                | WriteOperation::ChangeSpace
-                | WriteOperation::CreateSpace
-                | WriteOperation::DeleteSpace
-                | WriteOperation::RestoreSpace
-        ) || preapproved;
+        let defer_allowance = preapproved || defers_allowance(operation);
         let space_id = space.map(|space| space.id.as_str());
         if !defer_allowance
             && let Err(refused) = self
@@ -2152,6 +2194,17 @@ impl<'a> Write<'a> {
         Ok(())
     }
 
+    /// Begins a read's side write, naming its reader, with no policy or entitlement check.
+    pub(crate) fn begin_side_write(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+    ) -> InterfaceResult<()> {
+        self.begin(Some(caller))?;
+        self.current_operation = Some(operation);
+        Ok(())
+    }
+
     fn begin(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
         self.caller_policy_asked = None;
         self.person_removal_allowed = None;
@@ -2255,6 +2308,7 @@ impl<'a> Write<'a> {
             space,
             person_add: None,
             new_agent,
+            host_kind: None,
         };
         let allowance = self
             .state
@@ -2316,6 +2370,44 @@ impl<'a> Write<'a> {
                 caller.agent = Some(agent);
             }
         }
+    }
+
+    pub(crate) fn record_count(&self) -> usize {
+        self.records.len()
+    }
+
+    /// Adds `metadata` to every event of the records made after the first `from`.
+    pub(crate) fn add_record_metadata(
+        &mut self,
+        from: usize,
+        metadata: &BTreeMap<String, serde_json::Value>,
+    ) {
+        for record in self.records.iter_mut().skip(from) {
+            record.metadata.extend(metadata.clone());
+            for transition in &mut record.work_transitions {
+                transition.metadata.extend(metadata.clone());
+            }
+        }
+    }
+
+    /// Records a setup link a decision's effect gives, in that decision's operation, with no event.
+    pub fn record_given_setup_link(&mut self, tenant: &str, id: Uuid) -> InterfaceResult<()> {
+        self.check_gives_setup_link(tenant)?;
+        self.record(
+            WriteOperation::CreateSetupLink,
+            tenant,
+            vec![object_refs("setup_link", id, None)],
+        );
+        Ok(())
+    }
+
+    /// Refuses a setup link outside the approval of a kind that changes people, in its tenant.
+    pub fn check_gives_setup_link(&self, tenant: &str) -> InterfaceResult<()> {
+        anyhow::ensure!(
+            self.setup_link_tenant.as_deref() == Some(tenant),
+            "Only the approval of a kind that changes people gives a setup link, in its tenant"
+        );
+        Ok(())
     }
 
     /// Records callerless issuance as the transaction's only Core operation, with no event.
@@ -2881,7 +2973,9 @@ pub enum WriteOperation {
     ChangeSession,
     ChangeSpace,
     ChangeSpaceHold,
+    ChangeSpaceLayout,
     ChangeSpaceRoleCap,
+    ChangeSpaceTemplate,
     ChangeTask,
     ChangeTenant,
     ClaimTask,
@@ -2930,6 +3024,7 @@ pub enum WriteOperation {
     JoinSpaceAsOwner,
     LinkFile,
     MarkInboxRead,
+    MarkRequestOpened,
     MarkSeen,
     MarkUnusedAgentSignIn,
     MovePin,
@@ -2953,6 +3048,7 @@ pub enum WriteOperation {
     ReopenGoal,
     RestoreHomeLayout,
     RestoreSpace,
+    RestoreSpaceLayout,
     ReturnTask,
     ReviewTask,
     RevisePersonRequest,
@@ -3078,6 +3174,17 @@ fn allowed(allowance: Allowance) -> Result<(), CallerError> {
         Allowance::Hold(_) => Err(CallerError::AgentRequired),
         Allowance::Refused(refusal) => Err(CallerError::Refused(refusal)),
     }
+}
+
+fn defers_allowance(operation: WriteOperation) -> bool {
+    matches!(
+        operation,
+        WriteOperation::AddMember
+            | WriteOperation::ChangeSpace
+            | WriteOperation::CreateSpace
+            | WriteOperation::DeleteSpace
+            | WriteOperation::RestoreSpace
+    )
 }
 
 fn person_add_origin(

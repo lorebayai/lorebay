@@ -45,6 +45,7 @@ pub mod space_knowledge;
 pub mod space_knowledge_proposal;
 pub mod space_knowledge_proposal_revision;
 pub mod space_knowledge_version;
+pub mod space_layout;
 pub mod space_person;
 pub mod space_person_request;
 pub mod space_personal_context;

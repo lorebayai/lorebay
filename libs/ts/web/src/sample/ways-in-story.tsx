@@ -970,7 +970,7 @@ function WaysInScenario({
                   ? "Continue to the CLI"
                   : entry.returnTo
                     ? "Open the link"
-                    : "Go to the Inbox",
+                    : "Continue",
               onOpen: () => {
                 land(entry, "inbox");
               },
@@ -1135,6 +1135,7 @@ function WaysInScenario({
             screen === "new-password:weak" && !filled ? "ledger" : password
           }
           error={errors.password}
+          confirm={{}}
           busy={Boolean(busy)}
           offline={offline}
           onSubmit={submitNewPassword}

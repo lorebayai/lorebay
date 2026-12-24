@@ -1,4 +1,4 @@
-use lorebay_core::{Caller, TenantError, resolve_tenant_slug};
+use lorebay_core::{Caller, TenantError, resolve_tenant};
 use lorebay_http::TargetNamespace;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use thiserror::Error;
@@ -185,8 +185,8 @@ async fn browser_tenant(
     org_tenant: &OrgTenant,
     target: Option<&TargetNamespace>,
 ) -> Result<String, AccessError> {
-    if let Some(TargetNamespace(slug)) = target {
-        let tenant = match resolve_tenant_slug(transaction, slug).await {
+    if let Some(TargetNamespace(namespace)) = target {
+        let tenant = match resolve_tenant(transaction, namespace).await {
             Ok(tenant) => Some(tenant),
             Err(TenantError::NotFound) => None,
             Err(error) => return Err(error.into()),

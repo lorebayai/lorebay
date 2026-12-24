@@ -1,31 +1,41 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use chrono::Utc;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AgentListFactsRequest, ApproveRequestOutcome, AskHostRequest, AskQuestionOption,
-    AskedRequest, Caller, CallerError, CreatedTask, DecisionRequiredParts, HostRequestKind,
-    HostRequestWords, HostTarget, KindDecision, KindDecisionAsk, KindOperation, LibraryState,
-    PageOptions, PersonRequestError, PersonRequestFilters, PersonRequestStatus, Refusal,
+    ActorChannel, AgentDepartureInput, AgentListFactsRequest, AgentMembershipEffect, AllowAll,
+    Allowance, ApprovalValue, ApproveRequestOutcome, AskApproval, AskHostRequest,
+    AskQuestionOption, AskedRequest, CallContext, CallTarget, Caller, CallerError, CallerPolicy,
+    CancelTaskInput, CreatedTask, DecisionPages, DecisionRequiredParts, HostReason,
+    HostRequestKind, HostRequestWords, HostTarget, KindDecision, KindDecisionAsk, KindDetails,
+    KindOperation, KindReadAsk, LibraryState, PageOptions, PersonRequestError,
+    PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget, Refusal,
     RefusalKind, RequestAnswer, RequestApproval, RequestDecline, RequestForm, RequestKinds,
-    RouteAsk, SpaceRole, TaskGroup, TaskGroupQuery, TaskState, WaitingRequestFilters, Write,
-    answer_request, approve_request, ask_request, decline_request, list_person_requests,
-    list_task_groups, list_waiting_requests, load_agent_list_facts, read_person_request,
-    read_task_by_id,
+    RouteAsk, SpaceRole, TaskCancelReason, TaskGroup, TaskGroupQuery, TaskState,
+    WaitingRequestFilters, Write, WriteOperation, add_space_member, answer_request,
+    approve_request, approve_request_in_namespace, archive_space, ask_approval, ask_request,
+    cancel_task, decline_request, end_agent_work, list_arrivals, list_person_requests,
+    list_task_groups, list_waiting_requests, load_agent_list_facts, lock_tenant_for_person_change,
+    preview_agent_departure, preview_person_departure, read_person_request,
+    read_person_request_by_id, read_task_by_id, record_agent_call, remove_agent,
+    withdraw_host_request, withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, Gates, PERSON_ID, Pause, SPACE, TENANT_ID, change_space_member_role, filters,
-    next_pid, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gate, Gates, PERSON_ID, Pause, RefuseRead, SPACE, TENANT_ID, browser,
+    change_space_member_role, filters, next_pid, rm_person, space_uuid, target, wait_for_events,
+    with_postgres, with_sqlite,
 };
-use super::questions::{backdate, change_result, request_events, settlement_job_with};
+use super::super::task_claims::StepClock;
+use super::questions::{approval, backdate, change_result, request_events, settlement_job_with};
 use super::writes::{member, person};
 
 #[derive(Default)]
@@ -38,6 +48,20 @@ pub(super) struct Counts {
 struct HostKind {
     form: RequestForm,
     counts: Arc<Counts>,
+    /// Changes people and keeps details, as an invitation does.
+    people: bool,
+    pause: Option<Arc<Gate>>,
+}
+
+impl HostKind {
+    fn new(form: RequestForm) -> Self {
+        Self {
+            form,
+            counts: Arc::default(),
+            people: false,
+            pause: None,
+        }
+    }
 }
 
 impl HostRequestKind for HostKind {
@@ -49,6 +73,30 @@ impl HostRequestKind for HostKind {
     }
     fn blocking(&self) -> bool {
         true
+    }
+    fn changes_people(&self) -> bool {
+        self.people
+    }
+    fn details<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        read: &'a KindReadAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Option<KindDetails>>> {
+        Box::pin(async move {
+            Ok(self.people.then(|| {
+                let row = |name: &str, value: &str| {
+                    ApprovalValue::builder().name(name).value(value).build()
+                };
+                let mut values = vec![row("Email", "kim@example.com")];
+                if !read.reader.is_agent() {
+                    values.push(row("Last seen", "Monday"));
+                }
+                KindDetails::builder()
+                    .values(values)
+                    .already_holds(Some("Kim has already joined.".to_owned()))
+                    .build()
+            }))
+        })
     }
     fn decisions(&self) -> Vec<KindDecision> {
         let operations = match self.form {
@@ -88,6 +136,9 @@ impl HostRequestKind for HostKind {
             assert!(!decision.request_id.is_nil());
             assert!(!decision.decider.person_id.is_nil());
             assert!(!decision.decider.tenant_id.is_nil());
+            if let Some(pause) = &self.pause {
+                pause.hold().await?;
+            }
             Ok((self.counts.refuses.load(Ordering::SeqCst)
                 && (self.form == RequestForm::Approval || decision.option.is_some()))
             .then(|| Refusal {
@@ -100,11 +151,19 @@ impl HostRequestKind for HostKind {
     }
     fn effect<'a>(
         &'a self,
-        _write: &'a mut Write<'_>,
+        write: &'a mut Write<'_>,
         decision: &'a KindDecisionAsk<'a>,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
             self.counts.effect.fetch_add(1, Ordering::SeqCst);
+            if self.people {
+                let tenant = decision.decider.tenant_id.to_string();
+                // Giving a setup link takes this lock inside the effect.
+                lock_tenant_for_person_change(write.transaction(), &tenant).await?;
+                let given = json!([decision.request_id, decision.asking_agent]);
+                let metadata = BTreeMap::from([("given".into(), given)]);
+                write.record_metadata(WriteOperation::ChangeTenant, &tenant, Vec::new(), metadata);
+            }
             if decision.operation == KindOperation::Answer {
                 assert_eq!(decision.decider.channel, ActorChannel::Web);
                 assert!(decision.option.is_some() || decision.text.is_some());
@@ -130,14 +189,28 @@ pub(super) fn registered_with(
     form: RequestForm,
     gates: Gates,
 ) -> (LibraryState, Arc<Counts>) {
-    let counts = Arc::new(Counts::default());
-    let kinds: Vec<Arc<dyn HostRequestKind>> = vec![Arc::new(HostKind {
-        form,
-        counts: counts.clone(),
-    })];
+    registered_kind(fixture, HostKind::new(form), gates)
+}
+
+pub(super) fn registered_people(
+    fixture: &Fixture,
+    pause: Option<Arc<Gate>>,
+) -> (LibraryState, Arc<Counts>) {
+    let kind = HostKind {
+        people: true,
+        pause,
+        ..HostKind::new(RequestForm::Approval)
+    };
+    registered_kind(fixture, kind, Gates::default())
+}
+
+fn registered_kind(fixture: &Fixture, kind: HostKind, gates: Gates) -> (LibraryState, Arc<Counts>) {
+    let counts = kind.counts.clone();
+    let kinds: Vec<Arc<dyn HostRequestKind>> = vec![Arc::new(kind)];
+    let request_kinds = RequestKinds::from(kinds);
     (
         fixture.state_with(Gates {
-            request_kinds: RequestKinds::from(kinds),
+            request_kinds,
             ..gates
         }),
         counts,
@@ -186,6 +259,27 @@ async fn ask(
         .await
 }
 
+pub(super) async fn ask_outside(
+    state: &LibraryState,
+    agent: &Caller,
+    to: &Caller,
+) -> anyhow::Result<String> {
+    let mut request = input(to, RequestForm::Approval);
+    request.space = None;
+    Ok(ask(state, agent, request).await?.request.details.id)
+}
+
+pub(super) async fn approve_outside(
+    state: &LibraryState,
+    caller: &Caller,
+    id: &str,
+) -> Result<ApproveRequestOutcome, PersonRequestError> {
+    let input = RequestApproval::default();
+    state
+        .run_write(async |write| approve_request_in_namespace(write, caller, id, input).await)
+        .await
+}
+
 #[tokio::test]
 async fn ask_request_refuses_an_unregistered_kind_and_an_ineligible_person() {
     with_postgres(async |fixture| refuses_ask(fixture).await.unwrap()).await;
@@ -225,6 +319,20 @@ async fn refuses_ask(fixture: &Fixture) -> anyhow::Result<()> {
         .items
         .is_empty()
     );
+    let (people, _) = registered_people(fixture, None);
+    let inside = input(&fixture.person, RequestForm::Approval);
+    let error = ask(&people, &fixture.agent, inside).await.unwrap_err();
+    assert!(matches!(
+        error,
+        PersonRequestError::Validation { field: "kind", .. }
+    ));
+    let unnamed = Caller {
+        agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+        ..fixture.person.clone()
+    };
+    let error = ask_outside(&state, &unnamed, &fixture.person).await;
+    let error = error.unwrap_err().to_string();
+    assert_eq!(error, CallerError::AgentNotNamed.to_string());
     assert!(request_events(fixture).await?.is_empty());
     assert_invalid_host_target_kinds(&state, fixture).await?;
     assert_host_target_kind_constraint(fixture).await?;
@@ -362,7 +470,7 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |write| {
             approve_request(
                 write,
-                &fixture.person,
+                &browser(&fixture.person),
                 SPACE,
                 id,
                 RequestApproval::default(),
@@ -380,7 +488,7 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |write| {
             approve_request(
                 write,
-                &fixture.person,
+                &browser(&fixture.person),
                 SPACE,
                 id,
                 RequestApproval::default(),
@@ -446,7 +554,7 @@ async fn assert_resolved_agent_target_filtering(
         .run_write(async |write| {
             approve_request(
                 write,
-                &fixture.person,
+                &browser(&fixture.person),
                 SPACE,
                 &agent_request_id,
                 RequestApproval::default(),
@@ -516,7 +624,7 @@ async fn decides_task_linked_at_result_v2(
         .run_write(async |write| {
             approve_request(
                 write,
-                &fixture.person,
+                &browser(&fixture.person),
                 SPACE,
                 &opened.request.details.id,
                 RequestApproval {
@@ -568,7 +676,7 @@ async fn refuses_decision(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |write| {
             approve_request(
                 write,
-                &fixture.person,
+                &browser(&fixture.person),
                 SPACE,
                 id,
                 RequestApproval::default(),
@@ -612,7 +720,7 @@ async fn refuses_decision(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |write| {
             approve_request(
                 write,
-                &fixture.person,
+                &browser(&fixture.person),
                 SPACE,
                 id,
                 RequestApproval::default(),
@@ -852,4 +960,599 @@ async fn waiting_task_order(
     assert_eq!(waiting.items[0].task_id.expose(), task.task_id.expose());
     assert_eq!(waiting.items[1].task_id.expose(), other.task_id.expose());
     Ok(id)
+}
+
+#[tokio::test]
+async fn approve_request_runs_effect_once_when_kind_changes_people() {
+    with_postgres(async |fixture| approves_once(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| approves_once(fixture).await.unwrap()).await;
+}
+
+async fn approves_once(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, counts) = registered_people(fixture, None);
+    arrival_words(&state, &fixture.agent).await?;
+    let id = ask_outside(&state, &fixture.agent, &fixture.person).await?;
+    approve_outside(&state, &browser(&fixture.person), &id).await?;
+    approve_outside(&state, &browser(&fixture.person), &id).await?;
+    assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
+    let changed = |event: &lorebay_core::Event| event.kind == "tenant.changed";
+    let events = wait_for_events(&fixture.database, 1, changed).await?;
+    let effect = events.iter().find(|event| changed(event)).unwrap();
+    let agent = fixture.agent.agent_id();
+    assert_eq!(effect.metadata["request"], json!(id));
+    assert_eq!(effect.metadata["asked_by"], json!(agent));
+    assert_eq!(effect.metadata["given"], json!([id, agent]));
+    let words = arrival_words(&state, &fixture.agent).await?;
+    assert!(words[0].contains("“Use this vendor”"), "{words:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_names_decider_and_page_to_asking_agent() {
+    with_postgres(async |fixture| names_decider(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| names_decider(fixture).await.unwrap()).await;
+}
+
+async fn names_decider(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    let (state, _) = registered_people(fixture, None);
+    for (to, words) in [
+        (&bob, "Only bob can decide this"),
+        (&fixture.person, "Only alice can approve it"),
+    ] {
+        let id = ask_outside(&state, &fixture.agent, to).await?;
+        let error = approve_outside(&state, &fixture.agent, &id)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "request.relay_not_allowed");
+        let error = error.to_string();
+        assert!(error.contains(words), "{error}");
+        assert!(error.contains(&format!("&request={id}.")), "{error}");
+    }
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let asked = approval(fixture, &fixture.agent, &bob, None).await?;
+    let id = &asked.request.details.id;
+    let error = approve_outside(&state, &fixture.agent, id)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.not_decider");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_counts_only_click_in_person_browser() {
+    with_postgres(async |fixture| counts_click_alone(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| counts_click_alone(fixture).await.unwrap()).await;
+}
+
+async fn counts_click_alone(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, counts) = registered(fixture, RequestForm::Approval);
+    let other = fixture.agent_named(&fixture.person, "Other").await;
+    let command_line = Caller {
+        channel: Some(ActorChannel::Cli),
+        ..fixture.person.clone()
+    };
+    let plain = json!({"to": fixture.person.person_id, "action": "Archive the plan"});
+    let plain: AskApproval = serde_json::from_value(plain)?;
+    let plain = state
+        .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, plain).await)
+        .await?;
+    let host = input(&fixture.person, RequestForm::Approval);
+    let host = ask(&state, &fixture.agent, host).await?;
+    for id in [plain.request.details.id, host.request.details.id] {
+        for caller in [&fixture.agent, &other, &command_line, &fixture.person] {
+            let error = approve_as(&state, caller, &id).await.unwrap_err();
+            let expected = if caller.is_agent() {
+                "request.relay_not_allowed"
+            } else {
+                "caller.browser_only"
+            };
+            assert_eq!(error.code(), expected);
+        }
+        let (read, _) = read_person_request_by_id(&state, &fixture.person, &id).await?;
+        assert_eq!(read.details.status, PersonRequestStatus::Pending);
+        assert_eq!(counts.effect.load(Ordering::SeqCst), 0);
+        approve_as(&state, &browser(&fixture.person), &id).await?;
+        // Once its person has clicked, the agent's own approve reads as done.
+        approve_as(&state, &fixture.agent, &id).await?;
+    }
+    assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+async fn approve_as(
+    state: &LibraryState,
+    caller: &Caller,
+    id: &str,
+) -> Result<ApproveRequestOutcome, PersonRequestError> {
+    let input = RequestApproval {
+        quote: caller.is_agent().then(|| "Yes, go ahead.".into()),
+        ..RequestApproval::default()
+    };
+    state
+        .run_write(async |write| approve_request(write, caller, SPACE, id, input).await)
+        .await
+}
+
+#[tokio::test]
+async fn answer_request_refuses_agent_relay_for_server_question() {
+    with_postgres(async |fixture| refuses_question_relay(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_question_relay(fixture).await.unwrap()).await;
+}
+
+async fn refuses_question_relay(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, counts) = registered(fixture, RequestForm::Question);
+    let question = input(&fixture.person, RequestForm::Question);
+    let id = ask(&state, &fixture.agent, question)
+        .await?
+        .request
+        .details
+        .id;
+    let relayed = RequestAnswer {
+        text: Some("Vendor 42".into()),
+        quote: Some("Yes.".into()),
+        ..RequestAnswer::default()
+    };
+    let error = state
+        .run_write(async |w| answer_request(w, &fixture.agent, SPACE, &id, relayed).await)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.relay_not_allowed");
+    assert_eq!(counts.effect.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ask_request_is_refused_when_no_page_can_approve_it() {
+    with_postgres(async |fixture| refuses_unapprovable(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_unapprovable(fixture).await.unwrap()).await;
+}
+
+/// A request in no space has no page of its own, so the space pages don't count.
+async fn refuses_unapprovable(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let gates = Gates {
+        decision_pages: DecisionPages::builder().inbox(false).build(),
+        ..Gates::default()
+    };
+    let (state, _) = registered_with(fixture, RequestForm::Approval, gates);
+    let error = ask_outside(&state, &fixture.agent, &fixture.person).await;
+    let error = error.unwrap_err().downcast::<PersonRequestError>()?;
+    assert_eq!(error.code(), "server.feature_unsupported");
+    assert!(request_events(fixture).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn approval_refusals_link_only_to_shown_page_when_space_pages_are_off() {
+    with_postgres(async |fixture| links_shown_page(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| links_shown_page(fixture).await.unwrap()).await;
+}
+
+async fn links_shown_page(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let (state, _) = registered(fixture, RequestForm::Approval);
+    let request = input(&fixture.person, RequestForm::Approval);
+    let kind = ask(&state, &fixture.agent, request)
+        .await?
+        .request
+        .details
+        .id;
+    let asked = approval(fixture, &fixture.agent, &bob, None).await?;
+    for inbox in [true, false] {
+        let pages = DecisionPages::builder().space(false).inbox(inbox).build();
+        let gates = Gates {
+            decision_pages: pages,
+            ..Gates::default()
+        };
+        let (state, _) = registered_with(fixture, RequestForm::Approval, gates);
+        let others = approve_outside(&state, &fixture.agent, &asked.request.details.id).await;
+        let kept = state
+            .run_write(async |write| {
+                let input = RequestDecline::default();
+                decline_request(write, &fixture.agent, SPACE, &kind, input).await
+            })
+            .await;
+        for words in [
+            others.unwrap_err().to_string(),
+            kept.unwrap_err().to_string(),
+        ] {
+            assert_eq!(words.contains("/inbox?namespace="), inbox, "{words}");
+            assert_eq!(words.contains("http"), inbox, "{words}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_in_space_when_kind_changes_people() {
+    with_postgres(async |fixture| approves_in_space(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| approves_in_space(fixture).await.unwrap()).await;
+}
+
+async fn approves_in_space(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, _) = registered(fixture, RequestForm::Approval);
+    let request = input(&fixture.person, RequestForm::Approval);
+    let asked = ask(&state, &fixture.agent, request).await?;
+    let id = asked.request.details.id;
+    // The server now says the kind changes people, with this request still open.
+    let (state, counts) = registered_people(fixture, None);
+    let error = approve_outside(&state, &browser(&fixture.person), &id)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "validation.failed");
+    assert_eq!(counts.effect.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+async fn arrival_words(state: &LibraryState, agent: &Caller) -> anyhow::Result<Vec<String>> {
+    let arrivals = list_arrivals(state, agent, None).await?;
+    Ok(arrivals
+        .items
+        .into_iter()
+        .filter_map(|item| item.words)
+        .collect())
+}
+
+#[tokio::test]
+async fn read_request_shows_kind_details_to_parties_of_open_request_alone() {
+    with_postgres(async |fixture| shows_details(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| shows_details(fixture).await.unwrap()).await;
+}
+
+async fn shows_details(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    let carol = person(fixture, "carol").await?;
+    let (state, _) = registered_people(fixture, None);
+    arrival_words(&state, &fixture.agent).await?;
+    let id = ask_outside(&state, &fixture.agent, &bob).await?;
+    assert_eq!(shown(&state, &bob, &id).await?, (2, true));
+    let other = fixture.agent_named(&bob, "Other").await;
+    assert!(shown(&state, &other, &id).await.is_err());
+    let by_person = ask_outside(&state, &fixture.person, &bob).await?;
+    let unnamed = Caller {
+        agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+        ..carol.clone()
+    };
+    let refused = shown(&state, &unnamed, &by_person).await.unwrap_err();
+    let refused = refused.downcast_ref();
+    assert!(
+        matches!(refused, Some(PersonRequestError::NotFound)),
+        "{refused:?}"
+    );
+    assert_eq!(shown(&state, &fixture.person, &id).await?, (2, false));
+    assert_eq!(shown(&state, &fixture.agent, &id).await?, (1, false));
+    assert_eq!(shown(&state, &carol, &id).await?, (0, false));
+    let page = PageOptions::new(None, None)?;
+    let filters = WaitingRequestFilters::default();
+    let listed = list_waiting_requests(&state, &bob, page, filters, None).await?;
+    assert_eq!(rows_and_sentence(&listed.items[0])?, (0, false));
+    approve_outside(&state, &browser(&bob), &id).await?;
+    assert_eq!(shown(&state, &bob, &id).await?, (0, false));
+    let target = PersonRequestTarget::Id(&by_person);
+    state
+        .run_write(async |w| withdraw_person_request(w, &fixture.person, target, None).await)
+        .await?;
+    assert_eq!(shown(&state, &bob, &by_person).await?, (0, false));
+    let arrivals = list_arrivals(&state, &fixture.agent, None).await?;
+    let decided = |event: &lorebay_core::Event| event.kind == "request.resolved";
+    let events = wait_for_events(&fixture.database, 1, decided).await?;
+    let told = serde_json::to_string(&(arrivals.items, events))?;
+    assert!(!told.contains("kim@example.com"), "{told}");
+    Ok(())
+}
+
+async fn shown(state: &LibraryState, reader: &Caller, id: &str) -> anyhow::Result<(usize, bool)> {
+    let (request, _) = read_person_request_by_id(state, reader, id).await?;
+    rows_and_sentence(&request.details)
+}
+
+fn rows_and_sentence(item: &PersonRequestListItem) -> anyhow::Result<(usize, bool)> {
+    let words = serde_json::to_value(&item.words)?;
+    let rows = words["values"].as_array().map_or(0, Vec::len);
+    Ok((rows, item.already_holds.is_some()))
+}
+
+struct RefuseKind;
+
+impl CallerPolicy for RefuseKind {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        let refusal = Refusal::builder()
+            .kind(RefusalKind::Rule)
+            .code("test.kind_refused")
+            .sentence("You may no longer allow vendors.")
+            .build();
+        let allowance = match call.host_kind {
+            Some(_) => Allowance::Refused(refusal),
+            None => Allowance::Allowed,
+        };
+        Box::pin(async move { Ok(allowance) })
+    }
+}
+
+#[tokio::test]
+async fn approve_request_keeps_request_open_when_policy_refuses_kind() {
+    with_postgres(async |fixture| policy_refuses(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| policy_refuses(fixture).await.unwrap()).await;
+}
+
+async fn policy_refuses(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let gates = Gates {
+        caller_policy: Some(Arc::new(RefuseKind)),
+        ..Gates::default()
+    };
+    let (state, counts) = registered_with(fixture, RequestForm::Approval, gates);
+    let request = input(&fixture.person, RequestForm::Approval);
+    let id = ask(&state, &fixture.agent, request)
+        .await?
+        .request
+        .details
+        .id;
+    let approval = RequestApproval::default();
+    let error = state
+        .run_write(async |w| {
+            approve_request(w, &browser(&fixture.person), SPACE, &id, approval).await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "test.kind_refused");
+    assert_eq!(counts.check.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.effect.load(Ordering::SeqCst), 0);
+    let decline = RequestDecline {
+        reason: Some("No".into()),
+        ..RequestDecline::default()
+    };
+    let declined = state
+        .run_write(async |w| decline_request(w, &fixture.person, SPACE, &id, decline).await)
+        .await?;
+    assert_eq!(
+        declined.request.details.status,
+        PersonRequestStatus::Resolved
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn withdraw_host_request_tells_asking_agent_once_in_words_of_server() {
+    with_postgres(async |fixture| tells_withdrawal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| tells_withdrawal(fixture).await.unwrap()).await;
+}
+
+async fn tells_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, _) = registered_people(fixture, None);
+    arrival_words(&state, &fixture.agent).await?;
+    let stale = ask_outside(&state, &fixture.agent, &fixture.person).await?;
+    let own = ask_outside(&state, &fixture.agent, &fixture.person).await?;
+    let own = PersonRequestTarget::Id(&own);
+    state
+        .run_write(async |w| withdraw_person_request(w, &fixture.agent, own, None).await)
+        .await?;
+    let tenant = &fixture.person.tenant_id;
+    for _ in 0..2 {
+        let request = Uuid::parse_str(&stale)?;
+        let reason = HostReason {
+            code: "ref.stale",
+            words: "it waited more than 7 days.".into(),
+        };
+        state
+            .run_write(async |w| withdraw_host_request(w, tenant, request, reason).await)
+            .await?;
+    }
+    let said = "“Use this vendor” was withdrawn: it waited more than 7 days.";
+    let told = list_arrivals(&state, &fixture.agent, None).await?.items;
+    let [arrival] = told.as_slice() else {
+        anyhow::bail!("expected one arrival, got {told:?}");
+    };
+    assert_eq!(arrival.words.as_deref(), Some(said));
+    let link = format!("&request={stale}");
+    assert!(arrival.address.as_ref().unwrap().ends_with(&link));
+    let late = approve_outside(&state, &browser(&fixture.person), &stale)
+        .await
+        .unwrap_err();
+    assert_eq!(late.to_string(), format!("Nothing was recorded. {said}"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_task_tells_asking_agent_its_request_was_withdrawn() {
+    with_postgres(async |fixture| tells_task_ended(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| tells_task_ended(fixture).await.unwrap()).await;
+}
+
+async fn tells_task_ended(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let gates = Gates {
+        clock: Some(clock.clone()),
+        ..Gates::default()
+    };
+    let (state, _) = registered_with(fixture, RequestForm::Approval, gates);
+    arrival_words(&state, &fixture.agent).await?;
+    let task = fixture.task("Use a vendor").await;
+    let mut request = input(&fixture.person, RequestForm::Approval);
+    request.task_id = Some(task.task_id.clone());
+    let asked = ask(&state, &fixture.agent, request).await?;
+    let cancel = CancelTaskInput {
+        reason: TaskCancelReason::Person("Not needed".to_owned().try_into()?),
+        side_effects: None,
+        confirm: true,
+    };
+    // A person cancels only a waiting task whose agent called and then went silent.
+    record_agent_call(&state, &fixture.agent).await?;
+    clock.advance(7 * 86_400);
+    state
+        .run_write(async |w| cancel_task(w, &fixture.person, target(&task), cancel).await)
+        .await?;
+    let key = asked.request.details.key.unwrap();
+    let said = format!("{key} was withdrawn: {} ended.", task.key);
+    let words = arrival_words(&state, &fixture.agent).await?;
+    assert!(words.contains(&said), "{words:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn archive_space_tells_asking_agent_its_request_was_withdrawn() {
+    with_postgres(async |fixture| tells_archived(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| tells_archived(fixture).await.unwrap()).await;
+}
+
+async fn tells_archived(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, _) = registered(fixture, RequestForm::Approval);
+    arrival_words(&state, &fixture.agent).await?;
+    let request = input(&fixture.person, RequestForm::Approval);
+    let asked = ask(&state, &fixture.agent, request).await?;
+    archive_space(&state, &fixture.person, SPACE, true).await?;
+    let words = arrival_words(&state, &fixture.agent).await?;
+    let key = asked.request.details.key.unwrap();
+    let said = format!("{key} was withdrawn: ");
+    assert!(words.len() == 1 && words[0].starts_with(&said), "{words:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_arrivals_omits_withdrawal_when_policy_refuses_its_space() {
+    with_postgres(async |fixture| refused_space(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refused_space(fixture).await.unwrap()).await;
+}
+
+async fn refused_space(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, _) = registered(fixture, RequestForm::Approval);
+    let space = space_uuid(&state, &fixture.person, SPACE).await;
+    let gates = Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "list_arrivals",
+            space_id: Some(space.to_string()),
+        })),
+        ..Gates::default()
+    };
+    let (refusing, _) = registered_with(fixture, RequestForm::Approval, gates);
+    arrival_words(&state, &fixture.agent).await?;
+    let request = input(&fixture.person, RequestForm::Approval);
+    let asked = ask(&state, &fixture.agent, request).await?;
+    let id = Uuid::parse_str(&asked.request.details.id)?;
+    let reason = HostReason {
+        code: "ref.stale",
+        words: "it waited too long.".into(),
+    };
+    let tenant = &fixture.person.tenant_id;
+    state
+        .run_write(async |w| withdraw_host_request(w, tenant, id, reason).await)
+        .await?;
+    assert!(arrival_words(&refusing, &fixture.agent).await?.is_empty());
+    Ok(())
+}
+
+/// Asks outside any space as an agent that is then removed from its only space.
+async fn ask_from_no_space(
+    fixture: &Fixture,
+    state: &LibraryState,
+    sponsor: &Caller,
+) -> anyhow::Result<(Caller, String)> {
+    let loner = fixture.agent_named(sponsor, "Loner").await;
+    let id = ask_outside(state, &loner, &fixture.person).await?;
+    remove_agent(&fixture.state, &fixture.person, SPACE, loner.agent()?, true).await?;
+    Ok((loner, id))
+}
+
+#[tokio::test]
+async fn end_agent_work_withdraws_requests_outside_spaces_when_agent_is_disconnected() {
+    with_postgres(async |fixture| disconnects(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| disconnects(fixture).await.unwrap()).await;
+}
+
+async fn disconnects(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, _) = registered_people(fixture, None);
+    let (loner, gone) = ask_from_no_space(fixture, &state, &fixture.person).await?;
+    let kept = ask_outside(&state, &fixture.agent, &fixture.person).await?;
+    let departure = AgentDepartureInput {
+        agent_id: loner.agent()?.into(),
+        space_id: None,
+        cause: "agent_disconnected".into(),
+        reason: "Loner disconnected".into(),
+        actor_id: None,
+        now: lorebay_types::now_millis()?,
+        membership: AgentMembershipEffect::Remove,
+    };
+    let tx = fixture.database.begin().await?;
+    let preview = preview_agent_departure(&tx, TENANT_ID, &departure).await?;
+    tx.rollback().await?;
+    assert_eq!(preview.requests, 1);
+    state
+        .run_write(async |write| {
+            let operation = WriteOperation::DisconnectAgent;
+            write
+                .begin_operation(&fixture.person, operation, CallTarget::None)
+                .await??;
+            end_agent_work(write, TENANT_ID, &departure).await?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .await?;
+    assert_withdrawn_alone(fixture, &state, &gone, &kept).await
+}
+
+#[tokio::test]
+async fn remove_person_withdraws_requests_outside_spaces_of_agent_in_no_space() {
+    with_postgres(async |fixture| removes_sender(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| removes_sender(fixture).await.unwrap()).await;
+}
+
+async fn removes_sender(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let dana = person(fixture, "dana").await?;
+    let lead = &fixture.person;
+    add_space_member(&fixture.state, lead, SPACE, "dana", SpaceRole::Contributor).await?;
+    let (state, _) = registered_people(fixture, None);
+    let (_, gone) = ask_from_no_space(fixture, &state, &dana).await?;
+    let kept = ask_outside(&state, &fixture.agent, &fixture.person).await?;
+    let tx = fixture.database.begin().await?;
+    let preview = preview_person_departure(&state, &tx, lead, &dana.person_id).await?;
+    tx.rollback().await?;
+    let outside = preview.withdrawn_requests.iter();
+    let outside: Vec<_> = outside.filter(|group| group.space_id.is_none()).collect();
+    assert!(matches!(outside.as_slice(), [group] if group.count == 1));
+    rm_person(&state, TENANT_ID, &dana.person_id).await?;
+    assert_withdrawn_alone(fixture, &state, &gone, &kept).await
+}
+
+async fn assert_withdrawn_alone(
+    fixture: &Fixture,
+    state: &LibraryState,
+    gone: &str,
+    kept: &str,
+) -> anyhow::Result<()> {
+    let status = async |id: &str| {
+        let read = read_person_request_by_id(state, &fixture.person, id).await?;
+        anyhow::Ok(read.0.details.status)
+    };
+    assert_eq!(status(gone).await?, PersonRequestStatus::Withdrawn);
+    assert_eq!(status(kept).await?, PersonRequestStatus::Pending);
+    let withdrawn = |event: &lorebay_core::Event| event.kind == "request.withdrawn";
+    let events = wait_for_events(&fixture.database, 1, withdrawn).await?;
+    assert_eq!(events.iter().filter(|event| withdrawn(event)).count(), 1);
+    Ok(())
 }

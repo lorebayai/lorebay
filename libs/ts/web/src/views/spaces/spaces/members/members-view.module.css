@@ -219,12 +219,6 @@
   margin-block-end: var(--space-md);
 }
 
-@media (width >= 1280px) {
-  .page:not([data-space-phone]) {
-    padding-inline: var(--space-lg);
-  }
-}
-
 .agentRows {
   margin-inline-start: var(--space-md);
   border-inline-start: var(--space-border) solid var(--color-outline-subtle);

@@ -75,6 +75,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { useTranslations } from "#translator";
 import type { Surface } from "../api/discovery";
 import { isReleased } from "../capabilities";
 import { routePath, routes, type PageRoutes, type RouteId } from "../routes";
@@ -92,7 +93,8 @@ import {
   resolvePersonalLinks,
   useMeSheetHistory,
 } from "./me-sheet";
-import { isPlainLinkClick } from "./route-navigation";
+import { personOrgParts } from "./namespace-name";
+import { isPlainLinkClick, routeIsVisible } from "./route-navigation";
 import { shortcuts } from "./shortcuts";
 
 export type Area = "home" | "search" | "inbox" | "feed" | "spaces" | "agents";
@@ -179,6 +181,8 @@ export interface AppFrameProps {
   rail?: readonly Area[];
   namespace: {
     name: string;
+    /** The person whose own org this is; a short label cuts this name alone. */
+    person?: string;
     initial: string;
     href: string;
     settingsHref?: string;
@@ -186,6 +190,8 @@ export interface AppFrameProps {
   };
   counts: {
     unread: number;
+    /** Finished tasks whose result the reader hasn't opened. */
+    newWork?: number;
     waiting: number;
     spaces: Readonly<Record<string, number>>;
   };
@@ -209,6 +215,8 @@ export interface AppFrameProps {
   initialPanel?: "spaces" | "search" | "shortcuts" | "namespace";
   initialSearch?: string;
   singleKeyShortcuts: boolean;
+  /** The server's address for help; without one there is no "Email us". */
+  helpEmail?: string;
   /** The last change to the switch wasn't saved; the shortcuts list says so. */
   singleKeyShortcutsRefused?: boolean;
   onSingleKeyShortcutsChange?: (enabled: boolean) => void;
@@ -346,8 +354,7 @@ function sectionsFor(
   return sections.filter(
     ({ route, surface, lead }) =>
       routes[route].nav === "spaces" &&
-      (restrictedTo == null || restrictedTo.includes(route)) &&
-      isReleased(routes[route].surface, released) &&
+      routeIsVisible({ released, restrictedTo }, route) &&
       (surface === undefined || isReleased(surface, released)) &&
       (!lead || space.lead),
   );
@@ -364,6 +371,11 @@ const spaceTones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
 function waitingLabel(count: number) {
   return `${String(count)} waiting on you`;
+}
+
+// The rail has room for a first name only.
+function shortName(name: string) {
+  return name.split(" ")[0] ?? name;
 }
 
 function isPlainClick(event: MouseEvent) {
@@ -428,6 +440,7 @@ export function AppFrame({
   initialSearch,
   pageKey,
   singleKeyShortcuts,
+  helpEmail,
   singleKeyShortcutsRefused,
   onSingleKeyShortcutsChange,
   spacePageLayout,
@@ -463,6 +476,7 @@ export function AppFrame({
   const currentSpace = useContext(FrameSpaceScope);
   const webBase = useContext(FrameWebBase);
   const frameHref = (id: RouteId) => webBase + routePath(id);
+  const t = useTranslations();
   const [portalCount, setPortalCount] = useState(0);
   const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
   const mountPortalFooter = useCallback(() => {
@@ -554,8 +568,7 @@ export function AppFrame({
     personalLinks,
   );
   const allowedRoute = (id: RouteId) =>
-    isReleased(routes[id].surface, released) &&
-    (restrictedTo == null || restrictedTo.includes(id));
+    routeIsVisible({ released, restrictedTo }, id);
   const profileHref = allowedRoute("settings_profile")
     ? (personalLinks?.profile ?? frameHref("settings_profile"))
     : undefined;
@@ -576,7 +589,10 @@ export function AppFrame({
       ? frameHref("start")
       : undefined;
   const inboxCount = counts.waiting;
+  const newResults = (counts.newWork ?? 0) > 0;
   const inboxUnread = counts.unread > 0;
+  // New results show beside the count of what waits; other updates only when nothing waits.
+  const inboxDot = newResults || (inboxCount === 0 && inboxUnread);
   const namedSearch = isReleased("search_by_name", released);
   const canSearch =
     (restrictedTo == null || filteredPageSearch) &&
@@ -708,9 +724,7 @@ export function AppFrame({
   const visibleSections = space
     ? sectionsFor(space, released, restrictedTo)
     : [];
-  const defaultSection = isReleased("overview", released)
-    ? "overview"
-    : "goals";
+  const defaultSection = visibleSections[0]?.id;
   const selectedSection =
     section === null ||
     pageNav.some((item) => item.place === "spaces" && item.current)
@@ -805,17 +819,19 @@ export function AppFrame({
           : (areaLinks[id] ?? frameHref(areaRoutes[id])),
     current: id === area,
     count: id === "inbox" ? inboxCount : undefined,
-    changed:
-      (id === "spaces" && changed) ||
-      (id === "inbox" && inboxCount === 0 && inboxUnread),
-    phoneChanged: id === "inbox" && inboxCount === 0 && inboxUnread,
+    changed: (id === "spaces" && changed) || (id === "inbox" && inboxDot),
+    phoneChanged: id === "inbox" && inboxDot,
     description:
       id === "inbox" && inboxCount > 0
-        ? "Waiting on you"
+        ? newResults
+          ? t("web.shell.inboxMark.waitingAndNew")
+          : "Waiting on you"
         : id === "spaces" && changed
           ? "A space changed"
-          : id === "inbox" && inboxUnread
-            ? "Unread updates"
+          : id === "inbox" && inboxDot
+            ? newResults
+              ? t("web.shell.inboxMark.newResults")
+              : "Unread updates"
             : undefined,
     onClick:
       id === "search"
@@ -994,7 +1010,7 @@ export function AppFrame({
             ? `${current.label}, ${waitingLabel(count)}: switch space`
             : label
         }
-        parentLabel={namespace.name}
+        parentLabel={namespaceLabel()}
         groupLabel="Your spaces"
         allLabel={allSpacesScope.label}
         createLabel="Create a space"
@@ -1016,6 +1032,32 @@ export function AppFrame({
     );
   }
 
+  function namespaceLabel(rail = false) {
+    const { name, person } = namespace;
+    if (person === undefined) {
+      return (
+        <span className={css.namespaceName} title={name}>
+          {name}
+        </span>
+      );
+    }
+    return (
+      <>
+        <span
+          className={css.namespaceName}
+          data-person={rail ? "rail" : "line"}
+          // `auto` skips the name's `bdi`, so the parts run in the message's own direction.
+          dir="auto"
+          title={name}
+          aria-hidden={rail || undefined}
+        >
+          {personOrgParts(t, rail ? shortName(person) : person)}
+        </span>
+        {rail && <VisuallyHidden>{name}</VisuallyHidden>}
+      </>
+    );
+  }
+
   function namespaceIdentity(compact: boolean) {
     const identity = (
       <>
@@ -1032,10 +1074,8 @@ export function AppFrame({
           tone="inverse"
           variant="label"
         />
-        {/* Keeps the visible text "R Name", which the trigger's label starts with. */}{" "}
-        <span className={css.namespaceName} title={namespace.name}>
-          {namespace.name}
-        </span>
+        {/* Keeps the letter and the name two words, as the trigger's label has them. */}{" "}
+        {namespaceLabel(!compact)}
       </>
     );
     const hasMenuEnd = filled(namespaceMenuEnd);
@@ -1118,7 +1158,7 @@ export function AppFrame({
         label={`${viewer.initial} ${viewer.name}: your account`}
         placement="rail"
         presentation={compact ? "auto" : undefined}
-        railLabel={compact ? undefined : viewer.name.split(" ")[0]}
+        railLabel={compact ? undefined : shortName(viewer.name)}
         appearance={customized ? undefined : theme}
         actions={{
           profile: { href: profileHref },
@@ -1517,6 +1557,7 @@ export function AppFrame({
                       ? { notifications: phoneNotificationsSummary }
                       : undefined
                   }
+                  helpEmail={helpEmail}
                   onNavigate={followMeLink}
                   onHelp={() => {
                     closeMe(true);
@@ -1550,6 +1591,7 @@ export function AppFrame({
         open={helpOpen}
         shortcuts={availableShortcuts}
         singleKeys={singleKeyShortcuts}
+        helpEmail={helpEmail}
         refused={singleKeyShortcutsRefused}
         onOpenChange={closeHelp}
         onSingleKeys={

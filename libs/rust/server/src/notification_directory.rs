@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
+use std::mem;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -9,14 +10,14 @@ use lorebay_auth::{
     AccountEmailState as AuthEmailState, account_email_states_in, account_time_zones_in,
     agent_names_in, agent_vendor_names_in, deleting_accounts_in, notification_accounts_in,
     notification_tenant_links_in, person_identities_in, personal_namespaces_in,
-    previous_account_addresses_in, sign_in_names_in,
+    personal_tenants_in, previous_account_addresses_in, sign_in_names_in,
 };
 use lorebay_core::{
     Caller, CallerPolicy, FactsReader, IdenticalQuestionAsk, NotificationObjectKind,
     NotificationReadCandidate, NotificationReadDecision, RequestNotificationFacts,
     RequestNotificationRead, TenantKind, active_tenant_links_in, identical_questions_in,
-    moment_facts, namespace_slugs_in, notification_names_in, read_comment_notifications_in,
-    read_notifications_in, request_notifications_in, space_paths_in,
+    moment_facts, namespace_name, namespace_slugs_in, notification_names_in,
+    read_comment_notifications_in, read_notifications_in, request_notifications_in, space_paths_in,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_notifications::{
@@ -290,6 +291,7 @@ impl RecipientDirectory for ServerNotificationDirectory {
                 .filter(|id| !names.contains_key(id))
                 .collect();
             names.extend(resolve_auth_names(self.db(), &miss).await?);
+            word_namespaces(self.db(), [&mut names]).await?;
             Ok(names)
         })
     }
@@ -394,6 +396,11 @@ async fn read_notifications_on<C: ConnectionTrait + Sync>(
         }
     }
     out.extend(map_decisions(dec, &extra));
+    let names = out.values_mut().filter_map(|current| match current {
+        CurrentNotification::Ready(facts) => Some(&mut facts.names),
+        _ => None,
+    });
+    word_namespaces(conn, names).await?;
     Ok(out)
 }
 
@@ -585,7 +592,28 @@ async fn moment_facts_on<C: ConnectionTrait + Sync>(
         account_id: r.account_id,
         person_ids: Vec::from_iter(pids),
     };
-    Ok(moment_facts(conn, &reader, eids).await?)
+    let mut facts = moment_facts(conn, &reader, eids).await?;
+    word_namespaces(conn, facts.values_mut()).await?;
+    Ok(facts)
+}
+
+/// Words each Personal namespace's stored name in `maps` as answers do.
+async fn word_namespaces<'a, C: ConnectionTrait + Sync>(
+    conn: &C,
+    maps: impl IntoIterator<Item = &'a mut BTreeMap<Uuid, String>>,
+) -> Result<()> {
+    let mut maps: Vec<_> = maps.into_iter().collect();
+    let ids: Vec<_> = maps
+        .iter()
+        .flat_map(|names| names.keys().copied())
+        .collect();
+    let personal = personal_tenants_in(conn, &ids).await?;
+    for (id, name) in maps.iter_mut().flat_map(|names| names.iter_mut()) {
+        if personal.contains(id) {
+            *name = namespace_name(TenantKind::Personal, mem::take(name)).name;
+        }
+    }
+    Ok(())
 }
 
 fn from_auth_email(state: AuthEmailState) -> AccountEmailState {

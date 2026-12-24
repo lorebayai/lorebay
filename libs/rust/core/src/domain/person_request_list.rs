@@ -27,9 +27,9 @@ use super::spaces::SpaceIdentity;
 use super::task_verdicts::{VerdictRelayContext, readable_duplicates, verdict_from_row};
 use super::tasks::ParentTask;
 use super::{
-    ApprovalValue, DeclineReason, DuplicateEntryRef, IfNoAnswer, Page, PageOptions,
-    PersonRequestAction, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
-    TaskKeyword,
+    ApprovalValue, DeclineReason, DuplicateEntryRef, IfNoAnswer, KnowledgeProposalVendor, Page,
+    PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
+    PersonRequestStatus, TaskKeyword,
 };
 use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
 use crate::entity::{
@@ -379,6 +379,9 @@ pub enum RequestAsker {
         id: String,
         name: String,
         sponsor: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schema(nullable = false)]
+        vendor: Option<KnowledgeProposalVendor>,
     },
     Person {
         id: String,
@@ -395,6 +398,9 @@ pub struct PersonRequestListItem {
     pub agent_join: Option<crate::AgentAdmission>,
     pub decisions: Vec<RequestDecision>,
     pub words: Option<RequestWords>,
+    /// Says nothing is left to change; only the decider's read of the one open request has it.
+    #[builder(default = None)]
+    pub already_holds: Option<String>,
     pub resolution: Option<RequestResolution>,
     pub receipts: Option<RequestReceipts>,
     pub hold: Option<RequestHold>,
@@ -425,6 +431,10 @@ pub struct PersonRequestListItem {
     pub proposals: Vec<KnowledgeProposal>,
     pub assignments: Vec<RequestAssignment>,
     pub created_at: i64,
+    /// Who last opened it, which no answer gives.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub(super) opened_by: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -562,7 +572,7 @@ pub(super) async fn project_requests_at(
     let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
     let agents = request_agents(handle, tenant, rows).await?;
-    let vendor_marks = join_vendor_marks(handle, state, tenant, rows, now).await?;
+    let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
     let projection = RequestProjection {
         relays: &relays,
         not_me: &not_me,
@@ -695,7 +705,7 @@ async fn project_picks(
     Ok((holds, picks))
 }
 
-async fn join_vendor_marks(
+async fn asker_vendor_marks(
     handle: OperationHandle<'_>,
     state: &LibraryState,
     tenant: &str,
@@ -704,7 +714,6 @@ async fn join_vendor_marks(
 ) -> Result<HashMap<Uuid, AgentVendorMark>, PersonRequestError> {
     let agent_ids: Vec<Uuid> = rows
         .iter()
-        .filter(|row| row.kind == "agent_join")
         .filter_map(|row| row.requester_agent_id)
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -811,7 +820,6 @@ impl RequestProjection<'_> {
                 !caller.is_agent() && join.waiting_on.iter().any(|id| id == caller.person_id())
             })
         });
-        let state = request_state(row)?;
         let asker = self.asker(row)?;
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
@@ -819,6 +827,7 @@ impl RequestProjection<'_> {
             agent_join: admission,
             decisions: self.parent_decisions(row, may_decide, &proposals),
             words: self.request_words(row)?,
+            already_holds: None,
             resolution: self.resolution(row, &proposals)?,
             receipts: Some(RequestReceipts {
                 picked_up_at: row
@@ -848,7 +857,7 @@ impl RequestProjection<'_> {
                 .map(|number| format_key(KeyKind::Request, number)),
             short_link: request_short_link(self.settings, &row.link_token),
             status: PersonRequestStatus::try_from(row.status.as_str())?,
-            state,
+            state: request_state(row)?,
             asker,
             asked_at: ApiTime(row.created_at.with_timezone(&Utc)),
             requested_by: person_name(self.names, row.requested_by)?,
@@ -861,16 +870,23 @@ impl RequestProjection<'_> {
             proposals,
             assignments: history,
             created_at: wire_time(row.created_at),
+            opened_by: row.opened_by,
         })
     }
 
     fn asker(&self, row: &space_person_request::Model) -> Result<RequestAsker, PersonRequestError> {
         Ok(match row.requester_agent_id {
-            Some(id) => RequestAsker::Agent {
-                id: id.to_string(),
-                name: self.agents.get(&id).cloned().unwrap_or_default(),
-                sponsor: row.requested_by.to_string(),
-            },
+            Some(id) => {
+                let name = self.agents.get(&id);
+                RequestAsker::Agent {
+                    id: id.to_string(),
+                    name: name.cloned().unwrap_or_default(),
+                    sponsor: row.requested_by.to_string(),
+                    vendor: name
+                        .and_then(|_| self.vendor_marks.get(&id))
+                        .map(KnowledgeProposalVendor::from),
+                }
+            }
             None => RequestAsker::Person {
                 id: row.requested_by.to_string(),
                 name: person_name(self.names, row.requested_by)?,
@@ -1986,7 +2002,12 @@ fn request_decision(operation: &str, label: &str, version: i64) -> RequestDecisi
         },
         bound: DecisionBound::Version { version },
         requires_step_up: false,
-        channel_limit: "ordinary".into(),
+        channel_limit: if operation == "approve_request" {
+            "step_up_or_web"
+        } else {
+            "ordinary"
+        }
+        .into(),
     }
 }
 

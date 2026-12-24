@@ -57,7 +57,7 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
 }: {
   items: readonly T[];
   update: (items: T[]) => void;
-  title: (kind: string) => string;
+  title: (kind: string, id: string) => string;
   say: (message: string) => void;
   projectColumns?: (items: readonly T[]) => readonly (readonly T[])[];
   saveRef?: RefObject<HTMLElement | null>;
@@ -148,7 +148,7 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
     const item = items.find(({ id }) => id === current.id);
     if (item)
       say(
-        `${title(item.kind)}, position ${String(current.index + 1)} of ${String(items.length)}.`,
+        `${title(item.kind, item.id)}, position ${String(current.index + 1)} of ${String(items.length)}.`,
       );
   }
 
@@ -185,7 +185,7 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
     const item = items.find(({ id }) => id === current.id);
     if (!item) return;
     if (!commit) {
-      say(`Move canceled. ${title(item.kind)} is back in place.`);
+      say(`Move canceled. ${title(item.kind, item.id)} is back in place.`);
       return;
     }
     const index = items.indexOf(item);
@@ -199,7 +199,7 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
       setItems(next);
     }
     say(
-      `${title(item.kind)} moved to ${String(current.index + 1)} of ${String(items.length)}.`,
+      `${title(item.kind, item.id)} moved to ${String(current.index + 1)} of ${String(items.length)}.`,
     );
   }
 
@@ -207,10 +207,14 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
     const target = focusNext.current;
     if (target !== null) {
       focusNext.current = null;
-      const grip = slot(target)?.querySelector<HTMLElement>(
-        "[data-column-grip]:not(:disabled)",
-      );
-      (grip ?? saveRef?.current)?.focus({ preventScroll: true });
+      // A lone widget's grip is disabled, so its next control takes the focus, else Save.
+      const item = slot(target);
+      const next =
+        item?.querySelector<HTMLElement>("[data-column-grip]:not(:disabled)") ??
+        item?.querySelector<HTMLElement>("button:not(:disabled)") ??
+        saveRef?.current ??
+        document.querySelector<HTMLElement>("[data-widget-save]");
+      next?.focus({ preventScroll: true });
     }
     const positions = release.current;
     release.current = null;
@@ -496,7 +500,7 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
         };
         changeLift(next);
         say(
-          `${title(item.kind)} lifted. Position ${String(next.index + 1)} of ${String(items.length)}.`,
+          `${title(item.kind, item.id)} lifted. Position ${String(next.index + 1)} of ${String(items.length)}.`,
         );
       }
       return;

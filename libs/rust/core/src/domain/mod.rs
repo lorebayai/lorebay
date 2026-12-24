@@ -21,11 +21,13 @@ mod comment_notification_reads;
 pub use comments::*;
 mod comments;
 mod display_caller;
+mod done_lately;
 mod export_build;
 mod export_comments;
 mod export_storage;
 mod export_tasks;
 mod exports;
+pub use done_lately::*;
 pub use export_build::BuildExportsJob;
 mod export_revocation;
 pub(crate) use agent_files::file_display_name;
@@ -34,6 +36,7 @@ pub use export_storage::{export_location_owners, export_purge_functions};
 pub use exports::*;
 pub use id::{decode_task_id, encode_task_id};
 pub use inbox_requests::*;
+pub use inbox_tasks::*;
 pub use join_prompt_connect::JOIN_PROMPT_TOOLS;
 pub(crate) use knowledge::display_name_or_derived;
 pub use knowledge::*;
@@ -45,11 +48,13 @@ pub use knowledge_list::*;
 pub use knowledge_part5::*;
 pub use knowledge_proposals::*;
 pub use knowledge_rules::*;
+pub use latest_results::*;
 pub use live::*;
 pub use notification_reads::*;
 pub use pagination::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Page, PageOptions, PageSizeError};
 pub use people::*;
 pub use person_grants::*;
+mod latest_results;
 mod personal_context;
 mod personal_context_erasure;
 pub use person_request_apply::*;
@@ -66,6 +71,7 @@ mod home;
 pub use goals::*;
 pub(crate) use goals::{goal_successor, pass_ineligible_goals, preview_passing_goals};
 pub use home::*;
+pub use space_layout::*;
 mod previews;
 pub use previews::*;
 mod pins;
@@ -207,8 +213,8 @@ pub enum CallerError {
     },
     #[error("A session key must be at most 256 UTF-8 bytes.")]
     InvalidSession,
-    #[error("This tool is connected to {own} only. Connect it to {called} separately.")]
-    OtherNamespace { own: String, called: String },
+    #[error("This tool is connected to {own} only.")]
+    OtherNamespace { own: String },
     #[error("A person is required")]
     PersonRequired,
     /// The caller policy's or Entitlements' refusal.
@@ -285,6 +291,7 @@ mod audit;
 pub(crate) mod file_scan;
 pub(crate) mod id;
 mod inbox_requests;
+mod inbox_tasks;
 pub(crate) mod key;
 mod knowledge;
 mod knowledge_error;
@@ -319,6 +326,7 @@ mod space_archive;
 mod space_delete;
 mod space_files;
 pub(crate) mod space_hold;
+mod space_layout;
 mod space_role_cap;
 mod space_rows_purge;
 mod space_slug;
@@ -385,6 +393,8 @@ pub(super) fn format_count(count: usize) -> String {
 }
 
 mod request_not_me;
+mod request_openings;
 pub use request_not_me::*;
+pub use request_openings::*;
 mod request_relays;
 mod verdict_not_me;

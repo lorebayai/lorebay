@@ -16,8 +16,12 @@ use crate::{ApiCaller, WebApiState};
 pub(crate) struct NamespaceResponse {
     id: String,
     slug: String,
+    /// An org's own name, or "<person>'s org" for a person's own org.
     name: String,
     kind: &'static str,
+    /// The person's own name, for their own org alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    person_name: Option<String>,
     address: String,
     #[schema(required = true)]
     role: Option<NamespaceRole>,
@@ -47,7 +51,7 @@ impl From<OrgRole> for NamespaceRole {
     path = "/v1/namespaces/{namespace}",
     operation_id = "get_namespace",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
     ),
     responses(
         (status = 200, body = NamespaceResponse),
@@ -77,6 +81,7 @@ pub(crate) async fn read<S: WebApiState>(
             .id(namespace.id)
             .slug(namespace.slug)
             .name(namespace.name)
+            .person_name(namespace.person_name)
             .kind(match namespace.kind {
                 TenantKind::Org => "org",
                 TenantKind::Personal => "personal",

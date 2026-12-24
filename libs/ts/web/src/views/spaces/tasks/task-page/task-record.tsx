@@ -83,21 +83,17 @@ export function ResultRecord({ view }: { view: TaskView }) {
           </dd>
         </div>
       )}
-      {steps && (
+      {Boolean(steps?.length) && (
         <div>
           <dt>People stepped in</dt>
           <dd>
-            {steps.length ? (
-              <ul>
-                {steps.map(({ who, words }) => (
-                  <li key={words}>
-                    <Who name={who} size="xs" /> <q>{words}</q>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              "None stated"
-            )}
+            <ul>
+              {steps?.map(({ who, words }) => (
+                <li key={words}>
+                  <Who name={who} size="xs" /> <q>{words}</q>
+                </li>
+              ))}
+            </ul>
           </dd>
         </div>
       )}

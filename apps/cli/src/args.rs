@@ -5,9 +5,8 @@ use lorebay_types::parse_file_version;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-pub(crate) const JOIN_PROMPT_TOOLS: [&str; 8] = [
+pub(crate) const JOIN_PROMPT_TOOLS: [&str; 7] = [
     "claude-app",
-    "chatgpt",
     "claude-code",
     "codex",
     "cursor",
@@ -905,7 +904,7 @@ pub(crate) enum PersonRequestCommand {
         #[arg(long, value_name = "ID", help = "ID of the chosen Question option")]
         option: Option<String>,
     },
-    /// Approve an Approval, single Knowledge proposal, or agent join request by its key, ID, address or short link.
+    /// Approve a Knowledge proposal or an agent's join, by key, ID, address or short link. An Approval is approved only in the browser.
     Approve {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
@@ -1698,7 +1697,7 @@ pub(crate) struct Page {
 #[derive(Args, Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskFilters {
-    #[arg(long, help = "Filter by assigned person username")]
+    #[arg(long, help = "Filter by assigned person ID or username")]
     pub person: Option<String>,
     #[arg(long, help = "Filter by stable named agent ID")]
     pub agent: Option<String>,

@@ -583,19 +583,19 @@ export function memberRemoval(
     ];
     const effects = [
       {
-        label: `${String(pursuits.length)} ${pursuits.length === 1 ? "goal loses its agent" : "goals lose their agent"}`,
+        label: `${String(pursuits.length)} ${pursuits.length === 1 ? "goal will lose its agent" : "goals will lose their agent"}`,
         records: pursuits.map(({ key, name }) => work(key, name)),
       },
       {
-        label: `${String(canceled.length)} ${canceled.length === 1 ? "task canceled" : "tasks canceled"}`,
+        label: `${String(canceled.length)} ${canceled.length === 1 ? "task will be canceled" : "tasks will be canceled"}`,
         records: canceled.map(({ key, title }) => work(key, title)),
       },
       {
-        label: `${String(returned.length)} ${returned.length === 1 ? "task returns to Planned" : "tasks return to Planned"}`,
+        label: `${String(returned.length)} ${returned.length === 1 ? "planned task will be free for others to take" : "planned tasks will be free for others to take"}`,
         records: returned.map(({ key, title }) => work(key, title)),
       },
       {
-        label: `${String(withdrawn.length)} ${withdrawn.length === 1 ? "request withdrawn" : "requests withdrawn"}`,
+        label: `${String(withdrawn.length)} ${withdrawn.length === 1 ? "request will be withdrawn" : "requests will be withdrawn"}`,
         records: withdrawn,
       },
     ].filter(({ records }) => records.length > 0);

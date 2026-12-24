@@ -20,6 +20,7 @@ mod batches;
 pub(crate) mod helpers;
 pub(crate) mod knowledge_proposals;
 mod links;
+mod openings;
 mod relays;
 mod revisions;
 mod waiting;

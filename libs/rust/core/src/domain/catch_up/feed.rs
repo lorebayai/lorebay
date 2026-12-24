@@ -13,7 +13,10 @@ use super::feed_query::{FeedSpace, Selection, feed_access};
 use super::feed_render::{Hydrated, hydrate, space_scope, tenant_scope};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::entity::{member, space_person};
-use crate::{Caller, CallerError, LibraryState, SpaceAccessError, TenantError, people_names};
+use crate::{
+    Caller, CallerError, KnowledgeProposalVendor, LibraryState, NamespaceIdentity,
+    SpaceAccessError, TenantError, people_names,
+};
 
 pub const FEED_SURFACE: lorebay_types::Surface = lorebay_types::Surface("feed");
 pub const ACTIVITY_SURFACE: lorebay_types::Surface = lorebay_types::Surface("activity");
@@ -82,7 +85,7 @@ pub enum FeedError {
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct FeedPage {
-    pub namespace: FeedIdentity,
+    pub namespace: NamespaceIdentity,
     pub space: Option<FeedIdentity>,
     pub items: Vec<FeedCard>,
     pub total: usize,
@@ -155,6 +158,9 @@ pub struct FeedActor {
     pub id: Uuid,
     pub name: String,
     pub sponsor: Option<FeedPerson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub vendor: Option<KnowledgeProposalVendor>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -337,7 +343,7 @@ pub async fn list_feed(
             let mut selection = Selection::read(&access, &spaces, &filters, &page).await?;
             let Hydrated { items, words } =
                 hydrate(&access, &mut selection, &spaces, &filters, page.limit).await?;
-            let namespace = words.identity(namespace, [tenant_scope(access.tenant)]);
+            let namespace = words.namespace(namespace, [tenant_scope(access.tenant)]);
             let space = space.map(|space| {
                 let scopes = [tenant_scope(access.tenant), space_scope(space.id)];
                 words.identity(space, scopes)
@@ -400,7 +406,7 @@ pub(super) async fn check_people_filters(
 }
 
 fn finish_page(
-    (namespace, space): (FeedIdentity, Option<FeedIdentity>),
+    (namespace, space): (NamespaceIdentity, Option<FeedIdentity>),
     items: Vec<(FeedKey, FeedCard)>,
     total: usize,
     next: Option<FeedKey>,

@@ -102,7 +102,7 @@ export type RuleConfirmationSnapshot = {
   proposal: string;
   revision: string;
   claim: string;
-  agent: { name: string; harness: string };
+  agent: { name: string; harness?: string };
 };
 
 export function RuleConfirmation({

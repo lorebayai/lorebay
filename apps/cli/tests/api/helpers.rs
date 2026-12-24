@@ -396,11 +396,13 @@ impl Server {
             .json()
             .await
             .unwrap();
+        // Registration refuses control characters; the join takes an agent's name as it is.
+        let tool: String = name.chars().filter(|next| !next.is_control()).collect();
         let client = self
             .json(
                 Method::POST,
                 &oauth("/register"),
-                json!({"client_name": name,
+                json!({"client_name": tool,
             "redirect_uris": [REDIRECT], "token_endpoint_auth_method": "none"}),
                 None,
             )
@@ -531,6 +533,25 @@ impl Server {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         response.json().await.unwrap()
+    }
+
+    /// Approves in the person's signed-in browser, the one place an Approval counts from.
+    pub async fn web_approve(&self, space: &str, key: &str) -> Value {
+        let person = self
+            .internal_json(
+                Method::POST,
+                "/v1/me/sessions",
+                json!({"method": "password", "login": &self.username, "password": PASSWORD}),
+                None,
+            )
+            .await;
+        self.internal_json(
+            Method::POST,
+            &format!("/v1/namespaces/team/spaces/{space}/requests/{key}/approve"),
+            json!({}),
+            person["access_token"].as_str(),
+        )
+        .await
     }
 
     pub async fn web_decide_agent(&self, agent: &str, space: &str, decision: &str) -> Value {
@@ -903,6 +924,8 @@ fn server_config(
         "server_admins": [{"name": admin, "username": admin}],
         "database_url": format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display()),
         "org": {"name":"Team", "slug":"team"},
+        // Asks for approval need a web process. Nothing listens here, and no test reads its pages.
+        "web_process_url": "http://127.0.0.1:9",
         "identity": {"hash_key": TEST_HASH_KEY, "registration_rate_limit": 1000}});
     merge_settings(&mut config, settings);
     if let Some(api) = config["bases"]["api"].as_str() {

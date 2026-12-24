@@ -245,6 +245,7 @@ fn attach_delivery_schemas(document: &mut OpenApi, routes: &[HostRoute]) {
             let surfaces = core_surfaces(path, method);
             if !surfaces.contains(&"web_api")
                 || surfaces.contains(&"home")
+                || surfaces.contains(&"overview")
                 || surfaces.contains(&"pins")
                 || surfaces.contains(&"previews")
             {
@@ -365,7 +366,11 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/namespaces/{namespace}/since-you-looked"
         | "/v1/namespaces/{namespace}/mark-seen"
         | "/v1/namespaces/{namespace}/spaces/{space}/mark-seen" => &["web_api", "seen_state"],
+        "/v1/namespaces/{namespace}/figures/{figure}" => &["web_api", "figures"],
         path if path.starts_with("/v1/namespaces/{namespace}/home/") => &["web_api", "home"],
+        "/v1/namespaces/{namespace}/spaces/{space}/layout"
+        | "/v1/namespaces/{namespace}/spaces/{space}/layout/restore"
+        | "/v1/namespaces/{namespace}/spaces/{space}/template" => &["web_api", "overview"],
         _ => &["web_api"],
     }
 }

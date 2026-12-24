@@ -7,10 +7,11 @@ use lorebay_core::{
     CallTarget, Caller, CallerError, CreatedAgentSpace, DeliveryAgentCheck, DeliveryAgentSource,
     DeliveryError, DeliveryMode, DeliveryRequest, LibrarySettings, LinkKind, NamespaceTaskSummary,
     NewSpace, PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery,
-    SessionSponsor, SessionStart, SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError,
-    VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, and_list,
-    create_space_for_agent_in, deliver_join_session, is_admitted_agent, read_space,
-    rename_agent_memberships, reserve_link_token, space_address, space_for_join, valid_link_token,
+    SessionNamespace, SessionSponsor, SessionStart, SessionStartMore, Space, SpaceError,
+    SpaceIdentity, TenantError, VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent,
+    and_list, create_space_for_agent_in, deliver_join_session, is_admitted_agent, namespace_name,
+    read_space, rename_agent_memberships, reserve_link_token, space_address, space_for_join,
+    valid_link_token,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -237,6 +238,9 @@ pub struct NamedJoin {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentIdentity>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<SessionNamespace>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sponsor: Option<SessionSponsor>,
@@ -607,6 +611,7 @@ async fn attach_join_part5(
 }
 
 fn apply_join_session_start(answer: &mut NamedJoin, start: SessionStart) {
+    answer.namespace = Some(start.namespace);
     answer.sponsor = Some(start.sponsor);
     answer.binding = Some(start.binding);
     answer.spaces = Some(start.spaces);
@@ -2502,6 +2507,30 @@ async fn prepare_hand_off(
     Ok((agent_caller, input))
 }
 
+/// Refuses a disconnected agent, leaving its sign-in to the authentication that read it.
+pub(crate) async fn refuse_disconnected_agent(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<(), NamedAgentError> {
+    let sign_in = caller.agent_sign_in_id.as_deref().and_then(stored_id);
+    let Some((agent_id, sign_in)) = caller.agent_id().zip(sign_in) else {
+        return Ok(());
+    };
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let disconnected = AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(tenant, &[agent_id])
+        .await?
+        .iter()
+        .any(|agent| agent.disconnected_at.is_some());
+    if disconnected {
+        let refusal = disconnected_refusal(transaction, tenant, sign_in, agent_id).await?;
+        return Err(refusal.into());
+    }
+    Ok(())
+}
+
 pub(super) async fn disconnected_refusal(
     transaction: &DatabaseTransaction,
     tenant: Uuid,
@@ -3773,7 +3802,7 @@ async fn require_sponsored_manage_agents(
             &lorebay_core::ServerWordsInput::builder()
                 .agent(target.name.clone())
                 .sponsor(person.name)
-                .tenant(tenant.name)
+                .tenant(namespace_name(fresh_caller.tenant_kind, tenant.name).name)
                 .action("disconnect")
                 .build(),
         );

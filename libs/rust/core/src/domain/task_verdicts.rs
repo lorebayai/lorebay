@@ -668,8 +668,10 @@ async fn check_latest_version(
         .await
         .map_err(task_relay_error)?;
     Err(TaskError::VersionChanged(format!(
-        "{base} {} reviews v{} at {}.",
-        words.person, task.result_version, words.link
+        "{base} {} reviews v{}{}.",
+        words.person,
+        task.result_version,
+        words.at()
     )))
 }
 
@@ -714,7 +716,7 @@ async fn check_accept_party(
         let words = refusal_words(write, caller, target, RelayAct::AcceptTask)
             .await
             .map_err(task_relay_error)?;
-        format!(" at {}", words.link)
+        words.at()
     } else {
         String::new()
     };
@@ -749,8 +751,11 @@ async fn check_making_agent_accept(
         .await
         .map_err(task_relay_error)?;
     Err(TaskError::RelayNotAllowed(format!(
-        "{} {} made it, so {} accepts it at {} or through another of their agents.",
-        words.prefix, words.agent, words.person, words.link
+        "{} {} made it, so {} accepts it{} or through another of their agents.",
+        words.prefix,
+        words.agent,
+        words.person,
+        words.at()
     )))
 }
 

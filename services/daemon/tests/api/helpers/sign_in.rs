@@ -78,6 +78,17 @@ impl Server {
             )
     }
 
+    /// Posts from `username`'s signed-in browser, the one place an Approval counts from.
+    pub async fn browser_post(&self, username: &str, path: &str, body: &Value) -> Response {
+        let session = create_password_session_for(self, username, DEVICE_A).await;
+        self.internal(Method::POST, path, "127.0.0.1")
+            .bearer_auth(session["access_token"].as_str().unwrap())
+            .json(body)
+            .send()
+            .await
+            .unwrap()
+    }
+
     pub async fn create_session(
         &self,
         address: &str,

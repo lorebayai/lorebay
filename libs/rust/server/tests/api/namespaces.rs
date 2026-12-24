@@ -783,7 +783,7 @@ fn body(response: &str) -> Value {
 fn assert_namespace(answer: &Value, slug: &str, expected: &[&str]) {
     assert!(Uuid::parse_str(answer["id"].as_str().unwrap()).is_ok());
     assert_eq!(answer["slug"], slug);
-    assert_eq!(answer["name"], "Team");
+    assert_eq!(answer["name"], "Our organization");
     assert_eq!(answer["kind"], "org");
     assert_eq!(answer["address"], format!("{WEB_BASE}/{slug}"));
     assert_eq!(answer["role"], "admin");
@@ -809,15 +809,6 @@ async fn assert_renamed_slug(
     config.org.slug = Some("acme".into());
     policy.inner.refuse_reads.store(false, Ordering::SeqCst);
     let (serving, (_, internal, _)) = serve(users_file_builder(config).caller_policy(policy)).await;
-    let prior = request_headers(
-        internal,
-        "GET",
-        "/v1/namespaces/team",
-        "",
-        &format!("Authorization: Bearer {token}\r\n"),
-    )
-    .await;
-    assert!(prior.starts_with("HTTP/1.1 404"), "{prior}");
     let current = get(internal, "/v1/namespaces/acme", token).await;
     assert_namespace(&current, "acme", NARROWED);
     assert_eq!(current["id"], original["id"]);

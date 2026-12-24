@@ -25,7 +25,7 @@ use crate::repository::{
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibrarySettings, LibraryState, RequestAudience,
-    ServerWordsInput,
+    ServerWordsInput, Write,
 };
 
 use super::agent_names::agent_names;
@@ -39,7 +39,7 @@ use super::request_arrivals_format::{
     ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
     format_check_flipped, format_goal_changed, format_goal_dropped, format_handoff,
     format_pursuit_released, format_readable_request, format_sent_back, format_unreadable_request,
-    format_upstream_canceled,
+    format_upstream_canceled, format_withdrawal,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::apply_due_void;
@@ -65,7 +65,7 @@ pub struct ArrivalItem {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
-    /// The request's short link, on an answer and a handoff outside a shared channel.
+    /// The request's short link, on an answer, a handoff and a withdrawal outside a shared channel.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub short_link: Option<String>,
@@ -179,6 +179,7 @@ impl NewArrival {
         (space_id, agent_id): (Uuid, Uuid),
         task_id: Uuid,
         blocker_id: Uuid,
+        target_session: Option<(Uuid, String)>,
         created_at: DateTimeWithTimeZone,
     ) -> Self {
         Self {
@@ -191,7 +192,7 @@ impl NewArrival {
             task_id: Some(blocker_id),
             source_id: Some(task_id),
             actor_person_id: None,
-            captured_target: None,
+            captured_target: target_session,
             version: None,
             created_at,
         }
@@ -302,6 +303,27 @@ impl NewArrival {
         )
     }
 
+    fn withdrawal(
+        (space_id, agent_id): (Option<Uuid>, Uuid),
+        request_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id,
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "withdrawal",
+            request_id: Some(request_id),
+            // A task's route would hold the words back until the agent claims it again.
+            task_id: None,
+            source_id: None,
+            actor_person_id: None,
+            captured_target: None,
+            version: None,
+            created_at,
+        }
+    }
+
     pub(super) fn request(
         space_id: Option<Uuid>,
         person_id: Uuid,
@@ -323,6 +345,23 @@ impl NewArrival {
             created_at,
         }
     }
+}
+
+/// Tells a request's asking agent of its withdrawal, unless that agent's own write made it.
+pub(super) fn queue_withdrawal(
+    write: &mut Write<'_>,
+    row: &space_person_request::Model,
+    now: DateTimeWithTimeZone,
+) {
+    let own = write.caller().and_then(Caller::agent_id);
+    let Some(agent) = row
+        .requester_agent_id
+        .filter(|&agent| row.kind != "agent_join" && own != Some(agent))
+    else {
+        return;
+    };
+    let item = NewArrival::withdrawal((row.space_id, agent), row.id, now);
+    write.queue_arrival(row.tenant_id, item);
 }
 
 /// Lists arrivals strictly after `seen` (or the session's stored watermark) without advancing the watermark past returned items.
@@ -361,6 +400,18 @@ pub async fn open_session_cursor(
         .connection(write.transaction())
         .build()
         .open_ack(key, now)
+        .await
+}
+
+pub(super) async fn session_cursor_is_open(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    agent: Uuid,
+) -> Result<bool, DbErr> {
+    AgentArrivalRepository::builder()
+        .connection(transaction)
+        .build()
+        .has_ack(session_key_of(caller, agent)?)
         .await
 }
 
@@ -422,6 +473,7 @@ struct ArrivalContext {
     words_input: ServerWordsInput,
     allowed_agent_spaces: HashSet<Uuid>,
     join_answer_spaces: HashSet<Uuid>,
+    withdrawal_spaces: HashSet<Uuid>,
     eligible_sponsor_spaces: HashSet<Uuid>,
     readable_waiting_spaces: HashSet<Uuid>,
 }
@@ -436,6 +488,7 @@ struct LoadedLookups {
     requests: HashMap<Uuid, space_person_request::Model>,
     assignments: HashMap<Uuid, space_request_assignment::Model>,
     proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    duplicates: HashMap<Uuid, String>,
     relays: HashMap<Uuid, space_request_relay::Model>,
     verdicts: HashMap<Uuid, space_task_verdict::Model>,
     agents: HashMap<Uuid, String>,
@@ -534,6 +587,7 @@ async fn allow_arrivals_call(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await?
@@ -555,7 +609,7 @@ async fn render_rows(
         });
     }
     let context = load_context(state, handle, caller, (agent_id, person_id), &rows).await?;
-    let mut lookups = load_lookups(handle, caller, &context, &rows).await?;
+    let mut lookups = load_lookups(state, handle, caller, &context, &rows).await?;
     lookups.readable_links = readable_links(state, handle, caller, (&rows, &lookups.tasks)).await?;
     hide_unreadable_duplicates(state, handle, caller, &mut lookups).await?;
     let filtered = filter_rows(&context, &lookups, rows);
@@ -640,7 +694,7 @@ async fn load_context(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let (allowed_agent_spaces, join_answer_spaces) =
+    let spaces =
         load_agent_arrival_spaces(state, tx, caller, (agent_id, person_id), &space_ids).await?;
     let eligible = WaitingRequestRepository::builder()
         .now(now)
@@ -658,11 +712,21 @@ async fn load_context(
         audience,
         now,
         words_input,
-        allowed_agent_spaces,
-        join_answer_spaces,
+        allowed_agent_spaces: spaces.active,
+        join_answer_spaces: spaces.join_answer,
+        withdrawal_spaces: spaces.withdrawal,
         eligible_sponsor_spaces: eligible.into_iter().collect(),
         readable_waiting_spaces: readable.into_iter().collect(),
     })
+}
+
+/// The agent's spaces its policy lets it read, by what each still tells it.
+#[derive(Default)]
+struct AgentArrivalSpaces {
+    active: HashSet<Uuid>,
+    join_answer: HashSet<Uuid>,
+    /// Every membership, since a space the agent has lost still tells it of a withdrawal.
+    withdrawal: HashSet<Uuid>,
 }
 
 async fn load_agent_arrival_spaces(
@@ -671,38 +735,37 @@ async fn load_agent_arrival_spaces(
     caller: &Caller,
     (agent_id, person_id): (Uuid, Uuid),
     space_ids: &[Uuid],
-) -> Result<(HashSet<Uuid>, HashSet<Uuid>), PersonRequestError> {
+) -> Result<AgentArrivalSpaces, PersonRequestError> {
+    let mut spaces = AgentArrivalSpaces::default();
     if space_ids.is_empty() {
-        return Ok((HashSet::new(), HashSet::new()));
+        return Ok(spaces);
     }
     let memberships = MemberRepository::builder()
         .connection(tx)
         .build()
         .agent_memberships(agent_id, space_ids)
         .await?;
-    let mut allowed = HashSet::new();
-    let mut join_answer = HashSet::new();
     for membership in memberships {
-        if membership.account_id != person_id {
-            continue;
-        }
-        let active = membership.state == "active";
-        let join_eligible = active || matches!(membership.state.as_str(), "pending" | "declined");
-        if !join_eligible
+        if membership.account_id != person_id
             || !allow_waiting_space_policy(state, tx, caller, "list_arrivals", membership.space_id)
                 .await?
         {
             continue;
         }
-        join_answer.insert(membership.space_id);
+        spaces.withdrawal.insert(membership.space_id);
+        let active = membership.state == "active";
+        if active || matches!(membership.state.as_str(), "pending" | "declined") {
+            spaces.join_answer.insert(membership.space_id);
+        }
         if active {
-            allowed.insert(membership.space_id);
+            spaces.active.insert(membership.space_id);
         }
     }
-    Ok((allowed, join_answer))
+    Ok(spaces)
 }
 
 async fn load_lookups(
+    state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     context: &ArrivalContext,
@@ -731,6 +794,7 @@ async fn load_lookups(
     let goals = load_goals(tx, rows, &tasks, (&pursuits, &flips)).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
+    let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
     let relays = load_missed_relays(tx, rows, &requests, &proposals).await?;
     let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
@@ -754,6 +818,7 @@ async fn load_lookups(
         requests,
         assignments,
         proposals,
+        duplicates,
         relays,
         verdicts,
         agents,
@@ -762,6 +827,26 @@ async fn load_lookups(
         projected_requests: HashMap::new(),
         readable_links: HashSet::new(),
     })
+}
+
+async fn load_duplicate_entries(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    proposals: &HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+) -> Result<HashMap<Uuid, String>, PersonRequestError> {
+    let raw: Vec<_> = proposals
+        .values()
+        .flatten()
+        .filter_map(|p| p.decline_duplicate_of)
+        .collect();
+    Ok(
+        super::person_request_list::duplicate_entries(state, tx, Some(caller), &unique_uuids(&raw))
+            .await?
+            .into_iter()
+            .map(|entry| (entry.id, entry.path))
+            .collect(),
+    )
 }
 
 async fn load_pursuits(
@@ -1238,7 +1323,7 @@ fn row_reaches_caller(
     }
     match row.kind.as_str() {
         "handoff" => handoff_reaches_caller(lookups, row),
-        "answer" => answer_reaches_caller(lookups, row),
+        "answer" | "withdrawal" => answer_reaches_caller(lookups, row),
         "cancellation" | "acceptance" => row
             .task_id
             .is_some_and(|id| lookups.tasks.contains_key(&id)),
@@ -1272,8 +1357,13 @@ fn space_reaches_non_request(
     if context.allowed_agent_spaces.contains(&space) {
         return true;
     }
+    if row.agent_id != Some(context.agent_id) {
+        return false;
+    }
+    if row.kind == "withdrawal" {
+        return context.withdrawal_spaces.contains(&space);
+    }
     row.kind == "answer"
-        && row.agent_id == Some(context.agent_id)
         && row
             .request_id
             .and_then(|id| lookups.requests.get(&id))
@@ -1352,6 +1442,7 @@ fn assemble_items(
         requests: &lookups.requests,
         assignments: &lookups.assignments,
         proposals: &lookups.proposals,
+        duplicates: &lookups.duplicates,
         relays: &lookups.relays,
         verdicts: &lookups.verdicts,
         agents: &lookups.agents,
@@ -1423,6 +1514,7 @@ fn render_agent_row(
     match row.kind.as_str() {
         "handoff" => format_handoff(row, lookups),
         "answer" => Ok(format_answer(row, lookups)),
+        "withdrawal" => Ok(format_withdrawal(row, lookups)),
         "cancellation" => Ok(format_cancellation(row, lookups)),
         "acceptance" => Ok(format_acceptance(row, lookups)),
         "upstream_canceled" => Ok(format_upstream_canceled(row, lookups)),

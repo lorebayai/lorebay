@@ -33,6 +33,7 @@ import { releasedRoles, type HostRole, type RoleChange } from "../../../host";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { OfflineNotice } from "../../../shell/state-view";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { MemberEffects } from "./member-effects";
 import { PersonFace } from "./member-roster";
 import {
@@ -723,10 +724,13 @@ function Record({
           />
         ) : (
           <>
-            {availability === "stale" && (
+            {availability === "stale" ? (
               <div className={styles.recordNotice}>
                 <OfflineNotice onRetry={onRetry} />
               </div>
+            ) : (
+              // Beside the roster, the roster's page has the notice.
+              phone && <FrameOfflineNotice />
             )}
             <div role="status" className={styles.recordNotice}>
               {done === "removal" && (

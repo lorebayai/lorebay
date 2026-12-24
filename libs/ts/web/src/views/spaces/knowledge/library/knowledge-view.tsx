@@ -24,6 +24,7 @@ import { Cover } from "@lorebay/ui/cover";
 import { readerPin, type RecordPinControls } from "@lorebay/ui/pin-button";
 import { EntryMenu } from "@lorebay/ui/reading";
 import { Dock, SpacePageLoading } from "@lorebay/ui/space-list";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { PathBar, Spine } from "@lorebay/ui/spine";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
@@ -812,10 +813,13 @@ function KnowledgeLibrary(
           This space is read-only.
         </p>
       )}
-      {edge === "offline" && (
+      {edge === "offline" ? (
         <OfflineNotice onRetry={onRetry}>
           You’re offline. You can read the entries already loaded.
         </OfflineNotice>
+      ) : (
+        // A phone's editor covers the page and draws the notice itself.
+        !(phoneRequested && props.entryEditor) && <FrameOfflineNotice />
       )}
       {!phone && pendingReview && (
         <KnowledgeWaiting

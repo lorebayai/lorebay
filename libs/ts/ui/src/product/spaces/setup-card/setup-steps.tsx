@@ -167,7 +167,7 @@ export function SetupStepsContent({
       Paste it in {data.tool}. Your agent joins {data.space}.
     </>
   );
-  const connectDescription = "Claude app, Claude Code or Codex";
+  const connectDescription = "Claude, Claude Code or Codex";
   return (
     <div className={styles.contents} data-size={size}>
       {!plain && (

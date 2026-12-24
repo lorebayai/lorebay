@@ -36,15 +36,19 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
   const discovery = await readAccountDiscovery();
   const released = releasedSurfaces(discovery);
   const link = { code: code.data, kind: kind.data };
+  const forgotPassword = recoveryOffered(discovery)
+    ? releasedEntryAddress("forgot_password", released)
+    : undefined;
   if (!hostedSignUpLink(kind.data, discovery))
     return (
       <AuthConfirmClient
         action={confirmAuthAction.bind(null, link)}
         kind={kind.data}
-        newLinkHref={releasedEntryAddress(
-          kind.data === "recovery" ? "forgot_password" : "sign_in",
-          released,
-        )}
+        newLinkHref={
+          kind.data === "recovery"
+            ? forgotPassword
+            : releasedEntryAddress("sign_in", released)
+        }
       />
     );
   const email = emailInput.safeParse(singleQuery(url.searchParams, "email"));
@@ -63,9 +67,7 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
         rule: host.passwordRule?.sentence,
         continueHref: entryAddress("start"),
         signInHref: releasedEntryAddress("sign_in", released),
-        forgotPasswordHref: recoveryOffered(discovery)
-          ? releasedEntryAddress("forgot_password", released)
-          : undefined,
+        forgotPasswordHref: forgotPassword,
         inviteOnly: discovery.capabilities.sign_up === "invite_only",
       }}
     />

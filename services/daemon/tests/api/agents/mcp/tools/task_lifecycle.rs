@@ -572,7 +572,7 @@ async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
     assert_eq!(blocked["blocked_by"][0]["task_id"], task["task_id"]);
     assert_eq!(
         refused_hold(&server, &viewer, &task, "claim_task").await["code"],
-        "space.permission_required"
+        "access.role_not_allowed"
     );
     tasks::abandon(&server, &task).await;
     let id = task["task_id"].as_str().unwrap();

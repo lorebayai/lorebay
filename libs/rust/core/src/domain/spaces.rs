@@ -131,9 +131,9 @@ pub enum SpaceInputError {
     NoChanges,
     #[error("Must not contain NUL bytes.")]
     NulByte(&'static str),
-    #[error("Spaces in a Personal namespace don't choose who adds people.")]
+    #[error("Spaces in a person's own org don't choose who adds people.")]
     PersonalAdders,
-    #[error("Spaces in a Personal namespace don't have visibility.")]
+    #[error("Spaces in a person's own org don't have visibility.")]
     PersonalVisibility,
     #[error("Give a slug: the name has no letters or digits to make one.")]
     SlugRequired,
@@ -354,6 +354,7 @@ pub struct SpaceNamespace {
     pub slug: String,
 }
 
+/// People by the role their cap allows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceRoleCounts {
@@ -850,6 +851,7 @@ pub(super) async fn read_agent_session_start_spaces_in(
         space: None,
         person_add: None,
         new_agent: false,
+        host_kind: None,
     };
     state
         .allow_call(handle.transaction(), &call)
@@ -1407,6 +1409,14 @@ async fn authorize_repeat_target(
             }
             .into());
         }
+        if matches!(
+            operation,
+            WriteOperation::ChangeSpaceLayout
+                | WriteOperation::ChangeSpaceTemplate
+                | WriteOperation::RestoreSpaceLayout
+        ) {
+            super::space_layout::require_lead(&authorized)?;
+        }
         if operation == WriteOperation::RemoveComment {
             super::comments::require_removal_owner(&authorized)?;
         }
@@ -1773,24 +1783,25 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ChangeHomeTemplate, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
         ChangeNotificationSettings, ChangePassword, ChangePerson, ChangePersonGrants,
         ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold,
-        ChangeSpaceRoleCap, ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount,
-        CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout,
-        CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace, CreateTask,
-        CreateTenant, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest, DeclineTask,
-        DeleteAccount, DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
+        ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask, ChangeTenant,
+        ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn,
+        CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry, CreateSession,
+        CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
+        DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
+        DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
         DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
         DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, EditComment,
         EndAbandonedStores, FinishTask, HideHomeSuggestion, JoinSpace, JoinSpaceAsOwner, LinkFile,
-        MarkInboxRead, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest,
-        OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal, RecordRequestPickup,
-        RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
-        ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin,
-        RestoreHomeLayout, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
-        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
-        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge,
+        NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal,
+        RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
+        RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson,
+        RemovePin, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask,
+        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask,
+        WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -1838,7 +1849,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         }
         MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
         | ChangeHomePins | ChangeHomeTemplate | CreateHomeLayout | HideHomeSuggestion
-        | RestoreHomeLayout => {
+        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
@@ -1909,6 +1920,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | MarkUnusedAgentSignIn
         | PassPersonRequest
         | RecordRequestPickup
+        | MarkRequestOpened
         | RecordSpaceContextDelivery
         | RefuseAgentFile
         | RemoveAgent

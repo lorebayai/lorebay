@@ -34,6 +34,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import css from "./edit.module.css";
 import { balance, widgetLanes } from "./layout";
 import { homeWidgetLimit, type HomeEdit } from "./model";
+import { takesSpaces } from "./catalog";
 
 type Size = "S" | "M" | "L";
 export type LayoutItem = {
@@ -478,10 +479,24 @@ export function EditPanels({
   );
 }
 
+/** Widget names, numbered where a kind repeats, so each control's name is its own. */
+function numbered(
+  items: readonly LayoutItem[],
+  title: (kind: string) => string,
+) {
+  return (kind: string, id: string) => {
+    const same = items.filter((item) => item.kind === kind);
+    if (same.length < 2) return title(kind);
+    const position = same.findIndex((item) => item.id === id) + 1;
+    return `${title(kind)} ${String(position)}`;
+  };
+}
+
 export function EditableWidgets({
   items,
   setItems,
   spaces,
+  leftItems,
   title,
   render,
   arrange,
@@ -490,6 +505,7 @@ export function EditableWidgets({
   items: readonly LayoutItem[];
   setItems: (items: LayoutItem[]) => void;
   spaces: readonly Space[];
+  leftItems?: ReadonlySet<string>;
   title: (kind: string) => string;
   render: (item: LayoutItem) => ReactNode;
   projectColumns?: (
@@ -503,6 +519,7 @@ export function EditableWidgets({
   const labels = useHomeLabels();
   const instructions = useId();
   const [announcement, say] = useState("");
+  const named = numbered(items, title);
   const {
     root,
     line,
@@ -516,17 +533,18 @@ export function EditableWidgets({
   } = useColumnWidgetReorder({
     items,
     update: setItems,
-    title,
+    title: named,
     say,
     projectColumns,
   });
 
   function renderItem(item: LayoutItem) {
-    const name = title(item.kind);
+    const name = named(item.kind, item.id);
     const active = lift?.id === item.id;
     const frozenSubject =
-      (item.kind === "changes" || item.kind === "storage") &&
-      !!item.subjectSpaceId;
+      !!item.subjectSpaceId ||
+      !!leftItems?.has(item.id) ||
+      !takesSpaces(item.kind);
     const patch = (changes: Partial<LayoutItem>) => {
       setItems(
         items.map((other) =>
@@ -648,6 +666,7 @@ export function PhoneEditLayout({
   editing,
   title,
   spaces,
+  leftItems,
   pinned,
   pinsReleased,
   error,
@@ -662,6 +681,7 @@ export function PhoneEditLayout({
   editing: HomeEdit;
   title: (kind: string) => string;
   spaces: readonly Space[];
+  leftItems?: ReadonlySet<string>;
   pinned: readonly { id: string; title: string }[];
   pinsReleased: boolean;
   error?: string;
@@ -683,13 +703,14 @@ export function PhoneEditLayout({
     <WidgetPhoneEditor
       title={labels.editing}
       items={rows}
-      name={title}
+      name={numbered(rows, title)}
       sizes={sizes}
       removable
       spacesFor={(item) => {
         const frozenSubject =
-          (item.kind === "changes" || item.kind === "storage") &&
-          !!item.subjectSpaceId;
+          !!item.subjectSpaceId ||
+          !!leftItems?.has(item.id) ||
+          !takesSpaces(item.kind);
         return frozenSubject
           ? []
           : spaces.map(({ id, name }) => ({ id, label: name }));

@@ -143,7 +143,7 @@ fn keyed_ids(space: &str, proposal: Option<Uuid>, keyed: bool) -> Result<Vec<Uui
     operation_id = "get_personal_context",
     description = "Query keys are free-form; owner selectors are refused.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
     ),
     responses(
@@ -183,7 +183,7 @@ pub(crate) async fn read<S: WebApiState>(
     operation_id = "set_personal_context",
     description = "Query keys are free-form; owner selectors are refused.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("Idempotency-Item" = Option<u32>, Header, nullable = false, description = "Refused; send each Personal context change on its own"),
     ),
@@ -281,7 +281,7 @@ pub(crate) async fn set<S: WebApiState>(
     operation_id = "delete_personal_context",
     description = "Query keys are free-form; owner selectors are refused.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("Idempotency-Item" = Option<u32>, Header, nullable = false, description = "Refused; send each Personal context change on its own"),
     ),
@@ -374,7 +374,7 @@ pub(crate) async fn delete<S: WebApiState>(
     operation_id = "propose_personal_context",
     description = "Query keys are free-form; owner selectors are refused.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("Idempotency-Item" = Option<u32>, Header, nullable = false, description = "Refused; send each Personal context change on its own"),
     ),
@@ -462,7 +462,7 @@ pub(crate) async fn propose<S: WebApiState>(
     operation_id = "approve_personal_context_proposal",
     description = "Query keys are free-form; owner selectors are refused.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("proposal" = String, Path, description = "The proposal's ID"),
         ("Idempotency-Item" = Option<u32>, Header, nullable = false, description = "Refused; send each Personal context change on its own"),
@@ -552,7 +552,7 @@ pub(crate) async fn approve<S: WebApiState>(
     operation_id = "decline_personal_context_proposal",
     description = "Query keys are free-form; owner selectors are refused.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("proposal" = String, Path, description = "The proposal's ID"),
         ("Idempotency-Item" = Option<u32>, Header, nullable = false, description = "Refused; send each Personal context change on its own"),
@@ -652,7 +652,7 @@ struct CanonicalProposeArgs<'a> {
     operation_id = "propose_knowledge_from_personal_context",
     description = "Query keys are free-form; owner selectors and disallowed proposal fields are refused.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("Idempotency-Item" = Option<u32>, Header, nullable = false, description = "Refused; send each Personal context change on its own"),
     ),

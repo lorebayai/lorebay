@@ -8,6 +8,7 @@ use sea_orm::sea_query::{
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
     EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait,
+    Select,
 };
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -36,7 +37,7 @@ pub struct SpaceMemberCounts {
 #[derive(Debug, FromQueryResult)]
 struct SpaceMemberCountRow {
     space_id: Uuid,
-    own_role: String,
+    role: String,
     kind: String,
     total: i64,
 }
@@ -723,14 +724,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     ) -> Result<Vec<(Uuid, String, String)>, DbErr> {
         use space_person::Column as Person;
 
-        let base = Entity::find()
-            .join(JoinType::InnerJoin, Relation::SpacePerson.def())
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::SpaceId.eq(space_id))
-            .filter(Column::AgentId.is_null())
-            .filter(Column::State.eq("active"))
-            .filter(Person::RemovedAt.is_null())
-            .select_only()
+        let base = active_people(tenant_id, space_id)
             .columns([Person::Id, Person::Username])
             .column(Column::Role);
         let names = usernames_lower.chunks(500).map(|batch| {
@@ -746,6 +740,32 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             people.extend(
                 base.clone()
                     .filter(filter)
+                    .into_tuple()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(people)
+    }
+
+    /// The IDs, usernames, names and roles of those in `ids` who are active members of the space.
+    pub async fn active_space_viewers(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, String, String, String)>, DbErr> {
+        use space_person::Column as Person;
+
+        let base = active_people(tenant_id, space_id)
+            .filter(Person::TenantId.eq(tenant_id))
+            .columns([Person::Id, Person::Username, Person::Name])
+            .column(Column::Role);
+        let mut people = Vec::new();
+        for batch in ids.chunks(500) {
+            people.extend(
+                base.clone()
+                    .filter(Column::AccountId.is_in(batch.iter().copied()))
                     .into_tuple()
                     .all(self.connection)
                     .await?,
@@ -861,7 +881,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         let mut query = active_roster_base(tenant);
         query
             .column((Entity, Column::SpaceId))
-            .column((Entity, Column::OwnRole))
+            .column((Entity, Column::Role))
             .expr_as(
                 CaseStatement::new()
                     .case(
@@ -873,7 +893,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             )
             .expr_as(Expr::col((Entity, Column::Id)).count(), Roster::Total)
             .and_where(Expr::col((Entity, Column::SpaceId)).is_in(spaces.iter().copied()))
-            .group_by_columns([(Entity, Column::SpaceId), (Entity, Column::OwnRole)])
+            .group_by_columns([(Entity, Column::SpaceId), (Entity, Column::Role)])
             .group_by_col(Roster::Kind);
         let rows = SpaceMemberCountRow::find_by_statement(
             self.connection.get_database_backend().build(&query),
@@ -886,7 +906,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             let entry = counts.entry(row.space_id).or_default();
             if row.kind == "human" {
                 entry.people += total;
-                match row.own_role.as_str() {
+                match row.role.as_str() {
                     "owner" => entry.by_role.owner += total,
                     "admin" => entry.by_role.admin += total,
                     "contributor" => entry.by_role.contributor += total,
@@ -1126,7 +1146,7 @@ fn grouped_match(backend: DbBackend, roster: &GroupedRosterQuery<'_>) -> Conditi
         person = person.add(Expr::col((Entity, Column::State)).eq("removed"));
     }
     if let Some(role) = filters.role {
-        person = person.add(Expr::col((Entity, Column::OwnRole)).eq(role.as_str()));
+        person = person.add(capped_role_condition(role));
     }
     let agents = agent_match_query(backend, roster, names);
     let matches = match filters.kind {
@@ -1172,6 +1192,35 @@ fn agent_match_query(
         });
     }
     agents
+}
+
+// A former member's `role` column keeps its value from when they left, so the cap is applied here.
+fn capped_role_condition(role: SpaceRole) -> Condition {
+    let own_role = Expr::col((Entity, Column::OwnRole));
+    let cap = Expr::col((SpacePerson::Table, SpacePerson::SpaceRoleCap));
+    let (below, above): (Vec<_>, Vec<_>) = [
+        SpaceRole::Owner,
+        SpaceRole::Admin,
+        SpaceRole::Contributor,
+        SpaceRole::Viewer,
+    ]
+    .into_iter()
+    .filter(|other| *other != role)
+    .partition(|other| other.rank() < role.rank());
+    Cond::any()
+        .add(
+            Cond::all().add(own_role.clone().eq(role.as_str())).add(
+                Cond::any().add(cap.clone().is_null()).add(
+                    cap.clone()
+                        .is_not_in(below.into_iter().map(SpaceRole::as_str)),
+                ),
+            ),
+        )
+        .add(
+            Cond::all()
+                .add(cap.eq(role.as_str()))
+                .add(own_role.is_in(above.into_iter().map(SpaceRole::as_str))),
+        )
 }
 
 fn agent_role_condition(role: SpaceRole) -> Condition {
@@ -1297,4 +1346,16 @@ pub(crate) fn readable_spaces_subquery(person_id: &str, agent_id: Option<Uuid>) 
         query.filter(Column::AgentId.is_null())
     };
     query.into_query()
+}
+
+/// A space's active, unremoved people, joined to their member rows, with no column selected yet.
+fn active_people(tenant_id: Uuid, space_id: Uuid) -> Select<Entity> {
+    Entity::find()
+        .join(JoinType::InnerJoin, Relation::SpacePerson.def())
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::SpaceId.eq(space_id))
+        .filter(Column::AgentId.is_null())
+        .filter(Column::State.eq("active"))
+        .filter(space_person::Column::RemovedAt.is_null())
+        .select_only()
 }

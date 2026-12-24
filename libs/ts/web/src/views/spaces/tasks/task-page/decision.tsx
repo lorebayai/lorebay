@@ -153,9 +153,8 @@ export function Verdict({
                   )
                 }
                 confirmation={standalone || view.phone}
-                version={
-                  view.nameVerdictVersion && version > 0 ? version : undefined
-                }
+                version={version}
+                named={!!view.nameVerdictVersion}
                 canAccept={canAccept && scene.word !== "Accepted"}
                 canRequestChanges={scene.word !== "Returned"}
                 mode={mode}
@@ -179,7 +178,7 @@ export function Verdict({
               <CompactVerdictEffect scene={scene} />
             ) : (
               <p className={css.line}>
-                {view.nameVerdictVersion && version > 0
+                {view.nameVerdictVersion && version > 1
                   ? `Accepting version ${String(version)}`
                   : "Accepting this result"}
                 {standalone ? " tells " : " closes this review and tells "}

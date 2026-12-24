@@ -18,6 +18,7 @@ use api_helpers::{
 
 const CLI_CLIENT: &str = "lorebay-cli";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+const UNNAMED_DEVICE: &str = "Command line on an unnamed computer";
 
 fn read_path(user_code: &str) -> String {
     format!("/v1/me/device-requests/{user_code}")
@@ -64,7 +65,7 @@ async fn request_device_code_returns_user_code_and_verification_address() {
     assert_eq!(response.status(), StatusCode::OK);
     let details = response.json::<Value>().await.unwrap();
     assert_eq!(details["user_code"], code);
-    assert_eq!(details["device_name"], "Lorebay CLI");
+    assert_eq!(details["device_name"], UNNAMED_DEVICE);
     let namespaces = details["namespaces"].as_array().unwrap();
     assert_eq!(namespaces.len(), 2);
     assert_eq!(namespaces[0]["slug"], "alice");
@@ -79,7 +80,7 @@ async fn request_device_code_returns_user_code_and_verification_address() {
         "{expires_at}"
     );
     DateTime::parse_from_rfc3339(expires_at).unwrap();
-    assert_ended_device_name(&server, &person, &body, "Lorebay CLI").await;
+    assert_ended_device_name(&server, &person, &body, UNNAMED_DEVICE).await;
     assert_device_name_limits(&server, &person).await;
     server.stop().await;
 }
@@ -96,7 +97,7 @@ async fn assert_device_name_limits(server: &Server, person: &Value) {
     let surrounded = format!(" {limit} ");
     for (name, expected) in [
         (surrounded.as_str(), limit.as_str()),
-        ("   ", "Lorebay CLI"),
+        ("   ", UNNAMED_DEVICE),
     ] {
         let codes: Value = request(name).await.unwrap().json().await.unwrap();
         let response = read(server, codes["user_code"].as_str().unwrap(), person).await;
@@ -349,6 +350,55 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
     assert_cli_sign_in(&server, accepted, &cli).await;
     assert_error(exchange(&server, CLI_CLIENT, &codes).await, "invalid_grant").await;
     assert_keyed_device_decision(&server, &person).await;
+    server.stop().await;
+}
+
+/// Org `team` renamed to `acme`, a signed-in person, a device request and the org's ID.
+async fn renamed_org() -> (Server, Value, Value, String) {
+    let directory = Server::start().await.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["org"]["slug"] = json!("acme");
+    })
+    .await;
+    let person = create_password_session_ok(&server, DEVICE_A).await;
+    let device = codes(&server).await;
+    let details = read(&server, device["user_code"].as_str().unwrap(), &person)
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let namespaces = details["namespaces"].as_array().unwrap();
+    let org = namespaces.iter().find(|item| item["slug"] == "acme");
+    let id = org.unwrap()["id"].as_str().unwrap().to_owned();
+    (server, person, device, id)
+}
+
+#[tokio::test]
+async fn approve_device_request_accepts_namespace_id_and_former_slug() {
+    let (server, person, first, id) = renamed_org().await;
+    for (device, namespace) in [(first, id.as_str()), (codes(&server).await, "team")] {
+        let response = decide(&server, &device, &person, "confirm", Some(namespace)).await;
+        assert_decision(response, "confirm").await;
+        let cli: Value = exchange(&server, CLI_CLIENT, &device)
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(cli["namespace"], "acme");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn decide_device_request_replays_one_key_under_any_name_of_namespace() {
+    let (server, person, device, id) = renamed_org().await;
+    let path = decision_path(device["user_code"].as_str().unwrap());
+    let key = uuid::Uuid::now_v7().to_string();
+    for namespace in ["acme", "team", id.as_str()] {
+        let body = json!({"decision": "confirm", "namespace": namespace});
+        let response = idempotency::send(&server, &person, (Method::POST, &path, &key), body).await;
+        assert_decision(response, "confirm").await;
+    }
     server.stop().await;
 }
 

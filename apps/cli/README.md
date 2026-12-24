@@ -78,13 +78,13 @@ cargo run -p lorebay-cli -- logout
 ```
 Sign in per server/namespace (`--namespace`) via device code; `login` alone uses the last server or asks. A fresh sign-in opens the browser; signing in again on a device ends the sign-in it replaces. In Claude Code and Codex shells, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
-`member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`. `request approve`/`decline` decide Approvals or Knowledge proposals (`approve` opens browser for joins; `--no-wait` exits 5). `answer` uses `--proposal-id`.
+`member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`. `request approve` takes Knowledge proposals and joins (opening the browser for joins; `--no-wait` exits 5), while an Approval is approved only in the browser (exit 5 with its link); `decline` declines any of them. `answer` uses `--proposal-id`.
 Record targets take refs (`acme/team#T-1`) or URLs. Without `--space`, people act in the
 `space use` space and agents name keys in their session space; `request list` and `agent ok` cover the
 namespace, and request IDs need no space. `open` checks requests first.
 Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser. Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
 `disconnect`/`--sponsor` need manage.
-`space join-prompt --tool <tool>` gives connection steps. Omit the tool to select a live one or prompt in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste. Nothing is remembered.
+`space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected. Omit the tool to select a live one or prompt in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste. Nothing is remembered.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`; `space change --adders contributors` lets Contributors add people.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
 Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash. Knowledge targets also take paths. `--name` sets the name and `move --to` sets the path.

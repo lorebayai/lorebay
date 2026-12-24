@@ -1,8 +1,9 @@
 import { host } from "@host";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { listAgents, type AgentListPage } from "../../api/agents";
 import { requestAddress } from "../../server/address";
+import { getConfig } from "../../server/config";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import {
@@ -15,6 +16,7 @@ import { pageNamespace, readNamespaces } from "../../server/namespace";
 import { readJoinPrompt } from "../../server/join-prompt";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { slotContext } from "../../slots";
+import { namespaceName } from "../../shell/namespace-name";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
@@ -40,9 +42,13 @@ async function readJoinControl(
   address: string,
   namespace: string,
   memberSpaces: readonly AgentMemberSpace[],
+  connectSpaceId: AgentsSearch["connect"],
 ) {
+  const writable = memberSpaces.filter(({ role }) => role !== "viewer");
   const presetSpace =
-    memberSpaces.find(({ role }) => role !== "viewer") ?? memberSpaces[0];
+    writable.find(({ id }) => id === connectSpaceId) ??
+    writable[0] ??
+    memberSpaces[0];
   if (!presetSpace) return undefined;
   try {
     const answer = await readJoinPrompt(namespace, presetSpace.id);
@@ -67,7 +73,7 @@ async function readMyAgents(
   if (access.kind === "notice") return { kind: "notice" } as const;
   const viewer = access.viewer ?? (await requireViewer(address));
 
-  const [discovery, namespace, search, projection, timeZone, namespaces] =
+  const [discovery, namespace, search, projection, timeZone, namespaces, t] =
     await Promise.all([
       readDiscovery(),
       pageNamespace(),
@@ -75,6 +81,7 @@ async function readMyAgents(
       readFrameProjection(),
       readFrameTimeZone(),
       readNamespaces(),
+      getTranslations(),
     ]);
 
   const memberSpaces =
@@ -84,7 +91,12 @@ async function readMyAgents(
   const query = agentsQuery(search, memberSpaces);
 
   const siblings = namespaces.filter((entry) => entry.id !== namespace.id);
-  const joinControl = readJoinControl(address, namespace.slug, memberSpaces);
+  const joinControl = readJoinControl(
+    address,
+    namespace.slug,
+    memberSpaces,
+    search.connect,
+  );
   const [initialPage, siblingCounts, initialJoin] = await Promise.all([
     call(listAgents, apiInput(namespace.slug, query)),
     Promise.all(
@@ -96,10 +108,7 @@ async function readMyAgents(
           });
           return {
             slug: entry.slug,
-            name:
-              entry.kind === "personal"
-                ? "your personal namespace"
-                : entry.name,
+            name: namespaceName(t, entry),
             count: liveTotalFromPage(page),
           };
         } catch (error) {
@@ -111,10 +120,7 @@ async function readMyAgents(
           ) {
             return {
               slug: entry.slug,
-              name:
-                entry.kind === "personal"
-                  ? "your personal namespace"
-                  : entry.name,
+              name: namespaceName(t, entry),
               count: 0,
             };
           }
@@ -152,6 +158,8 @@ async function readMyAgents(
     source: `${namespace.id}?${toSearch(query, preservedNamespace).toString()}`,
     memberSpaces,
     initialJoin,
+    openConnect:
+      initialJoin !== undefined && initialJoin.spaceId === search.connect,
     otherNamespaces: siblingCounts,
   };
 }
@@ -193,6 +201,7 @@ async function MyAgentsPage({
     source,
     memberSpaces,
     initialJoin,
+    openConnect,
     otherNamespaces,
   } = result.value;
 
@@ -223,6 +232,7 @@ async function MyAgentsPage({
         username={username}
         timeZone={timeZone}
         webBase={host.bases.web}
+        connectCheck={getConfig().connect}
         source={source}
         initialPage={initialPage}
         initialFacts={initialFacts}
@@ -231,6 +241,7 @@ async function MyAgentsPage({
         preservedNamespace={preservedNamespace}
         memberSpaces={memberSpaces}
         initialJoin={initialJoin}
+        openConnect={openConnect}
         otherNamespaces={otherNamespaces}
         permissions={[...namespace.permissions]}
         myAgentsBand={host.slots.myAgentsBand?.(ctx)}

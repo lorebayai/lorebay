@@ -3,6 +3,7 @@ import "server-only";
 import {
   deviceCookie,
   sessionCookie,
+  recoveryCookie,
   tenantCookie,
   type SessionCookies,
   type WebSession,
@@ -165,6 +166,7 @@ export function webSessionCases(
             signedIn[deviceCookie] ??
             "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
           [tenantCookie]: "00000000-0000-4000-8000-000000000001",
+          [recoveryCookie]: "reference",
         };
         for (const cookies of [
           {
@@ -182,6 +184,7 @@ export function webSessionCases(
           checkClears(h.adapter.clear(cookies).cookies, [
             ...names,
             tenantCookie,
+            recoveryCookie,
           ]);
         }
       },

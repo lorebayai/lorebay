@@ -30,8 +30,8 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use crate::entries::is_possible_kind;
 use crate::export::{CsvFilter, csv_export_response};
 use crate::present::{
-    AuditActor, AuditEventItem, AuditEventsPage, AuditNamedId, AuditSpace, AuditTarget,
-    HiddenAuditEvents, hydrate_audit_items,
+    AuditActor, AuditEventItem, AuditEventsPage, AuditNamedId, AuditPerson, AuditSpace,
+    AuditTarget, HiddenAuditEvents, hydrate_audit_items,
 };
 use crate::{
     AuditCursor, AuditQuery, AuditUpperBound, count_hidden_audit_entries, list_audit_entries,
@@ -64,6 +64,7 @@ pub fn openapi() -> Document {
         AuditEventItem,
         AuditActor,
         AuditNamedId,
+        AuditPerson,
         AuditTarget,
         AuditSpace,
         HiddenAuditEvents,
@@ -128,7 +129,7 @@ enum AuditRepresentation {
     path = "/v1/namespaces/{namespace}/audit-events",
     operation_id = "list_audit_events",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         PageQuery,
         AuditEventsQueryParams,
     ),
@@ -293,14 +294,9 @@ async fn read_json_page(
     } else {
         None
     };
-    let items = hydrate_audit_items(
-        tx,
-        context.tenant_id,
-        (&context.web_base, context.short_links_released),
-        &page.items,
-    )
-    .await
-    .map_err(|error| internal(&error, "hydrate audit entries"))?;
+    let items = hydrate_audit_items(tx, context, &page.items)
+        .await
+        .map_err(|error| internal(&error, "hydrate audit entries"))?;
     let next_cursor = page.next.map(|cursor| {
         encode_keyset_cursor(
             binding,

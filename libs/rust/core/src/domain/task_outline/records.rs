@@ -267,6 +267,7 @@ impl OutlineRead<'_> {
                     space: None,
                     person_add: None,
                     new_agent: false,
+                    host_kind: None,
                 })
                 .collect::<Vec<_>>();
             let decisions = self.state.allow_caller_policy_batch(tx, &calls).await?;

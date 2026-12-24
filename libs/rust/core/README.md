@@ -32,10 +32,10 @@ kind and optional creator IDs. `CreateTenant` carries the account subject
 and records the account and kind. Server writes may omit the caller.
 Host-only `delete_tenant` takes an `ErasureRegistry` as its entry's sole
 operation, erases the tenant's root scope key and re-erases deleted tenants until `tenant_purge_functions()` removes their rows. A Host purge function reading `space_tenant` or `space_person` must be named to sort before `tenant.`.
-`delete_personal_namespace` also frees its slugs. `tenant_content_counts_in` reads a live tenant's content totals. Tenant
-slugs use the shared reserved list and resolve only while current. Org renames
-release prior slugs at commit; Personal renames reserve prior usernames without
-resolution until Auth finishes profile propagation. Hosts pass the actual
+`delete_personal_namespace` leaves its slugs taken, naming nothing. `tenant_content_counts_in` reads a live tenant's content totals. Tenant
+slugs use the shared reserved list. A namespace keeps the slugs it has had, up to
+`core.kept_slugs_max` old ones, and each resolves to it; only
+`release_tenant_slug` frees one while the namespace lasts. Hosts pass the actual
 `TenantKind` to `change_tenant` and `tenant_slug_availability`. Names take
 <= 100 chars. Core's `migrations()` returns its create migrations. Hosts get
 `OssMigrator` from `lorebay-server` and register their migrator with
@@ -66,7 +66,7 @@ Active usernames are unique per tenant. Rejoining with the same ID and name
 keeps history and takes the Host's username; admin removal sets `left` false.
 Username filters prefer active people, then one former identity; ties find none.
 People and agents call `list_people`; `list_directory_people` reads roles and
-live agent counts through `CallerResolver` (null and zero by default).
+live agent counts through `CallerResolver` (null and zero by default). Org admins and their agents get caps and `grants`; others who may add to `PeopleListOptions.space` get caps alone.
 Hosts supply `Caller.tenant_kind`, its `org_role` (None for Personal), and
 `LibrarySettings.web_base`. `read_namespace` returns identity, canonical web
 address, org role and `CallerPolicy::permissions` in its read transaction.

@@ -1576,7 +1576,7 @@ async fn seed_non_agent_resolved_requests(
         StatusCode::OK
     );
     seed_resolved_proposal(server, alice, agent, &task, space_slug).await;
-    seed_resolved_task_approval(server, (alice, alice_id), agent, &task, space_slug).await;
+    seed_resolved_task_approval(server, alice_id, agent, &task, space_slug).await;
 }
 
 async fn seed_resolved_proposal(
@@ -1622,7 +1622,7 @@ async fn seed_resolved_proposal(
 
 async fn seed_resolved_task_approval(
     server: &Server,
-    (alice, alice_id): (&Value, &str),
+    alice_id: &str,
     agent: &Value,
     task: &Value,
     space_slug: &str,
@@ -1641,18 +1641,9 @@ async fn seed_resolved_task_approval(
         .as_str()
         .unwrap()
         .to_owned();
-    assert_eq!(
-        request(
-            server,
-            alice,
-            Method::POST,
-            &format!("{space_path}/requests/{app_id}/approve"),
-            json!({}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
+    let path = format!("{space_path}/requests/{app_id}/approve");
+    let clicked = server.browser_post(TEST_USERNAME, &path, &json!({})).await;
+    assert_eq!(clicked.status(), StatusCode::OK);
 }
 
 fn assert_resolved_join_item(
@@ -1714,7 +1705,7 @@ fn assert_resolved_join_resolution(
         if approved {
             "on the web"
         } else {
-            "CLI, Lorebay CLI"
+            "CLI, Command line on an unnamed computer"
         }
     );
     assert_eq!(

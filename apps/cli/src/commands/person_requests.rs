@@ -207,12 +207,16 @@ async fn placed(
         return Ok((place, key, None));
     }
     let current = place.read(&key).await?;
-    let place = match current["space"]["slug"].as_str() {
-        Some(slug) => {
-            let space = format!("{}/{slug}", place.session().sign_in.namespace);
-            RequestPlace::Space(Space::resolve(store, &space, REQUEST_GROUP)?)
-        }
-        None => place,
+    let space = &current["space"];
+    let place = match (space["slug"].as_str(), space["id"].as_str()) {
+        (Some(slug), Some(id)) => RequestPlace::Space(
+            Space::builder()
+                .session(place.session().clone())
+                .slug(slug)
+                .id(id.to_owned())
+                .build(),
+        ),
+        _ => place,
     };
     Ok((place, key, Some(current)))
 }
@@ -269,6 +273,9 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     values.extend(assignment_fields(request));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
         values.extend(proposal_fields(proposal));
+    }
+    if let Some(say) = body.get("say") {
+        values.push(Field::SingleLine("Note", display_value(say)));
     }
     if let Some(was_outdated) = body.get("was_outdated") {
         values.push(Field::SingleLine(
@@ -1136,7 +1143,8 @@ fn receipt_line(body: &Value, action: &str) -> String {
             _ => "declined",
         },
     };
-    let mut line = format!("{} {verb}", request_label(body).unwrap_or_default());
+    let named = request_label(body).or_else(|| body["id"].as_str());
+    let mut line = format!("{} {verb}", named.unwrap_or("the request"));
     let resolution = &body["resolution"];
     let (by, at, channel, reason) = if resolution.is_object() {
         (

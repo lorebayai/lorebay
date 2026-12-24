@@ -27,16 +27,10 @@ import {
   PhoneSheetContent,
   PhoneSheetTrigger,
 } from "../phone-sheet";
+import { FindMenu, type FilterFind, type FilterOption } from "./find";
 import styles from "./filter-bar.module.css";
 
 export type FilterSelections = Readonly<Record<string, readonly string[]>>;
-
-export type FilterOption = {
-  value: string;
-  label?: string;
-  /** Number available before applying the current selection; omit it when the server doesn't count. */
-  count?: number;
-};
 
 export type FilterField = {
   id: string;
@@ -48,6 +42,8 @@ export type FilterField = {
   clears?: readonly string[];
   options: readonly FilterOption[];
   optionsFor?: (draft: FilterSelections) => readonly FilterOption[];
+  /** Finds a `single` field's options by typing; `options` then holds only the chosen one. The staged sheet doesn't search. */
+  find?: FilterFind;
 };
 
 export type FilterSearch = {
@@ -183,55 +179,72 @@ function InlineField({
     first === undefined
       ? (field.triggerLabel ?? field.label)
       : `${field.label}: ${optionLabel(field, first)}${value.length > 1 ? ` +${String(value.length - 1)}` : ""}`;
+  const button = (
+    <Button
+      ref={trigger}
+      size="sm"
+      trailingIcon={active ? undefined : ChevronDown}
+      className={styles.trigger}
+    />
+  );
+  const captionText = (
+    <InlineOverflow as="span" className={styles.caption} scrollFromControl>
+      {caption}
+    </InlineOverflow>
+  );
   return (
     <div className={styles.field} data-active={active ? "" : undefined}>
-      <Menu presentation="popover" onOpenChange={onOpenChange}>
-        <MenuTrigger
-          render={
-            <Button
-              ref={trigger}
-              size="sm"
-              trailingIcon={active ? undefined : ChevronDown}
-              className={styles.trigger}
-            />
+      {field.find ? (
+        <FindMenu
+          label={field.label}
+          find={field.find}
+          chosen={
+            first === undefined
+              ? undefined
+              : { value: first, label: optionLabel(field, first) }
           }
+          onChoose={(option) => {
+            onChange(option, true);
+          }}
+          onOpenChange={onOpenChange}
+          trigger={button}
         >
-          <InlineOverflow
-            as="span"
-            className={styles.caption}
-            scrollFromControl
-          >
-            {caption}
-          </InlineOverflow>
-        </MenuTrigger>
-        <MenuContent aria-label={field.label} className={styles.menu}>
-          <MenuGroup>
-            {field.triggerLabel && (
-              <MenuGroupLabel>{field.label}</MenuGroupLabel>
-            )}
-            {field.options.map(({ value: option, label = option, count }) => (
-              <MenuCheckboxItem
-                className={styles.option}
-                value={option}
-                key={option}
-                label={label}
-                checked={value.includes(option)}
-                disabled={count === 0}
-                closeOnSelect={false}
-                onCheckedChange={(checked) => {
-                  onChange(option, checked);
-                }}
-              >
-                <span className={styles.optionLabel}>{label}</span>
-                {count !== undefined && (
-                  <span className={styles.count}>{count.toLocaleString()}</span>
-                )}
-                <MenuItemIndicator keepMounted />
-              </MenuCheckboxItem>
-            ))}
-          </MenuGroup>
-        </MenuContent>
-      </Menu>
+          {captionText}
+        </FindMenu>
+      ) : (
+        <Menu presentation="popover" onOpenChange={onOpenChange}>
+          <MenuTrigger render={button}>{captionText}</MenuTrigger>
+          <MenuContent aria-label={field.label} className={styles.menu}>
+            <MenuGroup>
+              {field.triggerLabel && (
+                <MenuGroupLabel>{field.label}</MenuGroupLabel>
+              )}
+              {field.options.map(({ value: option, label = option, count }) => (
+                <MenuCheckboxItem
+                  className={styles.option}
+                  value={option}
+                  key={option}
+                  label={label}
+                  checked={value.includes(option)}
+                  disabled={count === 0}
+                  closeOnSelect={false}
+                  onCheckedChange={(checked) => {
+                    onChange(option, checked);
+                  }}
+                >
+                  <span className={styles.optionLabel}>{label}</span>
+                  {count !== undefined && (
+                    <span className={styles.count}>
+                      {count.toLocaleString()}
+                    </span>
+                  )}
+                  <MenuItemIndicator keepMounted />
+                </MenuCheckboxItem>
+              ))}
+            </MenuGroup>
+          </MenuContent>
+        </Menu>
+      )}
       {active && (
         <IconButton
           size="sm"

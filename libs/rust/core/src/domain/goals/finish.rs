@@ -224,7 +224,7 @@ async fn cancel_planned_tasks(
     )
     .await
     .map_err(anyhow::Error::from)?;
-    queue_upstream_canceled(write, &caller.tenant_id, &ids).await?;
+    queue_upstream_canceled(write, &caller.tenant_id, &ids, &[]).await?;
     for task in planned {
         task_event(
             write,

@@ -78,12 +78,10 @@ export const ConnectorNameCopyRefused: Story = {
   name: "Connector name copy refused",
   beforeEach: refuseClipboard,
   play: async ({ canvas, canvasElement, userEvent }) => {
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Copy the name" }),
-    );
+    await userEvent.click(canvas.getByRole("button", { name: "Copy name" }));
     await expect(
-      await canvas.findByRole("button", { name: "Select and copy" }),
-    ).toBeVisible();
+      await canvas.findByText("Couldn't copy. Select it and copy by hand."),
+    ).toBeInTheDocument();
     await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
       connectorFixture.name,
     );
@@ -95,12 +93,10 @@ export const ConnectorAddressCopyRefused: Story = {
   name: "Connector address copy refused",
   beforeEach: refuseClipboard,
   play: async ({ canvas, canvasElement, userEvent }) => {
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Copy the address" }),
-    );
+    await userEvent.click(canvas.getByRole("button", { name: "Copy address" }));
     await expect(
-      await canvas.findByRole("button", { name: "Select and copy" }),
-    ).toBeVisible();
+      await canvas.findByText("Couldn't copy. Select it and copy by hand."),
+    ).toBeInTheDocument();
     await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
       connectorFixture.address,
     );

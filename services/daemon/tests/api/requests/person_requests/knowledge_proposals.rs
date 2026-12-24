@@ -12,8 +12,8 @@ use crate::idempotency;
 use crate::tasks::helpers::create as create_task;
 
 use super::helpers::{
-    body, creation, entry, knowledge_path, proposal_path, read, revise, seed, setup, submit,
-    with_task,
+    batch, body, by_key, creation, entry, knowledge_path, proposal_path, read, revise, seed, setup,
+    submit, submit_path, with_task,
 };
 
 fn proposals_path() -> String {
@@ -170,9 +170,11 @@ fn assert_change_review(review: &Value) {
     assert_eq!(review["rule_change"], true);
     assert_eq!(review["placement"], "Updates Guides (2), before Beta");
     assert_eq!(
-        review["effects"],
-        json!(["every agent reads this at session start · Rules limit 0% → 1%"])
+        review["effects"][0],
+        "every agent reads this at session start · Rules limit 0% → 1%"
     );
+    let unapprovable = review["effects"][1].as_str().unwrap();
+    assert!(unapprovable.starts_with("Nobody can approve a Rule change"));
     assert_eq!(
         review["change"]["difference"],
         json!(["Becomes a Rule", "[-Content-]{+Updated alpha.+}"])
@@ -190,6 +192,42 @@ fn assert_delete_review(review: &Value) {
         json!(["Removes guides/beta", "[-Content-]"])
     );
     assert_eq!(review["change"]["folder"], json!(["Alpha"]));
+}
+
+#[tokio::test]
+async fn propose_and_revise_repeats_say_nobody_can_approve_rule_change() {
+    let (server, owner) = setup().await;
+    let guide = seed(&server, &owner, "guides/alpha").await;
+    let change = json!({"action":"change","version":1,"target_key":guide["key"],"rule":true});
+    let path = submit_path();
+    let parent = repeat_says_unapprovable(&server, &owner, &path, batch(change)).await;
+    let path = format!("{}/revisions", by_key(parent["key"].as_str().unwrap()));
+    let revision = json!({"proposal_id":parent["proposals"][0]["id"],"summary":"Sharper"});
+    repeat_says_unapprovable(&server, &owner, &path, revision).await;
+    server.stop().await;
+}
+
+/// Sends one keyed write twice and returns the first answer.
+async fn repeat_says_unapprovable(
+    server: &Server,
+    tokens: &Value,
+    path: &str,
+    input: Value,
+) -> Value {
+    let key = Uuid::now_v7().to_string();
+    let call = (Method::POST, path, key.as_str());
+    let first = idempotency::send(server, tokens, call.clone(), input.clone()).await;
+    let first = body(first, StatusCode::CREATED).await;
+    let again = idempotency::send(server, tokens, call, input).await;
+    let again = body(again, StatusCode::CREATED).await;
+    for answer in [&first, &again] {
+        let say = answer["say"].as_str().unwrap_or_default();
+        assert!(
+            say.starts_with("Nobody can approve a Rule change"),
+            "{answer}"
+        );
+    }
+    first
 }
 
 #[tokio::test]

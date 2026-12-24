@@ -307,6 +307,9 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | SetGoal
         | MovePin
         | RemovePin
+        | ChangeSpaceLayout
+        | ChangeSpaceTemplate
+        | RestoreSpaceLayout
         | AddMember
         | AddRequestReminders
         | AnswerRequest
@@ -341,6 +344,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | OkAgent
         | PassPersonRequest
         | RecordRequestPickup
+        | MarkRequestOpened
         | RecordSpaceContextDelivery
         | RefuseAgentFile
         | RegisterAgentFile
@@ -495,6 +499,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | OkAgent
         | PassPersonRequest
         | RecordRequestPickup
+        | MarkRequestOpened
         | RefuseAgentFile
         | RegisterAgentFile
         | RejectPersonRequest
@@ -503,6 +508,9 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | NotMeRequest
         | RemoveAgent
         | RemovePin
+        | ChangeSpaceLayout
+        | ChangeSpaceTemplate
+        | RestoreSpaceLayout
         | RestoreSpace
         | ReturnTask
         | ReviewTask

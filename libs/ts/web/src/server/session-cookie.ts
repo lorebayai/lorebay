@@ -54,7 +54,7 @@ export interface WebSession {
   read(cookies: SessionCookies): Promise<SessionState>;
   /** Renews the session and leaves cookies intact if the store is unreachable. */
   refresh(cookies: SessionCookies): Promise<SessionRefresh>;
-  /** Expires the session cookies observed on the request. */
+  /** Expires the session, tenant and recovery cookies observed on the request. */
   clear(cookies: SessionCookies): CookieChanges;
 }
 
@@ -66,6 +66,9 @@ export const deviceCookie = "__Host-lorebay-device";
 
 /** The cookie name for the namespace ID of the last namespace page the browser drew. */
 export const tenantCookie = "__Host-lorebay-tenant";
+
+/** The cookie that holds the reference a confirmed recovery link gave this session. */
+export const recoveryCookie = "__Host-lorebay-recovery";
 
 /** Cookie lifetime in seconds. */
 export const cookieMaxAge = 400 * 24 * 60 * 60;
@@ -196,7 +199,7 @@ export function encodeSessionCookies(
   return changes;
 }
 
-/** Expires the unchunked cookie, every chunk through the ceiling, observed chunks, and tenant. */
+/** Expires the unchunked cookie, every chunk through the ceiling, observed chunks, tenant and recovery. */
 export function clearSessionCookies(
   existingCookies?: SessionCookies,
 ): CookieChange[] {
@@ -210,6 +213,7 @@ export function clearSessionCookies(
     }
   }
   names.add(tenantCookie);
+  names.add(recoveryCookie);
   return Array.from(names, (name) => cookieChange(name, "", 0));
 }
 

@@ -12,10 +12,10 @@ use super::{SearchError, SearchGroup, SearchHit, SearchKind, SearchResults, Sear
 use crate::domain::key::{ItemRef, KeyKind, format_key};
 use crate::domain::live::{ReadRecord, readable_records};
 use crate::domain::person_requests::request_in_space;
-use crate::domain::spaces::{person_for, space_namespace};
+use crate::domain::spaces::person_for;
 use crate::domain::stored::require_stored_id;
 use crate::domain::{
-    check_active_person, display_name_or_derived, file_display_name, tenant_space,
+    check_active_person, display_name_or_derived, file_display_name, resolve_tenant, tenant_space,
 };
 use crate::entity::{
     space, space_agent_file as agent_file, space_goal as goal, space_knowledge as knowledge,
@@ -29,7 +29,7 @@ use crate::search_text::fold;
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, LinkKind, OperationHandle,
     PersonRequestError, RequestWords, SHORT_LINKS_SURFACE, SpaceAccessError, TargetKind,
-    TenantKind, encode_task_id, short_link_address,
+    TenantError, TenantKind, encode_task_id, short_link_address,
 };
 
 const GROUP_HITS: usize = 5;
@@ -284,12 +284,11 @@ impl<'a> Search<'a> {
         };
         let space = match prefix.split_once('/') {
             Some((namespace, space)) => {
-                let own =
-                    space_namespace(self.handle.transaction(), &self.caller.tenant_id).await?;
-                if own.slug != namespace {
-                    return Ok(None);
+                match resolve_tenant(self.handle.transaction(), namespace).await {
+                    Ok(named) if named.id == self.caller.tenant_id => space,
+                    Ok(_) | Err(TenantError::NotFound) => return Ok(None),
+                    Err(error) => return Err(error.into()),
                 }
-                space
             }
             None => prefix,
         };
@@ -793,6 +792,7 @@ impl<'a> Search<'a> {
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             })
             .collect::<Vec<_>>();
         let answers = self.state.allow_caller_policy_batch(tx, &calls).await?;

@@ -598,7 +598,7 @@ fn job_parts(store: &StoreFixture, state: &LibraryState) -> Parts {
     parts
 }
 
-async fn run_jobs_with(
+pub(super) async fn run_jobs_with(
     store: &StoreFixture,
     parts: Parts,
     jobs: Vec<Arc<dyn Job>>,

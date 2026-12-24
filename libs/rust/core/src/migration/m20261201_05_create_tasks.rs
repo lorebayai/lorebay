@@ -87,6 +87,15 @@ async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 async fn result_section_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     for definition in [
         index(
+            "space_task_result_tenant_id_review_state_review_changed_at_idx",
+            SpaceTaskResult::Table,
+            [
+                SpaceTaskResult::TenantId,
+                SpaceTaskResult::ReviewState,
+                SpaceTaskResult::ReviewChangedAt,
+            ],
+        ),
+        index(
             "space_task_verified_item_checkpoint_id_idx",
             SpaceTaskVerifiedItem::Table,
             [SpaceTaskVerifiedItem::CheckpointId],
@@ -319,6 +328,7 @@ fn task_ending_columns(table: &mut TableCreateStatement) {
         .col(text_null(SpaceTask::FailureNeeds))
         .col(text_null(SpaceTask::FailureNext))
         .col(text_null(SpaceTask::SideEffects))
+        .col(timestamp_with_time_zone_null(SpaceTask::SponsorOpenedAt))
         .col(text_null(SpaceTask::CancelCode))
         .col(text_null(SpaceTask::CancelWords))
         .col(uuid_null(SpaceTask::CancelOf))

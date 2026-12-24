@@ -8,6 +8,7 @@ import {
   agentJoinRequest,
   defaultNoticeFrame,
   earlierVersion,
+  goalShortLink,
   knowledgeBatch,
   longKnowledgeChange,
   longRemovedEntry,
@@ -16,16 +17,12 @@ import {
   oneKnowledgeChange,
   openSpaceNotice,
   removedEntry,
-  requestShortLink,
-  reversingShortLink,
-  spaceWithJoin,
+  spaceNotice,
   startPage,
   unassignedKnowledgeBatch,
   type LinkNoticeSample,
 } from "../../sample/link-notice";
-import { requiredFixture } from "../../sample/required-fixture";
 import { sampleBases } from "../../sample/ways-in";
-import { quoteCliArgument } from "../../tables/request-commands";
 import { AppFrame } from "../app-frame";
 import { LinkNoticeView } from "./link-notice-view";
 
@@ -83,11 +80,6 @@ if (!task || !ops) {
 }
 const namespace = world.org.slug;
 const origin = sampleBases.web;
-const decisionArgs = oneKnowledgeChange;
-const decisionCommands = requiredFixture(
-  decisionArgs.decide,
-  "the review commands",
-).commands;
 
 export const Task: Story = {
   name: "Link notice for a task",
@@ -97,28 +89,21 @@ export const Task: Story = {
       origin +
       routePath("task", { namespace, space: task.space, key: task.key }),
     frame: "shell",
+    back: {
+      href: origin + routePath("space", { namespace, space: task.space }),
+      label: `Open ${ops.name}`,
+    },
   },
 };
 
-export const DecidableRequest: Story = {
-  name: "Link notice for a request you may decide",
-  args: decisionArgs,
+export const Request: Story = {
+  name: "Link notice for a request",
+  args: oneKnowledgeChange,
 };
 
 export const KnowledgeBatch: Story = {
   name: "Link notice for a batch of Knowledge changes",
   args: knowledgeBatch,
-};
-
-export const RequestOnTaskPage: Story = {
-  name: "Link notice for another task’s request",
-  args: {
-    ...knowledgeBatch,
-    address:
-      origin +
-      routePath("task", { namespace, space: "crew", key: "T-22" }) +
-      "?request=R-21",
-  },
 };
 
 export const UnassignedKnowledgeBatch: Story = {
@@ -128,7 +113,7 @@ export const UnassignedKnowledgeBatch: Story = {
 
 export const Space: Story = {
   name: "Link notice for a space",
-  args: spaceWithJoin,
+  args: spaceNotice,
 };
 
 export const OpenSpace: Story = {
@@ -136,14 +121,9 @@ export const OpenSpace: Story = {
   args: openSpaceNotice,
   play: async ({ canvas }) => {
     await expect(
-      canvas.getByText("You're not in this space yet."),
+      canvas.getByText("You’re not in this space yet."),
     ).toBeVisible();
-    await expect(
-      canvas.getByText("To join it, use the Lorebay CLI:"),
-    ).toBeVisible();
-    await expect(
-      canvas.queryByText(/Read it through your agent/),
-    ).not.toBeInTheDocument();
+    await expect(canvas.queryByText("Ask your agent:")).not.toBeInTheDocument();
   },
 };
 
@@ -180,25 +160,14 @@ export const NoObjectPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-export const RequestShortLink: Story = {
-  name: "Link notice for a request's short link",
-  args: requestShortLink,
+export const GoalShortLink: Story = {
+  name: "Link notice for a goal's short link",
+  args: goalShortLink,
 };
 
-export const RequestShortLinkPhone: Story = {
-  ...RequestShortLink,
-  name: "Link notice for a request's short link on a phone",
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
-export const ReversingProposal: Story = {
-  name: "Link notice for a reversing proposal",
-  args: reversingShortLink,
-};
-
-export const ReversingProposalPhone: Story = {
-  ...ReversingProposal,
-  name: "Link notice for a reversing proposal on a phone",
+export const GoalShortLinkPhone: Story = {
+  ...GoalShortLink,
+  name: "Link notice for a goal's short link on a phone",
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -223,58 +192,28 @@ export const Namespace: Story = {
 };
 
 export const Phone: Story = {
+  ...Task,
   name: "Link notice on a phone",
-  args: decisionArgs,
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-export const ReadCommandCopyRefused: Story = {
+export const CopyRefused: Story = {
   ...Task,
-  name: "Read command copy refused",
+  name: "Copying the sentence refused",
   beforeEach: refuseClipboard,
   play: async ({ canvas, canvasElement, userEvent }) => {
-    const command = `lorebay open ${quoteCliArgument(
+    const address = new URL(
       origin +
-        routePath("task", {
-          namespace,
-          space: task.space,
-          key: task.key,
-        }),
-    )}`;
-    const control = await canvas.findByRole("button", {
-      name: "Copy the command",
-    });
+        routePath("task", { namespace, space: task.space, key: task.key }),
+    );
+    const control = await canvas.findByRole("button", { name: "Copy" });
     await userEvent.click(control);
     await waitFor(async () => {
       await expect(control).toHaveAttribute("data-copy-state", "failed");
       await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
-        command,
+        `Show me what’s at ${address.host}${address.pathname}`,
       );
     });
-  },
-};
-
-export const DecisionCommandCopyRefused: Story = {
-  ...DecidableRequest,
-  name: "Decision command copy refused",
-  beforeEach: refuseClipboard,
-  play: async ({ canvas, canvasElement, userEvent }) => {
-    const controls = await canvas.findAllByRole("button", {
-      name: "Copy the command",
-    });
-    await expect(controls).toHaveLength(1 + decisionCommands.length);
-    for (const [index, command] of decisionCommands.entries()) {
-      const control = controls[index + 1];
-      if (!control)
-        throw new Error("Missing the decision command’s copy control.");
-      await userEvent.click(control);
-      await waitFor(async () => {
-        await expect(control).toHaveAttribute("data-copy-state", "failed");
-        await expect(
-          canvasElement.ownerDocument.getSelection()?.toString(),
-        ).toBe(command);
-      });
-    }
   },
 };
 

@@ -14,6 +14,7 @@ import { isKnowledgeProposal } from "../../tables/request-notice";
 import { hasReview } from "../../tables/review-decision";
 import { routePath } from "../../routes";
 import { basedRouteHref } from "../../shell/route-navigation";
+import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
 import {
   ageText,
   spaceOnlyTarget,
@@ -60,6 +61,7 @@ export type FocusedRequestModel = {
   notice?: Receipt;
   staleDecisionText?: string;
   readOnlyHint?: string;
+  waitsOnReader: boolean;
   knowledge: Readonly<Record<string, { approve?: string; decline?: string }>>;
   writeTarget: RequestWriteTarget;
 };
@@ -86,14 +88,20 @@ function requestKind(kind: string): Request["kind"] {
   }
 }
 
+// Stored decisions keep "Lorebay CLI", the name an unnamed computer had before.
+const unnamedCli = [
+  "cli",
+  `cli, ${unnamedComputer.toLowerCase()}`,
+  "cli, lorebay cli",
+];
+
 /** The way a decision came in, as the messages select it; `custom` is one they have no words for. */
 function decisionChannel(stated: string | null | undefined) {
   const trimmed = stated?.trim() ?? "";
   const lower = trimmed.toLowerCase();
   const values = { channel: "cli", device: "", custom: "" };
   if (lower === "web" || lower === "on the web") values.channel = "web";
-  else if (!trimmed || lower === "cli" || lower === "cli, lorebay cli")
-    return values;
+  else if (!trimmed || unnamedCli.includes(lower)) return values;
   else if (lower.startsWith("cli, ")) {
     values.device = trimmed.slice(5).trim();
     if (values.device) values.channel = "cliDevice";
@@ -357,11 +365,14 @@ export function projectFocusedRequest(
     ? { name: requesterName, type: "agent", tint: 1 }
     : { name: requesterName, type: "person" };
 
+  const harness =
+    req.asker?.kind === "agent" ? req.asker.vendor?.name : undefined;
   const provenance: ProvenanceSegment[] = req.requester_agent_id
     ? [
         {
           kind: "agent",
           name: requesterName,
+          harness: harness ? { harness } : undefined,
           forName:
             req.requested_by !== requesterName ? req.requested_by : undefined,
         },
@@ -537,6 +548,7 @@ export function projectFocusedRequest(
     id: key ?? req.id,
     kind,
     asker: requesterName,
+    askerHarness: harness,
     askerSponsor:
       req.requester_agent_id && req.requested_by !== requesterName
         ? req.requested_by
@@ -572,6 +584,10 @@ export function projectFocusedRequest(
   return {
     id: req.id,
     key,
+    waitsOnReader:
+      req.status === "pending" &&
+      !!ctx.reader &&
+      req.waits_on?.id === ctx.reader,
     namespace: ctx.namespace,
     spaceSlug: req.space?.slug,
     status: req.status,

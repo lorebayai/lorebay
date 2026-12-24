@@ -151,13 +151,19 @@ const people = world.members.flatMap(({ id }) => {
   const who = person(id);
   return who ? [{ id, name: who.name, email: who.email }] : [];
 });
+const readOnlyPeople = people.map((candidate) =>
+  candidate.id === "alex"
+    ? { ...candidate, cap: { role: "Viewer" as const, setBy: world.org.name } }
+    : candidate,
+);
+const addStates = ["add", "delegated-add", "add-read-only"];
 
 function answerReceipt(answer: NonNullable<MemberState["answers"][string]>) {
   return `Answered by ${answer.actorName} ${answer.channel} · ${answer.words}`;
 }
 
 function initialDialog(state: string): MemberDialog | undefined {
-  if (["add", "delegated-add"].includes(state)) return { kind: "add" };
+  if (addStates.includes(state)) return { kind: "add" };
   if (state === "last-owner" || state === "leave")
     return { kind: "leave", id: "elena" };
   if (state === "viewer") return { kind: "viewer", id: "miles" };
@@ -481,9 +487,9 @@ function MembersScenario({
               task: undefined,
             },
             effects: [
-              { label: "2 tasks canceled" },
-              { label: "1 planned task returned to Planned" },
-              { label: "1 request withdrawn" },
+              { label: "2 tasks will be canceled" },
+              { label: "1 planned task will be free for others to take" },
+              { label: "1 request will be withdrawn" },
             ],
           })),
           goals: [],
@@ -959,6 +965,7 @@ function MembersScenario({
 
               phone={phone}
               showLooks
+              showGoals
               origin={directoryOrigin}
               offline={false}
               canJoin={false}
@@ -1645,18 +1652,13 @@ function MembersScenario({
             add={
               canAdd
                 ? {
-                    candidates: people,
+                    candidates:
+                      state === "add-read-only" ? readOnlyPeople : people,
                     availableRoles: addRoles,
                     defaultRole,
                     searchLabel: asServed ? "Name or username" : undefined,
-                    initialName:
-                      state === "add" || state === "delegated-add"
-                        ? "Alex"
-                        : undefined,
-                    initialId:
-                      state === "add" || state === "delegated-add"
-                        ? "alex"
-                        : undefined,
+                    initialName: addStates.includes(state) ? "Alex" : undefined,
+                    initialId: addStates.includes(state) ? "alex" : undefined,
                   }
                 : undefined
             }

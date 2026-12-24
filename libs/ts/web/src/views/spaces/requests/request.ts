@@ -1,5 +1,5 @@
 import type { Translate } from "@lorebay/ui/messages";
-import { requestAddress } from "@lorebay/ui/widget-content";
+import { requestAddress } from "@lorebay/ui/request-address";
 import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
 import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
 import type { RequestKind } from "@lorebay/ui/request-chip";
@@ -36,16 +36,6 @@ export function spaceOnlyTarget(
 
 export function shownTarget(target: Target): Target | undefined {
   return target.spaceOnly ? undefined : target;
-}
-
-export function requestByline(
-  request: Pick<Request, "asker" | "who" | "target">,
-): string {
-  return request.target.spaceOnly
-    ? request.target.title
-    : [request.who ?? request.asker, request.target.title]
-        .filter(Boolean)
-        .join(" · ");
 }
 
 export function ageText(t: Translate, minutes: number) {
@@ -103,6 +93,9 @@ export type Request = {
   submittedVersion?: number;
   kind: RequestKind;
   asker: string;
+  /** The asking agent's ID; `asker` is only its name. */
+  askerId?: string;
+  askerHarness?: string;
   age: string;
   minutes: number;
   question: string;
@@ -138,6 +131,7 @@ export type Request = {
     source: string;
   }[];
   heldSpaceDetail?: string;
+  alreadyHolds?: string;
   review?: DecisionReview;
   reviewError?: string;
   achievement?: {

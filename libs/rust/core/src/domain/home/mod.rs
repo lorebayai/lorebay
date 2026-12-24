@@ -10,10 +10,12 @@ use crate::{
     ActorChannel, Caller, CallerError, HOME_SURFACE, LibraryState, SpaceAccessError, TenantError,
 };
 
+pub(super) use kinds::offers;
 pub use kinds::{HomeFilters, WidgetKindEntry, WidgetKinds};
 pub use purge::home_purge_functions;
 pub use read::get_home_layout;
 pub use templates::{HomeTemplate, TemplateWidget};
+pub(super) use write::MAX_WIDGETS;
 pub use write::{
     HomePinTarget, LayoutChange, NewWidget, PinChange, SavedWidget, add_home_open,
     change_home_layout, change_home_pins, change_home_template, create_home_layout,

@@ -98,10 +98,6 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         "Sign-in & security",
       ],
       ["/settings/notifications", "notifications", undefined, "Notifications"],
-      ["/settings/appearance", "appearance"],
-      ["/settings/tokens", "tokens"],
-      ["/settings/webhooks", "webhooks"],
-      ["/settings/export", "profile"],
       [
         `/${org.slug}/settings/audit-log`,
         "audit_log",
@@ -129,7 +125,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         !permissions?.has(permission)
       )
         await expectGenericPage(signedIn);
-      else if (servedHeading && discovery.surfaces.includes(surface)) {
+      else if (discovery.surfaces.includes(surface)) {
         await expect(
           signedIn.getByRole("heading", {
             name: servedHeading,
@@ -143,6 +139,18 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
             discovery.capabilities.notifier_channels.includes("email"),
           );
       } else await expectLinkNotice(signedIn);
+    }
+    // These pages aren't built, so their addresses go to Settings where it is served.
+    for (const section of ["appearance", "tokens", "webhooks", "export"]) {
+      const address = `${discovery.bases.web}/settings/${section}`;
+      const settings = `${discovery.bases.web}/settings`;
+      await signedIn.goto(address);
+      if (discovery.surfaces.includes("profile"))
+        await expect(signedIn).toHaveURL(settings);
+      else {
+        await expect(signedIn).toHaveURL(address);
+        await expectLinkNotice(signedIn);
+      }
     }
     await openInbox(signedIn, web, org.slug, org.name);
   });

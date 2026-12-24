@@ -1,5 +1,14 @@
 .values {
   display: grid;
-  gap: var(--space-xs);
   margin: 0;
+}
+
+.values dt {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.values dd {
+  margin: 0 0 var(--space-xs);
+  min-inline-size: 0;
 }

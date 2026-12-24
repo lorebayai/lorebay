@@ -31,7 +31,7 @@ use crate::{AuthState, OrgPersonError, OrgRole};
 pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
     code: "tenant.personal_namespace",
     status: 409,
-    title: "Personal namespace",
+    title: "A person's own org",
     exit_code: 1,
 };
 
@@ -68,13 +68,13 @@ pub(crate) struct PersonResponse {
     path = "/v1/namespaces/{namespace}/people/{person}",
     operation_id = "change_person",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("person" = String, Path, description = "The person's ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same change"),
     ),
     request_body(
         content = Object,
-        description = "Send at least one of name and role. Name is a nonempty string without leading or trailing whitespace. Role is admin or member in an org. Personal namespaces have no roles.",
+        description = "Send at least one of name and role. Name is a nonempty string without leading or trailing whitespace. Role is admin or member in an org. A person's own org has no roles.",
     ),
     responses(
         (status = 200, body = ChangePersonResponse),
@@ -141,7 +141,7 @@ pub(crate) struct RemovePersonRequest {
     path = "/v1/namespaces/{namespace}/people/{person}",
     operation_id = "remove_person",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("person" = String, Path, description = "The person's ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same removal"),
     ),
@@ -408,7 +408,7 @@ fn parse_role(value: &Value, kind: TenantKind) -> Result<OrgRole, InvalidField> 
         return Err(invalid_field(
             "role",
             "invalid",
-            "Personal namespaces have no roles.",
+            "A person's own org has no roles.",
         ));
     }
     match value.as_str() {

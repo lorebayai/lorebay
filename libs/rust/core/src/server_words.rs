@@ -100,16 +100,17 @@ impl ServerWords {
                 } else {
                     String::new()
                 };
-                format!("You're in no space yet. Ask {} to paste a space's join prompt here{create}; the Lorebay CLI prints a join prompt with lorebay space join-prompt and the space's slug.", input.sponsor)
+                format!("You're in no space yet. Ask {} to paste a space's join prompt here{create}. {} can copy one from Agents in Lorebay.", input.sponsor, input.sponsor)
             }
             ServerWordPlace::InboxTail => {
                 if input.inbox_released {
+                    // TODO(#1525): name the namespace by ID once `?namespace=` takes one.
                     format!(
-                        "Read them at {}/inbox?namespace={} or from the Lorebay CLI: lorebay request list.",
+                        "Read them at {}/inbox?namespace={}.",
                         input.host.trim_end_matches('/'), input.namespace
                     )
                 } else {
-                    "Read them from the Lorebay CLI: lorebay request list.".into()
+                    String::new()
                 }
             }
             ServerWordPlace::JoinPromptConnectLine => "The chat app connects from its vendor's side, so this server must be reachable from the internet over HTTPS. Otherwise, connect a coding tool from your own network.".into(),
@@ -137,6 +138,7 @@ fn request_waiting(input: &ServerWordsInput) -> String {
         key,
         request_class,
         has_chat,
+        destination,
         ..
     } = input;
     match (request_class, has_chat) {
@@ -144,13 +146,13 @@ fn request_waiting(input: &ServerWordsInput) -> String {
             "{key} is waiting on {person}; {person}'s agent brings it at its next session start. To reach {person} sooner, tell {person}, or have {person} ask their agent."
         ),
         (RequestWordClass::Urgent, false) => format!(
-            "{key} is waiting on {person}, and no agent of {person}'s here brings it. Tell {person}, who reads it from the Lorebay CLI: lorebay request list."
+            "{key} is waiting on {person}, and no agent of {person}'s here brings it. Tell {person}, who reads it at {destination}."
         ),
         (RequestWordClass::Look, true) => format!(
             "{key} waits for {person} to look; {person}'s agent gives it at its next session start."
         ),
-        (RequestWordClass::Look, false) => format!(
-            "{key} waits for {person} to look; {person} sees it when {person} next runs lorebay request list."
-        ),
+        (RequestWordClass::Look, false) => {
+            format!("{key} waits for {person} to look at {destination}.")
+        }
     }
 }

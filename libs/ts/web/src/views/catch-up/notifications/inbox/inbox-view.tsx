@@ -1,10 +1,11 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { EmptyState } from "@lorebay/ui/empty-state";
-import { LoadMore, type LoadMoreState } from "@lorebay/ui/load-more";
+import { LoadMore } from "@lorebay/ui/load-more";
 import { Notice } from "@lorebay/ui/notice";
 import {
   Tabs,
@@ -15,7 +16,6 @@ import {
 } from "@lorebay/ui/tabs";
 import { CheckCheck } from "lucide-react";
 import {
-  Fragment,
   useCallback,
   useContext,
   useEffectEvent,
@@ -40,6 +40,7 @@ import {
   FrameWebBase,
   type AppFrameProps,
 } from "../../../../shell/app-frame";
+import { useBackStep } from "../../../../shell/back-step";
 import {
   ConfirmDialogPresence,
   fadesConfirmation,
@@ -56,6 +57,7 @@ import { FailedWrites } from "./failed-writes";
 import { InboxControls } from "./inbox-controls";
 import {
   countLabel,
+  pagingStates,
   requestWaits,
   requestSubject,
   requestWords,
@@ -64,16 +66,19 @@ import {
   type InboxDecisionResult,
   type InboxSelection,
   type InboxViewProps,
-  type OlderStatus,
 } from "./inbox-model";
 import { InboxPane } from "./inbox-pane";
 import { InboxRecord, receiptOf } from "./inbox-record";
+import { NewForYou } from "./new-for-you";
 import { LoadingActivity, LoadingPane, LoadingRows } from "./state-view";
 import { TakeBackDialog } from "./take-back-dialog";
 import { WaitingList } from "./waiting-list";
 import css from "./inbox-view.module.css";
 
 export type { InboxViewProps } from "./inbox-model";
+
+// One page of requests needs no filter or sort controls.
+const onePage = 25;
 
 function InboxTabs({
   allTab,
@@ -167,13 +172,6 @@ export function InboxView(view: InboxViewProps) {
   );
 }
 
-const pagingStates = {
-  idle: "more",
-  loading: "loading",
-  error: "failed",
-  done: "end",
-} as const satisfies Record<OlderStatus, LoadMoreState>;
-
 type AcceptedAction = {
   key: string;
   row: string;
@@ -229,6 +227,7 @@ function inboxActivities(view: InboxViewProps) {
   return [
     ...view.updates,
     ...view.resolved,
+    ...(view.newWork ?? []),
     ...(view.addressedActivity ? [view.addressedActivity] : []),
     ...(view.focusedActivity ? [view.focusedActivity] : []),
   ];
@@ -342,6 +341,8 @@ function InboxContent(projection: InboxViewProps) {
   const [viewed, setViewed] = useState<
     Readonly<Record<string, readonly string[]>>
   >({});
+  // Half-written answers outlive the record, which Back closes.
+  const [written, setWritten] = useState<Readonly<Record<string, string>>>({});
   const [cues, setCues] = useState<ReadonlySet<string>>(() => new Set());
   const queueList = useRef<HTMLDivElement>(null);
   const allList = useRef<HTMLDivElement>(null);
@@ -402,10 +403,21 @@ function InboxContent(projection: InboxViewProps) {
     localRead,
   );
   const { outcomes, heldPicks, unread, recentOutcomes } = facts;
+  // A recorded answer ends its draft, so a reversed one opens empty.
+  const spent = Object.keys(written).filter(
+    (id) => written[id] && outcomes[id] && !heldPicks[id],
+  );
+  if (spent.length)
+    setWritten((prior) =>
+      Object.fromEntries(
+        Object.entries(prior).filter(([id]) => !spent.includes(id)),
+      ),
+    );
   const orgActor: KindActor | undefined =
     projection.org ??
     (projection.frame && {
       name: projection.frame.namespace.name,
+      initial: projection.frame.namespace.initial,
       type: "org",
       logo: projection.frame.namespace.logo,
     });
@@ -992,6 +1004,12 @@ function InboxContent(projection: InboxViewProps) {
     focusRow(id);
   }
 
+  useBackStep(open, phone, () => {
+    if (currentId) closePane(currentId);
+    else setOpen(false);
+    return false;
+  });
+
   function closeEffects() {
     setClosingEffects(fadesConfirmation(effectsPresentation));
     setShowEffects(false);
@@ -1047,6 +1065,10 @@ function InboxContent(projection: InboxViewProps) {
       }}
       answerScope={phone ? detail : answerScope}
       focusPane={focusPane}
+      written={written}
+      onWrite={(id, text) => {
+        setWritten((prior) => ({ ...prior, [id]: text }));
+      }}
       viewed={viewed}
       onView={(id, changes) => {
         setViewed((prior) => {
@@ -1192,34 +1214,12 @@ function InboxContent(projection: InboxViewProps) {
   const listView = paneRecordId
     ? { ...view, errors: { ...view.errors, [paneRecordId]: undefined } }
     : view;
-  const headFacts = [
-    `${countLabel(view.count)} waiting on you`,
-    ...(view.head ? [`${countLabel(view.head.blocking)} blocking`] : []),
-    ...(view.head?.oldest ? [`oldest ${view.head.oldest}`] : []),
-  ];
   const title = (
     <div className={css.titleWrap}>
       <div className={css.titleLine}>
         <h1 ref={heading} tabIndex={-1}>
           Inbox
         </h1>
-        {tab === "waiting" && view.count > 0 && !problem && (
-          <p
-            className={css.summary}
-            data-loading={loading || undefined}
-            aria-hidden={loading || undefined}
-          >
-            {headFacts.map((fact, index) => (
-              <Fragment key={fact}>
-                {index > 0 && " "}
-                <span className={css.headFact}>
-                  {fact}
-                  {index + 1 < headFacts.length && " ·"}
-                </span>
-              </Fragment>
-            ))}
-          </p>
-        )}
       </div>
     </div>
   );
@@ -1312,18 +1312,17 @@ function InboxContent(projection: InboxViewProps) {
           >
             Offline · Your picks stay held until you’re back online.
           </OfflineNotice>
+        ) : view.readError && listVisible ? (
+          <OfflineNotice
+            onRetry={() => {
+              heading.current?.focus();
+              view.onRetry("list");
+            }}
+          >
+            {view.readError} Your last view is shown here.
+          </OfflineNotice>
         ) : (
-          view.readError &&
-          listVisible && (
-            <OfflineNotice
-              onRetry={() => {
-                heading.current?.focus();
-                view.onRetry("list");
-              }}
-            >
-              {view.readError} Your last view is shown here.
-            </OfflineNotice>
-          )
+          <FrameOfflineNotice />
         )}
         <FailedWrites
           retries={view.writeRetries?.filter(({ id }) => id !== paneRecordId)}
@@ -1355,9 +1354,10 @@ function InboxContent(projection: InboxViewProps) {
         >
           {tab === "waiting" && (
             <WaitingPanel allTab={allTab}>
-              {!problem &&
-                (view.count > 0 || hasFilters || loading) &&
-                controls}
+              {!problem && (
+                <NewForYou view={view} readPending={busy} mark={readChange} />
+              )}
+              {!problem && (view.count > onePage || hasFilters) && controls}
               {problem ??
                 (loading ? (
                   skeleton
@@ -1371,7 +1371,8 @@ function InboxContent(projection: InboxViewProps) {
                             view.onFiltersChange({});
                           }}
                         />
-                      ) : view.count ? null : resolvedToday.length ? (
+                      ) : view.count ? null : resolvedToday.length ||
+                        view.newWork?.some(({ id }) => view.unread.has(id)) ? (
                         <EmptyState
                           placement="inline"
                           headingLevel={2}

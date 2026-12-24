@@ -29,7 +29,7 @@ use crate::entity::{
     space_knowledge_version as skv, space_person as sperson, space_person_request as spr,
     space_slug as spslug, space_task as stask, space_tenant as st, space_tenant_slug as sts,
 };
-use crate::{CallTarget, Caller, LibraryState, TenantError};
+use crate::{CallTarget, Caller, LibraryState, NamespaceIdentity, TenantError};
 
 /// Current display fact for one record referenced by an Inbox update.
 #[derive(Clone, Debug, Default, Eq, PartialEq, TypedBuilder)]
@@ -69,9 +69,8 @@ pub struct InboxScope {
     #[builder(default = HashMap::new())]
     pub retained_slugs: HashMap<String, Uuid>,
     pub spaces: HashMap<Uuid, InboxSpace>,
+    pub namespace: NamespaceIdentity,
     pub tenant_id: Uuid,
-    pub tenant_name: String,
-    pub tenant_slug: String,
 }
 
 /// One space openable by the reader in the Inbox's namespace.
@@ -205,9 +204,8 @@ pub async fn inbox_scope_in(
         person_id,
         retained_slugs,
         spaces,
+        namespace: NamespaceIdentity::new(caller.tenant_kind, tenant),
         tenant_id,
-        tenant_name: tenant.name,
-        tenant_slug: tenant.slug,
     })
 }
 
@@ -720,7 +718,12 @@ async fn read_inbox_task(
         short_link: None,
         id: Some(encode_task_id(random_id)),
         kind: Some("task".into()),
-        read_command: Some(read_command("task", &key, &scope.tenant_slug, &space.slug)),
+        read_command: Some(read_command(
+            "task",
+            &key,
+            &scope.namespace.slug,
+            &space.slug,
+        )),
         state: Some(inbox_task_state(&state)),
         title: Some(title),
         key,
@@ -777,7 +780,7 @@ async fn read_inbox_knowledge(
         read_command: Some(read_command(
             "knowledge",
             &key,
-            &scope.tenant_slug,
+            &scope.namespace.slug,
             &space.slug,
         )),
         state: Some(inbox_knowledge_state(latest)),

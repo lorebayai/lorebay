@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { Capabilities } from "../../api/discovery";
 import {
   AccountAlert,
@@ -30,6 +36,12 @@ type Widget = {
   render: (node: HTMLElement, options: WidgetOptions) => string;
   reset: (id: string) => void;
   remove?: (id: string) => void;
+};
+
+type HeldPress = {
+  answer: unknown;
+  form: HTMLFormElement;
+  submitter: HTMLElement | null;
 };
 
 declare global {
@@ -100,7 +112,7 @@ export function BotCheck({
   refused?: boolean;
   /** The IDs of the page's other forms that post the token. */
   forms?: readonly string[];
-  /** Reports a check that was refused, failed or can't run, and a retry that runs unseen or has passed; otherwise undefined. */
+  /** Reports a check that runs unseen, was refused, failed or can't run, and a retry that passed; otherwise undefined. */
   onChallenge: (challenge: AuthChallenge | undefined) => void;
   /** Gives `answer` once this check reports a failure or a refusal itself, so the answer's own sentence is out of date. */
   onFail: (answer: unknown) => void;
@@ -115,6 +127,13 @@ export function BotCheck({
     answer: unknown;
     asking?: boolean;
   }>();
+  const [interactive, setInteractive] = useState<{ answer: unknown }>();
+  const [waiting, setWaiting] = useState<{ answer: unknown }>();
+  const held = useRef<HeldPress>(null);
+  const drop = useCallback(() => {
+    held.current = null;
+    setWaiting(undefined);
+  }, []);
 
   const { nonce, softNavigation = false } = delivery ?? {};
 
@@ -131,6 +150,7 @@ export function BotCheck({
     let release: (() => void) | undefined;
     function fail() {
       if (!active) return;
+      drop();
       setToken(undefined);
       setFailure({ answer });
     }
@@ -138,12 +158,15 @@ export function BotCheck({
       if (!active) return;
       asked = true;
       setFailure(undefined);
+      setInteractive({ answer });
       setRetried((retry) => retry && { ...retry, asking: true });
     }
     function renew() {
       if (!active) return;
       asked = false;
+      drop();
       setToken(undefined);
+      setInteractive(undefined);
       setRetried(undefined);
     }
 
@@ -154,6 +177,7 @@ export function BotCheck({
           sitekey: siteKey,
           callback: (value) => {
             if (!active) return;
+            if (!value) drop();
             setToken(value ? { value, answer } : undefined);
             setFailure(value ? undefined : { answer });
             // A person who did what the check asked needs to know it passed.
@@ -186,30 +210,49 @@ export function BotCheck({
       active = false;
       release?.();
     };
-  }, [answer, attempt, nonce, provider, refused, siteKey, softNavigation]);
+  }, [
+    answer,
+    attempt,
+    drop,
+    nonce,
+    provider,
+    refused,
+    siteKey,
+    softNavigation,
+  ]);
 
   const canRun =
     (provider === "turnstile" || provider === "hcaptcha") &&
     (Boolean(nonce) || softNavigation);
   const passed = token !== undefined && token.answer === answer;
   const failed = failure !== undefined && failure.answer === answer;
+  // Unseen: only Turnstile runs by itself, until it asks the person.
+  const running =
+    canRun &&
+    provider === "turnstile" &&
+    !passed &&
+    !failed &&
+    interactive?.answer !== answer;
   let state: AuthChallenge["state"] | undefined;
   if (failed || !canRun) state = "failed";
   else if (retried !== undefined && retried.answer === answer) {
     if (passed) state = "ready";
     else if (!retried.asking) state = "checking";
-  } else if (refused && settled?.answer !== answer) state = "refused";
+  } else if (running && waiting?.answer === answer) state = "waiting";
+  else if (refused && settled?.answer !== answer) state = "refused";
+  else if (running) state = "running";
 
-  // A widget can stay silent, and a running retry holds the form.
+  // A widget can stay silent while a retry or a held press waits for it.
   useEffect(() => {
-    if (state !== "checking") return;
+    if (state !== "checking" && state !== "waiting") return;
     const timeout = window.setTimeout(() => {
+      drop();
       setFailure({ answer });
     }, answerTimeout);
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [answer, state]);
+  }, [answer, drop, state]);
 
   useLayoutEffect(() => {
     if (failed || state === "refused") onFail(answer);
@@ -218,16 +261,37 @@ export function BotCheck({
         state,
         onRetry: canRun
           ? () => {
+              drop();
               setToken(undefined);
               setFailure(undefined);
+              setInteractive(undefined);
               setRetried({ answer });
               setSettled({ answer });
               setAttempt((previous) => previous + 1);
             }
           : undefined,
+        hold: running
+          ? (form, submitter) => {
+              held.current = { answer, form, submitter };
+              setWaiting({ answer });
+              setSettled({ answer });
+            }
+          : undefined,
       },
     );
-  }, [answer, canRun, failed, onChallenge, onFail, state]);
+  }, [answer, canRun, drop, failed, onChallenge, onFail, running, state]);
+
+  useLayoutEffect(() => {
+    const press = held.current;
+    if (!press || press.answer !== answer) return;
+    // No press is kept for a box to tick: it goes as it is, and is refused with Try again.
+    if (!passed && interactive?.answer !== answer) return;
+    held.current = null;
+    // The page learns the new state in this commit; until then "Send it again" is not a submit button.
+    queueMicrotask(() => {
+      if (press.form.isConnected) press.form.requestSubmit(press.submitter);
+    });
+  }, [answer, interactive, passed, waiting]);
 
   useLayoutEffect(
     () => () => {

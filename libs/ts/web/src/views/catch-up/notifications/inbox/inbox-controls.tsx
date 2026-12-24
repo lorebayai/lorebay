@@ -11,7 +11,6 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { ChoiceChip } from "@lorebay/ui/toggle-chips";
-import { VerbCounts } from "@lorebay/ui/verb-counts";
 import { CircleX } from "lucide-react";
 import { useState } from "react";
 import type { InboxFilterChoices, InboxViewProps } from "./inbox-model";
@@ -24,9 +23,7 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
     filters,
     order,
     filterChoices = [],
-    head,
     failedSpaceFilter,
-    status,
     onFiltersChange,
     onOrderChange,
     onRetry,
@@ -148,14 +145,6 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
         ))}
       {phone && retry}
       {(phone || visibleFields.length === 0) && tools}
-      {!all && head?.verbs && (
-        <VerbCounts
-          className={css.counts}
-          phone={phone}
-          loading={status === "loading"}
-          counts={head.verbs}
-        />
-      )}
     </div>
   );
 }

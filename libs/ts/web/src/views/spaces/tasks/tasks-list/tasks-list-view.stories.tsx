@@ -35,6 +35,17 @@ export const DefaultPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const Unopened: Story = {
+  name: "Finished, not opened",
+  args: { state: "unopened" },
+};
+
+export const UnopenedPhone: Story = {
+  name: "Finished, not opened on a phone",
+  args: { state: "unopened", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const OneGroup: Story = {
   name: "One group",
   args: { state: "one-group" },

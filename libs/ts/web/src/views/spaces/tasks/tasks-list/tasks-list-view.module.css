@@ -234,6 +234,7 @@
 .counts {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-3xs) var(--space-sm);
   margin-block-end: var(--space-sm);
   color: var(--color-on-surface-muted);
@@ -259,7 +260,7 @@
 }
 
 .page[data-presentation="page"]:not([data-phone]) {
-  padding: var(--space-lg);
+  padding-block: var(--space-lg);
 }
 
 .page[data-presentation="side-panel"] .toolbarRow[data-phone] {

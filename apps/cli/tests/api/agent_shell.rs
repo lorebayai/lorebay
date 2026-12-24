@@ -682,10 +682,7 @@ async fn agent_shell_refuses_login_and_logout() {
     let logout_err = assert_json_error(&logout, 1, "caller.person_only");
     assert_eq!(
         logout_err["detail"],
-        format!(
-            "lorebay logout runs only as a person. Ask {} to run it from their own CLI sign-in.",
-            server.username
-        )
+        "lorebay logout runs only as a person."
     );
     assert_success(&server.run(&["status"]).await);
 }
@@ -719,8 +716,8 @@ async fn agent_shell_refuses_person_only_command() {
         assert_eq!(
             assert_json_error(&refused, 1, "caller.person_only")["detail"],
             format!(
-                "lorebay profile runs only as a person. Ask {} to run it from their own CLI sign-in.",
-                server.username
+                "lorebay profile runs only as a person. {} can do this in Lorebay: {}/settings/profile.",
+                server.username, server.url
             )
         );
     }
@@ -731,10 +728,7 @@ async fn agent_shell_refuses_person_only_command() {
     let ns_list = run_shell(&server, &env, &["namespace", "list", "--json"]).await;
     assert_eq!(
         assert_json_error(&ns_list, 1, "caller.person_only")["detail"],
-        format!(
-            "lorebay namespace list runs only as a person. Ask {} to run it from their own CLI sign-in.",
-            server.username
-        )
+        "lorebay namespace list runs only as a person."
     );
 }
 

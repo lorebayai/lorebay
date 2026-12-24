@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { vendor } from "./decision-review";
 import { endpoint } from "./endpoint";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
@@ -21,6 +22,7 @@ export const spaceMemberAgent = z.object({
   agent: z.object({
     id: z.string(),
     name: z.string(),
+    vendor: vendor.optional(),
   }),
   role: spaceRole,
   state: z.enum(["active", "pending"]).optional(),
@@ -81,6 +83,8 @@ export const listMembers = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/members",
   input: scope.extend({
+    kind: z.literal("person").optional(),
+    q: z.string().optional(),
     limit: z.literal(100),
     cursor: z.string().optional(),
     former: z.boolean().optional(),
@@ -152,6 +156,7 @@ export const changeMember = endpoint({
   input: memberScope.extend({
     role: spaceRole,
     confirm: z.boolean().optional(),
+    sponsor: z.string().optional(),
   }),
   answer: memberWriteAnswer,
   surface: "web_api",

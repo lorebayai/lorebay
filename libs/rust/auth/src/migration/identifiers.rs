@@ -69,6 +69,9 @@ pub(super) enum OauthClient {
     FirstAuthorizedAt,
     Id,
     Metadata,
+    MetadataFetchedAt,
+    MetadataRefusal,
+    MetadataUrl,
     Table,
 }
 
@@ -185,6 +188,7 @@ pub(super) enum AccountChange {
     FinishedTenantId,
     Id,
     Kind,
+    ReleaseSlug,
     Revision,
     Table,
     UpdatedAt,

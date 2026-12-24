@@ -203,7 +203,7 @@ impl GoalAction {
 }
 
 #[utoipa::path(patch, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}", operation_id = "change_goal", request_body = ChangeRequest,
-    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
         (status = 200, body = WriteResult<Goal>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -238,7 +238,7 @@ pub(crate) async fn change<S: WebApiState>(
 }
 
 #[utoipa::path(patch, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates", operation_id = "change_goal_gates", request_body = GateChangesRequest,
-    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
         (status = 200, body = WriteResult<Goal>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -266,7 +266,7 @@ pub(crate) async fn gates<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop", operation_id = "drop_goal", request_body = DropRequest,
-    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
         (status = 200, body = WriteResult<Goal>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -304,7 +304,7 @@ pub(crate) async fn drop<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen", operation_id = "reopen_goal",
-    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
         (status = 200, body = WriteResult<Goal>),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -328,7 +328,7 @@ pub(crate) async fn reopen<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/pursue", operation_id = "pursue_goal",
-    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
         (status = 200, body = WriteResult<Goal>),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -353,7 +353,7 @@ pub(crate) async fn pursue<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/release", operation_id = "release_goal", request_body = ReleaseRequest,
-    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
         (status = 200, body = WriteResult<Goal>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),

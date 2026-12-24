@@ -3,12 +3,12 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use lorebay_auth::{
-    AccountPersonState, AuthState, OrgTenant, ProfileChange, ProfileError, TenantDeletionError,
-    VerifiedCaller, account_people_in, change_profile, delete_account, delete_org_tenant,
-    deleting_accounts_in, notification_tenant_links_in,
+    AccountPersonState, AuthState, OrgTenant, ProfileChange, TenantDeletionError, VerifiedCaller,
+    account_people_in, change_profile, delete_account, delete_org_tenant, deleting_accounts_in,
+    notification_tenant_links_in,
 };
 use lorebay_core::{
-    Caller, NewSpace, TaskTitle, TenantError, TenantSlug, create_space_as_owner, create_task,
+    Caller, NewSpace, TaskTitle, TenantError, create_space_as_owner, create_task,
     get_space_join_prompt, read_task,
 };
 use lorebay_database::begin_read;
@@ -61,7 +61,7 @@ async fn deleted_personal_namespace_rows_removed_within_the_hour() -> Result<()>
 }
 
 #[tokio::test]
-async fn deleted_org_slug_claimable_once_rows_removed() -> Result<()> {
+async fn deleted_org_slug_stays_taken_once_rows_removed() -> Result<()> {
     with_database(async |db| {
         let (harness, state, _, org) = setup(db, &["alice", "bob", "carol"]).await?;
         let cli = cli_sign_in(&state, "alice").await?;
@@ -75,9 +75,9 @@ async fn deleted_org_slug_claimable_once_rows_removed() -> Result<()> {
         assert_slug_held(&harness.state, bob, "org-a").await?;
 
         let purge = run_purge(&harness, db).await?;
-        claim_slug(&harness.state, bob, "org-a").await?;
         until_org_gone(&harness.state, org).await?;
         purge.stop().await;
+        assert_slug_held(&harness.state, bob, "org-a").await?;
         assert_neighbor_intact(&neighbor).await?;
         Ok(())
     })
@@ -92,11 +92,13 @@ async fn restored_org_rows_removed_with_sign_ins() -> Result<()> {
         harness.create_org(org, "org-a").await?;
         let browser = org_sign_ins(&harness, org).await?;
         let neighbor = neighbor_org(&harness).await?;
-        let bob = account_of(&harness, "bob").await?;
         erase_org_scope(&harness, org).await?;
 
         let purge = run_purge(&harness, db).await?;
-        claim_slug(&harness.state, bob, "org-a").await?;
+        until(PURGE_WAIT, || async {
+            Ok((namespace_rows(db, org).await? == 0).then_some(()))
+        })
+        .await?;
         refresh_session(&harness.state, &browser).await?;
         purge.stop().await;
         assert_neighbor_intact(&neighbor).await?;
@@ -144,19 +146,6 @@ async fn run_purge(harness: &AuthHarness, db: &TestDatabase) -> Result<RunningJo
         harness.clock.clone(),
     );
     Ok(JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?)
-}
-
-async fn claim_slug(state: &AuthState, account: Uuid, slug: &str) -> Result<()> {
-    until(PURGE_WAIT, || async {
-        let username = TenantSlug::try_from(slug.to_owned())?;
-        let change = ProfileChange::builder().username(username).build();
-        match change_profile(state, account, change).await {
-            Ok(()) => Ok(Some(())),
-            Err(ProfileError::Tenant(TenantError::SlugTaken { .. })) => Ok(None),
-            Err(error) => Err(error.into()),
-        }
-    })
-    .await
 }
 
 /// A repeated deletion answers not found only once the org's tenant row is gone.

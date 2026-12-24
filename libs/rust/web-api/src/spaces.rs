@@ -48,7 +48,7 @@ pub(crate) struct CreateSpaceRequest {
     #[serde(default, deserialize_with = "present_nullable_string")]
     #[schema(value_type = Option<String>)]
     agent_role: Option<Option<String>>,
-    /// Open or private. Omit in a Personal namespace.
+    /// Open or private. Omit in a person's own org.
     #[serde(
         default,
         deserialize_with = "present_string",
@@ -76,7 +76,7 @@ pub(crate) struct ChangeSpaceRequest {
     agent_ok: Option<bool>,
     #[serde(default)]
     agent_role: Option<String>,
-    /// Open or private. Omit in a Personal namespace.
+    /// Open or private. Omit in a person's own org.
     #[serde(
         default,
         deserialize_with = "present_string",
@@ -92,7 +92,7 @@ pub(crate) struct ChangeSpaceRequest {
     )]
     #[schema(nullable = false)]
     joining_role: Option<String>,
-    /// Leads or contributors. Omit in a Personal namespace.
+    /// Leads or contributors. Omit in a person's own org.
     #[serde(
         default,
         deserialize_with = "present_string",
@@ -130,6 +130,7 @@ pub(crate) struct SpaceNamespaceResponse {
     slug: String,
 }
 
+/// People by the role their cap allows.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceRoleCountsResponse {
@@ -459,6 +460,8 @@ pub(crate) struct JoinPromptResponse {
     join_code: String,
     mcp_address: String,
     prompt: String,
+    /// The message to paste into Claude Code or Codex; null for every other tool.
+    connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
 }
@@ -470,6 +473,7 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
             join_code: prompt.join_code,
             mcp_address: prompt.mcp_address,
             prompt: prompt.prompt,
+            connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
             connected_tool: prompt.connected_tool,
         }
@@ -487,7 +491,7 @@ pub(crate) struct JoinPromptQuery {
     connect_step: bool,
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/spaces/{space}/join-prompt",operation_id="get_join_prompt",params(JoinPromptQuery,("namespace"=String,Path),("space"=String,Path)),responses((status=200,body=JoinPromptResponse),(status=403,description="caller.person_only",body=ProblemDocument),(status=422,description="validation.failed",body=ProblemDocument)))]
+#[utoipa::path(get,path="/v1/namespaces/{namespace}/spaces/{space}/join-prompt",operation_id="get_join_prompt",params(JoinPromptQuery,("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path)),responses((status=200,body=JoinPromptResponse),(status=403,description="caller.person_only",body=ProblemDocument),(status=422,description="validation.failed",body=ProblemDocument)))]
 pub(crate) async fn join_prompt<S: WebApiState>(
     State(state): State<S>,
     ApiQuery(query): ApiQuery<JoinPromptQuery>,
@@ -519,7 +523,7 @@ pub(crate) async fn join_prompt<S: WebApiState>(
     ))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path),("space"=String,Path)),responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=WriteResult<JoinPromptResponse>)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path)),responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=WriteResult<JoinPromptResponse>)))]
 pub(crate) async fn rotate_join_code<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -575,7 +579,7 @@ pub(crate) async fn rotate_join_code<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces",
     operation_id = "create_space",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
     ),
     request_body = CreateSpaceRequest,
     responses(
@@ -689,7 +693,7 @@ fn created(
     operation_id = "list_spaces",
     description = "Lists memberships followed by outside spaces. Cursors are bound to the caller, namespace, view, words and visibility.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ListSpacesQuery,
         PageQuery,
     ),
@@ -741,7 +745,7 @@ pub(crate) async fn list<S: WebApiState>(
     operation_id = "get_space",
     description = "Returns a membership, a joinable Open summary or an identity found through Reach.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
     ),
     responses(
@@ -779,7 +783,7 @@ pub(crate) struct JoinAsOwnerRequest {
     path = "/v1/namespaces/{namespace}/spaces/{space}/join-as-owner",
     operation_id = "join_space_as_owner",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
     ),
     request_body = JoinAsOwnerRequest,
@@ -853,7 +857,7 @@ pub(crate) async fn join_as_owner<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}",
     operation_id = "change_space",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
     ),
     request_body = ChangeSpaceRequest,
@@ -945,7 +949,7 @@ pub(crate) struct ArchiveSpaceRequest {
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/archive", operation_id = "archive_space",
-    params(("namespace" = String, Path), ("space" = String, Path)), request_body = ArchiveSpaceRequest,
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)), request_body = ArchiveSpaceRequest,
     responses((status = 200, body = WriteResult<SpaceResponse>),
         (status = 403, body = ProblemDocument), (status = 404, body = ProblemDocument),
         (status = 409, body = ProblemDocument), (status = 422, body = ProblemDocument),
@@ -961,7 +965,7 @@ pub(crate) async fn archive<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/restore", operation_id = "restore_space",
-    params(("namespace" = String, Path), ("space" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)),
     responses((status = 200, body = WriteResult<SpaceResponse>),
         (status = 403, body = ProblemDocument), (status = 404, body = ProblemDocument),
         (status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"), (status = 422, body = ProblemDocument),
@@ -1044,7 +1048,7 @@ pub(crate) struct DeleteSpaceRequest {
     path = "/v1/namespaces/{namespace}/spaces/{space}",
     operation_id = "delete_space",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
     ),
     request_body = DeleteSpaceRequest,
@@ -1240,7 +1244,7 @@ impl From<AgentDeparture> for AgentEffectsResponse {
     }
 }
 
-#[utoipa::path(delete,path="/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",operation_id="remove_agent",params(("namespace"=String,Path),("space"=String,Path),("agent"=String,Path)),request_body=RemoveAgentRequest,responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=RemoveAgentResponse)))]
+#[utoipa::path(delete,path="/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",operation_id="remove_agent",params(("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path),("agent"=String,Path)),request_body=RemoveAgentRequest,responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=RemoveAgentResponse)))]
 pub(crate) async fn remove_agent<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,

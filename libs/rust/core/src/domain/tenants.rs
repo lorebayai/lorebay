@@ -1,18 +1,21 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::num::NonZeroU32;
 use std::slice::from_ref;
 
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry, PurgeClass, Scope,
     ScopeKind, StorageError, covering_tombstones, erase,
 };
-use lorebay_types::is_reserved;
+use lorebay_types::{Reference, is_reserved};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel,
     QueryFilter, Set,
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
@@ -46,10 +49,12 @@ pub enum TenantError {
     Internal(#[from] anyhow::Error),
     #[error("Not found")]
     NotFound,
-    #[error("No one else can join {name}'s personal namespace.")]
+    #[error("{name}'s org is only for {name}, so no one else can join it.")]
     PersonalNamespace { name: String },
-    #[error("{name}'s personal namespace is deleted only with its account.")]
+    #[error("{name}'s org is deleted only with {name}'s account.")]
     PersonalNamespaceDeletion { name: String },
+    #[error("{name} has changed its address {max} times. Choose one it had before.")]
+    SlugLimit { max: NonZeroU32, name: String },
     #[error("Tenant slug is already in use; try {suggestion}")]
     SlugTaken { suggestion: String },
 }
@@ -65,9 +70,35 @@ impl TenantError {
             Self::PersonalNamespace { .. } | Self::PersonalNamespaceDeletion { .. } => {
                 "tenant.personal_namespace"
             }
+            Self::SlugLimit { .. } => "tenant.slug_limit",
             Self::SlugTaken { .. } => "tenant.slug_taken",
         }
     }
+}
+
+/// How people and agents read a namespace's name, in English.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NamespaceName {
+    /// An org's own name, or "<person>'s org" for a person's own org.
+    pub name: String,
+    /// The person's own name, for their own org alone.
+    pub person_name: Option<String>,
+}
+
+/// A namespace as answers name it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NamespaceIdentity {
+    pub id: String,
+    pub slug: String,
+    /// An org's own name, or "<person>'s org" for a person's own org.
+    pub name: String,
+    #[schema(value_type = String)]
+    pub kind: TenantKind,
+    /// The person's own name, for their own org alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person_name: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -107,6 +138,35 @@ impl From<space_tenant::Model> for Tenant {
 pub struct TenantSlugAvailability {
     pub available: bool,
     pub suggestion: Option<String>,
+}
+
+impl NamespaceIdentity {
+    #[must_use]
+    pub fn new(kind: TenantKind, tenant: Tenant) -> Self {
+        let NamespaceName { name, person_name } = namespace_name(kind, tenant.name);
+        Self {
+            id: tenant.id,
+            slug: tenant.slug,
+            name,
+            kind,
+            person_name,
+        }
+    }
+}
+
+/// Words a namespace from its stored name, which for a Personal namespace is its person's.
+pub fn namespace_name(kind: TenantKind, stored: impl Into<String>) -> NamespaceName {
+    let stored = stored.into();
+    match kind {
+        TenantKind::Org => NamespaceName {
+            name: stored,
+            person_name: None,
+        },
+        TenantKind::Personal => NamespaceName {
+            name: format!("{stored}'s org"),
+            person_name: Some(stored),
+        },
+    }
 }
 
 /// The server supplies the kind and creation identities; no caller means no actor.
@@ -202,25 +262,8 @@ pub async fn change_tenant(
         return Ok(tenant.into());
     }
     if tenant.slug != input.slug.0 {
-        TenantSlugRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock(&input.slug.0)
-            .await?;
-        claim_slug(
-            write.transaction(),
-            &input.slug.0,
-            &tenant.id.to_string(),
-            kind,
-        )
-        .await?;
-        let slugs = TenantSlugRepository::builder()
-            .connection(write.transaction())
-            .build();
-        match kind {
-            TenantKind::Org => slugs.delete_slug(&tenant.slug, tenant_id).await?,
-            TenantKind::Personal => slugs.retain(&tenant.slug, tenant_id, now_millis()?).await?,
-        }
+        let max = write.state().settings().kept_slugs_max;
+        move_slug(write.transaction(), &tenant, &input.slug.0, kind, max).await?;
     }
     let mut model = tenant.into_active_model();
     model.name = Set(input.name);
@@ -234,16 +277,48 @@ pub async fn change_tenant(
     Ok(tenant.into())
 }
 
-/// Releases only non-current username reservations; the caller holds the Personal tenant lock.
-pub async fn release_tenant_slug_reservations(
+async fn move_slug(
+    transaction: &DatabaseTransaction,
+    tenant: &space_tenant::Model,
+    slug: &str,
+    kind: TenantKind,
+    max: NonZeroU32,
+) -> Result<(), TenantError> {
+    let slugs = TenantSlugRepository::builder()
+        .connection(transaction)
+        .build();
+    slugs.lock(slug).await?;
+    let id = tenant.id.to_string();
+    // Taking back a kept slug adds no old one, so the limit doesn't apply to it.
+    let kept = slugs
+        .by_slugs(&[slug.to_owned()])
+        .await?
+        .iter()
+        .any(|mapping| mapping.tenant_id == Some(tenant.id));
+    if !kept && slugs.count_old(tenant.id).await? >= u64::from(max.get()) {
+        return Err(TenantError::SlugLimit {
+            max,
+            name: namespace_name(kind, tenant.name.clone()).name,
+        });
+    }
+    claim_slug(transaction, slug, &id, kind).await?;
+    slugs.retain(&tenant.slug, &id, now_millis()?).await?;
+    Ok(())
+}
+
+/// Frees one old slug of a tenant, unless it is current again; the caller holds the Personal tenant lock.
+pub async fn release_tenant_slug(
     transaction: &DatabaseTransaction,
     tenant: &Tenant,
+    slug: &str,
 ) -> Result<(), TenantError> {
-    TenantSlugRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_reservations(&tenant.id, &tenant.slug)
-        .await?;
+    if slug != tenant.slug {
+        TenantSlugRepository::builder()
+            .connection(transaction)
+            .build()
+            .delete_slug(slug, &tenant.id)
+            .await?;
+    }
     Ok(())
 }
 
@@ -269,7 +344,7 @@ pub async fn delete_tenant(
     .await
 }
 
-/// Deletes an account's personal namespace and releases its slugs; called only as the account deletion's last tenant write after holding its deletion change.
+/// Deletes an account's personal namespace and leaves its slugs taken; called only as the account deletion's last tenant write after holding its deletion change.
 pub async fn delete_personal_namespace(
     write: &mut Write<'_>,
     tenant_id: &str,
@@ -329,7 +404,7 @@ async fn delete_tenant_with_target(
             TenantSlugRepository::builder()
                 .connection(write.transaction())
                 .build()
-                .delete_for_tenant(tenant_id)
+                .forget_tenant(tenant.id)
                 .await?;
         }
         write.record(
@@ -478,7 +553,7 @@ pub async fn tenants_without_creator(
         .collect())
 }
 
-/// Keys are current slugs; missing or retired slugs are omitted.
+/// Keys are the slugs asked for, current or kept; those that name no live tenant are omitted.
 pub async fn tenants_by_slug(
     transaction: &DatabaseTransaction,
     slugs: &[String],
@@ -496,29 +571,30 @@ pub async fn tenants_by_slug(
         .await?;
     let ids: Vec<_> = mappings
         .iter()
-        .map(|mapping| mapping.tenant_id.to_string())
+        .filter_map(|mapping| mapping.tenant_id)
+        .map(|id| id.to_string())
         .collect();
     let tenants = tenants_by_id(transaction, &ids).await?;
     Ok(mappings
         .into_iter()
         .filter_map(|mapping| {
-            tenants
-                .get(&mapping.tenant_id.to_string())
-                .filter(|tenant| tenant.slug == mapping.slug)
-                .cloned()
-                .map(|tenant| (mapping.slug, tenant))
+            let tenant = tenants.get(&mapping.tenant_id?.to_string())?.clone();
+            Some((mapping.slug, tenant))
         })
         .collect())
 }
 
-pub async fn resolve_tenant_slug(
+/// The live tenant an ID or a slug, current or kept, names. An ID is never read as a slug.
+pub async fn resolve_tenant(
     transaction: &DatabaseTransaction,
-    slug: &str,
+    reference: &str,
 ) -> Result<Tenant, TenantError> {
-    tenants_by_slug(transaction, &[slug.to_owned()])
-        .await?
-        .remove(slug)
-        .ok_or(TenantError::NotFound)
+    let asked = [reference.to_owned()];
+    let mut found = match Reference::parse(reference) {
+        Reference::Id(_) => tenants_by_id(transaction, &asked).await?,
+        Reference::Name(_) => tenants_by_slug(transaction, &asked).await?,
+    };
+    found.remove(reference).ok_or(TenantError::NotFound)
 }
 
 /// A suggestion is free at this read's snapshot and is not reserved.

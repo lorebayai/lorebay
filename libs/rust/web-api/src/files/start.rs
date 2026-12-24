@@ -234,7 +234,7 @@ impl StartRequest {
     operation_id = "upload_file",
     description = "Opens a file store for a task or publishes a file with inline content.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7, if supplied"),

@@ -27,7 +27,13 @@ export function sampleRequestChatHint({
 }: {
   request: Pick<
     Request,
-    "asker" | "kind" | "askBefore" | "stepUpHref" | "goalAction" | "achievement"
+    | "achievement"
+    | "alreadyHolds"
+    | "askBefore"
+    | "asker"
+    | "goalAction"
+    | "kind"
+    | "stepUpHref"
   >;
   recipient?: string;
   reader: string;
@@ -38,6 +44,8 @@ export function sampleRequestChatHint({
   if (
     recipient !== reader ||
     stepsUp ||
+    // Only a server's own kind says this, and no agent's chat decides those.
+    request.alreadyHolds ||
     request.askBefore ||
     request.stepUpHref ||
     request.achievement?.checks.some(({ claim }) => Boolean(claim))

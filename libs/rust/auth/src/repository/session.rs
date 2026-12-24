@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use lorebay_database::one_unless_held;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, LockType, SimpleExpr};
 use sea_orm::{
@@ -138,13 +139,17 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
             .await
     }
 
-    /// Stores the caller's hour in `last_used_at`.
+    /// Stores the caller's hour in a live session, unless another transaction holds its row.
     pub async fn touch(&self, id: Uuid, hour: DateTimeWithTimeZone) -> Result<(), DbErr> {
-        Entity::update_many()
-            .col_expr(Column::LastUsedAt, Expr::value(hour))
-            .filter(Column::Id.eq(id))
-            .exec(self.connection)
-            .await?;
+        let live = Entity::find_by_id(id).filter(Column::EndedAt.is_null());
+        if one_unless_held(self.connection, live).await?.is_some() {
+            Entity::update_many()
+                .col_expr(Column::LastUsedAt, Expr::value(hour))
+                .filter(Column::Id.eq(id))
+                .filter(Column::LastUsedAt.lt(hour))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 

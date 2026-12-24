@@ -938,6 +938,7 @@ function RelayScreen({
       {canDecide && state === "reopened" && (
         <OpenQuestionActions
           key={viewStateKey(
+            question.id,
             ...question.options.map(({ id, label }) => viewStateKey(id, label)),
           )}
           question={question}
@@ -968,6 +969,8 @@ function RelayScreen({
   );
 }
 
+const ownAnswer = { id: "own", label: "Write my own answer" };
+
 function OpenQuestionActions({
   question,
   size,
@@ -984,6 +987,8 @@ function OpenQuestionActions({
   ) => void;
 }) {
   const [selection, setSelection] = useState<string>();
+  // Kept until the question is answered, so a failed send costs no words.
+  const [draft, setDraft] = useState("");
   const options = useRef<HTMLDivElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
   const returningTo = useRef<string>(undefined);
@@ -1038,15 +1043,16 @@ function OpenQuestionActions({
   return (
     <div ref={options} className={css.questionOptions}>
       <AnswerOptions
-        options={[
-          ...question.options,
-          { id: "own", label: "Write my own answer" },
-        ]}
+        options={[...question.options, ownAnswer]}
         disabled={disabled}
         canSendWrittenAnswer={!disabled}
         variant="stacked"
         shortcuts={false}
         labels={{ ownAnswerSubmit: "Send answer" }}
+        draft={draft}
+        onDraftChange={setDraft}
+        keepOpenOnPick
+        initialState={draft ? { kind: "editor", option: ownAnswer } : undefined}
         onPick={({ option, text }) => {
           if (disabled) return;
           if (text !== undefined) send({ text });

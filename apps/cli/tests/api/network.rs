@@ -1202,7 +1202,7 @@ fn knowledge_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> i
     Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
 
-/// `lorebayd` has no Host request kind, so it can't raise a request outside a space.
+/// Answers as for a request in no space, which no server without a request kind of its own holds.
 fn space_less_response(response: &[u8]) -> io::Result<Vec<u8>> {
     let start = response
         .windows(4)

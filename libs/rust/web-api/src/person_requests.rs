@@ -26,8 +26,9 @@ use lorebay_core::{
     list_inbox_requests, list_person_requests, list_request_revisions, list_waiting_requests,
     prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
     read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
-    read_submitted_person_requests, read_task, record_pickup_if_needed, reject_person_request,
-    revise_person_request, submit_person_requests, withdraw_person_request,
+    read_submitted_person_requests, read_task, record_pickup_if_needed,
+    record_request_opening_if_needed, reject_person_request, revise_person_request, rule_words,
+    submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
@@ -38,7 +39,7 @@ use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::knowledge::{
     KNOWLEDGE_BODY_MAX_BYTES, method_refusal, present_nullable_string, present_string,
@@ -133,6 +134,14 @@ pub(crate) struct ProposalPath {
 pub(crate) struct ListQuery {
     status: Option<String>,
     keyword: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OpeningQuery {
+    /// The opening's UUIDv7, which the web sends once the request is on screen.
+    opening: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -403,6 +412,8 @@ pub(crate) struct PersonRequestListItemResponse {
     #[schema(required = true)]
     words: Option<RequestWords>,
     #[schema(required = true)]
+    already_holds: Option<String>,
+    #[schema(required = true)]
     resolution: Option<RequestResolution>,
     #[schema(required = true)]
     receipts: Option<RequestReceipts>,
@@ -470,6 +481,9 @@ pub(crate) struct WaitingApprovalResponse {
     #[schema(required = true)]
     short_link: Option<String>,
     detail: String,
+    /// Where the person approves, when only their click in a browser is missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    destination: Option<String>,
 }
 
 impl From<StepUpWait> for WaitingApprovalResponse {
@@ -480,6 +494,7 @@ impl From<StepUpWait> for WaitingApprovalResponse {
             request_id: wait.request_id,
             short_link: wait.short_link,
             detail: wait.detail,
+            destination: wait.destination,
         }
     }
 }
@@ -529,6 +544,8 @@ pub(crate) struct RevisedResponse {
     was_outdated: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    say: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -910,6 +927,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             }),
             decisions: item.decisions,
             words: item.words,
+            already_holds: item.already_holds,
             resolution: item.resolution,
             hold: item.hold,
             receipts: item.receipts,
@@ -985,6 +1003,7 @@ impl RevisedResponse {
     fn replayed(request: PersonRequest, proposal_id: String) -> Result<Self, ApiProblem> {
         Ok(Self {
             outcome: WriteOutcome::Done,
+            say: rule_words(&request).map(str::to_owned),
             request: request.try_into()?,
             proposal_id,
             was_outdated: None,
@@ -998,6 +1017,7 @@ impl TryFrom<RevisedPersonRequest> for RevisedResponse {
     fn try_from(revised: RevisedPersonRequest) -> Result<Self, Self::Error> {
         Ok(Self {
             outcome: WriteOutcome::Done,
+            say: rule_words(&revised.person_request).map(str::to_owned),
             request: revised.person_request.try_into()?,
             removed: revised.removed,
             proposal_id: revised.proposal_id,
@@ -1138,7 +1158,7 @@ impl TryFrom<WaitingRequestsPage> for WaitingResponse {
     path = "/v1/namespaces/{namespace}/spaces/{space}/requests",
     operation_id = "list_requests",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         PageQuery,
         ListQuery,
@@ -1182,12 +1202,14 @@ pub(crate) async fn list<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
     operation_id = "get_request",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("request" = String, Path, description = "The request's key or ID"),
+        OpeningQuery,
     ),
     responses(
         (status = 200, body = PersonRequestResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1203,10 +1225,13 @@ pub(crate) async fn read<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<RequestPath>,
+    ApiQuery(query): ApiQuery<OpeningQuery>,
 ) -> Result<Json<PersonRequestResponse>, ApiProblem> {
+    let opening = opening_id(&state, query.opening.as_deref())?;
     let mut request =
         read_person_request(state.library(), &caller, &path.space, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
+    record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
     Ok(Json(request.try_into()?))
 }
 
@@ -1215,7 +1240,7 @@ pub(crate) async fn read<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/propose",
     operation_id = "propose_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
     ),
     request_body = SubmitRequest,
@@ -1305,7 +1330,7 @@ pub(crate) async fn submit<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
     operation_id = "list_request_revisions",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("request" = String, Path, description = "The request's key or ID"),
         RevisionsQuery,
@@ -1348,7 +1373,7 @@ pub(crate) async fn revisions<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
     operation_id = "revise_request",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("request" = String, Path, description = "The request's key or ID"),
     ),
@@ -1440,7 +1465,7 @@ pub(crate) async fn revise<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve",
     operation_id = "approve_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("proposal" = String, Path, description = "The proposal UUID"),
     ),
@@ -1604,7 +1629,7 @@ impl From<anyhow::Error> for ApproveExit {
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline",
     operation_id = "decline_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("proposal" = String, Path, description = "The proposal UUID"),
     ),
@@ -1697,7 +1722,7 @@ pub(crate) async fn decline<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss",
     operation_id = "dismiss_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("proposal" = String, Path, description = "The proposal UUID"),
     ),
@@ -1789,7 +1814,7 @@ pub(crate) async fn dismiss<S: WebApiState>(
     operation_id = "list_waiting_requests",
     description = "People read their waiting, also_decide or, from a web session while inbox is released, inbox view. The inbox lists every request that waited on them, open or resolved in 90 days, newest or oldest by its open or resolved time as of as_of, paged by after or cursor. Agents read only waiting: admitted, policy-allowed spaces provide request summaries and canonical addresses; other spaces provide one unfiltered aggregate count. Shared-channel sign-ins receive generic request text and addresses without summaries; kind and agent filters and kind ordering are refused. Default agent order is Blocking first, then soonest due, then oldest. Text includes a separate also-decide count; cursors page items.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         PageQuery,
         WaitingQuery,
     ),
@@ -1900,8 +1925,9 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/requests/{request}",
     operation_id = "get_namespace_request",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("request" = String, Path, description = "The request's key or ID"),
+        OpeningQuery,
     ),
     responses(
         (status = 200, body = PersonRequestResponse),
@@ -1921,15 +1947,18 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<NamespaceRequestPath>,
+    ApiQuery(query): ApiQuery<OpeningQuery>,
 ) -> Result<Json<PersonRequestResponse>, ApiProblem> {
+    let opening = opening_id(&state, query.opening.as_deref())?;
     let mut request =
         read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
+    record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
     Ok(Json(request.try_into()?))
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw", operation_id = "withdraw_request",
-    params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = WithdrawRequest,
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = WithdrawRequest,
     responses(
         (status = 200, body = WithdrawResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1971,7 +2000,7 @@ pub(crate) async fn withdraw<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/withdraw", operation_id = "withdraw_namespace_request",
-    params(("namespace" = String, Path),  ("request" = String, Path)), request_body = WithdrawRequest,
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"),  ("request" = String, Path)), request_body = WithdrawRequest,
     responses(
         (status = 200, body = WithdrawResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),

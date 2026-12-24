@@ -879,7 +879,7 @@ enum NotificationCodeLength {
     Table,
 }
 
-fn erasure(scope: Scope, tenant: Option<Uuid>, cause: ErasureCause) -> Erasure {
+pub(super) fn erasure(scope: Scope, tenant: Option<Uuid>, cause: ErasureCause) -> Erasure {
     Erasure::builder()
         .scope(scope)
         .tenant_id(tenant)
@@ -897,7 +897,7 @@ fn purges(bus: Arc<InProcessLiveBus>) -> Vec<Arc<dyn PurgeFunction>> {
     .concat()
 }
 
-async fn tombstone(db: &TestDatabase, erasure: &Erasure) -> Result<()> {
+pub(super) async fn tombstone(db: &TestDatabase, erasure: &Erasure) -> Result<()> {
     let purges = purges(Arc::new(InProcessLiveBus::default()));
     erase_with(db, &purges, erasure).await
 }

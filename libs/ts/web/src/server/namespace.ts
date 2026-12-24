@@ -3,6 +3,7 @@ import "server-only";
 import { host } from "@host";
 import { cookies, headers } from "next/headers";
 import { notFound } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import { cache } from "react";
 import type { z } from "zod";
 
@@ -11,6 +12,12 @@ import { isReleased, releasedSurfaces } from "../capabilities";
 import type { Bases } from "../host";
 import { liveSlug } from "../live/scope";
 import { isReserved, routePath } from "../routes";
+import {
+  decodeSegment,
+  relativeWebPath,
+  withPageQuery,
+} from "../routes/web-address";
+import { namespaceName } from "../shell/namespace-name";
 import { namespaceHeader, requestAddress, webAddress } from "./address";
 import { redirectWithPageQuery } from "./page-routes";
 import { call, WebApiError } from "./caller";
@@ -23,8 +30,11 @@ type Namespace = z.output<typeof listNamespaces.answer>["items"][number];
 export interface PageNamespace {
   id: string;
   slug: string;
+  /** As the reader's language names it. */
   name: string;
   kind: "org" | "personal";
+  /** Whose own org a Personal namespace is. */
+  person_name?: string;
   permissions: ReadonlySet<string>;
   /** The viewer's person in this namespace, when the server answers it. */
   person_id?: string;
@@ -92,6 +102,25 @@ type NamespaceResolution =
   | { kind: "current"; namespace: PageNamespace }
   | { kind: "move"; address: string }
   | { kind: "unknown"; coreDenied?: true };
+
+/** The page's address with `former` replaced, if its first segment or `?namespace=` holds it. */
+function renamedAddress(
+  bases: Bases,
+  address: string,
+  former: string,
+  slug: string,
+): string | undefined {
+  const { pathname, searchParams } = new URL(address, bases.web);
+  const segments = relativeWebPath(bases.web, pathname).split("/");
+  const inPath = decodeSegment(segments[1] ?? "") === former;
+  const inQuery = searchParams.get("namespace") === former;
+  // A redirect that changes nothing loops, as for a server's route that names it deeper.
+  if (!inPath && !inQuery) return;
+  if (inPath) segments[1] = slug;
+  const target = webAddress(bases, segments.join("/"));
+  if (inQuery) target.searchParams.set("namespace", slug);
+  return withPageQuery(bases.web, target.href, searchParams);
+}
 
 export async function resolveNamespace(
   {
@@ -167,6 +196,11 @@ export async function resolveNamespace(
 
   try {
     const namespace = await read(slug);
+    // The server also answers to a slug the namespace had before.
+    if (requested !== null && requested !== namespace.slug) {
+      const moved = renamedAddress(bases, address, requested, namespace.slug);
+      if (moved) return { kind: "move", address: moved };
+    }
     return {
       kind: "current",
       namespace: { ...namespace, permissions: new Set(namespace.permissions) },
@@ -196,7 +230,13 @@ export const readNamespaceResolution = cache(async () => {
     },
     {
       list: readNamespaces,
-      read: (namespace) => call(getNamespace, { namespace }),
+      read: async (namespace) => {
+        const [t, record] = await Promise.all([
+          getTranslations(),
+          call(getNamespace, { namespace }),
+        ]);
+        return { ...record, name: namespaceName(t, record) };
+      },
       surfaces: namespaceSurfaces,
     },
   );

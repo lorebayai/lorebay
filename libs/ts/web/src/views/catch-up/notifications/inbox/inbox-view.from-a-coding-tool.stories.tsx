@@ -23,7 +23,10 @@ import {
   useOwnAgentDecisionStory,
 } from "../../../../sample/inbox-story";
 import { ownAgentStepUp, stepUpLinks } from "../../../../sample/people-step-up";
-import { personalSpaceData } from "../../../../sample/personal-space";
+import {
+  personalSpaceData,
+  personalSpaceNamespace,
+} from "../../../../sample/personal-space";
 import {
   intersectSampleRouteScope,
   packageRouteAddress,
@@ -68,9 +71,7 @@ function OwnAgentStepUpStory({
   const retainedScope = intersectSampleRouteScope(scope, visit?.scope);
   const namespaceFrame =
     boundKind === "create" ? personal.personalNamespace : sharedFrame.namespace;
-  const contextLabel =
-    boundKind === "create" ? "Personal namespace" : namespaceFrame.name;
-  const request = ownAgentStepUp(approval, namespace, contextLabel);
+  const request = ownAgentStepUp(approval, namespace, namespaceFrame.name);
   const inboxHref = `${stepUpLinks.inbox}?${new URLSearchParams({ namespace }).toString()}`;
   const frame = {
     ...sharedFrame,
@@ -548,7 +549,7 @@ export const CreatesSpace: Story = {
   play: async (context) => {
     const { canvas, userEvent } = context;
     await expect(
-      canvas.getByText("Personal namespace", { exact: true }),
+      canvas.getAllByText(personalSpaceNamespace.name, { exact: true })[0],
     ).toBeVisible();
     await expect(canvas.getByText(/R-61/)).toBeVisible();
     await userEvent.click(
@@ -556,7 +557,7 @@ export const CreatesSpace: Story = {
     );
     await checkReceipt(canvas, channel, "Launch notes created");
     await expect(
-      canvas.getByText("Personal namespace", { exact: true }),
+      canvas.getAllByText(personalSpaceNamespace.name, { exact: true })[0],
     ).toBeVisible();
     await followInbox(context, "/rowanfield/inbox?namespace=elena");
     await expect(await canvas.findByText(/R-61/)).toBeVisible();
@@ -571,9 +572,13 @@ export const CreatesSpace: Story = {
     await expect(
       await canvas.findByRole("heading", { name: "Launch notes" }),
     ).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "More" }));
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Cursor" }),
+    );
     await expect(
-      canvas.getByText(/Join Launch notes in your personal namespace/),
-    ).toHaveTextContent("/elena. Join code launch-notes-48q.");
+      await canvas.findByText(/join my Lorebay space launch-notes/),
+    ).toHaveTextContent("/elena with code launch-notes-48q.");
     const inbox = canvas.getByRole("link", { name: "Inbox" });
     await userEvent.click(inbox);
     await expect(await canvas.findByText(/R-61/)).toBeVisible();

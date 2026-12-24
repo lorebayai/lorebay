@@ -18,6 +18,11 @@
   margin-block-end: var(--space-sm);
 }
 
+/* A Host's footer filtered to its own rows stands without the list, which stays loaded. */
+.roster:has([data-hides-member-list]) .memberList {
+  display: none;
+}
+
 .recordNotice:not(:empty) {
   margin-block-end: var(--space-md);
 }

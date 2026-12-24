@@ -23,14 +23,15 @@ on both Web API listeners under `short_links`. `consent_decision_route()`
 is browser-only at `/namespaces/{namespace}/sign-ins`, separately gated.
 `cli_sign_in_routes()` serves Internal `GET`/`POST` device approval at
 `/me/device-requests/{user_code}`. `cli_step_routes()` serves `/me/cli-steps` for CLI bearers under `cli_sign_in`. Step decisions use the web's freshness rule, and polling records the confirmation once without issuing credentials. `oauth_routes()` serves
-root OAuth/metadata. Converted auth routes and `VerifiedCaller` answer contract
+root OAuth/metadata. An `https` client ID names the app's metadata document, read through `ClientDocumentSource` (`default_client_document_source` reaches public addresses only). Consent reads it again once it is 5 minutes old, the last good copy serves for up to a day while reads fail, and the first code exchange checks the redirect address against it. `identity.client_metadata_documents` switches this off.
+Converted auth routes and `VerifiedCaller` answer contract
 problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
 `org_role_in` and `org_members_in` read tenant roles and member address/deletion
 state; `tenant_kind_in`, `account_people_in`, `person_identities_in` and
 `account_address_in` read tenant kind, links, identities and verified emails.
 `change_org_person_in` shares PATCH authorization and changes name/role in a Host write, retaining its caller channel; `change_org_person_checked_in` also runs the Host's check under its locks and returns the facts before the change.
 `create_setup_link` gives/renews 72h org links with codes only on creation; `setup_link_address` builds their URL.
-`create_setup_link_in_transaction` and `accept_setup_link_in_transaction` run one Core entry on the Host's bounded transaction. Each use calls the Host's `SetupLinkUsedCallback`.
+`create_setup_link_in_transaction` and `accept_setup_link_in_transaction` run one Core entry on the Host's bounded transaction. Each use calls the Host's `SetupLinkUsedCallback`. `give_setup_link` gives one inside the effect of a request kind that changes people, to commit with the decision.
 `read_setup_link_in` and `read_setup_link_by_confirm_code_in` read in that transaction. `normalized_address` and `keyed_hash` share the server's address keys.
 `create_org` owns the org/admin/optional-space write and `create_org_in_write` takes a Host's `Write`. Both retain the required `NewOrg.channel` on creation events. Commit joint rows through `finish_write`, or roll back on error.
 `add_org_person` adds/restores as admin. `invite_org_person` checks admin/policy
@@ -40,9 +41,7 @@ setup links (`closed` refuses); provider calls run outside transactions.
 and `Arc<dyn Clock>`, plus `AgentSignInTimers`. It checks local token kinds,
 audiences and bound tenant. `Identity` matches `identity.issuers` token issuer, subject and session ID to a linked account and live recorded session.
 `caller_resolver(&Parts, Surface)` needs `TokenVerifier`, `Bases`, `AgentSignInTimers`,
-`DatabaseConnection`, `Arc<dyn Clock>` and `Identity`;
-`verify_web_api_bearer` checks Web API tokens without a tenant. Tokens need the
-API base for `WEB_API_SURFACE` or MCP base for `MCP_SURFACE` (agents only).
+`DatabaseConnection`, `Arc<dyn Clock>` and `Identity`; `verify_web_api_bearer` checks Web API tokens without a tenant. Tokens need the API base for `WEB_API_SURFACE` or MCP base for `MCP_SURFACE` (agents only).
 Browser tokens are Internal-only; where the store offers `second_step`, an unpassed one reaches only `SecondStepRoute` routes.
 
 `UsersFileAccounts` implements `AccountStore` password checks; `apply` syncs
@@ -56,10 +55,10 @@ ownership. Account-bound calls take account and live-tenant key-share locks and
 a link share lock before credential locks and writes, including replay
 revocation. Unbound device requests are global. Exchange rechecks binding under
 their lock. Only the device grant issues CLI sign-ins, binding tenant, person,
-trimmed `device_name` (1–100 characters, default `Lorebay CLI`), `last_used_at`
-and `namespace` slug. Agent OAuth keeps `software_id`, `software_version`, `software_statement` and
+trimmed `device_name` (1–100 characters, default
+`Command line on an unnamed computer`), `last_used_at` and `namespace` slug. Agent OAuth keeps `software_id`, `software_version`, `software_statement` and
 `posts`, derives a vendor mark (`verified` by `redirect_origins`, `declared` by
-`software_id`, or `self_described`), exposes them on consent and connection
+`software_id`, or `self_described`; a document's address counts as one more origin), exposes them on consent and connection
 history under `GET /v1/namespaces/{namespace}/sign-ins`, and snapshots them with
 `posts_source` (`tool` or `person`) onto `agent_sign_in` at exchange. Consent asks
 for `posts` unless the tool declares `true`, or is `verified` and declares
@@ -77,7 +76,8 @@ check only its format; a sign-in failure report counts once per key in an hour.
 `claim_fresh_write` takes IDs from the authenticated caller and claims the account's key first. Return a committed receipt after route authorization, without one-time secrets.
 A first execution locks the live sign-in through the write. A stale refusal rolls back. At zero, a browser signs in with its challenge to take that action under the same key within 10 minutes. A CLI sign-in confirms the command in the browser at any window. A `FreshClaim::Run` that calls a provider records a pending operation in its transaction and settles it once on retry.
 Joins name agents per tenant/sponsor; more agents or connections need sponsor consent. Link and session bindings are independent
-of Core membership. Connections keep first/last use; `AgentSignInTimers`
+of Core membership. Connections keep first/last use, saved after the check at most
+every `agent_use_saved_every`; a failed save never fails a call. `AgentSignInTimers`
 defaults unused, disconnect and retention to 45/90/30 days. Activity resets
 inactivity; endings keep first reason/actor/time. Orgs retain departed sponsors'
 history; tenant deletion purges it. Past `retention`, reads and fresh

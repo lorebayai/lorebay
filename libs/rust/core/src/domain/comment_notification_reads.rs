@@ -817,6 +817,7 @@ async fn authorize(
             space: None,
             person_add: None,
             new_agent: false,
+            host_kind: None,
         })
         .collect();
     let allowed: HashSet<_> = keys

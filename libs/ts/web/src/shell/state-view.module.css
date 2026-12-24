@@ -14,6 +14,13 @@
   justify-content: space-between;
 }
 
+/* Page layouts differ: span a grid's columns and keep clear of what follows. */
+.belowTitle {
+  grid-column: 1 / -1;
+  place-self: stretch;
+  margin-block-end: var(--space-sm);
+}
+
 .noMatches {
   justify-content: space-between;
   color: var(--color-on-surface-muted);

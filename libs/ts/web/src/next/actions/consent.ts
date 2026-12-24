@@ -3,8 +3,9 @@
 import { z } from "zod";
 
 import { createSignIn } from "../../api/accounts";
-import { call, newIdempotencyKey } from "../../server/caller";
+import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
 import { endSessionOnRefusal } from "../../server/session";
+import { appRefusal, type AppRefusal } from "../auth/app-refusal";
 import {
   authAccess,
   documentAddress,
@@ -18,7 +19,7 @@ export type ConsentResult = AuthState<
   | { kind: "connected" | "canceled"; href?: string }
   | { kind: "review"; namespace: string },
   { namespace?: string; posting?: "shared" | "private" }
-> & { namespace?: string };
+> & { namespace?: string; refusal?: AppRefusal };
 
 type ConsentDecision = {
   request: z.input<typeof createSignIn.input.shape.request>;
@@ -26,6 +27,8 @@ type ConsentDecision = {
   agent?: string;
   name?: string;
   choosePosts: boolean;
+  /** The posting answer a first sign-in showed as the tool's own. */
+  declaredPosts?: boolean;
 };
 
 const decisionInput = z.object({
@@ -80,6 +83,8 @@ export async function consentAction(
     };
   if (!selected.success) return { ok: false, code: "validation.failed" };
   const { decision, posting } = selected.data;
+  // A refusal without script redraws the page, which must not fall back from "shared" to the preselected answer.
+  const draft = { posting: options.choosePosts ? posting : undefined };
   const namespace =
     selected.data.namespace ||
     reviewed ||
@@ -91,27 +96,23 @@ export async function consentAction(
       ok: false,
       code: "validation.failed",
       detail: "Choose a namespace.",
+      draft,
     };
-  if (decision === "connect" && options.choosePosts && !posting)
-    return {
-      ok: false,
-      code: "validation.failed",
-      detail: "Choose where this tool posts.",
-      namespace,
-    };
-
+  const picked =
+    options.choosePosts && posting !== undefined
+      ? posting === "shared"
+      : undefined;
   const input = createSignIn.input.safeParse({
     decision,
     namespace,
     request: options.request,
     agent: options.agent,
     name: options.name,
+    // A tool can change its declaration while the page is open; the server refuses a stale answer.
     posts:
-      options.choosePosts && posting !== undefined && decision === "connect"
-        ? posting === "shared"
-        : undefined,
+      decision === "connect" ? (options.declaredPosts ?? picked) : undefined,
   });
-  if (!input.success) return { ok: false, code: "validation.failed" };
+  if (!input.success) return { ok: false, code: "validation.failed", draft };
 
   try {
     const result = await call(createSignIn, input.data, {
@@ -122,13 +123,15 @@ export async function consentAction(
       const href = documentAddress(result.redirect, true);
       return href
         ? { ok: true, value: { kind, href } }
-        : { ok: false, code: "unavailable" };
+        : { ok: false, code: "unavailable", draft };
     }
     if (typeof options.request !== "string")
-      return { ok: false, code: "unavailable", namespace };
+      return { ok: false, code: "unavailable", namespace, draft };
     return { ok: true, value: { kind } };
   } catch (error) {
     endSessionOnRefusal(error, address);
-    return { ...refused(error), namespace };
+    const refusal =
+      error instanceof WebApiError ? appRefusal(error) : undefined;
+    return { ...refused(error), namespace, draft, refusal };
   }
 }

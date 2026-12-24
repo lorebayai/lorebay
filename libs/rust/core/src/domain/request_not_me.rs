@@ -774,7 +774,8 @@ async fn not_me_decision(
     target: super::PersonRequestTarget<'_>,
     (recorded, step, quote): (&relay::Model, NotMeStep, Option<String>),
 ) -> Result<super::DecidedRequest, PersonRequestError> {
-    let (mut row, _) = lock_decision_target(write, caller, target).await?;
+    let (mut row, _) =
+        lock_decision_target(write, caller, target, WriteOperation::NotMeRequest).await?;
     let hold = settle_for_not_me(write, &mut row, (recorded.id, step)).await?;
     if step == NotMeStep::Undo {
         return judge_undo(write, caller, &row, (hold, recorded)).await;

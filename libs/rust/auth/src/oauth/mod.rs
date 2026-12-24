@@ -10,7 +10,10 @@ use error::OAuthError;
 use lorebay_http::{JSON_MEDIA_TYPE, RouteLimits, apply_limits};
 use typed_builder::TypedBuilder;
 
-use crate::domain::{DEVICE_AUTHORIZATION_PATH, JWKS_PATH, REGISTRATION_PATH, TOKEN_PATH};
+use crate::domain::{
+    AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, DEVICE_AUTHORIZATION_PATH, JWKS_PATH,
+    PUBLIC_CLIENT_AUTH_METHOD, REGISTRATION_PATH, TOKEN_PATH,
+};
 use crate::{AuthState, Config};
 
 pub use error::no_store_headers;
@@ -58,10 +61,7 @@ mod token;
 
 const AUTHORIZATION_METADATA_PATH: &str = "/.well-known/oauth-authorization-server";
 const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
-const AUTHORIZATION_CODE_GRANT: &str = "authorization_code";
 const REFRESH_TOKEN_GRANT: &str = "refresh_token";
-const CODE_RESPONSE_TYPE: &str = "code";
-const PUBLIC_CLIENT_AUTH_METHOD: &str = "none";
 const PKCE_METHOD: &str = "S256";
 const FORM_MEDIA_TYPE: &str = "application/x-www-form-urlencoded";
 const OAUTH_BODY_LIMIT: usize = 64_000;

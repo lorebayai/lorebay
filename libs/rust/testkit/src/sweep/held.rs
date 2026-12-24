@@ -162,6 +162,9 @@ async fn refused_person_writes(
                 | "AddPin"
                 | "MovePin"
                 | "RemovePin"
+                | "ChangeSpaceLayout"
+                | "ChangeSpaceTemplate"
+                | "RestoreSpaceLayout"
                 | "NotMeKnowledge"
                 | "DismissKnowledge"
                 | "SetGoal"
@@ -222,7 +225,10 @@ async fn refused_http(
 async fn assert_hold_refusal(response: Response) -> Result<()> {
     let refusal = problem(response, StatusCode::CONFLICT, "space.held").await?;
     ensure!(
-        refusal["detail"] == SENTENCE && refusal["reason"] == REASON && refusal["exit_code"] == 1,
+        refusal["detail"] == SENTENCE
+            && refusal["reason"] == REASON
+            // Internal-only routes leave the exit code out.
+            && (refusal["exit_code"] == 1 || refusal["exit_code"].is_null()),
         "{refusal}"
     );
     Ok(())
@@ -243,7 +249,6 @@ async fn refused_mcp(
         ("decline_knowledge", "RejectPersonRequest"),
         ("not_me_request", "NotMeRequest"),
         ("answer_request", "AnswerRequest"),
-        ("approve_request", "ApproveRequest"),
         ("decline_request", "DeclineRequest"),
         ("not_me_knowledge", "NotMeKnowledge"),
         ("set_personal_context", "SetPersonalContext"),
@@ -255,10 +260,7 @@ async fn refused_mcp(
             )
         } else {
             let mut args = arguments(name, target);
-            if matches!(
-                name,
-                "answer_request" | "approve_request" | "decline_request"
-            ) {
+            if matches!(name, "answer_request" | "decline_request") {
                 args["request_id"] = own["id"].clone();
             }
             (&target.agent, args)

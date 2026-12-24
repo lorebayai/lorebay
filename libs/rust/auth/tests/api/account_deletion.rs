@@ -24,8 +24,8 @@ use lorebay_core::{
     OperationWriteRecord, PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
     SetPersonalContextInput, SpaceAccessError, SpaceRole, StoreAsk, TenantError, TenantSlug,
     WriteAsk, WriteOperation, WriteScope, WriteSubject, add_space_member, create_space_as_owner,
-    get_goal, get_personal_context, list_space_members, person_by_id, read_space,
-    resolve_tenant_slug, set_goal, set_personal_context, tenants_by_id,
+    get_goal, get_personal_context, list_space_members, person_by_id, read_space, resolve_tenant,
+    set_goal, set_personal_context, tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_problem::ProblemMembers;
@@ -851,7 +851,7 @@ async fn assert_agent_refresh_ok(state: &AuthState, user: &UserCreds) -> Result<
 }
 
 #[tokio::test]
-async fn deleted_account_username_claimable() -> Result<()> {
+async fn deleted_account_username_stays_held() -> Result<()> {
     with_database(async |db| {
         let (issuer, guard) = identity_fixture::FakeIssuer::start().await?;
         let harness = AuthHarness::open_with(
@@ -891,14 +891,7 @@ async fn deleted_account_username_claimable() -> Result<()> {
         run_s1_job_to_completion(db, &harness, &auth_a, &setup).await?;
         assert_account_marks_purged(db, &harness, setup.alice).await?;
 
-        change_profile(
-            &harness.state,
-            setup.bob,
-            ProfileChange::builder()
-                .username(TenantSlug::try_from("alice".to_owned())?)
-                .build(),
-        )
-        .await?;
+        assert_slug_held(&harness.state, setup.bob, "alice").await?;
         assert_s1_post_deletion_api(&harness, &auth_a, &setup).await?;
         guard.finish().await?;
         Ok(())
@@ -1237,7 +1230,6 @@ struct S1Setup {
     alice: Uuid,
     alice_p: Uuid,
     bob: Uuid,
-    bob_p: String,
     org_a: Uuid,
     org_b: Uuid,
     org_c: Uuid,
@@ -1323,7 +1315,6 @@ async fn setup_s1_state(
         .alice(alice)
         .alice_p(alice_p)
         .bob(bob)
-        .bob_p(bob_p)
         .org_a(org_a)
         .org_b(org_b)
         .org_c(org_c)
@@ -1542,9 +1533,9 @@ async fn assert_s1_post_deletion_api(
     setup: &S1Setup,
 ) -> Result<()> {
     let tx = harness.state.database.connection().begin().await?;
-    let claimed = resolve_tenant_slug(&tx, "alice").await?;
+    let gone = resolve_tenant(&tx, "alice").await;
     tx.commit().await?;
-    assert_eq!(claimed.id, setup.bob_p);
+    assert!(matches!(gone, Err(TenantError::NotFound)));
     assert!(matches!(
         delete_account(&harness.state, setup.alice).await,
         Err(AccountDeletionError::NotFound)
@@ -2242,7 +2233,7 @@ pub(super) async fn assert_slug_held(
     )
     .await
     else {
-        anyhow::bail!("deleted org slug must stay reserved");
+        anyhow::bail!("a deleted namespace's slug must stay held");
     };
     assert!(matches!(
         error,

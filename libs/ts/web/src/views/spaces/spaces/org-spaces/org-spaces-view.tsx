@@ -47,6 +47,7 @@ import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { motionReduced } from "../../../../shell/list-motion";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -423,6 +424,7 @@ export function OrgSpacesView({
             origin={origin}
             offline={offline}
             showLooks={looks}
+            showGoals={routeIsVisible(navigation, "goals")}
             canJoin={mayJoin(shown.space)}
             canRestore={
               canRestore &&
@@ -705,10 +707,12 @@ export function OrgSpacesView({
         )}
         {!phone && !empty && createAction}
       </header>
-      {offline && (
+      {offline ? (
         <div id={offlineId}>
           <OfflineNotice onRetry={onRetry} />
         </div>
+      ) : (
+        <FrameOfflineNotice />
       )}
       {receipt && (
         <Notice
@@ -761,6 +765,7 @@ export function OrgSpacesView({
             showOverview={!nameQuery && filter === "all"}
             showFilters={showVisibility}
             showPeopleFaces={showVisibility}
+            showGoals={routeIsVisible(navigation, "goals")}
             title={filter === "archived" ? "Archived spaces" : "Your spaces"}
             controls={controls}
             pager={

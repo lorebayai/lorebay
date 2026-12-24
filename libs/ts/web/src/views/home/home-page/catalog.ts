@@ -138,6 +138,16 @@ export function widgetKind(kind: string): kind is WidgetKind {
   return Object.hasOwn(catalog, kind);
 }
 
+// The server refuses a space filter on these.
+const unscoped: readonly string[] = [
+  "results",
+  "tools",
+  "start",
+  "pinned",
+  "spend",
+];
+export const takesSpaces = (kind: string) => !unscoped.includes(kind);
+
 export const gallery = Object.entries(catalog).map(
   ([kind, { title, group, description }]) => ({
     kind,

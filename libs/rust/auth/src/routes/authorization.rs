@@ -6,8 +6,9 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{
-    Caller, FoundLink, LinkKind, LinkedSpace, VendorMark, find_link, read_namespace,
-    read_request_link, read_space_link, short_link_address, space_address, valid_link_token,
+    Caller, FoundLink, LinkKind, LinkedSpace, NamespaceIdentity, TenantError, VendorMark,
+    find_link, read_namespace, read_request_link, read_space_link, short_link_address,
+    space_address, valid_link_token,
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
@@ -24,7 +25,7 @@ use uuid::Uuid;
 
 use crate::AuthState;
 use crate::caller::SignedInAccount;
-use crate::domain::access::{linked_person, person_in_tenant};
+use crate::domain::access::{linked_person, person_in_tenant, reads_only, tenant_kind};
 use crate::domain::authorization::{
     self, AuthorizationDecision, AuthorizationError, AuthorizationInput, AuthorizationTarget,
     CLI_CLIENT_ID, SignInRequestDetails,
@@ -41,7 +42,7 @@ use crate::problem::{AuthProblem, field_problem, internal_problem, not_found_pro
 #[builder(field_defaults(setter(into)))]
 #[into_params(parameter_in = Query)]
 pub(crate) struct AuthorizationRequest {
-    /// The registered client ID.
+    /// The registered client ID, or the `https` address of the app's metadata document.
     client_id: String,
     /// A redirect URI registered for the client.
     redirect_uri: String,
@@ -111,8 +112,10 @@ impl AuthorizationRequest {
     responses(
         (status = 200, body = SignInRequestResponse),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
-        (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; sign_in.wrong_account", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic, including malformed or unresolvable authorization parameters", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "sign_in.app_refused, with its cause and the document's host", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "sign_in.too_many_app_checks. retry_at gives the time to try again.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = Object, content_type = "application/problem+json"),
@@ -146,7 +149,7 @@ pub(crate) async fn get_sign_in_request(
     path = "/v1/namespaces/{namespace}/sign-ins",
     operation_id = "create_sign_in",
     description = "The resource, when given, must resolve to the namespace in the path.",
-    params(("namespace" = String, Path, description = "The namespace's slug")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")),
     request_body = SignInDecisionRequest,
     responses(
         (status = 200, description = "Sign-in canceled", body = SignInDecisionResponse),
@@ -154,11 +157,11 @@ pub(crate) async fn get_sign_in_request(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "agent_sign_in.too_many; a refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.browser_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; sign_in.wrong_account; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; sign_in.app_refused; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent_sign_in.too_many_connects", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -168,14 +171,20 @@ pub(crate) async fn get_sign_in_request(
 )]
 pub(crate) async fn create_sign_in(
     State(state): State<AuthState>,
-    _: SignedInAccount,
+    account: SignedInAccount,
     caller: VerifiedCaller,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Result<Response, AuthProblem> {
     let person = caller.person()?;
     let Path(namespace) = path.map_err(|_| not_found_problem())?;
-    let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
+    let tenant = match read_namespace(&state.library, &caller.library_caller(), &namespace).await {
+        Ok(tenant) => tenant,
+        Err(TenantError::NotFound) => {
+            return Err(refuse_namespace(&state, account.account_id, request).await);
+        }
+        Err(error) => return Err(error.into()),
+    };
     let key = request.extensions().get::<IdempotencyKey>().copied();
     let request: SignInDecisionRequest = read_json(request, &state).await?;
     let keyed =
@@ -214,6 +223,25 @@ pub(crate) async fn create_sign_in(
         ),
     )
         .into_response())
+}
+
+/// A first sign-in for another organization names the account, where any other request stays not found.
+async fn refuse_namespace(state: &AuthState, account_id: Uuid, request: Request) -> AuthProblem {
+    let Ok(SignInDecisionRequest {
+        request: SignInRequestInput::Authorization(input),
+        ..
+    }) = read_json(request, state).await
+    else {
+        return not_found_problem().into();
+    };
+    // A malformed request stays not found, as it is when read.
+    let Some(resource) = input.validate().ok().and_then(|input| input.resource) else {
+        return not_found_problem().into();
+    };
+    match authorization::check_resource_account(state, account_id, &resource).await {
+        Ok(()) | Err(AuthorizationError::InvalidTarget) => not_found_problem().into(),
+        Err(error) => error.into(),
+    }
 }
 
 fn sign_in_key(
@@ -347,10 +375,10 @@ struct SignInRequestResponse {
     person: PersonResponse,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    tenant: Option<TenantResponse>,
+    tenant: Option<NamespaceIdentity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    namespaces: Option<Vec<TenantResponse>>,
+    namespaces: Option<Vec<SignInNamespaceResponse>>,
     read_only: bool,
     posts: bool,
     #[schema(required = true)]
@@ -368,6 +396,10 @@ struct ToolResponse {
     #[schema(required = true)]
     version: Option<String>,
     vendor: VendorResponse,
+    /// The host of the app's metadata document, when it describes itself in one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    document_host: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -399,31 +431,32 @@ struct PersonResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct TenantResponse {
-    id: String,
-    slug: String,
-    name: String,
-}
-
-impl From<lorebay_core::Tenant> for TenantResponse {
-    fn from(tenant: lorebay_core::Tenant) -> Self {
-        Self::builder()
-            .id(tenant.id)
-            .slug(tenant.slug)
-            .name(tenant.name)
-            .build()
-    }
+struct SignInNamespaceResponse {
+    #[serde(flatten)]
+    namespace: NamespaceIdentity,
+    read_only: bool,
 }
 
 impl From<SignInRequestDetails> for SignInRequestResponse {
     fn from(details: SignInRequestDetails) -> Self {
         let posts = details.authorization.posts;
         let data_terms = details.authorization.vendor.data_terms;
+        // Without a named org, each entry of `namespaces` answers for itself.
+        let read_only =
+            matches!(details.target, AuthorizationTarget::Tenant(_)) && reads_only(&details.person);
         let (tenant, namespaces) = match details.target {
-            AuthorizationTarget::Tenant(tenant) => (Some(TenantResponse::from(tenant)), None),
+            AuthorizationTarget::Tenant(tenant) => (Some(tenant), None),
             AuthorizationTarget::Namespaces(namespaces) => (
                 None,
-                Some(namespaces.into_iter().map(TenantResponse::from).collect()),
+                Some(
+                    namespaces
+                        .into_iter()
+                        .map(|(namespace, read_only)| SignInNamespaceResponse {
+                            namespace,
+                            read_only,
+                        })
+                        .collect(),
+                ),
             ),
         };
         Self::builder()
@@ -437,6 +470,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
                     .software_id(details.authorization.software_id)
                     .version(details.authorization.software_version)
                     .vendor(VendorResponse::from(details.authorization.vendor))
+                    .document_host(details.authorization.document_host)
                     .build(),
             )
             .person(
@@ -447,7 +481,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
             )
             .tenant(tenant)
             .namespaces(namespaces)
-            .read_only(false)
+            .read_only(read_only)
             .posts(posts.unwrap_or(false))
             .posts_set_by(posts.map(|_| "tool"))
             .data_terms(data_terms)
@@ -526,6 +560,9 @@ async fn hand_off_response(
     .ok_or_else(not_found_problem)?;
     let existing_tool =
         hand_off_existing_tool(state, &transaction, row, &named, sign_in.id).await?;
+    let kind = tenant_kind(&transaction, &tenant_id)
+        .await
+        .map_err(|error| internal_problem(&error, "consent namespace"))?;
     transaction
         .commit()
         .await
@@ -533,7 +570,7 @@ async fn hand_off_response(
     Ok(hand_off_details(
         row,
         sign_in,
-        (tenant, person),
+        (NamespaceIdentity::new(kind, tenant), person),
         named,
         existing_tool,
     ))
@@ -584,7 +621,7 @@ async fn hand_off_existing_tool(
 fn hand_off_details(
     row: &consent_hand_off::Model,
     sign_in: agent_sign_in::Model,
-    (tenant, person): (lorebay_core::Tenant, lorebay_core::Person),
+    (tenant, person): (NamespaceIdentity, lorebay_core::Person),
     named: agent::Model,
     existing_tool: Option<PersonResponse>,
 ) -> SignInRequestResponse {
@@ -603,14 +640,15 @@ fn hand_off_details(
                 name: sign_in.vendor_name,
                 strength: sign_in.vendor_strength,
             },
+            document_host: None,
         },
+        read_only: reads_only(&person),
         person: PersonResponse {
             id: person.id,
             name: person.name,
         },
-        tenant: Some(TenantResponse::from(tenant)),
+        tenant: Some(tenant),
         namespaces: None,
-        read_only: false,
         posts: sign_in.posts,
         posts_set_by: match sign_in.posts_source.as_deref() {
             Some("tool") => Some("tool"),
@@ -631,7 +669,7 @@ fn hand_off_details(
     get,
     path = "/v1/namespaces/{namespace}/links/{token}",
     operation_id = "get_link",
-    params(("namespace" = String, Path), ("token" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("token" = String, Path)),
     responses(
         (status = 200, body = Object),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),

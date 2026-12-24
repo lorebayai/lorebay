@@ -60,6 +60,8 @@ with the check in place. After a successful retry, the status reads
 
 The check guards every way to sign up: Create account, the email link and
 each provider button. These actions wait while the retry runs by itself.
+A press made while the check runs by itself waits for it, and goes ahead once
+it passes.
 
 - Security check failed
 - Checking
@@ -94,7 +96,8 @@ Stories in Storybook
 
 Emailed links for sign-up, recovery and email changes open a Confirm
 page. Confirm finishes sign-up, opens Set a new password for recovery,
-or confirms an address for an email change. After the first email change
+or confirms an address for an email change. Set a new password asks for it
+twice. After the first email change
 confirmation, the page asks the person to open the link sent to their
 other address. An expired or used link leaves the address out. Send a
 new link opens Sign up or Forgot password.

@@ -18,3 +18,70 @@
 .review > button {
   margin-block-start: 6px;
 }
+
+.posting > summary {
+  display: grid;
+  align-content: center;
+  min-block-size: var(--space-target-min);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.5;
+  list-style: none;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .posting > summary {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+.posting > summary::-webkit-details-marker {
+  display: none;
+}
+
+.posting > summary:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.change {
+  color: var(--color-on-surface);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The radios sit in the page before its script runs, so a shared pick hides the private line with no script. */
+.posting:not([open]) .question,
+.posting[open] .onlyYou,
+.posting:has(input[value="shared"]:checked) .onlyYou {
+  display: none;
+}
+
+.posting:has(input[value="shared"]:checked) .question {
+  display: block;
+}
+
+/* Without script only a pointer can be kept from folding a shared answer away. */
+.posting:has(input[value="shared"]:checked) > summary {
+  cursor: default;
+  pointer-events: none;
+}
+
+.answers {
+  display: contents;
+}
+
+.ifShared,
+.answers:has(input[value="shared"]:checked) .ifPrivate {
+  display: none;
+}
+
+.answers:has(input[value="shared"]:checked) .ifShared {
+  display: inline;
+}
+
+/* A host name or an address has no spaces to wrap at, and cut off it would name nothing. */
+.breakable {
+  overflow-wrap: anywhere;
+}

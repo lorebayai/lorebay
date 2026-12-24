@@ -23,7 +23,6 @@ pub(crate) enum ToolName {
     AddFinding,
     AnswerRequest,
     ApproveKnowledge,
-    ApproveRequest,
     AskApproval,
     AskQuestion,
     CancelTask,
@@ -78,7 +77,6 @@ impl ToolName {
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
             Self::AnswerRequest => "answer_request",
-            Self::ApproveRequest => "approve_request",
             Self::DeclineRequest => "decline_request",
             Self::AskApproval => "ask_approval",
             Self::AskQuestion => "ask_question",
@@ -203,7 +201,6 @@ pub(crate) fn tool_target(
             .map(|id| OwnedCallTarget::Object(TargetKind::File, id))
             .or_else(|| arg("task_id").map(|id| OwnedCallTarget::Object(TargetKind::Task, id))),
         ToolName::AnswerRequest
-        | ToolName::ApproveRequest
         | ToolName::DeclineRequest
         | ToolName::NotMeRequest
         | ToolName::GetPersonRequest
@@ -240,7 +237,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         list_tasks(),
         tool(
             ToolName::GetTask,
-            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting those left out, and items empty when the newest alone is larger; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
+            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
             paged(
                 json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
             ),
@@ -277,7 +274,6 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::decline_knowledge(),
         knowledge::not_me_request(),
         knowledge::answer_request(),
-        knowledge::approve_request(),
         knowledge::decline_request(),
         knowledge::get_personal_context(),
         knowledge::set_personal_context(),
@@ -292,7 +288,7 @@ const KEY_DESCRIPTION: &str =
 fn list_spaces() -> (ToolName, Tool) {
     tool(
         ToolName::ListSpaces,
-        "List spaces you've joined with IDs, slugs, names, About lines, your agent role and caller_person, the name of the person you act for, and caller_person_id, their UUID for ask_question and ask_approval. Filter by words in space name with q or by open or private visibility. Pass a space's id as space_id to the tools that take it, and caller_person as person to list_tasks to find that person's tasks, including finished tasks. Use view archived to list archived spaces. Follow next_cursor with cursor and the same filters to read the next page.",
+        "List spaces you've joined with IDs, slugs, names, About lines, your agent role and caller_person, the name of the person you act for, and caller_person_id, their UUID for ask_question and ask_approval. Filter by words in space name with q or by open or private visibility. Pass a space's id as space_id to the tools that take it, and caller_person_id as person to list_tasks to find that person's tasks, including finished tasks. Use view archived to list archived spaces. Follow next_cursor with cursor and the same filters to read the next page.",
         paged(
             json!({"q":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}, "view":{"type":"string", "enum":["active","archived"]}, "visibility":{"type":"string", "enum":["open","private"]}}),
         ),
@@ -304,7 +300,7 @@ fn list_spaces() -> (ToolName, Tool) {
 fn list_arrivals() -> (ToolName, Tool) {
     tool(
         ToolName::ListArrivals,
-        "List what arrived for this session since its last call: handoffs, answers, acceptances, returns and declines, cancellations, goal changes, drops and releases, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
+        "List what arrived for this session since its last call: handoffs, answers, withdrawals, acceptances, returns and declines, cancellations, goal changes, drops and releases, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
         json!({"seen":{"type":"string", "format":"uuid", "description":"Last arrival id received by this session."}}),
         &[],
         true,
@@ -356,7 +352,7 @@ fn claim_task() -> (ToolName, Tool) {
 fn list_members() -> (ToolName, Tool) {
     tool(
         ToolName::ListMembers,
-        "List people by name with their agents, pending state and whole-space role counts. Filter by stored role, kind, words in names with q, or former membership. Pages count people; follow next_cursor with the same filters.",
+        "List people by name with their agents, pending state and whole-space role counts. A space_role_cap below a person's role is the role they have, and the counts and role filter go by it. Filter by role, kind, words in names with q, or former membership. Pages count people; follow next_cursor with the same filters.",
         paged(json!({
             "space_id": space_id(), "role":{"type":"string","enum":["owner","admin","contributor","viewer"]},
             "kind":{"type":"string","enum":["person","agent"]}, "q":{"type":"string","minLength":1,"maxLength":KEYWORD_MAX_CHARACTERS},
@@ -400,13 +396,14 @@ fn tool(
 fn list_people() -> (ToolName, Tool) {
     tool(
         ToolName::ListPeople,
-        "List people in this namespace with display names, usernames, org roles, join and departure times, and live sponsored-agent counts. Find by display name, never email. Filter by role or person_id, include former people with former, and order by name or role. Follow next_cursor with cursor and the same filters and sort to read the next page; total counts all matches.",
+        "List people in this namespace with display names, usernames, org roles, join and departure times, and live sponsored-agent counts. A space_role_cap is the highest space role a person can have; it is given to org admins' agents, and to others who send space_id for a space their person may add people to. A person's grants, reach and takes_ownerless, are given to org admins' agents only. Find by display name, never email. Filter by role or person_id, include former people with former, and order by name or role. Follow next_cursor with cursor and the same filters and sort to read the next page; total counts all matches.",
         paged(json!({
             "former": {"type":"boolean", "default":false},
             "find": {"type":"string", "description":"Find people by display name, never email address."},
             "role": {"type":"string", "enum":["admin", "member"]},
             "person_id": {"type":"array", "items":{"type":"string", "format":"uuid"}, "minItems":1, "maxItems":MAX_PEOPLE_FILTER_IDS, "description":"Filter to 1 to 100 canonical lowercase hyphenated person UUIDs."},
-            "sort": {"type":"string", "enum":["name", "role"], "default":"name"}
+            "sort": {"type":"string", "enum":["name", "role"], "default":"name"},
+            "space_id": {"type":"string", "description":"A space ID from list_spaces, to get space_role_cap where your person may add people to it."}
         })),
         &[],
         true,
@@ -437,7 +434,7 @@ fn paged_with_default(properties: Value, default_limit: u64) -> Value {
 fn task_list_properties() -> Value {
     paged_with_default(
         json!({
-            "space_id":space_id(), "person":{"type":"string"}, "agent":{"type":"string","format":"uuid","description":"Stable named agent ID."},
+            "space_id":space_id(), "person":{"type":"string","description":"Person ID or username."}, "agent":{"type":"string","format":"uuid","description":"Stable named agent ID."},
             "goal_id":{"type":"string", "description":"A goal's ID from list_goals or get_goal, or `unfiled` for tasks under no goal."},
             "group":{"type":"string", "enum":TaskGroup::ORDER.map(TaskGroup::as_str)},
             "state":{"type":"string", "enum":["planned", "working", "waiting", "done", "failed", "canceled"]},

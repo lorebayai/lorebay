@@ -40,7 +40,6 @@ function consentData(state: ConsentStoryState) {
           : consentFixture.connect;
   const choices =
     state === "choose-posting" ||
-    state === "posts-privately" ||
     state === "posts-shared" ||
     state === "declared-shared" ||
     state === "declared-private";
@@ -52,8 +51,15 @@ function consentData(state: ConsentStoryState) {
       tool: { ...consentTools.cursor, name: data.tool, terms: undefined },
       org: { ...consentFixture.org, name: data.org, initial: data.initial },
       request: { kind: "connect", person: data.person } as const,
-      choices,
     };
+  }
+
+  if (state === "from-document" || state === "from-document-local") {
+    const tool =
+      state === "from-document"
+        ? consentTools.fromDocument
+        : consentTools.fromDocumentLocal;
+    return { tool, request, choices, org: consentFixture.org };
   }
 
   const tool =
@@ -70,7 +76,7 @@ function consentData(state: ConsentStoryState) {
             : choices
               ? consentTools.ledger
               : consentTools.codex;
-  return { tool, request, choices, org: consentFixture.org };
+  return { tool, request, org: consentFixture.org };
 }
 
 function initialScreen(state: ConsentStoryState): ConsentScreen {
@@ -86,24 +92,25 @@ function initialScreen(state: ConsentStoryState): ConsentScreen {
       return "canceled";
     case "lapsed":
     case "loading":
+    case "refused":
       return state;
+    case "wrong-account":
+      return "wrong_account";
     default:
       return "prompt";
   }
 }
 
 function ConsentFlow({ state, outcome }: ConsentStoryProps) {
-  const { tool, org, request, choices } = consentData(state);
+  const { tool, org, request } = consentData(state);
   const [screen, setScreen] = useState<ConsentScreen>(() =>
     initialScreen(state),
   );
   const [namespace, setNamespace] = useState("");
-  const [posting, setPosting] = useState<ConsentPostDestination | null>(
-    state === "posts-privately"
-      ? "private"
-      : state === "posts-shared" || state === "declared-shared"
-        ? "shared"
-        : null,
+  const [posting, setPosting] = useState<ConsentPostDestination>(
+    state === "posts-shared" || state === "declared-shared"
+      ? "shared"
+      : "private",
   );
   const [busy, setBusy] = useState(state === "slow");
   const [offline, setOffline] = useState(state === "offline");
@@ -170,6 +177,7 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
     defaultDetailsOpen: state === "expanded" || state === "worst-case",
     busy,
     offline,
+    myAgents: true,
     onConfirm: confirm,
     onCancel: cancel,
   } as const;
@@ -177,18 +185,15 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
   let view: ConsentViewProps;
   switch (screen) {
     case "prompt":
-      view = choices
-        ? {
-            ...prompt,
-
-            posting:
-              state === "declared-shared"
-                ? { kind: "declared", value: "shared" }
-                : state === "declared-private"
-                  ? { kind: "declared", value: "private" }
-                  : { kind: "choose", value: posting, onChange: setPosting },
-          }
-        : { ...prompt };
+      view = {
+        ...prompt,
+        posting:
+          state === "declared-shared"
+            ? { kind: "declared", value: "shared" }
+            : state === "declared-private" || request.kind !== "connect"
+              ? { kind: "declared", value: "private" }
+              : { kind: "choose", value: posting, onChange: setPosting },
+      };
       break;
     case "connected":
     case "canceled":
@@ -197,6 +202,22 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
     case "lapsed":
     case "loading":
       view = { state: screen };
+      break;
+    case "wrong_account":
+      view = {
+        state: screen,
+        message: consentFixture.wrongAccount,
+        action: () => {
+          setScreen("prompt");
+        },
+      };
+      break;
+    case "refused":
+      view = {
+        state: screen,
+        cause: "redirect_uri_not_listed",
+        host: "desktop.ledger.example",
+      };
       break;
   }
 
@@ -213,8 +234,15 @@ export function ConsentStory(props: ConsentStoryProps) {
 
 export function ConnectorStory({ state }: { state: ConnectorStoryState }) {
   if (state === "loading") return <ConnectorView state="loading" />;
-  const { title, name, address, shortAddress, longAddress, diagrams } =
-    connectorFixture;
+  const {
+    title,
+    name,
+    address,
+    shortAddress,
+    longAddress,
+    settings,
+    diagrams,
+  } = connectorFixture;
   return (
     <div className={state === "narrow" ? styles.narrow : undefined}>
       <ConnectorView
@@ -232,6 +260,7 @@ export function ConnectorStory({ state }: { state: ConnectorStoryState }) {
                 ? longAddress
                 : address
         }
+        settings={settings}
         diagrams={diagrams}
         addressCopied={state === "copied"}
       />
