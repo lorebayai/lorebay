@@ -7,6 +7,9 @@ import { manyNewWork, newWork, requests } from "../../../../sample/inbox";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { InboxStoryState } from "../../../../sample/inbox";
 import { InboxStory } from "../../../../sample/inbox-story";
+import { everySurface } from "../../../../sample/frame";
+import { claimedChecks } from "../../../../sample/goal-words";
+import { SampleRouteScope } from "../../../../sample/sample-destination";
 
 const meta = {
   title: "Spaces/Requests/Waiting on you/Inbox",
@@ -726,3 +729,84 @@ export const OpenQuestionPhone: Story = {
   name: "Waiting on you on a phone, questions and results, then open the question",
   play: openQuestion,
 };
+
+function claimedGoal(
+  name: string,
+  { checkForms, phone = false }: { checkForms: boolean; phone?: boolean },
+): Story {
+  const released = new Set(everySurface);
+  released.delete("step_up");
+  if (!checkForms) released.delete("goal_check_forms");
+  return {
+    ...scenario("goal-achieved", phone, name),
+    args: {
+      state: "goal-achieved",
+      phone,
+      request: {
+        asker: "Quill",
+        question: "Launch plan",
+        target: {
+          spaceId: "research",
+          section: "goals",
+          objectKey: "G-1",
+          title: "Launch plan",
+          href: routePath("goal", {
+            namespace: world.org.slug,
+            space: "research",
+            key: "G-1",
+          }),
+        },
+        goalFact: undefined,
+        achievement: undefined,
+        achievementChecks: claimedChecks,
+        requiresStepUp: true,
+        stepUpScope: { spaceId: "research" },
+      },
+    },
+    decorators: [
+      (Story) => (
+        <SampleRouteScope.Provider value={{ released }}>
+          <Story />
+        </SampleRouteScope.Provider>
+      ),
+    ],
+    play: async ({ canvas, userEvent }) => {
+      await expect(
+        canvas.queryByRole("button", { name: "Confirm achieved" }),
+      ).toBeNull();
+      await expect(
+        canvas.getByText(
+          checkForms ? /record a pass/ : /can't be confirmed here yet/,
+        ),
+      ).toBeVisible();
+      await userEvent.click(canvas.getByRole("button", { name: "Not yet…" }));
+      await userEvent.type(
+        canvas.getByRole("textbox", { name: "What remains?" }),
+        "Two commands have no page yet.",
+      );
+      await expect(
+        canvas.getByRole("button", { name: "Keep goal open" }),
+      ).toBeEnabled();
+    },
+  };
+}
+
+export const ClaimedWithoutStepUp = claimedGoal(
+  "A goal passed on an agent's word, no step-up",
+  { checkForms: false },
+);
+
+export const ClaimedWithoutStepUpPhone = claimedGoal(
+  "A goal passed on an agent's word, no step-up · phone",
+  { checkForms: false, phone: true },
+);
+
+export const ClaimedWithCheckForms = claimedGoal(
+  "A goal passed on an agent's word, check forms offered",
+  { checkForms: true },
+);
+
+export const ClaimedWithCheckFormsPhone = claimedGoal(
+  "A goal passed on an agent's word, check forms offered · phone",
+  { checkForms: true, phone: true },
+);
