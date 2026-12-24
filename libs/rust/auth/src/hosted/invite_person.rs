@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
     Caller, OrgRole, Person, PersonDetails, PersonError, TenantSlug, active_person_by_username,
-    resolve_tenant_slug,
+    resolve_tenant,
 };
 use sea_orm::DatabaseTransaction;
 use thiserror::Error;
@@ -101,7 +101,7 @@ async fn prepare_invitation(
     invitation: &OrgPersonInvitation,
     outside: Option<OutsideAccount>,
 ) -> Result<PreparedWrite<Option<Person>>, InviteOrgPersonError> {
-    let tenant = resolve_tenant_slug(transaction, &invitation.namespace)
+    let tenant = resolve_tenant(transaction, &invitation.namespace)
         .await
         .map_err(AddOrgPersonError::from)?;
     if invitation.caller.tenant_id != tenant.id {

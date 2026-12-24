@@ -128,7 +128,7 @@ enum AuditRepresentation {
     path = "/v1/namespaces/{namespace}/audit-events",
     operation_id = "list_audit_events",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         PageQuery,
         AuditEventsQueryParams,
     ),

@@ -17,7 +17,7 @@ use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, OrgRole, Tenant,
     TenantError, TenantKind, TenantSlug, namespace_name, person_by_id, read_role,
-    require_live_tenant, resolve_tenant_slug, tenants_by_id,
+    require_live_tenant, resolve_tenant, tenants_by_id,
 };
 
 #[derive(Debug, Error)]
@@ -177,15 +177,15 @@ pub struct SpaceReference {
     pub id: String,
 }
 
-/// A slug that doesn't resolve to the caller's live tenant, or a caller whose person isn't active in it, is `TenantError::NotFound`.
+/// A slug or ID that doesn't name the caller's live tenant, or a caller whose person isn't active in it, is `TenantError::NotFound`.
 pub async fn read_namespace(
     state: &LibraryState,
     caller: &Caller,
-    slug: &str,
+    namespace: &str,
 ) -> Result<Namespace, TenantError> {
     state
         .run_read(caller, "get_namespace", CallTarget::None, async |handle| {
-            namespace_at(state, caller, slug, handle).await
+            namespace_at(state, caller, namespace, handle).await
         })
         .await
 }
@@ -194,14 +194,14 @@ pub async fn read_namespace(
 pub async fn resolve_caller_namespace(
     state: &LibraryState,
     caller: &Caller,
-    slug: &str,
+    namespace: &str,
 ) -> Result<Namespace, TenantError> {
     state
         .run_read(
             caller,
             "resolve_caller_namespace",
             CallTarget::None,
-            async |handle| namespace_at(state, caller, slug, handle).await,
+            async |handle| namespace_at(state, caller, namespace, handle).await,
         )
         .await
 }
@@ -209,11 +209,11 @@ pub async fn resolve_caller_namespace(
 async fn namespace_at(
     state: &LibraryState,
     caller: &Caller,
-    slug: &str,
+    namespace: &str,
     handle: OperationHandle<'_>,
 ) -> Result<Namespace, TenantError> {
     let transaction = handle.transaction();
-    let tenant = check_caller_namespace(transaction, caller, slug).await?;
+    let tenant = check_caller_namespace(transaction, caller, namespace).await?;
     let permissions = state.permissions(transaction, caller).await?;
     let address = format!(
         "{}/{}",
@@ -240,12 +240,12 @@ async fn namespace_at(
 pub(crate) async fn check_caller_namespace(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    slug: &str,
+    namespace: &str,
 ) -> Result<Tenant, TenantError> {
-    let tenant = match resolve_tenant_slug(transaction, slug).await {
+    let tenant = match resolve_tenant(transaction, namespace).await {
         Ok(tenant) if tenant.id == caller.tenant_id => tenant,
         Ok(_) | Err(TenantError::NotFound) => {
-            return Err(wrong_namespace_error(transaction, caller, slug).await?);
+            return Err(wrong_namespace_error(transaction, caller, namespace).await?);
         }
         Err(error) => return Err(error),
     };
@@ -262,9 +262,9 @@ pub(crate) async fn check_caller_namespace(
 async fn wrong_namespace_error(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    slug: &str,
+    namespace: &str,
 ) -> Result<TenantError, TenantError> {
-    if !caller.is_agent() || TenantSlug::stored(slug.to_owned()).is_err() {
+    if !caller.is_agent() || TenantSlug::stored(namespace.to_owned()).is_err() {
         return Ok(TenantError::NotFound);
     }
     let Some(own) = tenants_by_id(transaction, from_ref(&caller.tenant_id))

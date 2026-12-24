@@ -12,7 +12,7 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     ActorChannel, CallerError, FreshAction, PersonDetails, PersonError, TenantDetails, TenantError,
-    TenantKind, TenantSlug, resolve_tenant_slug,
+    TenantKind, TenantSlug, resolve_tenant,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -242,7 +242,7 @@ async fn create_in_host_write(auth: &AuthState, org: NewOrg) -> Result<CreatedOr
 }
 
 #[utoipa::path(post, path = "/v1/ref/orgs/{org}/people", operation_id = "add_org_person", request_body = PersonBody,
-    params(("org" = String, Path)), responses(
+    params(("org" = String, Path, description = "The organization's slug or ID")), responses(
     (status = 201, description = "The outcome and invited person's id, username, name and role", body = InvitedPersonResponse),
     (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
     (status = 401, description = "auth.unauthorized or an ended caller", body = ProblemDocument, content_type = "application/problem+json"),
@@ -313,7 +313,7 @@ async fn add(
 }
 
 #[utoipa::path(get, path = "/v1/ref/namespaces/{namespace}/facts", operation_id = "namespace_facts",
-    params(("namespace" = String, Path)), responses(
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")), responses(
     (status = 200, description = "The tenant kind and the signed-in person's own account facts", body = NamespaceFacts),
     (status = 401, description = "auth.unauthorized or an ended caller", body = ProblemDocument, content_type = "application/problem+json"),
     (status = 403, description = "caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
@@ -329,7 +329,7 @@ async fn facts(
     let tx = begin_read(auth.database.connection())
         .await
         .map_err(TenantError::from)?;
-    let tenant = resolve_tenant_slug(&tx, &namespace).await?;
+    let tenant = resolve_tenant(&tx, &namespace).await?;
     if tenant.id != person.tenant_id {
         return Err(TenantError::NotFound.into());
     }

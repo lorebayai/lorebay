@@ -278,7 +278,7 @@ pub(crate) struct PeoplePage {
     path = "/v1/namespaces/{namespace}/people",
     operation_id = "list_people",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         PageQuery,
         PeopleListParams,
     ),

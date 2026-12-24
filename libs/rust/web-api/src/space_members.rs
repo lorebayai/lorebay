@@ -194,7 +194,7 @@ impl From<SpaceMember> for SpaceMemberResponse {
     path = "/v1/namespaces/{namespace}/spaces/{space}/members",
     operation_id = "list_members",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         PageQuery,
         ListMembersQuery,
@@ -337,7 +337,7 @@ fn former_response(former: SpaceMemberFormer) -> Result<SpaceMemberFormerRespons
     path = "/v1/namespaces/{namespace}/spaces/{space}/members",
     operation_id = "add_member",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
     ),
     request_body = AddMemberRequest,
@@ -425,7 +425,7 @@ async fn add_attempt(
     path = "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
     operation_id = "change_member",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("member" = String, Path, description = "The person's username, or the agent's name or ID when a sponsor is supplied"),
     ),
@@ -588,7 +588,7 @@ pub(crate) struct RemoveMemberRequest {
     path = "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
     operation_id = "remove_member",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("member" = String, Path, description = "The member's username"),
     ),

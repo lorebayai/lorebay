@@ -9,7 +9,7 @@ use anyhow::anyhow;
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     CallTarget, Caller, CallerError, NamespaceIdentity, RecordRef, Refs, TenantError, Write,
-    WriteOperation, tenants_by_id,
+    WriteOperation, resolve_tenant, tenants_by_id,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
@@ -364,11 +364,19 @@ async fn device_decision_caller(
 ) -> Result<Caller, DeviceError> {
     let read = begin_read(state.database.connection()).await?;
     let namespaces = active_account_namespaces(&read, account_id).await?;
+    let named = match input.namespace.as_deref() {
+        Some(reference) => match resolve_tenant(&read, reference).await {
+            Ok(tenant) => Some(tenant.id),
+            Err(TenantError::NotFound) => return Err(DeviceError::NamespaceNotFound),
+            Err(error) => return Err(error.into()),
+        },
+        None => None,
+    };
     read.commit().await?;
-    let target = if let Some(slug) = input.namespace.as_deref() {
+    let target = if let Some(tenant_id) = named {
         namespaces
             .into_iter()
-            .find(|namespace| namespace.tenant.slug == slug)
+            .find(|namespace| namespace.tenant.id == tenant_id)
             .ok_or(DeviceError::NamespaceNotFound)?
     } else {
         if matches!(decision, DeviceDecision::Approve) && namespaces.len() > 1 {

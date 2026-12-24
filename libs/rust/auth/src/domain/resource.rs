@@ -1,4 +1,4 @@
-use lorebay_core::{TenantError, resolve_tenant_slug};
+use lorebay_core::{TenantError, tenants_by_slug};
 use lorebay_types::Bases;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -49,6 +49,10 @@ pub(crate) async fn resolve_resource(
     resource: &str,
 ) -> Result<String, ResourceError> {
     let slug = resource_slug(bases, resource)?;
-    let tenant = resolve_tenant_slug(transaction, slug).await?;
+    // An ID here, unlike at consent and MCP, would tell an anonymous caller which IDs exist.
+    let tenant = tenants_by_slug(transaction, &[slug.to_owned()])
+        .await?
+        .remove(slug)
+        .ok_or(TenantError::NotFound)?;
     Ok(tenant.id)
 }

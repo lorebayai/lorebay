@@ -5,14 +5,14 @@ use chrono::{DateTime, Utc};
 use lorebay_core::{
     ActorChannel, Caller, CallerError, Person, PersonAddOffer, PersonAddVia, PersonDetails,
     PersonError, Preview, TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteOutcome,
-    WriteSubject, lock_tenant_for_person_change, person_by_id, resolve_tenant_slug,
+    WriteSubject, lock_tenant_for_person_change, person_by_id, resolve_tenant,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
     FreshRun, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest,
     RouteCall,
 };
-use lorebay_types::{Secret, sha256_hex};
+use lorebay_types::{Reference, Secret, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -190,12 +190,23 @@ async fn read_context(
     acceptance: &Acceptance,
 ) -> Result<AcceptanceContext, SetupLinkError> {
     let transaction = begin_read(state.database.connection()).await?;
-    let tenant = resolve_tenant_slug(&transaction, namespace)
+    let tenant = resolve_tenant(&transaction, namespace)
         .await
         .map_err(tenant_error)?;
+    let tenant_id = require_stored_id(&tenant.id)?;
+    // A slug is public. An ID answers like a missing one unless the link is one of its own.
+    if matches!(Reference::parse(namespace), Reference::Id(_)) {
+        SetupLinkRepository {
+            connection: &transaction,
+        }
+        .by_id(acceptance.link)
+        .await?
+        .filter(|link| link.tenant_id == tenant_id)
+        .ok_or(SetupLinkError::NotFound)?;
+    }
     let request = SetupLinkAcceptance::builder()
         .account_id(account_id)
-        .tenant_id(require_stored_id(&tenant.id)?)
+        .tenant_id(tenant_id)
         .link(acceptance.link)
         .revision(acceptance.revision)
         .code(acceptance.code.clone())

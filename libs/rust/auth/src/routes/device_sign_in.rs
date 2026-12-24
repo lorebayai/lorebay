@@ -28,7 +28,7 @@ use crate::rate_limit::RateLimitError;
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DeviceDecisionRequest {
     decision: Decision,
-    /// Target namespace slug; required to confirm when several active namespaces exist.
+    /// Target namespace slug or ID; required to confirm when several active namespaces exist.
     #[builder(default = None)]
     #[serde(default, deserialize_with = "present_field")]
     #[schema(value_type = Option<String>, nullable = false)]

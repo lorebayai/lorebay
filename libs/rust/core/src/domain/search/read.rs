@@ -15,7 +15,7 @@ use crate::domain::person_requests::request_in_space;
 use crate::domain::spaces::person_for;
 use crate::domain::stored::require_stored_id;
 use crate::domain::{
-    check_active_person, display_name_or_derived, file_display_name, tenant_space, tenants_by_slug,
+    check_active_person, display_name_or_derived, file_display_name, resolve_tenant, tenant_space,
 };
 use crate::entity::{
     space, space_agent_file as agent_file, space_goal as goal, space_knowledge as knowledge,
@@ -29,7 +29,7 @@ use crate::search_text::fold;
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, LinkKind, OperationHandle,
     PersonRequestError, RequestWords, SHORT_LINKS_SURFACE, SpaceAccessError, TargetKind,
-    TenantKind, encode_task_id, short_link_address,
+    TenantError, TenantKind, encode_task_id, short_link_address,
 };
 
 const GROUP_HITS: usize = 5;
@@ -284,15 +284,11 @@ impl<'a> Search<'a> {
         };
         let space = match prefix.split_once('/') {
             Some((namespace, space)) => {
-                let named =
-                    tenants_by_slug(self.handle.transaction(), &[namespace.to_owned()]).await?;
-                if named
-                    .get(namespace)
-                    .is_none_or(|named| named.id != self.caller.tenant_id)
-                {
-                    return Ok(None);
+                match resolve_tenant(self.handle.transaction(), namespace).await {
+                    Ok(named) if named.id == self.caller.tenant_id => space,
+                    Ok(_) | Err(TenantError::NotFound) => return Ok(None),
+                    Err(error) => return Err(error.into()),
                 }
-                space
             }
             None => prefix,
         };
