@@ -160,6 +160,11 @@ async fn add_finding_reads_a_verifiers_unevidenced_result_as_a_claim() {
             };
             assert_eq!(record(&t, &scout, check, bare).await.finding.words, words);
         }
+        let measured = record(&t, &scout, "C-2", reading(118.0)).await;
+        assert_eq!(
+            measured.say,
+            "Recorded: C-2 passed. 118 ms · at most 120 ms · Scout checked this · Dec 1"
+        );
     })
     .await;
 }
