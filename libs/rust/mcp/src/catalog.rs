@@ -561,7 +561,7 @@ fn task_note_schema() -> Value {
 fn start_task() -> (ToolName, Tool) {
     tool(
         ToolName::StartTask,
-        "Record a job before you do it: one with a result someone may want later, not a quick question. Connecting, joining or setting up Lorebay is never one. Start a parentless Working task and hold it with a live claim. Takes space_id from list_spaces, a nonempty title (1-200 chars), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
+        "Record a job before you do it: one with a result someone may want later, not a quick question. Connecting, joining or setting up Lorebay is never one. First see with list_tasks, person set to caller_person_id, whether another of your person's agents already holds this job; where one does, ask in one sentence before starting, unless your person clearly wants it done here. Start a parentless Working task and hold it with a live claim. Takes space_id from list_spaces, a nonempty title (1-200 chars), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
         json!({
             "space_id": space_id(),
             "title": task_title_schema(),
@@ -789,7 +789,7 @@ fn task_result_schema() -> Value {
 fn list_tasks() -> (ToolName, Tool) {
     tool(
         ToolName::ListTasks,
-        "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters.",
+        "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters.",
         task_list_properties(),
         &["space_id"],
         true,

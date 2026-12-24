@@ -28,6 +28,9 @@ pub struct Config {
     /// How long a started file upload and its address last, `1s` to `24h`; `24h` by default.
     #[builder(default = None)]
     pub upload_store_lifetime: Option<DurationText>,
+    /// The tasks of a person's other agents a session start names before it counts the rest: 1 to 100, 5 by default.
+    #[builder(default = None)]
+    pub other_agent_tasks_named: Option<usize>,
 }
 
 /// Core's checked numbers, each unset one at its default.
@@ -38,6 +41,7 @@ pub struct Settings {
     pub check_findings_shown: NonZeroU32,
     pub exports_at_once: NonZeroUsize,
     pub kept_slugs_max: NonZeroU32,
+    pub other_agent_tasks_named: NonZeroUsize,
     /// From `timers`: `TimersConfig::check` sets it.
     pub request_reminder: Duration,
     /// From `timers`: `TimersConfig::check` sets it.
@@ -95,6 +99,12 @@ impl Config {
             defaults.upload_store_lifetime,
             UPLOAD_STORE_LIFETIME_RANGE,
         );
+        let named = group.count(
+            "other_agent_tasks_named",
+            self.other_agent_tasks_named,
+            defaults.other_agent_tasks_named.get(),
+            1..=OTHER_AGENT_TASKS_NAMED_MAX,
+        );
         Settings {
             agent_activity_saved_every: every.value,
             check_findings_shown: NonZeroU32::new(findings.value)
@@ -102,6 +112,8 @@ impl Config {
             exports_at_once: NonZeroUsize::new(exports.value).unwrap_or(defaults.exports_at_once),
             kept_slugs_max: NonZeroU32::new(slugs.value).unwrap_or(defaults.kept_slugs_max),
             upload_store_lifetime: lifetime.value,
+            other_agent_tasks_named: NonZeroUsize::new(named.value)
+                .unwrap_or(defaults.other_agent_tasks_named),
             ..defaults
         }
     }
@@ -114,6 +126,7 @@ impl Default for Settings {
             check_findings_shown: DEFAULT_CHECK_FINDINGS_SHOWN,
             exports_at_once: DEFAULT_EXPORTS_AT_ONCE,
             kept_slugs_max: DEFAULT_KEPT_SLUGS_MAX,
+            other_agent_tasks_named: DEFAULT_OTHER_AGENT_TASKS_NAMED,
             request_reminder: DEFAULT_REQUEST_REMINDER,
             task_timers: TaskTimers::default(),
             upload_store_lifetime: DEFAULT_UPLOAD_STORE_LIFETIME,
@@ -162,6 +175,8 @@ const DEFAULT_EXPORTS_AT_ONCE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1
 // A build holds about 25 MiB, so more would crowd out the rest of the server.
 const EXPORTS_AT_ONCE_MAX: usize = 16;
 const DEFAULT_KEPT_SLUGS_MAX: NonZeroU32 = NonZeroU32::MIN.saturating_add(9);
+const DEFAULT_OTHER_AGENT_TASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4);
+const OTHER_AGENT_TASKS_NAMED_MAX: usize = 100;
 const DEFAULT_REQUEST_REMINDER: Duration = Duration::from_secs(4 * 3600);
 // A multipart write must finish before the one-day lifecycle and local orphan cleanup.
 const UPLOAD_STORE_LIFETIME_RANGE: RangeInclusive<Duration> =

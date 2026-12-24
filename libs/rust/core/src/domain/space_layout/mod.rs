@@ -16,6 +16,7 @@ use crate::{
 
 pub use purge::space_layout_purge_functions;
 pub use read::get_space_layout;
+pub(crate) use write::ago;
 pub use write::{LayoutSave, change_space_layout, change_space_template, restore_space_layout};
 
 mod purge;

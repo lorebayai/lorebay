@@ -10,7 +10,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_members::{AgentAdmission, AgentMembershipError, read_agent_admissions_in};
-use super::agent_session_tasks::{SessionStartMore, read_agent_session_start_tasks_in};
+use super::agent_session_tasks::{
+    OtherAgentTasks, SessionStartMore, add_other_agent_tasks, read_agent_session_start_tasks_in,
+};
 use super::agent_waiting::{AgentWaiting, SESSION_START_OPERATION, read_agent_waiting_in};
 use super::knowledge_part5::{
     KnowledgeMap, SessionRule, SpacePart5, build_space_part5_in_transaction,
@@ -23,7 +25,7 @@ use super::request_arrivals::{record_session_start_floor, record_session_start_f
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space_unlocked, refuse_membership};
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::{Space, SpaceError, SpaceIdentity, read_agent_session_start_spaces_in};
-use super::stored::{stored_id, stored_time};
+use super::stored::{require_stored_id, stored_id, stored_time};
 use super::task_access::TaskAccessError;
 use super::tenants::{NamespaceIdentity, TenantError, tenants_by_id};
 use super::{
@@ -105,6 +107,9 @@ pub struct SessionStart {
     pub pending: Vec<AgentAdmission>,
     pub tasks: Vec<NamespaceTaskSummary>,
     pub more: SessionStartMore,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_agent_tasks: Option<OtherAgentTasks>,
     pub waiting: AgentWaiting,
     pub space: SpaceIdentity,
     pub space_id: String,
@@ -757,10 +762,13 @@ async fn build_delivery_result(
     )
     .await
     .map_err(map_space_access_error)?;
-    let part5 =
+    let mut part5 =
         build_space_part5_in_transaction(tx, authorized.identity(tx).await?, personal_context)
             .await?;
     if !deliver_start {
+        if !posts {
+            add_other_agent_tasks((state, read_handle), caller, (&mut part5, space_id)).await?;
+        }
         return Ok(SessionDelivery::Context(Box::new(part5)));
     }
     let start =
@@ -841,6 +849,21 @@ async fn persist_delivery_mutation(
     Ok(inserted || changed || cleared_due)
 }
 
+fn session_binding(caller: &Caller, agent_id: &str) -> Result<SessionBinding, DeliveryError> {
+    let sign_in = caller
+        .agent_sign_in_id
+        .as_deref()
+        .ok_or(DeliveryError::NotFound)?;
+    Ok(SessionBinding {
+        connection: sign_in.to_owned(),
+        session: caller
+            .agent_session_key
+            .clone()
+            .unwrap_or_else(|| sign_in.to_owned()),
+        agent: agent_id.to_owned(),
+    })
+}
+
 async fn assemble_session_start_in(
     state: &LibraryState,
     handle: OperationHandle<'_>,
@@ -855,20 +878,14 @@ async fn assemble_session_start_in(
         .filter(|row| row.state == "pending")
         .collect();
     let db_now = super::live_database_now(handle.transaction()).await?;
-    let part2 = read_agent_session_start_tasks_in(state, handle, caller, db_now).await?;
+    // A sign-in that posts where others read learns nothing of what else its person runs.
+    let others_in = (!posts)
+        .then(|| require_stored_id(&part5.space.id))
+        .transpose()?;
+    let part2 =
+        read_agent_session_start_tasks_in(state, handle, caller, (db_now, others_in)).await?;
     let waiting = read_agent_waiting_in(state, handle, caller, posts, db_now).await?;
-    let sign_in = caller
-        .agent_sign_in_id
-        .as_deref()
-        .ok_or(DeliveryError::NotFound)?;
-    let binding = SessionBinding {
-        connection: sign_in.to_owned(),
-        session: caller
-            .agent_session_key
-            .clone()
-            .unwrap_or_else(|| sign_in.to_owned()),
-        agent: agent.id.clone(),
-    };
+    let binding = session_binding(caller, &agent.id)?;
     let tail = part5.text.expose();
     let text = match (part2.text.is_empty(), tail.is_empty()) {
         (true, true) => String::new(),
@@ -888,6 +905,7 @@ async fn assemble_session_start_in(
         pending,
         tasks: part2.tasks,
         more: part2.more,
+        other_agent_tasks: part2.other_agent_tasks,
         waiting: waiting.clone(),
         space_id: part5.space_id.unwrap_or_else(|| part5.space.id.clone()),
         space_instruction: part5.space_instruction.unwrap_or_default(),
