@@ -92,7 +92,7 @@ function waitingRecords(people: SpaceDataStoryProps["people"]) {
       const asker = [harbor, quill, lark][index % 3] ?? harbor;
       const by = {
         id: asker.id,
-        name: people === "long-names" ? longName(index + 1) : asker.name,
+        name: people === "long-names" ? longName((index % 3) + 1) : asker.name,
       };
       const key = `T-${String(20 + index)}`;
       const minutes = 2900 - index * 130;
@@ -183,8 +183,7 @@ export function SpaceDataStory({
     tone: `tint-${String(tool.tint)}` as "tint-1" | "tint-2" | "tint-3",
     sponsor: priya,
   }));
-  const [first, second, third] = agents;
-  if (!first || !second || !third) throw new Error("Three agents are needed.");
+  const first = requiredFixture(agents[0], "the first agent");
   const age = (minutes: number) => ({
     minutes,
     label: ageText(englishTranslator, minutes),
@@ -239,35 +238,22 @@ export function SpaceDataStory({
     agents: shows("At work now", Activity, {
       type: "agents",
       data: {
-        records: pending
-          ? []
-          : [
-              {
-                id: "T-21",
-                space,
-                agent: first,
-                state: "waiting",
-                waitingOn: dana,
-                age: age(180),
-                headline: asked(0).q,
-              },
-              {
-                id: "T-22",
-                space,
-                agent: second,
-                state: "working",
-                age: age(12),
-                headline: asked(3).q,
-              },
-              {
-                id: "T-23",
-                space,
-                agent: third,
-                state: "review",
-                age: age(95),
-                headline: asked(4).q,
-              },
-            ],
+        // Only the first request blocks its task; the others wait while their tasks go on.
+        records: records.slice(0, 5).map(({ request, agent }, index) => ({
+          id: request.target.objectKey ?? "",
+          space,
+          agent: agents.find(({ id }) => id === agent.id) ?? first,
+          ...(index === 0
+            ? { state: "waiting" as const, waitingOn: elena }
+            : {
+                state:
+                  request.kind === "Review"
+                    ? ("review" as const)
+                    : ("working" as const),
+              }),
+          age: age(index ? index * 40 : request.minutes),
+          headline: request.question,
+        })),
         viewer: elena,
         counts: pending ? undefined : { waiting: 1, working: 6, review: 1 },
         orders: ["group"],
@@ -324,6 +310,7 @@ export function SpaceDataStory({
           deliveredOn: "2026-11-23",
         })),
         today: overviewDay,
+        arrivals: false,
         readerId: elena.id,
         spaceId: space.id,
         orders: ["newest-delivered", "for-me-first"],
@@ -421,7 +408,7 @@ export function SpaceDataStory({
         namespace={namespace}
         spaceId={space.id}
         spaceSlug={space.id}
-        spaceRole={writes ? "contributor" : "viewer"}
+        spaceRole={writes ? "admin" : "viewer"}
         phone={phone}
         state="ready"
         title={space.name}
@@ -439,7 +426,7 @@ export function SpaceDataStory({
                     request,
                     person: recipient.id === elena.id ? "You" : recipient.name,
                     personId: recipient.id,
-                    canDecide: recipient.id !== elena.id,
+                    canDecide: true,
                     href: request.target.href,
                   })),
                   readerId: elena.id,

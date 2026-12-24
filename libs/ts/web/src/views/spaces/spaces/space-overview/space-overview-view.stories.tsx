@@ -434,17 +434,20 @@ export const PersonalFirstSpacePhone: Story = {
 export const WithoutGoals: Story = {
   name: "One space without goals",
   render: () => <SpaceDataStory />,
+  tags: ["rtl"],
 };
 
 export const WithoutGoalsPhone: Story = {
   name: "One space without goals on a phone",
   render: () => <SpaceDataStory phone />,
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const WaitingPanel: Story = {
   name: "One space, waiting on people open",
   render: () => <SpaceDataStory panel />,
+  tags: ["rtl"],
 };
 
 export const WaitingPanelPhone: Story = {
