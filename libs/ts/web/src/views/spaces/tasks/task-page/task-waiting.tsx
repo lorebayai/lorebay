@@ -4,6 +4,8 @@ import { longAge } from "../tasks-list/task-appearance";
 import { Button } from "@lorebay/ui/button";
 import { Dock } from "@lorebay/ui/dock";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { resolveHarness } from "@lorebay/ui/harness-logo";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { TaskLink as Link } from "./frame";
 import { Agent } from "@lorebay/ui/space-list";
@@ -294,7 +296,7 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
     lead: (
       <>
         {compactOtherParty ? (
-          (ask.name ?? ask.who)
+          <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
         ) : (
           <Name name={ask.who} label={ask.name} harness={ask.harness} />
         )}{" "}
@@ -330,6 +332,18 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
       />
     ) : undefined,
   };
+}
+
+// The mark beside this name is hidden, so the name says the tool.
+function MarkedName({ name, harness }: { name: string; harness?: string }) {
+  return (
+    <>
+      {name}
+      {harness && (
+        <VisuallyHidden>, {resolveHarness(harness).name}</VisuallyHidden>
+      )}
+    </>
+  );
 }
 
 function RecordWaitingMark({
@@ -405,7 +419,7 @@ export function currentAction(
     lead: (
       <>
         {view.embedded ? (
-          (ask.name ?? ask.who)
+          <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
         ) : (
           <Name name={ask.who} label={ask.name} harness={ask.harness} />
         )}{" "}

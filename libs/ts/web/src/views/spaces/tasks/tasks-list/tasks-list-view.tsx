@@ -79,6 +79,7 @@ import {
   TaskAgent,
   TaskMark,
   taskTone,
+  spokenAgent,
 } from "./task-appearance";
 import { ReviewTaskFold, TaskFold } from "./task-fold";
 import {
@@ -854,7 +855,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         title={
           <>
             <RecordTitle task={task} />
-            <VisuallyHidden> {task.agent}</VisuallyHidden>
+            <VisuallyHidden> {spokenAgent(task)}</VisuallyHidden>
           </>
         }
         reason={
@@ -1051,7 +1052,12 @@ function ScopedTasksList(props: TasksListViewProps) {
             {sample.map((task) => (
               <Row
                 key={task.key}
-                title={task.title}
+                title={
+                  <>
+                    {task.title}
+                    <VisuallyHidden> {spokenAgent(task)}</VisuallyHidden>
+                  </>
+                }
                 leading={<TaskAgent name={task.agent} {...task.agentInfo} />}
                 reason={task.reason}
                 status={statusWord(task, reader, readerId)}
