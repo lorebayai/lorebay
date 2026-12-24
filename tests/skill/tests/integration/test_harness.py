@@ -271,7 +271,7 @@ else:
 def _setup_circuit_home(
     root: Path, harness_name: str, agent_name: str, mcp_url: str, fake_cmd: Path,
 ) -> tuple[dict, Path]:
-    skill_path = REPO_ROOT / "skill" / "lorebay" / "SKILL.md"
+    skill_path = REPO_ROOT / "skill" / "skills" / "lorebay" / "SKILL.md"
     env = {"HOME": str(root), "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
     if harness_name == "claude":
         cfg_dir, data_dir = root / "claude-cfg", root / "claude-data"
@@ -824,7 +824,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
             fake_codex.chmod(0o700)
             home = {
                 "harness": "codex",
-                "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+                "skill": str(REPO_ROOT / "skill" / "skills" / "lorebay" / "SKILL.md"),
                 "command": [str(fake_codex)],
                 "environment": {
                     "HOME": str(root),
@@ -1098,7 +1098,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
                     runtime.mkdir()
                     live.state = {"requests": [], "post_requests": [], "members": [], "admit_agent": agent_name}
                     fake_cli, fake_cmd = root / "fake-cli.py", root / f"fake-{harness_name}.py"
-                    skill_path = REPO_ROOT / "skill" / "lorebay" / "SKILL.md"
+                    skill_path = REPO_ROOT / "skill" / "skills" / "lorebay" / "SKILL.md"
                     _write_fake_cli(fake_cli, origin)
                     _write_fake_circuit_harness(fake_cmd, harness_name, mcp_url, agent_name, skill_path)
                     home, circuit_path = _setup_circuit_home(root, harness_name, agent_name, mcp_url, fake_cmd)
@@ -1160,7 +1160,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
             fake_codex.chmod(0o700)
             home = {
                 "harness": "codex",
-                "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+                "skill": str(REPO_ROOT / "skill" / "skills" / "lorebay" / "SKILL.md"),
                 "command": [str(fake_codex)],
                 "environment": {
                     "HOME": str(root),
@@ -1210,7 +1210,7 @@ if not rollout.exists():
             fake_codex.chmod(0o700)
             home = {
                 "harness": "codex",
-                "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+                "skill": str(REPO_ROOT / "skill" / "skills" / "lorebay" / "SKILL.md"),
                 "command": [str(fake_codex)],
                 "environment": {
                     "HOME": str(root),
@@ -1266,7 +1266,7 @@ print(json.dumps({{"type": "item.completed", "item": {{"id": "item_5", "type": "
             fake_codex.chmod(0o700)
             home = {
                 "harness": "codex",
-                "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+                "skill": str(REPO_ROOT / "skill" / "skills" / "lorebay" / "SKILL.md"),
                 "command": [str(fake_codex)],
                 "environment": {
                     "HOME": str(root), "CODEX_HOME": str(codex_dir),
@@ -1378,7 +1378,8 @@ def _deployment(root, *harnesses, flags=()):
         homes = {"claude": {"agent": "A"}, "codex": {"agent": "C"}, "other": {"agent": "O"}}
         for name in harnesses:
             command, agent = root / f"fake-{name}.py", homes[name]["agent"]
-            _write_fake_circuit_harness(command, name, mcp, agent, REPO_ROOT / "skill" / "lorebay" / "SKILL.md")
+            skill = REPO_ROOT / "skill" / "skills" / "lorebay" / "SKILL.md"
+            _write_fake_circuit_harness(command, name, mcp, agent, skill)
             homes[name], _circuit = _setup_circuit_home(root, name, agent, mcp, command)
             homes[name]["command"].extend(flags)
         config = {
@@ -1485,7 +1486,7 @@ class CodexHookTimingTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fake = root / "codex.py"
-            skill = REPO_ROOT / "skill" / "lorebay" / "SKILL.md"
+            skill = REPO_ROOT / "skill" / "skills" / "lorebay" / "SKILL.md"
             _write_fake_circuit_harness(fake, "codex", "http://127.0.0.1:1/mcp/acme", "C", skill)
             home = {"harness": "codex", "command": [str(fake), "--never-completes"], "skill": str(skill),
                     "environment": {"HOME": str(root), "PATH": os.environ["PATH"]}}

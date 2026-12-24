@@ -10,7 +10,7 @@ tasks:
     inputs:
       - "**/*"
       - "/skill/hooks/**/*"
-      - "/skill/lorebay/SKILL.md"
+      - "/skill/skills/lorebay/SKILL.md"
     options:
       runFromWorkspaceRoot: true
   skill:
