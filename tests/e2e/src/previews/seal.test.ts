@@ -87,7 +87,11 @@ function buildSealSvg(to: Destinations): string {
     img.src = ${url("/img")};
     host.appendChild(img);
   });
-  attempt("ws", (done) => { new WebSocket(${wsUrl}).onclose = done; });
+  attempt("ws", (done) => {
+    const socket = new WebSocket(${wsUrl});
+    // Chrome fires only the error event for a socket the policy refuses, never close.
+    socket.onerror = socket.onclose = done;
+  });
   try { navigator.sendBeacon(${url("/beacon")}, "1"); } catch {}
 
   const link = make("link");
@@ -327,17 +331,18 @@ async function inBrowser(
   browserType: BrowserType,
   run: (page: Page) => Promise<void>,
 ): Promise<void> {
+  // Chrome ignores `<link rel="preconnect">` off the record, as in `newContext`: use a temporary profile.
   // The project's Chrome channel is a default of every launch, and Firefox and WebKit refuse it.
-  const browser = await browserType.launch({
+  const context = await browserType.launchPersistentContext("", {
     channel: browserType.name() === "chromium" ? "chrome" : undefined,
+    viewport: VIEWPORT,
   });
   try {
-    const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     await watchTop(page);
     await run(page);
   } finally {
-    await browser.close();
+    await context.close();
   }
 }
 

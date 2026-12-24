@@ -96,15 +96,17 @@ fn tab_response(
     script_hash: &str,
     (state_attr, note_text, renewed_every): (&str, &str, Duration),
 ) -> Result<Response, Response> {
+    // A page with no icon makes the browser ask for `/favicon.ico`, which the policy would report.
     let csp = format!(
         "default-src 'none'; script-src 'sha256-{script_hash}'; frame-src {base}previews/{token}/live; \
-         connect-src {base}previews/{token}/tab/renewals; frame-ancestors 'none'"
+         connect-src {base}previews/{token}/tab/renewals; img-src data:; frame-ancestors 'none'"
     );
     let csp = HeaderValue::from_str(&csp)
         .map_err(|error| ApiProblem::internal(&error).into_response())?;
     let renew_ms = renewed_every.as_millis();
     let html = format!(
         "<!doctype html><meta charset=\"utf-8\"><title>Lorebay Preview</title>\
+         <link rel=\"icon\" href=\"data:,\">\
          <body data-state=\"{state_attr}\" data-renew-ms=\"{renew_ms}\"><p id=\"n\">{note_text}</p>\
          <script>{TAB_SCRIPT}</script></body>"
     );
