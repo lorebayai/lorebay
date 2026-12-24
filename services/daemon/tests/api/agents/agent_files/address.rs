@@ -7,7 +7,7 @@ use sea_orm::sea_query::{Alias, Query};
 use serde_json::{Value, json};
 
 use super::helpers::{complete, register, registration};
-use crate::helpers::{Server, assert_problem, decode_claims, namespace_path, request};
+use crate::helpers::{Server, assert_problem, list_page, namespace_path, request};
 use crate::tasks::helpers::{SPACE, create, setup};
 
 #[tokio::test]
@@ -78,6 +78,8 @@ async fn upload_file_content_returns_unauthorized_when_store_is_expired() {
     let (server, _, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Expired address").await;
     let store = register(&server, &agent, &task, 4).await;
+    let address = store["upload"].as_str().unwrap();
+    assert_eq!(part(&server, address).await.status(), StatusCode::OK);
     let database = server.open_database().await;
     let past: DateTimeUtc = (SystemTime::now() - Duration::from_secs(60)).into();
     database
@@ -90,18 +92,18 @@ async fn upload_file_content_returns_unauthorized_when_store_is_expired() {
         .await
         .unwrap();
     database.close().await.unwrap();
-    assert_refused(part(&server, store["upload"].as_str().unwrap()).await).await;
+    assert_refused(part(&server, address).await).await;
     server.stop().await;
 }
 
 #[tokio::test]
-async fn upload_file_content_returns_unauthorized_when_sign_in_is_disconnected() {
+async fn upload_file_content_returns_unauthorized_when_agent_is_disconnected() {
     let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Ended sign-in").await;
+    let task = create(&server, &agent, SPACE, "Disconnected agent").await;
     let store = register(&server, &agent, &task, 4).await;
-    let claims = decode_claims(agent["access_token"].as_str().unwrap());
-    let sign_in = claims["sid"].as_str().unwrap();
-    let path = namespace_path(&format!("/sign-ins/{sign_in}/disconnect"));
+    let agents = list_page(&server, &person, &namespace_path("/agents"), &[]).await;
+    let id = agents["items"][0]["id"].as_str().unwrap();
+    let path = namespace_path(&format!("/agents/{id}/disconnect"));
     let confirm = json!({"confirm":true});
     let disconnected = request(&server, &person, Method::POST, &path, confirm).await;
     assert_eq!(disconnected.status(), StatusCode::OK);
