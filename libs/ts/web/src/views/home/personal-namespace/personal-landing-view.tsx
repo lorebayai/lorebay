@@ -97,6 +97,7 @@ function PersonalContent(props: PersonalLandingProps) {
       ) : (
         <FrameOfflineNotice />
       )}
+      {props.inboxBanner}
       {personalSpaces ? (
         filled(props.emptyCard) ? (
           props.emptyCard
@@ -112,7 +113,8 @@ function PersonalContent(props: PersonalLandingProps) {
               props.onCreateSpace && (
                 <Button
                   size={phone ? "touch" : "lg"}
-                  variant="primary"
+                  // The banner holds the view's one primary action.
+                  variant={props.inboxBanner ? "secondary" : "primary"}
                   disabled={offline}
                   onClick={props.onCreateSpace}
                 >
