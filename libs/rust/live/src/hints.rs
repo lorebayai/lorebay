@@ -18,7 +18,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 pub const LIVE_HINTS_CONSUMER: &str = "live_hints";
-pub const LIVE_HINTS_HANDLER_VERSION: i32 = 1;
+pub const LIVE_HINTS_HANDLER_VERSION: i32 = 2;
 pub const LIVE_HINTS_LEASE: LeaseKey = LeaseKey::new(5);
 /// A holder further behind than this skips to the head and resyncs every stream.
 pub const LIVE_HINTS_SKIP_AFTER: Duration = Duration::from_secs(1);
