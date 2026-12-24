@@ -293,6 +293,11 @@ def _write_claude_connections(folder: Path, connections: dict[str, str]) -> None
     (folder / ".claude.json").write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
 
 
+def _write_claude_sign_in(folder: Path, name: str, mcp_url: str, token: str) -> None:
+    entry = {"serverName": name, "serverUrl": mcp_url, "accessToken": token}
+    (folder / ".credentials.json").write_text(json.dumps({"mcpOAuth": {f"{name}|abc": entry}}), encoding="utf-8")
+
+
 def _setup_claude_env(root: Path, mcp_url: str, token: str | None = "tok-claude-secret") -> tuple[dict[str, str], Path]:
     _test_server_urls.add(mcp_url)
     cfg_dir = root / "claude-cfg"
@@ -301,18 +306,7 @@ def _setup_claude_env(root: Path, mcp_url: str, token: str | None = "tok-claude-
     data_dir.mkdir(parents=True, exist_ok=True)
     _write_claude_connections(cfg_dir, {CLAUDE_CONNECTION: mcp_url})
     if token is not None:
-        (cfg_dir / ".credentials.json").write_text(
-            json.dumps({
-                "mcpOAuth": {
-                    f"{CLAUDE_CONNECTION}|abc": {
-                        "serverName": CLAUDE_CONNECTION,
-                        "serverUrl": mcp_url,
-                        "accessToken": token,
-                    }
-                }
-            }),
-            encoding="utf-8",
-        )
+        _write_claude_sign_in(cfg_dir, CLAUDE_CONNECTION, mcp_url, token)
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(root),
@@ -5241,17 +5235,20 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             beta = url.replace("acme", "beta")
             env, state_dir = _setup_claude_env(Path(tmp), url)
             _seed_session("claude", state_dir, "s1", url, tasks={"t-1": {"key": "T-1", "state": "working"}})
-            # A kept renewal token is sent without any sign-in.
+            # A kept renewal token works without a valid access token, so only the worker's own checks hold it back.
             kept = {"version": 1, "servers": {url: {"token": "lbr_kept", "sign_in_id": "sign-in-1", "generation": 1}}}
             _state_file("claude", state_dir, "renewal").write_text(json.dumps(kept), encoding="utf-8")
-            for label, connections, sent in (
-                ("two organizations", {CLAUDE_CONNECTION: url, "lorebay-beta": beta}, 0),
-                ("another address", {CLAUDE_CONNECTION: beta}, 0),
-                ("its own address", {CLAUDE_CONNECTION: url}, 1),
+            cfg_dir = Path(env["CLAUDE_CONFIG_DIR"])
+            for label, connections, signed_in, sent in (
+                ("two organizations", {CLAUDE_CONNECTION: url, "lorebay-beta": beta}, CLAUDE_CONNECTION, 0),
+                ("another address", {CLAUDE_CONNECTION: beta}, CLAUDE_CONNECTION, 0),
+                ("no sign-in under its name", {CLAUDE_CONNECTION: url}, "plugin:lorebay:lorebay", 0),
+                ("its own address", {CLAUDE_CONNECTION: url}, CLAUDE_CONNECTION, 1),
             ):
                 with self.subTest(label):
                     server.state["claim_renewals_requests"].clear()
-                    _write_claude_connections(Path(env["CLAUDE_CONFIG_DIR"]), connections)
+                    _write_claude_connections(cfg_dir, connections)
+                    _write_claude_sign_in(cfg_dir, signed_in, url, "tok-claude-secret")
                     subprocess.run([str(RUN_SH), "renew-session", "claude", "s1", url], env=env, timeout=10.0, check=True)
                     self.assertEqual(len(server.state["claim_renewals_requests"]), sent)
 

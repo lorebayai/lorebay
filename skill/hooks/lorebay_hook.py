@@ -3489,6 +3489,12 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                 task_items = task_items[idx:] + task_items[:idx]
                 break
 
+    access_token = read_access_token(harness, mcp_url)
+    # A kept renewal token outlives its sign-in: without one stored for this connection, send nothing.
+    if harness in ("claude", "codex") and not access_token:
+        _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=True)
+        return 0
+
     pass_deadline = _PROCESS_START + RENEWAL_IN_FLIGHT_SECONDS
     ssl_ctx = build_ssl_context()
     discovery_deadline = min(pass_deadline, time.monotonic() + REQUEST_DEADLINE_SECONDS)
@@ -3508,7 +3514,6 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     renewal_entry = _read_renewal_entry(paths["renewal"], mcp_url)
     renewal_token = _nonempty_str(renewal_entry.get("token")) if renewal_entry else None
     renewal_sid = _nonempty_str(renewal_entry.get("sign_in_id")) if renewal_entry else None
-    access_token = read_access_token(harness, mcp_url)
     current_sid = _jwt_claim(access_token, "sid") if access_token else None
 
     if not renewal_token or (current_sid is not None and renewal_sid != current_sid):
