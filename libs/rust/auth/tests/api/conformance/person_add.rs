@@ -21,8 +21,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    TestDatabase, auth_request, auth_request_on_listener, auth_request_with_headers, cli_sign_in,
-    create_browser_session, response_json, token, with_database,
+    TestDatabase, agent_sign_in, auth_request, auth_request_on_listener, auth_request_with_headers,
+    cli_sign_in, create_browser_session, response_json, token, with_database,
 };
 use super::driver::IdentityDriver;
 
@@ -651,6 +651,32 @@ async fn add_person_refuses_unfinished_account_of_another_org() -> Result<()> {
         )
         .await?;
         assert_eq!(stopped.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        for (body, status, code) in [
+            (
+                json!({"name": "Lee Park"}),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "person.username_required",
+            ),
+            (
+                json!({"name": "Lee Park", "id": "lee"}),
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
+            ),
+        ] {
+            let hidden = response_json(
+                auth_request(
+                    &state,
+                    Method::POST,
+                    "/namespaces/acme/people",
+                    body,
+                    Some(token(&alice)?),
+                )
+                .await?,
+                status,
+            )
+            .await?;
+            assert_eq!(hidden["code"], code);
+        }
         let bob = create_browser_session(&state, "bob").await?;
         let refused = response_json(
             auth_request(
@@ -747,6 +773,20 @@ async fn add_person_follows_org_id_when_slug_moved() -> Result<()> {
     .await
 }
 
+async fn assert_add_refusal(
+    state: &AuthState,
+    (path, body, bearer): (&str, Value, &str),
+    (status, code): (StatusCode, &str),
+) -> Result<()> {
+    let problem = response_json(
+        auth_request(state, Method::POST, path, body, Some(bearer)).await?,
+        status,
+    )
+    .await?;
+    assert_eq!(problem["code"], code, "{path}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn add_person_refuses_with_documented_code() -> Result<()> {
     with_database(async |db| {
@@ -786,14 +826,17 @@ async fn add_person_refuses_with_documented_code() -> Result<()> {
             ),
         ];
         for (path, body, status, code) in cases {
-            let problem = response_json(
-                auth_request(orgs.state(), Method::POST, path, body, Some(bearer)).await?,
-                status,
-            )
-            .await?;
-            assert_eq!(problem["code"], code, "{path}");
+            assert_add_refusal(orgs.state(), (path, body, bearer), (status, code)).await?;
         }
-        Ok(())
+        let cli = cli_sign_in(orgs.state(), "bob").await?;
+        let (_, agent) = agent_sign_in(orgs.state(), token(&cli)?, "Scribe").await?;
+        let body = json!({"name": "Lee", "username": "lee"});
+        assert_add_refusal(
+            orgs.state(),
+            ("/namespaces/studio/people", body, token(&agent)?),
+            (StatusCode::FORBIDDEN, "caller.person_only"),
+        )
+        .await
     })
     .await
 }
