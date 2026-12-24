@@ -293,11 +293,8 @@ export function EntryHistory({
           key={item.n}
           leading={<Icon icon={FileText} />}
           title={`v${String(item.n)}`}
-          reason={
-            <span className={css.versionReason}>
-              {versionWords(item)} · {item.date}
-            </span>
-          }
+          reason={`${versionWords(item)} · ${item.date}`}
+          wholeReason
           status={
             item.kind === "removed"
               ? "Removed"

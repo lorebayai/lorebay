@@ -55,13 +55,6 @@
   gap: var(--space-sm);
 }
 
-/* The shared row cuts this line to one; a version's writer and approval must show whole. */
-.versionReason {
-  display: block;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
 .historyPaper {
   display: grid;
   min-inline-size: 0;
