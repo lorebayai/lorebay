@@ -75,7 +75,8 @@ intent and complete results. Newcomer installation from `skill/README.md` stays 
 Paths in the suite JSON and server JSON are absolute. Home, lock,
 installed skill and output paths stay outside the checkout. CLI and authority
 paths may point at an installation or checkout. Values below are placeholders.
-Each harness home must name its Lorebay MCP server `lorebay`.
+Claude Code's home names its Lorebay MCP server `lorebay-` and the org's slug,
+Codex homes name it `lorebay`.
 
 | Key | Value |
 | --- | --- |

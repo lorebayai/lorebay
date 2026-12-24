@@ -480,10 +480,8 @@ class Harness:
                     "exit_code": event.get("exit_code"),
                 })
         if event.get("type") == "system" and event.get("subtype") == "init":
-            for prefix in ("mcp__plugin_lorebay_lorebay__", "mcp__lorebay__"):
-                self.tools.update(
-                    name.removeprefix(prefix) for name in event.get("tools", []) if name.startswith(prefix)
-                )
+            matches = (re.match(r"mcp__lorebay-[a-z0-9-]+__(.+)", name) for name in event.get("tools", []))
+            self.tools.update(match[1] for match in matches if match)
         raw = json.dumps(event)
         item = event.get("item")
         if not isinstance(item, dict):
