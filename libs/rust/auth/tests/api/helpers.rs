@@ -1638,6 +1638,7 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
                 "/me/identities",
                 list_identities_route().merge(add_identity_route()),
             )
+            .route("/me/account", lorebay_auth::create_account_route())
             .route("/me/password", password_route())
             .route("/me/identities/{identity}", remove_identity_route())
             .route(

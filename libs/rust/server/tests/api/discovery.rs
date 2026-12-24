@@ -213,6 +213,8 @@ fn refuse<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T>> {
 pub(super) struct ShownLimits {
     pub(super) private_space_limit: Option<u64>,
     pub(super) member_calls: Option<Arc<MemberCalls>>,
+    /// Once set, its refusal answers every write and it answers every preview.
+    pub(super) refusing: OnceLock<Preview>,
 }
 
 #[derive(Default)]
@@ -267,6 +269,13 @@ impl Entitlements for ShownLimits {
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
         Box::pin(async move {
+            if let Some(refusal) = self
+                .refusing
+                .get()
+                .and_then(|preview| preview.refusal.clone())
+            {
+                return Ok(Allowance::Refused(refusal));
+            }
             if ask.operation == WriteOperation::AddMember
                 && let Some(calls) = &self.member_calls
             {
@@ -300,6 +309,9 @@ impl Entitlements for ShownLimits {
                 (true, true) => &[WriteOperation::ChangeSpace, WriteOperation::AddMember],
                 (true, false) => &[WriteOperation::ChangeSpace],
                 (false, true) => &[WriteOperation::AddMember],
+                (false, false) if self.refusing.get().is_some() => {
+                    &[WriteOperation::CreateSpace, WriteOperation::RemovePerson]
+                }
                 (false, false) => &[],
             },
         }
@@ -318,7 +330,10 @@ impl Entitlements for ShownLimits {
         connection: &'a DatabaseExecutor<'a>,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Preview>> {
-        AllowAll.preview(connection, ask)
+        match self.refusing.get() {
+            Some(preview) => Box::pin(ready(Ok(preview.clone()))),
+            None => AllowAll.preview(connection, ask),
+        }
     }
 
     fn check_store<'a>(

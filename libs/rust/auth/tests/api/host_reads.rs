@@ -1,33 +1,27 @@
 use std::collections::HashSet;
-use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use axum::Router;
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{Method, StatusCode};
 use chrono::Utc;
 use lorebay_auth::{
     AccountInbound, AccountPersonState, Config, DatabaseAccounts, NewSetupLink, OrgRole,
     SETUP_LINK_LIFETIME, account_address_in, account_language_in, account_people_in,
-    create_account_route, create_setup_link, delete_account, delete_org_tenant,
-    person_identities_in, tenant_kind_in,
+    create_setup_link, delete_account, delete_org_tenant, person_identities_in, tenant_kind_in,
 };
 use lorebay_core::{TenantKind, remove_person};
 use lorebay_database::begin_read;
-use lorebay_http::{ClientIp, ListenerKind, ProblemSettings, apply_problems};
 use lorebay_messages::{AccountLanguage, Locale};
-use lorebay_problem::ExitCodes;
 use lorebay_types::{Released, Secret, Surface};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::json;
-use tower::ServiceExt;
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, default_bases, past_org_id, person_id_in, response_json, until, with_database,
+    AuthHarness, auth_request_with_headers, default_bases, past_org_id, person_id_in,
+    response_json, until, with_database,
 };
 
 #[tokio::test]
@@ -137,38 +131,22 @@ async fn sign_up_keeps_detected_language() -> Result<()> {
         h.configure(config.build(), accounts, vec![]).await?;
         let released = Released::builder().surfaces(HashSet::from([Surface("sign_in")]));
         let auth = h.with_released(&h.state, released.build())?;
-        let router = apply_problems(
-            Router::new()
-                .route("/me/account", create_account_route())
-                .with_state(auth.clone()),
-            ProblemSettings::builder()
-                .host("Lorebay")
-                .exit_codes(ExitCodes::Include)
-                .build(),
-        );
 
         for (username, asked, detected) in
             [("ada", "en-GB", Some(Locale::ENGLISH)), ("bob", "", None)]
         {
             let offer = NewSetupLink::builder().tenant_id(org).role(OrgRole::Member);
-            let link =
-                create_setup_link(&auth, offer.lifetime(SETUP_LINK_LIFETIME).build()).await?;
+            let offer = offer.lifetime(SETUP_LINK_LIFETIME).build();
             let body = json!({
-                "code": link.code, "email": format!("{username}@example.com"), "name": username,
-                "password": "café station password", "time_zone": "Asia/Seoul",
-                "username": username
+                "code": create_setup_link(&auth, offer).await?.code, "username": username,
+                "email": format!("{username}@example.com"), "name": username,
+                "password": "café station password", "time_zone": "Asia/Seoul"
             });
-            let request = Request::post("/me/account")
-                .extension(ListenerKind::Internal)
-                .extension(ClientIp(IpAddr::V4(Ipv4Addr::LOCALHOST)))
-                .header("content-type", "application/json")
-                .header(
-                    "lorebay-device",
-                    "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
-                )
-                .header("accept-language", asked)
-                .body(Body::from(body.to_string()))?;
-            response_json(router.clone().oneshot(request).await?, StatusCode::CREATED).await?;
+            let device = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+            let headers = [("accept-language", asked), ("lorebay-device", device)];
+            let request = (Method::POST, "/me/account");
+            let created = auth_request_with_headers(&auth, request, body, None, &headers).await?;
+            response_json(created, StatusCode::CREATED).await?;
 
             let account = h.account_id_from_records(&h.personal_tenant(username).await?.id)?;
             let kept = account_language_in(h.state.database.connection(), account).await?;

@@ -1,31 +1,22 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::Result;
 use axum::Router;
 use axum::routing::get;
-use chrono::{DateTime, Utc};
-use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, ready};
 use lorebay_config::Checks;
-use lorebay_core::{
-    AllowAll, Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject,
-    Preview, Refusal, RefusalKind, StorageOrigin, StoreAsk, WriteAsk, WriteOperation,
-};
+use lorebay_core::{Preview, Refusal, RefusalKind};
 use lorebay_http::ProblemResponse;
 use lorebay_messages::{HostCatalogs, message};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_server::{
     HostRoute, Listener, Server, ServerAdmin, ServerError, ServerListeners, catalogs,
 };
-use sea_orm::{DatabaseExecutor, DatabaseTransaction};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
-use uuid::Uuid;
 
 use crate::auth_boundary::{mounted_body, mounted_request};
+use crate::discovery::ShownLimits;
 use crate::helpers::{
     Fixture, browser_session, json_call, oauth_agent_connection, sign_in_config,
     users_file_builder, write_users_file,
@@ -66,102 +57,16 @@ const REPEATING_HOST: HostCatalogs = HostCatalogs {
     catalogs: &[&messages::REPEATED],
 };
 
-/// Refuses new spaces and people removals in the Host's own words, once armed.
-#[derive(Default)]
-struct KeptPeople {
-    armed: AtomicBool,
-}
-
-impl KeptPeople {
-    fn refusal() -> Refusal {
-        Refusal::builder()
-            .kind(RefusalKind::Rule)
-            .code("ref.kept")
-            .sentence(message!(messages, "ref-kept"))
-            .build()
-    }
-}
-
-impl Entitlements for KeptPeople {
-    fn allow<'a>(
-        &'a self,
-        _: &'a DatabaseTransaction,
-        _: &'a WriteAsk<'a>,
-    ) -> BoxFuture<'a, Result<Allowance>> {
-        let allowance = if self.armed.load(Ordering::SeqCst) {
-            Allowance::Refused(Self::refusal())
-        } else {
-            Allowance::Allowed
-        };
-        ready(Ok(allowance)).boxed()
-    }
-
-    fn audit_enabled<'a>(
-        &'a self,
-        connection: &'a DatabaseExecutor<'a>,
-        tenant_id: Uuid,
-        at: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<bool>> {
-        AllowAll.audit_enabled(connection, tenant_id, at)
-    }
-
-    fn capabilities(&self) -> EntitlementsCapabilities {
-        EntitlementsCapabilities {
-            limits_shown: false,
-            operations: &[WriteOperation::CreateSpace, WriteOperation::RemovePerson],
-        }
-    }
-
-    fn limits<'a>(
-        &'a self,
-        connection: &'a DatabaseExecutor<'a>,
-        subject: LimitSubject<'a>,
-    ) -> BoxFuture<'a, Result<Vec<Limit>>> {
-        AllowAll.limits(connection, subject)
-    }
-
-    fn preview<'a>(
-        &'a self,
-        _: &'a DatabaseExecutor<'a>,
-        ask: &'a WriteAsk<'a>,
-    ) -> BoxFuture<'a, Result<Preview>> {
-        let preview = if ask.operation == WriteOperation::RemovePerson {
-            Preview::builder()
-                .lines(vec![message!(messages, "ref-kept-files")])
-                .refusal(Some(Self::refusal()))
-                .build()
-        } else {
-            Preview::default()
-        };
-        ready(Ok(preview)).boxed()
-    }
-
-    fn check_store<'a>(
-        &'a self,
-        transaction: &'a DatabaseTransaction,
-        store: &'a StoreAsk<'a>,
-    ) -> BoxFuture<'a, Result<Allowance>> {
-        AllowAll.check_store(transaction, store)
-    }
-
-    fn settle_store<'a>(
-        &'a self,
-        transaction: &'a DatabaseTransaction,
-        store_id: Uuid,
-        size: Option<u64>,
-        origin: StorageOrigin,
-    ) -> BoxFuture<'a, Result<()>> {
-        AllowAll.settle_store(transaction, store_id, size, origin)
-    }
-
-    fn free_bytes<'a>(
-        &'a self,
-        transaction: &'a DatabaseTransaction,
-        freed: &'a [FreedBytes],
-        origin: StorageOrigin,
-    ) -> BoxFuture<'a, Result<()>> {
-        AllowAll.free_bytes(transaction, freed, origin)
-    }
+/// A Host port's preview line and refusal, in its own catalog's words.
+fn kept() -> Preview {
+    let refusal = Refusal::builder()
+        .kind(RefusalKind::Rule)
+        .code("ref.kept")
+        .sentence(message!(messages, "ref-kept"));
+    Preview::builder()
+        .lines(vec![message!(messages, "ref-kept-files")])
+        .refusal(Some(refusal.build()))
+        .build()
 }
 
 #[tokio::test]
@@ -177,8 +82,8 @@ async fn host_port_refusal_follows_request() {
         .unwrap();
     // People from a Users file can't be removed.
     fixture.config.users_file = None;
-    let host = Arc::new(KeptPeople::default());
-    host.armed.store(true, Ordering::SeqCst);
+    let host = Arc::new(ShownLimits::default());
+    host.refusing.set(kept()).unwrap();
     let builder = Server::builder(fixture.config.clone())
         .catalogs(HOST)
         .entitlements(host);
@@ -188,10 +93,8 @@ async fn host_port_refusal_follows_request() {
     let people = json_call(public, list, &alice, Value::Null, 200).await;
     let items = people["items"].as_array().unwrap();
     let bob = items.iter().find(|person| person["username"] == "bob");
-    let path = format!(
-        "/api/v1/namespaces/team/people/{}",
-        bob.unwrap()["id"].as_str().unwrap()
-    );
+    let id = bob.unwrap()["id"].as_str().unwrap();
+    let path = format!("/api/v1/namespaces/team/people/{id}");
     let asked = format!("Authorization: Bearer {alice}\r\nAccept-Language: qaa\r\n");
 
     let preview = request_headers(public, "DELETE", &path, "", &asked).await;
@@ -213,7 +116,7 @@ async fn host_port_refusal_is_english_over_mcp() {
     configure(&mut fixture.config);
     let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
     fixture.config.users_file = Some(users);
-    let host = Arc::new(KeptPeople::default());
+    let host = Arc::new(ShownLimits::default());
     let builder = users_file_builder(fixture.config.clone())
         .catalogs(HOST)
         .entitlements(host.clone());
@@ -226,18 +129,14 @@ async fn host_port_refusal_is_english_over_mcp() {
     let path = format!("{spaces}/team/join-prompt?tool=claude-code");
     let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
     let agent = oauth_agent_connection((public, internal), &alice, &prompt, "Claude Code").await;
-    host.armed.store(true, Ordering::SeqCst);
+    host.refusing.set(kept()).unwrap();
 
     let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
         "name":"create_space","arguments":{"name":"Plans","agent_name":"Harbor"}}});
-    let headers = "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Protocol-Version: 2025-03-26\r\nMcp-Method: tools/call\r\nAccept-Language: qaa\r\n";
-    let request = (
-        "POST",
-        "/mcp/team",
-        Some(&*agent),
-        headers,
-        &*call.to_string(),
-    );
+    let headers = "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+        Mcp-Protocol-Version: 2025-03-26\r\nMcp-Method: tools/call\r\nAccept-Language: qaa\r\n";
+    let body = call.to_string();
+    let request = ("POST", "/mcp/team", Some(&*agent), headers, &*body);
     let refused = mounted_request(public, request).await;
 
     assert!(refused.contains("People stay here."), "{refused}");

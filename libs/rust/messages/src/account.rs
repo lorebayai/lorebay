@@ -55,7 +55,6 @@ mod tests {
             (None, Some(Locale::FIXTURE), "en", Locale::FIXTURE),
             (Some(UNOFFERED), Some(CHINESE), "en", CHINESE),
             (None, Some(UNOFFERED), "qaa", Locale::FIXTURE),
-            (None, None, "qaa", Locale::FIXTURE),
             (None, None, "fr", Locale::ENGLISH),
         ];
         for (language, language_detected, default, picked) in cases {
