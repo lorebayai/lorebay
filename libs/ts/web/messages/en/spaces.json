@@ -9,5 +9,8 @@
     "admin": "Admin",
     "contributor": "Contributor",
     "viewer": "Viewer"
+  },
+  "overview": {
+    "seeAllInFeed": "See all in Feed"
   }
 }
