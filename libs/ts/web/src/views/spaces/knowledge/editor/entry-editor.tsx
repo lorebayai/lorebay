@@ -28,11 +28,13 @@ import { useId, useRef, useState } from "react";
 import {
   cleanPaste,
   customFolderPathSegments,
+  draftChanges,
   hasDraftChanges,
   sameEntryPath,
   sameFolderPaths,
   slugifyKnowledgeSegment,
   ruleImpact,
+  rebaseDraft,
   ruleNote,
   type Draft,
   type EntryParts,
@@ -61,6 +63,15 @@ function conflictFields(initial: Draft, latest: EntryParts) {
   ];
 }
 
+// The words a part takes in the sentence; a diff field's label is the same word.
+const partNames = {
+  name: "title",
+  summary: "summary",
+  rule: "kind",
+  folder: "folder",
+  body: "text",
+} as const;
+
 function ConflictSection({
   conflict: { latest, who, date },
   initial,
@@ -79,6 +90,13 @@ function ConflictSection({
   const bodyChanged = diffMarkdown(initial.body, latest.body).some(
     ({ kind }) => kind !== "unchanged",
   );
+  const kept = rebaseDraft(draft, initial, latest, true);
+  const theirs = draftChanges(kept.base, initial);
+  const mine = draftChanges(kept.draft, kept.base);
+  const lost = (Object.keys(partNames) as (keyof typeof partNames)[]).filter(
+    (part) => theirs[part] && mine[part],
+  );
+  const lostWords: string[] = lost.map((part) => partNames[part]);
   return (
     <section
       className={css.conflict}
@@ -118,6 +136,54 @@ function ConflictSection({
           A new version is in force. Its path, title, summary, kind and body
           read as you opened them.
         </p>
+      )}
+      {lost.length > 0 ? (
+        <>
+          <p>
+            You both changed the{" "}
+            {new Intl.ListFormat("en-US").format(lostWords)}. Keeping your draft
+            leaves out what’s marked below.
+          </p>
+          <DiffView
+            path={draft.folder}
+            title={draft.name}
+            header="legend"
+            surface="embedded"
+            className={css.conflictDiff}
+            changes={[
+              {
+                byline: null,
+                fields: [
+                  ...conflictFields(kept.base, {
+                    ...kept.draft,
+                    path: latest.path,
+                    rule: Boolean(kept.draft.rule),
+                  }).filter(({ label }) =>
+                    lostWords.includes(label.toLowerCase()),
+                  ),
+                  ...(lost.includes("folder")
+                    ? [
+                        {
+                          label: "Folder",
+                          before: latest.folder,
+                          after: kept.draft.folder,
+                        },
+                      ]
+                    : []),
+                ],
+                body: lost.includes("body")
+                  ? { before: latest.body, after: kept.draft.body }
+                  : undefined,
+              },
+            ]}
+          />
+        </>
+      ) : (
+        (fields.length > 0 || bodyChanged) && (
+          <p>
+            Keeping your draft keeps {who ? `${who}’s` : "the new"} changes too.
+          </p>
+        )
       )}
       <div className={css.decisionActions} data-phone={phone || undefined}>
         <Button
