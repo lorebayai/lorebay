@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{change_account_stop, org_person_account};
-use lorebay_core::{ChangeConsumer, Event, LibraryState};
+use lorebay_core::{ChangeConsumer, Event, LibraryState, PERSON_ADDED, PERSON_REMOVED};
 use sea_orm::DatabaseTransaction;
 
 #[derive(Default)]
@@ -33,9 +33,9 @@ impl ChangeConsumer for AccountStopConsumer {
     ) -> BoxFuture<'a, Result<()>> {
         async move {
             for event in events {
-                let stopped = match (event.operation.as_str(), event.kind.as_str()) {
-                    ("RemovePerson", "person.removed") => true,
-                    ("AddPerson", "person.added") => false,
+                let stopped = match event.kind.as_str() {
+                    kind if kind == PERSON_REMOVED.name => true,
+                    kind if kind == PERSON_ADDED.name => false,
                     _ => continue,
                 };
                 let Some(tenant_id) = event.tenant_id else {
