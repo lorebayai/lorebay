@@ -26,7 +26,7 @@ that uses SeaORM.
   order. Each migration is one file named
   `mYYYYMMDD_<nn>_<verb>_<subject>.rs`, where `<nn>` keeps one zero-padded
   width across the set and the subject is the table or domain it creates,
-  such as `m20261201_01_create_tenancy.rs`.
+  such as `m20261201_01_create_tenants.rs`.
 - `src/entity/` holds the generated entities, one file per table.
 - `src/repository/<table>.rs` holds one table's repository, such as
   `src/repository/stories.rs`.

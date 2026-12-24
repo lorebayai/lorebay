@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 
 mod identifiers;
-mod m20261201_01_create_tenancy;
+mod m20261201_01_create_tenants;
 mod m20261201_03_create_spaces;
 mod m20261201_04_create_goals;
 mod m20261201_05_create_tasks;
@@ -20,7 +20,7 @@ mod m20261201_24_create_search;
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
-        Box::new(m20261201_01_create_tenancy::Migration),
+        Box::new(m20261201_01_create_tenants::Migration),
         Box::new(m20261201_03_create_spaces::Migration),
         Box::new(m20261201_04_create_goals::Migration),
         Box::new(m20261201_05_create_tasks::Migration),
