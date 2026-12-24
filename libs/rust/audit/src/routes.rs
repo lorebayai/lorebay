@@ -30,8 +30,8 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use crate::entries::is_possible_kind;
 use crate::export::{CsvFilter, csv_export_response};
 use crate::present::{
-    AuditActor, AuditEventItem, AuditEventsPage, AuditNamedId, AuditPerson, AuditSpace,
-    AuditTarget, HiddenAuditEvents, hydrate_audit_items,
+    AuditActor, AuditAgent, AuditEventItem, AuditEventsPage, AuditNamedId, AuditPerson, AuditSpace,
+    AuditTarget, HiddenAuditEvents, add_agent_marks, hydrate_audit_items,
 };
 use crate::{
     AuditCursor, AuditQuery, AuditUpperBound, count_hidden_audit_entries, list_audit_entries,
@@ -64,6 +64,7 @@ pub fn openapi() -> Document {
         AuditEventItem,
         AuditActor,
         AuditNamedId,
+        AuditAgent,
         AuditPerson,
         AuditTarget,
         AuditSpace,
@@ -232,7 +233,7 @@ async fn json_page_response(
     )
     .await
     {
-        Ok(context) => read_authorized_page(&tx, &context, page, query).await,
+        Ok(context) => read_authorized_page(auth, &tx, &context, page, query).await,
         Err(error) => Err(space_problem(error).into_response()),
     };
     if let Err(error) = tx.commit().await
@@ -249,6 +250,7 @@ async fn json_page_response(
 }
 
 async fn read_authorized_page(
+    auth: &AuthState,
     tx: &sea_orm::DatabaseTransaction,
     context: &AuditContext,
     page: &PageQuery,
@@ -268,22 +270,22 @@ async fn read_authorized_page(
         after: after.clone(),
         limit: u64::from(page.limit()),
     };
-    read_json_page(tx, context, &audit_query, after.is_none(), &binding)
+    read_json_page(auth, tx, context, &audit_query, &binding)
         .await
         .map_err(IntoResponse::into_response)
 }
 
 async fn read_json_page(
+    auth: &AuthState,
     tx: &sea_orm::DatabaseTransaction,
     context: &AuditContext,
     query: &AuditQuery<'_>,
-    first_page: bool,
     binding: &CursorBinding,
 ) -> Result<AuditEventsPage, AuthProblem> {
     let page = list_audit_entries(tx, query)
         .await
         .map_err(|error| internal(&error, "list audit entries"))?;
-    let hidden = if first_page {
+    let hidden = if query.after.is_none() {
         let counts = count_hidden_audit_entries(tx, query)
             .await
             .map_err(|error| internal(&error, "count hidden audit entries"))?;
@@ -294,9 +296,12 @@ async fn read_json_page(
     } else {
         None
     };
-    let items = hydrate_audit_items(tx, context, &page.items)
+    let mut items = hydrate_audit_items(tx, context, &page.items)
         .await
         .map_err(|error| internal(&error, "hydrate audit entries"))?;
+    add_agent_marks(auth, tx, context.tenant_id, &page.items, &mut items)
+        .await
+        .map_err(|error| internal(error.as_ref(), "read audit agent tools"))?;
     let next_cursor = page.next.map(|cursor| {
         encode_keyset_cursor(
             binding,

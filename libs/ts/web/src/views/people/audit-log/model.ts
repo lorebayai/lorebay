@@ -18,7 +18,8 @@ export type AuditActorRecord =
 export type AuditTarget = (
   | { kind: "person"; person: AuditPerson }
   | { kind: "agent"; agent: AuditAgent }
-  | { kind: "object"; label: string }
+  /** `harness` is set where the label is an agent's name. */
+  | { kind: "object"; label: string; harness?: string }
 ) & {
   /** The target's own page, linked only when the reader's frame allows the address. */
   href?: string;

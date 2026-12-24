@@ -6,6 +6,7 @@ import { DateRangePicker, type DateRangeValue } from "@lorebay/ui/date-picker";
 import { Button } from "@lorebay/ui/button";
 import { Delayed } from "@lorebay/ui/delayed";
 import { EmptyState } from "@lorebay/ui/empty-state";
+import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
 import {
   Pagination,
@@ -107,7 +108,14 @@ function EventTarget({
 }) {
   const href = allowedRouteHref(base, navigation, target.href);
   const words = auditTarget(target);
-  if (!href) return words;
+  if (!href)
+    return target.kind === "object" && target.harness ? (
+      <>
+        {words} <HarnessLogo harness={peopleText(target.harness)} />
+      </>
+    ) : (
+      words
+    );
   return (
     <Link
       className={styles.target}

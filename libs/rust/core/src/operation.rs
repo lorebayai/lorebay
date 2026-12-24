@@ -646,7 +646,8 @@ impl LibraryState {
             .await
     }
 
-    pub(crate) async fn agent_vendor_marks(
+    /// Each listed agent's tool mark, from the Host's resolver; an agent without one is left out.
+    pub async fn agent_vendor_marks(
         &self,
         transaction: &DatabaseTransaction,
         tenant_id: Uuid,
