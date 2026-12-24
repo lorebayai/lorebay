@@ -136,6 +136,8 @@ async fn unattended_run_signs_in_from_its_one_time_code() {
     let server = &sponsor.server;
     let key = Uuid::now_v7().to_string();
     let added = post_run(&sponsor, "Juno", &key, json!({})).await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    assert_eq!(added.headers()["cache-control"], "no-store");
     let added: Value = added.json().await.unwrap();
     let repeated = post_run(&sponsor, "Juno", &key, json!({})).await;
     assert_eq!(repeated.status(), StatusCode::CREATED);
@@ -143,6 +145,8 @@ async fn unattended_run_signs_in_from_its_one_time_code() {
     assert_eq!(repeated["sign_in"]["id"], added["sign_in"]["id"]);
     assert_eq!(repeated.get("code"), None);
 
+    // Only the tool's own sign-in is announced until the run has its credential.
+    assert_eq!(new_sign_in_notices(&sponsor, 1).await, 1);
     let tokens = exchanged(server, &sponsor.client, &added).await;
     assert_eq!(new_sign_in_notices(&sponsor, 2).await, 2);
     let credential = tokens["refresh_token"].as_str().unwrap();
