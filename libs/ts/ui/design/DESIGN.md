@@ -1652,10 +1652,12 @@ here.
   to the phone’s lower edge as a dock with one 44px button. In short
   landscape the dock ends the page instead of pinning. Show the
   subject with its name and harness mark when it is an agent. Give the
-  card’s buttons 40px targets and the sheet’s 48px. Omit the card when
-  nothing waits on the reader. A workspace dock pins above phone navigation,
-  or ends the page in short landscape, and pairs a medium label with a 44px
-  action. A sole action fills the dock.
+  card’s buttons 40px targets and the sheet’s 48px. Omit the card when the
+  reader has nothing to decide or copy there. A card names what it holds:
+  “Waiting on you” is only for a request that waits on the reader, and an
+  offered prompt has its own name and no icon. A workspace dock pins above
+  phone navigation, or ends the page in short landscape, and pairs a medium
+  label with a 44px action. A sole action fills the dock.
 - **AgentMark.** Use the plain inline form in prose and facts. An optional
   description sits below the agent name, beside the tile.
 - **CheckPips.** Show one 8px segment per check in check order, with a checked

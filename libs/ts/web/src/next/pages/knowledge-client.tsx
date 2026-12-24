@@ -41,7 +41,9 @@ import { useAppNavigate } from "../../shell/navigation";
 import { FrameOfflineRetry } from "../../shell/offline-retry";
 import { OfflineNotice } from "../../shell/state-view";
 import {
+  allowedRouteHref,
   basedRouteHref,
+  connectToolAddress,
   followRouteLink,
   type RouteNavigation,
 } from "../../shell/route-navigation";
@@ -127,6 +129,7 @@ export interface KnowledgeClientProps {
   reviewMode: boolean;
   focusedRequestKey?: string;
   today: string;
+  needsTool: boolean;
   /** A host's line, above the page's own notices. */
   hostBanner?: ReactNode;
 }
@@ -279,6 +282,7 @@ function KnowledgeWorkspace({
   reviewMode,
   focusedRequestKey,
   today,
+  needsTool,
   hostBanner,
 }: WorkspaceProps) {
   const router = useRouter();
@@ -457,6 +461,15 @@ function KnowledgeWorkspace({
     resolved.mode === "landing" &&
     resolved.root.entries.length === 0 &&
     resolved.root.folders.length === 0;
+
+  const agents = needsTool
+    ? allowedRouteHref(
+        webBase,
+        scene.navigation,
+        basedRouteHref(webBase, "my_agents"),
+        "my_agents",
+      )
+    : undefined;
 
   function openCreateEditor() {
     if (!canWrite) return;
@@ -1460,6 +1473,15 @@ function KnowledgeWorkspace({
         }
         activity={false}
         empty={isEmpty && !editor}
+        onConnectTool={
+          agents
+            ? () => {
+                router.push(
+                  connectToolAddress(agents, scene.namespace, scene.spaceId),
+                );
+              }
+            : undefined
+        }
         ruleUse={0}
         entryEditDock={
           resolved.mode === "entry" &&
