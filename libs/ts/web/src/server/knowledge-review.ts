@@ -81,7 +81,10 @@ const canApproveRequest = (req: SpaceRequest) =>
 
 const hidesRule = (req: SpaceRequest) =>
   req.proposals.some(
-    (p) => (p.rule_change || p.new_rule === true) && !canApproveProposal(p),
+    (p) =>
+      p.status === "pending" &&
+      (p.rule_change || p.new_rule === true) &&
+      !canApproveProposal(p),
   );
 
 const harnessOf = (req: SpaceRequest) =>
@@ -110,6 +113,19 @@ const leafOf = (path: string | null | undefined) =>
 // Core derives an entry's name from its path's last segment when no name is set.
 const derivedNameOf = (path: string | null | undefined) =>
   deriveFolderName(leafOf(path));
+
+function namesOf(item: KnowledgeProposalItem, baseEntry?: KnowledgeEntry) {
+  const basePath = item.base_path ?? item.target.path;
+  const baseName = item.base_name ?? baseEntry?.name ?? item.target.title;
+  const proposedPath = item.new_path ?? basePath;
+  // Approval derives the name from the proposed path when the name is cleared, or was never set and the path's last segment changes.
+  const nameFollowsPath =
+    item.clear_name === true ||
+    (!item.new_name && proposedPath !== basePath && !item.base_name_explicit);
+  const newName =
+    item.new_name ?? (nameFollowsPath ? derivedNameOf(proposedPath) : baseName);
+  return { basePath, baseName, proposedPath, newName };
+}
 
 const entryRefOf = (item: KnowledgeProposalItem) =>
   item.target.id || item.base_path || item.target.path;
@@ -282,7 +298,6 @@ function waitingBar(
   nowMs: number,
 ): Waiting | undefined {
   const open = rows
-    .filter((req) => !hidesRule(req))
     .map((req) => ({
       req,
       group: readerGroup(req, viewerPersonId),
@@ -314,7 +329,7 @@ function waitingBar(
       ? {
           entry:
             req.proposals.length > 1
-              ? (last.new_name ?? last.base_name ?? last.target.title)
+              ? namesOf(last).newName
               : proposalTitle(req),
         }
       : {}),
@@ -508,18 +523,10 @@ export async function readKnowledgeReviewData({
       const baseContent = baseEntry?.content ?? "";
       const bodyChanged =
         item.new_content !== undefined && item.new_content !== baseContent;
-      const basePath = item.base_path ?? item.target.path;
-      const baseName = item.base_name ?? baseEntry?.name ?? item.target.title;
-      const proposedPath = item.new_path ?? basePath;
-      // Approval derives the name from the proposed path when the name is cleared, or was never set and the path's last segment changes.
-      const nameFollowsPath =
-        item.clear_name === true ||
-        (!item.new_name &&
-          proposedPath !== basePath &&
-          !item.base_name_explicit);
-      const newName =
-        item.new_name ??
-        (nameFollowsPath ? derivedNameOf(proposedPath) : baseName);
+      const { basePath, baseName, proposedPath, newName } = namesOf(
+        item,
+        baseEntry,
+      );
       const renamed = newName !== baseName;
       const kind = changeKindOf(item, bodyChanged, renamed);
       const baseLeaf = leafOf(basePath);
@@ -612,6 +619,9 @@ export async function readKnowledgeReviewData({
           ? { withdrawn: mapWithdrawal(locale, req, timeZone, nowMs, item) }
           : {}),
         revision: String(item.revision),
+        ...(item.status === "pending" && !canApproveProposal(item)
+          ? { unapprovable: true }
+          : {}),
       };
     });
     const person = req.requester_agent_name

@@ -35,7 +35,7 @@ export function KnowledgeWaiting({
           {" · "}
         </>
       )}
-      {heading} · {waiting.age}
+      {heading} · <bdi>{waiting.age}</bdi>
     </>
   );
   const action: WaitingAction = {

@@ -1371,7 +1371,6 @@ const revised: ReviewProposal = {
 
 const ownParty: ReviewProposal = {
   ...crew,
-  condition: "own-party",
   sponsor: "Elena Ortiz",
   group: "agents",
 };
@@ -1561,7 +1560,6 @@ export function reviewFixture(state: string) {
     };
   const example = reviewExamples[state];
   const contributor = ["contributor", "review-contributor"].includes(state);
-  const ownAgents = contributor || state === "review-own";
   const empty = ["review-empty", "quiet", "empty", "empty-connect"].includes(
     state,
   );
@@ -1570,7 +1568,7 @@ export function reviewFixture(state: string) {
   const available = proposals
     .filter(({ id }) => !contributor || id !== "R-15")
     .map((proposal) => {
-      if (ownAgents && proposal.group === "agents") {
+      if (contributor && proposal.group === "agents") {
         return { ...proposal, condition: "own-party" as const };
       }
       return (also && proposal.id === "R-34") ||

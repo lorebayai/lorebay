@@ -79,14 +79,22 @@ async function redirectUnpublishedProposal(
 // The empty page asks for a tool only from a reader with none that can write here.
 async function lacksWritingAgent(namespace: string, space: string) {
   try {
-    const { items } = await call(listAgents, {
-      namespace,
-      space: [space],
-      connection: ["connected"],
-    });
-    return !items.some(({ spaces }) =>
-      spaces.some(({ id, role }) => id === space && role === "contributor"),
-    );
+    let cursor: string | undefined;
+    do {
+      const page = await call(listAgents, {
+        namespace,
+        space: [space],
+        connection: ["connected"],
+        limit: 100,
+        cursor,
+      });
+      const writes = page.items.some(({ spaces }) =>
+        spaces.some(({ id, role }) => id === space && role === "contributor"),
+      );
+      if (writes) return false;
+      cursor = page.next_cursor ?? undefined;
+    } while (cursor !== undefined);
+    return true;
   } catch (error) {
     // "New entry" still works when the agents can't be read.
     if (error instanceof WebApiError) return false;
@@ -162,9 +170,11 @@ async function readKnowledgePage(params: Params, search: Search) {
       : resolvedBase;
 
   const emptyForWriter =
+    !reviewView &&
     resolved?.mode === "landing" &&
     !resolved.root.entries.length &&
     !resolved.root.folders.length &&
+    page.namespace.permissions.has("write_content") &&
     Boolean(page.space.role) &&
     page.space.role !== "viewer" &&
     page.space.state !== "archived" &&

@@ -57,6 +57,8 @@ export interface ReviewChange {
   withdrawn?: ProposalWithdrawal;
   revision?: string;
   stepUp?: { href?: string };
+  /** Pending, and the reader can't approve it. */
+  unapprovable?: boolean;
 }
 
 export interface ReviewProposal {
@@ -97,12 +99,15 @@ export function leftToDecide(
   left: readonly ReviewChange[],
   one: string,
 ) {
+  const approvable = left.filter((change) => !change.unapprovable);
+  // A reader who can only decline still needs a count of what is open.
+  const counted = approvable.length ? approvable : left;
   const batch = proposal.changes.length > 1;
-  if (batch && left.length > 1)
-    return t("web.knowledge.proposedChanges", { count: left.length });
+  if (batch && counted.length > 1)
+    return t("web.knowledge.proposedChanges", { count: counted.length });
   return t("web.knowledge.changeTo", {
     count: one,
-    title: (batch && left[0]?.title) || proposal.title,
+    title: (batch && counted[0]?.title) || proposal.title,
   });
 }
 
