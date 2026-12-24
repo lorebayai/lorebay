@@ -29,6 +29,14 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/confirm",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/join",
     ),
     (
@@ -93,6 +101,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "PATCH",
         "/v1/namespaces/{namespace}/spaces/{space}/template",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/setup-card/hide",
     ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
@@ -845,6 +857,8 @@ fn namespace_payload(
         request.json(&json!({"page":"overview","revision":0}))
     } else if template.ends_with("/{space}/template") {
         request.json(&json!({"template":"balanced","revision":0}))
+    } else if template.ends_with("/{space}/setup-card/hide") {
+        request.json(&json!({}))
     } else if template.ends_with("/home/template") {
         request.json(&json!({"template":"balanced"}))
     } else if template.ends_with("/home/opens") {
@@ -859,6 +873,8 @@ fn namespace_payload(
         request.json(&json!({"add":{"wording":"Ask first","person":target.owner.username}}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/drop") {
         request.json(&json!({"reason":"Not needed","confirm":true}))
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/not-yet") {
+        request.json(&json!({"reason":"foreign not yet"}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/release") {
         request.json(&json!({"reason":"foreign release"}))
     } else if template.ends_with("/findings") {
@@ -1128,7 +1144,10 @@ fn display_state_released(template: &str, config: SweepSurfaces<'_>) -> Option<b
     if template.contains("/home/") {
         return Some(config.has("home"));
     }
-    if template.contains("/{space}/layout") || template.ends_with("/{space}/template") {
+    if template.contains("/{space}/layout")
+        || template.ends_with("/{space}/template")
+        || template.ends_with("/{space}/setup-card/hide")
+    {
         return Some(config.has("overview"));
     }
     (template.ends_with("/since-you-looked") || template.ends_with("/mark-seen"))

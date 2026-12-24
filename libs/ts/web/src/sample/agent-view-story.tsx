@@ -88,7 +88,7 @@ type Flow =
         | "answer"
         | "vendor";
     }
-  | { kind: "space" | "tool" | "remove" | "disconnect-tool"; item: string }
+  | { kind: "tool" | "remove" | "disconnect-tool"; item: string }
   | { kind: "copy"; title: string; prompt: string; opensInTool: boolean };
 
 function toolPromptLink(
@@ -871,25 +871,6 @@ function AgentStory({
         ),
         onClose: close,
       };
-    if (flow.kind === "space") {
-      const space = record.spaces.find(({ id }) => id === flow.item);
-      if (!space) return;
-      return {
-        title: space.name,
-        body: <p>{space.role}</p>,
-        actions: canChange && (
-          <Button
-            size="page-action"
-            onClick={() => {
-              setFlow({ kind: "remove", item: space.id });
-            }}
-          >
-            Remove from this space…
-          </Button>
-        ),
-        onClose: close,
-      };
-    }
     if (flow.kind === "tool") {
       const signIn = record.signsIn.find(({ id }) => id === flow.item);
       if (!signIn) return;
@@ -993,9 +974,11 @@ function AgentStory({
           }
         />
       ),
-      onOpen: () => {
-        setFlow({ kind: "space", item: space.id });
-      },
+      ...(canChange && {
+        onRemove: () => {
+          setFlow({ kind: "remove", item: space.id });
+        },
+      }),
     })),
     signInCount: String(record.signsIn.length),
     signIns: record.signsIn.map((tool) => ({

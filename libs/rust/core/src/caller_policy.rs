@@ -294,6 +294,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddRenditions
             | WriteOperation::ChangeGoalHealth
             | WriteOperation::DropGoal
+            | WriteOperation::ConfirmGoal
+            | WriteOperation::NotYetGoal
             | WriteOperation::AddFinding
             | WriteOperation::AddRound
             | WriteOperation::JoinGoal
@@ -306,6 +308,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::ChangeSpaceLayout
             | WriteOperation::ChangeSpaceTemplate
             | WriteOperation::RestoreSpaceLayout
+            | WriteOperation::HideSetupCard
+            | WriteOperation::DismissSetupCard
             | WriteOperation::RemoveComment
             | WriteOperation::DeleteComment
             | WriteOperation::EditComment

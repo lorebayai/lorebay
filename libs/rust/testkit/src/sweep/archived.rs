@@ -54,6 +54,8 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
     ("ChangeGoal", "PATCH", "/goals/{goal}"),
     ("ChangeGoalGates", "PATCH", "/goals/{goal}/gates"),
     ("DropGoal", "POST", "/goals/{goal}/drop"),
+    ("ConfirmGoal", "POST", "/goals/{goal}/confirm"),
+    ("NotYetGoal", "POST", "/goals/{goal}/not-yet"),
     ("ReopenGoal", "POST", "/goals/{goal}/reopen"),
     (
         "AddFinding",
@@ -67,6 +69,8 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
     ("ChangeSpaceLayout", "PATCH", "/layout"),
     ("ChangeSpaceTemplate", "PATCH", "/template"),
     ("RestoreSpaceLayout", "POST", "/layout/restore"),
+    ("HideSetupCard", "POST", "/setup-card/hide"),
+    ("DismissSetupCard", "POST", "/setup-card/hide"),
     ("AddComment", "POST", "/knowledge/{entry}/comments"),
     (
         "EditComment",
@@ -473,6 +477,8 @@ pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target
         "ChangeGoal" => json!({"version":1,"due":"2099-12-30"}),
         "ChangeGoalGates" => json!({"add":{"wording":"Ask first","person":target.owner.username}}),
         "DropGoal" => json!({"reason":"Not needed","confirm":true}),
+        "ConfirmGoal" => json!({"revision":1,"confirm":true}),
+        "NotYetGoal" => json!({"reason":"Not live yet"}),
         "ReopenGoal" => json!({}),
         "SetGoal" => super::routes::goal_body(),
         "AddFinding" => super::routes::finding_body(),
@@ -482,6 +488,7 @@ pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target
         "ChangeSpaceLayout" => json!({"revision":0,"widgets":[]}),
         "ChangeSpaceTemplate" => json!({"template":"balanced","revision":0}),
         "RestoreSpaceLayout" => json!({"page":"overview","revision":0}),
+        "DismissSetupCard" => json!({"for_everyone":true}),
         "ApprovePersonRequest" => json!({"hash":target.request["proposals"][0]["hash"]}),
         "RejectPersonRequest" => {
             json!({"hash":target.request["proposals"][0]["hash"],"reason":"not_needed"})
@@ -741,6 +748,8 @@ macro_rules! __archived_write_cases {
             ChangeGoal => Refused(Case("archived_ChangeGoal")); held,
             ChangeGoalGates => Refused(Case("archived_ChangeGoalGates")); held,
             DropGoal => Refused(Case("archived_DropGoal")); held,
+            ConfirmGoal => Refused(Case("archived_ConfirmGoal")); held,
+            NotYetGoal => Refused(Case("archived_NotYetGoal")); held,
             PursueGoal => Refused(Case("archived_pursue_goal")); held,
             JoinGoal => Refused(Case("archived_join_goal")); held,
             ReleaseGoal => Refused(Case("archived_release_goal")); held,
@@ -847,6 +856,8 @@ macro_rules! __archived_write_cases {
             ChangeSpaceLayout => Refused(Case("archived_ChangeSpaceLayout")); held,
             ChangeSpaceTemplate => Refused(Case("archived_ChangeSpaceTemplate")); held,
             RestoreSpaceLayout => Refused(Case("archived_RestoreSpaceLayout")); held,
+            HideSetupCard => Refused(Case("archived_HideSetupCard")); held,
+            DismissSetupCard => Refused(Case("archived_DismissSetupCard")); held,
             DeleteSpace => Allowed(Library("delete_space_deletes_archived_space_and_answers_generic_after")),
             RestoreSpace => Allowed(Case("archived_RestoreSpace")),
             ReturnTask => Refused(Case("archived_return_task")),

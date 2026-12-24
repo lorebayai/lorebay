@@ -131,7 +131,7 @@ pub(super) async fn check(f: &Fixture, t: &Team, number: usize) -> GoalCheck {
     goal(f, t).await.terms.checks.remove(number - 1)
 }
 
-async fn change(f: &Fixture, t: &Team, check: &str, wording: &str) {
+pub(super) async fn change(f: &Fixture, t: &Team, check: &str, wording: &str) {
     let changes = GoalChanges {
         version: goal(f, t).await.terms.version,
         checks: vec![GoalCheckChange {

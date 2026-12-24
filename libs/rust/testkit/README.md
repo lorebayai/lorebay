@@ -39,8 +39,8 @@ suite separately from HTTP/MCP execution.
 The macro caller needs `anyhow`, `tokio` and `lorebay-core`. The daemon
 adapter also uses `identity_fixture!`, whose expansion needs `axum`,
 `jsonwebtoken`, `aws-lc-rs`, `chrono`, `futures-util`, `lorebay-auth`,
-`lorebay-http`, `lorebay-types`, `reqwest`, `serde_json`, `typed-builder`
-and `uuid`. A runnable host with an external provider can expand
+`lorebay-http`, `lorebay-messages`, `lorebay-types`, `reqwest`, `serde_json`,
+`typed-builder` and `uuid`. A runnable host with an external provider can expand
 `hosted_account_store!` for just `FakeHostedStore`, without the test issuer
 or provider controls. Its `provision_invitation` creates a fresh provider
 identity for Auth's org invitation flow. Testkit starts no executable or

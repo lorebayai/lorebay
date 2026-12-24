@@ -28,7 +28,7 @@ Converted auth routes and `VerifiedCaller` answer contract
 problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
 `org_role_in` and `org_members_in` read tenant roles and member address/deletion
 state; `tenant_kind_in`, `account_people_in`, `person_identities_in` and
-`account_address_in` read tenant kind, links, identities and verified emails.
+`account_address_in` read tenant kind, links, identities and verified emails; `account_language_in` reads what `Catalogs::pick` chooses from.
 `change_org_person_in` shares PATCH authorization and changes name/role in a Host write, retaining its caller channel; `change_org_person_checked_in` also runs the Host's check under its locks and returns the facts before the change.
 `create_setup_link` gives/renews 72h org links with codes only on creation; `setup_link_address` builds their URL.
 `create_setup_link_in_transaction` and `accept_setup_link_in_transaction` run one Core entry on the Host's bounded transaction. Each use calls the Host's `SetupLinkUsedCallback`. `give_setup_link` gives one inside the effect of a request kind that changes people, to commit with the decision.
@@ -90,7 +90,7 @@ Replaced setup codes answer `setup_link.ended`. `add_run` adds a run's sign-in.
 and delete expired codes, handoffs, device requests, history and unused clients
 via `finish_write` using `Clock` and `LibraryState`, skipping deleted tenants.
 `change_profile` writes name, username and time zone; `account_changes` syncs active people's names and usernames. `delete_account` erases account state and ends sign-ins. `preview_delete_tenant` gives counts and host rules. `delete_org_tenant_in_write` deletes an org inside a host write and returns its erasure record for journaling after commit. Register `account_purge_functions()` and `tenant_purge_functions()` before erasure journal replay.
-`previous_account_addresses_in` batch-reads redacted verified predecessors; `notification_accounts_in`, `notification_tenant_links_in`, `deleting_accounts_in`, `account_time_zones_in`, `personal_namespaces_in` and `account_email_states_in` batch-read notification recipients, zones, namespaces and redacted email verification states (`account_ids_page_in` and `lock_live_accounts_key_share_in` support keyset backfill); `account_identities_in` reads linked issuer and subject pairs in the supplied snapshot; `agent_names_in` and `sign_in_names_in` batch-read agent, agent sign-in tool and person sign-in device names.
+`previous_account_addresses_in` batch-reads redacted verified predecessors; `notification_accounts_in`, `notification_tenant_links_in`, `deleting_accounts_in`, `account_time_zones_in`, `account_languages_in`, `personal_namespaces_in` and `account_email_states_in` batch-read notification recipients, zones, languages, namespaces and redacted email verification states (`account_ids_page_in` and `lock_live_accounts_key_share_in` support keyset backfill); `account_identities_in` reads linked issuer and subject pairs in the supplied snapshot; `agent_names_in` and `sign_in_names_in` batch-read agent, agent sign-in tool and person sign-in device names.
 Notification retention removes fully applied previous addresses; deletion erases them. First assignments set `had_previous_address: false`. Credential checks precede tenant refusals, mapped to 404 `not_found.generic`.
 
 ## Usage

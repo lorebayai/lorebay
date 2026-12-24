@@ -18,6 +18,7 @@ cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait
 cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team
 cargo run -p lorebay-cli -- goal list --space acme/team
+cargo run -p lorebay-cli -- goal confirm G-1 --space acme/team # or: goal not-yet G-1 --reason "The EU page isn't live"
 cargo run -p lorebay-cli -- goal drop G-1 --reason "Partner pulled out" --space acme/team --yes
 cargo run -p lorebay-cli -- goal check G-1 C-1 --reading '117 ms' --evidence https://ci.example.com/runs/4821 --wording-version 1 --space acme/team
 cargo run -p lorebay-cli -- goal join G-1 --space acme/team # or: goal release G-1 --reason "Wrong goal" --space acme/team
@@ -42,8 +43,7 @@ cargo run -p lorebay-cli -- task show T-1 --space acme/team --results
 cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # as its agent
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
-cargo run -p lorebay-cli -- file list --space acme/team
-cargo run -p lorebay-cli -- file storage --space acme/team
+cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
@@ -65,7 +65,7 @@ cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team -
 cargo run -p lorebay-cli -- request change K-1 --space acme/team --version 1 --content '# Test'
 cargo run -p lorebay-cli -- request delete K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- request revise R-1 --space acme/team --proposal-id <proposal-uuid> --summary 'Revised'
-cargo run -p lorebay-cli -- knowledge approve <proposal-uuid> --space acme/team --hash <hash>
+cargo run -p lorebay-cli -- knowledge approve <proposal-uuid> --space acme/team --hash <hash> --no-wait # a Rule change exits 5
 cargo run -p lorebay-cli -- knowledge decline <proposal-uuid> --space acme/team --reason not_needed --text 'Superseded' --hash <hash>
 cargo run -p lorebay-cli -- request approve lorebay.example.com/r/7hq2xk4p
 cargo run -p lorebay-cli -- request answer R-3 'Ship the stable release' --space acme/team

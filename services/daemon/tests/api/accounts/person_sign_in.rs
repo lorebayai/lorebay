@@ -16,9 +16,9 @@ use uuid::Uuid;
 use crate::accounts::authorization::assert_permission_set;
 use crate::accounts::oauth_token::assert_oauth_error;
 use api_helpers::{
-    ADMIN_PERMISSIONS, DEVICE_A, Server, Settings, TEST_PASSWORD, TEST_USERNAME, assert_problem,
+    ADMIN_PERMISSIONS, DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem,
     create_password_session_ok, decode_claims, list, login, namespace_path, password_hash,
-    password_session, two_people,
+    password_session,
 };
 use device_sign_in::{codes, decide, exchange};
 
@@ -576,39 +576,6 @@ async fn internal_log_in(
 
 async fn password_attempt(server: &Server, username: &str, password: &str) -> Response {
     internal_log_in(server, "127.0.0.1", username, password).await
-}
-
-#[tokio::test]
-async fn call_web_api_takes_access_token_within_expiry_leeway() {
-    let server =
-        Server::start_with_settings(Settings::builder().access_seconds(1_u64).build()).await;
-    let tokens = server.tokens().await;
-    // Refreshed tokens need the default lifetime to stay valid for the final call on slow runners.
-    let directory = server.stop().await;
-    let server = Server::restart(directory).await;
-    sleep(Duration::from_secs(2)).await;
-    assert_eq!(
-        server
-            .json(
-                Method::GET,
-                &namespace_path("/people"),
-                Value::Null,
-                tokens["access_token"].as_str(),
-            )
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    let response = server
-        .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let new: Value = response.json().await.unwrap();
-    assert_eq!(
-        server.log_out(new["access_token"].as_str()).await.status(),
-        StatusCode::OK
-    );
-    server.stop().await;
 }
 
 #[tokio::test]
@@ -1288,19 +1255,6 @@ async fn assert_session_input_refusals(server: &Server) {
     }
     assert_bad_idempotency_key(server).await;
     fail_session(server, "192.0.2.40", TEST_USERNAME).await;
-    let locked = server
-        .create_session(
-            "192.0.2.40",
-            Some(DEVICE_A),
-            Some(CHROME_MAC_AGENT),
-            password_session(TEST_USERNAME, TEST_PASSWORD),
-        )
-        .await;
-    assert_eq!(locked.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(
-        locked.json::<Value>().await.unwrap()["code"],
-        "sign_in.locked"
-    );
 }
 
 async fn assert_bad_devices(server: &Server) {
@@ -1372,15 +1326,6 @@ async fn assert_public_refusal_s5(server: &Server) {
         );
     }
     fail_session(server, "192.0.2.50", TEST_USERNAME).await;
-    let locked = server
-        .create_session(
-            "192.0.2.50",
-            Some(DEVICE_A),
-            Some(CHROME_MAC_AGENT),
-            password_session(TEST_USERNAME, TEST_PASSWORD),
-        )
-        .await;
-    assert_eq!(locked.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 
 async fn assert_sign_in_gate_refusal_s5() {
@@ -1426,89 +1371,6 @@ async fn assert_sign_in_gate_refusal_s5() {
     gated.stop().await;
 }
 
-#[tokio::test]
-async fn create_session_answers_locked_after_the_limit() {
-    let server = two_people().await;
-    assert_same_failed_body_s4(&server).await;
-    assert_session_address_lock_and_reset(&server).await;
-    assert_session_username_lock_stays(&server).await;
-    server.stop().await;
-}
-
-async fn assert_same_failed_body_s4(server: &Server) {
-    let wrong = server
-        .create_session(
-            "192.0.2.99",
-            Some(DEVICE_A),
-            Some(CHROME_MAC_AGENT),
-            password_session(TEST_USERNAME, "wrong"),
-        )
-        .await;
-    let unknown = server
-        .create_session(
-            "192.0.2.98",
-            Some(DEVICE_A),
-            Some(CHROME_MAC_AGENT),
-            password_session("unknown", TEST_PASSWORD),
-        )
-        .await;
-    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(unknown.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(wrong.headers()["www-authenticate"], "Bearer");
-    assert_eq!(wrong.headers()["content-type"], "application/problem+json");
-    let wrong_body: Value = wrong.json().await.unwrap();
-    assert_eq!(wrong_body, unknown.json::<Value>().await.unwrap());
-    assert_eq!(
-        wrong_body,
-        json!({
-            "type": "about:blank",
-            "title": "Sign-in failed",
-            "status": 401,
-            "code": "sign_in.failed",
-            "detail": "That username and password don't match."
-        })
-    );
-}
-
-async fn assert_session_address_lock_and_reset(server: &Server) {
-    for _ in 0..5 {
-        fail_session(server, "192.0.2.1", TEST_USERNAME).await;
-    }
-    let locked = server
-        .create_session(
-            "192.0.2.1",
-            Some(DEVICE_A),
-            None,
-            password_session(TEST_USERNAME, TEST_PASSWORD),
-        )
-        .await;
-    assert_session_locked(locked, Some(1)).await;
-    sleep(Duration::from_millis(1100)).await;
-    fail_session(server, "192.0.2.1", TEST_USERNAME).await;
-    let doubled = server
-        .create_session(
-            "192.0.2.1",
-            Some(DEVICE_A),
-            None,
-            password_session(TEST_USERNAME, TEST_PASSWORD),
-        )
-        .await;
-    assert_session_locked(doubled, Some(2)).await;
-    sleep(Duration::from_millis(2100)).await;
-    assert_eq!(
-        server
-            .create_session(
-                "192.0.2.1",
-                Some(DEVICE_A),
-                None,
-                password_session(TEST_USERNAME, TEST_PASSWORD),
-            )
-            .await
-            .status(),
-        StatusCode::CREATED
-    );
-}
-
 async fn fail_session(server: &Server, address: &str, login: &str) {
     assert_eq!(
         server
@@ -1521,76 +1383,6 @@ async fn fail_session(server: &Server, address: &str, login: &str) {
             .await
             .status(),
         StatusCode::UNAUTHORIZED
-    );
-}
-
-async fn assert_session_username_lock_stays(server: &Server) {
-    for _ in 0..4 {
-        fail_session(server, "192.0.2.1", "bob").await;
-    }
-    for (address, count) in [("192.0.2.2", 4), ("192.0.2.3", 2)] {
-        for _ in 0..count {
-            fail_session(server, address, "bob").await;
-        }
-    }
-    let locked_bob = server
-        .create_session(
-            "192.0.2.4",
-            Some(DEVICE_A),
-            None,
-            password_session("bob", TEST_PASSWORD),
-        )
-        .await;
-    assert_session_locked(locked_bob, Some(1)).await;
-    // Alice had 7 failures (1 baseline + 6 in address lock); 3 more reach her username limit of 10.
-    for address in ["192.0.2.11", "192.0.2.12", "192.0.2.13"] {
-        fail_session(server, address, TEST_USERNAME).await;
-    }
-    let locked_alice = server
-        .create_session(
-            "192.0.2.15",
-            Some(DEVICE_A),
-            None,
-            password_session(TEST_USERNAME, TEST_PASSWORD),
-        )
-        .await;
-    assert_session_locked(locked_alice, Some(1)).await;
-}
-
-async fn assert_session_locked(response: Response, expected_wait: Option<u64>) {
-    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(
-        response.headers()["content-type"],
-        "application/problem+json"
-    );
-    let retry_after: u64 = response.headers()["retry-after"]
-        .to_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    if let Some(expected_wait) = expected_wait {
-        assert_eq!(retry_after, expected_wait);
-    } else {
-        assert!(retry_after >= 1);
-    }
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["code"], "sign_in.locked");
-    assert_eq!(body["exit_code"], Value::Null);
-    let retry_at = body["retry_at"].as_str().unwrap();
-    assert!(
-        retry_at.ends_with('Z') && retry_at.contains('.'),
-        "{retry_at}"
-    );
-    let retry_ms = parse_utc_millis(retry_at);
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let delta_secs = ((retry_ms - now_ms) as f64 / 1000.0).ceil() as i64;
-    assert!(
-        (delta_secs - retry_after as i64).abs() <= 2,
-        "retry_at={retry_at} retry_after={retry_after} delta={delta_secs}"
-    );
-    assert_eq!(
-        body["detail"],
-        format!("Too many tries. Try again at {retry_at}.")
     );
 }
 

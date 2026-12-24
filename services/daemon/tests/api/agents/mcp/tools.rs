@@ -460,6 +460,8 @@ async fn call_create_space_names_new_agent_that_starts_task_at_once() {
             "Spring campaign is ready in {org}: {link}. alice owns it, and anyone in {org} can find and join it."
         )
     );
+    let opening = created["session_start"]["text"].as_str().unwrap();
+    assert!(opening.contains("No goals yet. Ask alice what to work on."));
     let task = json!({"space_id":space["id"],"title":"Draft the plan"});
     let task = call(&server, &agent, "start_task", task).await;
     assert_eq!(task["holder"], "Research");
@@ -569,6 +571,16 @@ async fn call_create_task_returns_task_id_and_key() {
     )
     .await;
     assert_eq!(unnamed["code"], "agent.not_named");
+    let wrong_code = call_error(
+        &server,
+        &agent,
+        "join_space",
+        json!({"name":"Research agent","code":"wrong"}),
+    )
+    .await;
+    assert_eq!(wrong_code["code"], "space.join_code_invalid");
+    let refusal = wrong_code["detail"].as_str().unwrap();
+    assert!(refusal.starts_with("This tool is connected to "));
     let joined = call(
         &server,
         &agent,
@@ -578,6 +590,9 @@ async fn call_create_task_returns_task_id_and_key() {
     .await;
     assert_eq!(joined["outcome"], "done");
     assert_eq!(joined["join"], "joined");
+    let opening = joined["text"].as_str().unwrap();
+    assert!(opening.starts_with("You are Research agent, "));
+    assert!(opening.contains("No goals yet. Ask "));
     let rejoined = call(
         &server,
         &agent,
@@ -2611,6 +2626,8 @@ async fn assert_post_ok_and_readmit_part5(
         "session_start",
         ("Gated", "gated/rule", "Gated rule body."),
     );
+    let opening = &first_after_ok["structuredContent"]["session_start"]["text"];
+    assert!(opening.as_str().unwrap().contains("No goals yet. Ask "));
     assert_no_part5(&call(server, agent, "list_tasks", gated_s1).await);
     let gated_s2 = json!({"space_id": pending_space["id"], "session_id": "s2"});
     let other_session = invoke(server, agent, "list_tasks", gated_s2, NEWEST_VERSION).await;

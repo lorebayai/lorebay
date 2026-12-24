@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::caller::{agent_headers, bearer};
 use crate::domain::access::{
     AccessError, PersonSignIn, read_caller_in_transaction, refresh_caller_in_transaction,
-    request_audience_in_transaction, verified_agent_sign_in,
+    request_audience_in_transaction, signed_in_agent, verified_agent_sign_in,
 };
 use crate::domain::agents::{holds_current_refresh, is_unattended_run};
 use crate::domain::caller::load_verified_caller;
@@ -606,6 +606,32 @@ impl CallerResolver for SignInResolver {
                         strength: row.vendor_strength,
                     },
                 })),
+                Err(error) => match error.downcast::<AccessError>() {
+                    Ok(error) => map_verification_refusal(error),
+                    Err(error) => Err(error),
+                },
+            }
+        })
+    }
+
+    fn signed_in_agent_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+        sign_in: Uuid,
+        agent: Uuid,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
+        Box::pin(async move {
+            match signed_in_agent(
+                transaction,
+                (tenant_id, sign_in, agent),
+                self.clock.as_ref(),
+                &self.agent_timers,
+                &self.server_words,
+            )
+            .await
+            {
+                Ok(caller) => Ok(Some(caller)),
                 Err(error) => match error.downcast::<AccessError>() {
                     Ok(error) => map_verification_refusal(error),
                     Err(error) => Err(error),

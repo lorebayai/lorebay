@@ -17,6 +17,7 @@ mod m20261201_21_create_previews;
 mod m20261201_22_create_home;
 mod m20261201_23_create_space_layout;
 mod m20261201_24_create_search;
+mod m20261201_25_create_setup_card;
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
@@ -36,6 +37,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261201_22_create_home::Migration),
         Box::new(m20261201_23_create_space_layout::Migration),
         Box::new(m20261201_24_create_search::Migration),
+        Box::new(m20261201_25_create_setup_card::Migration),
     ]
 }
 

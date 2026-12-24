@@ -151,6 +151,7 @@ pub use tenant_counts::*;
 pub use tenant_input::*;
 pub use tenant_rows_purge::tenant_purge_functions;
 pub use tenants::*;
+pub use upload_address::upload_address_caller;
 pub use waiting_requests::*;
 
 use crate::AGENT_WRITE_LIMIT;
@@ -227,7 +228,7 @@ pub enum CallerError {
     #[error("A person is required")]
     PersonRequired,
     /// The caller policy's or Entitlements' refusal.
-    #[error("{}", .0.sentence)]
+    #[error("{}", .0.sentence.english())]
     Refused(Refusal),
     #[error("Finish the second step to sign in.")]
     SecondStepRequired,
@@ -369,6 +370,7 @@ mod tenant_input;
 mod tenant_rows_purge;
 mod tenants;
 mod time;
+mod upload_address;
 mod waiting_requests;
 
 mod account_join_prompt;

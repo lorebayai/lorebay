@@ -508,6 +508,8 @@ pub struct Gates {
     pub seen_state: bool,
     pub personal_spaces: bool,
     pub previews: bool,
+    /// Released besides the ones every test has.
+    pub surfaces: Vec<lorebay_types::Surface>,
     pub renderer_kinds: Vec<PreviewKind>,
     pub hash_key: Option<lorebay_types::HashKey>,
     pub request_kinds: lorebay_core::RequestKinds,
@@ -1487,6 +1489,7 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         lorebay_core::SHORT_LINKS_SURFACE,
         lorebay_core::COMMENTS_SURFACE,
         lorebay_core::PINS_SURFACE,
+        lorebay_core::ACHIEVEMENT_REQUESTS_SURFACE,
         lorebay_core::OVERVIEW_SURFACE,
         lorebay_core::SEARCH_BY_KEY_SURFACE,
         lorebay_core::SEARCH_BY_NAME_SURFACE,
@@ -1500,6 +1503,7 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
     if gates.seen_state {
         surfaces.insert(lorebay_core::SEEN_STATE_SURFACE);
     }
+    surfaces.extend(take(&mut gates.surfaces));
     LibrarySettings::builder()
         .released(
             lorebay_types::Released::builder()

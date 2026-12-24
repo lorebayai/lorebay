@@ -6,10 +6,11 @@ use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AgentWaiting, Allowance,
     CallTarget, Caller, CallerError, CreatedAgentSpace, DeliveryAgentCheck, DeliveryAgentSource,
     DeliveryError, DeliveryMode, DeliveryRequest, LibrarySettings, LinkKind, NamespaceTaskSummary,
-    NewSpace, PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery,
-    SessionNamespace, SessionSponsor, SessionStart, SessionStartMore, Space, SpaceError,
-    SpaceIdentity, TenantError, VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent,
-    and_list, create_space_for_agent_in, deliver_join_session, is_admitted_agent, namespace_name,
+    NewSpace, OtherAgentTasks, PersonalContextDelivery, PersonalContextError, Refusal, RefusalKind,
+    SessionBinding, SessionDelivery, SessionNamespace, SessionSponsor, SessionStart,
+    SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError, TenantKind,
+    VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, and_list,
+    create_space_for_agent_in, deliver_join_session, is_admitted_agent, namespace_name,
     own_space_named, read_space, rename_agent_memberships, reserve_link_token, space_address,
     space_for_join, valid_link_token,
 };
@@ -276,6 +277,9 @@ pub struct NamedJoin {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more: Option<SessionStartMore>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_agent_tasks: Option<OtherAgentTasks>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting: Option<AgentWaiting>,
@@ -647,6 +651,7 @@ fn apply_join_session_start(answer: &mut NamedJoin, start: SessionStart) {
     answer.pending = Some(start.pending);
     answer.tasks = Some(start.tasks);
     answer.more = Some(start.more);
+    answer.other_agent_tasks = start.other_agent_tasks;
     answer.waiting = Some(start.waiting);
     answer.space = Some(start.space);
     answer.space_id = Some(start.space_id);
@@ -710,7 +715,7 @@ async fn join_with_code(
     keyed: Option<KeyedWrite>,
 ) -> Result<(NamedJoin, Option<lorebay_core::OrgRole>), NamedAgentError> {
     loop {
-        match lorebay_core::retry_stale_plan(
+        let attempt = lorebay_core::retry_stale_plan(
             || {
                 Box::pin(try_join_with_code(
                     state,
@@ -728,8 +733,15 @@ async fn join_with_code(
                 )
             },
         )
-        .await?
-        {
+        .await;
+        let attempt = match attempt {
+            Ok(attempt) => attempt,
+            Err(error) => {
+                let tenant = (caller.tenant_id.as_str(), caller.tenant_kind);
+                return Err(name_org_in_refusal(state, tenant, error).await?);
+            }
+        };
+        match attempt {
             JoinExecution::Completed(answer, role) => {
                 return Ok((present_join(state, answer.into_result()?)?, role));
             }
@@ -1908,6 +1920,11 @@ pub(crate) async fn decide_hand_off_keyed(
             let join = attempt.into_result()?;
             Ok((sign_in_id, present_join(state, join)?))
         }
+        Err(HandOffDecisionError::Named(error)) => {
+            let _ = transaction.rollback().await;
+            let tenant = (input.tenant_id, person.tenant_kind);
+            Err(name_org_in_refusal(state, tenant, error).await?.into())
+        }
         Err(error) => {
             let _ = transaction.rollback().await;
             Err(error)
@@ -2723,14 +2740,49 @@ async fn name_held(
     caller: &AgentCaller,
     name: &str,
 ) -> Result<JoinAttempt, NamedAgentError> {
-    let tenant = lorebay_core::tenants_by_id(transaction, from_ref(&caller.tenant_id))
-        .await?
-        .remove(&caller.tenant_id)
-        .ok_or(NamedAgentError::NotFound)?;
     Ok(JoinAttempt::NameHeld {
         name: name.to_owned(),
-        org: namespace_name(caller.tenant_kind, tenant.name).name,
+        org: org_name(transaction, &caller.tenant_id, caller.tenant_kind).await?,
     })
+}
+
+async fn org_name(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    kind: TenantKind,
+) -> Result<String, NamedAgentError> {
+    let tenant = lorebay_core::tenants_by_id(transaction, &[tenant_id.to_owned()])
+        .await?
+        .remove(tenant_id)
+        .ok_or(NamedAgentError::NotFound)?;
+    Ok(namespace_name(kind, tenant.name).name)
+}
+
+// Another organization's code reads as unknown, so its refusal names this one.
+async fn name_org_in_refusal(
+    state: &AuthState,
+    (tenant_id, kind): (&str, TenantKind),
+    error: NamedAgentError,
+) -> Result<NamedAgentError, NamedAgentError> {
+    let invalid_code = lorebay_core::AgentMembershipError::InvalidCode;
+    if !matches!(
+        error,
+        NamedAgentError::Membership(lorebay_core::AgentMembershipError::InvalidCode)
+    ) {
+        return Ok(error);
+    }
+    let org = state
+        .library
+        .run_server_read(async |handle| org_name(handle.transaction(), tenant_id, kind).await)
+        .await?;
+    let refusal = Refusal::builder()
+        .kind(RefusalKind::Conflict)
+        .code("space.join_code_invalid")
+        .sentence(format!(
+            "This tool is connected to {org} only. {invalid_code}"
+        ))
+        .build();
+    Ok(CallerError::Refused(refusal).into())
 }
 
 async fn replay_join(
@@ -3549,7 +3601,7 @@ async fn retain_policy_refusal(
 ) -> Result<JoinAttempt, NamedAgentError> {
     let mut model = named.clone().into_active_model();
     model.refusal_code = Set(Some(refusal.code.into()));
-    model.refusal_detail = Set(Some(refusal.sentence.clone()));
+    model.refusal_detail = Set(Some(refusal.sentence.english()));
     let history = AgentSignInAgentRepository::builder()
         .connection(write.transaction())
         .build()

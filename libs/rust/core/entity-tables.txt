@@ -70,6 +70,8 @@ home_widget
 home_pin
 home_open
 space_layout
+space_setup_card_hide
+space_setup_card_dismiss
 space_goal_finding
 space_goal_round
 space_goal_round_decision

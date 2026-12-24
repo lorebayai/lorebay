@@ -142,7 +142,6 @@ impl Refusal {
             ("kind".into(), json!(kind)),
             ("code".into(), json!(self.code)),
             ("status".into(), json!(status)),
-            ("sentence".into(), json!(self.sentence)),
         ]);
         if !self.members.as_map().is_empty() {
             record.insert(
@@ -150,7 +149,8 @@ impl Refusal {
                 Value::Object(self.members.as_map().clone()),
             );
         }
-        PreviewItem::Record(record)
+        let words = BTreeMap::from([("sentence", self.sentence.clone())]);
+        PreviewItem::Worded { record, words }
     }
 }
 
@@ -323,6 +323,7 @@ impl SpaceLayoutError {
                 problem.members = members.try_into().ok()?;
                 problem
             }
+            Self::SuggestionsUnsupported => lorebay_http::feature_unsupported("suggestions"),
             Self::Unsupported => lorebay_http::feature_unsupported("overview"),
         })
     }
@@ -338,8 +339,12 @@ impl SpaceAccessError {
             Self::AgentDisconnected { .. } => (self.code(), 403, "Agent membership refused", 3),
             Self::AgentJoinWaiting { .. } => (self.code(), 403, "Agent membership refused", 5),
             Self::Archived { .. } => (self.code(), 409, "Space archived", 1),
-            Self::GoalPersonRequired { .. } => (self.code(), 403, "Person required", 1),
-            Self::GoalEditOwnerRequired { .. } => (self.code(), 403, "Role not allowed", 1),
+            Self::GoalDecisionPersonRequired(_) | Self::GoalPersonRequired { .. } => {
+                (self.code(), 403, "Person required", 1)
+            }
+            Self::GoalDecisionOwnerRequired(_) | Self::GoalEditOwnerRequired { .. } => {
+                (self.code(), 403, "Role not allowed", 1)
+            }
             Self::GoalOwnerRequired => (self.code(), 409, "Goal owner required", 1),
             Self::Held { reason, .. } => return Some(held_problem(reason, self.to_string())),
             Self::NotFound | Self::Tenant(crate::TenantError::NotFound) => {
@@ -582,7 +587,7 @@ fn render_space_role_cap_preview(preview: &SpaceRoleCapPreview) -> Vec<PreviewIt
             })),
         ]))));
     }
-    items.extend(preview.lines.iter().map(preview_line));
+    items.extend(preview.lines.iter().cloned().map(PreviewItem::Line));
     if let Some(refusal) = &preview.refusal {
         items.push(refusal.preview_item());
     }
@@ -680,6 +685,17 @@ impl crate::GoalError {
                     .detail(detail.clone())
                     .build(),
             ]),
+            Self::ConfirmPreview { preview, .. } => {
+                let mut problem = join_validation("confirm", "required", self.to_string());
+                problem.preview = Some(vec![PreviewItem::Record(preview.clone())]);
+                problem
+            }
+            Self::ChecksChanged { preview, .. } => {
+                let (code, status, title) = self.conflict()?;
+                let mut problem = refusal(code, status, title, 1, self.to_string());
+                problem.preview = Some(vec![PreviewItem::Record(preview.clone())]);
+                problem
+            }
             Self::RoundFinding { index, source } => {
                 let mut problem = source.problem()?;
                 if problem.errors.is_empty() {
@@ -702,9 +718,15 @@ impl crate::GoalError {
 
     fn conflict(&self) -> Option<(&'static str, u16, &'static str)> {
         Some(match self {
-            Self::CheckChanged(_) => ("goal.check_changed", 409, "Check changed"),
+            Self::CheckChanged(_) | Self::ChecksChanged { .. } => {
+                ("goal.check_changed", 409, "Check changed")
+            }
             Self::DeciderNotAllowed(_) => ("goal.decider_not_allowed", 409, "Decider not allowed"),
             Self::NotJoined(_) => ("goal.not_joined", 409, "Not joined"),
+            Self::NotReady(_) => ("goal.not_ready", 409, "Goal not ready"),
+            Self::RequestDecided(_) => ("request.already_decided", 409, "Already decided"),
+            Self::RequestStale(_) => ("request.already_stale", 409, "Already stale"),
+            Self::RequestWithdrawn(_) => ("request.already_withdrawn", 409, "Already withdrawn"),
             Self::NotPursuer(_) => ("goal.not_pursuer", 409, "Not the pursuer"),
             Self::NotTargetCheck { .. } => ("goal.not_target_check", 409, "Not a target check"),
             Self::Pursued(_) => ("goal.pursued", 409, "Goal pursued"),

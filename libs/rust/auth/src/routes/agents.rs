@@ -213,6 +213,8 @@ pub(crate) struct JoinResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     more: Option<SessionStartMoreResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    other_agent_tasks: Option<SessionStartOtherTasksResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     waiting: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     short_link: Option<String>,
@@ -387,6 +389,8 @@ pub struct NamedStartResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     more: Option<SessionStartMoreResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    other_agent_tasks: Option<SessionStartOtherTasksResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>)]
     text: Option<Secret<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -415,12 +419,38 @@ pub struct SpaceContextResponse {
     map: KnowledgeMapResponse,
     #[schema(value_type = String)]
     text: Secret<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    other_agent_tasks: Option<SessionStartOtherTasksResponse>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SessionStartMoreResponse {
     tasks: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionStartOtherTasksResponse {
+    items: Vec<SessionStartOtherTaskResponse>,
+    more: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionStartOtherTaskResponse {
+    task_id: String,
+    key: String,
+    title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent_name: Option<String>,
+    state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claim: Option<SessionStartTaskClaimResponse>,
+    started_at: ApiTime,
+    started: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -636,8 +666,9 @@ pub fn session_start_response(
 pub fn space_context_response(
     context: lorebay_core::SpacePart5,
 ) -> Result<SpaceContextResponse, AuthProblem> {
-    let value = serde_json::to_value(context)
+    let mut value = serde_json::to_value(context)
         .map_err(|error| internal_problem(&error, "space context response"))?;
+    convert_other_task_times(&mut value)?;
     serde_json::from_value(value)
         .map_err(|error| internal_problem(&error, "space context response").into())
 }
@@ -675,6 +706,21 @@ fn convert_session_times(value: &mut serde_json::Value) -> Result<(), AuthProble
             }
             if let Some(checkpoint) = task.get_mut("latest_checkpoint") {
                 convert_epoch_millis(checkpoint, "at", "session start checkpoint time")?;
+            }
+        }
+    }
+    convert_other_task_times(value)
+}
+
+fn convert_other_task_times(value: &mut serde_json::Value) -> Result<(), AuthProblem> {
+    if let Some(tasks) = value
+        .pointer_mut("/other_agent_tasks/items")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for task in tasks {
+            convert_epoch_millis(task, "started_at", "session start task time")?;
+            if let Some(claim) = task.get_mut("claim") {
+                convert_epoch_millis(claim, "lapses_at", "session start claim time")?;
             }
         }
     }

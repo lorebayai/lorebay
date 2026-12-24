@@ -39,6 +39,16 @@ pub const GOAL_DROPPED: EventKind = EventKind {
     name: "goal.dropped",
     version: 1,
 };
+/// Records goal.achieved.
+pub const GOAL_ACHIEVED: EventKind = EventKind {
+    name: "goal.achieved",
+    version: 1,
+};
+/// Records goal.not_yet.
+pub const GOAL_NOT_YET: EventKind = EventKind {
+    name: "goal.not_yet",
+    version: 1,
+};
 /// Records goal.reopened.
 pub const GOAL_REOPENED: EventKind = EventKind {
     name: "goal.reopened",
@@ -444,6 +454,8 @@ pub const KNOWLEDGE_TAKEN_BACK: EventKind = EventKind {
 const CORE_KINDS: &[EventKind] = &[
     GOAL_TERMS_CHANGED,
     GOAL_DROPPED,
+    GOAL_ACHIEVED,
+    GOAL_NOT_YET,
     GOAL_REOPENED,
     GOAL_HEALTH_CHANGED,
     GOAL_PURSUIT_STARTED,
@@ -560,6 +572,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeGoalGates => "ChangeGoalGates",
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
         WriteOperation::DropGoal => "DropGoal",
+        WriteOperation::ConfirmGoal => "ConfirmGoal",
+        WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
         WriteOperation::AddRound => "AddRound",
         WriteOperation::JoinGoal => "JoinGoal",
@@ -593,6 +607,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeSpaceLayout => "ChangeSpaceLayout",
         WriteOperation::ChangeSpaceTemplate => "ChangeSpaceTemplate",
         WriteOperation::RestoreSpaceLayout => "RestoreSpaceLayout",
+        WriteOperation::HideSetupCard => "HideSetupCard",
+        WriteOperation::DismissSetupCard => "DismissSetupCard",
         WriteOperation::ChangeTask => "ChangeTask",
         WriteOperation::ChangeTenant => "ChangeTenant",
         WriteOperation::ClaimTask => "ClaimTask",
@@ -701,6 +717,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddPin => Some(PIN_ADDED),
         WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
+        WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
+        WriteOperation::NotYetGoal => Some(GOAL_NOT_YET),
         WriteOperation::AddFinding => Some(FINDING_ADDED),
         WriteOperation::AddRound => Some(ROUND_ADDED),
         WriteOperation::JoinGoal => Some(GOAL_VERIFIER_JOINED),
@@ -785,7 +803,9 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         | WriteOperation::RestoreHomeLayout
         | WriteOperation::ChangeSpaceLayout
         | WriteOperation::ChangeSpaceTemplate
-        | WriteOperation::RestoreSpaceLayout => None,
+        | WriteOperation::RestoreSpaceLayout
+        | WriteOperation::HideSetupCard
+        | WriteOperation::DismissSetupCard => None,
         WriteOperation::MarkUnusedAgentSignIn => None,
         WriteOperation::OkAgent => Some(AGENT_OK_GIVEN),
         WriteOperation::WithdrawPersonRequest | WriteOperation::WithdrawRequest => {
@@ -897,6 +917,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeGoalGates
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
+        | WriteOperation::ConfirmGoal
+        | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
         | WriteOperation::AddRound
         | WriteOperation::JoinGoal
@@ -909,6 +931,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeSpaceLayout
         | WriteOperation::ChangeSpaceTemplate
         | WriteOperation::RestoreSpaceLayout
+        | WriteOperation::HideSetupCard
+        | WriteOperation::DismissSetupCard
         | WriteOperation::AddComment
         | WriteOperation::AddMember
         | WriteOperation::AddPerson

@@ -101,7 +101,9 @@ pub async fn archived_agent_refusal(
         CallerError::Refused(Refusal {
             kind: RefusalKind::Conflict,
             code: "space.archived",
-            sentence: SpaceAccessError::Archived { space: space.name }.to_string(),
+            sentence: SpaceAccessError::Archived { space: space.name }
+                .to_string()
+                .into(),
             members: Default::default(),
         })
     } else {
@@ -235,7 +237,7 @@ async fn declined_host_join_refusal(
     Ok(Some(Refusal {
         kind: RefusalKind::Rule,
         code: "agent.declined",
-        sentence: format!("{agent}'s join to {} was declined.", space.name),
+        sentence: format!("{agent}'s join to {} was declined.", space.name).into(),
         members: Default::default(),
     }))
 }

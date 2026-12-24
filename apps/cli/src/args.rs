@@ -172,6 +172,13 @@ pub(crate) enum GoalCommand {
     Change(Box<GoalChange>),
     /// Record a pass, a failure or a reading on a goal's check.
     Check(GoalCheck),
+    /// Confirm that your goal is achieved, after reading what it rests on.
+    Confirm {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long, help = "Confirm without a prompt")]
+        yes: bool,
+    },
     /// Drop a goal with a reason, keeping it read-only.
     Drop {
         #[command(flatten)]
@@ -193,6 +200,13 @@ pub(crate) enum GoalCommand {
         filters: GoalFilters,
         #[command(flatten)]
         page: Page,
+    },
+    /// Say your goal isn't achieved yet; a new finding asks you again.
+    NotYet {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long, help = "What is still missing")]
+        reason: String,
     },
     /// Start working on a goal, as the agent in this shell.
     Pursue(GoalReference),
@@ -678,6 +692,11 @@ pub(crate) enum KnowledgeCommand {
         proposal: String,
         #[arg(long, help = "Proposal hash you read")]
         hash: String,
+        #[arg(
+            long,
+            help = "Print the destination and exit without waiting for a browser OK"
+        )]
+        no_wait: bool,
     },
     /// Decline a Knowledge proposal.
     Decline {
@@ -961,6 +980,18 @@ pub(crate) enum PersonRequestCommand {
         )]
         rationale: Option<String>,
     },
+    /// Confirm the goal an Achievement request asks about, after reading what it rests on.
+    Confirm {
+        #[arg(long, help = "Space containing the request")]
+        space: Option<String>,
+        #[arg(
+            value_name = "REQUEST",
+            help = "Request key, ID, text reference, address or short link"
+        )]
+        person_request: String,
+        #[arg(long, help = "Confirm without a prompt")]
+        yes: bool,
+    },
     /// Propose creating a knowledge entry.
     #[command(group(ArgGroup::new("source").required(true)
         .args(["content", "content_file"])))]
@@ -1035,6 +1066,18 @@ pub(crate) enum PersonRequestCommand {
         keyword: Option<String>,
         #[command(flatten)]
         page: Page,
+    },
+    /// Say the goal an Achievement request asks about isn't achieved yet.
+    NotYet {
+        #[arg(long, help = "Space containing the request")]
+        space: Option<String>,
+        #[arg(
+            value_name = "REQUEST",
+            help = "Request key, ID, text reference, address or short link"
+        )]
+        person_request: String,
+        #[arg(long, help = "What is still missing")]
+        reason: String,
     },
     /// Revise your own pending request, keeping its key.
     Revise {

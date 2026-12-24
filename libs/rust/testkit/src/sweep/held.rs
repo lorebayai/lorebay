@@ -165,12 +165,16 @@ async fn refused_person_writes(
                 | "ChangeSpaceLayout"
                 | "ChangeSpaceTemplate"
                 | "RestoreSpaceLayout"
+                | "HideSetupCard"
+                | "DismissSetupCard"
                 | "NotMeKnowledge"
                 | "DismissKnowledge"
                 | "SetGoal"
                 | "ChangeGoal"
                 | "ChangeGoalGates"
                 | "DropGoal"
+                | "ConfirmGoal"
+                | "NotYetGoal"
                 | "ReopenGoal"
         ) {
             continue;

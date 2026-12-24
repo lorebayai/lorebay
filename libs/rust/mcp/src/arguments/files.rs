@@ -25,23 +25,22 @@ impl Arguments {
     pub fn file_version(&self) -> Option<i64> {
         self.optional_i64("v")
     }
-    /// The store to report and its sent size; `None` when the call starts a store.
-    pub fn store_report(&self) -> Result<Option<(String, u64)>, ToolError> {
+    /// The store to report; `None` when the call starts a store.
+    pub fn store_report(&self) -> Result<Option<String>, ToolError> {
         if !self.contains("store_id") {
-            if START_FIELDS.iter().any(|name| self.contains(name)) {
-                self.refuse_fields(&["sent"])?;
-            } else if self.contains("sent") {
-                self.require_fields(&["store_id"])?;
-            }
             return Ok(None);
         }
         self.refuse_fields(START_FIELDS)?;
-        self.require_fields(&["sent"])?;
-        Ok(Some((self.string("store_id")?, self.unsigned("sent")?)))
+        self.string("store_id").map(Some)
     }
 
-    pub fn new_file(&self) -> Result<NewAgentFileStore, ToolError> {
-        self.require_fields(&["task_id", "name", "description", "size"])?;
+    /// The file a start declares; `counted` is the size of the content it came with.
+    pub fn new_file(&self, counted: Option<u64>) -> Result<NewAgentFileStore, ToolError> {
+        let mut required = vec!["task_id", "name", "description"];
+        if counted.is_none() {
+            required.push("size");
+        }
+        self.require_fields(&required)?;
         let role = match self.optional_string("role").as_deref() {
             None => AgentFileRole::default(),
             Some(role) => AgentFileRole::try_from(role).map_err(|_| {
@@ -67,10 +66,11 @@ impl Arguments {
             .file_name(name)
             .summary(description)
             .build();
-        Ok(NewAgentFileStore {
-            file,
-            size: self.unsigned("size")?,
-        })
+        let size = match counted {
+            Some(size) => size,
+            None => self.unsigned("size")?,
+        };
+        Ok(NewAgentFileStore { file, size })
     }
 
     pub fn new_link(&self) -> Result<NewAgentFileLink, ToolError> {
@@ -183,7 +183,7 @@ impl Arguments {
         }
     }
 
-    pub fn inline_content(&self, size: u64) -> Result<Option<Vec<u8>>, ToolError> {
+    pub fn inline_content(&self) -> Result<Option<Vec<u8>>, ToolError> {
         let content = self.optional_string("content");
         let bytes = match (content, self.optional_string("encoding").as_deref()) {
             (None, None) => return Ok(None),
@@ -217,14 +217,7 @@ impl Arguments {
             return Err(ToolError::validation_field(
                 "content",
                 "too_large",
-                "Content is at most 1 MiB. Leave it out and send the bytes to the upload address.",
-            ));
-        }
-        if bytes.len() as u64 != size {
-            return Err(ToolError::validation_field(
-                "content",
-                "invalid",
-                "Decoded content must match size.",
+                "Content is at most 1 MiB. Leave it out, pass size, and send the bytes to the upload address.",
             ));
         }
         Ok(Some(bytes))

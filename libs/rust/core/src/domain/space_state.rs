@@ -302,6 +302,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeGoalGates
         | ChangeGoalHealth
         | DropGoal
+        | ConfirmGoal
+        | NotYetGoal
         | AddFinding
         | AddRound
         | JoinGoal
@@ -314,6 +316,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeSpaceLayout
         | ChangeSpaceTemplate
         | RestoreSpaceLayout
+        | HideSetupCard
+        | DismissSetupCard
         | AddMember
         | AddRequestReminders
         | AnswerRequest
@@ -469,6 +473,8 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeGoalGates
         | ChangeGoalHealth
         | DropGoal
+        | ConfirmGoal
+        | NotYetGoal
         | AddFinding
         | AddRound
         | JoinGoal
@@ -523,6 +529,8 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeSpaceLayout
         | ChangeSpaceTemplate
         | RestoreSpaceLayout
+        | HideSetupCard
+        | DismissSetupCard
         | RestoreSpace
         | ReturnTask
         | ReviewTask
