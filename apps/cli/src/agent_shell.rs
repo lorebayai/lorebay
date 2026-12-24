@@ -1,4 +1,5 @@
 use std::env;
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
@@ -24,8 +25,9 @@ use uuid::Uuid;
 
 use crate::commands::api_path;
 use crate::constants::{
-    AGENT_SHELL_ENV, AGENT_SHELLS_DIR, CALLER_PERSON_ONLY, CLAUDE_SESSION_ENV, CLI_LOGIN_REQUIRED,
-    CODEX_SESSION_ENV, HOME_FOLDER, NAMESPACES, WEB_SURFACE,
+    AGENT_SHELL_ENV, AGENT_SHELLS_DIR, ANTIGRAVITY_SESSION_ENV, CALLER_PERSON_ONLY,
+    CLAUDE_SESSION_ENV, CLI_LOGIN_REQUIRED, CODEX_SESSION_ENV, HOME_FOLDER, NAMESPACES,
+    WEB_SURFACE,
 };
 use crate::credentials::{Bases, Credential, Session, SignIn, Store};
 use crate::error::{Failure, Result};
@@ -35,6 +37,7 @@ use crate::output::Outcome;
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Tool {
+    Antigravity,
     ClaudeCode,
     Codex,
 }
@@ -42,6 +45,7 @@ pub(crate) enum Tool {
 impl Tool {
     pub(crate) fn names(self) -> (&'static str, &'static str) {
         match self {
+            Self::Antigravity => ("Antigravity", "Antigravity"),
             Self::ClaudeCode => ("Claude", "Claude Code"),
             Self::Codex => ("Codex", "Codex"),
         }
@@ -95,6 +99,11 @@ struct CommandAnswer {
     space: Option<String>,
 }
 
+const TOOL_SESSION_ENVS: [(Tool, &str); 3] = [
+    (Tool::Antigravity, ANTIGRAVITY_SESSION_ENV),
+    (Tool::ClaudeCode, CLAUDE_SESSION_ENV),
+    (Tool::Codex, CODEX_SESSION_ENV),
+];
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const SENTENCE_B: &str = "This session has no Lorebay agent yet. Call get_session_start through MCP, then run this command again.";
@@ -120,21 +129,15 @@ pub(crate) fn sentence_c() -> Failure {
 
 // `None` means no agent's sign-in is present, so the person acts.
 pub(crate) fn read_pointer() -> Result<Option<Pointer>> {
-    let Some(raw) = env::var_os(AGENT_SHELL_ENV) else {
-        return read_codex_pointer();
+    let pointer = match env::var_os(AGENT_SHELL_ENV) {
+        Some(raw) => Some(parse_environment_pointer(&raw)?),
+        None => read_file_pointer()?,
     };
-    let pointer: Pointer = raw
-        .to_str()
-        .and_then(|text| serde_json::from_str(text).ok())
-        .ok_or_else(sentence_c)?;
-    if pointer.tool != Tool::ClaudeCode
-        || pointer.session.is_empty()
-        || env::var(CLAUDE_SESSION_ENV).ok().as_deref() != Some(pointer.session.as_str())
-        || env::var_os(CODEX_SESSION_ENV).is_some_and(|value| !value.is_empty())
-    {
+    // A tool started from another tool's shell keeps both sessions, so neither sign-in is surely its own.
+    if pointer.is_some() && has_several_sessions() {
         return Err(sentence_c());
     }
-    Ok(Some(pointer))
+    Ok(pointer)
 }
 
 pub(crate) async fn from_environment() -> Result<Option<AgentShell>> {
@@ -244,11 +247,34 @@ pub(crate) async fn refuse_person_only(
     Err(Failure::local(CALLER_PERSON_ONLY, detail))
 }
 
-fn read_codex_pointer() -> Result<Option<Pointer>> {
-    let Some(raw) = env::var_os(CODEX_SESSION_ENV).filter(|id| !id.is_empty()) else {
+fn parse_environment_pointer(raw: &OsStr) -> Result<Pointer> {
+    let pointer: Pointer = raw
+        .to_str()
+        .and_then(|text| serde_json::from_str(text).ok())
+        .ok_or_else(sentence_c)?;
+    if pointer.tool != Tool::ClaudeCode
+        || pointer.session.is_empty()
+        || env::var(CLAUDE_SESSION_ENV).ok().as_deref() != Some(pointer.session.as_str())
+    {
+        return Err(sentence_c());
+    }
+    Ok(pointer)
+}
+
+fn read_file_pointer() -> Result<Option<Pointer>> {
+    TOOL_SESSION_ENVS
+        .into_iter()
+        // Claude Code hands its pointer over in the environment, never in a file.
+        .filter(|(tool, _)| *tool != Tool::ClaudeCode)
+        .find_map(|(tool, variable)| read_session_file(tool, variable).transpose())
+        .transpose()
+}
+
+fn read_session_file(tool: Tool, variable: &str) -> Result<Option<Pointer>> {
+    let Some(raw) = env::var_os(variable).filter(|id| !id.is_empty()) else {
         return Ok(None);
     };
-    // The ID names a file, so only the form Codex sets is taken.
+    // The ID names a file, so only the form the tool sets is taken.
     let session = raw
         .to_str()
         .filter(|id| Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == *id))
@@ -261,13 +287,18 @@ fn read_codex_pointer() -> Result<Option<Pointer>> {
         return Ok(None);
     };
     let pointer: Pointer = serde_json::from_slice(&bytes).map_err(|_| sentence_c())?;
-    if pointer.tool != Tool::Codex
-        || pointer.session != session
-        || env::var_os(CLAUDE_SESSION_ENV).is_some_and(|value| !value.is_empty())
-    {
+    if pointer.tool != tool || pointer.session != session {
         return Err(sentence_c());
     }
     Ok(Some(pointer))
+}
+
+fn has_several_sessions() -> bool {
+    TOOL_SESSION_ENVS
+        .iter()
+        .filter(|(_, variable)| env::var_os(variable).is_some_and(|id| !id.is_empty()))
+        .count()
+        > 1
 }
 
 // The file names a command to run, so only the person may have written the folder and the file.
