@@ -109,6 +109,26 @@ async fn control_approval_is_not_found_for_other_org() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn change_space_cleans_asked_text_before_person_approves_it() {
+    let (server, owner, agent) = setup_agent(two_people().await).await;
+    let secret = "ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ";
+    let path = namespace_space_path("team");
+    let changes = json!({"name":"Cr\u{200b}ew", "about":format!("Key {secret}")});
+    let raised = waiting(request(&server, &agent, Method::PATCH, &path, changes).await).await;
+    assert!(!raised.to_string().contains(secret), "{raised}");
+    assert_eq!(raised["removed"].as_array().unwrap().len(), 2, "{raised}");
+    let session = create_password_session_ok(&server, DEVICE_A).await;
+    let approve = approve_path(raised["request"]["id"].as_str().unwrap());
+    let key = Uuid::now_v7().to_string();
+    let approved = send(&server, &session, (Method::POST, &approve, &key), json!({}));
+    body(approved.await, StatusCode::OK).await;
+    let team = list_page(&server, &owner, &path, &[]).await;
+    assert_eq!(team["name"], "Crew");
+    assert_eq!(team["about"], "Key [secret removed by Lorebay]");
+    server.stop().await;
+}
+
 async fn setup_agent(server: Server) -> (Server, Value, Value) {
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team").await;
