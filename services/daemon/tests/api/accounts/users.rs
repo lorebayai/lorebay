@@ -21,9 +21,9 @@ use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 
 use crate::helpers::{
     DEVICE_A, PKCE_CHALLENGE, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, agent_path,
-    assert_problem, authorize_for, call, create_password_session_ok, create_space, list, list_page,
-    list_response, login, named_agent_id, namespace_path, namespace_space_path, request, task_key,
-    walk, write_users,
+    assert_problem, authorize_for, call, create_password_session_ok, create_space, decode_claims,
+    list, list_page, list_response, login, named_agent_id, namespace_path, namespace_space_path,
+    request, task_key, walk, write_users,
 };
 
 #[tokio::test]
@@ -253,6 +253,7 @@ async fn list_users_allows_agent_and_refuses_people_only_routes() {
         person_page
     );
     assert_agent_namespaces_refused(&server, &agent.tokens).await;
+    assert_agent_cli_sign_ins_refused(&server, &owner, &agent.tokens).await;
     let addition = json!({"person":"bob","role":"viewer"});
     let role = json!({"role":"viewer"});
     for key in ["team", "missing"] {
@@ -294,6 +295,21 @@ async fn assert_agent_namespaces_refused(server: &Server, agent_tokens: &Value) 
     .await;
     assert_eq!(body["detail"], "A person is required");
     assert_eq!(body["exit_code"], 1);
+}
+
+async fn assert_agent_cli_sign_ins_refused(server: &Server, owner: &Value, agent: &Value) {
+    let claims = decode_claims(owner["access_token"].as_str().unwrap());
+    let sign_in = claims["sid"].as_str().unwrap();
+    for (method, path) in [
+        (Method::GET, namespace_path("/tokens")),
+        (
+            Method::DELETE,
+            namespace_path(&format!("/cli-sign-ins/{sign_in}")),
+        ),
+    ] {
+        let response = request(server, agent, method, &path, Value::Null).await;
+        assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
+    }
 }
 
 async fn assert_user_cursors(server: &Server, owner: &Value, ids: &BTreeMap<String, String>) {

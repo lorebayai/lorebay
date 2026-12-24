@@ -30,6 +30,19 @@ ROOT = HERE.parents[1]
 LABEL = "io.lorebay.deploy"
 VERSION_PATTERN = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?"
 EXCLUDED_JOURNEYS = {"org-rename.test.ts", "web-adapters.test.ts"}
+POOL_SIZE = 128
+JOURNEY_TIMERS = {
+    "claim_lease": "10s",
+    "quiet_early": "120s",
+    "quiet": "180s",
+    "request_reminder": "180s",
+    "lapse": "180s",
+    "digest": "60s",
+    "sign_in_unused": "300s",
+    "sign_in_disconnect": "600s",
+    "sign_in_retention": "600s",
+    "oauth_client_unused": "300s",
+}
 
 
 def require(condition, message):
@@ -64,7 +77,7 @@ class Suite:
         self.port = None
         self.stage = "configuration"
         self.password = secrets.token_urlsafe(24)
-        self.usernames = [f"person-{index}" for index in range(1, 49)]
+        self.usernames = [f"person-{index}" for index in range(1, POOL_SIZE + 1)]
         self.pool = list(self.usernames)
         self.secrets.append(self.password)
         self.domain = "deploy.lorebay.test"
@@ -871,12 +884,13 @@ class Suite:
             "python3",
             "-c",
             (
-                "import json; from pathlib import Path; "
+                "import json, sys; from pathlib import Path; "
                 "p = Path('/etc/lorebay/lorebayd.json'); "
                 "c = json.loads(p.read_text()); "
-                "c['timers'] = {'claim_lease': '10s'}; "
+                "c['timers'] = json.loads(sys.argv[1]); "
                 "p.write_text(json.dumps(c, indent=2) + '\\n')"
             ),
+            json.dumps(JOURNEY_TIMERS),
         )
         self.execute(name, "systemctl", "restart", "lorebay")
         self.ready()
@@ -1299,7 +1313,7 @@ class Suite:
         (tls / "live").symlink_to("initial")
         config = json.loads((self.bundle / "deploy/docker/lorebayd.json").read_text())
         config["server_admins"] = self.server_admins
-        config["timers"] = {"claim_lease": "10s"}
+        config["timers"] = dict(JOURNEY_TIMERS)
         config_file = self.root / "lorebayd.json"
         config_file.write_text(json.dumps(config))
         config_file.chmod(0o644)

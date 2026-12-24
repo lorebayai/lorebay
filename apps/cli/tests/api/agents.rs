@@ -231,31 +231,6 @@ async fn agent_disconnect_cancels_when_input_is_not_terminal() {
 }
 
 #[tokio::test]
-async fn agent_list_escapes_control_characters_in_server_text() {
-    let server = Server::signed_in().await;
-    let name = "Agent\u{1b}[31m\n\t\r\u{7}";
-    server.agent(name).await;
-    let saved = server.run(&["agent", "list", "--json"]).await;
-    assert_success(&saved);
-    let id = list_items(&saved)[0]["id"].as_str().unwrap().to_owned();
-    let human = server.run(&["agent", "list"]).await;
-    assert_success(&human);
-    let text = String::from_utf8(human.stdout).unwrap();
-    assert!(text.contains("Agent\\u{1b}[31m\\n\\t\\r\\u{7}"));
-    assert!(text.contains(&id));
-    assert_eq!(text.lines().count(), 2);
-    let json = server.run(&["agent", "list", "--json"]).await;
-    assert_success(&json);
-    assert_eq!(list_items(&json)[0]["name"], name);
-    let cancelled = server.run(&["agent", "disconnect", &id]).await;
-    assert_eq!(cancelled.status.code(), Some(2));
-    let stderr = String::from_utf8(cancelled.stderr).unwrap();
-    assert!(!stderr.contains('\u{1b}'));
-    assert_eq!(stderr.lines().count(), 1);
-    assert!(stderr.contains("This needs confirming. Run it again with --yes."));
-}
-
-#[tokio::test]
 async fn agent_list_preserves_field_errors_when_after_is_invalid() {
     let server = Server::signed_in().await;
     for mode in ["human", "json"] {

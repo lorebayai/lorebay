@@ -3,6 +3,7 @@ import "server-only";
 import { headers } from "next/headers.js";
 
 import type { Bases } from "../host";
+import { safeNext } from "./safe-next";
 
 export const addressHeader = "x-lorebay-address";
 export const namespaceHeader = "x-lorebay-namespace";
@@ -32,4 +33,14 @@ export async function requestAddress(): Promise<string> {
 /** Builds an address under the host's configured web base. */
 export function webAddress(bases: Bases, path: string): URL {
   return new URL(bases.web.replace(/\/+$/, "") + path);
+}
+
+/** Where a return path leads: `next` where it is a safe one under the web base, else the start page. */
+export function returnAddress(bases: Bases, next: unknown): URL {
+  const base = new URL(bases.web);
+  const prefix = base.pathname.replace(/\/+$/u, "");
+  const target = new URL(safeNext(next, bases.web), base.origin);
+  return target.pathname === prefix || target.pathname.startsWith(prefix + "/")
+    ? target
+    : webAddress(bases, target.href.slice(base.origin.length));
 }

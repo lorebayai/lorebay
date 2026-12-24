@@ -308,7 +308,7 @@ async fn read_mentions(
         &tx,
         &fixture.person,
         &AllowAll,
-        &"https://lorebay.example.com/".parse().unwrap(),
+        (&"https://lorebay.example.com/".parse().unwrap(), true),
         candidates,
     )
     .await

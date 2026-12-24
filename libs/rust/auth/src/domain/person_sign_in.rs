@@ -15,12 +15,16 @@ use uuid::Uuid;
 use anyhow::{Context, anyhow};
 use lorebay_config::SectionsError;
 use lorebay_core::{
-    CliSignInEndReason, OrgRole, Person, TenantError, TenantKind, format_cli_sign_in_ended,
+    CallTarget, Caller, CliSignInEndReason, OrgRole, Person, RecordRef, Refs, SpaceError,
+    TenantError, TenantKind, Write, WriteOperation, authorize_repeat, format_cli_sign_in_ended,
+    require_live_tenant,
 };
-use lorebay_database::{Database, DatabaseTimeout, WriteError, rolled_back_code};
+use lorebay_database::{Database, DatabaseTimeout, WriteError, begin_read, rolled_back_code};
 use lorebay_http::{RateLimitStore, address_key};
 use lorebay_storage::KeyProvider;
-use lorebay_types::{Clock, HashKey, LimiterKey, Parts, Secret, sha256_hex, unix_millis};
+use lorebay_types::{
+    Clock, HashKey, KeysetPosition, LimiterKey, Parts, Secret, SortKey, sha256_hex, unix_millis,
+};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, Query, UnionType};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
@@ -32,13 +36,14 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use super::access::{
-    AccessError, PersonCaller, PersonSignIn, account_has_active_person, linked_caller_person,
-    linked_person, lock_account_link, save_use, tenant_kind,
+    AccessError, PersonCaller, PersonSignIn, account_has_active_person, active_linked_person,
+    linked_caller_person, linked_person, lock_account_link, save_use, tenant_kind,
 };
 use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
 use super::client_document::ClientDocumentReads;
 use super::mcp_resource;
+use super::named_agents::build_keyed_write;
 use super::session::{SESSION_IDLE_MILLIS, session_idle_cutoff};
 use super::stored::{require_stored_id, stored_id, stored_time, truncate_hour, wire_time};
 use super::tenant_deletion::{
@@ -48,6 +53,7 @@ use super::token::{
     Claims, LocalTokens, REFRESH_REUSE_WINDOW_MILLIS, RefreshOwnerKind, SuccessorContext,
     TokenKind, TokenSubject,
 };
+use super::write::{PreparedWrite, finish_write};
 use super::{primary_key, random_id};
 use crate::caller::PersonAccount;
 use crate::database_accounts::{DatabaseAccounts, Login, canonical_login};
@@ -1103,6 +1109,164 @@ async fn log_out_session(
     }
     database.commit_write(transaction).await?;
     Ok(())
+}
+
+const DELETE_CLI_SIGN_IN_ROUTE: &str = "/v1/namespaces/{namespace}/cli-sign-ins/{cli_sign_in}";
+
+/// Ends one of the person's CLI sign-ins in the caller's namespace, and answers its row.
+pub(crate) async fn delete_cli_sign_in(
+    state: &AuthState,
+    (caller, account): (&Caller, &str),
+    sign_in_id: Uuid,
+    key: Option<IdempotencyKey>,
+) -> Result<Model, LoginError> {
+    let account_id = require_stored_id(account)?;
+    let tenant_id = require_stored_id(&caller.tenant_id)?;
+    let keyed = key
+        .map(|key| {
+            let call = RouteCall::builder()
+                .method("DELETE")
+                .route(DELETE_CLI_SIGN_IN_ROUTE)
+                .tenant_id(Some(tenant_id))
+                .object_ids(vec![sign_in_id])
+                .build();
+            build_keyed_write(
+                IdempotencyCaller::Account(account_id),
+                &(),
+                key,
+                call,
+                state.clock.now(),
+            )
+        })
+        .transpose()?;
+    let transaction = state.database.begin_write().await?;
+    let claim = match keyed.as_ref() {
+        Some(keyed) => Some(claim_write(&transaction, keyed).await?),
+        None => None,
+    };
+    let owner = (account_id, tenant_id, sign_in_id);
+    if matches!(claim, Some(Claim::Recorded(_))) {
+        transaction.rollback().await?;
+        return repeated_cli_sign_in_delete(state, caller, owner).await;
+    }
+    let outcome = state
+        .library
+        .run_write_in_transaction(&transaction, async |write| {
+            write
+                .begin_operation(caller, WriteOperation::DeleteCliSignIn, CallTarget::None)
+                .await?
+                .map_err(TenantError::from)?;
+            let row = end_owned_cli_sign_in(write, state, owner).await?;
+            if let Some(Claim::Fresh(run)) = claim {
+                run.record(
+                    write.transaction(),
+                    &RecordedOutcome {
+                        status: 200_u16,
+                        result_ids: vec![sign_in_id],
+                        erasure_entry_id: None,
+                    },
+                )
+                .await?;
+            }
+            Ok::<_, LoginError>(row)
+        })
+        .await
+        .map(PreparedWrite::from);
+    finish_write(&state.library, transaction, outcome, "CLI sign-in delete").await
+}
+
+async fn end_owned_cli_sign_in(
+    write: &mut Write<'_>,
+    state: &AuthState,
+    (account_id, tenant_id, sign_in_id): (Uuid, Uuid, Uuid),
+) -> Result<Model, LoginError> {
+    let transaction = write.transaction();
+    let tenant = tenant_id.to_string();
+    let link = lock_account_link(transaction, account_id, &tenant).await?;
+    // The lock also returns a removed person's link, and the removal may follow verification.
+    active_linked_person(transaction, &tenant, link)
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    let row = PersonSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_owned_for_no_key_update(sign_in_id, account_id, tenant_id)
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    if row.ended_at.is_some() {
+        write.finish_without_record();
+        return Ok(row);
+    }
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    end_person_sign_ins(transaction, &[row.id], now, CliSignInEndReason::SignedOut).await?;
+    let record = RecordRef::builder().kind("cli_sign_in").id(row.id).build();
+    write.record(
+        WriteOperation::DeleteCliSignIn,
+        &tenant,
+        vec![Refs::builder().record(Some(record)).build()],
+    );
+    Ok(row)
+}
+
+/// A repeated key changes nothing, so this only checks the caller again and reads the row.
+async fn repeated_cli_sign_in_delete(
+    state: &AuthState,
+    caller: &Caller,
+    (account_id, tenant_id, sign_in_id): (Uuid, Uuid, Uuid),
+) -> Result<Model, LoginError> {
+    let read = begin_read(state.database.connection()).await?;
+    refuse_deleted_account(&read, account_id).await?;
+    require_live_tenant(&read, &caller.tenant_id).await?;
+    linked_person(&read, account_id, &caller.tenant_id)
+        .await?
+        .filter(|person| person.id == caller.person_id)
+        .ok_or(TenantError::NotFound)?;
+    read.commit().await?;
+    authorize_repeat(
+        &state.library,
+        caller,
+        WriteOperation::DeleteCliSignIn,
+        CallTarget::None,
+    )
+    .await
+    .map_err(|error| match error {
+        SpaceError::Caller(error) => LoginError::Tenant(TenantError::Caller(error)),
+        SpaceError::Tenant(error) => LoginError::Tenant(error),
+        error => LoginError::Internal(error.into()),
+    })?;
+    PersonSignInRepository::builder()
+        .connection(state.database.connection())
+        .build()
+        .read_by_id(sign_in_id)
+        .await?
+        .filter(|row| row.account_id == account_id && row.tenant_id == tenant_id)
+        .ok_or_else(|| TenantError::NotFound.into())
+}
+
+/// A page of the person's live CLI sign-ins in the caller's namespace, and where the next one starts.
+pub(crate) async fn list_cli_sign_ins(
+    state: &AuthState,
+    (account, tenant): (&str, &str),
+    after: Option<(DateTimeWithTimeZone, Uuid)>,
+    limit: u8,
+) -> Result<(Vec<Model>, Option<KeysetPosition>), LoginError> {
+    let owner = (require_stored_id(account)?, require_stored_id(tenant)?);
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    let cutoffs = (stored_time(now)?, stored_time(now - CLI_INACTIVITY_MILLIS)?);
+    let mut rows = PersonSignInRepository::builder()
+        .connection(state.database.connection())
+        .build()
+        .live_page(owner, cutoffs, after, u64::from(limit) + 1)
+        .await?;
+    let has_more = rows.len() > usize::from(limit);
+    rows.truncate(usize::from(limit));
+    let next = rows.last().filter(|_| has_more).map(|row| {
+        KeysetPosition::builder()
+            .sort_key(SortKey::Time(row.created_at.to_utc().into()))
+            .id(row.id)
+            .build()
+    });
+    Ok((rows, next))
 }
 
 pub(crate) async fn verify(

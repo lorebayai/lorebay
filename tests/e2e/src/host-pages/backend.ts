@@ -35,6 +35,9 @@ const initial = (extraProblem?: string) => ({
   oidc: true,
   signUpMode: "hosted" as "hosted" | "run",
   secondStep: "off" as SecondStep,
+  refusal: undefined as string | undefined,
+  shortLinks: false,
+  gatewayRefuses: false,
 });
 type SecondStepCall = Parameters<typeof answerSecondStep>[1];
 
@@ -149,6 +152,7 @@ export async function startBackend(
                 ]
               : []),
             ...(variant === "space_mode" ? ["space_pages"] : []),
+            ...(state.shortLinks ? ["short_links"] : []),
             ...(state.page ? ["fixture_surface"] : []),
             ...(state.extra ? ["fixture_extra"] : []),
             ...(state.live ? ["live"] : []),
@@ -193,6 +197,10 @@ export async function startBackend(
           commands: [],
         }),
       );
+    if (state.refusal && request.headers.authorization) {
+      response.writeHead(401, { "Content-Type": "application/problem+json" });
+      return response.end(JSON.stringify({ code: state.refusal }));
+    }
     if (path === "/v1/me/profile" && request.method === "GET")
       return json({
         id: "viewer",
@@ -291,6 +299,10 @@ export async function startBackend(
       return;
     }
     if (path === "/v1/namespaces") {
+      if (state.gatewayRefuses) {
+        response.writeHead(403, { "Content-Type": "text/html" });
+        return response.end("<h1>Forbidden</h1>");
+      }
       counts.namespace++;
       return json({ items: [{ ...namespace, waiting: 0 }], next_cursor: null });
     }

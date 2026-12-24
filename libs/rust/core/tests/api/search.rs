@@ -253,6 +253,8 @@ async fn assert_proposed_not_found(fixture: &Fixture) {
     let request = search(fixture, &fixture.person, "R-1", None).await;
     assert_eq!(request.groups[0].kind, SearchKind::Request);
     assert_eq!(request.groups[0].items[0].key.as_deref(), Some("R-1"));
+    let link = request.groups[0].items[0].short_link.as_deref();
+    assert!(link.is_some_and(|link| link.contains("/r/")), "{link:?}");
 }
 
 async fn assert_unjoined_spaces(fixture: &Fixture) {

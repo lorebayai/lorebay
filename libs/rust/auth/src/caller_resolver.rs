@@ -568,9 +568,8 @@ impl CallerResolver for SignInResolver {
                 .await?;
             // Core owns admission; its public transaction API reads one named agent at a time.
             for agent in agents {
-                match lorebay_core::read_agent_admission(tx, tenant, &agent.id.to_string(), space)
-                    .await
-                {
+                let agent = agent.id.to_string();
+                match lorebay_core::read_agent_admission(tx, None, tenant, &agent, space).await {
                     Ok(admission) if admission.state == "active" => return Ok(true),
                     Ok(_) | Err(lorebay_core::AgentMembershipError::NotFound) => {}
                     Err(error) => return Err(error.into()),

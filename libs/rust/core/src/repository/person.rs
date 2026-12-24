@@ -97,6 +97,17 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
             .await
     }
 
+    pub async fn active_names(&self, tenant: &str) -> Result<Vec<(String, String)>, DbErr> {
+        Entity::find()
+            .select_only()
+            .columns([Column::Name, Column::Username])
+            .filter(Column::TenantId.eq(stored_id(tenant)))
+            .filter(Column::RemovedAt.is_null())
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_id(&self, tenant: &str, id: &str) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);

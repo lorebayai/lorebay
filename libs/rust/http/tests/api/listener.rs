@@ -3,13 +3,14 @@ use std::convert::Infallible;
 use std::future::pending;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::extract::Request;
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use futures_util::{StreamExt, stream};
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER, TRANSFER_ENCODING};
 use http::request::Builder as RequestBuilder;
@@ -24,7 +25,7 @@ use lorebay_problem::ExitCodes;
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, watch};
 use tokio::time::{sleep, timeout};
 
@@ -172,6 +173,48 @@ async fn client_ip_matches_peer_when_served() {
 }
 
 #[tokio::test]
+async fn open_connections_cost_little_memory() {
+    let clones = Arc::new(AtomicUsize::new(0));
+    let router = listener_router(ListenerKind::Public).route(
+        "/v1/idle",
+        get(|| async {}).layer(Extension(CountClones(Arc::clone(&clones)))),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("the scenario binds a loopback listener");
+    let address = listener.local_addr().expect("the listener is bound");
+    let (stop, stopped) = watch::channel(false);
+    let server = tokio::spawn(serve(listener, router, stopped));
+    let before = clones.load(Ordering::SeqCst);
+
+    let mut idle = Vec::new();
+    for _ in 0..3 {
+        let stream = TcpStream::connect(address).await;
+        idle.push(stream.expect("the listener takes a connection"));
+    }
+    // Connections are accepted in order, so this answer means the idle ones are being served.
+    Client::builder()
+        .no_proxy()
+        .build()
+        .expect("the scenario creates a direct HTTP client")
+        .get(format!("http://{address}{HEADERS_PATH}"))
+        .timeout(TEST_BUDGET)
+        .send()
+        .await
+        .expect("the server answers the loopback request");
+    let after = clones.load(Ordering::SeqCst);
+
+    drop(idle);
+    stop.send_replace(true);
+    timeout(TEST_BUDGET, server)
+        .await
+        .expect("the server drains after the connections close")
+        .expect("the server task completes")
+        .expect("the listener shuts down cleanly");
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
 async fn client_ip_reports_server_problem_without_peer() {
     let (status, headers, body) =
         call(listener_router(ListenerKind::Public), request(HEADERS_PATH)).await;
@@ -223,6 +266,15 @@ fn listener_router(kind: ListenerKind) -> Router {
         apply_listener(routes, kind, vec![proxy_network("10.0.0.0/8")]),
         settings,
     )
+}
+
+struct CountClones(Arc<AtomicUsize>);
+
+impl Clone for CountClones {
+    fn clone(&self) -> Self {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(&self.0))
+    }
 }
 
 #[expect(clippy::expect_used, reason = "an invalid network fails the scenario")]

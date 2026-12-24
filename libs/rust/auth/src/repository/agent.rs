@@ -73,6 +73,10 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         sponsor: Uuid,
         name_key: &str,
     ) -> Result<Option<Model>, DbErr> {
+        // Postgres can't bind a NUL, so no stored name holds one.
+        if name_key.contains('\0') {
+            return Ok(None);
+        }
         Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::SponsorPersonId.eq(sponsor))
