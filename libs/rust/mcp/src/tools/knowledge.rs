@@ -45,7 +45,12 @@ pub(super) async fn ask(
         Written::Repeated(outcome) => {
             let (request, _) =
                 read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
-            let say = resent_approval_words(state, caller, &request).await?;
+            // A control operation's answer words itself in `waiting_body`.
+            let say = if waits {
+                None
+            } else {
+                resent_approval_words(state, caller, &request).await?
+            };
             AskedRequest {
                 request,
                 say,
