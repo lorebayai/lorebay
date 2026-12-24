@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use super::access::AccessError;
 use super::account_change::read_personal_slug;
-use super::account_deletion::refuse_deleted_account;
+use super::account_deletion::refuse_inactive_account;
 use super::caller::VerifiedCaller;
 use super::person_sign_in::{PasswordAge, PasswordAttemptError, check_password_attempt};
 use super::session::{SessionError, require_same_password, retry_at};
@@ -32,8 +32,8 @@ use crate::AuthState;
 use crate::caller::SignedInAccount;
 use crate::inbound::InboundError;
 use crate::problem::{
-    AuthProblem, account_deleted, field_problem, idempotency_problem, internal_problem,
-    not_found_problem,
+    AuthProblem, account_deleted, account_stopped, field_problem, idempotency_problem,
+    internal_problem, not_found_problem,
 };
 use crate::rate_limit::{RateLimitError, reset_rate_limit};
 use crate::repository::account::AccountRepository;
@@ -66,6 +66,8 @@ pub(crate) struct StepUpInput {
 pub(crate) enum StepUpError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", CallerError::AccountStopped)]
+    AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -95,6 +97,7 @@ impl From<SessionError> for StepUpError {
     fn from(error: SessionError) -> Self {
         match error {
             SessionError::AccountDeleted => Self::AccountDeleted,
+            SessionError::AccountStopped => Self::AccountStopped,
             SessionError::Caller(error) => Self::Caller(error),
             SessionError::Database(error) => Self::Database(error),
             SessionError::Failed => Self::PasswordMismatch,
@@ -117,6 +120,7 @@ impl From<AccessError> for StepUpError {
     fn from(error: AccessError) -> Self {
         match error {
             AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
             other => Self::Internal(other.into()),
         }
     }
@@ -126,6 +130,7 @@ impl From<StepUpError> for AuthProblem {
     fn from(error: StepUpError) -> Self {
         match error {
             StepUpError::AccountDeleted => account_deleted().into(),
+            StepUpError::AccountStopped => account_stopped().into(),
             StepUpError::Caller(error) => error.into(),
             StepUpError::Idempotency(error) => idempotency_problem(error),
             StepUpError::Inbound(error) => error.into(),
@@ -454,7 +459,7 @@ async fn verify_password(
         .by_id(account_id)
         .await?
         .ok_or(StepUpError::NotFound)?;
-    refuse_deleted_account(&read_tx, account_row.id)
+    refuse_inactive_account(&read_tx, account_row.id)
         .await
         .map_err(StepUpError::from)?;
     let username = read_personal_slug(&read_tx, account_row.namespace_tenant_id).await?;

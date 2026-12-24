@@ -248,7 +248,9 @@ export function DiffView({
       {fields.length > 0 && (
         <Fields
           fields={fields}
-          showBodyState={rows.every((row) => row.kind === "unchanged")}
+          showBodyState={
+            body !== undefined && rows.every((row) => row.kind === "unchanged")
+          }
         />
       )}
       {body && (

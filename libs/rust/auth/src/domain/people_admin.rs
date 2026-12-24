@@ -22,6 +22,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::access::{PersonCaller, active_linked_person, link_org_role, tenant_kind};
+use super::account_deletion::refuse_inactive_account;
 use super::stored::require_stored_id;
 use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials};
 use crate::entity::account_person;
@@ -375,7 +376,7 @@ async fn merge_sponsored_agents(
 
 const PEOPLE_ROUTE: &str = "/v1/namespaces/{namespace}/people/{person}";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 enum WriteMode {
     Change,
     Remove,
@@ -724,7 +725,7 @@ async fn acquire_locks(
     target_account_id: Option<Uuid>,
     mode: WriteMode,
 ) -> Result<LockedTarget, OrgPersonError> {
-    lock_accounts(tx, context.actor_account_id, target_account_id).await?;
+    lock_accounts(tx, context.actor_account_id, target_account_id, mode).await?;
     lock_tenant_for_person_change(tx, &context.library_caller.tenant_id).await?;
     check_locked_state(tx, context).await?;
     let links = AccountPersonRepository { connection: tx };
@@ -771,14 +772,7 @@ async fn check_locked_state(
     if kind != context.namespace.kind {
         return Err(OrgPersonError::NotFound);
     }
-    let changes = AccountChangeRepository { connection: tx };
-    if changes
-        .deletion_by_account(context.actor_account_id)
-        .await?
-        .is_some()
-    {
-        return Err(OrgPersonError::AccountDeleted);
-    }
+    refuse_inactive_account(tx, context.actor_account_id).await?;
     Ok(())
 }
 
@@ -786,21 +780,37 @@ async fn lock_accounts(
     tx: &DatabaseTransaction,
     actor_account_id: Uuid,
     target_account_id: Option<Uuid>,
+    mode: WriteMode,
 ) -> Result<(), DbErr> {
     let accounts = AccountRepository { connection: tx };
     match target_account_id {
+        Some(other) if other == actor_account_id && mode == WriteMode::Remove => {
+            accounts.lock_for_no_key_update(other).await?;
+        }
         Some(other) if other < actor_account_id => {
-            accounts.lock_key_share(other).await?;
+            lock_target_account(&accounts, other, mode).await?;
             accounts.lock_key_share(actor_account_id).await?;
         }
         Some(other) if other > actor_account_id => {
             accounts.lock_key_share(actor_account_id).await?;
-            accounts.lock_key_share(other).await?;
+            lock_target_account(&accounts, other, mode).await?;
         }
         _ => {
             accounts.lock_key_share(actor_account_id).await?;
         }
     }
+    Ok(())
+}
+
+async fn lock_target_account(
+    accounts: &AccountRepository<'_, DatabaseTransaction>,
+    account_id: Uuid,
+    mode: WriteMode,
+) -> Result<(), DbErr> {
+    match mode {
+        WriteMode::Change => accounts.lock_key_share(account_id).await?,
+        WriteMode::Remove => accounts.lock_for_no_key_update(account_id).await?,
+    };
     Ok(())
 }
 

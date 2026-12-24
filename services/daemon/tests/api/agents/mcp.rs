@@ -243,6 +243,13 @@ async fn read_resource_fails_when_uri_is_unknown() {
     server.stop().await;
 }
 
+fn introduction(server: &Server) -> String {
+    let web = server.public_url.trim_end_matches('/');
+    format!(
+        "{INTRODUCTION}\n\nNo tool adds or removes people, changes a role, renames a space or changes who can find it. When your person asks for one of these, give them the page that does it, not an approval, which changes nothing: {web}/<organization>/<space>/members for a space's people and their roles, {web}/<organization>/<space>/settings for its name and who can find it, and {web}/<organization>/settings/members for the organization's people."
+    )
+}
+
 #[tokio::test]
 async fn initialize_succeeds_without_session_when_protocol_version_is_older() {
     let server = Server::start().await;
@@ -264,7 +271,7 @@ async fn initialize_succeeds_without_session_when_protocol_version_is_older() {
         assert!(!response.headers().contains_key(SESSION_HEADER));
         let body = response.json::<Value>().await.unwrap();
         assert_eq!(body["result"]["protocolVersion"], version);
-        assert_eq!(body["result"]["instructions"], INTRODUCTION);
+        assert_eq!(body["result"]["instructions"], introduction(&server));
         let opening = INTRODUCTION.split("\n\n").next().unwrap();
         assert!(opening.chars().count() <= 512);
         assert_eq!(body["result"]["capabilities"]["tools"], json!({}));
@@ -320,7 +327,7 @@ async fn session_start_opens_with_introduction_without_handshake() {
         )
         .await;
         assert_eq!(result["isError"], false, "{result}");
-        assert_eq!(result["content"][0]["text"], INTRODUCTION);
+        assert_eq!(result["content"][0]["text"], introduction(&server));
         assert!(result["structuredContent"]["agent"].is_object());
     }
     let refused = invoke(
@@ -699,7 +706,7 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
 fn assert_member_tool_schema(tool: &Value, name: &str) {
     let properties = &tool["inputSchema"]["properties"];
     if matches!(name, "get_space" | "list_members") {
-        assert_eq!(tool["inputSchema"]["required"], json!(["space_id"]));
+        assert_eq!(tool["inputSchema"]["required"], json!([]));
     }
     if name == "list_members" {
         assert_eq!(
@@ -714,8 +721,8 @@ fn assert_member_tool_schema(tool: &Value, name: &str) {
 
 fn assert_task_tool_schema(tool: &Value, name: &str) {
     let required = match name {
-        "start_task" => json!(["space_id", "title"]),
-        "create_task" => json!(["space_id", "title", "parent"]),
+        "start_task" => json!(["title"]),
+        "create_task" => json!(["title", "parent"]),
         "change_task" => json!(["task_id"]),
         "finish_task" => json!(["task_id", "state"]),
         "cancel_task" => json!(["task_id", "reason"]),
@@ -764,7 +771,7 @@ fn assert_paged_tool(tool: &Value, name: &str) {
     if name == "list_tasks" {
         assert_eq!(properties["own"], json!({"type":"boolean","default":false}));
         assert!(properties.get("own_open").is_none());
-        assert_eq!(tool["inputSchema"]["required"], json!(["space_id"]));
+        assert_eq!(tool["inputSchema"]["required"], json!([]));
         assert_eq!(
             properties["group"]["enum"],
             json!([

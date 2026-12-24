@@ -300,10 +300,38 @@ async fn request_actions_clean_text_and_preserve_refusal_order_with_keys() {
             .iter()
             .any(|line| line.as_str().unwrap().contains("Hidden text removed"))
     );
+    let alice_id = person_id(&server, &alice, "alice").await;
+    let defaulted = body(
+        request(
+            &server,
+            &agent,
+            Method::POST,
+            &format!("{path}/ask"),
+            json!({"question":"Defaults to sponsor"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(defaulted["waits_on"]["id"], alice_id);
+    let missing_to = assert_problem(
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &format!("{path}/ask"),
+            json!({"question":"Missing person"}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(missing_to["errors"][0]["field"], "to");
     for input in [
+        json!({"to":null,"question":"Null person"}),
         json!({"to":to,"question":"\u{200b}"}),
         json!({"to":to,"question":"Which?","options":[{"label":"East"},{"label":"E\u{200b}ast"}]}),
-        json!({"question":"Missing person"}),
         json!({"to":to,"question":"Which?","options":null}),
         json!({"to":to,"question":"Which?","wait":null}),
         json!({"to":to,"question":"Which?","options":[{"label":"East","recommended":null}]}),
@@ -349,9 +377,11 @@ async fn request_actions_clean_text_and_preserve_refusal_order_with_keys() {
         .unwrap();
     let schemas = &document["components"]["schemas"];
     for (schema, field, kind) in [
+        ("QuestionBody", "to", "string"),
         ("QuestionBody", "options", "array"),
         ("QuestionBody", "wait", "boolean"),
         ("AskQuestionOption", "recommended", "boolean"),
+        ("ApprovalBody", "to", "string"),
         ("ApprovalBody", "values", "array"),
     ] {
         assert_eq!(schemas[schema]["properties"][field]["type"], kind);

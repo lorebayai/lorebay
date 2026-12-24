@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 
 use lorebay_core::{OrgRole, PersonIdentities, TenantError, require_live_tenant};
+use lorebay_messages::{AccountLanguage, Locale};
 use lorebay_types::Secret;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect,
@@ -77,6 +78,7 @@ pub enum LiveAccountStatus {
     Active { time_zone: String },
     Deleting,
     Gone,
+    Stopped,
 }
 
 /// Locks a single account `FOR NO KEY UPDATE` and checks whether deletion has started.
@@ -248,6 +250,25 @@ pub async fn account_time_zones_in(
     Ok(zones)
 }
 
+/// Reads each existing account's chosen and detected language.
+pub async fn account_languages_in(
+    connection: &impl ConnectionTrait,
+    account_ids: &[Uuid],
+) -> Result<HashMap<Uuid, AccountLanguage>, DbErr> {
+    let accounts = AccountRepository::builder().connection(connection).build();
+    let mut languages = HashMap::new();
+    for batch in unique_ids(account_ids).chunks(READ_BATCH) {
+        for (account_id, chosen, detected) in accounts.languages_by_ids(batch).await? {
+            let language = AccountLanguage {
+                language: chosen.as_deref().and_then(Locale::from_tag),
+                language_detected: detected.as_deref().and_then(Locale::from_tag),
+            };
+            languages.insert(account_id, language);
+        }
+    }
+    Ok(languages)
+}
+
 /// Reads each account's Personal `(tenant_id, person_id)` namespace link.
 pub async fn personal_namespaces_in(
     connection: &impl ConnectionTrait,
@@ -355,20 +376,6 @@ pub async fn agent_names_in(
     Ok(names)
 }
 
-/// Reads vendor names by ID for agents across all tenants.
-pub async fn agent_vendor_names_in(
-    connection: &impl ConnectionTrait,
-    ids: &[Uuid],
-) -> Result<BTreeMap<Uuid, String>, DbErr> {
-    let ids = unique_ids(ids);
-    let agents = AgentRepository::builder().connection(connection).build();
-    let mut names = BTreeMap::new();
-    for batch in ids.chunks(READ_BATCH) {
-        names.extend(agents.vendors_by_ids(batch).await?);
-    }
-    Ok(names)
-}
-
 /// Reads sign-in display names (agent tool names and person sign-in device names) by ID.
 pub async fn sign_in_names_in(
     connection: &impl ConnectionTrait,
@@ -456,6 +463,9 @@ async fn live_account_status(
         .is_some();
     if deleting {
         return Ok(LiveAccountStatus::Deleting);
+    }
+    if account.stopped_at.is_some() {
+        return Ok(LiveAccountStatus::Stopped);
     }
     Ok(LiveAccountStatus::Active {
         time_zone: account.time_zone,

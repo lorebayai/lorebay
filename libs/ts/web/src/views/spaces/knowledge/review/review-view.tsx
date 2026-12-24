@@ -25,6 +25,7 @@ import {
 import { ArrowLeft } from "lucide-react";
 import {
   useContext,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -34,6 +35,7 @@ import {
 import { AgeLine } from "@lorebay/ui/age-line";
 import type { RecordComments } from "../../comments/comments-panel";
 import { FocusedReview } from "./focused-review";
+import type { TakeBackChange } from "./review-change-actions";
 import {
   leftToDecide,
   proposalDecisions,
@@ -51,7 +53,7 @@ import css from "./review-view.module.css";
 const groups = [
   { id: "you", name: "Waiting on you" },
   { id: "also", name: "You can also decide" },
-  { id: "agents", name: "From your agents" },
+  { id: "agents", name: "From you and your agents" },
 ] as const;
 
 export interface ReviewViewProps extends SceneNavigation {
@@ -72,6 +74,7 @@ export interface ReviewViewProps extends SceneNavigation {
     decisions: Decisions,
     subject: { namespace: string; spaceId: string; proposalId: string },
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
+  onTakeBack?: TakeBackChange;
   completedAction?: ReactNode;
   spaceBanner?: ReactNode;
   /** Rendered while `proposal` is the one on screen. */
@@ -157,6 +160,7 @@ function KnowledgeReview({
   onEntry,
   onBack,
   onSettle,
+  onTakeBack,
   completedAction,
   spaceBanner,
   signal,
@@ -242,12 +246,24 @@ function KnowledgeReview({
   const page = useRef<HTMLElement>(null);
   const restoreRow = useRef<string>(undefined);
   const [focusPane, setFocusPane] = useState(false);
+  const [refusal, setRefusal] = useState<GoalDecisionResult>();
+  const pageHeading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    // The refresh after a refusal can remove the row, taking its button and dialog with it.
+    if (refusal && document.activeElement === document.body)
+      pageHeading.current?.focus();
+  }, [refusal, proposals]);
   const t = useTranslations();
   const queue = proposals
     .map((proposal) => {
       const standing = proposalDecisions(proposal, decisions);
       const left = proposal.changes.filter(
-        (change) => !change.stale && !change.withdrawn && !standing[change.id],
+        (change) =>
+          (!change.stale ||
+            (change.staleReason !== "removed" &&
+              (proposal.mine || !change.noDeclineDecision))) &&
+          !change.withdrawn &&
+          !standing[change.id],
       );
       return { proposal, left, count: left.length };
     })
@@ -273,8 +289,8 @@ function KnowledgeReview({
   const revision = current && proposalRevision(current);
   const waits = [
     ...otherWaits,
-    ...queue.flatMap(({ proposal, count }) =>
-      Array<number>(count).fill(proposal.hours),
+    ...queue.flatMap(({ proposal, left }) =>
+      left.filter(({ stale }) => !stale).map(() => proposal.hours),
     ),
   ];
   const groupControl = queue.length > 0 && (
@@ -305,7 +321,16 @@ function KnowledgeReview({
     );
   }
 
+  async function takeBack(proposal: ReviewProposal, changeId: string) {
+    setRefusal(undefined);
+    const outcome = await onTakeBack?.(proposal, changeId);
+    if (outcome?.kind !== "refused") return outcome;
+    setRefusal(outcome);
+    return undefined;
+  }
+
   function choose(id: string, keyboard: boolean) {
+    setRefusal(undefined);
     restoreRow.current = id;
     setFocusPane(keyboard);
     setSelected(id);
@@ -428,20 +453,22 @@ function KnowledgeReview({
         </Button>
       )}
       <header className={css.title}>
-        <h1>Review</h1>
+        <h1 ref={pageHeading} tabIndex={-1}>
+          Review
+        </h1>
         <AgeLine hours={waits} phone={phone} />
       </header>
       {spaceBanner}
       <FrameOfflineNotice />
-      <OutcomeLine outcome={outcome} />
+      <OutcomeLine outcome={refusal ?? outcome} />
       {current && signal?.(current)}
       <div
         className={css.split}
         data-single={!current || undefined}
-        data-empty={(!hasWaiting && !current) || undefined}
+        data-empty={(!queue.length && !current) || undefined}
       >
         <div className={css.queue}>
-          {!hasWaiting && !current && (
+          {!queue.length && !current && (
             <PageListState
               title="Nothing waits on you"
               line="Knowledge changes your agents propose show up here for your review."
@@ -531,6 +558,9 @@ function KnowledgeReview({
               if (selected === undefined) setSelected(current.id);
               settle(current, { [id]: decision });
             }}
+            onTakeBack={onTakeBack && takeBack}
+            // The phone's pane covers the page's line.
+            outcome={phone ? refusal : undefined}
             onApproveAll={(results) => {
               if (selected === undefined) setSelected(current.id);
               settle(current, results);

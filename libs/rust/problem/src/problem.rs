@@ -297,7 +297,7 @@ impl Problem {
         if *locale == Locale::ENGLISH {
             return self.code.title.into();
         }
-        let id = self.code.code.replace(['.', '_'], "-");
+        let id = lorebay_messages::message_id(self.code.code);
         catalogs.title(&id, locale).unwrap_or_else(|| {
             tracing::warn!(
                 code = self.code.code,

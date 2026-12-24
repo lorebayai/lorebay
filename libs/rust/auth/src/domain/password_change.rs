@@ -48,6 +48,8 @@ pub(crate) struct PasswordRecovery {
 pub(crate) enum PasswordChangeError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", CallerError::AccountStopped)]
+    AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -72,6 +74,7 @@ impl From<ProfileError> for PasswordChangeError {
     fn from(error: ProfileError) -> Self {
         match error {
             ProfileError::AccountDeleted => Self::AccountDeleted,
+            ProfileError::AccountStopped => Self::AccountStopped,
             ProfileError::Caller(error) => Self::Caller(error),
             ProfileError::Idempotency(error) => Self::Idempotency(error),
             ProfileError::NotFound => Self::NotFound,
@@ -459,7 +462,7 @@ fn password_refusal(error: PasswordError) -> PasswordChangeError {
     match error {
         PasswordError::TooLong | PasswordError::TooShort => {
             PasswordChangeError::Store(AccountChangeError::PasswordRule {
-                sentence: error.to_string(),
+                sentence: error.to_string().into(),
             })
         }
         PasswordError::Database(error) => error.into(),
@@ -470,6 +473,7 @@ fn password_refusal(error: PasswordError) -> PasswordChangeError {
 fn session_refusal(error: SessionError) -> PasswordChangeError {
     match error {
         SessionError::AccountDeleted => PasswordChangeError::AccountDeleted,
+        SessionError::AccountStopped => PasswordChangeError::AccountStopped,
         SessionError::NotFound => PasswordChangeError::NotFound,
         error => PasswordChangeError::Unavailable(error.into()),
     }

@@ -408,6 +408,14 @@ export const ConnectAiOrganizationPhone: Story = {
   ...story("connect-ai-org", true),
   name: "No space yet · Connect your AI to an organization on a phone",
 };
+export const ConnectAiWithSpace: Story = {
+  ...story("connect-ai-space"),
+  name: "Connect your AI with a space",
+};
+export const ConnectAiWithSpacePhone: Story = {
+  ...story("connect-ai-space", true),
+  name: "Connect your AI with a space on a phone",
+};
 export const Suggested: Story = {
   ...story("suggested"),
   name: "Suggested template",

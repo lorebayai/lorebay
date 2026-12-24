@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::caller::{agent_headers, bearer};
 use crate::domain::access::{
     AccessError, PersonSignIn, read_caller_in_transaction, refresh_caller_in_transaction,
-    request_audience_in_transaction, verified_agent_sign_in,
+    request_audience_in_transaction, signed_in_agent, verified_agent_sign_in,
 };
 use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
@@ -175,12 +175,15 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
 pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Result<Option<T>> {
     match error.into() {
         LoginError::AgentSponsorDeparted(sentence) => {
-            Err(CallerError::AgentSponsorDeparted(sentence).into())
+            Err(CallerError::AgentSponsorDeparted(sentence.into()).into())
         }
-        LoginError::AgentSignInEnded { reason, sentence } => {
-            Err(CallerError::AgentSignInEnded { reason, sentence }.into())
+        LoginError::AgentSignInEnded { reason, sentence } => Err(CallerError::AgentSignInEnded {
+            reason,
+            sentence: sentence.into(),
         }
+        .into()),
         LoginError::AccountDeleted => Err(CallerError::AccountDeleted.into()),
+        LoginError::AccountStopped => Err(CallerError::AccountStopped.into()),
         LoginError::CliSignInEnded {
             device,
             reason,
@@ -455,7 +458,10 @@ impl CallerResolver for SignInResolver {
         Box::pin(async move {
             match lock_notification_account_in(tx, account).await? {
                 LiveAccountStatus::Active { .. } => Ok(Ok(())),
-                _ => Ok(Err(CallerError::AccountDeleted)),
+                LiveAccountStatus::Stopped => Ok(Err(CallerError::AccountStopped)),
+                LiveAccountStatus::Deleting | LiveAccountStatus::Gone => {
+                    Ok(Err(CallerError::AccountDeleted))
+                }
             }
         })
     }
@@ -604,6 +610,32 @@ impl CallerResolver for SignInResolver {
                         strength: row.vendor_strength,
                     },
                 })),
+                Err(error) => match error.downcast::<AccessError>() {
+                    Ok(error) => map_verification_refusal(error),
+                    Err(error) => Err(error),
+                },
+            }
+        })
+    }
+
+    fn signed_in_agent_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+        sign_in: Uuid,
+        agent: Uuid,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
+        Box::pin(async move {
+            match signed_in_agent(
+                transaction,
+                (tenant_id, sign_in, agent),
+                self.clock.as_ref(),
+                &self.agent_timers,
+                &self.server_words,
+            )
+            .await
+            {
+                Ok(caller) => Ok(Some(caller)),
                 Err(error) => match error.downcast::<AccessError>() {
                     Ok(error) => map_verification_refusal(error),
                     Err(error) => Err(error),
@@ -831,6 +863,7 @@ fn map_transaction_caller(
     match result {
         Ok(caller) => Ok(caller),
         Err(AccessError::AccountDeleted) => Err(CallerError::AccountDeleted.into()),
+        Err(AccessError::AccountStopped) => Err(CallerError::AccountStopped.into()),
         Err(AccessError::Tenant(error)) => Err(error.into()),
         Err(error) => Err(error.into()),
     }

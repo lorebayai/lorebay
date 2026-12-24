@@ -2,6 +2,7 @@ import { host } from "@host";
 import { getLocale, getTranslations } from "next-intl/server";
 
 import { listAgents, type AgentListPage } from "../../api/agents";
+import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { getConfig } from "../../server/config";
 import { call, WebApiError } from "../../server/caller";
@@ -10,10 +11,11 @@ import {
   readAllSpaces,
   readFrameProjection,
   readFrameTimeZone,
+  readSpaceDirectory,
 } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace, readNamespaces } from "../../server/namespace";
-import { readJoinPrompt } from "../../server/join-prompt";
+import { readInitialJoin } from "../../server/join-prompt";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { slotContext } from "../../slots";
 import { namespaceName } from "../../shell/namespace-name";
@@ -51,20 +53,7 @@ async function readJoinControl(
     writable[0] ??
     memberSpaces[0];
   if (!presetSpace) return undefined;
-  try {
-    const answer = await readJoinPrompt(namespace, presetSpace.id);
-    if (answer.space.id !== presetSpace.id) return undefined;
-    return {
-      spaceId: presetSpace.id,
-      prompt: answer.prompt,
-      mcpAddress: answer.mcp_address,
-      connectedTool: answer.connected_tool,
-      pluginRequest: answer.plugin_request,
-    };
-  } catch (error) {
-    endSessionOnRefusal(error, address);
-    return undefined;
-  }
+  return readInitialJoin(address, namespace, presetSpace.id);
 }
 
 async function readMyAgents(
@@ -137,6 +126,15 @@ async function readMyAgents(
     typeof search.namespace === "string" && search.namespace.trim()
       ? search.namespace.trim()
       : undefined;
+  // A space they may join comes before one of their own.
+  const openSpaces =
+    memberSpaces.length === 0 &&
+    namespace.kind !== "personal" &&
+    isReleased("namespace_page", projection.frame.released) &&
+    // Of the spaces a person isn't in, only those they may join carry counts.
+    (await readSpaceDirectory(namespace.slug)).some(
+      (space) => "counts" in space,
+    );
   // Only a person in no space is offered it here; the rest have the setup card.
   const connect =
     memberSpaces.length === 0 && initialPage.items.length === 0
@@ -166,6 +164,7 @@ async function readMyAgents(
     memberSpaces,
     initialJoin,
     connect,
+    openSpaces,
     openConnect:
       initialJoin !== undefined && initialJoin.spaceId === search.connect,
     otherNamespaces: siblingCounts,
@@ -210,6 +209,7 @@ async function MyAgentsPage({
     memberSpaces,
     initialJoin,
     connect,
+    openSpaces,
     openConnect,
     otherNamespaces,
   } = result.value;
@@ -252,6 +252,7 @@ async function MyAgentsPage({
         initialJoin={initialJoin}
         connect={connect}
         openConnect={openConnect}
+        openSpaces={openSpaces}
         otherNamespaces={otherNamespaces}
         permissions={[...namespace.permissions]}
         myAgentsBand={host.slots.myAgentsBand?.(ctx)}

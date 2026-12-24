@@ -70,7 +70,7 @@ pub async fn archived_agent_refusal(
         CallerError::Refused(Refusal {
             kind: RefusalKind::Conflict,
             code: "space.archived",
-            sentence: SpaceAccessError::Archived { space: space.name }.to_string(),
+            sentence: SpaceAccessError::Archived { space: space.name }.message(),
             members: Default::default(),
         })
     } else {
@@ -79,7 +79,7 @@ pub async fn archived_agent_refusal(
                 agent: member.agent_name.unwrap_or_default(),
                 space: space.name,
             }
-            .to_string(),
+            .message(),
         )
     };
     Ok(Some(error))
@@ -204,7 +204,7 @@ async fn declined_host_join_refusal(
     Ok(Some(Refusal {
         kind: RefusalKind::Rule,
         code: "agent.declined",
-        sentence: format!("{agent}'s join to {} was declined.", space.name),
+        sentence: format!("{agent}'s join to {} was declined.", space.name).into(),
         members: Default::default(),
     }))
 }
@@ -292,7 +292,8 @@ async fn require_named_agent_space(
         state
             .settings()
             .server_words
-            .render(ServerWordPlace::AgentNoSpace, &input),
+            .render(ServerWordPlace::AgentNoSpace, &input)
+            .into(),
     )))
 }
 

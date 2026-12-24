@@ -121,6 +121,8 @@ type Selection =
   { kind: "agent" | "request"; id: string } | { kind: "join" } | null;
 type Empty = {
   createSpaceHref?: string;
+  /** The org's name, while it has a space the person in none may join. */
+  openSpaces?: string;
   connectHref?: string;
   goalHref?: string;
   /** Connecting their AI, for a person in no space. */
@@ -298,7 +300,11 @@ function AgentSetup({
           followRouteLink(event, empty.createSpaceHref, onNavigate);
       }}
     >
-      {join || empty.connect ? "or create a space yourself" : "Create a space"}
+      {empty.openSpaces
+        ? `${empty.connect ? "or browse" : "Browse"} ${empty.openSpaces}’s spaces`
+        : join || empty.connect
+          ? "or create a space yourself"
+          : "Create a space"}
     </Link>
   );
   const lined = filled(setupLine);
@@ -334,7 +340,6 @@ function AgentSetup({
             joinPrompt={join.target.prompt}
             connectHref={empty.connectHref}
             goalHref={empty.goalHref}
-            focusAfterExit={section}
             onConnect={join.onConnect}
             setupCardLine={setupCardLine}
           />
@@ -368,7 +373,7 @@ function AgentSetup({
       ) : (
         <Card className={styles.setupCard}>
           <h2>
-            {join || empty?.createSpaceHref
+            {!empty?.openSpaces && (join || empty?.createSpaceHref)
               ? "Create your first space"
               : "No agents yet"}
           </h2>
@@ -1297,6 +1302,7 @@ export function MyAgentsView({
             empty={
               empty && {
                 connect: empty.connect,
+                openSpaces: empty.openSpaces,
                 createSpaceHref: allowedRouteHref(
                   webBase,
                   navigation,

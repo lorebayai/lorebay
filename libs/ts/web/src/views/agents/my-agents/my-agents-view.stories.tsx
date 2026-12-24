@@ -17,8 +17,8 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { PeopleAgentsStory } from "../../../sample/people-agents-story";
 import { agentServer, joinTools } from "../../../sample/people";
-import { routePath } from "../../../routes";
 import { ConnectAiCard } from "../connect-ai/connect-ai";
+import { routePath } from "../../../routes";
 
 const meta = {
   title: "Agents/My agents",
@@ -250,9 +250,10 @@ export const MyAgentsInAnEmptyAccountPhone: Story = {
 };
 const connectCard = (phone: boolean) => (
   <ConnectAiCard
+    organization={world.org.name}
     tools={joinTools(agentServer)}
     phone={phone}
-    address={`https://${agentServer}${routePath("my_agents")}?namespace=01981c3e-7b10-7cc2-9f0e-4a7d2b6c8e15`}
+    address={`${agentServer}${routePath("my_agents")}?namespace=${world.org.slug}`}
     onChoose={() => undefined}
   />
 );
@@ -265,6 +266,25 @@ export const ConnectYourAiPhone: Story = {
   ...story("empty-account", true),
   args: { mode: "empty-account", phone: true, connect: connectCard(true) },
   name: "Connect your AI on a phone",
+};
+export const ASpaceToJoin: Story = {
+  ...story("empty-account"),
+  args: {
+    mode: "empty-account",
+    connect: connectCard(false),
+    openSpaces: world.org.name,
+  },
+  name: "A space to join",
+};
+export const ASpaceToJoinPhone: Story = {
+  ...story("empty-account", true),
+  args: {
+    mode: "empty-account",
+    phone: true,
+    connect: connectCard(true),
+    openSpaces: world.org.name,
+  },
+  name: "A space to join on a phone",
 };
 export const RecentlyDisconnected: Story = {
   ...story("disconnected"),

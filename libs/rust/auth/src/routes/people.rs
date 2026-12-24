@@ -80,7 +80,7 @@ pub(crate) struct PersonResponse {
     responses(
         (status = 200, body = ChangePersonResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -150,7 +150,7 @@ pub(crate) struct RemovePersonRequest {
     responses(
         (status = 200, body = OutcomeResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -302,12 +302,7 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
             [("cli_sign_ins", json!(cli_sign_ins))],
         ));
     }
-    items.extend(
-        server
-            .lines
-            .into_iter()
-            .map(|line| PreviewItem::Line(line.into())),
-    );
+    items.extend(server.lines.into_iter().map(PreviewItem::Line));
     if let Some(refusal) = server.refusal {
         items.push(refusal.preview_item());
     }
@@ -493,6 +488,7 @@ fn people_problem(error: PeopleError) -> ProblemResponse {
 fn org_person_problem(error: OrgPersonError) -> ProblemResponse {
     match error {
         OrgPersonError::AccountDeleted => CallerError::AccountDeleted.problem().into(),
+        OrgPersonError::AccountStopped => CallerError::AccountStopped.problem().into(),
         OrgPersonError::Caller(error) => people_problem(PeopleError::Caller(error)),
         OrgPersonError::Database(error) => internal(&error, "people write"),
         OrgPersonError::Internal(error) => internal(error.as_ref(), "people write"),

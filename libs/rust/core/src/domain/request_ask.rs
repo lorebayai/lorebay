@@ -69,7 +69,9 @@ pub struct ApprovalValue {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub struct AskQuestion {
-    pub to: String,
+    #[serde(default, deserialize_with = "non_null_string")]
+    #[builder(default = None, setter(strip_option))]
+    pub to: Option<String>,
     pub question: String,
     #[serde(default)]
     #[builder(default = Vec::new())]
@@ -91,7 +93,9 @@ pub struct AskQuestion {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub struct AskApproval {
-    pub to: String,
+    #[serde(default, deserialize_with = "non_null_string")]
+    #[builder(default = None, setter(strip_option))]
+    pub to: Option<String>,
     pub action: String,
     #[serde(default)]
     #[builder(default = Vec::new())]
@@ -184,7 +188,7 @@ pub async fn ask_request(
                 write,
                 caller,
                 space,
-                (&input.to, input.task_id.as_ref()),
+                (Some(input.to.as_str()), input.task_id.as_ref()),
                 kind.form().as_str(),
             )
             .await?
@@ -233,7 +237,7 @@ pub async fn ask_question(
         write,
         caller,
         space,
-        (&input.to, input.task_id.as_ref()),
+        (input.to.as_deref(), input.task_id.as_ref()),
         "question",
     )
     .await?;
@@ -262,7 +266,7 @@ pub async fn ask_approval(
         write,
         caller,
         space,
-        (&input.to, input.task_id.as_ref()),
+        (input.to.as_deref(), input.task_id.as_ref()),
         "approval",
     )
     .await?;
@@ -716,27 +720,12 @@ async fn opening(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    (to, task): (&str, Option<&Secret<String>>),
+    (to, task): (Option<&str>, Option<&Secret<String>>),
     kind: &str,
 ) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
     let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     let space_id = authorized.space.id.to_string();
-    let members = MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .active_in_space(&caller.tenant_id, &space_id)
-        .await?;
-    let recipient = stored_id(to).filter(|to| {
-        members.iter().any(|member| {
-            member.account_id == *to && member.agent_id.is_none() && member.role != "viewer"
-        })
-    });
-    let recipient = recipient.ok_or_else(|| {
-        invalid(
-            "to",
-            "Ask an active Owner, Admin, or Contributor in this space.",
-        )
-    })?;
+    let recipient = resolve_recipient(write.transaction(), caller, &space_id, to).await?;
     let mut task = if let Some(task) = task {
         let task = resolve_task(
             write.transaction(),
@@ -773,6 +762,76 @@ async fn opening(
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
     Ok((row, task))
+}
+
+fn non_null_string<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+const MAX_LISTED_PEOPLE: usize = 10;
+
+async fn resolve_recipient(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space_id: &str,
+    to: Option<&str>,
+) -> Result<Uuid, PersonRequestError> {
+    let members = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_in_space(&caller.tenant_id, space_id)
+        .await?;
+    let eligible: Vec<_> = members
+        .iter()
+        .filter(|member| member.agent_id.is_none() && member.role != "viewer")
+        .map(|member| member.account_id)
+        .collect();
+    let candidate = match to {
+        Some(raw) => stored_id(raw),
+        None if caller.is_agent() => stored_id(caller.person_id()),
+        None => return Err(invalid("to", "Name who to ask.")),
+    };
+    if let Some(id) = candidate.filter(|id| eligible.contains(id)) {
+        return Ok(id);
+    }
+    let detail = eligible_people_detail(transaction, &caller.tenant_id, &eligible).await?;
+    Err(invalid("to", &detail))
+}
+
+async fn eligible_people_detail(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    eligible: &[Uuid],
+) -> Result<String, PersonRequestError> {
+    const PREFIX: &str = "Ask an active Owner, Admin, or Contributor in this space.";
+    if eligible.is_empty() {
+        return Ok(PREFIX.to_owned());
+    }
+    let ids: Vec<String> = eligible.iter().map(ToString::to_string).collect();
+    let names = people_names(transaction, tenant_id, &ids).await?;
+    let mut entries: Vec<(String, String)> = ids
+        .into_iter()
+        .filter_map(|id| names.get(&id).cloned().map(|name| (name, id)))
+        .collect();
+    if entries.is_empty() {
+        return Ok(PREFIX.to_owned());
+    }
+    entries.sort_unstable();
+    let total = entries.len();
+    let mut formatted: Vec<String> = entries
+        .into_iter()
+        .take(MAX_LISTED_PEOPLE)
+        .map(|(name, id)| format!("{name} ({id})"))
+        .collect();
+    if total > MAX_LISTED_PEOPLE {
+        formatted.push(format!("and {} more", total - MAX_LISTED_PEOPLE));
+    }
+    Ok(format!(
+        "{PREFIX} Eligible people: {}.",
+        formatted.join(", ")
+    ))
 }
 
 /// Takes the space's next request number and a new request's link token.
@@ -861,6 +920,7 @@ fn new_request(
         reverses_decision: None,
         from_task_id: task.as_ref().map(|task| task.id),
         open_task_id: None,
+        goal_id: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,
@@ -1078,7 +1138,7 @@ fn prepare_host_words(
         } => prepare_question(
             row,
             AskQuestion {
-                to: String::new(),
+                to: None,
                 question,
                 options,
                 why,
@@ -1095,7 +1155,7 @@ fn prepare_host_words(
         } => prepare_approval(
             row,
             AskApproval {
-                to: String::new(),
+                to: None,
                 action,
                 values,
                 meanwhile,

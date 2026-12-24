@@ -3,8 +3,9 @@ use lorebay_core::{
     AgentFileCompleted, CallTarget, Caller, FileAt, FileStreams, LibraryState, SpaceFileFilters,
     StartedAgentFile, StorePart, StoreReport, TargetKind, WriteOperation, complete_agent_file,
     get_agent_file_download, link_agent_file, list_space_files, list_task_files,
-    prepare_agent_file_report, put_agent_file_part, read_agent_file, read_linked_agent_file,
-    read_started_agent_file, report_agent_file, start_agent_file_store, store_start_upload_refusal,
+    prepare_agent_file_report, put_agent_file_part, read_agent_file, read_agent_file_store_size,
+    read_linked_agent_file, read_started_agent_file, report_agent_file, start_agent_file_store,
+    store_start_upload_refusal,
 };
 use lorebay_http::{ApiTime, WriteResult};
 use serde_json::Value;
@@ -17,7 +18,7 @@ pub(super) async fn list(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let space = arguments.id("space_id")?;
+    let space = arguments.space_id()?;
     let options = arguments.page()?;
     if let Some(task_id) = arguments.list_files_task_id() {
         page_response(list_task_files(state, caller, &space, &task_id, options).await?)
@@ -100,16 +101,11 @@ pub(super) async fn upload(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    if let Some((store, sent)) = arguments.store_report()? {
-        let report = StoreReport {
-            at: None,
-            store: &store,
-            sent,
-        };
-        return value(complete(state, streams, caller, arguments, report).await?);
+    if let Some(store) = arguments.store_report()? {
+        return value(complete(state, streams, caller, arguments, &store).await?);
     }
-    let input = arguments.new_file()?;
-    let content = arguments.inline_content(input.size)?;
+    let content = arguments.inline_content()?;
+    let input = arguments.new_file(content.as_ref().map(|bytes| bytes.len() as u64))?;
     if let Some(problem) = store_start_upload_refusal(state, content.is_some()) {
         return Err(problem.into());
     }
@@ -163,18 +159,23 @@ async fn complete(
     streams: &FileStreams,
     caller: &Caller,
     arguments: &Arguments,
-    report: StoreReport<'_>,
+    store: &str,
 ) -> Result<AgentFileCompleted, ToolError> {
     let call = arguments.write_call(
         caller,
         WriteOperation::CompleteAgentFile,
-        CallTarget::Object(TargetKind::File, report.store),
+        CallTarget::Object(TargetKind::File, store),
     );
     // Preparing finishes the object outside any transaction, so a key that can't write is refused before it.
     let written = match find_repeat::<ToolError>(state, &call).await? {
         Some(id) => Written::Repeated(id),
         None => {
-            let store = report.store;
+            // The server counted the bytes as they came, so it asks for no count of them.
+            let report = StoreReport {
+                at: None,
+                store,
+                sent: read_agent_file_store_size(state, caller, store).await?,
+            };
             let prepared = prepare_agent_file_report(state, streams, caller, report).await?;
             let store_id = record_id(store)?;
             write_once(state, call, async |write| {

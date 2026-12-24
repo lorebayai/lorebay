@@ -26,6 +26,7 @@ lorebay-config.workspace = true
 lorebay-core.workspace = true
 lorebay-database.workspace = true
 lorebay-http.workspace = true
+lorebay-messages = { workspace = true, features = ["untranslated"] }
 lorebay-server = { workspace = true, features = ["sqlite", "postgres"] }
 lorebay-telemetry.workspace = true
 lorebay-types.workspace = true

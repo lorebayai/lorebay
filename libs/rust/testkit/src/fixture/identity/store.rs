@@ -17,6 +17,7 @@ macro_rules! __identity_store {
                 PasswordChangeReason, PasswordWay, SecondStep, SessionsEnd, WaysToSignIn,
             };
             use ::lorebay_http::IdempotencyKey;
+            use ::lorebay_messages::Message;
             use ::lorebay_types::{Clock, Secret, SystemClock};
             use ::reqwest::Client;
             use ::serde_json::{Value, json};
@@ -279,6 +280,7 @@ macro_rules! __identity_store {
                 }
             }
 
+            #[expect(clippy::disallowed_methods, reason = "a scenario's own test text")]
             fn refusal_error(value: &Value) -> Option<AccountChangeError> {
                 match value["refusal"].as_str()? {
                     "platform_failure" => Some(AccountChangeError::PlatformFailure),
@@ -286,10 +288,9 @@ macro_rules! __identity_store {
                     "email_unavailable" => Some(AccountChangeError::EmailUnavailable),
                     "password_unchanged" => Some(AccountChangeError::PasswordUnchanged),
                     "password_rule" => Some(AccountChangeError::PasswordRule {
-                        sentence: value["sentence"]
-                            .as_str()
-                            .unwrap_or("Password rejected.")
-                            .to_owned(),
+                        sentence: Message::verbatim(
+                            value["sentence"].as_str().unwrap_or("Password rejected."),
+                        ),
                     }),
                     _ => None,
                 }
@@ -298,6 +299,7 @@ macro_rules! __identity_store {
             fn inbound_change_error(error: InboundError) -> AccountChangeError {
                 match error {
                     InboundError::AccountDeleted => AccountChangeError::AccountDeleted,
+                    InboundError::AccountStopped => AccountChangeError::AccountStopped,
                     InboundError::NotFound => AccountChangeError::NotFound,
                     _ => AccountChangeError::Unsettled,
                 }

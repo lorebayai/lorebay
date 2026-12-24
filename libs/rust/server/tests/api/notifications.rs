@@ -608,6 +608,99 @@ async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Res
     Ok(())
 }
 
+#[tokio::test]
+async fn digest_asks_owner_to_confirm_goal_whose_checks_pass() -> Result<()> {
+    let goals = AchievementDigest::open().await?;
+    let mail = goals.send().await?;
+    ensure!(
+        mail.contains("G-1 Launch plan") && mail.contains("asks to confirm: \"Ready; Priced\""),
+        "{mail}"
+    );
+    goals.fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn digest_leaves_achievement_request_out_once_its_surface_is_off() -> Result<()> {
+    let mut goals = AchievementDigest::open().await?;
+    goals.fixture.config.release.remove("achievement_requests");
+    let mail = goals.send().await?;
+    ensure!(
+        mail.contains("Waiting on you (1)") && !mail.contains("asks to confirm"),
+        "{mail}"
+    );
+    goals.fixture.close().await;
+    Ok(())
+}
+
+/// Alice's digest setup with a question and a goal waiting on her, its server stopped.
+struct AchievementDigest {
+    fixture: Fixture,
+    stub: MailStub,
+}
+
+impl AchievementDigest {
+    async fn open() -> Result<Self> {
+        let stub = MailStub::start().await?;
+        let mut fixture = Fixture::new().await;
+        configure(&mut fixture.config);
+        configure_security_email(&mut fixture.config, &stub)?;
+        configure_digest_email(&mut fixture.config);
+        fixture
+            .config
+            .release
+            .insert("achievement_requests".into(), true);
+        let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+        fixture.config.users_file = Some(users);
+        let (serving, (public, internal, _)) =
+            serve(users_file_builder(fixture.config.clone())).await;
+        let public = public.context("no public listener")?;
+        let alice = browser_session(internal, "alice").await;
+        let (agent, space) = agent_in_space((public, internal), &alice, "Team").await?;
+        let people = "/v1/namespaces/team/people";
+        let people = json_call(internal, ("GET", people), &alice, Value::Null, 200).await;
+        let owner = &people["items"][0]["id"];
+        let question = json!({"space_id":space,"to":owner,"question":"Which color?"});
+        tool(public, &agent, "ask_question", question).await?;
+        pass_every_check(internal, &alice).await;
+        serving.abort();
+        let _ = serving.await;
+        Ok(Self { fixture, stub })
+    }
+
+    /// Serves the current config until alice's digest arrives.
+    async fn send(&self) -> Result<String> {
+        let (builder, received) = capture_auth(users_file_builder(self.fixture.config.clone()));
+        let (serving, _) = serve(builder).await;
+        send_digests_to(&received.recv()?, "alice", (8, Duration::from_secs(1))).await?;
+        let mail = wait_for(|| async {
+            let mut digests = self
+                .stub
+                .messages()
+                .into_iter()
+                .filter_map(|mail| mail.text);
+            Ok(digests.find(|text| text.contains("Waiting on you (")))
+        })
+        .await;
+        serving.abort();
+        let _ = serving.await;
+        mail
+    }
+}
+
+async fn pass_every_check(internal: SocketAddr, person: &str) {
+    let goals = "/v1/namespaces/team/spaces/team/goals";
+    let goal = json!({"title":"Launch plan", "outcome":"The team can use it",
+        "checks":[{"wording":"Ready"}, {"wording":"Priced"}], "due":"2099-12-31"});
+    json_call(internal, ("POST", goals), person, goal, 201).await;
+    let pass = json!({"verdict":"pass", "evidence":"https://ci.example.com/runs/1",
+        "wording_version":1});
+    for check in ["C-1", "C-2"] {
+        let findings = format!("{goals}/G-1/checks/{check}/findings");
+        json_call(internal, ("POST", &findings), person, pass.clone(), 201).await;
+    }
+}
+
 fn configure_digest_email(cfg: &mut ServerConfig) {
     cfg.notifier.activity_from = Some("activity@act.example.com".into());
     cfg.notifier.activity_key = Some(Secret::from("act-key".to_owned()));

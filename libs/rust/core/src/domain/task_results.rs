@@ -8,7 +8,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::{agent_name, agent_names_for_caller};
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -292,7 +292,7 @@ pub(super) async fn result_page(
 
 pub(super) async fn hydrate_task_results<C: ConnectionTrait>(
     connection: &C,
-    tenant_id: &str,
+    caller: &Caller,
     task: &space_task::Model,
     rows: &[space_task_result::Model],
     preloaded_agents: Option<&HashMap<Uuid, String>>,
@@ -304,14 +304,14 @@ pub(super) async fn hydrate_task_results<C: ConnectionTrait>(
     let agents = match preloaded_agents {
         Some(map) => map,
         None => {
-            owned_agents = agent_names(connection, &[task.space_id]).await?;
+            owned_agents = agent_names_for_caller(connection, &[task.space_id], caller).await?;
             &owned_agents
         }
     };
     let task_numbers = HashMap::from([(task.id, task.number)]);
     hydrate_results_for_tasks(
         connection,
-        (tenant_id, task.space_id),
+        (&caller.tenant_id, task.space_id, Some(caller)),
         (&task_numbers, agents),
         rows,
         |_, _, _| {},
@@ -321,7 +321,7 @@ pub(super) async fn hydrate_task_results<C: ConnectionTrait>(
 
 pub(super) async fn hydrate_results_for_tasks<C: ConnectionTrait>(
     connection: &C,
-    (tenant_id, space_id): (&str, Uuid),
+    (tenant_id, space_id, reader): (&str, Uuid, Option<&Caller>),
     (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
     rows: &[space_task_result::Model],
     note_file: impl FnMut(Uuid, Uuid, Option<Uuid>),
@@ -329,15 +329,21 @@ pub(super) async fn hydrate_results_for_tasks<C: ConnectionTrait>(
     let result_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let mut deliverables = load_deliverables_for_results(
         connection,
-        (tenant_id, space_id),
+        (tenant_id, space_id, reader),
         (task_numbers, agents),
         rows,
         note_file,
     )
     .await?;
     let mut decisions = load_decisions_for_results(connection, &result_ids).await?;
-    let mut verified =
-        load_verified_for_results(connection, tenant_id, space_id, rows, Some(agents)).await?;
+    let mut verified = load_verified_for_results(
+        connection,
+        (tenant_id, reader),
+        space_id,
+        rows,
+        Some(agents),
+    )
+    .await?;
     let mut open_notes = load_open_notes_for_results(connection, &result_ids).await?;
     let mut map = HashMap::with_capacity(rows.len());
     for row in rows {
@@ -487,9 +493,9 @@ pub(super) async fn build_result_versions(
     ids.sort_unstable();
     ids.dedup();
     let names = people_names(handle.transaction(), tenant, &ids).await?;
-    let agents = agent_names(handle.transaction(), &[task.space_id]).await?;
+    let agents = agent_names_for_caller(handle.transaction(), &[task.space_id], caller).await?;
     let mut hydrated =
-        hydrate_task_results(handle.transaction(), tenant, task, &rows, Some(&agents)).await?;
+        hydrate_task_results(handle.transaction(), caller, task, &rows, Some(&agents)).await?;
     let (mut verdicts, open_result, last_accepted) =
         load_result_reviews(handle.transaction(), (state, caller), task, &rows).await?;
     let context = ResultVersionContext {

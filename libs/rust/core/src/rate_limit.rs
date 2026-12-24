@@ -51,6 +51,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ApprovePersonRequest
         | WriteOperation::ApprovePersonalContextProposal
         | WriteOperation::BindAgentSession
+        | WriteOperation::ChangeAccountStop
         | WriteOperation::ChangeKnowledgeEntry
         | WriteOperation::ChangeMember
         | WriteOperation::ChangePerson
@@ -73,6 +74,8 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::AddRenditions
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
+        | WriteOperation::ConfirmGoal
+        | WriteOperation::NotYetGoal
         | WriteOperation::ReopenGoal
         | WriteOperation::SetGoal
         | WriteOperation::MovePin

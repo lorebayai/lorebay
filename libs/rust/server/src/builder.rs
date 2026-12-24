@@ -22,12 +22,12 @@ use lorebay_config::{Checks, SectionsError};
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, DecisionPages, Entitlements, EventLog,
     EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE, LibraryState, LiveBus,
-    RequestKinds, SHORT_LINKS_SURFACE, STEP_UP_SURFACE, WidgetKindEntry, WidgetKinds,
-    comment_purge_functions, default_entitlements, export_location_owners, export_purge_functions,
-    file_location_owners, file_purge_functions, home_purge_functions, log_jobs,
-    moment_fact_purge_functions, personal_context_purge_function, pin_purge_functions,
-    record_deletion_purge_functions, register_positions, render_job_location_owners,
-    render_job_purge_functions, space_layout_purge_functions,
+    RequestKinds, SHORT_LINKS_SURFACE, STEP_UP_SURFACE, ServerWordPlace, ServerWords,
+    WidgetKindEntry, WidgetKinds, comment_purge_functions, default_entitlements,
+    export_location_owners, export_purge_functions, file_location_owners, file_purge_functions,
+    home_purge_functions, log_jobs, moment_fact_purge_functions, personal_context_purge_function,
+    pin_purge_functions, record_deletion_purge_functions, register_positions,
+    render_job_location_owners, render_job_purge_functions, space_layout_purge_functions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -39,7 +39,7 @@ use lorebay_jobs::{
 };
 use lorebay_live::{Hub, LiveOutboxJob, Replay, default_live_bus};
 use lorebay_mcp::McpTool;
-use lorebay_messages::HostCatalogs;
+use lorebay_messages::{Catalogs, HostCatalogs};
 use lorebay_notifications::{
     DigestTimer, EmailClass, NotificationType, Notifier, RecipientDirectory, TypeRegistry,
     UnsubscribeKeys, confirm_link_type, core_types, default_notifier, notification_instances,
@@ -100,6 +100,7 @@ pub struct ServerBuilder {
     edition: String,
     jobs: Vec<Arc<dyn Job>>,
     initialize: Option<Initializer>,
+    library_hook: Option<LibraryHook>,
     mcp_tools: Vec<McpTool>,
     mcp_server_name: String,
     migrations: HostMigrations,
@@ -131,7 +132,7 @@ impl Server {
         parts.insert(default_org_directory(&config.org));
         parts.insert(default_rate_limit_store());
         parts.insert(default_sign_up_policy(&config.identity));
-        parts.insert(lorebay_core::ServerWords::default());
+        parts.insert(default_server_words(&config));
         parts.insert(default_sign_in_methods());
         parts.insert(if config.users_file.is_some() {
             PeopleSource::UsersFile
@@ -152,6 +153,7 @@ impl Server {
             edition: DEFAULT_EDITION.to_owned(),
             jobs: Vec::new(),
             initialize: None,
+            library_hook: None,
             mcp_tools: Vec::new(),
             mcp_server_name: DEFAULT_MCP_SERVER_NAME.to_owned(),
             migrations: HostMigrations::default(),
@@ -173,6 +175,15 @@ impl ServerBuilder {
     pub fn account_store(mut self, account_store: Arc<dyn AccountStore>) -> Self {
         self.custom_account_store = true;
         self.parts.insert(account_store);
+        self
+    }
+
+    /// Runs host setup once Core's library opens, before org bootstrap and users-file sync.
+    pub fn on_library(
+        mut self,
+        hook: impl FnOnce(&Arc<LibraryState>) -> Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.library_hook = Some(Box::new(hook));
         self
     }
 
@@ -235,7 +246,7 @@ impl ServerBuilder {
     }
 
     /// Replaces Core's words at the host's named agent instruction places.
-    pub fn server_words(mut self, words: lorebay_core::ServerWords) -> Self {
+    pub fn server_words(mut self, words: ServerWords) -> Self {
         self.parts.insert(words);
         self
     }
@@ -548,7 +559,8 @@ impl ServerBuilder {
             self.openapi.as_ref(),
         )));
         self.parts.insert(released);
-        self.parts.insert(Arc::new(catalogs(self.host_catalogs)));
+        let catalogs = catalogs(self.host_catalogs).with_default(&self.config.default_language);
+        self.parts.insert(Arc::new(catalogs));
         if self.config.bases.web.is_none() {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
@@ -1090,7 +1102,11 @@ impl ServerBuilder {
         self.parts.insert(identity);
         self.parts.insert(token_verifier(&self.parts)?);
         let bases = self.parts.get::<Bases>().context("missing Bases")?;
-        let mut settings = library_settings(&bases, &self.mcp_server_name);
+        let catalogs = self
+            .parts
+            .get::<Arc<Catalogs>>()
+            .context("missing message catalogs")?;
+        let mut settings = library_settings(&bases, &self.mcp_server_name, catalogs);
         settings.preview_kinds = self
             .parts
             .get::<Arc<dyn PreviewRenderer>>()
@@ -1105,24 +1121,28 @@ impl ServerBuilder {
             .context("missing core Settings")?;
         settings.server_words = self
             .parts
-            .get::<lorebay_core::ServerWords>()
+            .get::<ServerWords>()
             .context("missing ServerWords")?;
         if let Some(released) = self.parts.get::<lorebay_types::Released>() {
             settings.released = released.clone();
         }
         settings.decision_pages = decision_pages(self.serves_pages, &settings.released);
         let library = library_state(settings, database, &self.parts)?;
+        let shared_library = Arc::new(library.clone());
         if let Some(accounts) = self.parts.get::<Arc<DatabaseAccounts>>() {
-            let account_library = Arc::new(library.clone());
-            accounts.bind_library(&account_library)?;
-            self.parts.insert(account_library);
+            accounts.bind_library(&shared_library)?;
         }
+        if let Some(hook) = self.library_hook.take() {
+            hook(&shared_library)?;
+        }
+        self.parts.insert(shared_library);
         self.parts.insert(library);
         Ok(())
     }
 }
 
 type Initializer = Box<dyn FnOnce(&AppState) -> Result<()> + Send + Sync>;
+type LibraryHook = Box<dyn FnOnce(&Arc<LibraryState>) -> Result<()> + Send + Sync>;
 
 fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
     let web = serves_pages && released.contains(Surface("web"));
@@ -1133,6 +1153,31 @@ fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
             web && released.contains(STEP_UP_SURFACE) && released.contains(SHORT_LINKS_SURFACE),
         )
         .build()
+}
+
+/// Names the Server admins, who add a departed person back.
+fn default_server_words(config: &ServerConfig) -> ServerWords {
+    // Admins are accounts of the users file, so without one the setting names nobody.
+    if config.users_file.is_none() || config.server_admins.is_empty() {
+        return ServerWords::default();
+    }
+    let names: Vec<_> = config
+        .server_admins
+        .iter()
+        .map(|admin| admin.name.as_str())
+        .collect();
+    let names = or_list(&names);
+    ServerWords::default().entry(ServerWordPlace::DepartedSponsorBringBack, move |input| {
+        let person = &input.sponsor;
+        Some(format!("a Server admin, {names}, can add {person} back."))
+    })
+}
+
+fn or_list(names: &[&str]) -> String {
+    match names {
+        [init @ .., last] if !init.is_empty() => format!("{} or {last}", init.join(", ")),
+        _ => names.concat(),
+    }
 }
 
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
@@ -1299,6 +1344,22 @@ fn allowlist_message(change: AllowlistChange, changed: bool, address: &str) -> S
         }
         (AllowlistChange::Remove, false) => {
             format!("{address} was not on the sign-up allowlist.")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::or_list;
+
+    #[test]
+    fn or_list_puts_or_before_last_name_only() {
+        for (names, expected) in [
+            (&["Kim"][..], "Kim"),
+            (&["Kim", "Lee"], "Kim or Lee"),
+            (&["Kim", "Lee", "Raj"], "Kim, Lee or Raj"),
+        ] {
+            assert_eq!(or_list(names), expected);
         }
     }
 }

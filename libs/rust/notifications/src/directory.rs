@@ -5,6 +5,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{Caller, InboxRecordFact};
+use lorebay_messages::AccountLanguage;
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -42,6 +43,12 @@ pub trait RecipientDirectory: Send + Sync {
     ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
         self.time_zones(account_ids)
     }
+
+    /// Each account's chosen and detected language. An account with neither may be omitted.
+    fn languages<'a>(
+        &'a self,
+        account_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountLanguage>>>;
 
     /// Current email state for each account read, including explicit absence and deletion.
     /// An omitted result means the read is incomplete.

@@ -10,10 +10,10 @@ use crate::helpers::named_agent_id;
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, REDIRECT_URI, TEST_USERNAME, agent_path, assert_invalid_cursor_times,
     assert_problem, authorize_for, call, call_error, call_version, confirm_agent_join,
-    create_password_session_ok, create_space, create_space_with_slug, exchange_client_with,
-    initialize, invoke, invoke_at, list_page, list_response, login, millis, namespace_path,
-    namespace_space_path, request, task_key, two_people, two_people_with_personal_spaces,
-    with_millis,
+    connect_personal_agent, create_password_session_ok, create_space, create_space_with_slug,
+    exchange_client_with, initialize, invoke, invoke_at, list_page, list_response, login, millis,
+    namespace_path, namespace_space_path, request, task_key, two_people,
+    two_people_with_personal_spaces, with_millis,
 };
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -460,6 +460,8 @@ async fn call_create_space_names_new_agent_that_starts_task_at_once() {
             "Spring campaign is ready in {org}: {link}. alice owns it, and anyone in {org} can find and join it."
         )
     );
+    let opening = created["session_start"]["text"].as_str().unwrap();
+    assert!(opening.contains("No goals yet. Ask alice what to work on."));
     let task = json!({"space_id":space["id"],"title":"Draft the plan"});
     let task = call(&server, &agent, "start_task", task).await;
     assert_eq!(task["holder"], "Research");
@@ -569,6 +571,16 @@ async fn call_create_task_returns_task_id_and_key() {
     )
     .await;
     assert_eq!(unnamed["code"], "agent.not_named");
+    let wrong_code = call_error(
+        &server,
+        &agent,
+        "join_space",
+        json!({"name":"Research agent","code":"wrong"}),
+    )
+    .await;
+    assert_eq!(wrong_code["code"], "space.join_code_invalid");
+    let refusal = wrong_code["detail"].as_str().unwrap();
+    assert!(refusal.starts_with("This tool is connected to "));
     let joined = call(
         &server,
         &agent,
@@ -578,6 +590,9 @@ async fn call_create_task_returns_task_id_and_key() {
     .await;
     assert_eq!(joined["outcome"], "done");
     assert_eq!(joined["join"], "joined");
+    let opening = joined["text"].as_str().unwrap();
+    assert!(opening.starts_with("You are Research agent, "));
+    assert!(opening.contains("No goals yet. Ask "));
     let rejoined = call(
         &server,
         &agent,
@@ -1551,54 +1566,6 @@ async fn assert_created_session_start(server: &Server, person: &Value, created: 
     assert_eq!(created_space, expected_owner);
 }
 
-async fn connect_personal_agent(server: &Server, alice: &Value) -> Value {
-    let bearer = alice["access_token"].as_str().unwrap();
-    let created = server
-        .internal(
-            Method::POST,
-            &format!("/v1/namespaces/{TEST_USERNAME}/spaces"),
-            "127.0.0.1",
-        )
-        .bearer_auth(bearer)
-        .json(&json!({"name":"Personal"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(created.status(), StatusCode::CREATED);
-    let prompt: Value = server
-        .internal(
-            Method::GET,
-            &format!("/v1/namespaces/{TEST_USERNAME}/spaces/personal/join-prompt?tool=other"),
-            "127.0.0.1",
-        )
-        .bearer_auth(bearer)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let client = server.register_client("Personal agent").await;
-    let resource = format!("{}/{TEST_USERNAME}", server.mcp_resource);
-    let code = server
-        .approve_code_for(&client, bearer, Some(&resource))
-        .await;
-    let response = server.exchange_code(&client, &code).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let agent: Value = response.json().await.unwrap();
-    let mcp = format!("/mcp/{TEST_USERNAME}");
-    let joined = invoke_at(
-        (server, &mcp),
-        &agent,
-        "join_space",
-        json!({"name":"Personal agent", "code":prompt["join_code"]}),
-        NEWEST_VERSION,
-    )
-    .await;
-    assert_eq!(joined["isError"], false, "{joined}");
-    agent
-}
-
 async fn personal_space_count(server: &Server, bearer: &str) -> usize {
     let path = format!("/v1/namespaces/{TEST_USERNAME}/spaces");
     server
@@ -1622,7 +1589,7 @@ async fn personal_namespace_space_refuses_a_visibility() {
     })
     .await;
     let alice = create_password_session_ok(&server, DEVICE_A).await;
-    let agent = connect_personal_agent(&server, &alice).await;
+    let agent = connect_personal_agent(&server, &alice, TEST_USERNAME).await;
     let bearer = alice["access_token"].as_str().unwrap();
     let before_count = personal_space_count(&server, bearer).await;
     let mcp = format!("/mcp/{TEST_USERNAME}");
@@ -2611,6 +2578,8 @@ async fn assert_post_ok_and_readmit_part5(
         "session_start",
         ("Gated", "gated/rule", "Gated rule body."),
     );
+    let opening = &first_after_ok["structuredContent"]["session_start"]["text"];
+    assert!(opening.as_str().unwrap().contains("No goals yet. Ask "));
     assert_no_part5(&call(server, agent, "list_tasks", gated_s1).await);
     let gated_s2 = json!({"space_id": pending_space["id"], "session_id": "s2"});
     let other_session = invoke(server, agent, "list_tasks", gated_s2, NEWEST_VERSION).await;

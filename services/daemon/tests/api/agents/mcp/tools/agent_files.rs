@@ -174,6 +174,7 @@ async fn call_upload_agent_file_fails_with_error_result_when_name_is_empty() {
         json!({"description":"Valid"}),
         json!({"name":"report.txt","description":"Valid","size":-1}),
         json!({"name":"report.txt","description":"Valid","size":0.5}),
+        json!({"name":"report.txt","description":"Valid","sent":0}),
     ] {
         let mut arguments = json!({"task_id":task["task_id"],"size":0});
         arguments
@@ -194,6 +195,21 @@ async fn call_upload_agent_file_fails_with_error_result_when_name_is_empty() {
     let file = complete(&server, &agent, &store).await;
     assert_eq!(file["size"], 0);
     assert_completed(&server, &person, &agent, &task, (&file, false)).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn call_upload_agent_file_counts_content_and_ignores_size() {
+    let (server, _, agent) = tasks::setup().await;
+    let task = tasks::create(&server, &agent, SPACE, "Counted content").await;
+    for (name, size) in [("none.txt", None), ("wrong.txt", Some(-1))] {
+        let mut arguments = json!({"task_id":task["task_id"],"name":name,"description":"Counted","content":"four","encoding":"utf-8"});
+        if let Some(size) = size {
+            arguments["size"] = json!(size);
+        }
+        let file = call(&server, &agent, "upload_file", arguments).await;
+        assert_eq!(file["size"], 4, "{name}");
+    }
     server.stop().await;
 }
 
@@ -235,10 +251,7 @@ async fn call_upload_agent_file_refuses_incomplete_store() {
         );
     }
     for arguments in [
-        json!({"store_id":store["id"]}),
         json!({"store_id":false,"sent":9}),
-        json!({"store_id":store["id"],"sent":-1}),
-        json!({"store_id":store["id"],"sent":0.5}),
         json!({"store_id":store["id"],"sent":9,"unknown":"private-sentinel"}),
     ] {
         let error = call_error(&server, &agent, "upload_file", arguments).await;
@@ -401,10 +414,12 @@ async fn call_get_agent_file_url_returns_address_that_serves_file() {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.bytes().await.unwrap(), "Download bytes\0");
     }
-    assert_eq!(
-        read_task(&server, &reader, &task).await,
-        with_millis(before.clone())
-    );
+    let mut expected = with_millis(before.clone());
+    expected["agent_name"] = json!("alice's Research agent");
+    expected["holder"] = json!("alice's Research agent");
+    expected["state_changed_agent_name"] = json!("alice's Research agent");
+    expected["files"][0]["agent_name"] = json!("alice's Research agent");
+    assert_eq!(read_task(&server, &reader, &task).await, expected);
     assert_eq!(tasks::read(&server, &person, &task_key(1)).await, before);
     server.stop().await;
 }
@@ -462,7 +477,7 @@ async fn complete(server: &Server, agent: &Value, store: &Value) -> Value {
         server,
         agent,
         "upload_file",
-        json!({"store_id":store["id"],"sent":store["declared_size"]}),
+        json!({"store_id":store["id"]}),
     )
     .await
 }

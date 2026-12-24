@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::slice::from_ref;
 
+use lorebay_messages::{Message, Value, message};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -9,27 +10,28 @@ use uuid::Uuid;
 
 use super::space_state::{SpaceEntry, open_space};
 use super::stored::{require_stored_id, stored_id};
+use crate::caller_policy::{target_space_row, visible_target_space};
 use crate::entity::member;
 use crate::entity::space::Model;
 use crate::operation::{OperationAccess, OperationHandle};
-use crate::repository::{MemberRepository, PersonRepository};
+use crate::repository::{KnowledgeRepository, MemberRepository, PersonRepository};
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, OrgRole, Tenant,
-    TenantError, TenantKind, TenantSlug, namespace_name, person_by_id, read_role,
+    CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, OrgRole, TargetKind,
+    Tenant, TenantError, TenantKind, TenantSlug, messages, namespace_name, person_by_id, read_role,
     require_live_tenant, resolve_tenant, tenants_by_id,
 };
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum SpaceAccessError {
-    #[error("{agent}'s join to {space} was declined.")]
+    #[error("{}", self.message().english())]
     AgentDeclined { agent: String, space: String },
-    #[error("{agent} was removed from {space}. Join again with its current code.")]
+    #[error("{}", self.message().english())]
     AgentDisconnected { agent: String, space: String },
     #[error("{detail}")]
     AgentJoinWaiting { detail: String },
-    #[error("{space} is archived. You can't do that here.")]
+    #[error("{}", self.message().english())]
     Archived { space: String },
     #[error(transparent)]
     Caller(#[from] crate::CallerError),
@@ -37,6 +39,10 @@ pub enum SpaceAccessError {
     CommentRemovalRoleRequired { space: String },
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("{0}")]
+    GoalDecisionOwnerRequired(String),
+    #[error("{0}")]
+    GoalDecisionPersonRequired(String),
     #[error("{goal} is not changed. Only {owner} can edit {goal}.")]
     GoalEditOwnerRequired { goal: String, owner: String },
     #[error(
@@ -53,15 +59,15 @@ pub enum SpaceAccessError {
     Internal(#[from] anyhow::Error),
     #[error("Only Owners and Admins of {space} can change this.")]
     LayoutRoleRequired { space: String },
-    #[error("Space not found")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("The space role does not allow this operation")]
+    #[error("{}", self.message().english())]
     PermissionRequired,
     #[error("Only Owners and Admins of {space} can pin.")]
     PinRoleRequired { space: String },
     #[error("{0}")]
     SponsorRemoved(String),
-    #[error("The target changed while the operation was being planned")]
+    #[error("{}", self.message().english())]
     StalePlan,
     #[error(transparent)]
     Tenant(#[from] TenantError),
@@ -76,8 +82,12 @@ impl SpaceAccessError {
             Self::Archived { .. } => "space.archived",
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
-            Self::GoalPersonRequired { .. } => "caller.person_only",
-            Self::GoalEditOwnerRequired { .. } => "access.role_not_allowed",
+            Self::GoalDecisionPersonRequired(_) | Self::GoalPersonRequired { .. } => {
+                "caller.person_only"
+            }
+            Self::GoalDecisionOwnerRequired(_) | Self::GoalEditOwnerRequired { .. } => {
+                "access.role_not_allowed"
+            }
             Self::GoalOwnerRequired => "goal.owner_required",
             Self::Held { .. } => "space.held",
             Self::NotFound => "space.not_found",
@@ -89,6 +99,44 @@ impl SpaceAccessError {
             Self::SponsorRemoved(_) => "space.sponsor_removed",
             Self::StalePlan => "server.timeout",
             Self::Tenant(error) => error.code(),
+        }
+    }
+
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        let text = |value: &String| Value::Text(value.clone());
+        match self {
+            Self::AgentDeclined { agent, space } => message!(
+                messages,
+                "agent-declined",
+                agent = text(agent),
+                space = text(space)
+            ),
+            Self::AgentDisconnected { agent, space } => message!(
+                messages,
+                "agent-disconnected",
+                agent = text(agent),
+                space = text(space)
+            ),
+            Self::Archived { space } => message!(messages, "space-archived", space = text(space)),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::NotFound => message!(messages, "space-not-found"),
+            Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
+            Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
+            Self::Tenant(error) => error.message(),
+            Self::AgentJoinWaiting { .. }
+            | Self::CommentRemovalRoleRequired { .. }
+            | Self::GoalDecisionOwnerRequired(_)
+            | Self::GoalDecisionPersonRequired(_)
+            | Self::GoalEditOwnerRequired { .. }
+            | Self::GoalOwnerRequired
+            | Self::GoalPersonRequired { .. }
+            | Self::GoalRoleRequired { .. }
+            | Self::Held { .. }
+            | Self::LayoutRoleRequired { .. }
+            | Self::PinRoleRequired { .. }
+            | Self::SponsorRemoved(_) => self.to_string().into(),
         }
     }
 }
@@ -280,6 +328,131 @@ async fn wrong_namespace_error(
         own: namespace_name(caller.tenant_kind, own.name).name,
     }
     .into())
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentSpaceChoice {
+    pub id: String,
+    pub name: String,
+    pub waiting: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AgentSpace {
+    Ambiguous(Vec<AgentSpaceChoice>),
+    Found(String),
+    MissingTarget(TargetKind),
+}
+
+/// Chooses the space an agent call targets, or its sole active or waiting space.
+pub async fn resolve_agent_space(
+    state: &LibraryState,
+    caller: &Caller,
+    operation: CallOperation,
+    target: Option<(TargetKind, &str)>,
+) -> Result<AgentSpace, SpaceAccessError> {
+    let call_target = target.map_or(CallTarget::None, |(kind, id)| CallTarget::Object(kind, id));
+    let result = state
+        .run_read(caller, operation, call_target, async |handle| {
+            let transaction = handle.transaction();
+            if let Some((kind, _)) = target {
+                return Ok(
+                    match target_space_for_agent(transaction, caller, call_target).await? {
+                        Some(id) => AgentSpace::Found(id),
+                        None => AgentSpace::MissingTarget(kind),
+                    },
+                );
+            }
+            agent_space_choice(transaction, caller).await
+        })
+        .await;
+    match result {
+        Err(SpaceAccessError::Caller(CallerError::AgentNoSpace(detail))) if target.is_none() => {
+            let choice = state
+                .run_server_read(async |handle| {
+                    agent_space_choice(handle.transaction(), caller).await
+                })
+                .await?;
+            match choice {
+                AgentSpace::Ambiguous(choices) if choices.is_empty() => {
+                    Err(SpaceAccessError::Caller(CallerError::AgentNoSpace(detail)))
+                }
+                other => Ok(other),
+            }
+        }
+        other => other,
+    }
+}
+
+async fn agent_space_choice(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<AgentSpace, SpaceAccessError> {
+    let agent = caller.agent()?;
+    let spaces = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .agent_spaces(&caller.tenant_id, caller.person_id(), agent)
+        .await?;
+    Ok(match spaces.as_slice() {
+        [] => AgentSpace::Ambiguous(Vec::new()),
+        [(id, _, _)] => AgentSpace::Found(id.to_string()),
+        many => AgentSpace::Ambiguous(
+            many.iter()
+                .map(|(id, name, state)| AgentSpaceChoice {
+                    id: id.to_string(),
+                    name: name.clone(),
+                    waiting: state == "pending",
+                })
+                .collect(),
+        ),
+    })
+}
+
+async fn target_space_for_agent(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    target: CallTarget<'_>,
+) -> Result<Option<String>, SpaceAccessError> {
+    let space = match target {
+        CallTarget::Object(TargetKind::KnowledgeEntry, id) => {
+            // Removed entries remain addressable for take-backs, so include unpublished rows.
+            match KnowledgeRepository::builder()
+                .connection(transaction)
+                .build()
+                .space_of(&caller.tenant_id, id, false)
+                .await?
+            {
+                Some(space_id) => SpaceRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .live_by_id(&space_id.to_string())
+                    .await?
+                    .filter(|found| Some(found.tenant_id) == stored_id(&caller.tenant_id)),
+                None => None,
+            }
+        }
+        other => target_space_row(transaction, caller, other).await?,
+    };
+    let Some(visible) = visible_target_space(transaction, caller, target, space.as_ref()).await?
+    else {
+        return Ok(None);
+    };
+    if let Some(agent) = caller.agent_id()
+        && let Some(space_id) = stored_id(&visible.id)
+    {
+        let member = MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_agent(space_id, agent)
+            .await?
+            .filter(|row| row.account_id.to_string() == caller.person_id());
+        if member.is_none() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(visible.id))
 }
 
 pub async fn resolve_space(

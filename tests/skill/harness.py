@@ -241,7 +241,7 @@ class Harness:
         self.events.append({"person": self.clean(text)})
         installed = Path(self.skill).read_bytes()
         self.digest = hashlib.sha256(installed).hexdigest()
-        require(self.digest == hashlib.sha256((WORKSPACE / "skill/lorebay/SKILL.md").read_bytes()).hexdigest(),
+        require(self.digest == hashlib.sha256((WORKSPACE / "skill/skills/lorebay/SKILL.md").read_bytes()).hexdigest(),
                 "Installed skill differs from this checkout")
         app_server = hook_timing and self.home["harness"] == "codex" and not self.session
         command = list(self.home["command"])

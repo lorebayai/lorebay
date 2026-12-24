@@ -71,6 +71,7 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
                 )),
             )
             .and_where(Expr::col((SpaceTenant::Table, SpaceTenant::DeletedAt)).is_null())
+            .and_where(Expr::col((Entity, Column::StoppedAt)).is_null())
             .and_where(filter)
             .to_owned();
         self.connection
@@ -160,6 +161,20 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
         model.update(self.connection).await
     }
 
+    pub async fn set_stopped_at(
+        &self,
+        id: Uuid,
+        stopped_at: Option<DateTimeWithTimeZone>,
+    ) -> Result<Model, DbErr> {
+        ActiveModel {
+            id: Unchanged(id),
+            stopped_at: Set(stopped_at),
+            ..Default::default()
+        }
+        .update(self.connection)
+        .await
+    }
+
     pub async fn mark_signed_in(&self, account: &Model) -> Result<(), DbErr> {
         if !account.signed_in_before {
             self.update(ActiveModel {
@@ -238,6 +253,20 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
             .columns([Column::Id, Column::TimeZone])
             .filter(Column::Id.is_in(ids.iter().copied()))
             .into_tuple::<(Uuid, String)>()
+            .all(self.connection)
+            .await
+    }
+
+    /// Each account's ID, chosen language tag and detected language tag.
+    pub async fn languages_by_ids(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Option<String>, Option<String>)>, DbErr> {
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::Language, Column::LanguageDetected])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_tuple()
             .all(self.connection)
             .await
     }

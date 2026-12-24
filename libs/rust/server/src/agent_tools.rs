@@ -196,8 +196,7 @@ pub(crate) async fn create_agent_space(
     let (space, fresh_caller) =
         lorebay_auth::create_space_for_agent(state, caller, input, keyed).await?;
     let session_start =
-        lorebay_auth::read_space_session_start(state, &fresh_caller, &space.space.id, session)
-            .await?;
+        created_session_start(state, &fresh_caller, &space.space.id, session).await?;
     Ok((space, session_start))
 }
 
@@ -293,9 +292,20 @@ async fn create_named_space(
     let (space, fresh_caller, notice) =
         lorebay_auth::create_space_as_named(state, &caller, agent_name, input, keyed).await?;
     let session_start =
-        lorebay_auth::read_space_session_start(state, &fresh_caller, &space.space.id, session)
-            .await?;
+        created_session_start(state, &fresh_caller, &space.space.id, session).await?;
     Ok((space, session_start, notice))
+}
+
+/// A create's session start, which asks for a first goal as a join's does, replayed or not.
+async fn created_session_start(
+    state: &AuthState,
+    caller: &Caller,
+    space: &str,
+    session: Option<&str>,
+) -> Result<SessionStart, NamedAgentError> {
+    let mut start = lorebay_auth::read_space_session_start(state, caller, space, session).await?;
+    lorebay_core::ask_for_first_goal(&state.library, &mut start).await?;
+    Ok(start)
 }
 
 /// What the agent tells its person about the space.

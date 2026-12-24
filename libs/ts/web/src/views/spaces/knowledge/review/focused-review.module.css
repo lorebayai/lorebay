@@ -170,6 +170,12 @@
   gap: var(--space-xs);
 }
 
+/* A change its reader can do nothing with draws no row and no foot. */
+.actions:empty,
+.cardFoot:has(> .footScroll > .actions:empty:only-child) {
+  display: none;
+}
+
 :is(.actions, .footer, .phoneStack) {
   --duration-button-hover: 0ms;
 }

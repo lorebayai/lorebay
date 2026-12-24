@@ -18,6 +18,7 @@ use lorebay_http::{
     ApiTime, AttemptLimit, Decision, KeyedWrite, MemoryRateLimitStore, RateLimitReservation,
     RateLimitStore, RouteCall, TransactionHit,
 };
+use lorebay_messages::Catalogs;
 use lorebay_renderer::PreviewKind;
 pub use lorebay_storage::ErasureRecord;
 use lorebay_storage::ErasureRegistry;
@@ -300,6 +301,18 @@ pub trait CallerResolver: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// The caller `agent` is under its live agent sign-in `sign_in`, checked as that sign-in's token is.
+    /// Refuses by default; a Host's upload addresses work only once its resolver answers.
+    fn signed_in_agent_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _sign_in: Uuid,
+        _agent: Uuid,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Reads the current sign-in's audience in the operation's transaction.
     /// Defaults to direct answers. Hosts supporting shared-channel sign-ins must
     /// override this using trusted sign-in state to suppress request details.
@@ -438,6 +451,7 @@ pub const FIGURES_SURFACE: Surface = Surface("figures");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
+pub const ACHIEVEMENT_REQUESTS_SURFACE: Surface = Surface("achievement_requests");
 
 // Searches that may run at once: SQLite serves every read and write on one connection.
 const SEARCH_SLOTS: usize = 2;
@@ -474,6 +488,8 @@ pub struct LibrarySettings {
     pub render_source_url: Option<Url>,
     #[builder(default = crate::Settings::default())]
     pub core: crate::Settings,
+    #[builder(default = Arc::new(Catalogs::new(&[&lorebay_problem::MESSAGES, &lorebay_http::MESSAGES, &crate::MESSAGES])))]
+    pub catalogs: Arc<Catalogs>,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
@@ -521,6 +537,14 @@ pub struct LibraryState {
     rate_limits: Arc<dyn RateLimitStore>,
     hash_key: HashKey,
     pub(crate) search_slots: Arc<Semaphore>,
+    departures: Departures,
+}
+
+/// What a read does with an agent's waiting departure notice.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Departures {
+    Deliver,
+    Keep,
 }
 
 enum ReadFailure<E> {
@@ -589,6 +613,7 @@ impl LibraryState {
             rate_limits,
             hash_key,
             search_slots: Arc::new(Semaphore::new(SEARCH_SLOTS)),
+            departures: Departures::Deliver,
             settings: Arc::new(settings),
             caller: interfaces.caller,
             caller_policy: interfaces.caller_policy,
@@ -689,8 +714,33 @@ impl LibraryState {
         self.hash_key.keyed_digest("task_outline", "v1")
     }
 
+    pub(crate) fn upload_address_mac(&self, store: Uuid, sign_in: Uuid) -> [u8; 32] {
+        self.hash_key
+            .keyed_digest("upload_address", &format!("{store}:{sign_in}"))
+    }
+
+    pub(crate) async fn signed_in_agent(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        sign_in: Uuid,
+        agent: Uuid,
+    ) -> InterfaceResult<Option<Caller>> {
+        self.caller
+            .signed_in_agent_in_transaction(transaction, tenant_id, sign_in, agent)
+            .await
+    }
+
     pub fn settings(&self) -> &LibrarySettings {
         &self.settings
+    }
+
+    /// This state for a request the agent may not read: no read delivers its departure notice.
+    pub fn keeping_departures(&self) -> Self {
+        Self {
+            departures: Departures::Keep,
+            ..self.clone()
+        }
     }
 
     /// Reads the Host's namespace permissions in an existing transaction, without opening another one.
@@ -933,8 +983,25 @@ impl LibraryState {
         }
     }
 
+    /// Runs an in-transaction consumer write, appends its events, and leaves commit to the caller.
+    pub async fn run_consumer_write<T, E: From<anyhow::Error>>(
+        &self,
+        transaction: &DatabaseTransaction,
+        write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let outcome = self.run_write_in_transaction(transaction, write).await?;
+        if outcome.rate_limit_reservation.is_some() || !outcome.erasure_records.is_empty() {
+            return Err(anyhow::anyhow!(
+                "A consumer write cannot reserve rate limits or record erasures"
+            )
+            .into());
+        }
+        append_write_events(self, transaction, &outcome.records).await?;
+        Ok(outcome.value)
+    }
+
     /// The product owns commit/rollback and must roll back on error.
-    /// Call once per transaction; later operations target only tenants or spaces created here.
+    /// Call once per transaction; later operations target only tenants, spaces, or accounts handled here (or run via [`Self::run_consumer_write`]).
     pub async fn run_write_in_transaction<T, E: From<anyhow::Error>>(
         &self,
         transaction: &DatabaseTransaction,
@@ -1088,7 +1155,8 @@ impl LibraryState {
                 read(handle, prepared).await.map_err(ReadFailure::Operation)
             })
             .await;
-        if caller.agent.is_some()
+        if self.departures == Departures::Deliver
+            && caller.agent.is_some()
             && !no_space_exempt(operation)
             && matches!(
                 &result,
@@ -1611,7 +1679,7 @@ enum JoinPass {
 }
 
 impl<'a> Write<'a> {
-    pub(crate) fn clock_time(&self) -> DateTime<Utc> {
+    pub fn clock_time(&self) -> DateTime<Utc> {
         self.state.read_time()
     }
 
@@ -2468,6 +2536,26 @@ impl<'a> Write<'a> {
         self.record_scoped(operation, WriteScope::Tenant(tenant.to_owned()), refs);
     }
 
+    /// Records that `stopped_at` changed to `stopped` for `account_id`.
+    pub fn record_account_stop(&mut self, account_id: Uuid, stopped: bool) -> InterfaceResult<()> {
+        self.begin_server_operation_as(WriteOperation::ChangeAccountStop)?;
+        self.record_scoped(
+            WriteOperation::ChangeAccountStop,
+            WriteScope::Account(account_id.to_string()),
+            vec![object_refs("account", account_id, None)],
+        );
+        if let Some(record) = self.records.last_mut() {
+            record.event_kind = Some(crate::ACCOUNT_STOP_CHANGED);
+            record
+                .metadata
+                .insert("before".into(), serde_json::json!({ "stopped": !stopped }));
+            record
+                .metadata
+                .insert("after".into(), serde_json::json!({ "stopped": stopped }));
+        }
+        Ok(())
+    }
+
     pub(crate) fn record_kind(
         &mut self,
         operation: WriteOperation,
@@ -2997,6 +3085,7 @@ pub enum WriteOperation {
     AskQuestion,
     BindAgentSession,
     CancelTask,
+    ChangeAccountStop,
     ChangeGoal,
     ChangeGoalGates,
     ChangeGoalHealth,
@@ -3022,6 +3111,7 @@ pub enum WriteOperation {
     ChangeTenant,
     ClaimTask,
     CompleteAgentFile,
+    ConfirmGoal,
     CreateAccount,
     CreateAgentSignIn,
     CreateCliSignIn,
@@ -3077,6 +3167,7 @@ pub enum WriteOperation {
     MovePin,
     NotMeKnowledge,
     NotMeRequest,
+    NotYetGoal,
     OkAgent,
     PassPersonRequest,
     ProposePersonalContext,

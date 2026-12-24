@@ -2,7 +2,10 @@ import { host } from "@host";
 import { getLocale } from "next-intl/server";
 
 import type { Person } from "../../api/people";
+import { listSpaceRequests } from "../../api/space-members";
+import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
+import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
@@ -13,6 +16,7 @@ import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
+import { inboxAddress } from "./notice-namespace";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
 import { SpaceMembersClient } from "./space-members-client";
@@ -30,6 +34,43 @@ import {
 } from "./space-page";
 
 type Params = { namespace: string; space: string };
+
+/** By waiting agent: the request in which the reader gives it their OK. */
+async function readOkRequests(
+  { namespace, space }: Awaited<ReturnType<typeof readSpacePage>>,
+  reader: string,
+  address: string,
+): Promise<ReadonlyMap<string, string>> {
+  const found = new Map<string, string>();
+  try {
+    let cursor: string | undefined;
+    do {
+      const page = await call(listSpaceRequests, {
+        namespace: namespace.id,
+        space: space.id,
+        status: "pending",
+        limit: 100,
+        cursor,
+      });
+      for (const item of page.items) {
+        const { requester_agent_id: agent, agent_join: join } = item;
+        if (
+          agent &&
+          join?.state === "pending" &&
+          join.waiting_on.includes(reader)
+        ) {
+          found.set(agent, inboxAddress(namespace.slug, item.id).href);
+        }
+      }
+      const next = page.next_cursor ?? undefined;
+      if (next === cursor) break;
+      cursor = next;
+    } while (cursor);
+  } catch (error) {
+    endSessionOnRefusal(error, address);
+  }
+  return found;
+}
 
 async function readSpaceMembers(
   scope: Params,
@@ -66,9 +107,20 @@ async function readSpaceMembers(
       : Promise.resolve([] as Person[]),
   ]);
 
+  const reader = page.namespace.person_id;
+  const okHrefs =
+    reader &&
+    isReleased("inbox", new Set(discovery.surfaces)) &&
+    current.some(({ agents }) =>
+      agents.some(({ state }) => state === "pending"),
+    )
+      ? await readOkRequests(page, reader, address)
+      : undefined;
+
   return {
     kind: "ready",
     ...page,
+    okHrefs,
     current,
     former,
     timeZone,
@@ -121,6 +173,7 @@ async function SpaceMembersPage({
     query,
     availableRoles,
     clock,
+    okHrefs,
   } = result.value;
 
   const locale = await getLocale();
@@ -131,6 +184,7 @@ async function SpaceMembersPage({
     organization: namespace.name,
     timeZone,
     clock,
+    okHrefs,
   });
   const ctx = slotContext(
     discovery,

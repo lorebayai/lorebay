@@ -861,7 +861,16 @@ function Roster({
                         selected={agent.id === address.record}
                         keepEnd={!phone}
                         onOpen={() => {
-                          open(agent.id);
+                          const ok = allowedRouteHref(
+                            webBase,
+                            navigation,
+                            agent.okHref,
+                            "inbox",
+                          );
+                          if (!ok) open(agent.id);
+                          else if (navigation.onNavigate)
+                            navigation.onNavigate(ok);
+                          else window.location.assign(ok);
                         }}
                         wrapReason
                       />

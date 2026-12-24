@@ -38,9 +38,9 @@ use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
     ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
-    format_check_flipped, format_goal_changed, format_goal_dropped, format_handoff,
-    format_pursuit_released, format_readable_request, format_sent_back, format_unreadable_request,
-    format_upstream_canceled, format_withdrawal,
+    format_check_flipped, format_goal_achieved, format_goal_changed, format_goal_dropped,
+    format_goal_not_yet, format_handoff, format_pursuit_released, format_readable_request,
+    format_sent_back, format_unreadable_request, format_upstream_canceled, format_withdrawal,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::apply_due_void;
@@ -243,9 +243,9 @@ impl NewArrival {
         }
     }
 
-    pub(super) fn goal_dropped(
+    pub(super) fn goal_ended(
+        (kind, task_id): (&'static str, Uuid),
         (space_id, agent_id): (Uuid, Uuid),
-        task_id: Uuid,
         actor_person_id: Option<Uuid>,
         target_session: Option<(Uuid, String)>,
         created_at: DateTimeWithTimeZone,
@@ -254,7 +254,7 @@ impl NewArrival {
             space_id: Some(space_id),
             agent_id: Some(agent_id),
             person_id: None,
-            kind: "goal_dropped",
+            kind,
             request_id: None,
             task_id: Some(task_id),
             source_id: None,
@@ -285,6 +285,20 @@ impl NewArrival {
             captured_target: None,
             version: goal_version,
             created_at,
+        }
+    }
+
+    /// Tells a goal's pursuing agent of a Not yet, naming the request that holds its reason.
+    pub(super) fn goal_not_yet(
+        pursuit: (Uuid, Uuid),
+        (pursuit_id, request_id): (Uuid, Uuid),
+        actor_person_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        let source = (pursuit_id, None);
+        Self {
+            request_id: Some(request_id),
+            ..Self::pursuit_notice("goal_not_yet", pursuit, source, actor_person_id, created_at)
         }
     }
 
@@ -791,7 +805,7 @@ async fn load_lookups(
     let mut tasks = load_tasks(tx, rows, &requests).await?;
     let verdicts = load_sent_back(tx, rows, &mut tasks).await?;
     let pursuits = load_pursuits(tx, rows).await?;
-    let flips = load_flips((tx, state), &caller.tenant_id, rows).await?;
+    let flips = load_flips((tx, state), caller, rows).await?;
     let goals = load_goals(tx, rows, &tasks, (&pursuits, &flips)).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
@@ -873,7 +887,7 @@ async fn load_pursuits(
 
 async fn load_flips(
     (tx, state): (&DatabaseTransaction, &LibraryState),
-    tenant: &str,
+    caller: &Caller,
     rows: &[agent_arrival::Model],
 ) -> Result<HashMap<Uuid, FlippedCheck>, PersonRequestError> {
     let flipped = || rows.iter().filter(|row| row.kind == CHECK_FLIPPED);
@@ -895,9 +909,15 @@ async fn load_flips(
     let spaces: Vec<_> = flipped().filter_map(|row| row.space_id).collect();
     let authors: Vec<_> = findings.iter().filter_map(|row| row.agent_id).collect();
     let (spaces, authors) = (unique_uuids(&spaces), unique_uuids(&authors));
-    let agents = named_agents((tx, state), tenant, &spaces, &authors)
-        .await
-        .map_err(anyhow::Error::from)?;
+    let agents = named_agents(
+        (tx, state),
+        &caller.tenant_id,
+        &spaces,
+        &authors,
+        Some(caller),
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
     Ok(findings
         .into_iter()
         .filter_map(|finding| {
@@ -916,7 +936,12 @@ async fn load_flips(
 fn is_goal_notice(kind: &str) -> bool {
     matches!(
         kind,
-        CHECK_FLIPPED | "goal_changed" | "goal_dropped" | "pursuit_released"
+        CHECK_FLIPPED
+            | "goal_achieved"
+            | "goal_changed"
+            | "goal_dropped"
+            | "goal_not_yet"
+            | "pursuit_released"
     )
 }
 
@@ -1339,7 +1364,7 @@ fn row_reaches_caller(
             .task_id
             .is_some_and(|id| lookups.tasks.contains_key(&id)),
         "upstream_canceled" => upstream_canceled_reaches_caller(lookups, row),
-        CHECK_FLIPPED | "goal_changed" | "goal_dropped" | "pursuit_released" => {
+        kind if is_goal_notice(kind) => {
             notice_goal_id(row, &lookups.tasks, (&lookups.pursuits, &lookups.flips))
                 .is_some_and(|id| lookups.goals.contains_key(&id))
         }
@@ -1530,8 +1555,10 @@ fn render_agent_row(
         "acceptance" => Ok(format_acceptance(row, lookups)),
         "upstream_canceled" => Ok(format_upstream_canceled(row, lookups)),
         CHECK_FLIPPED => Ok(format_check_flipped(row, lookups)),
+        "goal_achieved" => Ok(format_goal_achieved(row, lookups)),
         "goal_changed" => Ok(format_goal_changed(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
+        "goal_not_yet" => Ok(format_goal_not_yet(row, lookups)),
         "pursuit_released" => Ok(format_pursuit_released(row, lookups)),
         "return" | "decline" => Ok(format_sent_back(row, lookups)),
         _ => Ok(None),

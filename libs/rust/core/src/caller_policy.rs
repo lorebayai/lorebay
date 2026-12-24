@@ -293,6 +293,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddRenditions
             | WriteOperation::ChangeGoalHealth
             | WriteOperation::DropGoal
+            | WriteOperation::ConfirmGoal
+            | WriteOperation::NotYetGoal
             | WriteOperation::AddFinding
             | WriteOperation::AddRound
             | WriteOperation::JoinGoal
@@ -334,6 +336,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::DeleteTenant
             | WriteOperation::DeleteUnusedClients
             | WriteOperation::CancelTask
+            | WriteOperation::ChangeAccountStop
             | WriteOperation::ChangeLapsedClaims
             | WriteOperation::ChangeQuietFlags
             | WriteOperation::EndAbandonedStores

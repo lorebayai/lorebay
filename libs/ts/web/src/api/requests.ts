@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import {
+  goalText,
   requestKnowledgeReview,
   selectedGoalChange,
   vendor,
@@ -122,7 +123,7 @@ const words = z.intersection(
       checks: z.array(
         z.object({
           key: z.string(),
-          wording: z.string(),
+          wording: goalText,
           evidence: z.array(z.string()),
           source: z.string(),
         }),
