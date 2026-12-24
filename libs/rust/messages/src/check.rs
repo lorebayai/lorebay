@@ -152,7 +152,7 @@ fn shape(message: &Message<&'static str>) -> Shape {
         .collect()
 }
 
-fn pattern_names(pattern: &Pattern<&'static str>, names: &mut BTreeSet<&'static str>) {
+pub(crate) fn pattern_names<'a>(pattern: &Pattern<&'a str>, names: &mut BTreeSet<&'a str>) {
     for element in &pattern.elements {
         if let PatternElement::Placeable { expression } = element {
             expression_names(expression, names);
@@ -160,7 +160,7 @@ fn pattern_names(pattern: &Pattern<&'static str>, names: &mut BTreeSet<&'static 
     }
 }
 
-fn expression_names(expression: &Expression<&'static str>, names: &mut BTreeSet<&'static str>) {
+fn expression_names<'a>(expression: &Expression<&'a str>, names: &mut BTreeSet<&'a str>) {
     match expression {
         Expression::Inline(inline) => inline_names(inline, names),
         Expression::Select { selector, variants } => {
@@ -172,7 +172,7 @@ fn expression_names(expression: &Expression<&'static str>, names: &mut BTreeSet<
     }
 }
 
-fn inline_names(inline: &InlineExpression<&'static str>, names: &mut BTreeSet<&'static str>) {
+fn inline_names<'a>(inline: &InlineExpression<&'a str>, names: &mut BTreeSet<&'a str>) {
     match inline {
         InlineExpression::FunctionReference { arguments, .. } => {
             for argument in &arguments.positional {

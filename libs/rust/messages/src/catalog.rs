@@ -1,15 +1,16 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 use std::{fmt, ptr};
 
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use fluent_syntax::ast::{Expression, InlineExpression, Pattern, PatternElement};
+use serde_json::{Map, Value as JsonValue};
 use typed_builder::TypedBuilder;
 use unic_langid::LanguageIdentifier;
 
-use crate::{Locale, Marks, Message, Value, messages};
+use crate::{Locale, Marks, Message, Value, message, messages, pattern_names};
 
 /// One Fluent file a crate ships: its locale, its name and its text.
 #[derive(Clone, Copy, Debug)]
@@ -112,6 +113,14 @@ impl Catalog {
         errors.is_empty().then(|| words.into_owned())
     }
 
+    /// The value names the English message `id` uses in any branch, or `None` without a value.
+    fn english_names(&self, id: &str) -> Option<BTreeSet<&str>> {
+        let pattern = self.bundle(Locale::ENGLISH)?.get_message(id)?.value()?;
+        let mut names = BTreeSet::new();
+        pattern_names(pattern, &mut names);
+        Some(names)
+    }
+
     fn bundle(&self, locale: Locale) -> Option<&Bundle> {
         self.bundles
             .get_or_init(|| bundles(self.files))
@@ -175,6 +184,52 @@ impl Catalogs {
         self.catalogs
             .iter()
             .find_map(|catalog| catalog.attribute(id, "title", *locale))
+    }
+
+    /// The message stored as `code` and `values`, or `stored-unknown` when it can't be read.
+    pub fn stored(&self, code: &str, values: &Map<String, JsonValue>) -> Message {
+        let id = message_id(code);
+        let found = self
+            .catalogs
+            .iter()
+            .find_map(|catalog| Some((*catalog, catalog.english_names(&id)?)));
+        if let Some((catalog, names)) = found
+            && let Some(parsed) = stored_values(values, &names)
+        {
+            return Message::stored(catalog, id, parsed);
+        }
+        tracing::warn!(code, "stored message cannot be read from catalogs");
+        message!(messages, "stored-unknown", code = Value::Text(code.to_owned()))
+    }
+}
+
+/// The message ID for a problem or reason code, with `.` and `_` as `-`.
+pub fn message_id(code: &str) -> String {
+    code.replace(['.', '_'], "-")
+}
+
+fn stored_values(
+    values: &Map<String, JsonValue>,
+    names: &BTreeSet<&str>,
+) -> Option<Vec<(Cow<'static, str>, Value)>> {
+    let mut parsed = Vec::with_capacity(names.len());
+    for (name, value) in values {
+        let value = match value {
+            JsonValue::String(text) => Value::Text(text.clone()),
+            JsonValue::Number(number) => Value::Count(number.as_i64()?),
+            _ => return None,
+        };
+        if names.contains(name.as_str()) {
+            parsed.push((Cow::Owned(name.clone()), value));
+        }
+    }
+    if names
+        .iter()
+        .all(|name| parsed.iter().any(|(present, _)| present == name))
+    {
+        Some(parsed)
+    } else {
+        None
     }
 }
 
