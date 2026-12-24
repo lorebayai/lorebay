@@ -35,6 +35,23 @@
   font: var(--type-headline-sm);
 }
 
+.dayTotal {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+}
+
+.showAll {
+  display: grid;
+  justify-items: center;
+  padding-block: var(--space-sm);
+}
+
+@media (width <= 640px) {
+  .showAll {
+    justify-items: stretch;
+  }
+}
+
 .activityRows {
   margin: 0;
   padding: 0;
