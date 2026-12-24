@@ -201,7 +201,7 @@ async fn members(
         list_space_members(
             state,
             caller,
-            &arguments.id("space_id")?,
+            &arguments.space_id()?,
             arguments.page()?,
             arguments.member_filters()?,
         )
@@ -214,7 +214,7 @@ async fn space(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let mut result = value(read_space(state, caller, &arguments.id("space_id")?).await?)?;
+    let mut result = value(read_space(state, caller, &arguments.space_id()?).await?)?;
     result["caller_person_id"] = json!(caller.person_id());
     Ok(result)
 }
@@ -244,7 +244,7 @@ async fn start_or_plan(
 ) -> Result<Value, ToolError> {
     let title = TaskTitle::try_from(arguments.string("title")?)
         .map_err(|error| ToolError::task_text("title", error))?;
-    let space = arguments.id("space_id")?;
+    let space = arguments.space_id()?;
     let goal = if parent.is_none() {
         arguments.optional_goal_id(false)?
     } else {
@@ -361,9 +361,7 @@ async fn tasks(
 ) -> Result<Value, ToolError> {
     let query = arguments.tasks()?;
     let options = arguments.page_with_default(DEFAULT_PAGE_SIZE)?;
-    groups_response(
-        list_task_groups(state, caller, &arguments.id("space_id")?, options, query).await?,
-    )
+    groups_response(list_task_groups(state, caller, &arguments.space_id()?, options, query).await?)
 }
 
 async fn task(

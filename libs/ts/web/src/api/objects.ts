@@ -44,24 +44,15 @@ export const getGoal = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}",
   input: scope.extend({ goal: z.string(), v: version }),
-  answer: keyed
-    .extend({
-      title: z.string(),
-      space,
-      state: z
-        .enum(["proposed", "active", "achieved", "dropped", "declined"])
-        .optional(),
-      owner: z.object({ id: z.uuidv7(), name: z.string() }).optional(),
-      terms: goalTerms.optional(),
-    })
-    .refine(
-      ({ owner, terms }) =>
-        !terms?.budget ||
-        Boolean(
-          owner &&
-          terms.budget.words.parts.every(({ by }) => by.id === owner.id),
-        ),
-    ),
+  answer: keyed.extend({
+    title: z.string(),
+    space,
+    state: z
+      .enum(["proposed", "active", "achieved", "dropped", "declined"])
+      .optional(),
+    owner: z.object({ id: z.uuidv7(), name: z.string() }).optional(),
+    terms: goalTerms.optional(),
+  }),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

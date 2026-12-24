@@ -1,13 +1,18 @@
 import { z } from "zod";
 
-import { reviewEvidence } from "./goal-confirmation";
-
 const id = z.uuidv7();
 const positive = z.int().positive();
 const time = z.iso.datetime();
 const lines = z.array(z.string());
 const named = z.object({ id, name: z.string() });
 const keyed = z.object({ id, key: z.string() });
+export const reviewEvidence = z.object({
+  label: z.string(),
+  href: z.string().nullable(),
+  attached: z.string().nullable(),
+});
+export type ReviewEvidence = z.output<typeof reviewEvidence>;
+
 export const vendor = z.object({
   code: z.string().optional(),
   name: z.string(),
@@ -130,6 +135,12 @@ export const knowledgeProposalReview = requestKnowledgeReview
     out_of_date: z.boolean(),
     rule_change: z.boolean(),
     viewed: z.boolean(),
+    // The page sets these for its reader; the server does not send them.
+    mine: z.enum(["person", "agent"]).optional(),
+    mayTakeBack: z.boolean().optional(),
+    leftToAdmin: z.boolean().optional(),
+    /** A reversal that no longer fits, which can only be dismissed. */
+    unfit: z.boolean().optional(),
     similar: lines.optional(),
     before: z
       .object({
@@ -153,9 +164,10 @@ export const knowledgeProposalReview = requestKnowledgeReview
 export type KnowledgeReview = z.output<typeof knowledgeProposalReview>;
 
 const quoted = z.object({ quoted: z.string(), by: named });
-const goalText = z.object({
+export const goalText = z.object({
   parts: z.array(z.union([quoted, z.object({ inferred: z.string() })])),
 });
+export type GoalText = z.output<typeof goalText>;
 const period = z.enum(["day", "week", "two_weeks", "month"]);
 export const goalTerms = z.object({
   version: positive,
@@ -167,7 +179,7 @@ export const goalTerms = z.object({
         id,
         key: z.string(),
         wording: goalText,
-        evidence_needed: z.string().nullable(),
+        evidence_needed: goalText.nullable(),
       }),
     )
     .min(1),
@@ -186,7 +198,7 @@ export const goalTerms = z.object({
     .object({
       amount: z.number().nonnegative(),
       unit: z.string(),
-      words: z.object({ parts: z.tuple([quoted], quoted) }),
+      words: goalText,
     })
     .nullable(),
   gates: z.array(z.object({ id, wording: goalText, person: named })),

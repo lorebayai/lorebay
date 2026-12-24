@@ -18,6 +18,7 @@ use lorebay_http::{
     ApiTime, AttemptLimit, Decision, KeyedWrite, MemoryRateLimitStore, RateLimitReservation,
     RateLimitStore, RouteCall, TransactionHit,
 };
+use lorebay_messages::Catalogs;
 use lorebay_renderer::PreviewKind;
 pub use lorebay_storage::ErasureRecord;
 use lorebay_storage::ErasureRegistry;
@@ -489,6 +490,8 @@ pub struct LibrarySettings {
     pub render_source_url: Option<Url>,
     #[builder(default = crate::Settings::default())]
     pub core: crate::Settings,
+    #[builder(default = Arc::new(Catalogs::new(&[&lorebay_problem::MESSAGES, &lorebay_http::MESSAGES, &crate::MESSAGES])))]
+    pub catalogs: Arc<Catalogs>,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]

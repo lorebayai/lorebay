@@ -1,14 +1,16 @@
 import { z } from "zod";
 
-export const reviewEvidence = z.object({
+import { goalText } from "./decision-review";
+
+const goalEvidence = z.object({
   label: z.string(),
-  href: z.string().nullable(),
+  url: z.string().nullable(),
   attached: z.string().nullable(),
 });
 
 const check = z.object({
   key: z.string().min(1),
-  wording: z.string(),
+  wording: goalText,
   state_line: z.string(),
   source: z.string(),
 });
@@ -17,11 +19,11 @@ const goalCheck = z.discriminatedUnion("state", [
   check.extend({
     state: z.literal("passed"),
     corroboration: z.string().optional(),
-    evidence: z.array(reviewEvidence),
+    evidence: z.array(goalEvidence),
   }),
   check.extend({
     state: z.literal("claimed_pass"),
-    evidence: z.tuple([reviewEvidence], reviewEvidence),
+    evidence: z.array(goalEvidence),
   }),
 ]);
 
@@ -40,4 +42,4 @@ export const goalConfirmation = z.object({
 export const goalConfirmationPreview = z.tuple([goalConfirmation]);
 
 export type GoalConfirmation = z.output<typeof goalConfirmation>;
-export type ReviewEvidence = z.output<typeof reviewEvidence>;
+export type GoalEvidence = z.output<typeof goalEvidence>;

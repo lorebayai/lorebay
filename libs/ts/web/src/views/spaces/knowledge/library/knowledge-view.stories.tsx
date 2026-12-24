@@ -61,6 +61,22 @@ export const QuietPhone: Story = {
   ...story("quiet", true),
   name: "Nothing waiting on a phone",
 };
+export const OwnChange: Story = {
+  ...story("own"),
+  name: "A change from you or your agents is waiting",
+};
+export const OwnChangePhone: Story = {
+  ...story("own", true),
+  name: "A change from you or your agents is waiting on a phone",
+};
+export const OwnChangeRedo: Story = {
+  ...story("own-redo"),
+  name: "A change from you or your agents needs redoing",
+};
+export const OwnChangeRedoPhone: Story = {
+  ...story("own-redo", true),
+  name: "A change from you or your agents needs redoing on a phone",
+};
 export const KnowledgeWithNoEntries: Story = {
   ...story("empty"),
   name: "Knowledge with no entries",

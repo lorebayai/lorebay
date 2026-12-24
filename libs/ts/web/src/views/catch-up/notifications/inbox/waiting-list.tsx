@@ -8,6 +8,7 @@ import {
   AccordionTrigger,
 } from "@lorebay/ui/accordion";
 import type { KindActor } from "@lorebay/ui/kind-mark";
+import { DotValues } from "@lorebay/ui/ltr-value";
 import { QueueRow } from "@lorebay/ui/queue-row";
 import type { Receipt, Request } from "../../../spaces/requests/request";
 import {
@@ -202,15 +203,18 @@ export function WaitingList({
                     when={snapshot.when}
                     words={requestWords(request, viewed[item.id]?.length)}
                     detail={
-                      takenBack === item.id
-                        ? "Taken back"
-                        : [
+                      takenBack === item.id ? (
+                        "Taken back"
+                      ) : (
+                        <DotValues
+                          leads
+                          values={[
                             snapshot.words,
                             item.receipt?.channel &&
                               lowerInitial(item.receipt.channel),
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")
+                          ]}
+                        />
+                      )
                     }
                     pressed={!phone && selected === item.id}
                     choose={(keyboard) => {

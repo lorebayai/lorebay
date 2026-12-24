@@ -115,10 +115,13 @@ impl From<AccessError> for NamedAgentError {
             }
             AccessError::AccountDeleted => Self::Caller(CallerError::AccountDeleted),
             AccessError::AgentSponsorDeparted(sentence) => {
-                Self::Caller(CallerError::AgentSponsorDeparted(sentence))
+                Self::Caller(CallerError::AgentSponsorDeparted(sentence.into()))
             }
             AccessError::AgentEnded { reason, sentence } => {
-                Self::Caller(CallerError::AgentSignInEnded { reason, sentence })
+                Self::Caller(CallerError::AgentSignInEnded {
+                    reason,
+                    sentence: sentence.into(),
+                })
             }
             AccessError::Database(error) => Self::Database(error),
             other => Self::Internal(other.into()),
@@ -3106,7 +3109,7 @@ pub(super) async fn disconnected_refusal(
         .or_else(|| agent.disconnected_at.map(|at| (agent.disconnected_by, at)))
         .ok_or_else(|| DbErr::Type("Missing stored agent disconnection time".into()))?;
     let sentence = agent_disconnected_sentence(transaction, &agent, by, at).await?;
-    Ok(CallerError::AgentDisconnected(sentence))
+    Ok(CallerError::AgentDisconnected(sentence.into()))
 }
 
 #[derive(Clone, Copy, TypedBuilder)]
