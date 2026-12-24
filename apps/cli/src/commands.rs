@@ -22,6 +22,7 @@ mod logout;
 mod namespaces;
 mod open;
 mod pages;
+mod person_add;
 mod person_remove;
 mod person_requests;
 mod pins;

@@ -62,7 +62,7 @@ pub(super) async fn read_tasks(
         &[space],
         None,
         db_now,
-        state.settings().task_timers.claim_lease,
+        state.settings().core.task_timers.claim_lease,
     )
     .await?;
     let rows = TaskRepository::builder()
@@ -112,12 +112,12 @@ async fn project_tasks(
         space_name,
         now,
         episodes,
-        timers: &state.settings().task_timers,
+        timers: &state.settings().core.task_timers,
         settings: state.settings(),
     };
     let mut checkpoints = load_checkpoints(tx, &rows, &agents).await?;
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
-    let lease = state.settings().task_timers.claim_lease;
+    let lease = state.settings().core.task_timers.claim_lease;
     let tenant = rows.first().map(|row| row.tenant_id).unwrap_or_default();
     let mut links = load_task_links((state, None), tx, (tenant, &ids), (db_now, lease)).await?;
     let entries = rows

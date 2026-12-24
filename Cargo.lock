@@ -3595,6 +3595,7 @@ dependencies = [
  "jiff 1.1.1",
  "lorebay-audit",
  "lorebay-auth",
+ "lorebay-config",
  "lorebay-core",
  "lorebay-database",
  "lorebay-http",

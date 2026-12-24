@@ -11,8 +11,7 @@ From the repo root (installed `lorebay` replaces `cargo run -p lorebay-cli --`):
 ```bash
 moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
 cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
-cargo run -p lorebay-cli -- status
-cargo run -p lorebay-cli -- profile show --json
+cargo run -p lorebay-cli -- status # or: profile show --json
 cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York --email sam@example.com
 cargo run -p lorebay-cli -- namespace list
 cargo run -p lorebay-cli -- agent list --json
@@ -32,6 +31,7 @@ cargo run -p lorebay-cli -- space use acme/team
 cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list
+cargo run -p lorebay-cli -- person add 'Lee Park' --username lee
 cargo run -p lorebay-cli -- person change <person-id> --role admin
 cargo run -p lorebay-cli -- person remove 'Ana Ruiz'
 cargo run -p lorebay-cli -- member list --space acme/team
