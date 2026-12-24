@@ -8,12 +8,13 @@ use std::mem::take;
 use std::net::SocketAddr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
@@ -1380,6 +1381,28 @@ pub(super) async fn wait_for_events(
         Ok((events.len() >= minimum).then_some(events))
     })
     .await
+}
+
+/// The answer to an ending, which must not arrive until `move_clock` has run.
+pub(super) async fn answer_after<T>(
+    ending: impl Future<Output = Result<T>>,
+    (database, event): (&DatabaseConnection, &str),
+    move_clock: impl FnOnce(),
+) -> Result<T> {
+    let mut ending = pin!(ending);
+    // The event shows the ending committed, so a slow write cannot use up the wait below.
+    tokio::select! {
+        biased;
+        _ = &mut ending => bail!("answered while the clock stood still"),
+        committed = wait_for_events(database, 1, |found| found.kind == event) => {
+            committed?;
+        }
+    }
+    // Waiting real time is safe: a correct server cannot answer while the clock stands still.
+    let early = timeout(Duration::from_millis(500), &mut ending).await;
+    ensure!(early.is_err(), "answered while the clock stood still");
+    move_clock();
+    ending.await
 }
 
 pub(super) async fn until<T, Fut>(wait: Duration, mut observe: impl FnMut() -> Fut) -> Result<T>
