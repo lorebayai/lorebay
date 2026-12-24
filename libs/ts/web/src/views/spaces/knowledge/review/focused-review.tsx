@@ -204,6 +204,7 @@ export function FocusedReview({
     (!first ||
       !reversalEntry ||
       Boolean(reversalEntry.removed) ||
+      Boolean(first.noApproveDecision) ||
       !reversalApplies(reversalEntry.body, first));
   const { reviewer, space: crew } = context;
   const headingId = useId();
@@ -993,7 +994,7 @@ export function FocusedReview({
       </>,
       <div className={css.actions}>
         {first.unapprovable && <UnapprovableRule />}
-        {clean && !first.unapprovable && !first.noApproveDecision && (
+        {clean && !first.unapprovable && (
           <Button
             size={actionSize}
             variant="primary"

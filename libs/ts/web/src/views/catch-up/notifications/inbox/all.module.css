@@ -239,24 +239,24 @@
   background: var(--color-surface-hover);
 }
 
-.activityList[data-phone] .activityRow {
+[data-phone] .activityList .activityRow {
   block-size: auto;
   min-block-size: max(60px, 2.5rem);
-  padding-block: var(--space-xs);
+  padding-block: var(--space-sm);
 }
 
-.activityList[data-phone]
+[data-phone]
+  .activityList
   .activityRow
-  > :is(.activityDot, .activitySentence, .activityWhen) {
-  align-self: first baseline;
-}
-
-.activityList[data-phone] .activityRow > .activityMark {
+  > :is(.activityDot, .activityMark, .activitySentence, .activityWhen) {
   align-self: start;
-  margin-block-start: calc((1lh - 28px) / 2);
 }
 
-.activityList[data-phone] .activityRow > .activitySentence {
+[data-phone] .activityList .activityDot {
+  margin-block-start: calc((1lh - 6px) / 2);
+}
+
+[data-phone] .activityList .activityRow > .activitySentence {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -374,8 +374,8 @@
   min-block-size: var(--space-target-touch);
 }
 
-.activityRow:has(.allUndo) .activityContext {
-  padding-inline-end: 48px;
+.activityRow:has(.allUndo) {
+  padding-inline-end: calc(3rem + var(--space-xs));
 }
 
 .activityMark {

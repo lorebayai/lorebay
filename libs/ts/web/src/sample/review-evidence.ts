@@ -215,7 +215,7 @@ const ruleChange: Proposal = {
   change: {
     hash: "long-rule",
     folder: ["Discounts", "Crew plan", "Enterprise"],
-    difference: [planDifference, "Attaches crew-plan-sheet.csv"],
+    difference: ["Attaches crew-plan-sheet.csv", planDifference],
     text_changed: true,
     entry: planEntry,
   },
