@@ -48,6 +48,8 @@ export interface RosterAgent {
   waiting?: Request;
   waitingFor?: string;
   join?: { id: string; title: string; description: string };
+  /** Where the reader gives a waiting agent its OK; its row opens this. */
+  okHref?: string;
   mayAnswer?: boolean;
   roleChoices?: readonly RoleChoice[];
 }

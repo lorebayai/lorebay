@@ -63,6 +63,8 @@ pub mod space_request_opener;
 pub mod space_request_relay;
 pub mod space_request_rotation;
 pub mod space_search_name;
+pub mod space_setup_card_dismiss;
+pub mod space_setup_card_hide;
 pub mod space_slug;
 pub mod space_step_up;
 pub mod space_task;
