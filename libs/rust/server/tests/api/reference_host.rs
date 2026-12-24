@@ -1,4 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, ensure};
 use lorebay_auth::TenantDeletionError;
@@ -17,6 +17,7 @@ use reqwest::{Method, Response, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use self::confirmation::{SlugMismatch, confirmed_org};
@@ -205,6 +206,15 @@ async fn namespace_routes_answer_by_id_as_by_slug() -> Result<()> {
     let fixture = two_tenants(&server).await?;
     let org = fixture.org_a.as_ref().unwrap();
     let owner = &fixture.alice.browser;
+    // A consumer writes the audit log after the commit; bob's addition is the fixture's last event.
+    let log = format!("/v1/namespaces/{}/audit-events", org.slug);
+    timeout(Duration::from_secs(5), async {
+        while read(&server, &log, owner).await?["items"][0]["target"]["name"] != "bob" {
+            sleep(Duration::from_millis(25)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await??;
     // One route each of the auth, audit, notifications and Web API crates.
     for route in ["people", "audit-events", "inbox", "spaces"] {
         let by_slug = format!("/v1/namespaces/{}/{route}", org.slug);
