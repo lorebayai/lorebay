@@ -1267,6 +1267,9 @@ fn returned_order(
                     Expr::col((task_result::Entity, task_result::Column::Version))
                         .equals((Entity, Column::ResultVersion)),
                 )
+                .and_where(
+                    Expr::col((task_result::Entity, task_result::Column::CheckpointId)).is_null(),
+                )
                 .limit(1)
                 .take()
                 .into(),
@@ -1538,6 +1541,9 @@ fn result_state_exists(condition: SimpleExpr) -> SimpleExpr {
         .and_where(
             Expr::col((task_result::Entity, task_result::Column::Version))
                 .equals((Entity, Column::ResultVersion)),
+        )
+        .and_where(
+            Expr::col((task_result::Entity, task_result::Column::CheckpointId)).is_null(),
         )
         .and_where(condition)
         .take();
