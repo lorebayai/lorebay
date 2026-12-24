@@ -659,6 +659,7 @@ pub fn parent_submission(mut value: Value) -> Value {
         value = request.clone();
     }
     value.as_object_mut().unwrap().remove("say");
+    value.as_object_mut().unwrap().remove("address");
     if let Some(ids) = value
         .as_object_mut()
         .and_then(|object| object.remove("proposal_ids"))

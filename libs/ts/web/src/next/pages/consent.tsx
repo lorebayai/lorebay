@@ -85,12 +85,12 @@ function consentRequest(record: SignInRequest): ConsentRequest | undefined {
     case "first_sign_in":
       return { kind: "connect", person: person.name };
     case "second_sign_in":
-      return agent && signIn
+      return agent
         ? {
             kind: "add-tool",
             person: person.name,
             agent: party(agent.name),
-            connectedTool: signIn.name,
+            connectedTool: signIn?.name,
           }
         : undefined;
     case "second_agent":
