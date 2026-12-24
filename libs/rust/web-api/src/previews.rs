@@ -387,7 +387,7 @@ pub(crate) async fn text<S: WebApiState>(
 #[utoipa::path(
     get, path = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/listing", operation_id = "get_file_preview_listing",
     extensions(("x-internal" = json!(true))),
-    params(("namespace" = String, Path), ("space" = String, Path), ("file" = String, Path), ("version" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("file" = String, Path), ("version" = String, Path)),
     responses(
         (status = 200, body = PreviewListingResponse),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
