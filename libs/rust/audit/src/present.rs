@@ -150,9 +150,12 @@ pub(crate) async fn hydrate_audit_items(
     } else {
         audit_agent_names(connection, tenant_id, &ids.agents).await?
     };
+    let link_base = context
+        .short_links_released
+        .then_some(context.web_base.as_str());
     Ok(entries
         .iter()
-        .map(|entry| present_item(entry, &core_names, &agent_names, &context.web_base))
+        .map(|entry| present_item(entry, &core_names, &agent_names, link_base))
         .collect())
 }
 
@@ -262,7 +265,7 @@ fn present_item(
     entry: &AuditEntry,
     core_names: &AuditNames,
     agent_names: &HashMap<Uuid, String>,
-    web_base: &str,
+    link_base: Option<&str>,
 ) -> AuditEventItem {
     let facts = core_names.facts.get(&entry.event_id);
     AuditEventItem {
@@ -270,7 +273,7 @@ fn present_item(
         occurred_at: ApiTime(entry.occurred_at),
         kind: entry.kind.clone(),
         actor: present_actor(entry, core_names, agent_names, facts),
-        target: present_target(entry, core_names, agent_names, facts, web_base),
+        target: present_target(entry, core_names, agent_names, facts, link_base),
         space: present_space(entry, core_names, facts),
     }
 }
@@ -314,7 +317,7 @@ fn present_target(
     core_names: &AuditNames,
     agent_names: &HashMap<Uuid, String>,
     facts: Option<&BTreeMap<Uuid, String>>,
-    web_base: &str,
+    link_base: Option<&str>,
 ) -> Option<AuditTarget> {
     let (Some(kind), Some(id)) = (&entry.target_kind, entry.target_id) else {
         return None;
@@ -359,7 +362,9 @@ fn present_target(
     let short_link = entry
         .target_token
         .as_deref()
-        .and_then(|token| target_short_link(web_base, kind, token));
+        .or_else(|| live.and_then(|target| target.token.as_deref()))
+        .zip(link_base.filter(|_| !erased))
+        .and_then(|(token, web_base)| target_short_link(web_base, kind, token));
     Some(AuditTarget {
         kind: kind.clone(),
         id: public_id,

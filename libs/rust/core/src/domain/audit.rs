@@ -22,8 +22,8 @@ use crate::entity::{
 use crate::events::{FactsReader, moment_facts, target_scope_kind};
 use crate::repository::PersonRepository;
 use crate::{
-    CallContext, CallTarget, Caller, CallerError, LibraryState, Tenant, TenantError, TenantKind,
-    namespace_name, person_by_id, person_by_username, resolve_tenant,
+    CallContext, CallTarget, Caller, CallerError, LibraryState, SHORT_LINKS_SURFACE, Tenant,
+    TenantError, TenantKind, namespace_name, person_by_id, person_by_username, resolve_tenant,
 };
 
 /// Caller authorization and tenant identity for reading or exporting the audit log.
@@ -35,6 +35,7 @@ pub struct AuditContext {
     pub caller_person_id: Uuid,
     pub caller_name: String,
     pub web_base: String,
+    pub short_links_released: bool,
     pub filter_person_id: Option<Option<Uuid>>,
 }
 
@@ -75,6 +76,9 @@ pub struct AuditTargetName {
     pub public_id: Option<String>,
     pub key: Option<String>,
     pub name: Option<String>,
+    /// A request's short-link token; `None` for other targets.
+    #[builder(default = None)]
+    pub token: Option<String>,
 }
 
 /// Live object identities and retained moment facts for one page or chunk of audit entries.
@@ -308,6 +312,7 @@ async fn build_audit_context(
         caller_person_id,
         caller_name,
         web_base: state.settings().web_base.clone(),
+        short_links_released: state.settings().released.contains(SHORT_LINKS_SURFACE),
         filter_person_id,
     })
 }
@@ -499,6 +504,7 @@ async fn read_task_names(
                 public_id: Some(encode_task_id(random_id)),
                 key: Some(format_key(KeyKind::Task, number)),
                 name: Some(title),
+                token: None,
             },
         );
     }
@@ -538,6 +544,7 @@ async fn read_knowledge_names(
                 public_id: None,
                 key: Some(format_key(KeyKind::Knowledge, number)),
                 name: Some(display_name_or_derived(&path, display_name.as_deref())),
+                token: None,
             },
         );
     }
@@ -589,6 +596,7 @@ async fn read_file_names(
                 public_id: None,
                 key: Some(format_key(KeyKind::File, number)),
                 name: file_name.or(link_title).or(link_address),
+                token: None,
             },
         );
     }
@@ -605,19 +613,20 @@ async fn read_request_names(
     if ids.is_empty() {
         return Ok(());
     }
-    let rows: Vec<(Uuid, Option<Uuid>, Option<i64>)> = space_person_request::Entity::find()
+    let rows: Vec<(Uuid, Option<Uuid>, Option<i64>, String)> = space_person_request::Entity::find()
         .select_only()
         .columns([
             space_person_request::Column::Id,
             space_person_request::Column::SpaceId,
             space_person_request::Column::Number,
+            space_person_request::Column::LinkToken,
         ])
         .filter(space_person_request::Column::TenantId.eq(tenant_id))
         .filter(space_person_request::Column::Id.is_in(ids.iter().copied()))
         .into_tuple()
         .all(connection)
         .await?;
-    for (id, space_id, number) in rows {
+    for (id, space_id, number, token) in rows {
         if let Some(space_id) = space_id {
             parents.insert(id, (space_id, None));
         }
@@ -627,6 +636,7 @@ async fn read_request_names(
                 public_id: None,
                 key: number.map(|number| format_key(KeyKind::Request, number)),
                 name: None,
+                token: Some(token),
             },
         );
     }

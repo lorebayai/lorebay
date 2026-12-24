@@ -4,6 +4,7 @@ import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 export async function openRelay() {
   const sockets = new Set<Socket>();
   let down = false;
+  let severing: { start: string; done: () => void } | undefined;
 
   function track(socket: Socket) {
     sockets.add(socket);
@@ -29,11 +30,34 @@ export async function openRelay() {
           host,
           () => {
             client.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
-            client.pipe(upstream).pipe(client);
+            let sever: (() => void) | undefined;
+            client.on("data", (bytes: Buffer) => {
+              const sent = bytes.toString("latin1");
+              if (
+                severing &&
+                sent.startsWith(severing.start) &&
+                sent.includes("_rsc=") &&
+                !sent.includes("next-router-prefetch")
+              ) {
+                sever = severing.done;
+                severing = undefined;
+              }
+            });
+            client.pipe(upstream);
+            upstream.on("data", (answer: Buffer) => {
+              if (!sever) {
+                client.write(answer);
+                return;
+              }
+              upstream.destroy();
+              // The headers and one byte, so that the answer has begun when it is cut.
+              const begun = answer.indexOf("\r\n\r\n") + 5;
+              client.write(answer.subarray(0, begun), sever);
+            });
           },
         );
         track(upstream);
-        upstream.on("close", () => client.destroy());
+        upstream.on("close", () => client.end());
         client.on("close", () => upstream.destroy());
       });
     });
@@ -55,6 +79,16 @@ export async function openRelay() {
       bypass: "<-loopback>",
     },
     cut,
+    /** Cuts partway through the server's answer to the next read of the page at `path`. */
+    cutNextRead(path: string) {
+      return new Promise<void>((resolve) => {
+        const done = () => {
+          cut();
+          resolve();
+        };
+        severing = { start: `GET ${path}?`, done };
+      });
+    },
     restore() {
       down = false;
     },

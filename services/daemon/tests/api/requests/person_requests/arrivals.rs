@@ -27,6 +27,8 @@ async fn list_arrivals_replays_approval_until_seen() {
     assert_eq!(item["kind"], "answer");
     assert_eq!(item["request_id"], proposed["id"]);
     assert_eq!(item["key"], proposed["key"]);
+    assert!(proposed["short_link"].is_string());
+    assert_eq!(item["short_link"], proposed["short_link"]);
     assert!(Uuid::parse_str(item["id"].as_str().unwrap()).is_ok());
     assert!(chrono::DateTime::parse_from_rfc3339(item["at"].as_str().unwrap()).is_ok());
     assert!(item["address"].as_str().unwrap().contains("/requests/R-"));
@@ -500,6 +502,7 @@ async fn list_arrivals_gives_shared_channel_generic_links() {
             .find(|i| i["kind"] == kind)
             .unwrap();
         assert_eq!(item["request_id"], req["id"]);
+        assert!(item.get("short_link").is_none(), "{item}");
         assert!(
             item["words"].as_str().unwrap().starts_with(prefix),
             "{item}"

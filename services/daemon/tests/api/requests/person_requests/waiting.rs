@@ -16,8 +16,8 @@ use url::Url;
 
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
-    create_password_session_ok, create_space, exchange_client_with, join_agent_in_space, list,
-    list_page, list_response, login, namespace_path, namespace_space_path, password_session,
+    call, create_password_session_ok, create_space, exchange_client_with, join_agent_in_space,
+    list, list_page, list_response, login, namespace_path, namespace_space_path, password_session,
     request, two_people,
 };
 use crate::idempotency::replay;
@@ -116,6 +116,42 @@ async fn namespace_request_key_resolves_within_agent_spaces() {
     .await;
     assert_eq!(problem["errors"][0]["field"], "request");
     assert_eq!(problem["errors"][0]["code"], "ambiguous");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn agent_waiting_list_gives_no_short_link() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Bob helper").await;
+    let asking = authorize_for(&server, &alice, "Asking agent").await;
+    let session = json!({"session_id":"sess-b"});
+    call(&server, &agent, "list_arrivals", session.clone()).await;
+    let to = person_id(&server, &alice, "bob").await;
+    let question = json!({"space_id":server.space_id(),"to":to,"question":"Which lane?",
+        "wait":false,"session_id":"sess-a"});
+    let asked = call(&server, &asking, "ask_question", question).await;
+    let arrived = call(&server, &agent, "list_arrivals", session.clone()).await;
+    let start = call(&server, &agent, "get_session_start", session).await;
+    let path = namespace_path("/requests");
+    let listed = list_page(&server, &agent, &path, &[]).await;
+    assert_eq!(arrived["items"][0]["kind"], "request");
+    assert_eq!(arrived["items"][0]["request_id"], asked["id"]);
+    assert_eq!(start["waiting"]["items"][0]["request_id"], asked["id"]);
+    assert_eq!(listed["items"][0]["request_id"], asked["id"]);
+    for waiting in [&arrived, &start["waiting"], &listed] {
+        assert!(!waiting.to_string().contains("/r/"), "{waiting}");
+    }
+    let own = list_page(&server, &bob, &path, &[]).await;
+    let arguments = json!({"space_id":server.space_id()});
+    let in_space = call(&server, &agent, "list_requests", arguments).await;
+    for list in [own, in_space] {
+        let link = list["items"][0]["short_link"].as_str();
+        assert!(link.is_some_and(|link| link.contains("/r/")), "{list}");
+    }
     server.stop().await;
 }
 
@@ -938,7 +974,11 @@ async fn assert_join_approve_path(
     )
     .await;
     assert_eq!(waiting.status(), StatusCode::ACCEPTED);
-    assert_eq!(waiting.json::<Value>().await.unwrap()["outcome"], "waiting");
+    let waiting = waiting.json::<Value>().await.unwrap();
+    assert_eq!(waiting["outcome"], "waiting");
+    let join = read(server, owner, second).await;
+    assert!(join["short_link"].as_str().unwrap().contains("/r/"));
+    assert_eq!(waiting["short_link"], join["short_link"]);
     let approved = body(
         web_post(by_key(&format!("{second}/approve"))).await,
         StatusCode::OK,

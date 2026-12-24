@@ -22,6 +22,7 @@ use crate::{AgentIdentity, CallTarget, Caller, LibraryState, OperationHandle, Re
 #[builder(field_defaults(setter(into)))]
 pub struct RequestRevision {
     pub request_id: String,
+    pub short_link: Option<String>,
     pub proposal_id: String,
     pub revision: i64,
     pub current: bool,
@@ -209,7 +210,7 @@ async fn named_revisions(
     rows.into_iter()
         .map(|row| {
             let current = row.revision == proposal.revision;
-            named_revision(row, current, (&request.details.id, &people, &agents))
+            named_revision(row, current, (request, &people, &agents))
         })
         .collect()
 }
@@ -217,7 +218,11 @@ async fn named_revisions(
 fn named_revision(
     row: space_knowledge_proposal_revision::Model,
     current: bool,
-    (request_id, people, agents): (&str, &HashMap<String, String>, &HashMap<Uuid, String>),
+    (request, people, agents): (
+        &PersonRequest,
+        &HashMap<String, String>,
+        &HashMap<Uuid, String>,
+    ),
 ) -> Result<RequestRevision, PersonRequestError> {
     let author = row.author_person_id.to_string();
     let author_name = people
@@ -237,7 +242,8 @@ fn named_revision(
         .as_ref()
         .map(|path| display_name_or_derived(path, row.base_display_name.as_deref()));
     Ok(RequestRevision {
-        request_id: request_id.to_owned(),
+        request_id: request.details.id.clone(),
+        short_link: request.details.short_link.clone(),
         proposal_id: row.proposal_id.to_string(),
         revision: row.revision,
         current,

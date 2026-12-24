@@ -87,6 +87,7 @@ pub(crate) fn no_space_exempt(operation: CallOperation) -> bool {
                 | "list_arrivals"
                 | "get_agent_admissions"
                 | "resolve_caller_namespace"
+                | "get_link"
         )
     )
 }

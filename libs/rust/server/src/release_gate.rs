@@ -33,7 +33,7 @@ pub(crate) fn gate(
     closed(router, state, surface, verifier)
 }
 
-pub(crate) fn closed(
+fn closed(
     router: Router<AppState>,
     state: &AppState,
     surface: Surface,
