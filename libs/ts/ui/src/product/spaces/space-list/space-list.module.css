@@ -590,6 +590,16 @@
   text-align: -webkit-match-parent;
   text-align: match-parent;
 }
+.row[data-whole-reason] .reason {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* With no status to hold a place for, the text ends where the arrow's column starts. */
+.row[data-whole-reason]
+  .rowButton:not(:has(> .mark, > .rowFigure, > .rowRole))
+  .rowText {
+  grid-column-end: -2;
+}
 @container rows (width < 560px) {
   .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end]))
     .rowButton {

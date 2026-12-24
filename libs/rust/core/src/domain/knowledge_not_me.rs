@@ -166,7 +166,7 @@ pub async fn read_knowledge_taken_back(
                     .find(|row| row.latest_version.is_some())
                     .ok_or(PersonRequestError::NotFound)?;
                 let version = super::knowledge::latest(handle.transaction(), &entry).await?;
-                let entry = named_entry(&caller.tenant_id, handle, entry, version).await?;
+                let entry = named_entry((state, caller), handle, entry, version).await?;
                 let request = person_request_result(
                     &caller.tenant_id,
                     Some(caller),
@@ -383,7 +383,7 @@ async fn apply_take_back(
         .await?;
     record_take_back(write, caller, &context, &entry, &request);
     let version = super::knowledge::latest(write.transaction(), &entry).await?;
-    let entry = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
+    let entry = named_entry((write.state(), caller), write.handle(), entry, version).await?;
     let request = person_request_result(
         &caller.tenant_id,
         Some(caller),
