@@ -1059,6 +1059,7 @@ export function projectTask(
     ],
     headline: result?.headline ?? undefined,
     ask,
+    claimLapsed: task.flags.some(({ kind }) => kind === "claim_lapsed"),
     comments: 0,
   };
   const agents = [

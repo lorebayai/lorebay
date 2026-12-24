@@ -558,7 +558,7 @@ fn task_note_schema() -> Value {
 fn start_task() -> (ToolName, Tool) {
     tool(
         ToolName::StartTask,
-        "Record a job before you do it: one with a result someone may want later, not a quick question. Start a parentless Working task and hold it with a live claim. Takes space_id from list_spaces, a nonempty title (1-200 chars), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
+        "Record a job before you do it: one with a result someone may want later, not a quick question. Connecting, joining or setting up Lorebay is never one. Start a parentless Working task and hold it with a live claim. Takes space_id from list_spaces, a nonempty title (1-200 chars), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
         json!({
             "space_id": space_id(),
             "title": task_title_schema(),

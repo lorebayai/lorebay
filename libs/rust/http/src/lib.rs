@@ -3,6 +3,7 @@
 pub use config::*;
 pub use contract::*;
 pub use idempotency::*;
+pub use messages::*;
 pub use migration::*;
 pub use rate_limit::*;
 pub use rate_limit_port::*;
@@ -22,6 +23,7 @@ mod contract;
 )]
 mod entity;
 mod idempotency;
+mod messages;
 mod migration;
 mod rate_limit;
 mod rate_limit_port;

@@ -106,23 +106,14 @@ async fn assert_entry_and_version_mark(
     expected: Option<&str>,
 ) {
     let tgt = KnowledgeTarget::new(Some(path.into()), None).unwrap();
-    assert_eq!(
-        read_knowledge_entry(&h.state, actor, SPACE, tgt.clone())
-            .await
-            .unwrap()
-            .approval_mark
-            .as_deref(),
-        expected
-    );
-    assert_eq!(
-        list_knowledge_versions(&h.state, actor, SPACE, tgt, page())
-            .await
-            .unwrap()
-            .items[0]
-            .approval_mark
-            .as_deref(),
-        expected
-    );
+    let entry = read_knowledge_entry(&h.state, actor, SPACE, tgt.clone())
+        .await
+        .unwrap();
+    assert_eq!(entry.provenance.unwrap().mark.as_deref(), expected);
+    let versions = list_knowledge_versions(&h.state, actor, SPACE, tgt, page())
+        .await
+        .unwrap();
+    assert_eq!(versions.items[0].provenance.mark.as_deref(), expected);
 }
 
 async fn submit_agent_creates(

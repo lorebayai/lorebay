@@ -78,9 +78,9 @@ export interface Slots {
   readonly membersFooter?: (ctx: HostContext) => ReactNode;
   /** After a space's members. */
   readonly spaceMembersEnd?: (ctx: HostContext) => ReactNode;
-  /** Above the Inbox. Anything it resolves to hides the Connect your AI card; resolve to null for none. */
+  /** Above the Inbox and on Home, over the Connect your AI card, whose main button turns secondary; resolve to null for none. */
   readonly inboxBanner?: (ctx: HostContext) => ReactNode;
-  /** Below the Connect your AI card on an empty Inbox. */
+  /** Below the Connect your AI card, on an empty Inbox and on Home. */
   readonly inboxEmpty?: (ctx: HostContext) => ReactNode;
   readonly navItems?: (ctx: HostContext) => readonly NavEntry[];
   /** Called with `ctx.namespace` null for the person's own Settings. */
@@ -88,6 +88,7 @@ export interface Slots {
   readonly namespaceMenuEnd?: (ctx: HostContext) => ReactNode;
   readonly limitLineEnd?: (ctx: HostContext, limit: SlotLimit) => ReactNode;
   readonly spacesTabEmpty?: (ctx: HostContext) => ReactNode;
+  /** Below Home in a personal namespace with no space, while it shows no Connect your AI card. */
   readonly homeEmpty?: (ctx: HostContext) => ReactNode;
   readonly homeUpkeep?: (ctx: HostContext) => ReactNode;
   /** `null` draws the widget's one-line "can't show" form. */
