@@ -1517,6 +1517,22 @@ async fn create_space_as_named_refuses_name_of_another_agent_than_selected() -> 
     .await
 }
 
+#[tokio::test]
+async fn create_space_as_named_refuses_persons_name_as_join_does() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        let unnamed = verified(&auth, token(&tool)?).await?.library_caller();
+        let input = NewSpace::new("Campaign".into(), None)?;
+        let refused =
+            lorebay_auth::create_space_as_named(&auth, &unnamed, Some("alice"), input, None).await;
+        assert!(matches!(refused, Err(NamedAgentError::InvalidName(_))));
+        Ok(())
+    })
+    .await
+}
+
 /// A create by a sign-in that names its agent Helper.
 async fn create_named(
     auth: &AuthState,

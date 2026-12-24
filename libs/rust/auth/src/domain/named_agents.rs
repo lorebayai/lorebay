@@ -1454,8 +1454,6 @@ async fn name_first_agent(
     rows: &[agent_sign_in::Model],
     (name, now): (&str, i64),
 ) -> Result<(agent::Model, bool), NamedAgentError> {
-    refuse_id_shaped_agent_name(name)
-        .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
     let tenant = require_stored_id(&connection.tenant_id)?;
     let sponsor = require_stored_id(&connection.person_id)?;
     let sign_in = rows
@@ -1470,6 +1468,10 @@ async fn name_first_agent(
     // Read before the agent is made or revived, as the server is asked about it as it stood.
     let new_agent = agent_counts_as_new(transaction, &connection.tenant_id, named.as_ref()).await?;
     let Some(named) = named else {
+        let (owner, vendor) = ((tenant, sponsor), &sign_in.vendor_name);
+        if let Some(sentence) = check_new_agent_name(transaction, owner, name, vendor).await? {
+            return Err(NamedAgentError::InvalidName(sentence));
+        }
         return match create_named_agent(transaction, connection, sign_in, name, now).await {
             Err(NamedAgentError::NameTaken) => Err(name_held(transaction, connection, name).await?),
             minted => Ok((minted?, new_agent)),
