@@ -1542,9 +1542,7 @@ fn result_state_exists(condition: SimpleExpr) -> SimpleExpr {
             Expr::col((task_result::Entity, task_result::Column::Version))
                 .equals((Entity, Column::ResultVersion)),
         )
-        .and_where(
-            Expr::col((task_result::Entity, task_result::Column::CheckpointId)).is_null(),
-        )
+        .and_where(Expr::col((task_result::Entity, task_result::Column::CheckpointId)).is_null())
         .and_where(condition)
         .take();
     Expr::exists(subquery)
