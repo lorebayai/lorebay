@@ -28,6 +28,7 @@ import {
   type OwnAgentApproval,
 } from "../views/spaces/requests/own-agent-approval/model";
 import { knowledgeSample } from "./knowledge";
+import { quotedWords } from "./goal-words";
 
 function required<T>(value: T | undefined, label: string): T {
   if (value === undefined)
@@ -467,11 +468,11 @@ export const storyGoalConfirmation = {
       revision: 1,
       checks: storyGoalEvidence.checks.map((check) => ({
         key: check.key,
-        wording: check.text,
+        wording: quotedWords(check.text, storyGoal.owner),
         state: "passed",
         state_line: check.when,
         source: check.by,
-        evidence: [{ label: check.proof, href: check.href, attached: null }],
+        evidence: [{ label: check.proof, url: check.href, attached: null }],
       })),
       effects: [storyGoalEvidence.effect],
       spend: [storyGoalEvidence.spend],

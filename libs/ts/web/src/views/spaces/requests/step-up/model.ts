@@ -7,7 +7,7 @@ import {
   type InboxDecision,
   type InboxOperation,
 } from "../../../../api/requests";
-import type { DecisionReview } from "../../../../api/decision-review";
+import type { DecisionReview, GoalText } from "../../../../api/decision-review";
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import type { DecisionDetails, Option, Target } from "../request";
 import type { ResultVerdictForm } from "../waiting-on-you/result-verdict";
@@ -412,19 +412,21 @@ export function stepUpTermBinding(
   }
 }
 
+function goalTextKey({ parts }: GoalText) {
+  return viewStateKey(
+    ...parts.map((part) =>
+      "quoted" in part
+        ? viewStateKey(part.quoted, part.by.id, part.by.name)
+        : viewStateKey(part.inferred),
+    ),
+  );
+}
+
 export function goalChangeKey(
   change: Extract<DecisionReview, { kind: "goal" }>["change"],
 ) {
   const value = (term: (typeof change.fields)[number]["after"]) =>
-    term === null || typeof term === "string"
-      ? term
-      : viewStateKey(
-          ...term.parts.map((part) =>
-            "quoted" in part
-              ? viewStateKey(part.quoted, part.by.id, part.by.name)
-              : viewStateKey(part.inferred),
-          ),
-        );
+    term === null || typeof term === "string" ? term : goalTextKey(term);
   return viewStateKey(
     change.id,
     change.version,
@@ -558,14 +560,14 @@ export function goalConfirmationKey(preview: GoalConfirmation) {
       ...preview.checks.map((check) =>
         viewStateKey(
           check.key,
-          check.wording,
+          goalTextKey(check.wording),
           check.state,
           check.state_line,
           check.source,
           "corroboration" in check ? check.corroboration : undefined,
           viewStateKey(
-            ...check.evidence.map(({ label, href, attached }) =>
-              viewStateKey(label, href, attached),
+            ...check.evidence.map(({ label, url, attached }) =>
+              viewStateKey(label, url, attached),
             ),
           ),
         ),

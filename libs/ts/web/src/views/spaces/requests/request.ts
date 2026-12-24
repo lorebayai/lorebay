@@ -3,7 +3,7 @@ import { requestAddress } from "@lorebay/ui/request-address";
 import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
 import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
 import type { RequestKind } from "@lorebay/ui/request-chip";
-import type { DecisionReview } from "../../../api/decision-review";
+import type { DecisionReview, GoalText } from "../../../api/decision-review";
 import type { OwnAgentApproval } from "./own-agent-approval/model";
 
 type Section = "goals" | "tasks" | "knowledge";
@@ -126,7 +126,7 @@ export type Request = {
   goalAction?: "confirm" | "ownership" | "provide" | "proposal";
   achievementChecks?: readonly {
     key: string;
-    wording: string;
+    wording: GoalText;
     evidence: readonly string[];
     source: string;
   }[];

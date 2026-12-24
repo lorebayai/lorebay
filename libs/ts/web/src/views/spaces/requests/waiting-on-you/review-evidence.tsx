@@ -33,8 +33,8 @@ import {
 import type {
   DecisionReview,
   KnowledgeReview,
+  ReviewEvidence,
 } from "../../../../api/decision-review";
-import type { ReviewEvidence } from "../../../../api/goal-confirmation";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
@@ -983,7 +983,13 @@ type GoalRead = Extract<DecisionReview, { kind: "goal-terms" }>;
 type TermText = GoalRead["terms"]["outcome"];
 type TermValue = TermText | string | null;
 
-function TermWords({ value, none }: { value: TermValue; none?: string }) {
+export function TermWords({
+  value,
+  none,
+}: {
+  value: TermValue;
+  none?: string;
+}) {
   if (value === null) return <NoneStated words={none} />;
   if (typeof value === "string") return value;
   return value.parts.map((part, index) => (
@@ -991,11 +997,14 @@ function TermWords({ value, none }: { value: TermValue; none?: string }) {
       {index > 0 && " "}
       {"quoted" in part ? (
         <>
-          <q>{part.quoted}</q> <span className={css.aside}>{part.by.name}</span>
+          <q dir="auto">{part.quoted}</q>{" "}
+          <bdi className={css.aside}>{part.by.name}</bdi>
         </>
       ) : (
         <>
-          <span className={css.inferred}>{part.inferred}</span>{" "}
+          <span className={css.inferred} dir="auto">
+            {part.inferred}
+          </span>{" "}
           <span className={css.aside}>inferred</span>
         </>
       )}
@@ -1193,7 +1202,11 @@ export function GoalProposal({
                       </span>
                       <p className={css.muted}>
                         Evidence:{" "}
-                        {check.evidence_needed?.trim() || "a link or a note"}
+                        {check.evidence_needed ? (
+                          <TermWords value={check.evidence_needed} />
+                        ) : (
+                          "a link or a note"
+                        )}
                       </p>
                     </li>
                   ))}

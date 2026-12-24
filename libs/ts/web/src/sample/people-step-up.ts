@@ -22,6 +22,7 @@ import {
   spaceHref,
   stateRequests,
 } from "./inbox";
+import { quotedWords } from "./goal-words";
 import { knowledgeSample, projectLibrary, reviewFixture } from "./knowledge";
 import { recordsFor } from "./task-files";
 import {
@@ -131,15 +132,17 @@ function goalDecision(claimed: boolean, worst: boolean, revised = false) {
   const checks: GoalConfirmation["checks"] = achievement.checks.map((check) => {
     const evidence = {
       label: worst ? (longEvidence[check.key] ?? check.proof) : check.proof,
-      href: check.href ?? null,
+      url: check.href ?? null,
       attached: null,
     };
     const finding = {
       key: check.key,
-      wording:
+      wording: quotedWords(
         revised && check.key === "C-2"
           ? "Every published quote matches the signed interview notes"
           : check.text,
+        goal.asker,
+      ),
       state_line: `${check.by} · ${check.when}`,
       source: check.by,
     };

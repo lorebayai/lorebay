@@ -29,6 +29,7 @@ import {
 } from "./action-row";
 import { ReasonForm, type DecisionReason } from "./decision-reason";
 import { ResultCard } from "./result-card";
+import { TermWords } from "./review-evidence";
 import { ResultVerdictActions, type ResultVerdict } from "./result-verdict";
 import css from "./decision-view.module.css";
 
@@ -109,13 +110,15 @@ export function DecisionEvidence({
           <li key={key}>
             <div className={css.checkWords}>
               <span>
-                {key} · {wording}
+                {key} · <TermWords value={wording} />
               </span>
               <span>{source}</span>
               {evidence.length > 0 && (
                 <ul aria-label="Evidence">
                   {evidence.map((line, index) => (
-                    <li key={index}>{line}</li>
+                    <li key={index} dir="auto">
+                      {line}
+                    </li>
                   ))}
                 </ul>
               )}

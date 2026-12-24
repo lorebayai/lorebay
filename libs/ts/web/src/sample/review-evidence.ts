@@ -361,7 +361,7 @@ const longTerms: Review<"goal-terms"> = {
       id: `check-${String(index)}`,
       key: `C-${String(index + 1)}`,
       wording: index % 3 ? inferred(words) : quoted(words),
-      evidence_needed: proof,
+      evidence_needed: index % 4 === 3 ? null : inferred(proof),
     })),
     deadline: "2026-12-10",
     cadence: "weekly",
@@ -545,7 +545,10 @@ const claim = requiredFixture(
 const manyChecks: GoalConfirmation = {
   ...achieved,
   checks: checkWords.map(([wording], index) => {
-    const check = { key: `C-${String(index + 1)}`, wording };
+    const check = {
+      key: `C-${String(index + 1)}`,
+      wording: index % 3 ? inferred(wording) : quoted(wording),
+    };
     if (index % 5 === 3)
       return {
         ...claim,
