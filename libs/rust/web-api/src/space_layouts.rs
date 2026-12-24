@@ -4,8 +4,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    CallTarget, Caller, LayoutSave, SpaceLayout, Write, WriteCall, WriteOperation, Written,
-    change_space_layout, change_space_template, get_space_layout, restore_space_layout, write_once,
+    CallTarget, Caller, LayoutSave, LibraryState, SetupCardAnswer, SetupCardChange,
+    SpaceAccessError, SpaceLayout, SpaceRole, Write, WriteCall, WriteOperation, Written,
+    change_space_layout, change_space_template, get_space_layout, hide_setup_card,
+    require_suggestions, restore_space_layout, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome, WriteResult, idempotency_layer};
 use lorebay_problem::ProblemDocument;
@@ -15,20 +17,22 @@ use serde_json::Value;
 use utoipa::ToSchema;
 
 use crate::extract::{ApiJson, ApiPath, ApiQuery, LayoutCaller};
-use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::idempotency::{keyed_write, resolve_write_space, resolve_write_space_with_role};
 use crate::problems::ApiProblem;
 use crate::{ApiCaller, WebApiState};
 
+const HIDE_SETUP_CARD: &str = "/namespaces/{namespace}/spaces/{space}/setup-card/hide";
 const LAYOUT: &str = "/namespaces/{namespace}/spaces/{space}/layout";
 const RESTORE: &str = "/namespaces/{namespace}/spaces/{space}/layout/restore";
 const TEMPLATE: &str = "/namespaces/{namespace}/spaces/{space}/template";
 
-/// Mounts the browser operations on a space's layout under the host's internal API prefix.
+/// Mounts the browser operations on a space's layout and Get started card under the host's internal API prefix.
 pub fn space_layout_routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route(LAYOUT, get(read::<S>).patch(change::<S>))
         .route(RESTORE, post(restore::<S>))
         .route(TEMPLATE, patch(template::<S>))
+        .route(HIDE_SETUP_CARD, post(hide::<S>))
         .route_layer(idempotency_layer())
 }
 
@@ -200,6 +204,61 @@ pub(crate) async fn restore<S: WebApiState>(
     .await
 }
 
+#[utoipa::path(
+    post, path = "/v1/namespaces/{namespace}/spaces/{space}/setup-card/hide",
+    operation_id = "hide_setup_card",
+    extensions(("x-internal" = json!(true))),
+    params(
+        ("namespace" = String, Path), ("space" = String, Path),
+        ("Idempotency-Key" = Option<String>, Header),
+    ),
+    request_body = SetupCardChange,
+    responses(
+        (status = 200, body = WriteResult<SetupCardAnswer>),
+        (status = 403, description = "access.role_not_allowed; caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn hide<S: WebApiState>(
+    State(state): State<S>,
+    LayoutCaller(caller): LayoutCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
+    request: Request,
+) -> Result<Response, ApiProblem> {
+    let change: SetupCardChange = body(&state, request, "Send what to hide, and for whom.").await?;
+    if change.for_everyone {
+        require_dismissal(state.library(), &caller, &path.space).await?;
+    }
+    let call = (WriteOperation::HideSetupCard, "POST", HIDE_SETUP_CARD);
+    mutate(
+        &state,
+        &caller,
+        &path,
+        (key, call, &change),
+        async |write, at| Ok(hide_setup_card(write, &caller, at, change).await?),
+    )
+    .await
+}
+
+/// Refuses a Dismiss before its key is read, so that a repeat answers no one demoted since.
+async fn require_dismissal(
+    library: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<(), ApiProblem> {
+    require_suggestions(library)?;
+    let operation = WriteOperation::HideSetupCard;
+    let found = resolve_write_space_with_role(library, caller, space, operation).await?;
+    if !matches!(found.role, SpaceRole::Owner | SpaceRole::Admin) {
+        return Err(SpaceAccessError::LayoutRoleRequired { space: found.name }.into());
+    }
+    Ok(())
+}
+
 /// A field of the wrong shape answers `validation.failed`, not the 400 of a malformed body.
 async fn body<S: WebApiState, T: DeserializeOwned>(
     state: &S,
@@ -210,8 +269,8 @@ async fn body<S: WebApiState, T: DeserializeOwned>(
     serde_json::from_value(value).map_err(|_| ApiProblem::invalid("body", "invalid", message))
 }
 
-/// Runs one keyed layout write; a repeat answers with the layout as it stands.
-async fn mutate<S: WebApiState>(
+/// Runs one keyed write; a repeat answers from the layout as it stands.
+async fn mutate<S: WebApiState, T: Serialize + From<SpaceLayout>>(
     state: &S,
     caller: &Caller,
     path: &SpacePath,
@@ -220,7 +279,7 @@ async fn mutate<S: WebApiState>(
         (WriteOperation, &'static str, &'static str),
         &(impl Serialize + Sync),
     ),
-    run: impl AsyncFnOnce(&mut Write<'_>, (&str, &str)) -> Result<SpaceLayout, ApiProblem> + Clone,
+    run: impl AsyncFnOnce(&mut Write<'_>, (&str, &str)) -> Result<T, ApiProblem> + Clone,
 ) -> Result<Response, ApiProblem> {
     let library = state.library();
     // The slug can move to another space, so a keyed write names the space it found by ID.
@@ -243,26 +302,28 @@ async fn mutate<S: WebApiState>(
         target: CallTarget::Space(space),
     };
     let written = write_once(library, call, async move |write| {
-        let layout = run(write, (&path.namespace, space)).await?;
+        let answer = run(write, (&path.namespace, space)).await?;
         let outcome = RecordedOutcome::builder()
             .status(StatusCode::OK.as_u16())
             .result_ids(Vec::new())
             .build();
-        Ok::<_, ApiProblem>((layout, outcome))
+        Ok::<_, ApiProblem>((answer, outcome))
     })
     .await?;
-    let layout = match written {
-        Written::First(layout) => {
+    let answer = match written {
+        Written::First(answer) => {
             state.drain_live_bus().await;
-            layout
+            answer
         }
         Written::Repeated(_) => {
-            get_space_layout(library, caller, &path.namespace, space, "overview").await?
+            get_space_layout(library, caller, &path.namespace, space, "overview")
+                .await?
+                .into()
         }
     };
     let result = WriteResult {
         outcome: WriteOutcome::Done,
-        result: layout,
+        result: answer,
     };
     Ok(Json(result).into_response())
 }

@@ -266,6 +266,40 @@ async fn space_layout_refuses_callers_before_it_reads_their_key() -> Result<()> 
 }
 
 #[tokio::test]
+async fn hide_setup_card_returns_role_not_allowed_when_demoted_lead_repeats_a_dismiss() -> Result<()>
+{
+    let (server, tenants) = served().await?;
+    let space = space(&server, &tenants).await?;
+    let member = json!({"person":tenants.bob.username,"role":"admin"});
+    let members = format!("{space}/members");
+    let added = send(&server, Method::POST, &members, &tenants.alice, member).await?;
+    anyhow::ensure!(added.status().is_success(), "{}", added.text().await?);
+    let path = format!("{space}/setup-card/hide");
+    let hide = async |key: &str, input: Value| {
+        let request = server.request(Method::POST, &path, Some(&tenants.bob.browser));
+        request
+            .header("Idempotency-Key", key)
+            .json(&input)
+            .send()
+            .await
+    };
+    let key = Uuid::now_v7().to_string();
+    let dismiss = json!({"for_everyone":true});
+    body(hide(&key, dismiss.clone()).await?, StatusCode::OK).await?;
+    let demoted = format!("{members}/{}", tenants.bob.username);
+    let role = json!({"role":"contributor"});
+    let changed = send(&server, Method::PATCH, &demoted, &tenants.alice, role).await?;
+    anyhow::ensure!(changed.status().is_success(), "{}", changed.text().await?);
+
+    let repeated = body(hide(&key, dismiss).await?, StatusCode::FORBIDDEN).await?;
+
+    assert_eq!(repeated["code"], "access.role_not_allowed");
+    let own = Uuid::now_v7().to_string();
+    body(hide(&own, json!({})).await?, StatusCode::OK).await?;
+    server.finish().await
+}
+
+#[tokio::test]
 async fn get_figure_serves_done_lately_and_refuses_what_it_does_not_take() -> Result<()> {
     let (server, tenants) = served().await?;
     let space = space(&server, &tenants).await?;

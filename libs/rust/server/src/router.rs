@@ -388,9 +388,10 @@ const HOME_PATHS: [&str; 6] = [
 ];
 
 // A space's layout is Internal-only.
-const LAYOUT_PATHS: [&str; 3] = [
+const LAYOUT_PATHS: [&str; 4] = [
     "/namespaces/{namespace}/spaces/{space}/layout",
     "/namespaces/{namespace}/spaces/{space}/layout/restore",
+    "/namespaces/{namespace}/spaces/{space}/setup-card/hide",
     "/namespaces/{namespace}/spaces/{space}/template",
 ];
 
@@ -606,7 +607,10 @@ async fn private_route_headers(request: Request, next: Next) -> Response {
     let home = path.starts_with("/v1/namespaces/") && path.split('/').nth(4) == Some("home");
     let layout = path.starts_with("/v1/namespaces/")
         && matches!(path.split('/').nth(4), Some("spaces"))
-        && matches!(path.split('/').nth(6), Some("layout" | "template"));
+        && matches!(
+            path.split('/').nth(6),
+            Some("layout" | "setup-card" | "template")
+        );
     let preview = path
         .split('/')
         .collect::<Vec<_>>()
