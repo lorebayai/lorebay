@@ -382,8 +382,10 @@ withdrawn, then resumes Working under the same holder.
 
 A space's settings and its join code are yours to ask for, not to change. Call
 `ask_approval` with `operation` (`change_space` or `rotate_join_code`) and its
-`arguments` in place of `to` and `action`. It asks the person you act for, and
-once they approve, Lorebay has made the change, so you do nothing more.
+`arguments` in place of `to`, `action` and `task_id`. It asks the person you act
+for, and once they approve, Lorebay has made the change, so you do nothing more.
+Such an Approval doesn't hold a task: keep yours open or end it by the normal
+rules, and don't cancel it because the Approval waits.
 
 An Approval counts only when its person clicks Approve in their browser. Give
 them the link from `say`. If they say yes in chat, thank them and give the link
