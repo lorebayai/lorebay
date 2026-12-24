@@ -12,6 +12,7 @@ import type { RecoveryForm } from "../../server/auth";
 import { WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
+import { clearFreshChallenge } from "../../server/fresh-challenge";
 import { gateConfirmation } from "../../server/gate";
 import { heldRecovery, holdRecovery } from "../../server/held-recovery";
 import { sessionRefusalAddress } from "../../server/session";
@@ -99,6 +100,7 @@ export async function recoveryLinkAction(
     null,
   ))
     store.set(cookie);
+  store.set(clearFreshChallenge());
 
   let result: NewPasswordResult;
   try {

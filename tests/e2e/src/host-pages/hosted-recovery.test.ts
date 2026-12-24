@@ -81,6 +81,17 @@ test("web/account/accounts: Reset a forgotten password through the account store
   });
 
   const before = calls.length;
+  // Left by a sign-in the server asked to be made again.
+  const fresh = "__Host-lorebay-fresh";
+  await page.context().addCookies([
+    {
+      name: fresh,
+      value: "challenge",
+      domain: new URL(web).hostname,
+      path: "/",
+      secure: true,
+    },
+  ]);
   await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
   await expect(page.getByText("Use at least 8 characters.")).toBeVisible();
   // 40 characters, and 80 bytes.
@@ -116,6 +127,8 @@ test("web/account/accounts: Reset a forgotten password through the account store
   ).toBeVisible();
   expect(await signIns(page)).not.toEqual([]);
   expect(await held(page)).toEqual([]);
+  const left = await page.context().cookies();
+  expect(left.map(({ name }) => name)).not.toContain(fresh);
   expect(linkUses(calls)).toBe(1);
   const sent = changes(calls);
   expect(sent.map(({ body }) => body)).toEqual(
