@@ -37,6 +37,8 @@
 }
 
 .failed {
+  box-sizing: border-box;
+  inline-size: 100%;
   align-self: start;
   padding-block-start: var(--space-md);
 }

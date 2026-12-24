@@ -57,6 +57,8 @@ export interface FocusedRequestViewProps {
   readOnlyHint?: string;
   knowledgeReview?: KnowledgeReviewActions;
   settled?: Settled;
+  /** A selector for where the drawer returns focus, if not to what had it. */
+  finalFocus?: string;
 }
 
 const emptySettled: Settled = {};
@@ -105,6 +107,7 @@ function RequestDrawerFrame({
   back = "Back",
   onClose,
   bodyRef,
+  finalFocus,
   children,
 }: {
   phone: boolean;
@@ -114,6 +117,7 @@ function RequestDrawerFrame({
   back?: string;
   onClose: () => void;
   bodyRef?: Ref<HTMLDivElement>;
+  finalFocus?: string;
   children: ReactNode;
 }) {
   const drawerTitle = useRef<HTMLHeadingElement>(null);
@@ -143,6 +147,7 @@ function RequestDrawerFrame({
       <DrawerContent
         className={css.sheet}
         initialFocus={() => drawerTitle.current}
+        finalFocus={finalFocus}
       >
         <header className={css.header}>
           <DrawerTitle
@@ -171,7 +176,9 @@ export function FailedRequestDrawer({
   back,
   onClose,
   onRetry,
+  finalFocus,
 }: {
+  finalFocus?: string;
   phone: boolean;
   open: boolean;
   detail: string;
@@ -186,6 +193,7 @@ export function FailedRequestDrawer({
       title="Request"
       back={back}
       onClose={onClose}
+      finalFocus={finalFocus}
     >
       <div className={css.failed} data-phone={phone || undefined}>
         <FocusedRequestRecovery
@@ -223,6 +231,7 @@ export function FocusedRequestView({
   readOnlyHint,
   knowledgeReview,
   settled = emptySettled,
+  finalFocus,
 }: FocusedRequestViewProps) {
   const answerScope = useRef<HTMLDivElement>(null);
   const [viewed, setViewed] = useState<readonly string[]>([]);
@@ -276,6 +285,7 @@ export function FocusedRequestView({
         back={back?.label}
         onClose={onClose ?? noop}
         bodyRef={answerScope}
+        finalFocus={finalFocus}
       >
         {detail}
       </RequestDrawerFrame>

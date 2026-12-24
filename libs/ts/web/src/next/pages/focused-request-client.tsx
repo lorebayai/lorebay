@@ -134,6 +134,7 @@ export function FocusedRequestClient({
   phone: phoneOverride,
   back,
   onClose,
+  finalFocus,
 }: {
   variant: "page" | "drawer";
   model: FocusedRequestModel | undefined;
@@ -143,6 +144,7 @@ export function FocusedRequestClient({
   phone?: boolean;
   back?: { href: string; label: string };
   onClose?: () => void;
+  finalFocus?: string;
 }) {
   const t = useTranslations();
   const router = useRouter();
@@ -218,6 +220,7 @@ export function FocusedRequestClient({
         back={back?.label}
         onClose={closeDrawer}
         onRetry={refresh}
+        finalFocus={finalFocus}
       />
     );
   }
@@ -460,6 +463,7 @@ export function FocusedRequestClient({
       recovery={recovery}
       readOnlyHint={currentModel.readOnlyHint}
       back={back}
+      finalFocus={finalFocus}
     />
   );
   return (

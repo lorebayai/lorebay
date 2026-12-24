@@ -40,10 +40,7 @@ import {
 
 type Params = { namespace: string; space: string };
 
-/**
- * Reads the request `?request=` names, apart from the page so that an outage leaves the Overview
- * on screen. Redirects when the request opens elsewhere or has another address.
- */
+// Read apart from the page, so that an outage here leaves the Overview on screen.
 async function readAskedRequest(
   address: string,
   { namespace, space }: Params,
@@ -54,15 +51,16 @@ async function readAskedRequest(
   model?: FocusedRequestModel;
   failure?: { detail?: string };
 }> {
-  if (!getPersonRequest.input.shape.request.safeParse(request).success) {
+  // A key typed in lower case is still that request; the redirect below spells it right.
+  const ref = request.replace(/^r-/u, "R-");
+  if (!getPersonRequest.input.shape.request.safeParse(ref).success) {
     notFound();
   }
   const scope = { namespace, space: page.space.slug };
   const read = await guardedRead(address, () =>
-    call(getPersonRequest, { ...scope, request }),
+    call(getPersonRequest, { ...scope, request: ref }),
   );
-  if (read.kind === "failed")
-    return { ref: request, failure: { detail: read.detail } };
+  if (read.kind === "failed") return { ref, failure: { detail: read.detail } };
   const req = read.value;
   if (req.space?.id !== page.space.id) notFound();
   const key = req.key ?? req.id;
@@ -167,6 +165,8 @@ async function SpaceFrontPage({
             model={asked.model}
             failure={asked.failure}
             navigation={navigation}
+            // The row was drawn again on the way here, so focus returns to it by address.
+            finalFocus={`a[href$="/requests/${asked.ref}"]`}
             back={{
               href:
                 basedRouteHref(host.bases.web, "space", scope) ??
