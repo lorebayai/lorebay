@@ -1798,6 +1798,10 @@ pub struct CreatedAgentSpace {
     #[serde(skip)]
     #[builder(default = false)]
     pub existing: bool,
+    /// This create gave the sign-in its first agent.
+    #[serde(skip)]
+    #[builder(default = false)]
+    pub first_agent: bool,
 }
 
 /// The active space named exactly `name` that the caller's person owns and their agent is a member of.
@@ -1942,6 +1946,7 @@ pub async fn create_begun_agent_space(
     .await?;
     Ok(CreatedAgentSpace {
         existing: false,
+        first_agent: false,
         address: space_address(
             &write.state().settings().web_base,
             &space.namespace.slug,

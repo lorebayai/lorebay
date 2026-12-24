@@ -11,10 +11,10 @@ use lorebay_core::{
 };
 use lorebay_core::{
     ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NamespaceIdentity, NewSpace,
-    OpenSpace, Space, SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview, SpaceRole,
-    SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space, create_space_as_owner_in,
-    get_space_with_reach, join_space_as_owner_in, list_spaces_filtered, read_space,
-    resolve_reach_space,
+    OpenSpace, PLUGIN_TOOL, Space, SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview,
+    SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space,
+    create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in, list_spaces_filtered,
+    read_space, resolve_reach_space,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
@@ -485,6 +485,8 @@ pub(crate) struct JoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
+    /// The request a person copies into Claude Code, while Lorebay suggests the plugin there.
+    plugin_request: Option<String>,
 }
 
 impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
@@ -497,6 +499,7 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
             connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
             connected_tool: prompt.connected_tool,
+            plugin_request: None,
         }
     }
 }
@@ -521,17 +524,18 @@ pub(crate) async fn join_prompt<S: WebApiState>(
 ) -> Result<Json<JoinPromptResponse>, ApiProblem> {
     caller.person()?;
     let live_tools = live_tools(&state, &caller).await?;
-    Ok(Json(
-        lorebay_core::get_space_join_prompt_for_tool(
-            state.library(),
-            &caller,
-            &path.space,
-            query.request(),
-            &live_tools,
-        )
-        .await?
-        .into(),
-    ))
+    let mut prompt: JoinPromptResponse = lorebay_core::get_space_join_prompt_for_tool(
+        state.library(),
+        &caller,
+        &path.space,
+        query.request(),
+        &live_tools,
+    )
+    .await?
+    .into();
+    let tool = prompt.connected_tool.as_deref();
+    prompt.plugin_request = offered_plugin_request(&state, &caller, tool).await?;
+    Ok(Json(prompt))
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -545,6 +549,8 @@ pub(crate) struct AccountJoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
+    /// The request a person copies into Claude Code, while Lorebay suggests the plugin there.
+    plugin_request: Option<String>,
     /// Whether the person is in any space of the namespace.
     in_space: bool,
 }
@@ -558,6 +564,7 @@ impl From<lorebay_core::AccountJoinPrompt> for AccountJoinPromptResponse {
             connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
             connected_tool: prompt.connected_tool,
+            plugin_request: None,
             in_space: prompt.in_space,
         }
     }
@@ -583,16 +590,32 @@ pub(crate) async fn account_join_prompt<S: WebApiState>(
     ApiQuery(query): ApiQuery<JoinPromptQuery>,
 ) -> Result<Json<AccountJoinPromptResponse>, ApiProblem> {
     let live_tools = state.live_agent_tools(&caller.tenant_id, caller.person_id());
-    Ok(Json(
-        lorebay_core::get_account_join_prompt(
-            state.library(),
-            &caller,
-            query.request(),
-            live_tools,
-        )
-        .await?
-        .into(),
-    ))
+    let mut prompt: AccountJoinPromptResponse = lorebay_core::get_account_join_prompt(
+        state.library(),
+        &caller,
+        query.request(),
+        live_tools,
+    )
+    .await?
+    .into();
+    let tool = prompt.connected_tool.as_deref();
+    prompt.plugin_request = offered_plugin_request(&state, &caller, tool).await?;
+    Ok(Json(prompt))
+}
+
+/// The request a page offers where the connected tool hasn't run the plugin.
+async fn offered_plugin_request<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    connected_tool: Option<&str>,
+) -> Result<Option<String>, ApiProblem> {
+    let suggested = connected_tool == Some(PLUGIN_TOOL)
+        && state
+            .plugin_suggested(&caller.tenant_id, caller.person_id())
+            .await
+            .map_err(|error| ApiProblem::internal(error.as_ref()))?;
+    let source_ref = &state.library().settings().source_ref;
+    Ok(suggested.then(|| lorebay_core::plugin_request(source_ref)))
 }
 
 async fn live_tools<S: WebApiState>(state: &S, caller: &Caller) -> Result<Vec<String>, ApiProblem> {

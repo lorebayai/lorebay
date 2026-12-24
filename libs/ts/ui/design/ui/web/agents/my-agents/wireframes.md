@@ -15,6 +15,11 @@ exact question with the Inbox answers below it. A preset answer stays
 held for 10 seconds with Undo. The disconnected group shows Briar and
 the action Bring Briar back.
 
+While a live Claude Code sign-in of yours hasn’t run the plugin, its
+agent’s row says “Suggested: add the plugin”. It opens the
+[join control’s block](../join-prompt/wireframes.md#copy-the-join-prompt),
+with “Added it already? Start a new chat.”
+
 An opened record gives each of your live sign-ins “· Receives Personal
 context” or “· No Personal context” after when it was used. It also gives
 each live sign-in the note “If where the tool posts changes, disconnect
@@ -42,6 +47,8 @@ Stories in Storybook
 - Waiting on you
 - Answered with Undo
 - Recently disconnected
+- Plugin suggested
+- Plugin suggested on a phone
 
 ## Agents in other tenants
 
@@ -83,12 +90,12 @@ Stories in Storybook
 
 A person in no space gets the
 [Connect your AI](../../spaces/requests/waiting-on-you/wireframes.md#connect-your-ai)
-card, with "or create it here" under it, which opens the new space form. Where
+card, with "or create a space yourself" under it, which opens the new space form. Where
 there is no card to offer, "Your agent can join once you have a space."
 appears under "Create your first space" for a person who may create spaces,
 with "Create a space" opening the new space form. Where the server offers
 `org_join_prompt`, the primary action is "Set up with your agent" and the new
-space link reads "or create it here". The primary action opens
+space link reads "or create a space yourself". The primary action opens
 [Copy the join prompt](../join-prompt/wireframes.md#copy-the-join-prompt)
 titled "Set up with your agent", whose join prompt names the account and no
 space. A person who may not create spaces sees "No agents yet" with "Your

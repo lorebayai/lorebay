@@ -21,6 +21,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, fmt, registry};
 use url::Url;
 
+use crate::config::DEFAULT_EXPORT_INTERVAL_MS;
 use crate::{Config, LogFormat, ServiceInfo};
 
 /// Failures while starting, installing or shutting down telemetry.
@@ -35,6 +36,9 @@ pub enum TelemetryError {
     /// The process already has a subscriber or a `log` logger.
     #[error("a global tracing subscriber or log logger is already installed")]
     Installed,
+    /// `telemetry.export_interval_ms` is zero.
+    #[error("telemetry.export_interval_ms must be at least 1")]
+    InvalidExportInterval,
     /// A provider failed to shut down.
     #[error(transparent)]
     Shutdown(#[from] OTelSdkError),
@@ -60,8 +64,12 @@ impl Telemetry {
     /// Builds the log and export pipelines without installing anything process-wide.
     pub fn start(service: &ServiceInfo, config: &Config) -> Result<Self, TelemetryError> {
         EnvFilter::try_new(&config.log_filter)?;
-
-        let interval = Duration::from_millis(config.export_interval_ms.get());
+        let export_interval_ms = match config.export_interval_ms {
+            Some(0) => return Err(TelemetryError::InvalidExportInterval),
+            Some(ms) => ms,
+            None => DEFAULT_EXPORT_INTERVAL_MS,
+        };
+        let interval = Duration::from_millis(export_interval_ms);
         let (tracer_provider, meter_provider) = config
             .otlp_endpoint
             .as_ref()

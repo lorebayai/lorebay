@@ -43,7 +43,7 @@ sea-orm-cli generate entity --compact-format --with-prelude none --tables loreba
 Values load from defaults, the `--config` JSON file, the `--dotenv` file and
 `LOREBAY__` environment variables, in that order. Names are case-insensitive;
 section paths use `__`, e.g. `LOREBAY__IDENTITY__HASH_KEY`. Unknown keys
-inside a section refuse startup; unknown top-level keys are ignored. Dotenv
+refuse startup together (`release.<surface>` warns and starts). Dotenv
 substitutions use earlier assignments and supplied environment values; loading
 changes no process environment. Relative paths use the working directory. The device request lifetime and poll interval each accept 1..315360000 seconds.
 

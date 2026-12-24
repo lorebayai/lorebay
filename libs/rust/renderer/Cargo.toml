@@ -19,7 +19,6 @@ sidecar = [
     "dep:encoding_rs",
     "dep:html5ever",
     "dep:lopdf",
-    "dep:lorebay-config",
     "dep:lorebay-http",
     "dep:lorebay-problem",
     "dep:lorebay-telemetry",
@@ -54,7 +53,7 @@ http-body.workspace = true
 http-body-util.workspace = true
 image = { workspace = true, features = ["jpeg", "png"] }
 lopdf = { workspace = true, optional = true }
-lorebay-config = { workspace = true, optional = true }
+lorebay-config.workspace = true
 lorebay-http = { workspace = true, optional = true }
 lorebay-problem = { workspace = true, optional = true }
 lorebay-telemetry = { workspace = true, optional = true }

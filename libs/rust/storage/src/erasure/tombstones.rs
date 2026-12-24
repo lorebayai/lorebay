@@ -207,6 +207,7 @@ pub async fn covering_tombstones<C: ConnectionTrait>(
                     },
                     cause: ErasureCause::parse(&row.cause)?,
                     class: PurgeClass::parse(&row.class)?,
+                    created_at: row.created_at,
                 });
             }
         }

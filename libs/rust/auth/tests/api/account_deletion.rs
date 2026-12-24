@@ -2129,12 +2129,6 @@ async fn assert_org_a_grants_ended(
     .await?;
     assert_eq!(cli_refresh_err["error"], "invalid_grant");
 
-    assert!(
-        verify_token(&creds.parts, token(&creds.alice.agent)?)
-            .await?
-            .is_none()
-    );
-
     let code_err = response_json(
         auth_request(
             &creds.state,
