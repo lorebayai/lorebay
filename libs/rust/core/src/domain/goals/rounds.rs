@@ -18,6 +18,7 @@ use crate::domain::agent_file_links::LinkAddress;
 use crate::domain::format_count;
 use crate::domain::id::{decode_task_id, primary_key};
 use crate::domain::key::{ItemRef, KeyKind, format_key};
+use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::stored::require_stored_id;
 use crate::domain::task_input::{CHECKPOINT_HEADLINE_MAX_CHARACTERS, validate_one_line};
 use crate::domain::task_result_sections::{DecisionInput, RESULT_SECTION_MAX_CHARACTERS};
@@ -61,7 +62,7 @@ pub async fn add_round(
     let round = insert_round(write, caller, (&row, &pursuit.row, number), cleaned, now).await?;
     let findings = record_findings(
         write,
-        caller,
+        (caller, &space),
         (&row, &pursuit.row),
         round.id,
         input.findings,
@@ -448,7 +449,7 @@ async fn insert_round(
 
 async fn record_findings(
     write: &mut Write<'_>,
-    caller: &Caller,
+    (caller, space): (&Caller, &AuthorizedSpace),
     (row, pursuit): (&space_goal::Model, &space_goal_pursuit::Model),
     round_id: Uuid,
     items: Vec<NewRoundFinding>,
@@ -475,7 +476,7 @@ async fn record_findings(
     }
     record_goal_findings(
         write,
-        caller,
+        (caller, space),
         (row, Some(pursuit), WriteOperation::AddRound),
         prepared,
     )

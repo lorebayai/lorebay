@@ -5,10 +5,13 @@ use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::change::{Draft, check_index, draft, goal_key, named_check, require_state, text_words};
+use super::change::{
+    Draft, check_index, draft, goal_key, named_check, preserve_check, require_state, text_words,
+};
 use super::check_state::{
     Board, FAILED, NOT_CHECKED, PASSED, absent_deciders, advance, deciding, has_evidence,
 };
+use super::confirmation::{self, Touched};
 use super::health;
 use super::input::{TEXT_LIMIT, UNIT_LIMIT, clean, invalid};
 use super::pursuit::{PursuitTarget, enter, latest_row, named_agents, update_goal};
@@ -28,7 +31,7 @@ use crate::entity::{
 use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPursuitRepository, GoalRepository,
-    GoalTermCheckRepository, GoalVerifierRepository, unique_uuids,
+    GoalTermCheckRepository, GoalTermsRepository, GoalVerifierRepository, unique_uuids,
 };
 use crate::{
     CallTarget, Caller, FINDING_ADDED, LibraryState, OperationAccess, OperationHandle, TargetKind,
@@ -63,7 +66,7 @@ pub async fn add_finding(
         .map_err(|_| GoalError::NotFound)?;
     let mut findings = record_findings(
         write,
-        caller,
+        (caller, &space),
         (&row, pursuer, WriteOperation::AddFinding),
         vec![FindingInput {
             number,
@@ -96,14 +99,95 @@ struct ValidatedFinding<'a> {
     evidence_note: Option<String>,
 }
 
+/// What tells a reopening from a rewording, for findings that name an older wording version.
+#[derive(Default)]
+struct OlderWordings {
+    reopened_versions: HashSet<i64>,
+    read: Vec<space_goal_term_check::Model>,
+}
+
+/// Checks the findings in order, so a refusal names the first one refused.
+async fn validate_findings<'a>(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    items: Vec<FindingInput<'a>>,
+) -> Result<Vec<ValidatedFinding<'a>>, (Option<usize>, GoalError)> {
+    let older = load_older_wordings(write, &items)
+        .await
+        .map_err(|err| (None, err))?;
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            validate_finding(caller, row, &older, item).map_err(|err| (Some(idx), err))
+        })
+        .collect()
+}
+
+async fn load_older_wordings(
+    write: &Write<'_>,
+    items: &[FindingInput<'_>],
+) -> Result<OlderWordings, GoalError> {
+    let older: Vec<_> = items
+        .iter()
+        .filter_map(|item| {
+            let given = item.input.wording_version?;
+            (1..item.check.wording_version)
+                .contains(&given)
+                .then_some((item.check, given))
+        })
+        .collect();
+    if older.is_empty() {
+        return Ok(OlderWordings::default());
+    }
+    let mut current: Vec<_> = older
+        .iter()
+        .map(|(check, _)| (check.goal_id, check.wording_version))
+        .collect();
+    current.sort_unstable();
+    current.dedup();
+    let reopened_versions: HashSet<_> = GoalTermsRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .current_for(&current)
+        .await?
+        .into_iter()
+        .filter(|terms| terms.reopened_from_achieved)
+        .map(|terms| terms.version)
+        .collect();
+    let mut given: Vec<_> = older
+        .iter()
+        .filter(|(check, _)| reopened_versions.contains(&check.wording_version))
+        .map(|&(check, given)| (check.goal_id, given))
+        .collect();
+    given.sort_unstable();
+    given.dedup();
+    let read = if given.is_empty() {
+        Vec::new()
+    } else {
+        GoalTermCheckRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .for_versions(&given)
+            .await?
+    };
+    Ok(OlderWordings {
+        reopened_versions,
+        read,
+    })
+}
+
 fn validate_finding<'a>(
     caller: &Caller,
     row: &space_goal::Model,
+    older: &OlderWordings,
     item: FindingInput<'a>,
 ) -> Result<ValidatedFinding<'a>, GoalError> {
     require_wording(
         caller,
         row,
+        older,
         (item.number, item.check),
         item.input.wording_version,
     )?;
@@ -228,7 +312,7 @@ fn build_finding_row(
 /// Validates, inserts and records findings in bulk; callers run `update_goal` once afterwards.
 pub(super) async fn record_findings(
     write: &mut Write<'_>,
-    caller: &Caller,
+    (caller, space): (&Caller, &AuthorizedSpace),
     (row, pursuer, operation): (
         &space_goal::Model,
         Option<&space_goal_pursuit::Model>,
@@ -239,10 +323,7 @@ pub(super) async fn record_findings(
     if items.is_empty() {
         return Ok(Vec::new());
     }
-    let mut validated = Vec::with_capacity(items.len());
-    for (idx, item) in items.into_iter().enumerate() {
-        validated.push(validate_finding(caller, row, item).map_err(|err| (Some(idx), err))?);
-    }
+    let validated = validate_findings(write, caller, row, items).await?;
     let mut context = load_write_context(write, caller, row, &validated)
         .await
         .map_err(|err| (None, err))?;
@@ -265,6 +346,10 @@ pub(super) async fn record_findings(
         )
         .await
         .map_err(|err| (None, err.into()))?;
+    let touched = Touched::Finding(row.revision + 1);
+    confirmation::sync(write, (caller, space), row, touched)
+        .await
+        .map_err(|err| (None, err))?;
     for ((finding, item), before) in findings.iter().zip(&validated).zip(&befores) {
         record(write, caller, row, (finding, item.check, before), operation);
         if before != &finding.state
@@ -415,6 +500,7 @@ pub(super) fn check_by_reference<'a>(
 fn require_wording(
     caller: &Caller,
     row: &space_goal::Model,
+    older: &OlderWordings,
     (number, check): (i64, &space_goal_term_check::Model),
     given: Option<i64>,
 ) -> Result<(), GoalError> {
@@ -437,7 +523,7 @@ fn require_wording(
             ),
         ));
     }
-    if given >= check.wording_version {
+    if given >= check.wording_version || only_reopened(older, check, given)? {
         return Ok(());
     }
     let again = if check.kind == "target" {
@@ -451,6 +537,28 @@ fn require_wording(
         check.wording_version,
         text_words(&check.wording)?
     )))
+}
+
+/// Whether reopening alone moved the check past the version given, so its words still hold.
+fn only_reopened(
+    older: &OlderWordings,
+    check: &space_goal_term_check::Model,
+    given: i64,
+) -> Result<bool, GoalError> {
+    if !older.reopened_versions.contains(&check.wording_version) {
+        return Ok(false);
+    }
+    let read = older
+        .read
+        .iter()
+        .find(|read| read.version == given && read.check_id == check.check_id);
+    let Some(read) = read else {
+        return Ok(false);
+    };
+    let mut kept = check.clone();
+    kept.wording_version = 0;
+    preserve_check(read, &mut kept, &None)?;
+    Ok(kept.wording_version == read.wording_version)
 }
 
 /// The verdict the input gives, with the reading it came from on a target check.
@@ -605,7 +713,7 @@ pub(super) async fn recorded_many(
         .await?;
     let numbers: HashMap<_, _> = identities.iter().map(|id| (id.id, id.number)).collect();
     let board = Board::load(
-        (tx, state, caller),
+        (tx, state, Some(caller)),
         &row,
         space,
         (&unique_checks, row.terms_version),

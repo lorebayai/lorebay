@@ -14,7 +14,8 @@ use crate::domain::notification_reads::format_month_day;
 use crate::domain::space_access::AuthorizedSpace;
 use crate::entity::{space_goal, space_goal_finding, space_goal_term_check};
 use crate::repository::{
-    GoalFindingRepository, GoalTermCheckRepository, MemberRepository, unique_uuids,
+    GoalFindingRepository, GoalTermCheckRepository, GoalTermsRepository, MemberRepository,
+    unique_uuids,
 };
 use crate::{Caller, LibraryState, PersonRef, SpaceRole};
 
@@ -41,6 +42,8 @@ pub(super) struct Board {
     /// The checks as worded when the findings were recorded.
     pub(super) worded: Vec<space_goal_term_check::Model>,
     agents: HashMap<Uuid, GoalAgent>,
+    /// The wording versions that reopening an achieved goal made.
+    reopened: Vec<i64>,
     absent: HashMap<Uuid, Absence>,
     owner: Uuid,
     space: String,
@@ -50,7 +53,7 @@ pub(super) struct Board {
 impl Board {
     /// Reads the findings behind a goal's checks at a terms version, and `named` ones beside them.
     pub(super) async fn load(
-        (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+        (tx, state, caller): (&DatabaseTransaction, &LibraryState, Option<&Caller>),
         row: &space_goal::Model,
         space: &AuthorizedSpace,
         (checks, version): (&[space_goal_term_check::Model], i64),
@@ -81,6 +84,7 @@ impl Board {
             .build()
             .for_versions(&wordings)
             .await?;
+        let reopened = reopened_versions(tx, row.id, checks).await?;
         let agents: Vec<_> = shown().filter_map(|finding| finding.agent_id).collect();
         let tenant = row.tenant_id.to_string();
         let agents = named_agents(
@@ -88,7 +92,7 @@ impl Board {
             &tenant,
             &[row.space_id],
             &unique_uuids(&agents),
-            Some(caller),
+            caller,
         )
         .await?;
         // A repeat may name the decider of an earlier wording.
@@ -99,10 +103,29 @@ impl Board {
             setters,
             worded,
             agents,
+            reopened,
             absent,
             owner: row.owner_person_id,
             space: space.space.name.clone(),
             today: state.read_time().date_naive(),
+        })
+    }
+
+    /// The finding that sets a check's state on its current wording, if one does.
+    pub(super) fn setter_of(
+        &self,
+        row: &space_goal_term_check::Model,
+    ) -> Result<Option<&space_goal_finding::Model>, GoalError> {
+        self.current(row)
+            .filter(|finding| finding.state != NOT_CHECKED)
+            .map(|finding| self.setter(finding))
+            .transpose()
+    }
+
+    /// The check's last finding on its current wording.
+    fn current(&self, row: &space_goal_term_check::Model) -> Option<&space_goal_finding::Model> {
+        self.latest.iter().find(|finding| {
+            finding.check_id == row.check_id && finding.wording_version == row.wording_version
         })
     }
 
@@ -119,11 +142,7 @@ impl Board {
         names: &Names,
     ) -> Result<(), GoalError> {
         let on = |finding: &&space_goal_finding::Model| finding.check_id == row.check_id;
-        let current = self
-            .latest
-            .iter()
-            .filter(on)
-            .find(|finding| finding.wording_version == row.wording_version);
+        let current = self.current(row);
         check.state = current.map_or(NOT_CHECKED, |finding| &finding.state).into();
         check.reset = if check.state == NOT_CHECKED {
             self.latest
@@ -134,11 +153,12 @@ impl Board {
                 })
                 .max_by_key(|finding| finding.wording_version)
                 .map(|finding| {
-                    Ok::<_, GoalError>(format!(
-                        "passed {} on version {}",
-                        format_month_day(self.setter(finding)?.created_at),
-                        finding.wording_version
-                    ))
+                    let day = format_month_day(self.setter(finding)?.created_at);
+                    Ok::<_, GoalError>(if self.reopened.contains(&row.wording_version) {
+                        format!("passed {day} · before it was reopened")
+                    } else {
+                        format!("passed {day} on version {}", finding.wording_version)
+                    })
                 })
                 .transpose()?
         } else {
@@ -502,4 +522,26 @@ fn unchecked_words(
         }
         _ => "Not checked".into(),
     })
+}
+
+async fn reopened_versions(
+    tx: &DatabaseTransaction,
+    goal: Uuid,
+    checks: &[space_goal_term_check::Model],
+) -> Result<Vec<i64>, GoalError> {
+    let mut set_at: Vec<_> = checks
+        .iter()
+        .map(|check| (goal, check.wording_version))
+        .collect();
+    set_at.sort_unstable();
+    set_at.dedup();
+    Ok(GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .current_for(&set_at)
+        .await?
+        .into_iter()
+        .filter(|terms| terms.reopened_from_achieved)
+        .map(|terms| terms.version)
+        .collect())
 }
