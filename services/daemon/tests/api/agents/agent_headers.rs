@@ -235,7 +235,6 @@ async fn refuses_repeated_agent(
 async fn openapi_names_agent_headers_on_exactly_routes_that_read_them() {
     let server = Server::configured(|config| {
         config["release"]["comments"] = json!(true);
-        config["release"]["previews"] = json!(true);
     })
     .await;
     let (_, _, agent) = setup_pair(&server).await;

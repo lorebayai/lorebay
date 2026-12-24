@@ -66,6 +66,14 @@ const linkRecordSchema = z.object({
   recorded_for_name: z.string(),
 });
 
+export const fileStateSchema = z.enum([
+  "canceled",
+  "declined",
+  "draft",
+  "final",
+  "superseded",
+]);
+
 export const spaceFileSummarySchema = z.object({
   id: z.string(),
   key: z.string(),
@@ -81,7 +89,7 @@ export const spaceFileSummarySchema = z.object({
   scanned: z.boolean().optional(),
   version: z.number().int().positive().optional(),
   hash: z.string().optional(),
-  state: z.enum(["draft", "final", "superseded"]).optional(),
+  state: fileStateSchema.optional(),
   link: linkRecordSchema.optional(),
   created_at: z.string(),
   completed_at: z.string(),
@@ -128,7 +136,7 @@ const fileVersionSchema = z.union([
     size: z.number().int().nonnegative(),
     hash: z.string(),
     scanned: z.boolean(),
-    state: z.enum(["draft", "final", "superseded"]),
+    state: fileStateSchema,
   }),
 ]);
 
@@ -225,6 +233,7 @@ export const listNamespaceResults = endpoint({
   input: z.object({
     namespace: z.string(),
     view: z.literal("results"),
+    space_id: z.string().optional(),
     limit: z.number().int().min(1).max(100).optional(),
     cursor: z.string().optional(),
   }),

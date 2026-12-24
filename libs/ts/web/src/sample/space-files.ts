@@ -102,6 +102,7 @@ export function fileFixtures(state: string): FileViewRecord[] {
   const picture = state === "not-scanned" || state === "compare-picture";
   const unsupported = state === "no-preview";
   const hidden = state === "hidden";
+  const declined = state === "declined";
   const longWords =
     "-Internationalisierungskonfigurationsdokumentationsrichtlinie-مراجعة-Συμβάσεις.";
   const documents = recordsFor("review", false)
@@ -119,9 +120,14 @@ export function fileFixtures(state: string): FileViewRecord[] {
           size: `${(new TextEncoder().encode(source).length / 1024).toFixed(1)} KB`,
           source,
           author: harbor,
+          state: declined ? "declined" : undefined,
           verdict:
-            index < 3 ? (number === 2 ? "to review" : "returned") : undefined,
-          result: index < 3 ? number : undefined,
+            index < 3 && !declined
+              ? number === 2
+                ? "to review"
+                : "returned"
+              : undefined,
+          result: index < 3 && !declined ? number : undefined,
           checkIds: index < 3 && number === 2 ? ["C-1", "C-3"] : undefined,
           verified: index < 3 && number === 2 ? verified : undefined,
         };
@@ -256,7 +262,6 @@ export function fileFixtures(state: string): FileViewRecord[] {
         href: sampleFileAddress(previewFile),
         task: taskPreview,
         goal,
-        preview: "unsupported",
         versions: [
           {
             number: 1,

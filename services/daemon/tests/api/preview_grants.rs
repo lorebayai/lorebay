@@ -24,7 +24,7 @@ use crate::previews_route::{get_rendition, ready_grant};
 use crate::tasks::helpers::{SPACE, create};
 
 const DEVICE_B: &str = "Dw4NDAsKCQgHBgUEAwIBAAECAwQFBgcICQoLDA0ODxA";
-const KEY_1: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+pub(crate) const KEY_1: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const KEY_2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 const KEY_3: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 
@@ -70,7 +70,7 @@ pub(crate) async fn issue_ok(server: &Server, caller: &Value, items: &[(&str, &s
     .unwrap()
 }
 
-async fn renew_ok(server: &Server, caller: &Value, tokens: &[&str]) -> Value {
+pub(crate) async fn renew_ok(server: &Server, caller: &Value, tokens: &[&str]) -> Value {
     let response = post_grants(
         server,
         caller,
@@ -86,7 +86,6 @@ async fn renew_ok(server: &Server, caller: &Value, tokens: &[&str]) -> Value {
 #[tokio::test]
 async fn issue_preview_grants_grants_renditions_and_refuses_other_purposes() {
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["release"]["rich_previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
@@ -147,7 +146,6 @@ async fn issue_preview_grants_grants_renditions_and_refuses_other_purposes() {
 #[tokio::test]
 async fn issue_preview_grants_addresses_the_preview_base() {
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
         settings["bases"]["previews"] = json!("https://lorebay.test/previews/edge");
     })
@@ -186,7 +184,6 @@ async fn issue_preview_grants_addresses_the_preview_base() {
 #[tokio::test]
 async fn issue_and_renew_refuse_invalid_bodies() {
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
     .await;
@@ -276,30 +273,24 @@ async fn preview_grants_refuse_per_item_in_a_mixed_batch() {
     let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
     let team_p = preview_json(&server, &alice, team_file["id"].as_str().unwrap()).await;
     let team_v = team_p["version_id"].as_str().unwrap();
-    let secret_path = format!(
-        "{}/files/{}/versions/1/preview",
-        namespace_space_path(private_slug),
-        secret_file["id"].as_str().unwrap()
-    );
-    let secret_res = server
-        .internal(Method::GET, &secret_path, "127.0.0.1")
-        .bearer_auth(alice["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(secret_res.status(), StatusCode::OK);
-    let secret_p: Value = secret_res.json().await.unwrap();
+    let secret_id = secret_file["id"].as_str().unwrap();
+    let secret_p = preview_in(&server, &alice, private_slug, secret_id).await;
     let secret_v = secret_p["version_id"].as_str().unwrap();
     let alice_issued = issue_ok(&server, &alice, &[(secret_v, "rendition")]).await;
     let alice_token = alice_issued["items"][0]["grant"]["token"].as_str().unwrap();
     let bob_issue = issue_ok(
         &server,
         &bob,
-        &[(team_v, "rendition"), (secret_v, "rendition")],
+        &[
+            (team_v, "rendition"),
+            (secret_v, "rendition"),
+            (secret_v, "media"),
+        ],
     )
     .await;
     let bob_token = bob_issue["items"][0]["grant"]["token"].as_str().unwrap();
     assert_refused_item(&bob_issue["items"][1], "not_found.generic");
+    assert_refused_item(&bob_issue["items"][2], "not_found.generic");
     let bob_renew = renew_ok(&server, &bob, &[bob_token, alice_token]).await;
     assert!(bob_renew["items"][0]["expires_at"].is_string());
     assert_refused_item(&bob_renew["items"][1], "previews.grant_refused");
@@ -308,20 +299,24 @@ async fn preview_grants_refuse_per_item_in_a_mixed_batch() {
         &bob,
         "bob",
         "",
-        json!({"items": [{"version_id": team_v, "purpose": "rendition"}]}),
+        json!({"items": [
+            {"version_id": team_v, "purpose": "rendition"},
+            {"version_id": team_v, "purpose": "media"},
+        ]}),
     )
     .await
     .json()
     .await
     .unwrap();
-    assert_refused_item(&own_ns["items"][0], "not_found.generic");
+    for item in own_ns["items"].as_array().unwrap() {
+        assert_refused_item(item, "not_found.generic");
+    }
     server.stop().await;
 }
 
 #[tokio::test]
 async fn renew_preview_grants_renews_own_session_only() {
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
     .await;
@@ -435,7 +430,7 @@ async fn preview_grants_refuse_after_access_or_version_ends() {
 
 #[tokio::test]
 async fn preview_grants_answer_internal_without_a_grant_key() {
-    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let server = Server::start().await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     for (suffix, body) in [
         (
@@ -457,7 +452,6 @@ async fn preview_grants_answer_internal_without_a_grant_key() {
 #[tokio::test]
 async fn renewal_revives_a_lapsed_grant_across_one_rotation() {
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
     .await;
@@ -480,7 +474,6 @@ async fn renewal_revives_a_lapsed_grant_across_one_rotation() {
     assert_eq!(served.status(), StatusCode::OK);
     let dir = server.stop().await;
     let server = Server::restart_configured(dir, |settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_2);
         settings["previews"]["grant_key_previous"] = json!(KEY_1);
     })
@@ -491,7 +484,6 @@ async fn renewal_revives_a_lapsed_grant_across_one_rotation() {
     assert_eq!(served.status(), StatusCode::OK);
     let dir = server.stop().await;
     let server = Server::restart_configured(dir, |settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_3);
         settings["previews"]["grant_key_previous"] = json!(KEY_2);
     })
@@ -553,7 +545,6 @@ async fn account_deletion_purges_its_grants() {
 #[tokio::test]
 async fn retention_deletes_grants_a_day_after_they_lapse() {
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
     .await;
@@ -587,7 +578,6 @@ async fn retention_deletes_grants_a_day_after_they_lapse() {
         .await;
     let dir = server.stop().await;
     let mut server = Server::restart_configured(dir, |settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
     .await;
@@ -605,7 +595,6 @@ pub(crate) async fn start_with_bob() -> Server {
         TempDir::new().unwrap(),
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |settings| {
-            settings["release"]["previews"] = json!(true);
             settings["previews"]["grant_key"] = json!(KEY_1);
         },
     )
@@ -646,7 +635,7 @@ async fn seed_t1_previews(
     (previews, big_preview)
 }
 
-fn assert_refused_item(item: &Value, code: &str) {
+pub(crate) fn assert_refused_item(item: &Value, code: &str) {
     assert!(item.get("grant").is_none());
     assert_eq!(item["refusal"]["code"], code);
 }
@@ -681,13 +670,28 @@ async fn erase_account(server: &Server, account_id: &str) {
     tx.commit().await.unwrap();
 }
 
+async fn preview_in(server: &Server, caller: &Value, space: &str, file: &str) -> Value {
+    let path = format!(
+        "{}/files/{file}/versions/1/preview",
+        namespace_space_path(space)
+    );
+    let response = server
+        .internal(Method::GET, &path, "127.0.0.1")
+        .bearer_auth(caller["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
 async fn preview_json(server: &Server, caller: &Value, file: &str) -> Value {
     let response = preview(server, caller, file, "1").await;
     assert_eq!(response.status(), StatusCode::OK);
     response.json().await.unwrap()
 }
 
-async fn add_viewer(server: &Server, owner: &Value, username: &str) {
+pub(crate) async fn add_viewer(server: &Server, owner: &Value, username: &str) {
     let response = request(
         server,
         owner,

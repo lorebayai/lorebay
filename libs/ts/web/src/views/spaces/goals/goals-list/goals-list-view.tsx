@@ -875,6 +875,7 @@ function ScopedGoalsList({
     request && mayDecide
       ? {
           id: request.id,
+          heading: "Waiting on you",
           lead: byline,
           title: request.question,
           short: request.question,

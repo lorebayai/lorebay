@@ -195,6 +195,7 @@ async fn direct_question_state(fixture: &Fixture) {
         Uuid::parse_str(&fixture.person.tenant_id).unwrap(),
         Uuid::parse_str(fixture.person.person_id()).unwrap(),
         &[target],
+        fixture.state.settings(),
     )
     .await
     .unwrap();
@@ -242,7 +243,8 @@ async fn exact_states(fixture: &Fixture) {
     ];
     let tenant = Uuid::parse_str(&fixture.person.tenant_id).unwrap();
     let reader = Uuid::parse_str(fixture.person.person_id()).unwrap();
-    let states = read_not_me_states(&fixture.database, tenant, reader, &targets)
+    let settings = fixture.state.settings();
+    let states = read_not_me_states(&fixture.database, tenant, reader, &targets, settings)
         .await
         .unwrap();
     assert_state(&states[&targets[0]], "available", None);
@@ -258,7 +260,7 @@ async fn exact_states(fixture: &Fixture) {
     decline(&state, &agent, SPACE, &second.details.id).await;
     let latest = decision_nth(fixture, &second.details.id, 2).await;
     let targets = [target(&second, voided), target(&second, latest)];
-    let states = read_not_me_states(&fixture.database, tenant, reader, &targets)
+    let states = read_not_me_states(&fixture.database, tenant, reader, &targets, settings)
         .await
         .unwrap();
     assert_state(
@@ -356,14 +358,15 @@ async fn assert_other_reader(fixture: &Fixture, request: &PersonRequest, decisio
     let tenant = Uuid::parse_str(&dana.tenant_id).unwrap();
     let reader = Uuid::parse_str(dana.person_id()).unwrap();
     let target = target(request, decision);
-    let states = read_not_me_states(&fixture.database, tenant, reader, &[target])
+    let settings = fixture.state.settings();
+    let states = read_not_me_states(&fixture.database, tenant, reader, &[target], settings)
         .await
         .unwrap();
     assert!(matches!(states[&target], NotMeRead::NotFound));
     super::writes::member(fixture, "dana", SpaceRole::Owner)
         .await
         .unwrap();
-    let states = read_not_me_states(&fixture.database, tenant, reader, &[target])
+    let states = read_not_me_states(&fixture.database, tenant, reader, &[target], settings)
         .await
         .unwrap();
     assert!(matches!(states[&target], NotMeRead::Hidden));
@@ -407,6 +410,7 @@ async fn assert_withdrawn(fixture: &Fixture, state: &LibraryState, agent: &Calle
         Uuid::parse_str(&fixture.person.tenant_id).unwrap(),
         Uuid::parse_str(fixture.person.person_id()).unwrap(),
         &[target],
+        fixture.state.settings(),
     )
     .await
     .unwrap();
@@ -623,7 +627,8 @@ async fn knowledge_states(fixture: &Fixture) {
     ];
     let tenant = Uuid::parse_str(&fixture.person.tenant_id).unwrap();
     let reader = Uuid::parse_str(fixture.person.person_id()).unwrap();
-    let states = read_not_me_states(&fixture.database, tenant, reader, &targets)
+    let settings = fixture.state.settings();
+    let states = read_not_me_states(&fixture.database, tenant, reader, &targets, settings)
         .await
         .unwrap();
     assert_knowledge_states(&states, &targets, fixture.person.person_id());
@@ -636,6 +641,7 @@ async fn knowledge_states(fixture: &Fixture) {
         tenant,
         Uuid::parse_str(dana.person_id()).unwrap(),
         &targets[..1],
+        settings,
     )
     .await
     .unwrap();

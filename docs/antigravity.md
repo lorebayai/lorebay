@@ -1,9 +1,9 @@
 # Use Lorebay with Antigravity
 
-Lorebay's plugin for Antigravity gives an agent the same skill that Claude Code
-and Codex load, and runs hooks around its conversations. The oldest supported
-versions are `agy` 1.6.3, the Antigravity desktop app 2.43.0 and the Antigravity
-IDE 2.10.0. The steps below are for `agy`, the command line, with Python 3.11 or
+Lorebay's plugin for Antigravity gives an agent the same skills that Claude Code
+and Codex load, and runs hooks around its conversations. The hooks run in `agy`,
+the command line, only: where the desktop app or the IDE loads the plugin, they
+do nothing. The oldest supported version is `agy` 1.6.3, with Python 3.11 or
 newer on `PATH`.
 
 ## Install
@@ -39,27 +39,43 @@ SSL_CERT_FILE=/path/to/bundle.pem agy
 
 ## What the plugin does
 
-- A new conversation starts with its session start and its session ID.
-- In `agy` and the desktop app, each Lorebay tool call carries the
-  conversation's session and, when the call names none, its agent. A subagent's
-  calls count as the main conversation's. In the IDE the plugin leaves calls
-  unchanged, and the skill has the agent pass both.
+- A new conversation starts with its session start and its session ID. A
+  conversation the plugin has no record of, such as one begun before the
+  install, gets them at your next message.
+- What arrived for the session, such as answers and suggestions, is added at
+  your next message.
+- Each Lorebay tool call carries the conversation's session and, when the call
+  names none, its agent. A subagent's calls count as the main conversation's.
 - The plugin approves no tool call; Antigravity's own permission checks apply.
 - Joining or working as an agent saves the agent and space for the Git
   repository, or for the folder outside one. Worktrees and subfolders use the
-  repository's entry unless an entry for a folder covers them.
+  repository's entry unless an entry for a folder covers them. A conversation
+  with no folder keeps its choice to itself.
 - While the agent uses tools, the tasks it holds are renewed at most once every
   5 minutes, without delaying a tool.
+- A stop is held when a task the session works on has no checkpoint, once per
+  task every 30 minutes.
 - A hook waits for Lorebay for less than 3 seconds. After a timeout it makes no
   call for 60 seconds, and the agent works on.
 
 `agy` runs no session start when a conversation is resumed or compacted. If the
 agent doesn't fetch it then, ask it to call `get_session_start`.
 
-In Antigravity the plugin adds no arrivals to your prompt, holds no stop, has no
-commands of its own and doesn't give the `lorebay` command line the agent's
-sign-in. New answers and suggestions reach the agent only when it asks Lorebay
-for them, as with `list_arrivals`.
+The plugin doesn't give the `lorebay` command line the agent's sign-in.
+
+## Commands
+
+Type these in `agy`; each answers with one line.
+
+| Command | What it does |
+| --- | --- |
+| `/lorebay:status` | Shows the session's agent, space, org, server, saved entry and last contact |
+| `/lorebay:choose [--agent <agent>] [--space <space>] [--folder]` | Saves the agent or space for the repository, or with `--folder` for this folder |
+| `/lorebay:clear-choice [--folder]` | Removes that saved choice |
+| `/lorebay:stop-reminder [on\|off]` | Shows or sets the stop reminder for the repository or folder |
+
+In a conversation with no folder, the last three say that there is no folder to
+save for.
 
 ## Which sign-in the hooks use
 
@@ -68,9 +84,8 @@ in `~/.gemini/antigravity-cli/mcp_oauth_tokens.json`. They never change that
 file or use its refresh token. An expired access token stays the one they use
 until `agy` renews it, at its next Lorebay call.
 
-When that file holds no sign-in for the address, the hooks look in
-`~/.gemini/antigravity/` and `~/.gemini/antigravity-ide/` and use the unexpired
-one that lasts longest. A file they can't read or understand means no sign-in.
+The hooks never use another app's sign-in. A file they can't read or understand
+means no sign-in.
 
 ## Where files are kept
 

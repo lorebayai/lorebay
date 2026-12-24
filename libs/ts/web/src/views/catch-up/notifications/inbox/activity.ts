@@ -145,7 +145,13 @@ const updateKinds = {
   security: ["Security", "Security"],
 } as const;
 // Only Core renderers that embed the space name unconditionally omit the row's space suffix.
-const spaceNamedKinds = new Set(["space", "task", "knowledge", "comment"]);
+const spaceNamedKinds = new Set([
+  "space",
+  "task",
+  "result",
+  "knowledge",
+  "comment",
+]);
 
 export function listUpdateActivity(update: InboxUpdate, now: number): Activity {
   const known = Object.hasOwn(updateKinds, update.kind)
@@ -160,7 +166,9 @@ export function listUpdateActivity(update: InboxUpdate, now: number): Activity {
     account: account || undefined,
     by: update.agent?.name,
     text: update.text,
-    note: "",
+    // The server's sentence names a task by key only, so a given title leads the row.
+    title: update.record_title ?? undefined,
+    note: update.record_title ? update.text : "",
     kind: known?.[0],
     group:
       known?.[1] ??

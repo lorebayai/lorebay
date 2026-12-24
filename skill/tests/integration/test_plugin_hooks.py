@@ -409,6 +409,17 @@ def _injected_text(output: dict) -> str:
     return step["systemMessage"]["systemMessage"]
 
 
+def _antigravity_turn(env: dict[str, str], conversation: str, folder: Path | None, prompt: str, root: str | None = None, **fields) -> dict:
+    """The hook before a model call; a turn's first one unless `invocationNum` says otherwise."""
+    fields = {"invocationNum": 0, "lastUserInput": prompt, **fields}
+    return _antigravity("PreInvocation", _antigravity_payload(conversation, folder, root=root, **fields), env)
+
+
+def _antigravity_stop(env: dict[str, str], conversation: str, folder: Path | None, root: str | None = None, **fields) -> dict:
+    fields = {"terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "continuationActive": False, **fields}
+    return _antigravity("Stop", _antigravity_payload(conversation, folder, root=root, **fields), env)
+
+
 def _save_antigravity_result(app_dir: Path, conversation: str, step: int, content: str) -> Path:
     path = app_dir / "brain" / conversation / ".system_generated" / "steps" / str(step) / "output.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -737,6 +748,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             for rel, old, new in (
                 ("skill/.antigravity-plugin/plugin.json", '"license"', '"hooks": "./hooks.json", "license"'),
                 ("skill/hooks.json", "session-start antigravity", "session-start"),
+                ("skill/.antigravity-plugin/plugin.json", '"./skills/status"', '"./skills/other"'),
             ):
                 with self.subTest(rel=rel):
                     original = (tmp_root / rel).read_text(encoding="utf-8")
@@ -3235,27 +3247,31 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         self.assertEqual(self._run_every_hook("codex", _setup_codex_env, [{}]), [{}])
 
     def test_antigravity_hooks_never_approve_a_tool_call(self):
-        with _fake_server_ctx(lambda _q, _a, _c: (200, _named_session_start_payload())) as server:
-            for app, changes_call in (("antigravity-cli", True), ("antigravity-ide", False)):
-                with self.subTest(app=app), _hook_tmpdir() as tmp:
-                    root = Path(tmp)
-                    mcp_url = f"http://127.0.0.1:{server.server_address[1]}/{root.name}/mcp/acme"
-                    env, data_dir = _setup_antigravity_env(root, mcp_url, app=app)
-                    sid = str(uuid.uuid4())
+        arrival = {"id": "arr-1", "kind": "answer", "words": "Ok", "at": "2026-12-18T10:00:00Z"}
+        with _fake_server_ctx(
+            lambda _q, _a, _c: (200, _named_session_start_payload()),
+            arrivals_responder=lambda _p, _q, _a, _c: (200, {"items": [arrival]}),
+        ) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            env, _ = _setup_antigravity_env(root, mcp_url)
+            sid = str(uuid.uuid4())
 
-                    def run(event: str, **fields) -> dict:
-                        out = _antigravity(event, _antigravity_payload(sid, root, **fields), env)
-                        self.assertNotIn(out.get("decision"), ("allow", "approve", "auto_approve"))
-                        self.assertFalse(out.keys() & {"allowTool", "permissionOverrides"})
-                        return out
+            def run(event: str, **fields) -> dict:
+                out = _antigravity(event, _antigravity_payload(sid, root, **fields), env)
+                self.assertNotIn(out.get("decision"), ("allow", "approve", "auto_approve"))
+                self.assertFalse(out.keys() & {"allowTool", "permissionOverrides"})
+                return out
 
-                    self.assertIn("injectSteps", run("SessionStart"))
-                    general = _antigravity_call("start_task", {})
-                    for call in (general, {"name": "mcp_lorebay_start_task", "args": {}}):
-                        self.assertEqual("overwrite" in run("PreToolUse", toolCall=call), changes_call)
-                    run("PostToolUse", toolCall=general, error="", result=json.dumps({"task_id": "t-1", "key": "T-1"}))
-                    saved = json.loads(_state_file("antigravity", data_dir, "sessions").read_text(encoding="utf-8"))
-                    self.assertIn("t-1", saved["sessions"][sid]["tasks"])
+            self.assertIn("injectSteps", run("SessionStart"))
+            general = _antigravity_call("start_task", {})
+            for call in (general, {"name": "mcp_lorebay_start_task", "args": {}}):
+                self.assertIn("overwrite", run("PreToolUse", toolCall=call))
+            run("PostToolUse", toolCall=general, error="", result=json.dumps({"task_id": "t-1", "key": "T-1"}))
+            run("PostToolUse", toolCall={"name": "run_command", "args": {}}, error="", result="")
+            self.assertIn("injectSteps", run("PreInvocation", invocationNum=0, lastUserInput="hi"))
+            stopped = run("Stop", terminationReason="NO_TOOL_CALL", fullyIdle=True)
+            self.assertEqual(stopped["decision"], "continue")
 
     def test_upload_file_completion_by_another_session_tracks_and_renews_task(self):
         server = _start_fake_server(
@@ -5120,33 +5136,29 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
             self.assertNotIn("t-1", "".join(p.read_text(encoding="utf-8") for p in data_dir.glob("sessions.json")))
 
-    def test_antigravity_uses_own_sign_in_before_other_apps(self):
+    def test_antigravity_uses_only_own_sign_in(self):
         with _fake_server_ctx(lambda _q, _a, _n: (200, {})) as server, _hook_tmpdir() as tmp:
             root = Path(tmp)
             url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
             env, data_dir = _setup_antigravity_env(root, url)
             gemini = data_dir.parents[2]
-            own, app, ide = (
-                {url: _antigravity_entry(f"tok-{name}", expiry)}
-                for name, expiry in (("own", "2000-01-01T00:00:00Z"), ("app", "2098-01-01T00:00:00Z"), ("ide", "2099-01-01T00:00:00Z"))
-            )
+            for app in ("antigravity", "antigravity-ide"):
+                _write_antigravity_sign_in(gemini / app, {url: _antigravity_entry(f"tok-{app}")})
+            own = {url: _antigravity_entry("tok-own", "2000-01-01T00:00:00Z")}
             elsewhere = {"https://other.lorebay.example.com/mcp/x": _antigravity_entry("tok-x")}
-            unreadable_expiry = {url: _antigravity_entry("tok-bad", "soon")}
             rows = [
-                ("own, though expired", own, app, ide, "tok-own"),
-                ("no own file", None, app, ide, "tok-ide"),
-                ("signed out", {}, ide, app, "tok-ide"),
-                ("own has other servers only", elsewhere, app, None, "tok-app"),
-                ("half written", json.dumps(own)[:-9], app, ide, None),
-                ("unknown shape", {"version": 2}, app, ide, None),
-                ("entry without a token", {url: {"client_id": "c-1"}}, app, ide, None),
-                ("others expired or unreadable", None, own, unreadable_expiry, None),
+                ("own, though expired", own, "tok-own"),
+                ("no own file", None, None),
+                ("signed out", {}, None),
+                ("own has other servers only", elsewhere, None),
+                ("half written", json.dumps(own)[:-9], None),
+                ("unknown shape", {"version": 2}, None),
+                ("entry without a token", {url: {"client_id": "c-1"}}, None),
             ]
             said = []
-            for label, mine, desktop, editor, expected in rows:
+            for label, mine, expected in rows:
                 with self.subTest(label):
-                    for name, content in (("antigravity-cli", mine), ("antigravity", desktop), ("antigravity-ide", editor)):
-                        _write_antigravity_sign_in(gemini / name, content)
+                    _write_antigravity_sign_in(gemini / "antigravity-cli", mine)
                     asked = len(server.state["requests"])
                     said.append(_injected_text(_antigravity("SessionStart", _antigravity_payload(str(uuid.uuid4()), root), env)))
                     sent = [r["auth"] for r in server.state["requests"][asked:]]
@@ -5251,6 +5263,155 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     _write_claude_sign_in(cfg_dir, signed_in, url, "tok-claude-secret")
                     subprocess.run([str(RUN_SH), "renew-session", "claude", "s1", url], env=env, timeout=10.0, check=True)
                     self.assertEqual(len(server.state["claim_renewals_requests"]), sent)
+
+    def test_antigravity_adds_arrivals_once_per_turn(self):
+        arrival = {"id": "arr-1", "kind": "answer", "words": "Ship it", "at": "2026-12-18T10:00:00Z"}
+        with _fake_server_ctx(
+            lambda _q, _a, _n: (200, {}),
+            arrivals_responder=lambda _p, _q, _a, _n: (200, {"items": [arrival]}),
+        ) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            env, data_dir = _setup_antigravity_env(root, mcp_url)
+            sid = str(uuid.uuid4())
+            _seed_session("antigravity", data_dir, sid, mcp_url, agent_id="a-1")
+
+            first = _antigravity_turn(env, sid, root, "hi")
+            later = _antigravity_turn(env, sid, root, "hi", invocationNum=1)
+            subagent = _antigravity_turn(env, str(uuid.uuid4()), root, "hi", root=sid)
+
+            self.assertIn("Ship it", _injected_text(first))
+            self.assertEqual((later, subagent), ({}, {}))
+            self.assertEqual(len(server.state["arrivals_requests"]), 1)
+
+    def test_antigravity_ignores_turn_it_started_itself(self):
+        arrival = {"id": "arr-1", "kind": "answer", "words": "Ship it", "at": "2026-12-18T10:00:00Z"}
+        with _fake_server_ctx(
+            lambda _q, _a, _n: (200, {}),
+            arrivals_responder=lambda _p, _q, _a, _n: (200, {"items": [arrival]}),
+        ) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            env, data_dir = _setup_antigravity_env(root, mcp_url)
+            sid = str(uuid.uuid4())
+            _seed_session("antigravity", data_dir, sid, mcp_url, agent_id="a-1")
+
+            for prompt, reason in (("/lorebay:status", "NO_TOOL_CALL"), ("go on", "USER_CANCELED")):
+                with self.subTest(prompt=prompt):
+                    _antigravity_stop(env, sid, root, terminationReason=reason, fullyIdle=False, lastUserInput=prompt)
+                    self.assertEqual(_antigravity_turn(env, sid, root, prompt), {})
+            self.assertEqual(server.state["arrivals_requests"], [])
+            self.assertIn("Ship it", _injected_text(_antigravity_turn(env, sid, root, "go on")))
+
+            # Once the background work has ended, the same words are the person's again.
+            for idle in (False, True):
+                _antigravity_stop(env, sid, root, fullyIdle=idle, lastUserInput="again")
+            self.assertIn("Ship it", _injected_text(_antigravity_turn(env, sid, root, "again")))
+
+    def test_antigravity_first_turn_without_record_gets_session_start(self):
+        with _fake_server_ctx(lambda _q, _a, _n: (200, _named_session_start_payload())) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            env, _ = _setup_antigravity_env(root, mcp_url)
+            sid = str(uuid.uuid4())
+
+            first = _antigravity_turn(env, sid, root, "hi")
+            second = _antigravity_turn(env, sid, root, "more")
+            down, _ = _setup_antigravity_env(root / "down", "http://127.0.0.1:1/mcp/acme")
+            unreached = _antigravity_turn(down, sid, root, "hi")
+
+            self.assertIn(f"Lorebay session_id: {sid}", _injected_text(first))
+            self.assertIn("Always verify changes before finishing.", _injected_text(first))
+            self.assertEqual(second, {})
+            self.assertEqual(sum(r["path"].endswith("/session-start") for r in server.state["requests"]), 1)
+            self.assertIn(NO_ANSWER_LINE, _injected_text(unreached))
+
+    def test_antigravity_commands_print_their_lines(self):
+        answer = {"agent": {"id": "a-1", "name": "Harbor"}}
+        with _fake_server_ctx(lambda _q, _a, _n: (200, answer)) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            repo = _init_git_repo(root / "repo")
+            env, _ = _setup_antigravity_env(root, f"http://127.0.0.1:{server.server_address[1]}/mcp/acme")
+            sid = str(uuid.uuid4())
+
+            def typed(prompt: str) -> str:
+                return _injected_text(_antigravity_turn(env, sid, repo, prompt))
+
+            self.assertIn(f"Saved Harbor for repository {repo}.", typed("/lorebay:choose --agent a-1"))
+            self.assertRegex(typed("/lorebay:status"), r"Lorebay status: .* · saved for ~/repo · ")
+            self.assertIn(f"Stop reminder is off for {repo}.", typed("/lorebay:stop-reminder off"))
+            cleared = f"Cleared saved choice for repository {repo}; no saved choice applies now."
+            self.assertIn(cleared, typed("/lorebay:clear-choice"))
+            for command, argument in (("choose", "--no"), ("clear-choice", "--no"), ("stop-reminder", "no"), ("status", "no")):
+                with self.subTest(command=command):
+                    self.assertIn(f"Usage: /lorebay:{command}", typed(f"/lorebay:{command} {argument}"))
+
+    def test_antigravity_stop_is_held_once(self):
+        with _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            mcp_url = f"http://127.0.0.1:1/{root.name}/mcp/acme"
+            env, data_dir = _setup_antigravity_env(root, mcp_url)
+            sid = str(uuid.uuid4())
+            _seed_session("antigravity", data_dir, sid, mcp_url, tasks={"t-1": {"key": "T-1", "needs_checkpoint": True}})
+
+            # All before the first hold, so its 30 minutes can't be what lets them through.
+            for label, conversation, fields in (
+                ("continuation", sid, {"continuationActive": True}),
+                ("cancel", sid, {"terminationReason": "USER_CANCELED"}),
+                ("subagent", str(uuid.uuid4()), {}),
+                ("status command", sid, {"lastUserInput": "/lorebay:status"}),
+            ):
+                with self.subTest(label):
+                    self.assertEqual(_antigravity_stop(env, conversation, root, root=sid, **fields), {})
+            held = _antigravity_stop(env, sid, root)
+            again = _antigravity_stop(env, sid, root)
+
+            self.assertEqual(held.get("decision"), "continue")
+            self.assertRegex(held["reason"], r"^T-1 has no checkpoint since \d\d:\d\d\.$")
+            self.assertEqual(again, {})
+
+    def test_antigravity_without_folder_saves_nothing(self):
+        with _hook_tmpdir() as tmp:
+            root = Path(os.path.realpath(tmp))
+            mcp_url = f"http://127.0.0.1:1/{root.name}/mcp/acme"
+            env, data_dir = _setup_antigravity_env(root, mcp_url)
+            sid = str(uuid.uuid4())
+            artifacts = data_dir.parents[1] / "brain" / sid
+            artifacts.mkdir(parents=True)
+            # A lookup from the conversation's own folder would find the home folder's entry.
+            entry = {"agent_id": "a-home", "server": mcp_url, "confirmed": True, "stop_reminder": False}
+            choices = data_dir / "choices.json"
+            choices.write_text(json.dumps({"version": 1, "folders": {str(root): entry}}), encoding="utf-8")
+            _seed_session("antigravity", data_dir, sid, mcp_url, tasks={"t-1": {"key": "T-1", "needs_checkpoint": True}})
+            before = choices.read_bytes()
+            own_folder = {"artifactDirectoryPath": str(artifacts)}
+
+            def typed(prompt: str) -> str:
+                return _injected_text(_antigravity_turn(env, sid, None, prompt, **own_folder))
+
+            self.assertIn(" · no saved choice · ", typed("/lorebay:status"))
+            for command, argument in (("choose", "--agent a-1"), ("clear-choice", ""), ("stop-reminder", "off")):
+                with self.subTest(command=command):
+                    line = f"Lorebay {command}: This conversation has no folder to save for."
+                    self.assertIn(line, typed(f"/lorebay:{command} {argument}"))
+            self.assertEqual(choices.read_bytes(), before)
+            self.assertEqual(_antigravity_stop(env, sid, None, **own_folder).get("decision"), "continue")
+
+    def test_antigravity_hooks_do_nothing_in_other_apps(self):
+        with _fake_server_ctx(lambda _q, _a, _n: (200, _named_session_start_payload())) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            env, data_dir = _setup_antigravity_env(root, mcp_url, app="antigravity")
+            payload = _antigravity_payload(
+                str(uuid.uuid4()), root, toolCall=_antigravity_call("start_task", {}), invocationNum=0,
+                lastUserInput="/lorebay:status", terminationReason="NO_TOOL_CALL", fullyIdle=False,
+            )
+
+            for event in json.loads((SKILL_DIR / "hooks.json").read_text(encoding="utf-8"))["lorebay"]:
+                with self.subTest(event=event):
+                    self.assertEqual(_antigravity(event, payload, env), {})
+
+            self.assertEqual((server.state["user_agents"], list(data_dir.iterdir())), ([], []))
 
 
 if __name__ == "__main__":

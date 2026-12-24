@@ -15,14 +15,13 @@ import {
   type SignUpForm,
 } from "../../server/auth";
 import { readAccountDiscovery } from "../../server/discovery";
-import { getViewer } from "../../server/session";
+import { gate } from "../../server/gate";
 import {
   emailInput,
   passwordRule,
   signUpInput,
 } from "../../views/account/accounts/sign-up/account-validation";
 import {
-  authAccess,
   formFields,
   formText,
   localAuthAction,
@@ -162,7 +161,8 @@ export async function signUpAction(
   };
   const retry = { draft, signUp };
   const discovery = await readAuthPreamble(async () => {
-    if ((await authAccess(route)) && !(setup && (await getViewer())))
+    const access = await gate(route);
+    if (access.kind === "open" && !(setup && access.viewer))
       return readAccountDiscovery();
   });
   if (!discovery)

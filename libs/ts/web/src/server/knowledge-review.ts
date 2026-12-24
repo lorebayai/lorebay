@@ -81,8 +81,28 @@ const canApproveRequest = (req: SpaceRequest) =>
 
 const hidesRule = (req: SpaceRequest) =>
   req.proposals.some(
-    (p) => (p.rule_change || p.new_rule === true) && !canApproveProposal(p),
+    (p) =>
+      p.status === "pending" &&
+      (p.rule_change || p.new_rule === true) &&
+      !canApproveProposal(p),
   );
+
+const harnessOf = (req: SpaceRequest) =>
+  req.asker.kind === "agent" ? req.asker.vendor?.name : undefined;
+
+/** The reader's group in Review, which the bar over the library follows. */
+function readerGroup(
+  req: SpaceRequest,
+  viewerPersonId: string | undefined,
+): ReviewProposal["group"] {
+  if (viewerPersonId && req.waits_on?.id === viewerPersonId) return "you";
+  // As in Core, what reverses an approval is never the reader's own party.
+  const own =
+    (req.asker.kind === "agent" ? req.asker.sponsor : req.asker.id) ===
+      viewerPersonId &&
+    !req.proposals.some((p) => hasOp(p.decisions, "dismiss_knowledge"));
+  return canApproveRequest(req) && !own ? "also" : "agents";
+}
 
 const parentSegments = (path: string | null | undefined) =>
   path ? path.split("/").filter(Boolean).slice(0, -1) : [];
@@ -93,6 +113,19 @@ const leafOf = (path: string | null | undefined) =>
 // Core derives an entry's name from its path's last segment when no name is set.
 const derivedNameOf = (path: string | null | undefined) =>
   deriveFolderName(leafOf(path));
+
+function namesOf(item: KnowledgeProposalItem, baseEntry?: KnowledgeEntry) {
+  const basePath = item.base_path ?? item.target.path;
+  const baseName = item.base_name ?? baseEntry?.name ?? item.target.title;
+  const proposedPath = item.new_path ?? basePath;
+  // Approval derives the name from the proposed path when the name is cleared, or was never set and the path's last segment changes.
+  const nameFollowsPath =
+    item.clear_name === true ||
+    (!item.new_name && proposedPath !== basePath && !item.base_name_explicit);
+  const newName =
+    item.new_name ?? (nameFollowsPath ? derivedNameOf(proposedPath) : baseName);
+  return { basePath, baseName, proposedPath, newName };
+}
 
 const entryRefOf = (item: KnowledgeProposalItem) =>
   item.target.id || item.base_path || item.target.path;
@@ -258,6 +291,61 @@ function proposalTitle(req: SpaceRequest): string {
   );
 }
 
+function waitingBar(
+  t: Translate,
+  rows: readonly SpaceRequest[],
+  viewerPersonId: string | undefined,
+  nowMs: number,
+): Waiting | undefined {
+  const open = rows
+    .map((req) => ({
+      req,
+      group: readerGroup(req, viewerPersonId),
+      left: req.proposals.filter(
+        (p) => p.status === "pending" && !p.outdated && canApproveProposal(p),
+      ),
+    }))
+    .filter(({ left }) => left.length);
+  const mine = open.filter(({ group }) => group === "you");
+  const group = mine.length ? "you" : "also";
+  const shown = mine.length ? mine : open.filter((row) => row.group === "also");
+  const [first] = shown;
+  if (!first) return undefined;
+  const { req } = first;
+  const count = shown.reduce((sum, { left }) => sum + left.length, 0);
+  const oldest = shown
+    .map((row) => row.req.created_at)
+    .reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b));
+  const oneAsker = shown.every((row) => row.req.asker.id === req.asker.id);
+  const onePerson = shown.every(
+    (row) => row.req.waits_on?.id === req.waits_on?.id,
+  );
+  const [last] = first.left;
+  return {
+    group,
+    count,
+    age: ageAndHours(t, oldest, nowMs).age,
+    ...(count === 1 && last
+      ? {
+          entry:
+            req.proposals.length > 1
+              ? namesOf(last).newName
+              : proposalTitle(req),
+        }
+      : {}),
+    ...(oneAsker
+      ? {
+          actor: req.requester_agent_name ?? req.requested_by,
+          agent: Boolean(req.requester_agent_name),
+          harness: harnessOf(req),
+        }
+      : {}),
+    ...(group === "also" && onePerson && req.waits_on
+      ? { waitsOn: req.waits_on.name }
+      : {}),
+  };
+}
+
 async function safeGet<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try {
     return await fn();
@@ -302,18 +390,7 @@ export async function readKnowledgeReviewData({
   );
   const nowMs = Date.now();
   const proposalRows = pending.filter(isKnowledgeRequest);
-  const waitingRow = proposalRows.find(
-    (req) =>
-      (viewerPersonId && req.waits_on?.id === viewerPersonId) ||
-      req.proposals.some(canApproveProposal),
-  );
-  const waiting: Waiting | undefined = waitingRow && {
-    title: proposalTitle(waitingRow),
-    age: ageAndHours(t, waitingRow.created_at, nowMs).age,
-    actor: waitingRow.requester_agent_name ?? waitingRow.requested_by,
-    agent: Boolean(waitingRow.requester_agent_name),
-    harness: waitingRow.asker?.vendor?.name,
-  };
+  const waiting = waitingBar(t, proposalRows, viewerPersonId, nowMs);
   const hiddenRules = proposalRows.filter(hidesRule).length;
   const otherWaits = proposalRows
     .filter(
@@ -446,18 +523,10 @@ export async function readKnowledgeReviewData({
       const baseContent = baseEntry?.content ?? "";
       const bodyChanged =
         item.new_content !== undefined && item.new_content !== baseContent;
-      const basePath = item.base_path ?? item.target.path;
-      const baseName = item.base_name ?? baseEntry?.name ?? item.target.title;
-      const proposedPath = item.new_path ?? basePath;
-      // Approval derives the name from the proposed path when the name is cleared, or was never set and the path's last segment changes.
-      const nameFollowsPath =
-        item.clear_name === true ||
-        (!item.new_name &&
-          proposedPath !== basePath &&
-          !item.base_name_explicit);
-      const newName =
-        item.new_name ??
-        (nameFollowsPath ? derivedNameOf(proposedPath) : baseName);
+      const { basePath, baseName, proposedPath, newName } = namesOf(
+        item,
+        baseEntry,
+      );
       const renamed = newName !== baseName;
       const kind = changeKindOf(item, bodyChanged, renamed);
       const baseLeaf = leafOf(basePath);
@@ -552,6 +621,9 @@ export async function readKnowledgeReviewData({
         revision: String(item.revision),
         // A Rule change takes a step-up, and this server offers none.
         ...(item.rule_change ? { unapprovable: true } : {}),
+        ...(item.status === "pending" && !canApproveProposal(item)
+          ? { noApproveDecision: true }
+          : {}),
       };
     });
     const person = req.requester_agent_name
@@ -568,16 +640,11 @@ export async function readKnowledgeReviewData({
       age,
       hours,
       agent: req.requester_agent_name ?? req.requested_by,
-      harness: req.asker?.vendor?.name,
+      harness: harnessOf(req),
       sponsor: req.requested_by,
       ...(person ? { person } : {}),
       rationale: first?.rationale ?? "",
-      group:
-        viewerPersonId && req.waits_on?.id === viewerPersonId
-          ? "you"
-          : canApprove
-            ? "also"
-            : "agents",
+      group: readerGroup(req, viewerPersonId),
       changes,
       ...(condition ? { condition } : {}),
       ...(withdrawal ? { withdrawal } : {}),
@@ -597,8 +664,7 @@ export async function readKnowledgeReviewData({
         .filter(
           (req) =>
             req.status === "pending" &&
-            !!viewerPersonId &&
-            req.waits_on?.id === viewerPersonId,
+            readerGroup(req, viewerPersonId) === "you",
         )
         .map((req) => [req.key ?? req.id, req.id]),
     ),

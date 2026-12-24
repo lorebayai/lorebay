@@ -16,6 +16,7 @@ use super::key::{KeyKind, format_key};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::stored::{require_stored_id, stored_time};
 use super::task_access::{TaskAction, check_task};
+use super::turned_down::TurnedDown;
 use super::{
     AGENT_FILE_NAME_MAX_BYTES, AgentFile, AgentFileError, AgentFileSummary, AgentFileTextError,
     LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE, LinkRole, TaskTarget,
@@ -311,7 +312,9 @@ pub async fn read_linked_agent_file(
                 .map_err(|error| unknown_file(error.into()))?;
                 super::agent_file_stores::resolve_file_version(handle.transaction(), &row, None)
                     .await?;
-                build_link_outcome(
+                let turned_down = TurnedDown::load(handle.transaction(), from_ref(&row)).await?;
+                let id = row.id;
+                let mut outcome = build_link_outcome(
                     handle.transaction(),
                     &caller.tenant_id,
                     row,
@@ -321,7 +324,9 @@ pub async fn read_linked_agent_file(
                         created: false,
                     },
                 )
-                .await
+                .await?;
+                turned_down.mark(id, &mut outcome.file);
+                Ok(outcome)
             },
         )
         .await

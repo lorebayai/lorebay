@@ -3,11 +3,11 @@ import { z } from "zod";
 
 import type {
   FileGroup,
+  LatestResultAnswer,
   LinkAudience,
   listSpaceFiles,
   SpaceFileSummary,
 } from "../../api/files";
-import type { TaskDetail, TaskSummary } from "../../api/tasks";
 import { matchRoute, routePath } from "../../routes";
 import type { FileActor } from "../../views/spaces/files/file-view/file-record";
 import {
@@ -187,49 +187,16 @@ export function spaceFileDownloadHref(
   return `${base.replace(/\/+$/u, "")}/web/downloads/${encodeURIComponent(fileId)}?${params.toString()}`;
 }
 
-export const latestResultsMaxSlots = 5;
-
-export interface TaskDelivery {
-  readonly review:
-    "to-review" | "delivered" | "accepted" | "returned" | "declined";
-  readonly deliveredAt: string;
-  readonly waitsOnId?: string;
-}
-
-export function deliveryTimeMs(
-  delivery: Pick<TaskDelivery, "deliveredAt">,
-): number {
-  const ms = Date.parse(delivery.deliveredAt);
-  return Number.isFinite(ms) ? ms : 0;
-}
-
-export function taskDeliveryFromRecord(
-  task: Pick<
-    TaskSummary,
-    "state" | "group" | "review" | "review_request" | "state_changed_at"
-  > & { readonly ended_at?: string | null },
-): TaskDelivery | undefined {
-  const deliveredAt = task.ended_at ?? task.state_changed_at;
-  if (task.group === "to_review") {
-    return {
-      review: "to-review",
-      deliveredAt: task.state_changed_at,
-      waitsOnId: task.review_request?.waits_on?.id ?? undefined,
-    };
-  }
-  if (task.review === "accepted") {
-    return { review: "accepted", deliveredAt };
-  }
-  if (task.review === "changes_requested") {
-    return { review: "returned", deliveredAt: task.state_changed_at };
-  }
-  if (task.review === "declined") {
-    return { review: "declined", deliveredAt: task.state_changed_at };
-  }
-  if (task.state === "done") {
-    return { review: "delivered", deliveredAt };
-  }
-  return undefined;
+/** What a latest result's card says of its review. */
+export function resultState({
+  review,
+  to_review: toReview,
+}: Pick<LatestResultAnswer, "review" | "to_review">) {
+  if (toReview) return "to-review" as const;
+  if (review === "accepted") return "accepted" as const;
+  return review === "changes_requested"
+    ? ("returned" as const)
+    : ("delivered" as const);
 }
 
 export function duplicateStoredFileNames(
@@ -289,42 +256,6 @@ export function spaceFileTargetPath(
     !canRoundTripFilePath(file.name)
     ? file.key
     : file.name;
-}
-
-export type LatestDelivery = TaskDelivery & {
-  task: FileGroup["task"];
-  file: Pick<
-    SpaceFileSummary,
-    "id" | "key" | "title" | "size" | "agent_name"
-  > & {
-    kind: string;
-    version: number;
-  };
-};
-
-export function latestDelivery(task: TaskDetail): LatestDelivery | undefined {
-  const saved = task.results?.items.find(({ version }) => version > 0);
-  if (!saved) return;
-  const delivery =
-    taskDeliveryFromRecord(task) ??
-    ({
-      review: "delivered",
-      deliveredAt: saved.created_at,
-    } as const);
-  const file = saved.result.deliverables.find(
-    (item) =>
-      "id" in item &&
-      item.role === "requested" &&
-      !item.link &&
-      item.version !== undefined,
-  );
-  if (!file || !("id" in file) || file.version === undefined) return;
-  const { id, key, title, size, kind, agent_name, version } = file;
-  return {
-    ...delivery,
-    task: { task_id: task.task_id, key: task.key, title: task.title },
-    file: { id, key, title, size, kind, agent_name, version },
-  };
 }
 
 export function countFileItems(

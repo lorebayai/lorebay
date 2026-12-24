@@ -624,6 +624,7 @@ async fn write_task(
     let task_id = arguments.string("task_id")?;
     let call = arguments.write_call(caller, operation, target(&task_id));
     match write_once(state, call, async |context| {
+        // Inline, these futures overflow a 2 MiB worker stack in debug builds.
         let read = Box::pin(write(context, target(&task_id))).await?;
         let id = task_record(read.read.task.task_id.expose())?;
         Ok::<_, ToolError>((read, recorded(id)))

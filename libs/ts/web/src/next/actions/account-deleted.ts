@@ -1,14 +1,9 @@
 "use server";
 
 import { signOutAction } from "./shell";
-import {
-  authAccess,
-  readAuthPreamble,
-  type AuthState,
-} from "../auth/auth-action";
+import type { AuthState } from "../auth/auth-action";
 
+// Signing out takes no gate: it clears the cookies whatever the release draws.
 export async function continueAfterDeletionAction(): Promise<AuthState> {
-  if (await readAuthPreamble(() => authAccess("account_deleted")))
-    await signOutAction();
-  return { ok: false, code: "unavailable" };
+  return signOutAction();
 }

@@ -6,8 +6,8 @@ use chrono::{DateTime, Utc};
 use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior,
-    LockType, Order, Query, SelectStatement, SimpleExpr, WindowStatement,
+    Alias, Asterisk, CaseStatement, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, IntoCondition,
+    LockBehavior, LockType, Order, Query, SelectStatement, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -23,11 +23,14 @@ use super::request_hold::{
 };
 use super::space::addressable_space;
 use super::{
-    DepartureSpaces, NameKind, SearchNameRepository, TaskBlockerRepository, TaskKnowledgeRepository,
+    DepartureSpaces, NameKind, RESULT_BATCH, SearchNameRepository, TaskBlockerRepository,
+    TaskKnowledgeRepository,
 };
 use crate::domain::id::decode_task_id;
 use crate::domain::stored::{stored_id, stored_time};
-use crate::domain::{GroupPosition, GroupQuery, LapseCursor, TaskGroup};
+use crate::domain::{
+    GroupPosition, GroupQuery, LapseCursor, TaskGroup, TaskReviewState, TaskState,
+};
 use crate::entity::space_person_request as request;
 use crate::entity::space_task::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{space, space_hold as hold};
@@ -396,6 +399,41 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    /// Those of these tasks that are canceled or whose latest result is declined, with that
+    /// result's verdict.
+    pub async fn turned_down(&self, ids: &[Uuid]) -> Result<Vec<(Uuid, Option<String>)>, DbErr> {
+        let latest = Relation::SpaceTaskResult
+            .def()
+            .on_condition(|task, result| {
+                Expr::col((result, task_result::Column::Version))
+                    .equals((task, Column::ResultVersion))
+                    .into_condition()
+            });
+        let mut rows = Vec::new();
+        for chunk in super::unique_uuids(ids).chunks(RESULT_BATCH) {
+            rows.extend(
+                self.query()
+                    .select_only()
+                    .column(Column::Id)
+                    .column(task_result::Column::ReviewState)
+                    .join(JoinType::LeftJoin, latest.clone())
+                    .filter(Column::Id.is_in(chunk.iter().copied()))
+                    .filter(
+                        Condition::any()
+                            .add(Column::State.eq(TaskState::Canceled.as_str()))
+                            .add(
+                                task_result::Column::ReviewState
+                                    .eq(TaskReviewState::Declined.as_str()),
+                            ),
+                    )
+                    .into_tuple::<(Uuid, Option<String>)>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn lock_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
         self.lock_ids_with(ids, LockType::NoKeyUpdate).await?;
         Ok(())
@@ -422,7 +460,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     async fn lock_ids_with(&self, ids: &[Uuid], lock: LockType) -> Result<Vec<Model>, DbErr> {
         let unique = super::unique_uuids(ids);
         let mut rows = Vec::new();
-        for chunk in unique.chunks(super::RESULT_BATCH) {
+        for chunk in unique.chunks(RESULT_BATCH) {
             let mut query = self
                 .query()
                 .filter(Column::Id.is_in(chunk.iter().copied()))
@@ -456,7 +494,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .into_iter()
             .collect();
         let mut rows = Vec::new();
-        for chunk in unique.chunks(super::RESULT_BATCH) {
+        for chunk in unique.chunks(RESULT_BATCH) {
             rows.extend(
                 self.query()
                     .filter(Column::Id.is_in(chunk.iter().copied()))
@@ -502,7 +540,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     pub async fn open_child_ids(&self, parents: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
         let unique = super::unique_uuids(parents);
         let mut rows = Vec::new();
-        for chunk in unique.chunks(super::RESULT_BATCH) {
+        for chunk in unique.chunks(RESULT_BATCH) {
             rows.extend(
                 Entity::find()
                     .select_only()

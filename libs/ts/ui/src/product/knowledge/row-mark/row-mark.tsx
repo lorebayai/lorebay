@@ -11,8 +11,8 @@ const marks = [
   {
     id: "review",
     label: "Review",
-    singular: "change waiting on you",
-    plural: "changes waiting on you",
+    singular: "change to review",
+    plural: "changes to review",
     tone: "info",
   },
   {

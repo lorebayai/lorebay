@@ -1153,6 +1153,8 @@ pub(crate) struct AgentFileResponse {
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ApiFileVersionState {
+    Canceled,
+    Declined,
     Draft,
     Final,
     Superseded,
@@ -1161,6 +1163,8 @@ pub(crate) enum ApiFileVersionState {
 impl From<lorebay_core::FileVersionState> for ApiFileVersionState {
     fn from(state: lorebay_core::FileVersionState) -> Self {
         match state {
+            lorebay_core::FileVersionState::Canceled => Self::Canceled,
+            lorebay_core::FileVersionState::Declined => Self::Declined,
             lorebay_core::FileVersionState::Draft => Self::Draft,
             lorebay_core::FileVersionState::Final => Self::Final,
             lorebay_core::FileVersionState::Superseded => Self::Superseded,
@@ -2025,6 +2029,8 @@ pub(crate) struct TaskWaitingRequestResponse {
     #[schema(required = true)]
     waits_on: Option<TaskWaitingPersonResponse>,
     asked_at: ApiTime,
+    #[schema(required = true)]
+    short_link: Option<String>,
 }
 
 impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
@@ -2034,6 +2040,7 @@ impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
             key: request.key,
             kind: request.kind,
             asked_at: request.asked_at,
+            short_link: request.short_link,
             waits_on: request.waits_on.map(|person| TaskWaitingPersonResponse {
                 id: person.id,
                 name: person.name,

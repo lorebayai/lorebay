@@ -20,6 +20,7 @@ use super::request_not_me::{
     check_reopened_waiter, not_me_space, reopen_parent, reopened_proposal,
 };
 use super::request_relays::{RelayAct, RelayTarget, relay_gate, relay_words};
+use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{READ_ROLES, check_space};
 use super::stored::{require_stored_id, stored_time};
 use super::time::now_millis;
@@ -490,9 +491,10 @@ async fn open_reversal(
     context: &TakeBackContext,
 ) -> Result<request::Model, PersonRequestError> {
     let relay = &context.relay;
+    let link_token = reserve_link_token(write.transaction(), LinkKind::Request).await?;
     let mut parent = new_parent(
         (&caller.tenant_id, &relay.person_id.to_string(), None),
-        &relay.space_id.to_string(),
+        (&relay.space_id.to_string(), link_token),
         None,
         Some(relay.person_id),
         write.now_millis()?,

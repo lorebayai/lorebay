@@ -32,6 +32,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+tower.workspace = true
 tracing.workspace = true
 typed-builder.workspace = true
 utoipa.workspace = true
