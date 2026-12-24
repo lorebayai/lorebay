@@ -130,6 +130,21 @@ Stories in Storybook
 - No space yet · Connect your AI to an organization
 - No space yet · Connect your AI to an organization on a phone
 
+## Invitation waiting
+
+Where the server shows a banner, such as a waiting invitation, Home draws it
+above its content, in its `inboxBanner` place, and the Connect your AI card
+stays away. In no space, Create a space or Browse is then a secondary button. In
+the person's own namespace with no space and no card, the server's own content
+may follow below, in its `homeEmpty` place.
+
+Stories in Storybook
+
+- Invitation waiting
+- Invitation waiting on a phone
+- No space yet · Invitation waiting
+- No space yet · Invitation waiting on a phone
+
 ## Phone, Home
 
 The heading and compact widgets follow the single ordered layout under

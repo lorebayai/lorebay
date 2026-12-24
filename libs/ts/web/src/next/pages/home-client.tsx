@@ -108,6 +108,10 @@ export interface HomeClientProps {
   owner?: { name: string; username: string };
   /** What a person in no space starts at, where it applies. */
   connect?: Connect;
+  /** The Host's banner, such as a waiting invitation. */
+  inboxBanner?: ReactNode;
+  /** The Host's content below a personal Home with no card. */
+  homeEmpty?: ReactNode;
   /** The server's line under the Connect your AI card. */
   inboxEmpty?: ReactNode;
 }
@@ -207,6 +211,8 @@ export function HomeClient({
   canBrowseSpaces,
   owner,
   connect,
+  inboxBanner,
+  homeEmpty,
   inboxEmpty,
 }: HomeClientProps) {
   const frameContext = useContext(FrameContext);
@@ -493,6 +499,8 @@ export function HomeClient({
       }}
       phone={phone}
       mode={mode}
+      inboxBanner={inboxBanner}
+      homeEmpty={homeEmpty}
       emptyCard={
         connect && (
           <ConnectAi

@@ -79,6 +79,8 @@ export const states = {
   "personal-empty": "Personal namespace · No space",
   "connect-ai": "No space yet · Connect your AI",
   "connect-ai-org": "No space yet · Connect your AI to an organization",
+  invited: "Invitation waiting",
+  "invited-personal": "No space yet · Invitation waiting",
 
   suggested: "Suggested template",
   "suggested-widget": "Suggested widget",

@@ -28,6 +28,8 @@ export type PersonalLandingProps = PersonalLandingState & {
   frame?: Omit<AppFrameProps, "children" | "area">;
   /** Stands in place of the offer to create a space. */
   emptyCard?: ReactNode;
+  /** The Host's banner, such as a waiting invitation, above the page's content. */
+  inboxBanner?: ReactNode;
   homeEmpty?: ReactNode;
   spacesTabEmpty?: ReactNode;
 };

@@ -226,6 +226,8 @@ export interface HomePageViewProps {
   homeEmpty?: ReactNode;
   /** For a person in no space, in place of the page's own next step. */
   emptyCard?: ReactNode;
+  /** The Host's banner, such as a waiting invitation, above the page's content. */
+  inboxBanner?: ReactNode;
   /** Kinds this server serves; the others are neither drawn nor offered. */
   offered?: (kind: WidgetKind) => boolean;
 }
@@ -648,6 +650,7 @@ function HomePageContent({
   setupCardLine,
   homeEmpty,
   emptyCard,
+  inboxBanner,
   offered,
   actionError,
   setActionError,
@@ -2104,10 +2107,12 @@ function HomePageContent({
             webBase={base}
             homeEmpty={homeEmpty}
             emptyCard={emptyCard}
+            inboxBanner={inboxBanner}
           />
         ) : failed ? (
           <>
             <PageHeader title="Home" />
+            {inboxBanner}
             {saveNotice}
             <PageListState
               title="Home couldn’t load"
@@ -2235,6 +2240,8 @@ function HomePageContent({
               </OfflineNotice>
             )}
 
+            {inboxBanner}
+
             {(notices?.setup ||
               (notices?.template &&
                 isReleased("template_suggestions", navigation.released))) && (
@@ -2320,7 +2327,8 @@ function HomePageContent({
                   actionContent={
                     canBrowseSpaces && namespaceHref && namespaceName ? (
                       <Button
-                        variant="primary"
+                        // The banner holds the view's one primary action.
+                        variant={inboxBanner ? "secondary" : "primary"}
                         size="lg"
                         render={<a href={namespaceHref} />}
                         onClick={(event) => {

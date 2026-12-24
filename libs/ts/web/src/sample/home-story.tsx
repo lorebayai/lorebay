@@ -263,7 +263,8 @@ function accountMode(state: State): HomeMode {
     ["no-space", "ask-owner", "ask-long-name", "connect-ai-org"].includes(state)
   )
     return "no-space";
-  if (state === "personal-empty" || state === "connect-ai") return "personal";
+  if (["personal-empty", "connect-ai", "invited-personal"].includes(state))
+    return "personal";
   if (state === "unknown-address") return "unknown";
   if (state === "forbidden-address") return "no-access";
   return "ready";
@@ -707,6 +708,16 @@ function HomeScenario({
             username: "jordan",
           }),
         }
+      }
+      inboxBanner={
+        (state === "invited" || state === "invited-personal") && (
+          <SlotPlaceholder name="inboxBanner" layout="block" />
+        )
+      }
+      homeEmpty={
+        state === "invited-personal" && (
+          <SlotPlaceholder name="homeEmpty" layout="block" />
+        )
       }
       emptyCard={
         state === "connect-ai" || state === "connect-ai-org" ? (

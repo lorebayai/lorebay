@@ -5,6 +5,7 @@ import { createHomeLayout, getHomeLayout } from "../../api/home";
 import { listPeople } from "../../api/people";
 import { isMemberSpace } from "../../api/spaces";
 import { isReleased } from "../../capabilities";
+import type { HostContext } from "../../host";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
@@ -71,16 +72,12 @@ async function readContact(address: string, namespace: string) {
   return admin && { name: admin.name, username: admin.username };
 }
 
-/** The card a person in no space starts at, with the Host's line; an invitation comes first. */
-async function readStart(address: string, namespace: PageNamespace) {
-  const ctx = slotContext(
-    await readDiscovery(),
-    namespace,
-    null,
-    await getLocale(),
-  );
-  // A Host's banner may resolve to nothing, so only the resolved value says whether one shows.
-  if (filled(await host.slots.inboxBanner?.(ctx))) return undefined;
+/** The card a person in no space starts at, with the Host's line. */
+async function readStart(
+  address: string,
+  namespace: PageNamespace,
+  ctx: HostContext,
+) {
   const connect = await readConnect(address, namespace);
   return (
     connect && {
@@ -132,8 +129,20 @@ async function readPage(address: string) {
     mode === "no-space" && !directory.length
       ? await readContact(address, namespace.slug)
       : undefined;
+  const ctx = slotContext(
+    await readDiscovery(),
+    namespace,
+    null,
+    await getLocale(),
+  );
+  // A Host's banner may resolve to nothing, so only the resolved value says whether one shows.
+  const banner = await host.slots.inboxBanner?.(ctx);
+  const inboxBanner = filled(banner) ? banner : undefined;
+  // An invitation comes first, so the card stays away while the banner shows.
   const start =
-    mode === "ready" ? undefined : await readStart(address, namespace);
+    mode === "ready" || inboxBanner
+      ? undefined
+      : await readStart(address, namespace, ctx);
   return {
     namespace: {
       id: namespace.id,
@@ -153,6 +162,9 @@ async function readPage(address: string) {
     canBrowseSpaces:
       directory.length > 0 && isReleased("namespace_page", frame.released),
     owner,
+    inboxBanner,
+    homeEmpty:
+      mode === "personal" && !start ? host.slots.homeEmpty?.(ctx) : undefined,
     ...start,
   };
 }
