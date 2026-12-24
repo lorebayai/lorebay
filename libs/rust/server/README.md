@@ -78,7 +78,7 @@ moon run root:entities-check-server
 Public answers 404 to `…/preview[/text|/listing]` and
 `…/preview-grants[/renewals]`; Public `/previews/…` carries no `exit_code`.
 
-`ServerConfig::load(&SectionSources)` loads and checks the sectioned config, reporting every problem together (`ServerConfig::check` accepts a caller's `Group`).
+`ServerConfig::load` and `ServerConfig::check(&mut Group)` report all problems.
 Builder entry points refuse non-HTTPS bases outside loopback, unreserved first
 segments and overlapping bases (except root web) before directory or database effects.
 Duplicate job or lease keys among known jobs are refused before setup; collisions

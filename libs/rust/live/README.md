@@ -45,7 +45,9 @@ Open streams with the page's scopes and a `ScopeCheck`. For a live view,
 supply the object ID and the viewer's person ID. Set `StreamScopes::read_age`
 to the age of the page's read, and the stream first sends what the hub heard
 since then, or one resync when the read is older than what the hub remembers.
-`Config::check` checks replay settings and builds `Replay`; `Hub::start_with_revisions` takes `Replay` and `Hub::start` uses `Replay::default()`.
+`Config::check` checks replay settings and builds `Replay`;
+`Hub::start_with_revisions` takes `Replay` and `Hub::start` uses
+`Replay::default()`.
 Use `LiveStream::into_sse` to serve authorized hints and resync events as
 server-sent events. A hint names one scope and includes the zero-based `at`
 for a switcher space. A resync lists unique authorized scope names, with one
