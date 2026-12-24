@@ -52,6 +52,17 @@ impl Team {
         })
     }
 
+    async fn space(&self, name: &str) -> Result<SpaceJoinPrompt> {
+        let owner = token_caller(&self.auth, token(&self.alice)?, "org-a").await?;
+        let space = create_space_as_owner(
+            &self.auth.library,
+            &owner,
+            NewSpace::new(name.into(), None)?,
+        )
+        .await?;
+        Ok(get_space_join_prompt(&self.auth.library, &owner, &space.id).await?)
+    }
+
     async fn chat(&self, person: &Value, prompt: &SpaceJoinPrompt, name: &str) -> Result<Chat> {
         let tool = connection(&self.auth, token(person)?, &format!("{name} tool")).await?;
         seed_joined_agent(&self.auth, prompt, &tool, name).await?;
@@ -75,6 +86,27 @@ impl Team {
         self.harness.clock.set(self.now);
         Ok(task.key)
     }
+}
+
+/// What an agent reads on its first work in another space.
+async fn switch_to(team: &Team, caller: &Caller, space: &str) -> Result<Value> {
+    let delivery = deliver_session(
+        &team.auth.library,
+        caller,
+        CallTarget::Space(space),
+        DeliveryRequest::builder()
+            .mode(DeliveryMode::Ordinary)
+            .selection(DeliveryAgentSource::Implicit)
+            .session(Some("later chat".to_owned()))
+            .build(),
+    )
+    .await?;
+    let Some(SessionDelivery::Context(context)) = delivery else {
+        anyhow::bail!("expected the space's context, got {delivery:?}");
+    };
+    let answer =
+        space_context_response(*context).map_err(|problem| anyhow::anyhow!("{problem:?}"))?;
+    Ok(serde_json::to_value(answer)?)
 }
 
 fn titles(response: &Value) -> Result<Vec<&Value>> {
@@ -201,14 +233,7 @@ async fn session_start_names_no_other_agent_task_to_posting_sign_in() -> Result<
 async fn switching_space_names_what_other_agents_hold_there() -> Result<()> {
     with_database(async |db| {
         let team = Team::new(db, &["alice"]).await?;
-        let owner = token_caller(&team.auth, token(&team.alice)?, "org-a").await?;
-        let events = create_space_as_owner(
-            &team.auth.library,
-            &owner,
-            NewSpace::new("Events".into(), None)?,
-        )
-        .await?;
-        let events = get_space_join_prompt(&team.auth.library, &owner, &events.id).await?;
+        let events = team.space("Events").await?;
         let claude = team.chat(&team.alice, &team.prompt, "Claude Code").await?;
         let codex = team.chat(&team.alice, &team.prompt, "Codex").await?;
         seed_joined_agent(&team.auth, &events, &claude.tool, "Claude Code").await?;
@@ -219,30 +244,83 @@ async fn switching_space_names_what_other_agents_hold_there() -> Result<()> {
         team.task_started(&claude, &events.space.id, title, 11)
             .await?;
 
-        let delivery = deliver_session(
-            &team.auth.library,
-            &codex.caller,
-            CallTarget::Space(&events.space.id),
-            DeliveryRequest::builder()
-                .mode(DeliveryMode::Ordinary)
-                .selection(DeliveryAgentSource::Implicit)
-                .session(Some("later chat".to_owned()))
-                .build(),
-        )
-        .await?;
+        let response = switch_to(&team, &codex.caller, &events.space.id).await?;
 
-        let Some(SessionDelivery::Context(context)) = delivery else {
-            anyhow::bail!("expected the space's context, got {delivery:?}");
-        };
-        let answer =
-            space_context_response(*context).map_err(|problem| anyhow::anyhow!("{problem:?}"))?;
-        let response = serde_json::to_value(answer)?;
         assert_eq!(titles(&response)?, [&json!(title)]);
         let text = response["text"].as_str().context("text")?;
         assert!(
             text.contains("Your person's other agents in Events:"),
             "{text}"
         );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn other_agent_tasks_stay_out_of_unjoined_space_and_posting_switch() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db, &["alice"]).await?;
+        let events = team.space("Events").await?;
+        let tool = connection(&team.auth, token(&team.alice)?, "Workbench").await?;
+        seed_joined_agent(&team.auth, &team.prompt, &tool, "Harbor").await?;
+        seed_joined_agent(&team.auth, &events, &tool, "Harbor").await?;
+        let claude = team.chat(&team.alice, &team.prompt, "Claude Code").await?;
+        seed_joined_agent(&team.auth, &events, &claude.tool, "Claude Code").await?;
+        let codex = team.chat(&team.alice, &team.prompt, "Codex").await?;
+        let title = "Book van for the christening";
+        team.task_started(&claude, &events.space.id, title, 11)
+            .await?;
+        let posting = connect_posting_sign_in(&team.auth, &team.alice, &team.prompt).await?;
+        let poster = resolve_agent(&team.parts, token(&posting)?)
+            .await?
+            .context("posting caller")?;
+
+        let here = start(&team.auth, token(&codex.tool)?, "").await?;
+        let there = start_query(
+            &team.auth,
+            token(&codex.tool)?,
+            &format!("?space={}", events.space.id),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        let switched = switch_to(&team, &poster, &events.space.id).await?;
+
+        assert!(here.get("other_agent_tasks").is_none(), "{here}");
+        assert!(switched.get("other_agent_tasks").is_none(), "{switched}");
+        for response in [here, there, switched] {
+            assert!(!response.to_string().contains(title), "{response}");
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn session_start_keeps_own_tasks_within_plugin_cut() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db, &["alice"]).await?;
+        let claude = team.chat(&team.alice, &team.prompt, "Claude Code").await?;
+        let codex = team.chat(&team.alice, &team.prompt, "Codex").await?;
+        let space = &team.prompt.space.id;
+        for number in 1..=5 {
+            let title = format!("Other job {number}");
+            team.task_started(&claude, space, &title, number).await?;
+        }
+        for number in 1..=30 {
+            let title = format!("Own job {number}");
+            team.task_started(&codex, space, &title, number).await?;
+        }
+
+        let response = start(&team.auth, token(&codex.tool)?, "").await?;
+
+        // The plugin adds " (task_id: <id>)" to every line and cuts past 1,999 bytes.
+        let listed =
+            response["tasks"].as_array().context("own tasks")?.len() + titles(&response)?.len();
+        let text = response["text"].as_str().context("text")?;
+        let tasks = text.split("\n\n").find(|part| part.contains("Own job"));
+        let drawn = tasks.context("the tasks part")?.len() + 38 * listed;
+        assert!(drawn <= 1999, "{drawn} bytes");
         Ok(())
     })
     .await

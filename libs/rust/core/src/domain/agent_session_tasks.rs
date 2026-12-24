@@ -44,15 +44,15 @@ pub struct AgentSessionTasks {
 }
 
 /// The newest tasks the person's other agents hold open in one space, and how many more there are.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct OtherAgentTasks {
     pub items: Vec<OtherAgentTask>,
     pub more: u64,
-    #[serde(skip)]
-    space_name: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct OtherAgentTask {
     pub task_id: Secret<String>,
     pub key: String,
@@ -65,8 +65,13 @@ pub struct OtherAgentTask {
     pub started_at: i64,
     /// How long ago it started, such as "11 minutes ago".
     pub started: String,
-    #[serde(skip)]
-    line: String,
+}
+
+/// The list as read: each task with its line, and the space the heading names.
+struct UnfittedOtherTasks {
+    space_name: String,
+    items: Vec<(OtherAgentTask, String)>,
+    more: u64,
 }
 
 /// Reads the agent's held working and waiting tasks, and those returned or declined that no
@@ -172,8 +177,8 @@ pub(super) async fn add_other_agent_tasks(
 ) -> Result<(), TaskError> {
     let db_now = live_database_now(handle.transaction()).await?;
     let others = read_other_agent_tasks((state, handle), caller, (space, db_now)).await?;
-    if let Some(mut others) = others {
-        let text = fit_other_agent_tasks(&mut others);
+    if let Some(others) = others {
+        let (others, text, _) = fit_other_agent_tasks(others);
         part5.text = Secret::from(format!("{}\n\n{text}", part5.text.expose()));
         part5.other_agent_tasks = Some(others);
     }
@@ -184,7 +189,7 @@ async fn read_other_agent_tasks(
     (state, handle): (&LibraryState, OperationHandle<'_>),
     caller: &Caller,
     (space, db_now): (Uuid, DateTime<Utc>),
-) -> Result<Option<OtherAgentTasks>, TaskError> {
+) -> Result<Option<UnfittedOtherTasks>, TaskError> {
     let agent_id = require_stored_id(caller.agent()?)?;
     let query = NamespaceTaskQuery::builder()
         .tenant_id(caller.tenant_id.as_str())
@@ -219,7 +224,7 @@ async fn read_other_agent_tasks(
         .zip(started)
         .filter_map(|(item, started)| Some(other_agent_task(item.summary, started?, now)))
         .collect();
-    Ok(Some(OtherAgentTasks {
+    Ok(Some(UnfittedOtherTasks {
         more: total.saturating_sub(items.len() as u64),
         items,
         space_name,
@@ -230,7 +235,7 @@ fn other_agent_task(
     summary: TaskSummary,
     started: DateTimeWithTimeZone,
     now: i64,
-) -> OtherAgentTask {
+) -> (OtherAgentTask, String) {
     let started_at = started.timestamp_millis();
     let started = ago(TimeDelta::milliseconds(now - started_at));
     let line = format!(
@@ -240,7 +245,7 @@ fn other_agent_task(
         summary.holder.as_deref().unwrap_or_default(),
         task_status_words(&summary),
     );
-    OtherAgentTask {
+    let task = OtherAgentTask {
         task_id: summary.task_id,
         key: summary.key,
         title: summary.title,
@@ -250,31 +255,37 @@ fn other_agent_task(
         claim: summary.claim,
         started_at,
         started,
-        line,
-    }
+    };
+    (task, line)
 }
 
 /// Words the list, counting what doesn't fit its share of the part with what the limit left out.
-fn fit_other_agent_tasks(others: &mut OtherAgentTasks) -> String {
+/// Also returns the bytes the plugin draws it in.
+fn fit_other_agent_tasks(list: UnfittedOtherTasks) -> (OtherAgentTasks, String, usize) {
+    let total = list.more + list.items.len() as u64;
     let mut lines = vec![format!(
         "Your person's other agents in {}:",
-        others.space_name
+        list.space_name
     )];
-    let total = others.more + others.items.len() as u64;
-    let mut bytes = lines[0].len() + format!("\nand {total} more").len();
-    for item in &others.items {
-        bytes += "\n".len() + plugin_line_bytes(&item.line, &item.task_id);
-        if bytes > OTHER_AGENT_TASKS_TEXT_LIMIT {
+    let mut bytes = lines[0].len();
+    let closing_room = format!("\nand {total} more").len();
+    let mut items = Vec::new();
+    for (item, line) in list.items {
+        let with_item = bytes + "\n".len() + plugin_line_bytes(&line, &item.task_id);
+        if with_item + closing_room >= OTHER_AGENT_TASKS_TEXT_LIMIT {
             break;
         }
-        lines.push(item.line.clone());
+        bytes = with_item;
+        lines.push(line);
+        items.push(item);
     }
-    others.items.truncate(lines.len() - 1);
-    others.more = total - others.items.len() as u64;
-    if others.more > 0 {
-        lines.push(format!("and {} more", others.more));
+    let more = total - items.len() as u64;
+    if more > 0 {
+        let closing = format!("and {more} more");
+        bytes += "\n".len() + closing.len();
+        lines.push(closing);
     }
-    lines.join("\n")
+    (OtherAgentTasks { items, more }, lines.join("\n"), bytes)
 }
 
 /// The plugin adds the ID to each line, then cuts the list at its limit in UTF-8 bytes.
@@ -286,25 +297,25 @@ fn plugin_line_bytes(line: &str, task_id: &Secret<String>) -> usize {
 fn pack_sent_back(
     mut items: Vec<NamespaceTaskSummary>,
     listed: &[Option<&SentBack>],
-    (total, mut others): (u64, Option<OtherAgentTasks>),
+    (total, others): (u64, Option<UnfittedOtherTasks>),
 ) -> AgentSessionTasks {
     for (item, sent) in items.iter_mut().zip(listed) {
         item.summary.review = sent.map(|sent| sent.review);
     }
     // The other agents' list keeps its room, so a full list of the agent's own never hides it.
-    let others_text = others.as_mut().map(fit_other_agent_tasks);
-    let taken = others_text
+    let others = others.map(fit_other_agent_tasks);
+    let taken = others
         .as_ref()
-        .map_or(0, |text| text.len() + "\n".len());
+        .map_or(0, |(_, _, bytes)| bytes + "\n".len());
     let mut part = pack_session_start_tasks(items, total, SESSION_START_TASKS_TEXT_LIMIT - taken);
-    if let Some(text) = others_text {
+    if let Some((others, text, _)) = others {
         let own = take(&mut part.text);
         part.text = if own.is_empty() {
             text
         } else {
             format!("{own}\n{text}")
         };
-        part.other_agent_tasks = others;
+        part.other_agent_tasks = Some(others);
     }
     part.sent_back_arrivals = listed
         .iter()
