@@ -9,6 +9,9 @@ export const CountOfflineNotice = createContext<(() => () => void) | null>(
   null,
 );
 
+/** True where an offline notice stands for a server that is away, not a browser offline. */
+export const ServerAway = createContext(false);
+
 /** The frame's retry while it's offline, for a view that covers the frame's notice. */
 export const FrameOfflineRetry = createContext<(() => void) | null>(null);
 
