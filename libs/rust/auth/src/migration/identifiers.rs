@@ -297,6 +297,7 @@ pub(super) enum SignUpAllowlist {
 
 #[derive(DeriveIden)]
 pub(super) enum SetupLink {
+    AccountId,
     CodeHash,
     CreatedAt,
     Email,

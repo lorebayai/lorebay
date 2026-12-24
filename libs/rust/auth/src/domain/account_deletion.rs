@@ -37,6 +37,7 @@ use crate::repository::device::DeviceRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
+use crate::repository::setup_link::SetupLinkRepository;
 use crate::repository::setup_link_confirm::SetupLinkConfirmRepository;
 use crate::{AuthState, OutsideIdentity};
 
@@ -584,6 +585,11 @@ async fn delete_account_rows(
         connection: transaction,
     }
     .delete_by_account(account_id)
+    .await?;
+    SetupLinkRepository {
+        connection: transaction,
+    }
+    .delete_for_account(account_id)
     .await?;
     accounts.delete(account_id).await
 }

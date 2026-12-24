@@ -10,10 +10,10 @@ use url::Url;
 
 pub use lorebay_auth::hash_password;
 
-/// Serves through the builder until SIGINT or SIGTERM; refuses a users file with no Server admin.
+/// Serves through the builder until SIGINT or SIGTERM; refuses an org set up with no Server admin.
 pub async fn run(config: ServerConfig, command: ServerCommand) -> Result<()> {
     anyhow::ensure!(
-        config.users_file.is_none() || !config.server_admins.is_empty(),
+        !config.org.bootstrap || !config.server_admins.is_empty(),
         "This Lorebay server needs at least one Server admin in its configuration."
     );
     let consumer = Arc::new(account_stop::AccountStopConsumer::default());

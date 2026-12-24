@@ -27,7 +27,7 @@ use crate::account_store::{AccountChangeError, EndedCounts, FlowMode, PasswordCh
 use crate::database_accounts::{PasswordError, PasswordSet, PreparedPassword};
 use crate::database_accounts::{prepare_password, set_password_in};
 use crate::entity::{account, session};
-use crate::inbound::sessions::SessionEndInput;
+use crate::inbound::sessions::{SessionEndDetail, SessionEndInput};
 use crate::inbound::{AccountInbound, SessionsEnd};
 use crate::repository::session::SessionRepository;
 
@@ -54,6 +54,8 @@ pub(crate) enum PasswordChangeError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
+    #[error("This setup link was used or has expired. Ask for a new one.")]
+    LinkEnded,
     #[error("account not found")]
     NotFound,
     #[error(transparent)]
@@ -195,11 +197,15 @@ async fn end_other_sign_ins(
         .await
         .map_err(session_refusal)?
         .value;
-    Ok(EndedCounts::builder()
+    Ok(ended_counts_of(&ended))
+}
+
+pub(super) fn ended_counts_of(ended: &SessionEndDetail) -> EndedCounts {
+    EndedCounts::builder()
         .browsers(ended.live_sessions.len() as u64)
         .cli_sign_ins(ended.cli_sign_in_ids.len() as u64)
         .tokens(0_u64)
-        .build())
+        .build()
 }
 
 async fn set_through_store(
@@ -458,7 +464,7 @@ fn ended_counts(outcome: &RecordedOutcome) -> Result<EndedCounts, PasswordChange
     .ok_or_else(|| anyhow!("unexpected password change outcome").into())
 }
 
-fn password_refusal(error: PasswordError) -> PasswordChangeError {
+pub(super) fn password_refusal(error: PasswordError) -> PasswordChangeError {
     match error {
         PasswordError::TooLong | PasswordError::TooShort => {
             PasswordChangeError::Store(AccountChangeError::PasswordRule {

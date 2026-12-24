@@ -8,7 +8,10 @@ use axum::response::Response;
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use lorebay_auth::{FlowMode, NewOrg, PasswordChangeReason, create_org, keyed_hash};
+use lorebay_auth::{
+    FlowMode, NewOrg, PasswordChangeReason, create_org, delete_account, deleting_accounts_in,
+    give_server_admin_link, keyed_hash,
+};
 use lorebay_core::{
     AccountCall, ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller,
     CallerPolicy, Refusal, RefusalKind, TenantDetails, TenantSlug, WriteOperation,
@@ -22,13 +25,14 @@ use uuid::Uuid;
 
 use super::super::helpers::{
     TestDatabase, answer_after, auth_json, auth_request, auth_request_with_headers,
-    create_browser_session, hold_row, probe_nowait, response_json, token,
+    create_browser_session, hold_row, probe_nowait, response_json, token, until,
     wait_for_database_lock_waiters, with_database,
 };
 use super::driver::IdentityDriver;
 use super::email_change::{hosted_driver, outside_claims, sign_in_hosted};
 
 const PASSWORD: &str = "a-new-password";
+const DEVICE: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
 
 struct Recovery {
     bearer: Secret<String>,
@@ -199,23 +203,51 @@ fn password_changed_events(driver: &IdentityDriver) -> usize {
         .count()
 }
 
-/// An agent signs in only where its person is in an org.
-async fn create_org_for_alice(driver: &IdentityDriver) -> Result<()> {
+async fn account_id(driver: &IdentityDriver, username: &str) -> Result<Uuid> {
     let password = Secret::from("test-password".to_owned());
-    let alice = driver
+    let account = driver
         .account_store()
-        .check_password(None, "alice", &password)
+        .check_password(None, username, &password)
         .await?
         .context("account")?;
+    Ok(Uuid::parse_str(&account)?)
+}
+
+/// An agent signs in only where its person is in an org.
+async fn create_org_for_alice(driver: &IdentityDriver) -> Result<(String, Uuid)> {
+    let alice = account_id(driver, "alice").await?;
     let slug = TenantSlug::try_from("recovery-org".to_owned())?;
     let org = NewOrg::builder()
         .details(TenantDetails::new("Recovery org".into(), slug)?)
-        .creator(Uuid::parse_str(&alice)?)
+        .creator(alice)
         .channel(ActorChannel::WebApi)
         .build();
     let created = create_org(driver.state(), org).await?;
-    driver.state().org_tenant.set(created.tenant.id)?;
-    Ok(())
+    driver.state().org_tenant.set(created.tenant.id.clone())?;
+    Ok((created.tenant.id, alice))
+}
+
+/// The code of a setup link for alice, given by a reset, which also deletes the password.
+async fn setup_code(driver: &IdentityDriver) -> Result<String> {
+    let (org, alice) = create_org_for_alice(driver).await?;
+    let code = give_server_admin_link(driver.state(), &org, alice, async |_| Ok(true))
+        .await?
+        .context("link")?;
+    Ok(code.expose().clone())
+}
+
+/// A signed-out set of a password on a server that released `sign_in` and not `recovery`.
+async fn patch_by_code(driver: &IdentityDriver, code: &str, password: &str) -> Result<Response> {
+    let state = driver.state_releasing(&["sign_in"])?;
+    let key = IdempotencyKey::mint().get().to_string();
+    auth_request_with_headers(
+        &state,
+        (Method::PATCH, "/me/password"),
+        json!({"password": password, "code": code}),
+        None,
+        &[("Idempotency-Key", &key), ("Lorebay-Device", DEVICE)],
+    )
+    .await
 }
 
 /// The server has no way to give this proof where it runs recovery, so the row gets one directly.
@@ -344,16 +376,98 @@ async fn change_password_returns_fresh_sign_in_required_when_recovery_is_not_tru
 }
 
 #[tokio::test]
+async fn change_password_sets_password_by_setup_code_when_recovery_is_off() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+        let code = setup_code(&driver).await?;
+
+        let response = patch_by_code(&driver, &code, PASSWORD).await?;
+
+        let body = response_json(response, StatusCode::OK).await?;
+        assert!(body["session"]["access_token"].is_string(), "{body}");
+        assert_password(&driver, "alice", PASSWORD).await?;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_password_returns_not_found_when_setup_code_is_unknown() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+
+        let response = patch_by_code(&driver, "unknown-code", PASSWORD).await?;
+
+        assert_refused(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_password_returns_validation_failed_for_setup_code_password_length() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+        let code = setup_code(&driver).await?;
+
+        for (password, sentence) in [
+            ("short".to_owned(), "Use at least 12 characters."),
+            ("p".repeat(129), "Use at most 128 characters."),
+        ] {
+            let response = patch_by_code(&driver, &code, &password).await?;
+
+            let status = StatusCode::UNPROCESSABLE_ENTITY;
+            let problem = assert_refused(response, status, "validation.failed").await?;
+            assert_eq!(problem["errors"][0]["detail"], sentence, "{problem}");
+        }
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn delete_account_removes_setup_link_that_names_account() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+        let (org, _) = create_org_for_alice(&driver).await?;
+        let bob = account_id(&driver, "bob").await?;
+        give_server_admin_link(driver.state(), &org, bob, async |_| Ok(true)).await?;
+        let job = driver.start_account_job(db).await?;
+
+        delete_account(driver.state(), bob).await?;
+
+        let database = driver.state().database.connection();
+        until(Duration::from_secs(30), || async {
+            let deleting = deleting_accounts_in(database, &[bob]).await?;
+            Ok(deleting.is_empty().then_some(()))
+        })
+        .await?;
+        job.stop().await;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
 async fn change_password_returns_feature_unsupported_when_branch_is_not_built() -> Result<()> {
     with_database(async |db| {
         let driver = hosted_driver(db).await?;
         let (bearer, _, _) = sign_in_hosted(&driver, "alice").await?;
+        // With `sign_in` released, a code's refusal comes from the store holding no passwords.
+        let state = driver.state_releasing(&["recovery", "sign_in"])?;
         for body in [
             json!({"password": PASSWORD, "code": "setup-code"}),
             json!({"password": PASSWORD}),
         ] {
-            let response =
-                patch_password(&driver, bearer.expose(), body, IdempotencyKey::mint()).await?;
+            let key = IdempotencyKey::mint().get().to_string();
+            let response = auth_request_with_headers(
+                &state,
+                (Method::PATCH, "/me/password"),
+                body,
+                Some(bearer.expose()),
+                &[("Idempotency-Key", &key)],
+            )
+            .await?;
             let status = StatusCode::NOT_IMPLEMENTED;
             assert_refused(response, status, "server.feature_unsupported").await?;
         }

@@ -1068,6 +1068,7 @@ macro_rules! __account_hosted_scenarios {
                     SessionsEnd::PasswordChanged => session.summary["id"] != keep.to_string(),
                     SessionsEnd::PasswordRecovered
                     | SessionsEnd::SecondStepSetUp
+                    | SessionsEnd::SetupLinkReset
                     | SessionsEnd::SignedOutElsewhere => true,
                 };
                 if should_end {
@@ -1092,6 +1093,7 @@ macro_rules! __account_hosted_scenarios {
                 SessionsEnd::SignedOutElsewhere => {
                     Some(CliSignInEndReason::SignedOutElsewhere)
                 }
+                SessionsEnd::SetupLinkReset => Some(CliSignInEndReason::Reset),
                 SessionsEnd::IdentityUnlinked { .. }
                 | SessionsEnd::PasskeyRemoved
                 | SessionsEnd::PasswordChanged
@@ -1124,7 +1126,7 @@ macro_rules! __account_hosted_scenarios {
                 SessionsEnd::PasswordRecovered => {
                     ("account.password_changed", json!({"via": "recovery", "ended": ["browsers", "cli_sign_ins"]}), true)
                 }
-                SessionsEnd::SecondStepSetUp => return None,
+                SessionsEnd::SecondStepSetUp | SessionsEnd::SetupLinkReset => return None,
                 SessionsEnd::SignedOutElsewhere => {
                     ("account.signed_out_elsewhere", json!({"ended": ["browsers", "cli_sign_ins"]}), true)
                 }

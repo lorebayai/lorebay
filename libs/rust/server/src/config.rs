@@ -53,8 +53,11 @@ pub struct ServerConfig {
     pub default_language: String,
     /// None uses an empty user list; a path loads a nonempty YAML or JSON users file.
     pub users_file: Option<PathBuf>,
-    /// Users-file people each start joins or promotes as org admins.
+    /// People each start joins or promotes as org admins; database accounts are made as needed.
     pub server_admins: Vec<ServerAdmin>,
+    /// Usernames of Server admins whose password and sign-ins the next start resets, once each.
+    #[serde(deserialize_with = "comma_list")]
+    pub resets: Vec<String>,
     pub audit: bool,
     #[serde(deserialize_with = "release_overrides")]
     pub release: BTreeMap<String, bool>,
@@ -227,6 +230,13 @@ impl ServerConfig {
                 "server_admins",
                 "each Server admin with a name and username without surrounding spaces",
             );
+        }
+        if self
+            .resets
+            .iter()
+            .any(|value| value.is_empty() || value.trim() != value || value.contains('\0'))
+        {
+            group.refuse("resets", "each username without surrounding spaces");
         }
     }
 

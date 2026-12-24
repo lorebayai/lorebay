@@ -14,6 +14,7 @@ use super::SetupLinkError;
 use super::accept::joining_caller;
 use super::confirm::confirm_is_live;
 use super::spaces::{offers, space_error};
+use crate::domain::account_change::read_personal_slug;
 use crate::domain::account_deletion::account_is_live_in;
 use crate::domain::primary_key;
 use crate::entity::{account, setup_link};
@@ -42,6 +43,16 @@ pub struct SetupLinkView {
     pub ended: bool,
     #[builder(default = false)]
     pub can_accept_without_code: bool,
+    /// The account whose password the link sets, on a read by its code.
+    #[builder(default = None)]
+    pub account: Option<SetupLinkAccount>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SetupLinkAccount {
+    pub name: String,
+    pub username: String,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -93,7 +104,8 @@ pub(crate) async fn read_by_code(
         if link.used_at.is_some() || link.expires_at <= DateTime::<Utc>::from(state.clock.now()) {
             return Err(SetupLinkError::Ended);
         }
-        let acceptance = match account {
+        // A link that names an account adds no person, so it offers no acceptance.
+        let acceptance = match account.filter(|_| link.account_id.is_none()) {
             Some(id) => Some(original_acceptance(&transaction, state, &link, id).await?),
             None => None,
         };
@@ -112,10 +124,33 @@ pub(crate) async fn read_by_code(
     } else {
         Vec::new()
     };
+    let named = named_account(&transaction, link.account_id).await?;
     transaction.commit().await.map_err(anyhow::Error::from)?;
     let mut view = view(link, tenant)?;
     view.spaces = spaces;
+    view.account = named;
     Ok((view, acceptance))
+}
+
+async fn named_account(
+    transaction: &DatabaseTransaction,
+    account_id: Option<Uuid>,
+) -> Result<Option<SetupLinkAccount>, SetupLinkError> {
+    let Some(account_id) = account_id else {
+        return Ok(None);
+    };
+    let account = AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(account_id)
+        .await?
+        .ok_or(SetupLinkError::NotFound)?;
+    let username = read_personal_slug(transaction, account.namespace_tenant_id).await?;
+    let named = SetupLinkAccount::builder()
+        .name(account.name)
+        .username(username)
+        .build();
+    Ok(Some(named))
 }
 
 /// The server's one org, where its account store offers no setup links.

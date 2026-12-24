@@ -265,6 +265,44 @@ const endSession = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+function passwordRefusal(error: unknown): AuthRefusal {
+  if (!(error instanceof WebApiError) || error.kind !== "problem") throw error;
+  const rule = error.fieldErrors?.find(({ field }) => field === "password");
+  // A server failure can follow the save; a capability it doesn't offer cannot.
+  const unsure =
+    error.status >= 500 && error.code !== "server.feature_unsupported";
+  return {
+    kind: "refused",
+    code: unsure ? "unavailable" : error.code,
+    sentence: rule?.detail ?? error.detail ?? "Your password wasn't saved.",
+    field: rule || error.code === "password.unchanged" ? "password" : undefined,
+  };
+}
+
+/** Sets the password of the account a setup link names, which also signs this browser in. */
+async function setUpPassword({
+  code,
+  password,
+}: Extract<RecoveryForm, { step: "setup_password" }>) {
+  const { result, change } = await startDevice(async () => {
+    try {
+      return await call(
+        changePassword,
+        { password, code },
+        {
+          token: null,
+          idempotencyKey: newIdempotencyKey(),
+          timeoutMs: getConfig().api.passwordTimeoutMs,
+        },
+      );
+    } catch (error) {
+      return passwordRefusal(error);
+    }
+  });
+  if ("kind" in result) return result;
+  return signedIn(result.session ?? {}, change, undefined);
+}
+
 /** Auth adapter for self-hosted `lorebayd` deployments. */
 export const ossAuth: WebAuth = {
   async signIn(form) {
@@ -366,6 +404,7 @@ export const ossAuth: WebAuth = {
     }
   },
   async recover(form) {
+    if (form.step === "setup_password") return setUpPassword(form);
     if (form.step !== "new_password") return unsupportedRefusal;
     try {
       await call(
@@ -377,19 +416,7 @@ export const ossAuth: WebAuth = {
         },
       );
     } catch (error) {
-      if (!(error instanceof WebApiError) || error.kind !== "problem")
-        throw error;
-      const rule = error.fieldErrors?.find(({ field }) => field === "password");
-      // A server failure can follow the save; a capability it doesn't offer cannot.
-      const unsure =
-        error.status >= 500 && error.code !== "server.feature_unsupported";
-      return {
-        kind: "refused",
-        code: unsure ? "unavailable" : error.code,
-        sentence: rule?.detail ?? error.detail ?? "Your password wasn't saved.",
-        field:
-          rule || error.code === "password.unchanged" ? "password" : undefined,
-      };
+      return passwordRefusal(error);
     }
     return {
       kind: "password_saved",

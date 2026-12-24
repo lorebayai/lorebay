@@ -6,4 +6,5 @@ mod hosted_sessions;
 mod oauth;
 mod oauth_token;
 mod person_sign_in;
+mod server_admins;
 pub(crate) mod users;

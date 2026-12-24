@@ -110,7 +110,7 @@ impl UsersFileAccounts {
     ) -> Result<Uuid> {
         let account = match snapshot.mapped.get(username) {
             Some(id) => *id,
-            None => provision_account(state, username, self.map.as_ref())
+            None => provision_account(state, username, username, self.map.as_ref())
                 .await
                 .with_context(|| format!("could not provision account for username {username}"))?,
         };
@@ -361,9 +361,10 @@ async fn read_sync_state(
     })
 }
 
-async fn provision_account(
+pub(super) async fn provision_account(
     state: &AuthState,
     username: &str,
+    name: &str,
     map: &dyn UsersFileAccountMap,
 ) -> Result<Uuid> {
     let slug = TenantSlug::try_from(username.to_owned())?;
@@ -382,7 +383,7 @@ async fn provision_account(
             .library
             .run_write_in_transaction(&transaction, async |write| {
                 let row = NewAccountRow::builder()
-                    .name(username)
+                    .name(name)
                     .time_zone("UTC")
                     .username_confirmed(true)
                     .created_at(stored_time(unix_millis(state.clock.now())?)?)
@@ -480,7 +481,7 @@ async fn insert_account(
     Ok(now)
 }
 
-async fn join_org(
+pub(super) async fn join_org(
     state: &LibraryState,
     database: &Database,
     org_tenant_id: &str,
@@ -543,7 +544,7 @@ async fn join_org(
     finish_write(state, transaction, result, "org join").await
 }
 
-async fn promote_configured_admin(
+pub(super) async fn promote_configured_admin(
     state: &LibraryState,
     database: &Database,
     org_tenant_id: &str,

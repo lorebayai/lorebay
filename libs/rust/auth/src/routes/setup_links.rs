@@ -469,6 +469,14 @@ struct SetupLinkResponse {
     revision: i32,
     expires_at: ApiTime,
     names_address: bool,
+    /// The name of the account whose password the link sets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    name: Option<String>,
+    /// That account's username.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    username: Option<String>,
     tenant: SetupLinkTenantResponse,
     role: SetupLinkRole,
     /// The spaces accepting would add, on a confirm link's code only.
@@ -498,11 +506,17 @@ enum SetupLinkRole {
 
 impl SetupLinkResponse {
     fn new(view: SetupLinkView, acceptance: Option<SetupLinkAcceptanceMode>) -> Self {
+        let (name, username) = view
+            .account
+            .map(|account| (account.name, account.username))
+            .unzip();
         Self::builder()
             .id(view.id)
             .revision(view.revision)
             .expires_at(ApiTime(view.expires_at))
             .names_address(view.names_address)
+            .name(name)
+            .username(username)
             .tenant(SetupLinkTenantResponse::from(view.tenant))
             .role(SetupLinkRole::from(view.role))
             .spaces(

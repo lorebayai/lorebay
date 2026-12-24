@@ -109,7 +109,10 @@ fn core_route_released(path: &str, method: &str, released: &Released) -> bool {
             && (released.contains(lorebay_core::FEED_SURFACE)
                 || released.contains(lorebay_core::ACTIVITY_SURFACE));
     }
-    if matches!(path, "/v1/me/account" | "/v1/me/bot-checks") {
+    if matches!(
+        path,
+        "/v1/me/account" | "/v1/me/bot-checks" | "/v1/me/password"
+    ) {
         return core_surfaces(path, method)
             .iter()
             .any(|surface| released.contains(Surface(surface)));
@@ -384,7 +387,7 @@ fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/me/profile" => &["web_api", "profile"],
         "/v1/me/account" => &["sign_in", "sign_up"],
         "/v1/me/bot-checks" => &["sign_in", "sign_up", "recovery"],
-        "/v1/me/password" => &["recovery"],
+        "/v1/me/password" => &["sign_in", "recovery"],
         "/v1/me/identities" | "/v1/me/identities/{identity}" => identity_surfaces(path, method),
         "/v1/me/sessions" | "/v1/me/sessions/{session}" => session_surfaces(path, method),
         "/v1/me/sessions/refresh"
