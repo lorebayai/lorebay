@@ -458,6 +458,19 @@ export function useJoinControl({
     prompt: prompts[space.id]?.prompt ?? "",
   }));
 
+  const offered =
+    pluginRequest && !pluginDismissed
+      ? {
+          request: pluginRequest,
+          onDismiss: () => {
+            setPluginDismissed(true);
+          },
+        }
+      : undefined;
+  // The block speaks of Claude Code, so it stands under that tool alone.
+  const offeredUnder = (tool: string | null) =>
+    tool === "claude-code" ? offered : undefined;
+
   const joinValue =
     target && currentSpace && currentPrompt
       ? {
@@ -467,15 +480,7 @@ export function useJoinControl({
           connectedTool: connectedTool
             ? joinToolLabel(connectedTool)
             : undefined,
-          plugin:
-            pluginRequest && !pluginDismissed
-              ? {
-                  request: pluginRequest,
-                  onDismiss: () => {
-                    setPluginDismissed(true);
-                  },
-                }
-              : undefined,
+          plugin: offeredUnder(connectedTool),
           onTargetChange,
           onConnect: () => {
             open("connect");
@@ -491,6 +496,7 @@ export function useJoinControl({
             view,
             tools,
             tool: activeTool,
+            plugin: offeredUnder(toolId ?? connectedTool),
             connection: shownConnection,
             ownServer,
             onToolChange,

@@ -89,7 +89,11 @@ export function ConnectAi({
   if (!connecting && chosen) setChosen(undefined);
   const space =
     state.kind === "card" || state.kind === "next" ? state.space : undefined;
-  const choose = (id: string) => void read(id as JoinPromptTool);
+  const [connectedAtChoice, setConnectedAtChoice] = useState<string>();
+  const choose = (id: string) => {
+    setConnectedAtChoice(state.kind === "next" ? state.tool : undefined);
+    void read(id as JoinPromptTool);
+  };
   const next =
     state.kind === "next"
       ? {
@@ -160,7 +164,9 @@ export function ConnectAi({
   }
 
   function steps({ tool, answer, failed }: Read) {
-    if (next?.tool === tool) return <ConnectedNextStep {...next} />;
+    // A tool chosen again once connected shows its steps; the card behind has the rest.
+    if (next?.tool === tool && connectedAtChoice !== tool)
+      return <ConnectedNextStep {...next} />;
     if (failed)
       return <ConnectAiFailed phone={phone} onRetry={() => void read(tool)} />;
     if (!answer) return <Spinner size="md" label="Getting the steps…" />;
