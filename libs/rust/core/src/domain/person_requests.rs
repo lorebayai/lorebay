@@ -40,8 +40,8 @@ use crate::repository::{
     PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, KindReadAsk, LibraryState, OperationHandle, TargetKind, TextSanitizer,
-    Write, WriteOperation,
+    CallTarget, Caller, KindReadAsk, LibrarySettings, LibraryState, OperationHandle, TargetKind,
+    TextSanitizer, Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -311,7 +311,10 @@ pub async fn read_submitted_person_requests(
             let mut read =
                 project_submissions((handle, state), caller, &rows, selected, task.as_ref())
                     .await?;
-            read.iter_mut().for_each(append_rule_step_up_note);
+            let step_up = super::step_ups::step_up_served(state.settings());
+            for item in &mut read {
+                append_rule_step_up_note(item, step_up);
+            }
             Ok(read)
         })
         .await
@@ -435,7 +438,10 @@ pub(super) async fn read_request_in_tenant(
 }
 
 /// Said of a request with a waiting Rule change, which this server offers no way to approve.
-pub fn rule_words(request: &PersonRequest) -> Option<&'static str> {
+pub fn rule_words(settings: &LibrarySettings, request: &PersonRequest) -> Option<&'static str> {
+    if super::step_ups::step_up_served(settings) {
+        return None;
+    }
     let waiting =
         request.details.proposals.iter().any(|proposal| {
             proposal.status == PersonRequestStatus::Pending && proposal.rule_change
@@ -525,11 +531,12 @@ async fn submit_batches(
         task,
     )
     .await?;
+    let step_up = super::step_ups::step_up_served(write.state().settings());
     for ((result, row), removed) in results.iter_mut().zip(&rows).zip(removals) {
         result.say =
             super::request_ask::waiting_words(write, caller, row, crate::RequestWordClass::Look)
                 .await?;
-        append_rule_step_up_note(result);
+        append_rule_step_up_note(result, step_up);
         result.removed = removed;
     }
     Ok(results)
@@ -556,8 +563,18 @@ async fn pass_reopened_rule_parents(
     Ok(())
 }
 
-fn append_rule_step_up_note(submitted: &mut SubmittedPersonRequest) {
-    let Some(note) = rule_words(&submitted.person_request) else {
+fn append_rule_step_up_note(submitted: &mut SubmittedPersonRequest, step_up: bool) {
+    if step_up {
+        return;
+    }
+    let waiting = submitted
+        .person_request
+        .details
+        .proposals
+        .iter()
+        .any(|proposal| proposal.status == PersonRequestStatus::Pending && proposal.rule_change);
+    let Some(note) = waiting.then_some(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL)
+    else {
         return;
     };
     match &mut submitted.say {
@@ -1017,6 +1034,7 @@ pub(super) fn new_parent(
         values: None,
         decided_channel: None,
         decided_device: None,
+        decided_tool: None,
         decision_id: None,
         resolution_decision: None,
         resolution_option_id: None,

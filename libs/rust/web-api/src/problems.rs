@@ -743,7 +743,7 @@ const REQUEST_ALREADY_STALE: ErrorCode = ErrorCode {
     exit_code: 1,
 };
 
-const REQUEST_RELAY_NOT_ALLOWED: ErrorCode = ErrorCode {
+pub(crate) const REQUEST_RELAY_NOT_ALLOWED: ErrorCode = ErrorCode {
     code: "request.relay_not_allowed",
     status: 403,
     title: "Relay not allowed",

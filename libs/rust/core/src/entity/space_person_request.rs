@@ -66,6 +66,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub decided_device: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
+    pub decided_tool: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
     pub decided_channel: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub resolution_decision: Option<String>,
@@ -132,8 +134,12 @@ pub enum Relation {
     SpaceRequestAttachmentSpan,
     #[sea_orm(has_many = "super::space_request_hold::Entity")]
     SpaceRequestHold,
+    #[sea_orm(has_many = "super::space_request_opener::Entity")]
+    SpaceRequestOpener,
     #[sea_orm(has_many = "super::space_request_relay::Entity")]
     SpaceRequestRelay,
+    #[sea_orm(has_many = "super::space_step_up::Entity")]
+    SpaceStepUp,
     #[sea_orm(
         belongs_to = "super::space_task::Entity",
         from = "(Column::TenantId, Column::FromTaskId)",
@@ -200,9 +206,21 @@ impl Related<super::space_request_hold::Entity> for Entity {
     }
 }
 
+impl Related<super::space_request_opener::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceRequestOpener.def()
+    }
+}
+
 impl Related<super::space_request_relay::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceRequestRelay.def()
+    }
+}
+
+impl Related<super::space_step_up::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceStepUp.def()
     }
 }
 

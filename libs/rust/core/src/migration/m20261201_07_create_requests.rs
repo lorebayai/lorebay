@@ -38,6 +38,8 @@ impl MigrationTrait for Migration {
         manager.create_table(arrival_counter()).await?;
         manager.create_table(arrival()).await?;
         manager.create_table(arrival_ack()).await?;
+        create_step_up(manager).await?;
+        create_request_opener(manager).await?;
         manager
             .create_index(index(
                 "space_person_request_space_status",
@@ -868,7 +870,7 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
         .col(text_null(SpacePersonRequest::DecidedChannel))
         .check((
             "space_person_request_decided_channel_check",
-            Expr::col(SpacePersonRequest::DecidedChannel).is_in(["web", "cli", "relay"]),
+            Expr::col(SpacePersonRequest::DecidedChannel).is_in(["web", "cli", "relay", "step_up"]),
         ))
         .col(text_null(SpacePersonRequest::ResolutionDecision))
         .check((
@@ -1171,6 +1173,13 @@ fn request_text_columns(table: &mut TableCreateStatement) {
             Expr::col(SpacePersonRequest::DecidedDevice)
                 .is_null()
                 .or(length(SpacePersonRequest::DecidedDevice).between(1, INDEXED_LINE_CEILING)),
+        ))
+        .col(text_null(SpacePersonRequest::DecidedTool))
+        .check((
+            "space_person_request_decided_tool_check",
+            Expr::col(SpacePersonRequest::DecidedTool)
+                .is_null()
+                .or(length(SpacePersonRequest::DecidedTool).between(1, INDEXED_LINE_CEILING)),
         ));
 }
 
@@ -1764,4 +1773,124 @@ fn request_relay_target_checks(table: &mut TableCreateStatement) {
             .add(Expr::col(R::RequestId).is_not_null())
             .add(Expr::col(R::Operation).is_in(["accept_task", "return_task", "decline_task"])),
     ));
+}
+
+async fn create_step_up(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceStepUp as S;
+    let table = Table::create()
+        .table(S::Table)
+        .col(uuid(S::Id).primary_key())
+        .col(uuid(S::TenantId))
+        .col(uuid(S::RequestId))
+        .col(uuid(S::SessionId))
+        .col(text(S::Decision))
+        .col(uuid(S::ProposalId))
+        .col(text(S::ProposalHash))
+        .col(timestamp_with_time_zone(S::ExpiresAt))
+        .col(timestamp_with_time_zone_null(S::SpentAt))
+        .col(timestamp_with_time_zone(S::CreatedAt))
+        .check((
+            "space_step_up_decision_check",
+            Expr::col(S::Decision).is_in(["approve"]),
+        ))
+        .check((
+            "space_step_up_proposal_hash_check",
+            length(S::ProposalHash).between(1, 256),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_step_up_tenant_id_fkey")
+                .from(S::Table, S::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_step_up_tenant_id_request_id_fkey",
+            S::Table,
+            (S::TenantId, S::RequestId),
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_step_up_tenant_id_proposal_id_fkey",
+            S::Table,
+            (S::TenantId, S::ProposalId),
+            SpaceKnowledgeProposal::Table,
+            (SpaceKnowledgeProposal::TenantId, SpaceKnowledgeProposal::Id),
+        ))
+        .to_owned();
+    manager.create_table(table).await?;
+    create_step_up_indexes(manager).await
+}
+
+async fn create_step_up_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceStepUp as S;
+    manager
+        .create_index(index(
+            "space_step_up_session_id_request_id_idx",
+            S::Table,
+            [S::SessionId, S::RequestId],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_step_up_expires_at_idx",
+            S::Table,
+            [S::ExpiresAt],
+        ))
+        .await
+}
+
+async fn create_request_opener(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceRequestOpener as O;
+    let table = Table::create()
+        .table(O::Table)
+        .col(uuid(O::RequestId))
+        .col(uuid(O::PersonId))
+        .col(uuid(O::TenantId))
+        .col(text_null(O::ToolName))
+        .col(timestamp_with_time_zone(O::SentAt))
+        .primary_key(
+            Index::create()
+                .name("space_request_opener_pkey")
+                .col(O::RequestId)
+                .col(O::PersonId),
+        )
+        .check((
+            "space_request_opener_tool_name_check",
+            Expr::col(O::ToolName)
+                .is_null()
+                .or(length(O::ToolName).between(1, INDEXED_LINE_CEILING)),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_request_opener_tenant_id_fkey")
+                .from(O::Table, O::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_request_opener_tenant_id_request_id_fkey",
+            O::Table,
+            (O::TenantId, O::RequestId),
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_request_opener_tenant_id_person_id_fkey",
+            O::Table,
+            (O::TenantId, O::PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .to_owned();
+    manager.create_table(table).await?;
+    manager
+        .create_index(index(
+            "space_request_opener_sent_at_idx",
+            O::Table,
+            [O::SentAt],
+        ))
+        .await?;
+    Ok(())
 }

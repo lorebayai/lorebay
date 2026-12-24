@@ -27,8 +27,9 @@ use crate::entity::{
     space_knowledge_version as knowledge_version, space_person_request as request,
     space_personal_context as context, space_personal_context_proposal as context_proposal,
     space_request_assignment as assignment, space_request_attachment_span as span,
-    space_request_hold as request_hold, space_request_relay as relay,
-    space_request_rotation as rotation, space_search_name as search_name, space_slug as slug,
+    space_request_hold as request_hold, space_request_opener as request_opener,
+    space_request_relay as relay, space_request_rotation as rotation,
+    space_search_name as search_name, space_slug as slug, space_step_up as step_up,
     space_task as task, space_task_blocker as blocker, space_task_knowledge as task_knowledge,
     space_task_result as result, space_task_result_decision as decision,
     space_task_result_deliverable as deliverable, space_task_result_open_note as note,
@@ -195,7 +196,7 @@ pub(super) async fn end_space_access(
 
 const MAX_PURGE_ROWS: u64 = 1_000;
 const PART: &str = "core.space_rows";
-pub(super) const PURGE_STEPS: usize = 35;
+pub(super) const PURGE_STEPS: usize = 37;
 
 struct SpaceRowsPurge;
 
@@ -273,44 +274,44 @@ pub(super) async fn purge_space_batch(
 ) -> Result<u64, DbErr> {
     // The purge cursor persists these step numbers across restarts.
     let delete = match step {
-        0..=3 => request_relation_batch(id, step, limit),
-        4..=7 | 10..=12 => request_and_knowledge_batch(id, step, limit),
-        8 => return clear_proposals(tx, id, limit).await,
-        9 => return clear_knowledge_versions(tx, id, limit).await,
-        13..=21 => task_child_batch(id, step, limit),
-        22 => return clear_task_links(tx, id, limit).await,
-        23 => delete_batch(task::Entity, task::Column::SpaceId.eq(id), limit),
-        24 => delete_batch(
+        0..=5 => request_relation_batch(id, step, limit),
+        6..=9 | 12..=14 => request_and_knowledge_batch(id, step, limit),
+        10 => return clear_proposals(tx, id, limit).await,
+        11 => return clear_knowledge_versions(tx, id, limit).await,
+        15..=23 => task_child_batch(id, step, limit),
+        24 => return clear_task_links(tx, id, limit).await,
+        25 => delete_batch(task::Entity, task::Column::SpaceId.eq(id), limit),
+        26 => delete_batch(
             finding::Entity,
             finding::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        25 => delete_batch(
+        27 => delete_batch(
             term_check::Entity,
             term_check::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        26 => delete_batch(
+        28 => delete_batch(
             goal_check::Entity,
             goal_check::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        27 => delete_batch(
+        29 => delete_batch(
             terms::Entity,
             terms::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        28 => delete_batch(pursuit::Entity, pursuit::Column::SpaceId.eq(id), limit),
-        29 => delete_batch(goal::Entity, goal::Column::SpaceId.eq(id), limit),
-        30 => delete_batch(hold::Entity, hold::Column::SpaceId.eq(id), limit),
-        31 => delete_batch(member::Entity, member::Column::SpaceId.eq(id), limit),
-        32 => delete_batch(slug::Entity, slug::Column::SpaceId.eq(id), limit),
-        33 => delete_batch(
+        30 => delete_batch(pursuit::Entity, pursuit::Column::SpaceId.eq(id), limit),
+        31 => delete_batch(goal::Entity, goal::Column::SpaceId.eq(id), limit),
+        32 => delete_batch(hold::Entity, hold::Column::SpaceId.eq(id), limit),
+        33 => delete_batch(member::Entity, member::Column::SpaceId.eq(id), limit),
+        34 => delete_batch(slug::Entity, slug::Column::SpaceId.eq(id), limit),
+        35 => delete_batch(
             search_name::Entity,
             search_name::Column::SpaceId.eq(id),
             limit,
         ),
-        34 => delete_batch(space::Entity, space::Column::Id.eq(id), limit),
+        36 => delete_batch(space::Entity, space::Column::Id.eq(id), limit),
         _ => return Err(DbErr::Custom("Unknown space purge step".into())),
     };
     Ok(tx.execute(&delete).await?.rows_affected())
@@ -319,6 +320,16 @@ pub(super) async fn purge_space_batch(
 fn request_relation_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement {
     match step {
         0 => delete_batch(
+            step_up::Entity,
+            step_up::Column::RequestId.in_subquery(request_ids(id)),
+            limit,
+        ),
+        1 => delete_batch(
+            request_opener::Entity,
+            request_opener::Column::RequestId.in_subquery(request_ids(id)),
+            limit,
+        ),
+        2 => delete_batch(
             approval::Entity,
             Condition::any()
                 .add(approval::Column::MemberId.in_subquery(ids(
@@ -329,12 +340,12 @@ fn request_relation_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement 
                 .add(approval::Column::RequestId.in_subquery(request_ids(id))),
             limit,
         ),
-        1 => delete_batch(
+        3 => delete_batch(
             assignment::Entity,
             assignment::Column::RequestId.in_subquery(request_ids(id)),
             limit,
         ),
-        2 => delete_batch(
+        4 => delete_batch(
             span::Entity,
             span::Column::SpaceId
                 .eq(id)
@@ -353,9 +364,9 @@ fn request_relation_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement 
 
 fn request_and_knowledge_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement {
     match step {
-        4 => delete_batch(relay::Entity, relay::Column::SpaceId.eq(id), limit),
-        5 => delete_batch(rotation::Entity, rotation::Column::SpaceId.eq(id), limit),
-        6 => delete_batch(
+        6 => delete_batch(relay::Entity, relay::Column::SpaceId.eq(id), limit),
+        7 => delete_batch(rotation::Entity, rotation::Column::SpaceId.eq(id), limit),
+        8 => delete_batch(
             arrival::Entity,
             Condition::any()
                 .add(arrival::Column::SpaceId.eq(id))
@@ -363,9 +374,9 @@ fn request_and_knowledge_batch(id: Uuid, step: usize, limit: u64) -> DeleteState
                 .add(arrival::Column::TaskId.in_subquery(task_ids(id))),
             limit,
         ),
-        7 => delete_batch(notice::Entity, notice::Column::SpaceId.eq(id), limit),
-        10 => delete_batch(knowledge::Entity, knowledge::Column::SpaceId.eq(id), limit),
-        11 => delete_batch(
+        9 => delete_batch(notice::Entity, notice::Column::SpaceId.eq(id), limit),
+        12 => delete_batch(knowledge::Entity, knowledge::Column::SpaceId.eq(id), limit),
+        13 => delete_batch(
             context_proposal::Entity,
             context_proposal::Column::SpaceId.eq(id),
             limit,
@@ -376,22 +387,22 @@ fn request_and_knowledge_batch(id: Uuid, step: usize, limit: u64) -> DeleteState
 
 fn task_child_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement {
     match step {
-        13 => delete_batch(
+        15 => delete_batch(
             decision::Entity,
             decision::Column::TaskResultId.in_subquery(result_ids(id)),
             limit,
         ),
-        14 => delete_batch(
+        16 => delete_batch(
             deliverable::Entity,
             deliverable::Column::TaskResultId.in_subquery(result_ids(id)),
             limit,
         ),
-        15 => delete_batch(
+        17 => delete_batch(
             note::Entity,
             note::Column::TaskResultId.in_subquery(result_ids(id)),
             limit,
         ),
-        16 => delete_batch(
+        18 => delete_batch(
             outcome::Entity,
             outcome::Column::VerifiedItemId.in_subquery(ids(
                 item::Entity,
@@ -400,18 +411,18 @@ fn task_child_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement {
             )),
             limit,
         ),
-        17 => delete_batch(
+        19 => delete_batch(
             item::Entity,
             item::Column::TaskResultId.in_subquery(result_ids(id)),
             limit,
         ),
-        18 => delete_batch(verdict::Entity, verdict::Column::SpaceId.eq(id), limit),
-        19 => delete_batch(
+        20 => delete_batch(verdict::Entity, verdict::Column::SpaceId.eq(id), limit),
+        21 => delete_batch(
             result::Entity,
             result::Column::TaskId.in_subquery(task_ids(id)),
             limit,
         ),
-        20 => delete_batch(
+        22 => delete_batch(
             checkpoint::Entity,
             checkpoint::Column::TaskId.in_subquery(task_ids(id)),
             limit,

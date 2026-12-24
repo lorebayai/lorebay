@@ -1,0 +1,477 @@
+use std::net::IpAddr;
+use std::time::Duration;
+
+use axum::http::Method;
+use chrono::TimeDelta;
+use lorebay_core::{
+    CallerError, CreateStepUpInput, PersonRequestError, SpaceAccessError, StepUp, TenantError,
+    create_step_up as create_core_step_up, read_person_request_in_namespace, read_step_up_by_id,
+};
+use lorebay_database::begin_read;
+use lorebay_http::{
+    ApiTime, Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
+    RecordedOutcome, RequestDigest, RouteCall, claim_write,
+};
+use lorebay_problem::ErrorCode;
+use lorebay_types::{LimiterKey, Secret, unix_millis};
+use sea_orm::DbErr;
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::access::AccessError;
+use super::account_change::read_personal_slug;
+use super::account_deletion::refuse_deleted_account;
+use super::caller::VerifiedCaller;
+use super::person_sign_in::{PasswordAge, PasswordAttemptError, check_password_attempt};
+use super::session::{SessionError, require_same_password, retry_at};
+use super::stored::stored_time;
+use super::write::{PreparedWrite, finish_write};
+use crate::AuthState;
+use crate::caller::SignedInAccount;
+use crate::inbound::InboundError;
+use crate::problem::{
+    AuthProblem, account_deleted, field_problem, idempotency_problem, internal_problem,
+    not_found_problem,
+};
+use crate::rate_limit::{RateLimitError, reset_rate_limit};
+use crate::repository::account::AccountRepository;
+use crate::repository::session::SessionRepository;
+
+const STEP_UP_ROUTE: &str = "/v1/namespaces/{namespace}/step-ups";
+const LINK_SIGN_IN_WINDOW_MINUTES: i64 = 10;
+
+pub(crate) const STEP_UP_PASSWORD_MISMATCH: ErrorCode = ErrorCode {
+    code: "step_up.password_mismatch",
+    status: 422,
+    title: "Password mismatch",
+    exit_code: 2,
+};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct StepUpInput {
+    pub address: IpAddr,
+    pub tenant_id: Uuid,
+    pub request: String,
+    pub decision: String,
+    pub proposal: String,
+    pub hash: String,
+    pub password: Option<Secret<String>>,
+    pub key: Option<IdempotencyKey>,
+}
+
+#[derive(Debug, Error)]
+pub(crate) enum StepUpError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
+    #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
+    #[error(transparent)]
+    Inbound(#[from] InboundError),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("Too many tries")]
+    Locked {
+        retry_after: Duration,
+        retry_at: ApiTime,
+    },
+    #[error("Enter your password.")]
+    MissingPassword,
+    #[error("Not found")]
+    NotFound,
+    #[error("That password doesn't match. Nothing was recorded.")]
+    PasswordMismatch,
+    #[error(transparent)]
+    Request(#[from] PersonRequestError),
+}
+
+impl From<SessionError> for StepUpError {
+    fn from(error: SessionError) -> Self {
+        match error {
+            SessionError::AccountDeleted => Self::AccountDeleted,
+            SessionError::Caller(error) => Self::Caller(error),
+            SessionError::Database(error) => Self::Database(error),
+            SessionError::Failed => Self::PasswordMismatch,
+            SessionError::Idempotency(error) => Self::Idempotency(error),
+            SessionError::Inbound(error) => Self::Inbound(error),
+            SessionError::Internal(error) => Self::Internal(error),
+            SessionError::Locked {
+                retry_after,
+                retry_at,
+            } => Self::Locked {
+                retry_after,
+                retry_at,
+            },
+            SessionError::NotFound | SessionError::OnlyBrowser => Self::NotFound,
+        }
+    }
+}
+
+impl From<AccessError> for StepUpError {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::AccountDeleted => Self::AccountDeleted,
+            other => Self::Internal(other.into()),
+        }
+    }
+}
+
+impl From<StepUpError> for AuthProblem {
+    fn from(error: StepUpError) -> Self {
+        match error {
+            StepUpError::AccountDeleted => account_deleted().into(),
+            StepUpError::Caller(error) => error.into(),
+            StepUpError::Idempotency(error) => idempotency_problem(error),
+            StepUpError::Inbound(error) => error.into(),
+            StepUpError::Locked {
+                retry_after,
+                retry_at,
+            } => Self::locked(retry_after, retry_at),
+            StepUpError::MissingPassword => {
+                field_problem("password", "required", error.to_string()).into()
+            }
+            StepUpError::NotFound => not_found_problem().into(),
+            StepUpError::PasswordMismatch => lorebay_problem::Problem::builder()
+                .code(STEP_UP_PASSWORD_MISMATCH)
+                .detail(error.to_string())
+                .build()
+                .into(),
+            StepUpError::Request(error) => request_problem(error),
+            StepUpError::Database(error) => internal_problem(&error, "step-up creation").into(),
+            StepUpError::Internal(error) => {
+                internal_problem(error.as_ref(), "step-up creation").into()
+            }
+        }
+    }
+}
+
+fn request_problem(error: PersonRequestError) -> AuthProblem {
+    match error {
+        PersonRequestError::NotFound => not_found_problem().into(),
+        PersonRequestError::AmbiguousKey => {
+            field_problem("request", "ambiguous", error.to_string()).into()
+        }
+        PersonRequestError::InvalidProposal => {
+            field_problem("proposal", "invalid", error.to_string()).into()
+        }
+        PersonRequestError::InvalidHash => {
+            field_problem("hash", "invalid", error.to_string()).into()
+        }
+        PersonRequestError::Validation { field, detail } => {
+            field_problem(field, "invalid", detail).into()
+        }
+        PersonRequestError::BrowserOnly => lorebay_problem::Problem::builder()
+            .code(lorebay_http::CALLER_BROWSER_ONLY)
+            .detail(error.to_string())
+            .build()
+            .into(),
+        PersonRequestError::Caller(error) => error.into(),
+        PersonRequestError::Access(SpaceAccessError::NotFound) => not_found_problem().into(),
+        PersonRequestError::Access(SpaceAccessError::Tenant(TenantError::NotFound)) => {
+            not_found_problem().into()
+        }
+        PersonRequestError::Access(error) => error
+            .problem()
+            .map_or_else(|| internal_problem(&error, "step-up").into(), Into::into),
+        other => internal_problem(&other, "step-up creation").into(),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CheckedPassword {
+    id: Uuid,
+    age: Option<PasswordAge>,
+}
+
+enum StepUpResult {
+    Created(StepUp),
+    Replay(Uuid),
+}
+
+pub(crate) async fn create_step_up(
+    state: &AuthState,
+    account: SignedInAccount,
+    caller: &VerifiedCaller,
+    input: StepUpInput,
+) -> Result<StepUp, StepUpError> {
+    validate_fields(&input)?;
+    let lib_caller = caller.library_caller();
+    let resolved =
+        read_person_request_in_namespace(&state.library, &lib_caller, &input.request).await?;
+    let request_id = Uuid::parse_str(&resolved.details.id).map_err(anyhow::Error::from)?;
+    let proposal_id =
+        Uuid::parse_str(&input.proposal).map_err(|_| PersonRequestError::InvalidProposal)?;
+    let keyed = input
+        .key
+        .map(|key| {
+            keyed_step_up(
+                state,
+                account.account_id,
+                (input.tenant_id, request_id, proposal_id),
+                key,
+            )
+        })
+        .transpose()?;
+    let password_check = match input.password.as_ref() {
+        Some(password) => {
+            Some(verify_password(state, account.account_id, input.address, password).await?)
+        }
+        None => None,
+    };
+    let checked = password_check
+        .as_ref()
+        .map(|(_, id, age)| CheckedPassword { id: *id, age: *age });
+    let transaction = state.database.begin_write().await?;
+    let outcome = write_step_up_in(
+        state,
+        &transaction,
+        (account, &lib_caller, request_id),
+        (&input, keyed.as_ref(), checked),
+    )
+    .await;
+    let prepared = prepare_step_up_write(outcome);
+    let settled = finish_write(&state.library, transaction, prepared, "step-up creation").await?;
+    if let Some((address_key, _, _)) = password_check {
+        reset_rate_limit(state.identity.rate_limits.as_ref(), &address_key)
+            .await
+            .map_err(|_| StepUpError::Internal(anyhow::anyhow!("rate limit reset failed")))?;
+    }
+    match settled {
+        StepUpResult::Created(step_up) => Ok(step_up),
+        StepUpResult::Replay(id) => read_step_up_by_id(&state.library, &lib_caller, id)
+            .await?
+            .ok_or(StepUpError::NotFound),
+    }
+}
+
+fn prepare_step_up_write(
+    outcome: Result<Option<StepUp>, StepUpWriteExit>,
+) -> Result<PreparedWrite<StepUpResult>, StepUpError> {
+    match outcome {
+        Ok(Some(step_up)) => Ok(PreparedWrite::empty(StepUpResult::Created(step_up))),
+        Ok(None) => Err(StepUpError::Internal(anyhow::anyhow!(
+            "step-up write returned empty"
+        ))),
+        Err(StepUpWriteExit::Replay(id)) => Ok(PreparedWrite::empty(StepUpResult::Replay(id))),
+        Err(StepUpWriteExit::Error(error)) => Err(error),
+    }
+}
+
+enum StepUpWriteExit {
+    Error(StepUpError),
+    Replay(Uuid),
+}
+
+impl From<DbErr> for StepUpWriteExit {
+    fn from(error: DbErr) -> Self {
+        Self::Error(error.into())
+    }
+}
+
+impl From<IdempotencyError> for StepUpWriteExit {
+    fn from(error: IdempotencyError) -> Self {
+        Self::Error(error.into())
+    }
+}
+
+impl From<PersonRequestError> for StepUpWriteExit {
+    fn from(error: PersonRequestError) -> Self {
+        Self::Error(error.into())
+    }
+}
+
+impl From<anyhow::Error> for StepUpWriteExit {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Error(error.into())
+    }
+}
+
+impl From<StepUpError> for StepUpWriteExit {
+    fn from(error: StepUpError) -> Self {
+        Self::Error(error)
+    }
+}
+
+async fn write_step_up_in(
+    state: &AuthState,
+    transaction: &sea_orm::DatabaseTransaction,
+    (account, lib_caller, request_id): (SignedInAccount, &lorebay_core::Caller, Uuid),
+    (input, keyed, checked): (&StepUpInput, Option<&KeyedWrite>, Option<CheckedPassword>),
+) -> Result<Option<StepUp>, StepUpWriteExit> {
+    let run = claim_step_up_write(transaction, keyed).await?;
+    if let Some(checked) = checked {
+        require_same_password(state, transaction, checked.id, checked.age)
+            .await
+            .map_err(StepUpError::from)?;
+    }
+    let write_outcome = state
+        .library
+        .run_write_in_transaction(transaction, async |write| {
+            create_core_step_up(
+                write,
+                lib_caller,
+                CreateStepUpInput::builder()
+                    .request_id(request_id)
+                    .decision(input.decision.as_str())
+                    .proposal(input.proposal.as_str())
+                    .hash(input.hash.as_str())
+                    .build(),
+            )
+            .await
+            .map_err(StepUpError::from)
+        })
+        .await?;
+    let created = write_outcome.value;
+    if checked.is_none() {
+        consume_request_link(state, transaction, account.session_id, &created.link_token).await?;
+    }
+    if let Some(run) = run {
+        let id = Uuid::parse_str(&created.step_up.id).map_err(anyhow::Error::from)?;
+        let outcome = RecordedOutcome::builder()
+            .status(201_u16)
+            .result_ids(vec![id])
+            .build();
+        run.record(transaction, &outcome).await?;
+    }
+    Ok(Some(created.step_up))
+}
+
+async fn claim_step_up_write(
+    transaction: &sea_orm::DatabaseTransaction,
+    keyed: Option<&KeyedWrite>,
+) -> Result<Option<lorebay_http::FreshRun>, StepUpWriteExit> {
+    let Some(keyed) = keyed else {
+        return Ok(None);
+    };
+    match claim_write(transaction, keyed).await? {
+        Claim::Fresh(run) => Ok(Some(run)),
+        Claim::Recorded(outcome) => {
+            let id = outcome
+                .result_ids
+                .first()
+                .copied()
+                .ok_or_else(|| anyhow::anyhow!("Recorded step-up has no ID"))?;
+            Err(StepUpWriteExit::Replay(id))
+        }
+    }
+}
+
+async fn consume_request_link(
+    state: &AuthState,
+    transaction: &sea_orm::DatabaseTransaction,
+    session_id: Uuid,
+    link_token: &str,
+) -> Result<(), StepUpWriteExit> {
+    let now_ms = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    let cutoff =
+        stored_time(now_ms - TimeDelta::minutes(LINK_SIGN_IN_WINDOW_MINUTES).num_milliseconds())?;
+    let cleared = SessionRepository::builder()
+        .connection(transaction)
+        .build()
+        .clear_request_link(session_id, link_token, cutoff)
+        .await?;
+    if !cleared {
+        return Err(StepUpWriteExit::Error(StepUpError::MissingPassword));
+    }
+    Ok(())
+}
+
+fn validate_fields(input: &StepUpInput) -> Result<(), StepUpError> {
+    if input.decision != lorebay_core::STEP_UP_APPROVE_DECISION {
+        return Err(PersonRequestError::Validation {
+            field: "decision",
+            detail: "Send `approve`.".into(),
+        }
+        .into());
+    }
+    if Uuid::parse_str(&input.proposal).is_err() {
+        return Err(PersonRequestError::InvalidProposal.into());
+    }
+    if input.hash.trim().is_empty() || input.hash.contains('\0') {
+        return Err(PersonRequestError::InvalidHash.into());
+    }
+    Ok(())
+}
+
+async fn verify_password(
+    state: &AuthState,
+    account_id: Uuid,
+    address: IpAddr,
+    password: &Secret<String>,
+) -> Result<(LimiterKey, Uuid, Option<super::person_sign_in::PasswordAge>), StepUpError> {
+    let read_tx = begin_read(state.database.connection()).await?;
+    let account_row = AccountRepository::builder()
+        .connection(&read_tx)
+        .build()
+        .by_id(account_id)
+        .await?
+        .ok_or(StepUpError::NotFound)?;
+    refuse_deleted_account(&read_tx, account_row.id)
+        .await
+        .map_err(StepUpError::from)?;
+    let username = read_personal_slug(&read_tx, account_row.namespace_tenant_id).await?;
+    read_tx.commit().await?;
+
+    let (address_key, checked_id, age) =
+        check_password_attempt(state, address, &username, password)
+            .await
+            .map_err(|error| map_step_up_attempt_error(state, error))?;
+    if checked_id != account_id {
+        return Err(StepUpError::PasswordMismatch);
+    }
+    Ok((address_key, checked_id, age))
+}
+
+fn map_step_up_attempt_error(state: &AuthState, error: PasswordAttemptError) -> StepUpError {
+    match error {
+        PasswordAttemptError::CheckedRateLimit(error) => match error {
+            RateLimitError::Exceeded { retry_after } => {
+                match retry_at(state.clock.as_ref(), retry_after) {
+                    Ok(retry_at) => StepUpError::Locked {
+                        retry_after,
+                        retry_at,
+                    },
+                    Err(error) => StepUpError::Internal(error),
+                }
+            }
+            RateLimitError::Unavailable(error) => StepUpError::Internal(error),
+        },
+        PasswordAttemptError::HitRateLimit(error) => match error {
+            RateLimitError::Unavailable(error) => StepUpError::Internal(error),
+            RateLimitError::Exceeded { .. } => {
+                StepUpError::Internal(anyhow::anyhow!("rate limit check failed"))
+            }
+        },
+        PasswordAttemptError::Internal(error) => error
+            .downcast::<InboundError>()
+            .map_or_else(StepUpError::Internal, StepUpError::Inbound),
+        PasswordAttemptError::WrongCredentials => StepUpError::PasswordMismatch,
+    }
+}
+
+fn keyed_step_up(
+    state: &AuthState,
+    account_id: Uuid,
+    (tenant_id, request_id, proposal_id): (Uuid, Uuid, Uuid),
+    key: IdempotencyKey,
+) -> Result<KeyedWrite, StepUpError> {
+    let call = RouteCall::builder()
+        .method(Method::POST.as_str())
+        .route(STEP_UP_ROUTE)
+        .tenant_id(Some(tenant_id))
+        .object_ids(vec![request_id, proposal_id])
+        .build();
+    let digest = RequestDigest::route_only(&call).map_err(anyhow::Error::from)?;
+    Ok(KeyedWrite::builder()
+        .caller(IdempotencyCaller::Account(account_id))
+        .key(key)
+        .call(call)
+        .digest(digest)
+        .received_at(state.clock.now())
+        .build())
+}

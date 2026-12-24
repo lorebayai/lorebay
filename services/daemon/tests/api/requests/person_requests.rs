@@ -23,6 +23,7 @@ mod links;
 mod openings;
 mod relays;
 mod revisions;
+mod step_ups;
 mod waiting;
 
 #[tokio::test]

@@ -39,6 +39,16 @@ pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
             .age_column("opened_at")
             .window(Duration::from_secs(14 * 24 * 60 * 60))
             .build(),
+        RetentionRule::builder()
+            .table("space_step_up")
+            .age_column("expires_at")
+            .window(Duration::from_secs(24 * 60 * 60))
+            .build(),
+        RetentionRule::builder()
+            .table("space_request_opener")
+            .age_column("sent_at")
+            .window(Duration::from_secs(10 * 60))
+            .build(),
     ]
 }
 

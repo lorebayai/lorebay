@@ -4,6 +4,8 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
+use uuid::Uuid;
+
 use super::{KnowledgeProposal, KnowledgeTarget, StepUpWait};
 
 use super::{
@@ -184,6 +186,7 @@ impl TryFrom<&str> for DeclineReason {
 #[derive(Clone, Debug)]
 pub struct PersonRequestRejection {
     pub quote: Option<String>,
+    pub from_step_up_page: bool,
     pub(super) hash: String,
     pub(super) reason: Option<DeclineReason>,
     pub(super) duplicate_of: Option<KnowledgeTarget>,
@@ -210,6 +213,7 @@ impl PersonRequestRejection {
         }
         Ok(Self {
             quote: None,
+            from_step_up_page: false,
             hash,
             reason,
             duplicate_of,
@@ -307,6 +311,12 @@ pub enum PersonRequestError {
     ProposalStale,
     #[error("{0}")]
     RelayNotAllowed(String),
+    #[error("{detail}")]
+    RuleStepUpRelay {
+        request_id: Uuid,
+        tool_name: String,
+        detail: String,
+    },
     #[error("The request’s attached spaces changed while the operation was being planned")]
     StalePlan,
     #[error(transparent)]
@@ -335,7 +345,7 @@ impl PersonRequestError {
             Self::BrowserOnly | Self::NeedsClick(_) => "caller.browser_only",
             Self::NoApprovalPage(_) => "server.feature_unsupported",
             Self::NotDecider(_) => "request.not_decider",
-            Self::RelayNotAllowed(_) => "request.relay_not_allowed",
+            Self::RelayNotAllowed(_) | Self::RuleStepUpRelay { .. } => "request.relay_not_allowed",
             Self::TooManyCharacters { .. } | Self::Validation { .. } => "validation.failed",
             Self::VersionChanged(_) => "request.version_changed",
             Self::InvalidProposal => "validation.failed",

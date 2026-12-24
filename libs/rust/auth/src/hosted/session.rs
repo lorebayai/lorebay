@@ -388,6 +388,7 @@ async fn insert_session(
                 .as_ref()
                 .map(|proof| proof.expires_at.fixed_offset())),
             recovery_key: Set(None),
+            request_link: Set(None),
         })
         .await?;
     Ok(id)

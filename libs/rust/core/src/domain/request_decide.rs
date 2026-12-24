@@ -1587,11 +1587,18 @@ fn relay_act(operation: WriteOperation) -> RelayAct {
     }
 }
 
-pub(super) fn format_channel(channel: Option<&str>, device: Option<&str>) -> String {
-    if channel == Some("web") {
-        "on the web".into()
-    } else {
-        device.map_or_else(|| "CLI".into(), |device| format!("CLI, {device}"))
+pub(super) fn format_channel(
+    channel: Option<&str>,
+    device: Option<&str>,
+    tool: Option<&str>,
+) -> String {
+    match channel {
+        Some("web") => "on the web".into(),
+        Some("step_up") => match tool {
+            Some(tool) => format!("on the step-up page, opened from {tool}"),
+            None => "on the step-up page".into(),
+        },
+        _ => device.map_or_else(|| "CLI".into(), |device| format!("CLI, {device}")),
     }
 }
 
@@ -1599,6 +1606,7 @@ pub(super) fn decision_channel(row: &space_person_request::Model) -> String {
     format_channel(
         row.decided_channel.as_deref(),
         row.decided_device.as_deref(),
+        row.decided_tool.as_deref(),
     )
 }
 

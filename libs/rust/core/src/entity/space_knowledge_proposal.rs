@@ -116,6 +116,8 @@ pub enum Relation {
     SpacePersonRequest,
     #[sea_orm(has_many = "super::space_request_relay::Entity")]
     SpaceRequestRelay,
+    #[sea_orm(has_many = "super::space_step_up::Entity")]
+    SpaceStepUp,
 }
 
 impl Related<super::space::Entity> for Entity {
@@ -139,6 +141,12 @@ impl Related<super::space_person_request::Entity> for Entity {
 impl Related<super::space_request_relay::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceRequestRelay.def()
+    }
+}
+
+impl Related<super::space_step_up::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceStepUp.def()
     }
 }
 

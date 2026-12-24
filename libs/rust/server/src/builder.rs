@@ -22,11 +22,12 @@ use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, DecisionPages, Entitlements, EventLog,
     EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE, LibraryState, LiveBus,
-    RequestKinds, WidgetKindEntry, WidgetKinds, comment_purge_functions, default_entitlements,
-    export_location_owners, export_purge_functions, file_location_owners, file_purge_functions,
-    home_purge_functions, log_jobs, moment_fact_purge_functions, personal_context_purge_function,
-    pin_purge_functions, record_deletion_purge_functions, register_positions,
-    render_job_location_owners, render_job_purge_functions, space_layout_purge_functions,
+    RequestKinds, SHORT_LINKS_SURFACE, STEP_UP_SURFACE, WidgetKindEntry, WidgetKinds,
+    comment_purge_functions, default_entitlements, export_location_owners, export_purge_functions,
+    file_location_owners, file_purge_functions, home_purge_functions, log_jobs,
+    moment_fact_purge_functions, personal_context_purge_function, pin_purge_functions,
+    record_deletion_purge_functions, register_positions, render_job_location_owners,
+    render_job_purge_functions, space_layout_purge_functions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -1102,6 +1103,9 @@ fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
     DecisionPages::builder()
         .space(web && released.contains(Surface("space_pages")))
         .inbox(web && released.contains(INBOX_SURFACE))
+        .step_up(
+            web && released.contains(STEP_UP_SURFACE) && released.contains(SHORT_LINKS_SURFACE),
+        )
         .build()
 }
 

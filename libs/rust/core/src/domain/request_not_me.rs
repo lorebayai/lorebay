@@ -1179,6 +1179,7 @@ pub(super) fn apply_due_void(row: &mut request::Model, holder: Uuid) {
     row.decided_at = None;
     row.decided_channel = None;
     row.decided_device = None;
+    row.decided_tool = None;
     row.decision_id = None;
     row.resolution_decision = None;
     row.resolution_option_id = None;

@@ -605,11 +605,15 @@ pub(super) async fn apply_changes(
     mut changes: KnowledgeChanges,
     (person_request_id, takes_back): (Option<&str>, Option<i64>),
 ) -> Result<entry::Model, KnowledgeError> {
+    let target_rule = changes.rule.unwrap_or(entry.rule);
     let content = changed_content(transaction, &entry, &mut changes).await?;
     if let Some((_, body)) = &content {
-        super::knowledge_rules::check_rules_limit(transaction, &entry, entry.rule, body).await?;
+        super::knowledge_rules::check_rules_limit(transaction, &entry, target_rule, body).await?;
     }
     let mut model = entry.into_active_model();
+    if let Some(rule) = changes.rule {
+        model.rule = Set(rule);
+    }
     if let Some(path) = changes.path {
         model.path_key = Set(Some(path.to_lowercase()));
         model.path = Set(path);
@@ -1058,28 +1062,32 @@ async fn changed_content(
     entry: &entry::Model,
     changes: &mut KnowledgeChanges,
 ) -> Result<Option<(String, String)>, KnowledgeError> {
-    let content =
-        if changes.content.is_some() || changes.summary.is_some() || entry.deleted_at.is_some() {
-            let previous = KnowledgeVersionRepository::builder()
-                .connection(transaction)
-                .build()
-                .last_content(&entry.id.to_string())
-                .await?;
-            Some((
-                changes
-                    .summary
-                    .take()
-                    .or(previous.summary)
-                    .ok_or_else(|| anyhow::anyhow!("Content version has no summary"))?,
-                changes
-                    .content
-                    .take()
-                    .or(previous.content)
-                    .ok_or_else(|| anyhow::anyhow!("Content version has no content"))?,
-            ))
-        } else {
-            None
-        };
+    let rule_changes = changes.rule.is_some_and(|rule| rule != entry.rule);
+    let content = if changes.content.is_some()
+        || changes.summary.is_some()
+        || entry.deleted_at.is_some()
+        || rule_changes
+    {
+        let previous = KnowledgeVersionRepository::builder()
+            .connection(transaction)
+            .build()
+            .last_content(&entry.id.to_string())
+            .await?;
+        Some((
+            changes
+                .summary
+                .take()
+                .or(previous.summary)
+                .ok_or_else(|| anyhow::anyhow!("Content version has no summary"))?,
+            changes
+                .content
+                .take()
+                .or(previous.content)
+                .ok_or_else(|| anyhow::anyhow!("Content version has no content"))?,
+        ))
+    } else {
+        None
+    };
     Ok(content)
 }
 

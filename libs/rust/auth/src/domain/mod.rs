@@ -35,6 +35,7 @@ pub(crate) mod session;
 pub(crate) mod session_end;
 pub(crate) mod sign_in_attempts;
 pub(crate) mod sign_up;
+pub(crate) mod step_up;
 pub(crate) mod stored;
 pub(crate) mod tenant_deletion;
 pub(crate) mod token;

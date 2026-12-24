@@ -136,7 +136,7 @@ pub(super) async fn propose(
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
             (
                 SubmittedPersonRequest {
-                    say: rule_words(&request).map(str::to_owned),
+                    say: rule_words(state.settings(), &request).map(str::to_owned),
                     removed: Vec::new(),
                     person_request: request,
                     task_title: Some(read.task.title),
@@ -176,7 +176,7 @@ pub(super) async fn person_request(
     lorebay_core::record_pickup_if_needed(state, caller, &mut request).await?;
     let say = approval_words(state, caller, &request)
         .await?
-        .or_else(|| rule_words(&request).map(str::to_owned));
+        .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));
     request_result(with_say(value(request)?, say.as_deref()), space)
 }
 
@@ -224,7 +224,7 @@ pub(super) async fn revise(
     .await?;
     match written {
         Written::First((request, space)) => {
-            let say = rule_words(&request.person_request);
+            let say = rule_words(state.settings(), &request.person_request);
             request_result(with_say(value(request)?, say), Some(space))
         }
         // No earlier revision is kept, so a repeat can't say whether the request was outdated.
@@ -232,7 +232,7 @@ pub(super) async fn revise(
             let id = first_id(&outcome)?;
             let (request, space) =
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
-            let say = rule_words(&request);
+            let say = rule_words(state.settings(), &request);
             let mut request = value(request)?;
             request["proposal_id"] = json!(id.to_string());
             request_result(with_say(request, say), Some(space))
@@ -327,23 +327,31 @@ pub(super) async fn decline(
         Ok::<_, ToolError>((result, recorded(id)))
     })
     .await?;
-    let result = match written {
-        Written::First(result) => result,
-        Written::Repeated(outcome) => {
-            let (request, _) =
-                read_person_request_by_proposal_id(state, caller, &first_id(&outcome)?.to_string())
-                    .await?;
-            lorebay_core::PersonRequestWrite {
-                request,
-                removed: Vec::new(),
-            }
-        }
-    };
+    let result = settle_proposal_written(state, caller, written).await?;
     let mut body = value(WriteResult::done(result.request))?;
     if !result.removed.is_empty() {
         body["removed"] = json!(result.removed);
     }
     request_result(body, None)
+}
+
+async fn settle_proposal_written(
+    state: &LibraryState,
+    caller: &Caller,
+    written: Written<lorebay_core::PersonRequestWrite>,
+) -> Result<lorebay_core::PersonRequestWrite, ToolError> {
+    match written {
+        Written::First(result) => Ok(result),
+        Written::Repeated(outcome) => {
+            let (request, _) =
+                read_person_request_by_proposal_id(state, caller, &first_id(&outcome)?.to_string())
+                    .await?;
+            Ok(lorebay_core::PersonRequestWrite {
+                request,
+                removed: Vec::new(),
+            })
+        }
+    }
 }
 
 pub(super) async fn not_me(
@@ -459,6 +467,50 @@ async fn decided(
     request_result(body, None)
 }
 
+enum ApproveExit {
+    RuleRelay {
+        request_id: uuid::Uuid,
+        tool_name: String,
+        detail: String,
+    },
+    Tool(ToolError),
+}
+
+impl From<lorebay_core::PersonRequestError> for ApproveExit {
+    fn from(error: lorebay_core::PersonRequestError) -> Self {
+        match error {
+            lorebay_core::PersonRequestError::RuleStepUpRelay {
+                request_id,
+                tool_name,
+                detail,
+            } => Self::RuleRelay {
+                request_id,
+                tool_name,
+                detail,
+            },
+            other => Self::Tool(other.into()),
+        }
+    }
+}
+
+impl From<lorebay_http::IdempotencyError> for ApproveExit {
+    fn from(error: lorebay_http::IdempotencyError) -> Self {
+        Self::Tool(error.into())
+    }
+}
+
+impl From<lorebay_core::SpaceError> for ApproveExit {
+    fn from(error: lorebay_core::SpaceError) -> Self {
+        Self::Tool(error.into())
+    }
+}
+
+impl From<anyhow::Error> for ApproveExit {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Tool(error.into())
+    }
+}
+
 pub(super) async fn approve(
     state: &LibraryState,
     caller: &Caller,
@@ -475,31 +527,38 @@ pub(super) async fn approve(
         WriteOperation::ApprovePersonRequest,
         CallTarget::Space(&space),
     );
-    let written = write_once(state, call, async |write| {
+    let written = match write_once(state, call, async |write| {
         let lorebay_core::ApprovePersonRequestOutcome::Done { request, removed } =
-            lorebay_core::approve_person_request(write, caller, &space, &proposal, input).await?
+            lorebay_core::approve_person_request(write, caller, &space, &proposal, input)
+                .await
+                .map_err(ApproveExit::from)?
         else {
-            return Err(ToolError::internal());
+            return Err(ApproveExit::Tool(ToolError::internal()));
         };
         let result = lorebay_core::PersonRequestWrite {
             request: *request,
             removed,
         };
-        Ok::<_, ToolError>((result, recorded(record_id(&proposal)?)))
+        Ok::<_, ApproveExit>((
+            result,
+            recorded(record_id(&proposal).map_err(ApproveExit::Tool)?),
+        ))
     })
-    .await?;
-    let result = match written {
-        Written::First(result) => result,
-        Written::Repeated(outcome) => {
-            let (request, _) =
-                read_person_request_by_proposal_id(state, caller, &first_id(&outcome)?.to_string())
-                    .await?;
-            lorebay_core::PersonRequestWrite {
-                request,
-                removed: Vec::new(),
-            }
+    .await
+    {
+        Ok(written) => written,
+        Err(ApproveExit::RuleRelay {
+            request_id,
+            tool_name,
+            detail,
+        }) => {
+            lorebay_core::record_step_up_opener(state, caller, request_id, Some(&tool_name))
+                .await?;
+            return Err(lorebay_core::PersonRequestError::RelayNotAllowed(detail).into());
         }
+        Err(ApproveExit::Tool(error)) => return Err(error),
     };
+    let result = settle_proposal_written(state, caller, written).await?;
     let mut body = value(WriteResult::done(result.request))?;
     if !result.removed.is_empty() {
         body["removed"] = json!(result.removed);

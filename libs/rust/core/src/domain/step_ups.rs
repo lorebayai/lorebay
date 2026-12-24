@@ -1,0 +1,401 @@
+use chrono::TimeDelta;
+use lorebay_http::ApiTime;
+use sea_orm::sea_query::{Expr, OnConflict, Order, Query};
+use sea_orm::{ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, Set};
+use serde::Serialize;
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::id::primary_key;
+use super::person_request_input::validate_proposal_hash;
+use super::person_request_list::DecisionBound;
+use super::person_requests::{PersonRequest, read_request_in_tenant};
+use super::request_decide::{ReaderWrite, live_database_now, lock_for_reader, open_request_spaces};
+use super::space_access::{READ_ROLES, check_space};
+use super::stored::{require_stored_id, stored_id};
+use super::{
+    PersonRequestError, PersonRequestStatus, RequestDecision, SpaceAccessError, TenantError,
+};
+use crate::entity::{space_request_opener, space_step_up};
+use crate::operation::object_refs;
+use crate::repository::PersonRequestRepository;
+use crate::{
+    ActorChannel, CallTarget, Caller, LibrarySettings, LibraryState, SpaceEntry, TargetKind, Write,
+    WriteOperation,
+};
+
+pub const STEP_UP_APPROVE_DECISION: &str = "approve";
+const STEP_UP_WINDOW_MINUTES: i64 = 10;
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct StepUpDecision {
+    #[serde(flatten)]
+    pub decision: RequestDecision,
+    pub fresh_sign_in: bool,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StepUpOpener {
+    Cli,
+    Tool { name: String },
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RequestStepUp {
+    pub decisions: Vec<StepUpDecision>,
+    #[schema(required = true)]
+    pub opener: Option<StepUpOpener>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct StepUp {
+    pub id: String,
+    pub decision: String,
+    pub request: String,
+    pub expires_at: ApiTime,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct CreatedStepUp {
+    pub step_up: StepUp,
+    pub link_token: String,
+}
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct CreateStepUpInput<'a> {
+    pub request_id: Uuid,
+    pub decision: &'a str,
+    pub proposal: &'a str,
+    pub hash: &'a str,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct StepUpFor<'a> {
+    pub request: Uuid,
+    pub decision: &'a str,
+    pub proposal: Uuid,
+    pub hash: &'a str,
+}
+
+pub fn step_up_served(settings: &LibrarySettings) -> bool {
+    settings.decision_pages.step_up
+}
+
+pub fn step_up_decisions(
+    settings: &LibrarySettings,
+    request: &PersonRequest,
+) -> Vec<StepUpDecision> {
+    if !step_up_served(settings) || request.details.status != PersonRequestStatus::Pending {
+        return Vec::new();
+    }
+    request
+        .details
+        .proposals
+        .iter()
+        .flat_map(|proposal| proposal.decisions.iter())
+        .filter(|decision| decision.requires_step_up)
+        .cloned()
+        .map(|decision| StepUpDecision {
+            decision,
+            fresh_sign_in: false,
+        })
+        .collect()
+}
+
+pub async fn read_request_step_up(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &PersonRequest,
+) -> Result<Option<RequestStepUp>, PersonRequestError> {
+    if caller.is_agent() || caller.channel != Some(ActorChannel::Web) {
+        return Ok(None);
+    }
+    let decisions = step_up_decisions(state.settings(), request);
+    if decisions.is_empty() {
+        return Ok(None);
+    }
+    let request_id = require_stored_id(&request.details.id)?;
+    let person_id = require_stored_id(caller.person_id())?;
+    let opener = state
+        .run_server_read(async |handle| {
+            Ok::<_, PersonRequestError>(
+                fresh_opener_in(handle.transaction(), request_id, person_id).await?,
+            )
+        })
+        .await?
+        .map(|row| match row.tool_name {
+            Some(name) => StepUpOpener::Tool { name },
+            None => StepUpOpener::Cli,
+        });
+    Ok(Some(RequestStepUp { decisions, opener }))
+}
+
+pub async fn create_step_up(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    input: CreateStepUpInput<'_>,
+) -> Result<CreatedStepUp, PersonRequestError> {
+    if input.decision != STEP_UP_APPROVE_DECISION {
+        return Err(PersonRequestError::Validation {
+            field: "decision",
+            detail: "Send `approve`.".into(),
+        });
+    }
+    let proposal_id = stored_id(input.proposal).ok_or(PersonRequestError::InvalidProposal)?;
+    validate_proposal_hash(input.hash)?;
+    let request_id_str = input.request_id.to_string();
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::CreateStepUp,
+            CallTarget::Object(TargetKind::Request, &request_id_str),
+        )
+        .await??;
+    let session_id = browser_session_id(caller)?;
+    let (request, space) =
+        read_request_in_tenant((write.handle(), write.state()), caller, &request_id_str).await?;
+    let proposal_id_str = proposal_id.to_string();
+    let matching = step_up_decisions(write.state().settings(), &request)
+        .into_iter()
+        .any(|item| {
+            item.decision.operation == "approve_knowledge"
+                && matches!(
+                    &item.decision.bound,
+                    DecisionBound::Proposal { proposal, .. } if proposal == &proposal_id_str
+                )
+        });
+    if !matching {
+        return Err(PersonRequestError::NotFound);
+    }
+    if let Some(space) = space {
+        let authorized = check_space(write.access(), caller, &space.id, READ_ROLES).await?;
+        crate::open_space(
+            write,
+            authorized.space.id,
+            SpaceEntry::Target(authorized.role),
+        )
+        .await?;
+    }
+    insert_step_up(
+        write,
+        caller,
+        &request.details.id,
+        (session_id, proposal_id, input.hash),
+    )
+    .await
+}
+
+async fn insert_step_up(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    request_id: &str,
+    (session_id, proposal_id, hash): (Uuid, Uuid, &str),
+) -> Result<CreatedStepUp, PersonRequestError> {
+    let row = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .read_in_tenant(&caller.tenant_id, request_id)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let now = live_database_now(write.transaction()).await?;
+    let expires_at = now + TimeDelta::minutes(STEP_UP_WINDOW_MINUTES);
+    let id = primary_key();
+    let tenant_id = require_stored_id(&caller.tenant_id)?;
+    space_step_up::Entity::insert(space_step_up::ActiveModel {
+        id: Set(id),
+        tenant_id: Set(tenant_id),
+        request_id: Set(row.id),
+        session_id: Set(session_id),
+        decision: Set(STEP_UP_APPROVE_DECISION.to_owned()),
+        proposal_id: Set(proposal_id),
+        proposal_hash: Set(hash.to_owned()),
+        expires_at: Set(expires_at.fixed_offset()),
+        spent_at: Set(None),
+        created_at: Set(now.fixed_offset()),
+    })
+    .exec_without_returning(write.transaction())
+    .await?;
+    write.record(
+        WriteOperation::CreateStepUp,
+        &caller.tenant_id,
+        vec![object_refs("request", row.id, row.space_id)],
+    );
+    Ok(CreatedStepUp {
+        step_up: StepUp {
+            id: id.to_string(),
+            decision: STEP_UP_APPROVE_DECISION.to_owned(),
+            request: row.id.to_string(),
+            expires_at: ApiTime(expires_at),
+        },
+        link_token: row.link_token,
+    })
+}
+
+pub async fn read_step_up_by_id(
+    state: &LibraryState,
+    caller: &Caller,
+    id: Uuid,
+) -> Result<Option<StepUp>, PersonRequestError> {
+    let session_id = browser_session_id(caller)?;
+    let tenant_id = require_stored_id(&caller.tenant_id)?;
+    let row = state
+        .run_server_read(async |handle| {
+            Ok::<_, PersonRequestError>(
+                space_step_up::Entity::find_by_id(id)
+                    .filter(space_step_up::Column::TenantId.eq(tenant_id))
+                    .filter(space_step_up::Column::SessionId.eq(session_id))
+                    .one(handle.transaction())
+                    .await?,
+            )
+        })
+        .await?;
+    Ok(row.map(|row| StepUp {
+        id: row.id.to_string(),
+        decision: row.decision,
+        request: row.request_id.to_string(),
+        expires_at: ApiTime(row.expires_at.to_utc()),
+    }))
+}
+
+pub(super) async fn spend_step_up(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    target: StepUpFor<'_>,
+) -> Result<bool, PersonRequestError> {
+    if caller.is_agent() || caller.channel != Some(ActorChannel::Web) {
+        return Ok(false);
+    }
+    let Some(session_id) = caller.person_sign_in_id.as_deref().and_then(stored_id) else {
+        return Ok(false);
+    };
+    let now = live_database_now(tx).await?;
+    let mut pick = Query::select();
+    pick.column(space_step_up::Column::Id)
+        .from(space_step_up::Entity)
+        .and_where(space_step_up::Column::SessionId.eq(session_id))
+        .and_where(space_step_up::Column::RequestId.eq(target.request))
+        .and_where(space_step_up::Column::Decision.eq(target.decision))
+        .and_where(space_step_up::Column::ProposalId.eq(target.proposal))
+        .and_where(space_step_up::Column::ProposalHash.eq(target.hash))
+        .and_where(space_step_up::Column::SpentAt.is_null())
+        .and_where(space_step_up::Column::ExpiresAt.gt(now.fixed_offset()))
+        .order_by(space_step_up::Column::CreatedAt, Order::Asc)
+        .limit(1);
+    let result = space_step_up::Entity::update_many()
+        .col_expr(
+            space_step_up::Column::SpentAt,
+            Expr::value(now.fixed_offset()),
+        )
+        .filter(space_step_up::Column::Id.in_subquery(pick))
+        .exec(tx)
+        .await?;
+    Ok(result.rows_affected > 0)
+}
+
+pub(super) async fn fresh_opener_in(
+    tx: &DatabaseTransaction,
+    request_id: Uuid,
+    person_id: Uuid,
+) -> Result<Option<space_request_opener::Model>, DbErr> {
+    let cutoff =
+        (live_database_now(tx).await? - TimeDelta::minutes(STEP_UP_WINDOW_MINUTES)).fixed_offset();
+    space_request_opener::Entity::find_by_id((request_id, person_id))
+        .filter(space_request_opener::Column::SentAt.gt(cutoff))
+        .one(tx)
+        .await
+}
+
+pub async fn record_step_up_opener(
+    state: &LibraryState,
+    caller: &Caller,
+    request_id: Uuid,
+    tool_name: Option<&str>,
+) -> Result<(), PersonRequestError> {
+    let request_str = request_id.to_string();
+    match state
+        .run_retrying_write(async move |write| {
+            record_opener_in(write, caller, &request_str, tool_name).await
+        })
+        .await
+    {
+        Err(PersonRequestError::NotFound) => Ok(()),
+        Err(PersonRequestError::Access(error)) if ends_quietly(&error) => Ok(()),
+        result => result,
+    }
+}
+
+async fn record_opener_in(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    request: &str,
+    tool_name: Option<&str>,
+) -> Result<(), PersonRequestError> {
+    write.begin_side_write(caller, WriteOperation::RecordStepUpOpener)?;
+    let discovered = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .read_in_tenant(&caller.tenant_id, request)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let (row, role) =
+        lock_for_reader(write, caller, (&discovered, request), ReaderWrite::Opening).await?;
+    let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
+    open_request_spaces(write, &row, entry, None).await?;
+    if row.status != "pending" {
+        write.finish_without_record();
+        return Ok(());
+    }
+    let sent_at = live_database_now(write.transaction()).await?.fixed_offset();
+    let model = space_request_opener::ActiveModel {
+        request_id: Set(row.id),
+        person_id: Set(require_stored_id(caller.person_id())?),
+        tenant_id: Set(row.tenant_id),
+        tool_name: Set(tool_name.map(str::to_owned)),
+        sent_at: Set(sent_at),
+    };
+    space_request_opener::Entity::insert(model)
+        .on_conflict(
+            OnConflict::columns([
+                space_request_opener::Column::RequestId,
+                space_request_opener::Column::PersonId,
+            ])
+            .update_columns([
+                space_request_opener::Column::TenantId,
+                space_request_opener::Column::ToolName,
+                space_request_opener::Column::SentAt,
+            ])
+            .to_owned(),
+        )
+        .exec_without_returning(write.transaction())
+        .await?;
+    write.finish_without_record();
+    Ok(())
+}
+
+fn browser_session_id(caller: &Caller) -> Result<Uuid, PersonRequestError> {
+    if caller.is_agent() || caller.channel != Some(ActorChannel::Web) {
+        return Err(PersonRequestError::BrowserOnly);
+    }
+    caller
+        .person_sign_in_id
+        .as_deref()
+        .and_then(stored_id)
+        .ok_or(PersonRequestError::BrowserOnly)
+}
+
+fn ends_quietly(error: &SpaceAccessError) -> bool {
+    matches!(
+        error,
+        SpaceAccessError::Archived { .. }
+            | SpaceAccessError::Held { .. }
+            | SpaceAccessError::NotFound
+            | SpaceAccessError::Tenant(TenantError::NotFound)
+    )
+}

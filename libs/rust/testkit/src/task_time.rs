@@ -67,3 +67,26 @@ pub async fn expire_claim<C: ConnectionTrait>(
         .await?;
     Ok(())
 }
+
+/// Moves step-up, opener, and session sign-in timestamps back to test 10-minute expiry.
+pub async fn age_step_up_windows<C: ConnectionTrait>(
+    database: &C,
+    elapsed: Duration,
+) -> anyhow::Result<()> {
+    let at: DateTimeUtc = (SystemTime::now() - elapsed).into();
+    for (table, column) in [
+        ("space_step_up", "expires_at"),
+        ("space_request_opener", "sent_at"),
+        ("session", "signed_in_at"),
+    ] {
+        database
+            .execute(
+                &Query::update()
+                    .table(Alias::new(table))
+                    .value(Alias::new(column), at.fixed_offset())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    Ok(())
+}

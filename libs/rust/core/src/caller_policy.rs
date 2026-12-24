@@ -245,6 +245,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::RecordRequestPickup
             | WriteOperation::MarkRequestOpened
             | WriteOperation::RecordSpaceContextDelivery
+            | WriteOperation::CreateStepUp
+            | WriteOperation::RecordStepUpOpener
             | WriteOperation::BindAgentSession
             | WriteOperation::CreateAgentSignIn
             | WriteOperation::DeclineAgent

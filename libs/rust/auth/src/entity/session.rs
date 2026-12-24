@@ -37,6 +37,8 @@ pub struct Model {
     pub recovery_hash: Option<String>,
     pub recovery_expires_at: Option<DateTimeWithTimeZone>,
     pub recovery_key: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub request_link: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -542,6 +542,7 @@ fn session() -> TableCreateStatement {
         .col(text_null(Session::RecoveryHash))
         .col(timestamp_with_time_zone_null(Session::RecoveryExpiresAt))
         .col(uuid_null(Session::RecoveryKey))
+        .col(text_null(Session::RequestLink))
         .index(
             Index::create()
                 .name("session_refresh_token_hash_key")
@@ -588,6 +589,12 @@ fn add_session_checks(table: &mut TableCreateStatement) {
         .check((
             "session_fresh_challenge_check",
             length(Session::FreshChallenge).between(1, 2048),
+        ))
+        .check((
+            "session_request_link_check",
+            Expr::col(Session::RequestLink)
+                .is_null()
+                .or(length(Session::RequestLink).eq(8)),
         ))
         .check((
             "session_qualifying_pair_check",
