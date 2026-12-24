@@ -812,34 +812,6 @@ function update(
 const work = "Results and tasks";
 const people = "People and spaces";
 
-/** Finished results their reader hasn't opened. */
-export const newWork: readonly Activity[] = [
-  update(
-    "new-faq",
-    "Harbor",
-    "finished",
-    "Crew FAQ and emails",
-    "Task",
-    work,
-    12,
-    task("T-19").href,
-    "crew",
-    true,
-  ),
-  update(
-    "new-schedule",
-    "Lark",
-    "finished",
-    "Launch email schedule",
-    "Task",
-    work,
-    95,
-    task("T-22").href,
-    "crew",
-    true,
-  ),
-];
-
 export const updates: readonly Activity[] = [
   update(
     "result",
@@ -1118,6 +1090,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     space: { id: "crew", name: "Crew launch", slug: "crew" },
     agent: { id: "harbor", name: "Harbor" },
     record_id: null,
+    record_title: null,
     record_key: "T-19",
     short_link: null,
     position: "1",
@@ -1134,6 +1107,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     space: { id: "research", name: "Customer research", slug: "research" },
     agent: null,
     record_id: null,
+    record_title: null,
     record_key: null,
     short_link: null,
     position: "2",
@@ -1150,6 +1124,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     space: { id: "research", name: "Customer research", slug: "research" },
     agent: { id: "lark", name: "Lark" },
     record_id: null,
+    record_title: null,
     record_key: "T-28",
     short_link: null,
     position: "3",
@@ -1166,6 +1141,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     space: null,
     agent: null,
     record_id: null,
+    record_title: null,
     record_key: null,
     short_link: null,
     position: "4",
@@ -1182,6 +1158,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     space: { id: "research", name: "Customer research", slug: "research" },
     agent: null,
     record_id: null,
+    record_title: null,
     record_key: "G-3",
     short_link: null,
     position: "5",
@@ -1198,6 +1175,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     space: { id: "crew", name: "Crew launch", slug: "crew" },
     agent: null,
     record_id: null,
+    record_title: null,
     record_key: "G-1",
     short_link: null,
     position: "6",
@@ -1214,6 +1192,7 @@ const serverPayloads: readonly InboxUpdate[] = [
     space: { id: "research", name: "Customer research", slug: "research" },
     agent: null,
     record_id: null,
+    record_title: null,
     record_key: null,
     short_link: null,
     position: "7",
@@ -1223,6 +1202,51 @@ const serverPayloads: readonly InboxUpdate[] = [
 export const serverUpdates: readonly Activity[] = serverPayloads.map((item) =>
   listUpdateActivity(item, sampleNow),
 );
+
+function finished(
+  id: string,
+  name: string,
+  key: string,
+  title: string,
+  occurred_at: string,
+): Activity {
+  const payload: InboxUpdate = {
+    id,
+    kind: "task",
+    label: "",
+    text: `${name} delivered a result on ${key} · Crew launch`,
+    occurred_at,
+    account: false,
+    org: null,
+    space: { id: "crew", name: "Crew launch", slug: "crew" },
+    agent: { id: name.toLowerCase(), name },
+    record_id: id,
+    record_key: key,
+    record_title: title,
+    short_link: null,
+    position: id,
+    read: false,
+  };
+  return { ...listUpdateActivity(payload, sampleNow), href: task(key).href };
+}
+
+/** Finished results their reader hasn't opened. */
+export const newWork: readonly Activity[] = [
+  finished(
+    "new-faq",
+    "Harbor",
+    "T-19",
+    "Crew FAQ and emails",
+    "2026-11-25T14:48:00Z",
+  ),
+  finished(
+    "new-schedule",
+    "Lark",
+    "T-22",
+    "Launch email schedule",
+    "2026-11-25T13:25:00Z",
+  ),
+];
 const dayFormat = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
