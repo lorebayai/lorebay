@@ -21,6 +21,18 @@ Stories in Storybook
 - Read-only space
 - Worst case
 
+## A change you sent
+
+One quiet line under the page's head says a change the reader sent, by hand or
+through their agent, is still open: "1 change you sent is waiting for approval.",
+or "1 change you sent needs redoing." when one does. It opens Review, and shows
+on an empty first page too.
+
+Stories in Storybook
+
+- A change you sent is waiting
+- A change you sent needs redoing
+
 ## Knowledge landing page, as decks
 
 Each folder opens as a deck and fans its top five cards on

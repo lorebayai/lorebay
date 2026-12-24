@@ -6,10 +6,11 @@ The Review screen's text wireframes, one state per heading. [Knowledge screens](
 ## Review view
 
 The space's open changes grouped by batch or folder. Waiting on you
-comes first, then You can also decide and From your agents, which holds
-what the reader or their own agent proposed, for an owner or admin too.
-Other open changes appear as a count. Ages are in words, with a count bar on a
-phone. Opening a row puts its review in the pane.
+comes first, then You can also decide and From you and your agents. The last
+holds every open change the reader or their own agent proposed, a Rule change
+and a change written by hand too, for an owner or admin as well. Other open
+changes appear as a count. Ages are in words, with a count bar on a phone.
+Opening a row puts its review in the pane.
 
 Stories in Storybook
 
@@ -18,9 +19,38 @@ Stories in Storybook
 - Review · can also decide
 - Review View
 
+## Review, your own change
+
+A reader who can't approve their change reads who can, and takes a change they
+wrote back with Take back, which asks once. An agent's change is declined, never
+taken back. An owner or admin decides their own change as any other, and may
+take back one they wrote.
+
+| Change | The review says | Offers |
+| --- | --- | --- |
+| Written by hand | You proposed this, so an owner or admin approves it. | Take back |
+| Your agent's | Your agent proposed this, so an owner or admin approves it. | Decline… |
+| Out of date, written by hand | Needs redoing. The entry changed after you wrote this. Take it back and edit the entry again. | Take back |
+| Out of date, your agent's | Needs redoing. The entry changed after this was written. Ask Quill to redo it, or decline it. | Decline… |
+| Out of date, yours to decide | Needs redoing. The entry changed after this was written, so it can't be approved. | Decline… |
+| A reversal that no longer fits | The entry changed since, so this can't be undone here. Edit the entry, or dismiss this. | Dismiss |
+
+Decline… shows where the server offers it, and without it the sentence stops at
+asking for a redo. An out-of-date change keeps its text readable. Someone else's
+stands under You can also decide, never under Waiting on you, and its request
+stays in the Inbox with the same line.
+
+Stories in Storybook
+
+- Review · your own change
+- Review · your own change needs redoing
+- Review · your agent’s change needs redoing
+- Review · out of date
+- Review · a reversal that no longer fits
+
 ## Review, nothing waiting
 
-With no open change, Review shows the seal, "Nothing waits on you", one
+"Nothing waits on you" shows only when no group has a row. With no open change, Review shows the seal, "Nothing waits on you", one
 line and, on a computer, Back to Knowledge. A phone has Back to Knowledge
 above the title instead.
 
