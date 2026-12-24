@@ -4082,10 +4082,11 @@ impl CallerPolicy for JoinLimit {
 }
 
 #[derive(Debug)]
-enum JoinLimit {
+pub(super) enum JoinLimit {
     Admissions,
     Join,
     LockedRole(Uuid),
+    Members,
     Observe(Arc<AtomicUsize>),
 }
 
@@ -4127,7 +4128,8 @@ impl lorebay_core::Entitlements for JoinLimit {
             Ok(join_limit_answer(
                 matches!(self, Self::Join)
                     && ask.operation == WriteOperation::JoinSpace
-                    && ask.space_id.is_some(),
+                    && ask.space_id.is_some()
+                    || matches!(self, Self::Members) && ask.operation == WriteOperation::AddMember,
             ))
         })
     }
@@ -4142,9 +4144,14 @@ impl lorebay_core::Entitlements for JoinLimit {
     }
 
     fn capabilities(&self) -> lorebay_core::EntitlementsCapabilities {
+        let operations: &[WriteOperation] = if matches!(self, Self::Members) {
+            &[WriteOperation::AddMember]
+        } else {
+            &[WriteOperation::JoinSpace, WriteOperation::ChangePerson]
+        };
         lorebay_core::EntitlementsCapabilities::builder()
             .limits_shown(false)
-            .operations(&[WriteOperation::JoinSpace, WriteOperation::ChangePerson][..])
+            .operations(operations)
             .build()
     }
 
@@ -4161,7 +4168,12 @@ impl lorebay_core::Entitlements for JoinLimit {
         _connection: &'a sea_orm::DatabaseExecutor<'a>,
         ask: &'a lorebay_core::WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<lorebay_core::Preview>> {
-        let refusal = (ask.operation == WriteOperation::JoinSpace).then(|| {
+        let limited = if matches!(self, Self::Members) {
+            WriteOperation::AddMember
+        } else {
+            WriteOperation::JoinSpace
+        };
+        let refusal = (ask.operation == limited).then(|| {
             lorebay_core::Refusal::builder()
                 .kind(lorebay_core::RefusalKind::Limit)
                 .code("test.join_limit")

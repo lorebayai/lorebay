@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use anyhow::Result;
 use chrono::Utc;
 use lorebay_auth::{
@@ -6,10 +8,10 @@ use lorebay_auth::{
     accepted_spaces_in, create_setup_link, read_setup_link_in,
 };
 use lorebay_core::{
-    ActorChannel, Caller, NewSpace, OrgRole, RemovalConfirmation, SetupLinkSpace,
-    SetupLinkSpaceOffer, SpaceAdders, SpaceChanges, SpaceRole, SpaceRoleCapInput, SpaceVisibility,
-    TenantKind, add_space_member, change_space, change_space_role_cap, create_space_as_owner,
-    remove_person, remove_space_member,
+    ActorChannel, Caller, NewSpace, OperationWriteRecord, OrgRole, RemovalConfirmation,
+    SetupLinkSpace, SetupLinkSpaceOffer, SpaceAdders, SpaceChanges, SpaceRole, SpaceRoleCapInput,
+    SpaceVisibility, TenantKind, WriteOperation, add_space_member, archive_space, change_space,
+    change_space_role_cap, create_space_as_owner, remove_person, remove_space_member,
 };
 use lorebay_database::begin_read;
 use uuid::Uuid;
@@ -19,6 +21,7 @@ use super::helpers::{
     AuthHarness, TestDatabase, change_space_member_role, create_browser_session, token,
     with_database,
 };
+use super::named_agents::JoinLimit;
 use super::org_people::make_org;
 
 #[tokio::test]
@@ -26,13 +29,16 @@ async fn setup_link_adds_its_spaces() -> Result<()> {
     with_database(async |db| {
         let team = Team::new(db).await?;
         let design = team.space("design", &[]).await?;
+        let retired = team.space("retired", &[]).await?;
         let launch = team.space("launch", &[]).await?;
         let alice = team.person("alice").await?;
         let offers = [
             offer(design, SpaceRole::Viewer, Some(alice)),
+            offer(retired, SpaceRole::Contributor, None),
             offer(launch, SpaceRole::Contributor, None),
         ];
         let link = team.give(&offers).await?;
+        archive_space(&team.state.library, &team.alice, "retired", true).await?;
         let accepted = team.accept("dana", &link).await?;
         assert_eq!(
             held(&accepted.spaces),
@@ -54,9 +60,33 @@ async fn setup_link_adds_its_spaces_to_an_existing_person() -> Result<()> {
         let link = team
             .give(&[offer(design, SpaceRole::Contributor, None)])
             .await?;
-        let accepted = team.accept("bob", &link).await?;
+        let (accepted, records) = team.accept_recorded("bob", &link).await?;
         assert_eq!(held(&accepted.spaces), [("design", SpaceRole::Contributor)]);
+        let bob = team.person("bob").await?.to_string();
+        let recorded: Vec<_> = records
+            .iter()
+            .map(|record| {
+                let actor = record.caller.as_ref().map(Caller::person_id);
+                (record.operation, actor)
+            })
+            .collect();
+        assert_eq!(recorded, [(WriteOperation::AddMember, Some(bob.as_str()))]);
         Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_link_gives_no_space_to_newcomer_the_host_refuses_there() -> Result<()> {
+    with_database(async |db| {
+        let mut team = Team::new(db).await?;
+        let design = team.space("design", &[]).await?;
+        let link = team
+            .give(&[offer(design, SpaceRole::Contributor, None)])
+            .await?;
+        let limit = Arc::new(JoinLimit::Members);
+        team.harness.state = team.harness.with_entitlements(&team.harness.state, limit)?;
+        team.assert_gives_no_space("dana", &link).await
     })
     .await
 }
@@ -346,6 +376,14 @@ impl Team {
         username: &str,
         link: &SetupLinkGiven,
     ) -> Result<SetupLinkAccepted, SetupLinkError> {
+        Ok(self.accept_recorded(username, link).await?.0)
+    }
+
+    async fn accept_recorded(
+        &self,
+        username: &str,
+        link: &SetupLinkGiven,
+    ) -> Result<(SetupLinkAccepted, Vec<OperationWriteRecord>), SetupLinkError> {
         let state = &self.harness.state;
         let request = SetupLinkAcceptance::builder()
             .account_id(self.account(username).await?)
@@ -366,7 +404,7 @@ impl Team {
             .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
             .await
             .map_err(anyhow::Error::from)?;
-        Ok(outcome.value)
+        Ok((outcome.value, outcome.records))
     }
 
     /// Neither the link's view nor its acceptance names a space for this account.

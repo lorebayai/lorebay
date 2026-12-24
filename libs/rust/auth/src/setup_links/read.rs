@@ -15,6 +15,7 @@ use super::accept::joining_caller;
 use super::confirm::confirm_is_live;
 use super::spaces::{offers, space_error};
 use crate::domain::account_deletion::account_is_live_in;
+use crate::domain::primary_key;
 use crate::entity::{account, setup_link};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_person::AccountPersonRepository;
@@ -264,15 +265,16 @@ async fn offered_now(
         return Ok(Vec::new());
     }
     let joiner = match account {
-        Some(account) => AccountPersonRepository {
-            connection: transaction,
-        }
-        .by_account_and_tenant(account, link.tenant_id)
-        .await?
-        .map(|row| {
+        Some(account) => {
+            let linked = AccountPersonRepository {
+                connection: transaction,
+            }
+            .by_account_and_tenant(account, link.tenant_id)
+            .await?;
+            let person = linked.map_or_else(primary_key, |row| row.person_id);
             let tenant = link.tenant_id.to_string();
-            joining_caller(row.person_id, tenant, ActorChannel::Web)
-        }),
+            Some(joining_caller(person, tenant, ActorChannel::Web))
+        }
         None => None,
     };
     givable_setup_link_spaces(
