@@ -1,8 +1,11 @@
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use chrono::{DateTime, Utc};
 use lorebay_core::{AccountCall, ActorChannel, WriteOperation};
 use lorebay_http::{Claim, KeyedWrite, RecordedOutcome, claim_write};
 use sea_orm::DatabaseTransaction;
 use serde_json::{Map, Value, json};
+use tokio::time::sleep;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -28,6 +31,28 @@ pub(crate) struct EndSessionInput {
     pub current: Uuid,
     /// None ends all other browser sessions and CLI sign-ins.
     pub target: Option<Uuid>,
+}
+
+// Outside tokens time a sign-in in whole seconds, so one just after an ending can read as older.
+const ISSUER_TIME_STEP: Duration = Duration::from_secs(1);
+
+/// Returns at the first whole second from `ended_at` on; at once without an outside issuer.
+pub(crate) async fn wait_for_next_second(state: &AuthState, ended_at: SystemTime) {
+    if state.identity.outside_tokens.issuers().next().is_none() {
+        return;
+    }
+    let Ok(ended) = ended_at.duration_since(UNIX_EPOCH) else {
+        return;
+    };
+    let seconds = ended.as_secs() + u64::from(ended.subsec_nanos() > 0);
+    let until = UNIX_EPOCH + Duration::from_secs(seconds);
+    // The wall clock can lag the sleep, so it is read again; set back a whole step, the wait ends.
+    while let Ok(left) = until.duration_since(state.clock.now())
+        && !left.is_zero()
+        && left < ISSUER_TIME_STEP
+    {
+        sleep(left).await;
+    }
 }
 
 pub(crate) async fn end_sessions_keyed(

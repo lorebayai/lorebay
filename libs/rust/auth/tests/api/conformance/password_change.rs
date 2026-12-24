@@ -21,8 +21,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    TestDatabase, auth_json, auth_request, auth_request_with_headers, create_browser_session,
-    hold_row, probe_nowait, response_json, token, wait_for_database_lock_waiters, with_database,
+    TestDatabase, answer_after, auth_json, auth_request, auth_request_with_headers,
+    create_browser_session, hold_row, probe_nowait, response_json, token,
+    wait_for_database_lock_waiters, with_database,
 };
 use super::driver::IdentityDriver;
 use super::email_change::{hosted_driver, outside_claims, sign_in_hosted};
@@ -266,6 +267,23 @@ async fn change_password_sets_through_store_when_session_holds_recovery_proof() 
         assert_unproven(change(&driver, &recovery, PASSWORD, IdempotencyKey::mint()).await?)
             .await?;
         assert_eq!(driver.recording_store().password_changes(), [key]);
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_password_answers_after_next_second_starts_when_recovery_is_hosted() -> Result<()> {
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let next_second = driver.state().clock.now() + Duration::from_secs(1);
+        driver.set_time(next_second - Duration::from_millis(1));
+        let recovery = recover(&driver, "alice").await?;
+
+        let ending = change(&driver, &recovery, PASSWORD, IdempotencyKey::mint());
+        let done = answer_after(ending, || driver.set_time(next_second)).await?;
+
+        response_json(done, StatusCode::OK).await?;
         driver.finish().await
     })
     .await
