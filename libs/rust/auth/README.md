@@ -11,7 +11,7 @@ stores keyed address hashes. `state(&Parts)` needs `TokenVerifier` and
 `openapi()` documents contract routes. `routes()` serves `GET /namespaces` for
 people (CLI on Public, browser on Internal; Personal first, then orgs by join
 time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
-(direct admin add by `name`/`id`/`username`, or `setup_link`+`revision`). `session_routes()` serves
+(direct admin add, or `setup_link`+`revision`). `session_routes()` serves
 Internal refresh, username acceptance and sign-in attempts, which require a key.
 `setup_link_routes(state)` serves Internal reads and confirm requests under `sign_in`. Original codes read signed out.
 Confirm codes work once for that account within 24h while the setup link lives. `create_session_route()` serves Internal `POST /me/sessions` for `password`/`hosted`.
@@ -49,8 +49,8 @@ users via `UsersFileAccountMap`, creating account, map row, Personal namespace,
 person and link in one write. First joins and rejoins take `admin` for an `add_admin` name, else `member`; each start promotes an active `add_admin` name through `change_person_with_role` and demotes no one;
 rejoins keep ID and name, reset added time, update username and restore no space
 roles; removal keeps account, namespace and link. Joins/rejoins take account
-`FOR SHARE`, removal `FOR KEY SHARE`, holding it and Core's tenant lock through
-`finish_write`. Callers carry their linked tenant person and a kind from account
+`FOR NO KEY UPDATE`, removal `FOR KEY SHARE`, holding account and tenant locks
+through `finish_write`. Callers carry their tenant person and kind from account
 ownership. Account-bound calls take account and live-tenant key-share locks and
 a link share lock before credential locks and writes, including replay
 revocation. Unbound device requests are global. Exchange rechecks binding under
