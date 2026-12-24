@@ -432,6 +432,9 @@ pub(super) async fn exchange_run_code(
     model.refresh_expires_at = Set(Some(stored_time(state.agent_timers.deadline(now)?)?));
     model.run_code_hash = Set(None);
     model.run_code_expires_at = Set(None);
+    // The unused rule counts from the last use; without one here it would count the code's wait.
+    model.first_used_at = Set(Some(stored_time(now)?));
+    model.last_used_at = Set(Some(stored_time(now)?));
     let run = repository.update(model).await?;
     if client.first_authorized_at.is_none() {
         OAuthClientRepository::new(&transaction)

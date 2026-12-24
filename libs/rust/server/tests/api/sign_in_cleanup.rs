@@ -486,8 +486,44 @@ async fn lapsed_run_code_frees_its_place() -> Result<()> {
     Ok(())
 }
 
-/// Connects a tool that names itself Claude Code, and joins its agent to a new space Team.
-async fn join_claude_tool(auth: &AuthState, bearer: &str, agent: &str) -> Result<()> {
+#[tokio::test]
+async fn run_exchanged_after_waiting_outlives_the_next_cleanup() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    fixture.config.identity.fresh_sign_in_for = Duration::from_secs(900);
+    fixture.config.timers.sign_in_disconnect = Duration::from_secs(3600);
+    with_auth(&fixture, async |auth, _| {
+        let bearer = log_in(&auth).await?;
+        let client = join_claude_tool(&auth, &bearer, "Moss").await?;
+        let browser = browser_for(&auth, &bearer).await?;
+        let path = "/namespaces/team/agents/Moss/runs";
+        let run = team_post(&auth, &browser, path, json!({})).await?;
+        let id = Uuid::parse_str(run["sign_in"]["id"].as_str().context("run id")?)?;
+        let added = DateTimeUtc::from(SystemTime::now() - Duration::from_secs(7200));
+        let created = ("agent_sign_in", "created_at");
+        set_table_time(&auth, created, id, added.fixed_offset()).await?;
+
+        let body = json!({"grant_type": "urn:lorebay:params:oauth:grant-type:run-code",
+            "client_id": client, "code": run["code"]});
+        let request = (Method::POST, "/oauth/token", body, None);
+        let exchanged = credential_request(&auth, request).await?;
+        let tokens = credential_body(exchanged, StatusCode::OK).await?;
+        run_cleanup(&auth).await?;
+
+        let body = json!({"grant_type": "refresh_token", "client_id": client,
+            "refresh_token": tokens["refresh_token"]});
+        let request = (Method::POST, "/oauth/token", body, None);
+        let refreshed = credential_request(&auth, request).await?;
+        assert_eq!(refreshed.status(), StatusCode::OK);
+        Ok(())
+    })
+    .await?;
+    fixture.close().await;
+    Ok(())
+}
+
+/// Connects a tool that names itself Claude Code, joins its agent to a new space Team and returns
+/// the tool's client ID.
+async fn join_claude_tool(auth: &AuthState, bearer: &str, agent: &str) -> Result<String> {
     let team = auth.org_tenant.get().context("missing team")?.to_owned();
     let alice = people_in_tenant(auth.database.connection(), &team)
         .await?
@@ -505,7 +541,7 @@ async fn join_claude_tool(auth: &AuthState, bearer: &str, agent: &str) -> Result
     let tokens = exchange_code(auth, client, &code).await?;
     let access = tokens["access_token"].as_str().context("access token")?;
     join_team_space(auth, access, &prompt, agent, StatusCode::OK).await?;
-    Ok(())
+    Ok(client.to_owned())
 }
 
 async fn team_get(auth: &AuthState, bearer: &str, path: &str) -> Result<Value> {
