@@ -310,7 +310,7 @@ def _classify_plugin_path(path: Path, codex_dir: Path, claude_dir: Path) -> str 
 
 
 def _antigravity_plugin_data() -> Path | None:
-    """`~/.gemini/<app>/plugin_data/<plugin>`, the only data folder an Antigravity hook uses."""
+    """`~/.gemini/antigravity-cli/plugin_data/<plugin>`, the only data folder an Antigravity hook uses."""
     raw = os.environ.get("PLUGIN_DATA", "").strip()
     if not raw:
         return None
