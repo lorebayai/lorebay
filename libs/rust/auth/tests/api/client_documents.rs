@@ -347,7 +347,7 @@ async fn get_sign_in_request_refuses_removed_document_while_its_sign_in_refreshe
     with_database(async |db| {
         let mut apps = Apps::new(db).await?;
         // The first exchange fills the limit, which a refused document must not reveal.
-        apps.state.config.agent_sign_in_limit = 1;
+        apps.state.settings.agent_sign_in_limit = 1;
         apps.documents
             .publish(APP, document(APP, "Ledger Desktop", CALLBACK));
         apps.consent(APP, CALLBACK, StatusCode::OK).await?;

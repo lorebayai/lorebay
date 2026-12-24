@@ -502,7 +502,7 @@ pub async fn make_render_jobs_for(
         .into_iter()
         .find(uploaded)
         .unwrap();
-    let consumers = consumers(&Default::default(), kinds);
+    let consumers = consumers(kinds);
     let previews = consumers
         .iter()
         .find(|consumer| consumer.name() == "previews")
