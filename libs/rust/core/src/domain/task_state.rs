@@ -30,6 +30,10 @@ impl TaskStateError {
 }
 
 impl TaskState {
+    pub const fn is_open(self) -> bool {
+        matches!(self, Self::Planned | Self::Working | Self::Waiting)
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Canceled => "canceled",

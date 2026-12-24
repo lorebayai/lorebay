@@ -16,8 +16,8 @@ use crate::args::{
     PersonRequestStatus,
 };
 use crate::constants::{
-    AGENT_NOT_WAITING, CLI_CANCELLED, CODE, NAMESPACES, OUTCOME_WAITING, REQUEST_ALREADY_DECIDED,
-    REQUEST_ALREADY_STALE, REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP,
+    AGENT_NOT_WAITING, CLI_CANCELLED, CODE, DESTINATION, NAMESPACES, OUTCOME_WAITING,
+    REQUEST_ALREADY_DECIDED, REQUEST_ALREADY_STALE, REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP,
 };
 use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
 use crate::error::{Failure, Result};
@@ -37,6 +37,8 @@ use super::{
 
 const RULE_APPROVAL_UNAVAILABLE: &str =
     "Rule changes can't be approved here yet. You can still decline this one.";
+// The server's words for this channel are a place, so they follow the name with no separator.
+const STEP_UP_CHANNEL: &str = "on the step-up page";
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -769,7 +771,37 @@ pub(super) async fn hand_off_browser_approval(
     let space = waiting_body["space"]
         .as_str()
         .ok_or_else(invalid_response)?;
-    let destination = waiting_body["destination"]
+    let destination = waiting_body[DESTINATION]
+        .as_str()
+        .ok_or_else(invalid_response)?;
+    let line = format!(
+        "{key} lets {agent} work in {space}; a lead confirms in the browser. Open: {destination}"
+    );
+    wait_in_browser(session, waiting_body, (line, Watched::Join), no_wait).await
+}
+
+/// Sends the person to the step-up page a change's approval waits for.
+pub(super) async fn hand_off_step_up(
+    session: &Session,
+    waiting_body: Value,
+    proposal: Uuid,
+    no_wait: bool,
+) -> Result<Outcome> {
+    let line = waiting_body["detail"]
+        .as_str()
+        .ok_or_else(invalid_response)?
+        .to_owned();
+    let watched = Watched::Proposal(proposal);
+    wait_in_browser(session, waiting_body, (line, watched), no_wait).await
+}
+
+async fn wait_in_browser(
+    session: &Session,
+    waiting_body: Value,
+    (line, watched): (String, Watched),
+    no_wait: bool,
+) -> Result<Outcome> {
+    let destination = waiting_body[DESTINATION]
         .as_str()
         .ok_or_else(invalid_response)?
         .to_owned();
@@ -777,19 +809,25 @@ pub(super) async fn hand_off_browser_approval(
     let request_id = waiting_body["request_id"]
         .as_str()
         .ok_or_else(invalid_response)?;
-    output::hint(&format!(
-        "{key} lets {agent} work in {space}; a lead confirms in the browser. Open: {destination}"
-    ))?;
-    if no_wait {
-        return Ok(Outcome::sentence(waiting_body, String::new()));
-    }
     let path = api_path(&[
         "namespaces",
         &session.sign_in.namespace,
         PERSON_REQUESTS,
         request_id,
     ])?;
-    poll_browser_approval(session, waiting_body, destination, &path).await
+    output::hint(&line)?;
+    if no_wait {
+        return Ok(Outcome::sentence(waiting_body, String::new()));
+    }
+    poll_browser_approval(session, waiting_body, destination, (&path, watched)).await
+}
+
+/// What a browser hand-off waits for.
+#[derive(Clone, Copy, Debug)]
+enum Watched {
+    Join,
+    /// One change: its request stays open while another change in it is pending.
+    Proposal(Uuid),
 }
 
 enum ApprovalPoll {
@@ -802,12 +840,12 @@ async fn poll_browser_approval(
     session: &Session,
     waiting_body: Value,
     destination: String,
-    path: &str,
+    target: (&str, Watched),
 ) -> Result<Outcome> {
     let http = Http::new()?;
     let mut browser = Some(launch_browser(destination));
     loop {
-        match next_approval_poll(&http, session, path, &mut browser).await? {
+        match next_approval_poll(&http, session, target, &mut browser).await? {
             ApprovalPoll::Pending => {}
             ApprovalPoll::NoBrowser => return Ok(Outcome::sentence(waiting_body, String::new())),
             ApprovalPoll::Done(outcome) => return Ok(outcome),
@@ -818,10 +856,10 @@ async fn poll_browser_approval(
 async fn next_approval_poll(
     http: &Http,
     session: &Session,
-    path: &str,
+    target: (&str, Watched),
     browser: &mut Option<oneshot::Receiver<bool>>,
 ) -> Result<ApprovalPoll> {
-    let poll = poll_approval_status(http, session, path);
+    let poll = poll_approval_status(http, session, target);
     tokio::pin!(poll);
     match browser {
         Some(receiver) => tokio::select! {
@@ -843,24 +881,62 @@ async fn next_approval_poll(
     }
 }
 
-async fn poll_approval_status(http: &Http, session: &Session, path: &str) -> Result<ApprovalPoll> {
+async fn poll_approval_status(
+    http: &Http,
+    session: &Session,
+    (path, watched): (&str, Watched),
+) -> Result<ApprovalPoll> {
     sleep(Duration::from_secs(1)).await;
     let body = http.authorized(session, Method::GET, path, None).await?;
+    match watched {
+        Watched::Join => join_poll(body),
+        Watched::Proposal(proposal) => change_poll(body, proposal),
+    }
+}
+
+fn join_poll(body: Value) -> Result<ApprovalPoll> {
     match body["status"].as_str() {
         Some("pending") => Ok(ApprovalPoll::Pending),
         Some("resolved") => {
             let text = receipt_line(&body, "approve");
             Ok(ApprovalPoll::Done(Outcome::sentence(body, text)))
         }
-        Some("withdrawn") => Err(Failure::local(
-            REQUEST_ALREADY_WITHDRAWN,
-            "This request was already withdrawn.",
-        )),
+        Some("withdrawn") => Err(withdrawn_while_waiting()),
         _ => Err(Failure::local(
             AGENT_NOT_WAITING,
             "This agent is no longer waiting for an OK.",
         )),
     }
+}
+
+fn change_poll(body: Value, proposal: Uuid) -> Result<ApprovalPoll> {
+    let id = proposal.to_string();
+    let change = body["proposals"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|change| change["id"] == id.as_str())
+        .ok_or_else(invalid_response)?;
+    match (change["status"].as_str(), body["status"].as_str()) {
+        (Some("approved" | "dismissed" | "rejected"), _) => {
+            let text = change_receipt(&body, change);
+            Ok(ApprovalPoll::Done(Outcome::sentence(body, text)))
+        }
+        (Some("withdrawn"), _) | (_, Some("withdrawn")) => Err(withdrawn_while_waiting()),
+        (Some("stale"), _) | (_, Some("stale")) => Err(Failure::local(
+            REQUEST_ALREADY_STALE,
+            "This request is already stale.",
+        )),
+        (Some("pending"), _) => Ok(ApprovalPoll::Pending),
+        _ => Err(invalid_response()),
+    }
+}
+
+fn withdrawn_while_waiting() -> Failure {
+    Failure::local(
+        REQUEST_ALREADY_WITHDRAWN,
+        "This request was already withdrawn.",
+    )
 }
 
 async fn approve(
@@ -877,7 +953,14 @@ async fn approve(
     if is_agent_join(&current) {
         return approve_agent_join(place.session(), current, no_wait).await;
     }
-    decide_request(store, (&place, &key), "approve", json!({}), Some(current)).await
+    let call = (&place, key.as_str());
+    let (target, body) = send_decision(store, call, "approve", json!({}), Some(current)).await?;
+    // A plain Approval waits with a destination too, and must open nothing.
+    if matches!(target.kind, WriteTargetKind::Proposal) && body[DESTINATION].is_string() {
+        return hand_off_step_up(place.session(), body, target.id, no_wait).await;
+    }
+    let text = receipt_line(&body, "approve");
+    Ok(Outcome::sentence(body, text))
 }
 
 fn is_agent_join(current: &Value) -> bool {
@@ -1033,6 +1116,18 @@ async fn decide_request(
     input: Value,
     prefetched: Option<Value>,
 ) -> Result<Outcome> {
+    let (_, body) = send_decision(store, (place, key), action, input, prefetched).await?;
+    let text = receipt_line(&body, action);
+    Ok(Outcome::sentence(body, text))
+}
+
+async fn send_decision(
+    store: &Store,
+    (place, key): (&RequestPlace, &str),
+    action: &str,
+    input: Value,
+    prefetched: Option<Value>,
+) -> Result<(WriteTarget, Value)> {
     let http = Http::new()?;
     let write = WriteKey::begin(store, &place.session().sign_in, None).await?;
     let result = async {
@@ -1049,16 +1144,16 @@ async fn decide_request(
             }
         };
         let (path, body) = decision_call(place, &target, action, &input)?;
-        http.authorized_write(place.session(), (Method::POST, &path), &body, &write)
-            .await
+        let answer = http
+            .authorized_write(place.session(), (Method::POST, &path), &body, &write)
+            .await?;
+        Ok::<_, Failure>((target, answer))
     }
     .await;
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
-    let body = result.map_err(outdated_guidance)?;
-    let text = receipt_line(&body, action);
-    Ok(Outcome::sentence(body, text))
+    result.map_err(outdated_guidance)
 }
 
 fn decision_target(current: &Value, action: &str) -> Result<WriteTarget> {
@@ -1195,6 +1290,41 @@ fn receipt_line(body: &Value, action: &str) -> String {
     if matches!(action, "answer" | "decline")
         && let Some(reason) = reason.filter(|text| !text.is_empty())
     {
+        line.push_str(&format!(": {reason}"));
+    }
+    line
+}
+
+/// One change's receipt: its request may stay open, and records its last decision's channel alone.
+fn change_receipt(body: &Value, change: &Value) -> String {
+    let verb = match change["status"].as_str() {
+        Some("approved") => "approved",
+        Some("dismissed") => "dismissed",
+        _ => "declined",
+    };
+    let named = request_label(body).or_else(|| body["id"].as_str());
+    let mut line = format!("{} {verb}", named.unwrap_or("the request"));
+    if let (Some(by), Some(at)) = (change["decided_by"].as_str(), change["decided_at"].as_str())
+        && let Some(time) = utc_hh_mm(at)
+    {
+        line.push_str(&format!(" by {by}"));
+        // API times have one fixed width, so their text order is their time order.
+        let decided_since = body["proposals"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|other| other["decided_at"].as_str().is_some_and(|other| other > at));
+        if !decided_since && let Some(channel) = body["resolution"]["channel"].as_str() {
+            let separator = if channel.starts_with(STEP_UP_CHANNEL) {
+                " "
+            } else {
+                " · "
+            };
+            line.push_str(&format!("{separator}{channel}"));
+        }
+        line.push_str(&format!(" · {time}"));
+    }
+    if let Some(reason) = change["reject_reason"].as_str() {
         line.push_str(&format!(": {reason}"));
     }
     line

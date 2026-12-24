@@ -150,12 +150,12 @@ function changeKindOf(
   item: KnowledgeProposalItem,
   bodyChanged: boolean,
   renamed: boolean,
+  moved: boolean,
 ): ReviewChange["kind"] {
   if (item.action === "create") return "new";
   if (item.action === "delete") return "remove";
   if (item.rule_change && item.new_rule) return "rule";
-  const basePath = item.base_path ?? item.target.path;
-  if (item.new_path && item.new_path !== basePath) return "move";
+  if (moved) return "move";
   if (!bodyChanged && renamed) return "rename";
   return "edit";
 }
@@ -530,18 +530,18 @@ export async function readKnowledgeReviewData({
         baseEntry,
       );
       const renamed = newName !== baseName;
-      const kind = changeKindOf(item, bodyChanged, renamed);
+      const fromSegments = parentSegments(basePath);
+      const targetSegments = parentSegments(proposedPath);
+      const moved = fromSegments.join("/") !== targetSegments.join("/");
+      const kind = changeKindOf(item, bodyChanged, renamed, moved);
       const baseLeaf = leafOf(basePath);
       const newLeaf = leafOf(proposedPath);
       const leafChanged = newLeaf !== baseLeaf;
-      const moves =
-        kind === "move" ||
-        (kind === "rule" &&
-          Boolean(item.new_path) &&
-          item.new_path !== basePath);
-      const fromSegments = parentSegments(basePath);
-      const targetSegments = parentSegments(proposedPath);
+      const moves = kind === "move" || (kind === "rule" && moved);
       const placementFolder = folderPathLabel(nextRoot, targetSegments);
+      const folderName = targetSegments.length
+        ? placementFolder
+        : t("web.knowledge.topLevel");
       const decision = mapDecision(locale, item, req, timeZone);
       if (decision) decisions[item.id] = decision;
       bindings[item.id] = {
@@ -553,8 +553,6 @@ export async function readKnowledgeReviewData({
         requestId: requestKey,
         entryPath: item.target.path || (item.new_path ?? ""),
       };
-      const withName = (name: string, body: string) =>
-        renamed ? `Name: ${name}\n\n${body}` : body;
       let before: string;
       let after: string;
       if (item.action === "create") {
@@ -570,8 +568,8 @@ export async function readKnowledgeReviewData({
         before = `${folderPathLabel(nextRoot, fromSegments)} / ${leafChanged ? baseLeaf : baseName}`;
         after = `${placementFolder} / ${leafChanged ? newLeaf : newName}`;
       } else {
-        before = withName(baseName, baseContent);
-        after = withName(newName, item.new_content ?? baseContent);
+        before = baseContent;
+        after = item.new_content ?? baseContent;
       }
       const existingIsRule = Boolean(
         baseEntry?.rule || liveEntries.get(entryRefOf(item))?.rule,
@@ -590,22 +588,40 @@ export async function readKnowledgeReviewData({
           ? { summary, summaryBefore: baseSummary }
           : {}),
         ...(proposedRule !== undefined ? { rule: proposedRule } : {}),
+        ...(existingIsRule && item.action !== "create"
+          ? { ruleBefore: true }
+          : {}),
+        ...(renamed && item.action !== "create"
+          ? { nameBefore: baseName }
+          : {}),
+        ...(leafChanged && item.action === "change"
+          ? { address: proposedPath }
+          : {}),
         before,
         after,
+        ...(!bodyChanged && (kind === "move" || kind === "rename")
+          ? { textUnchanged: true }
+          : {}),
+        ...(item.target.key ? { key: item.target.key } : {}),
+        ...(item.target.path ? { path: item.target.path } : {}),
+        ...(item.base_version ? { writtenFor: item.base_version } : {}),
         ...(item.action !== "delete" && item.new_content !== undefined
           ? { body: item.new_content }
           : {}),
         folderPath: targetSegments,
         placement: moves
-          ? `Moves to ${placementFolder}${leafChanged ? ` / ${newLeaf}` : ""}.`
-          : placementFolder,
+          ? `Moves to ${folderName}${leafChanged ? ` / ${newLeaf}` : ""}.`
+          : folderName,
         effects: [],
+        ...(item.action === "create" ? { destinationFolder: folderName } : {}),
         ...(moves
           ? {
               destinationPath: targetSegments,
-              destinationFolder: placementFolder,
-              ...(leafChanged ? { destinationSlug: newLeaf } : {}),
+              destinationFolder: folderName,
             }
+          : {}),
+        ...(leafChanged && item.action === "change"
+          ? { destinationSlug: newLeaf }
           : {}),
         ...(item.status === "stale"
           ? { stale: true, staleReason: "removed" as const }

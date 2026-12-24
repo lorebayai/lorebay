@@ -372,6 +372,8 @@ mod tests {
     #[test]
     fn check_reports_missing_differing_and_duplicate() {
         let mut catalogs = Catalogs::new(&[&MESSAGES]);
+        // `new` adds this crate's formats, which have no `zh-CN` yet.
+        catalogs.catalogs = vec![&MESSAGES];
         catalogs.offered = vec![Locale::ENGLISH, Locale::FIXTURE, Locale("zh-CN")];
         let faults: Vec<String> = catalogs
             .check()

@@ -526,14 +526,48 @@ function blockedStatus({ flags }: TaskDetail) {
     : first.words;
 }
 
+function taskReference(
+  link: TaskDetail["blocked_by"][number],
+  hrefs: TaskLinkHrefs | undefined,
+) {
+  return {
+    label: link.title,
+    href: hrefs?.task(link.key) ?? "",
+    agent: link.agent_name ?? undefined,
+    harness: link.agent_vendor?.name,
+    state: stylesFor[link.state].word,
+  };
+}
+
+/** The page's Sub-tasks section, absent while the task has none. */
+function subtaskContent(task: TaskDetail, hrefs: TaskLinkHrefs | undefined) {
+  if (!task.subtasks) return undefined;
+  return {
+    items: task.subtasks.map((link) => taskReference(link, hrefs)),
+    more: task.more_subtasks,
+  };
+}
+
+function subtaskAgents(task: TaskDetail) {
+  return task.subtasks?.map(({ agent_name }) => agent_name) ?? [];
+}
+
+function parentFacts(
+  task: TaskDetail,
+  hrefs: TaskLinkHrefs | undefined,
+): Fact[] {
+  if (!task.parent) return [];
+  const { key } = task.parent;
+  return [
+    { id: "parent", label: "Part of", value: key, href: hrefs?.task(key) },
+  ];
+}
+
 function plannedContent(task: TaskDetail, hrefs: TaskLinkHrefs | undefined) {
   const references = (links: TaskDetail["blocked_by"]) =>
     links.map((link) => ({
-      label: link.title,
-      href: hrefs?.task(link.key) ?? "",
+      ...taskReference(link, hrefs),
       agent: link.agent_name ?? "Agent",
-      harness: link.agent_vendor?.name,
-      state: stylesFor[link.state].word,
     }));
   return {
     brief: task.brief ?? undefined,
@@ -888,6 +922,7 @@ export function projectTask(
       selectedRow ? null : task.state_changed_agent_name,
       ...checkpoints.map(({ agent }) => agent.name),
       ...verifiedAgents,
+      ...subtaskAgents(task),
     ].filter((name) => name !== null);
     const actors: Record<string, TaskActor> = Object.fromEntries(
       agents.map((name) => [name, { agent: true }]),
@@ -903,6 +938,7 @@ export function projectTask(
       ...(!selectedRow && task.review_request
         ? [waitFact(task.review_request, reader, clock)]
         : []),
+      ...parentFacts(task, linkHrefs),
     ];
     const scene: Scene = {
       id: task.task_id,
@@ -968,6 +1004,7 @@ export function projectTask(
                 ),
               }
             : {},
+        subtasks: subtaskContent(task, linkHrefs),
         history: checkpoints.map((checkpoint) =>
           taskChapter(checkpoint, clock),
         ),
@@ -1022,7 +1059,10 @@ export function projectTask(
     harness,
     status: task.state,
     ...taskStatus(task, reader, clock, waitingRequest?.id),
-    facts: taskFacts(task, reader, clock, requestHref, waitingRequest?.id),
+    facts: [
+      ...taskFacts(task, reader, clock, requestHref, waitingRequest?.id),
+      ...parentFacts(task, linkHrefs),
+    ],
     headline: result?.headline ?? undefined,
     ask,
     claimLapsed: task.flags.some(({ kind }) => kind === "claim_lapsed"),
@@ -1033,6 +1073,7 @@ export function projectTask(
     task.planner_agent_name,
     task.state_changed_agent_name,
     ...checkpoints.map(({ agent }) => agent.name),
+    ...subtaskAgents(task),
   ].filter((name) => name !== null);
   const actors: Record<string, TaskActor> = Object.fromEntries(
     agents.map((name) => [name, { agent: true }]),
@@ -1067,6 +1108,7 @@ export function projectTask(
         result: resultText(result),
         hrefs: linkHrefs,
       }),
+      subtasks: subtaskContent(task, linkHrefs),
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
     files: files.map((file) => taskFile(file, task, fileOptions)),
