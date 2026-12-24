@@ -55,6 +55,7 @@ Verify with `claude plugin details lorebay@lorebay` or `codex plugin list`. Upda
 `claude plugin marketplace update lorebay && claude plugin update lorebay@lorebay` or `codex
 plugin marketplace upgrade lorebay`. To switch tags, remove the marketplace (`claude plugin
 marketplace remove lorebay` or `codex plugin marketplace remove lorebay`) and reinstall.
+Claude Code takes a new copy only when the version in its manifest changes.
 
 Sign in and confirm the tool connection in the browser. Give the agent the
 `lorebay space join-prompt <space> --prompt-only` output; it calls `join_space` (another

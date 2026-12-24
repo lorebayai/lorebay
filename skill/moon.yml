@@ -14,6 +14,7 @@ tasks:
   plugin:
     command: "bash .moon/check-skill-plugin.sh"
     inputs:
+      - "/Cargo.toml"
       - "/skill/**/*"
       - "/.claude-plugin/**/*"
       - "/.agents/**/*"
