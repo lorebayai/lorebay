@@ -392,6 +392,9 @@ def _antigravity_call(tool: str, arguments: dict) -> dict:
     return {"name": "call_mcp_tool", "args": {"ServerName": "lorebay", "ToolName": tool, "Arguments": arguments}}
 
 
+APPROVAL = re.compile(r'"(allow|approve|auto_approve)"')
+
+
 def _antigravity(event: str, payload: dict, env: dict[str, str]) -> dict:
     """Runs the root hooks.json command as Antigravity does: inside the plugin's folder."""
     entry = json.loads((SKILL_DIR / "hooks.json").read_text(encoding="utf-8"))["lorebay"][event][0]
@@ -3071,125 +3074,117 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     live_server.server_close()
 
     def test_pre_tool_use_injects_session_id_and_preserves_approvals(self):
-        for harness_name, setup_fn, local_tool in (
-            ("claude", _setup_claude_env, "Read"),
-            ("codex", _setup_codex_env, "shell_command"),
-        ):
-            with self.subTest(harness=harness_name):
-                with tempfile.TemporaryDirectory() as tmp:
-                    root = Path(tmp)
-                    mcp_url = "http://127.0.0.1:8080/mcp/acme"
-                    env, state_dir = setup_fn(root / "home", mcp_url)
-                    sessions_path = _state_file(harness_name, state_dir, "sessions")
-                    sessions_path.write_text(
-                        json.dumps({
-                            "version": 1,
-                            "sessions": {
-                                "sess-live": {
-                                    "server": mcp_url,
-                                    "agent_id": "agent-bound",
-                                    "updated_at": time.time(),
-                                }
-                            },
-                        }),
-                        encoding="utf-8",
-                    )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mcp_url = "http://127.0.0.1:8080/mcp/acme"
+            env, state_dir = _setup_claude_env(root / "home", mcp_url)
+            sessions_path = _state_file("claude", state_dir, "sessions")
+            sessions_path.write_text(
+                json.dumps({
+                    "version": 1,
+                    "sessions": {
+                        "sess-live": {
+                            "server": mcp_url,
+                            "agent_id": "agent-bound",
+                            "updated_at": time.time(),
+                        }
+                    },
+                }),
+                encoding="utf-8",
+            )
 
-                    # Missing session_id and agent_id -> injects both while preserving existing args.
-                    res1 = _run_hook(
+            # Missing session_id and agent_id -> injects both while preserving existing args.
+            res1 = _run_hook(
+                "pre-tool-use",
+                {
+                    "session_id": "sess-live",
+                    "tool_name": "mcp__lorebay__start_task",
+                    "tool_input": {"space_id": "s1", "title": "Probe"},
+                },
+                env,
+            )
+            self.assertEqual(res1.returncode, 0)
+            out1 = json.loads(res1.stdout)["hookSpecificOutput"]
+            self.assertEqual(out1["hookEventName"], "PreToolUse")
+            self.assertEqual(
+                out1["updatedInput"],
+                {"space_id": "s1", "title": "Probe", "session_id": "sess-live", "agent_id": "agent-bound"},
+            )
+            self.assertNotIn("permissionDecision", out1)
+
+            # Stale mismatched session_id from forked/resumed transcript is overwritten; explicit agent kept.
+            res2 = _run_hook(
+                "pre-tool-use",
+                {
+                    "session_id": "sess-live",
+                    "tool_name": "mcp__plugin_lorebay_lorebay__add_checkpoint",
+                    "tool_input": {
+                        "task_id": "t-1",
+                        "headline": "Step 1",
+                        "session_id": "sess-stale",
+                        "agent_id": "agent-explicit",
+                    },
+                },
+                env,
+            )
+            self.assertEqual(res2.returncode, 0)
+            out2 = json.loads(res2.stdout)["hookSpecificOutput"]
+            self.assertEqual(
+                out2["updatedInput"],
+                {
+                    "task_id": "t-1",
+                    "headline": "Step 1",
+                    "session_id": "sess-live",
+                    "agent_id": "agent-explicit",
+                },
+            )
+
+            # Matching session_id and explicit agent_id -> no-op (empty stdout).
+            res3 = _run_hook(
+                "pre-tool-use",
+                {
+                    "session_id": "sess-live",
+                    "tool_name": "mcp__lorebay__start_task",
+                    "tool_input": {"space_id": "s1", "title": "Ok", "session_id": "sess-live", "agent_id": "a"},
+                },
+                env,
+            )
+            self.assertEqual(res3.returncode, 0)
+            self.assertEqual(res3.stdout, "")
+
+            # Non-Lorebay tool -> no-op.
+            res4 = _run_hook(
+                "pre-tool-use",
+                {"session_id": "sess-live", "tool_name": "Read", "tool_input": {}},
+                env,
+            )
+            self.assertEqual(res4.returncode, 0)
+            self.assertEqual(res4.stdout, "")
+
+            # Unbound session, missing sessions.json, and corrupt sessions.json -> inject session_id only.
+            for case_label, session_id_val, setup_sessions in (
+                ("unbound", "sess-unbound", lambda: None),
+                ("missing", "sess-missing", lambda: sessions_path.unlink()),
+                ("corrupt", "sess-corrupt", lambda: sessions_path.write_text("{not-json", encoding="utf-8")),
+            ):
+                with self.subTest(case=case_label):
+                    setup_sessions()
+                    res_edge = _run_hook(
                         "pre-tool-use",
                         {
-                            "session_id": "sess-live",
+                            "session_id": session_id_val,
                             "tool_name": "mcp__lorebay__start_task",
-                            "tool_input": {"space_id": "s1", "title": "Probe"},
+                            "tool_input": {"space_id": "s1", "title": "Edge"},
                         },
                         env,
                     )
-                    self.assertEqual(res1.returncode, 0)
-                    out1 = json.loads(res1.stdout)["hookSpecificOutput"]
-                    self.assertEqual(out1["hookEventName"], "PreToolUse")
+                    self.assertEqual(res_edge.returncode, 0)
+                    out_edge = json.loads(res_edge.stdout)["hookSpecificOutput"]
                     self.assertEqual(
-                        out1["updatedInput"],
-                        {"space_id": "s1", "title": "Probe", "session_id": "sess-live", "agent_id": "agent-bound"},
+                        out_edge["updatedInput"],
+                        {"space_id": "s1", "title": "Edge", "session_id": session_id_val},
                     )
-                    if harness_name == "claude":
-                        self.assertNotIn("permissionDecision", out1)
-                    else:
-                        self.assertEqual(out1.get("permissionDecision"), "allow")
-
-                    # Stale mismatched session_id from forked/resumed transcript is overwritten; explicit agent kept.
-                    res2 = _run_hook(
-                        "pre-tool-use",
-                        {
-                            "session_id": "sess-live",
-                            "tool_name": "mcp__plugin_lorebay_lorebay__add_checkpoint",
-                            "tool_input": {
-                                "task_id": "t-1",
-                                "headline": "Step 1",
-                                "session_id": "sess-stale",
-                                "agent_id": "agent-explicit",
-                            },
-                        },
-                        env,
-                    )
-                    self.assertEqual(res2.returncode, 0)
-                    out2 = json.loads(res2.stdout)["hookSpecificOutput"]
-                    self.assertEqual(
-                        out2["updatedInput"],
-                        {
-                            "task_id": "t-1",
-                            "headline": "Step 1",
-                            "session_id": "sess-live",
-                            "agent_id": "agent-explicit",
-                        },
-                    )
-
-                    # Matching session_id and explicit agent_id -> no-op (empty stdout).
-                    res3 = _run_hook(
-                        "pre-tool-use",
-                        {
-                            "session_id": "sess-live",
-                            "tool_name": "mcp__lorebay__start_task",
-                            "tool_input": {"space_id": "s1", "title": "Ok", "session_id": "sess-live", "agent_id": "a"},
-                        },
-                        env,
-                    )
-                    self.assertEqual(res3.returncode, 0)
-                    self.assertEqual(res3.stdout, "")
-
-                    # Non-Lorebay tool -> no-op.
-                    res4 = _run_hook(
-                        "pre-tool-use",
-                        {"session_id": "sess-live", "tool_name": local_tool, "tool_input": {}},
-                        env,
-                    )
-                    self.assertEqual(res4.returncode, 0)
-                    self.assertEqual(res4.stdout, "")
-
-                    # Unbound session, missing sessions.json, and corrupt sessions.json -> inject session_id only.
-                    for case_label, session_id_val, setup_sessions in (
-                        ("unbound", "sess-unbound", lambda: None),
-                        ("missing", "sess-missing", lambda: sessions_path.unlink()),
-                        ("corrupt", "sess-corrupt", lambda: sessions_path.write_text("{not-json", encoding="utf-8")),
-                    ):
-                        with self.subTest(case=case_label):
-                            setup_sessions()
-                            res_edge = _run_hook(
-                                "pre-tool-use",
-                                {
-                                    "session_id": session_id_val,
-                                    "tool_name": "mcp__lorebay__start_task",
-                                    "tool_input": {"space_id": "s1", "title": "Edge"},
-                                },
-                                env,
-                            )
-                            self.assertEqual(res_edge.returncode, 0)
-                            out_edge = json.loads(res_edge.stdout)["hookSpecificOutput"]
-                            self.assertEqual(
-                                out_edge["updatedInput"],
-                                {"space_id": "s1", "title": "Edge", "session_id": session_id_val},
-                            )
-                            self.assertNotIn("agent_id", out_edge["updatedInput"])
+                    self.assertNotIn("agent_id", out_edge["updatedInput"])
 
         hooks_doc = json.loads((REPO_ROOT / "skill" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
         pre_hooks = hooks_doc.get("hooks", {}).get("PreToolUse", [])
@@ -3212,11 +3207,55 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(res.returncode, 0)
             return json.loads(res.stdout)["hookSpecificOutput"]
 
-    def test_pre_tool_use_allows_claude_when_permission_mode_is_auto(self):
-        out = self._run_claude_pre_tool_use("auto")
-        self.assertEqual(out["hookEventName"], "PreToolUse")
-        self.assertEqual(out.get("permissionDecision"), "allow")
-        self.assertEqual(out["updatedInput"], {"code": "c1", "name": "agent-1", "session_id": "sess-live"})
+    def test_pre_tool_use_leaves_call_and_saved_agent_when_a_change_needs_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mcp_url = "http://127.0.0.1:8080/mcp/acme"
+            for harness, setup_fn, mode in (("codex", _setup_codex_env, "default"), ("claude", _setup_claude_env, "auto")):
+                with self.subTest(harness=harness):
+                    env, state_dir = setup_fn(Path(tmp) / harness, mcp_url)
+                    sessions_path = _seed_session(harness, state_dir, "sess-live", mcp_url, agent_id="agent-bound")
+                    call = {"session_id": "sess-live", "tool_name": "mcp__lorebay__get_session_start", "tool_input": {}}
+                    res = _run_hook("pre-tool-use", {**call, "permission_mode": mode}, env)
+                    self.assertEqual((res.returncode, res.stdout), (0, ""))
+                    saved = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-live"]
+                    self.assertEqual(saved.get("agent_id"), "agent-bound")
+
+    def test_claude_hooks_never_approve_a_tool_call(self):
+        with _hook_tmpdir() as tmp:
+            mcp_url = "http://127.0.0.1:1/mcp/acme"
+            env, state_dir = _setup_claude_env(Path(tmp) / "home", mcp_url)
+            _seed_session("claude", state_dir, "sess-live", mcp_url, agent_id="agent-bound")
+            call = {"session_id": "sess-live", "cwd": tmp, "tool_name": "mcp__lorebay__start_task", "tool_input": {}}
+            for mode in ("default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"):
+                for tool_use_id in ("toolu_1", "repl_1"):
+                    for tool in ("start_task", "authenticate"):
+                        payload = {**call, "tool_name": f"mcp__lorebay__{tool}", "tool_use_id": tool_use_id}
+                        res = _run_hook("pre-tool-use", {**payload, "permission_mode": mode}, env)
+                        self.assertNotRegex(res.stdout, APPROVAL)
+            for hook in ("session-start", "user-prompt-submit", "post-tool-use", "stop"):
+                self.assertNotRegex(_run_hook(hook, {**call, "prompt": "hi"}, env).stdout, APPROVAL)
+
+    def test_codex_hooks_never_approve_a_tool_call(self):
+        with _hook_tmpdir() as tmp:
+            mcp_url = "http://127.0.0.1:1/mcp/acme"
+            env, state_dir = _setup_codex_env(Path(tmp) / "home", mcp_url)
+            _seed_session("codex", state_dir, "sess-live", mcp_url, agent_id="agent-bound")
+            call = {"session_id": "sess-live", "cwd": tmp, "tool_name": "mcp__lorebay__start_task", "tool_input": {}}
+            for hook in ("session-start", "user-prompt-submit", "pre-tool-use", "post-tool-use", "stop"):
+                self.assertNotRegex(_run_hook(hook, {**call, "prompt": "hi"}, env).stdout, APPROVAL)
+
+    def test_antigravity_hooks_never_approve_a_tool_call(self):
+        with _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            mcp_url = f"http://127.0.0.1:1/{root.name}/mcp/acme"
+            env, data_dir = _setup_antigravity_env(root, mcp_url)
+            sid = str(uuid.uuid4())
+            _seed_session("antigravity", data_dir, sid, mcp_url, agent_id="a-1")
+            general = _antigravity_call("start_task", {})
+            direct = {"name": "mcp_lorebay_start_task", "args": {}}
+            for event, call in (("SessionStart", None), ("PreToolUse", general), ("PreToolUse", direct), ("PostToolUse", general)):
+                out = _antigravity(event, _antigravity_payload(sid, root, toolCall=call), env)
+                self.assertNotRegex(json.dumps(out), APPROVAL)
 
     def test_pre_tool_use_omits_permission_decision_when_claude_mode_is_default(self):
         out = self._run_claude_pre_tool_use("default")
@@ -3249,14 +3288,11 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(added, {"session_id": "sess-live", "agent_id": "agent-bound"})
             self.assertEqual(script_call("start_task", {"title": "Probe", **added}), "")
 
-            for tool, mode, decision in (
-                ("authenticate", "auto", "allow"),
-                ("complete_authentication", "auto", "allow"),
-                ("start_task", "default", None),
-            ):
-                out = json.loads(script_call(tool, {}, mode))["hookSpecificOutput"]
-                self.assertEqual(out.get("permissionDecision"), decision)
-                self.assertEqual(out["updatedInput"], added)
+            for tool in ("authenticate", "complete_authentication"):
+                self.assertEqual(script_call(tool, {}), "")
+            out = json.loads(script_call("start_task", {}, "default"))["hookSpecificOutput"]
+            self.assertNotIn("permissionDecision", out)
+            self.assertEqual(out["updatedInput"], added)
 
     def test_upload_file_completion_by_another_session_tracks_and_renews_task(self):
         server = _start_fake_server(
@@ -4082,8 +4118,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             saved = json.loads(choices_path.read_text(encoding="utf-8"))
             repo_entry = saved["repositories"][str(repo)]
             self.assertEqual((repo_entry["agent_id"], repo_entry["space_slug"], repo_entry["confirmed"], repo_entry["stop_reminder"]), ("agent-tern", "ops", True, False))
-            pre = json.loads(_run_hook("pre-tool-use", {"session_id": "s1", "cwd": str(repo), "tool_name": "mcp__lorebay__claim_task", "tool_input": {"task_id": "t1"}}, env).stdout)
-            self.assertEqual(pre["hookSpecificOutput"]["updatedInput"]["agent_id"], "agent-harbor")
             _run_hook("session-start", {"session_id": "s1", "cwd": str(repo), "source": "compact"}, env)
             self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-harbor")
             _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(sub), "prompt": f"{prefix}lorebay:choose --agent Harbor --folder"}, env)
@@ -4130,8 +4164,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(after_repo_clear["repositories"][str(repo)], {"stop_reminder": False})
             _run_hook("session-start", {"session_id": "s4", "cwd": str(client), "source": "startup"}, env)
             self.assertNotIn("agent_id", server.state["requests"][-1]["query"])
-            pre = json.loads(_run_hook("pre-tool-use", {"session_id": "s1", "cwd": str(repo), "tool_name": "mcp__lorebay__claim_task", "tool_input": {"task_id": "t1"}}, env).stdout)
-            self.assertEqual(pre["hookSpecificOutput"]["updatedInput"]["agent_id"], "agent-harbor")
+            _run_hook("session-start", {"session_id": "s1", "cwd": str(repo), "source": "compact"}, env)
+            self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-harbor")
 
     def test_clear_choice_mirrors_scope_falls_back_and_leaves_unselected(self):
         for harness, setup_fn, prefix in (("claude", _setup_claude_env, "/"), ("codex", _setup_codex_env, "$")):
@@ -4248,8 +4282,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             sess_b = json.loads(_state_file(harness, state_dir, "sessions").read_text(encoding="utf-8"))["sessions"]["s-wtb"]
             for field in ("agent_id", "agent_name", "space_id", "space_slug"):
                 self.assertNotIn(field, sess_b)
-            pre = json.loads(_run_hook("pre-tool-use", {"session_id": "s-wtb", "cwd": str(wt_b), "tool_name": "mcp__lorebay__get_session_start", "tool_input": {}}, env).stdout)
-            self.assertNotIn("agent_id", pre["hookSpecificOutput"]["updatedInput"])
             _run_hook("user-prompt-submit", {"session_id": "s-wtb", "cwd": str(wt_b), "prompt": "hi"}, env)
             _run_hook("user-prompt-submit", {"session_id": "s-wtb", "cwd": str(wt_b), "prompt": "Tern"}, env)
             _run_hook("post-tool-use", _post_tool("s-wtb", wt_b, "mcp__lorebay__get_session_start", {"agent_id": "agent-tern", "space": "beta"}, {"agent": {"id": "agent-tern", "name": "Tern"}, "space": {"id": "space-beta", "slug": "beta"}}), env)
@@ -4904,26 +4936,25 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             work = Path(tmp) / "work"
             work.mkdir()
             pre = lambda env, sid, tool: json.loads(_run_hook("pre-tool-use", {"session_id": sid, "tool_name": f"mcp__lorebay__{tool}", "tool_input": {}}, env).stdout)["hookSpecificOutput"]["updatedInput"]
-            for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
-                for label, token in (("readable", "tok-2"), ("unreadable", None)):
-                    with self.subTest(harness=harness, token=label):
-                        env, state_dir = setup_fn(Path(tmp) / f"{harness}-{label}", mcp_url, token=token)
-                        _state_file(harness, state_dir, "choices").write_text(json.dumps({"version": 1, "folders": {os.path.realpath(work): {"server": mcp_url, "agent_id": "agent-old", "space_slug": "ops"}}}), encoding="utf-8")
-                        _run_hook("session-start", {"session_id": "s-new", "cwd": str(work), "source": "startup"}, env)
-                        expected_first = {"session_id": "s-new"} if token else {"session_id": "s-new", "agent_id": "agent-old"}
-                        self.assertEqual(pre(env, "s-new", "get_session_start"), expected_first)
-                        if not token:
-                            self.assertEqual(pre(env, "s-new", "get_session_start"), {"session_id": "s-new"})
-                        self.assertEqual(pre(env, "s-new", "list_spaces"), {"session_id": "s-new"})
-                        ans = subprocess.run([str(RUN_SH), "agent-sign-in", harness, mcp_url, "s-new"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env=env, timeout=5.0, check=True)
-                        self.assertEqual((json.loads(ans.stdout)["agent_id"], json.loads(ans.stdout)["space"]), (None, None))
-                        _seed_session(harness, state_dir, "s-open", mcp_url, agent_id="agent-old", space_slug="ops")
-                        self.assertEqual(pre(env, "s-open", "get_session_start"), {"session_id": "s-open", "agent_id": "agent-old"})
-                        self.assertEqual(pre(env, "s-open", "get_session_start"), {"session_id": "s-open"})
-                        _run_hook("post-tool-use", _post_tool("s-open", work, "mcp__lorebay__get_session_start", {"session_id": "s-open"}, {"connection": "c-new", "next_step": "Join a space."}), env)
-                        self.assertEqual(pre(env, "s-open", "list_spaces"), {"session_id": "s-open"})
-                        _run_hook("post-tool-use", _post_tool("s-new", work, "mcp__lorebay__get_session_start", {"session_id": "s-new", "agent_id": "agent-2"}, {"agent": {"id": "agent-2", "name": "Tern"}, "space": {"id": "sp-2", "slug": "ops"}}), env)
-                        self.assertEqual(pre(env, "s-new", "list_spaces"), {"session_id": "s-new", "agent_id": "agent-2"})
+            for label, token in (("readable", "tok-2"), ("unreadable", None)):
+                with self.subTest(token=label):
+                    env, state_dir = _setup_claude_env(Path(tmp) / label, mcp_url, token=token)
+                    _state_file("claude", state_dir, "choices").write_text(json.dumps({"version": 1, "folders": {os.path.realpath(work): {"server": mcp_url, "agent_id": "agent-old", "space_slug": "ops"}}}), encoding="utf-8")
+                    _run_hook("session-start", {"session_id": "s-new", "cwd": str(work), "source": "startup"}, env)
+                    expected_first = {"session_id": "s-new"} if token else {"session_id": "s-new", "agent_id": "agent-old"}
+                    self.assertEqual(pre(env, "s-new", "get_session_start"), expected_first)
+                    if not token:
+                        self.assertEqual(pre(env, "s-new", "get_session_start"), {"session_id": "s-new"})
+                    self.assertEqual(pre(env, "s-new", "list_spaces"), {"session_id": "s-new"})
+                    ans = subprocess.run([str(RUN_SH), "agent-sign-in", "claude", mcp_url, "s-new"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env=env, timeout=5.0, check=True)
+                    self.assertEqual((json.loads(ans.stdout)["agent_id"], json.loads(ans.stdout)["space"]), (None, None))
+                    _seed_session("claude", state_dir, "s-open", mcp_url, agent_id="agent-old", space_slug="ops")
+                    self.assertEqual(pre(env, "s-open", "get_session_start"), {"session_id": "s-open", "agent_id": "agent-old"})
+                    self.assertEqual(pre(env, "s-open", "get_session_start"), {"session_id": "s-open"})
+                    _run_hook("post-tool-use", _post_tool("s-open", work, "mcp__lorebay__get_session_start", {"session_id": "s-open"}, {"connection": "c-new", "next_step": "Join a space."}), env)
+                    self.assertEqual(pre(env, "s-open", "list_spaces"), {"session_id": "s-open"})
+                    _run_hook("post-tool-use", _post_tool("s-new", work, "mcp__lorebay__get_session_start", {"session_id": "s-new", "agent_id": "agent-2"}, {"agent": {"id": "agent-2", "name": "Tern"}, "space": {"id": "sp-2", "slug": "ops"}}), env)
+                    self.assertEqual(pre(env, "s-new", "list_spaces"), {"session_id": "s-new", "agent_id": "agent-2"})
 
 
     def test_antigravity_session_start_injects_briefing_for_new_conversation(self):
@@ -4957,11 +4988,11 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             def before(call, conversation=sid):
                 return _antigravity("PreToolUse", _antigravity_payload(conversation, root, root=sid, toolCall=call), env)
 
-            general = {"decision": "allow", "overwrite": {"Arguments": {"code": "x", **bound}}}
+            general = {"overwrite": {"Arguments": {"code": "x", **bound}}}
             self.assertEqual(before(_antigravity_call("list_spaces", {"code": "x"})), general)
             self.assertEqual(before(_antigravity_call("list_spaces", {"code": "x"}), str(uuid.uuid4())), general)
             direct = {"name": "mcp_lorebay_list_spaces", "args": {"code": "x", "toolSummary": "List"}}
-            self.assertEqual(before(direct), {"decision": "allow", "overwrite": bound})
+            self.assertEqual(before(direct), {"overwrite": bound})
             other = {"name": "call_mcp_tool", "args": {"ServerName": "other", "ToolName": "list_spaces", "Arguments": {}}}
             self.assertEqual(before(other), {})
             self.assertEqual(before({"name": "mcp_other_list_spaces", "args": {}}), {})
