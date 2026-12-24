@@ -10,7 +10,7 @@ use axum::http::{HeaderMap, HeaderValue, Method};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
-use lorebay_auth::{WEB_API_SURFACE, bearer};
+use lorebay_auth::bearer;
 use lorebay_core::{PREVIEWS_SURFACE, RICH_PREVIEWS_SURFACE, read_render_source};
 use lorebay_database::RetentionRule;
 use lorebay_http::{
@@ -23,17 +23,7 @@ use lorebay_web_api::{WebApiState, preview_image_routes, preview_media_routes};
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::release_gate::{closed, gate};
-
-pub(crate) fn operation_routes(state: &AppState) -> Router<AppState> {
-    let routes = Router::new()
-        // TODO(#589): read preview listings.
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/listing",
-            any(unsupported),
-        );
-    closed(routes, state, PREVIEWS_SURFACE, Some(WEB_API_SURFACE))
-}
+use crate::release_gate::gate;
 
 pub(crate) fn retention_rules() -> Vec<RetentionRule> {
     vec![
@@ -47,12 +37,6 @@ pub(crate) fn retention_rules() -> Vec<RetentionRule> {
 
 pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     let routes = Router::new()
-        // TODO(#589): serve page previews.
-        .route("/previews/{token}/pages/{n}", any(unsupported))
-        // TODO(#589): serve page strips.
-        .route("/previews/{token}/pages/{n}/strip", any(unsupported))
-        // TODO(#589): serve preview sprites.
-        .route("/previews/{token}/sprite", any(unsupported))
         // TODO(#589): serve live previews.
         .route("/previews/{token}/live", any(rich_unsupported))
         // TODO(#589): serve preview tabs.
@@ -164,8 +148,4 @@ fn with_preview_headers(routes: Router<AppState>, state: &AppState) -> Router<Ap
 
 async fn rich_unsupported() -> ProblemResponse {
     feature_unsupported("rich_previews").into()
-}
-
-async fn unsupported() -> ProblemResponse {
-    feature_unsupported("previews").into()
 }

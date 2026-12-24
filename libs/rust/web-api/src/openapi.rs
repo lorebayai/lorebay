@@ -43,6 +43,7 @@ use crate::{
     crate::preview_grants::renew,
     crate::previews::read,
     crate::previews::text,
+    crate::previews::listing,
     pins::list,
     pins::add,
     pins::move_to,

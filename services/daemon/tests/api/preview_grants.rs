@@ -86,7 +86,6 @@ pub(crate) async fn renew_ok(server: &Server, caller: &Value, tokens: &[&str]) -
 #[tokio::test]
 async fn issue_preview_grants_grants_renditions_and_refuses_other_purposes() {
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["release"]["rich_previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
@@ -147,7 +146,6 @@ async fn issue_preview_grants_grants_renditions_and_refuses_other_purposes() {
 #[tokio::test]
 async fn issue_preview_grants_addresses_the_preview_base() {
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
         settings["bases"]["previews"] = json!("https://lorebay.test/previews/edge");
     })
@@ -186,7 +184,6 @@ async fn issue_preview_grants_addresses_the_preview_base() {
 #[tokio::test]
 async fn issue_and_renew_refuse_invalid_bodies() {
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
     .await;
@@ -320,7 +317,6 @@ async fn preview_grants_refuse_per_item_in_a_mixed_batch() {
 #[tokio::test]
 async fn renew_preview_grants_renews_own_session_only() {
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
     .await;
@@ -434,7 +430,7 @@ async fn preview_grants_refuse_after_access_or_version_ends() {
 
 #[tokio::test]
 async fn preview_grants_answer_internal_without_a_grant_key() {
-    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let server = Server::start().await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     for (suffix, body) in [
         (
@@ -456,7 +452,6 @@ async fn preview_grants_answer_internal_without_a_grant_key() {
 #[tokio::test]
 async fn renewal_revives_a_lapsed_grant_across_one_rotation() {
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
     .await;
@@ -479,7 +474,6 @@ async fn renewal_revives_a_lapsed_grant_across_one_rotation() {
     assert_eq!(served.status(), StatusCode::OK);
     let dir = server.stop().await;
     let server = Server::restart_configured(dir, |settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_2);
         settings["previews"]["grant_key_previous"] = json!(KEY_1);
     })
@@ -490,7 +484,6 @@ async fn renewal_revives_a_lapsed_grant_across_one_rotation() {
     assert_eq!(served.status(), StatusCode::OK);
     let dir = server.stop().await;
     let server = Server::restart_configured(dir, |settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_3);
         settings["previews"]["grant_key_previous"] = json!(KEY_2);
     })
@@ -552,7 +545,6 @@ async fn account_deletion_purges_its_grants() {
 #[tokio::test]
 async fn retention_deletes_grants_a_day_after_they_lapse() {
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
     .await;
@@ -586,7 +578,6 @@ async fn retention_deletes_grants_a_day_after_they_lapse() {
         .await;
     let dir = server.stop().await;
     let mut server = Server::restart_configured(dir, |settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
     .await;
@@ -604,7 +595,6 @@ pub(crate) async fn start_with_bob() -> Server {
         TempDir::new().unwrap(),
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |settings| {
-            settings["release"]["previews"] = json!(true);
             settings["previews"]["grant_key"] = json!(KEY_1);
         },
     )

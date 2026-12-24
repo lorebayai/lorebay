@@ -20,14 +20,24 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::agents::agent_files::helpers::prepare;
-use crate::helpers::{DEVICE_A, Server, TEST_TIMEOUT, assert_problem, create_password_session_ok};
-use crate::previews::{preview, preview_text, ready_state, store_inline};
+use crate::helpers::{
+    DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
+    create_password_session_ok,
+};
+use crate::preview_grants::KEY_1;
+use crate::previews::{
+    assert_preview_namespaces, internal_get, preview, preview_path, preview_text, ready_state,
+    store_inline,
+};
+use crate::previews_route::{get_rendition, ready_grant};
 
 const PDF: &[u8] = include_bytes!("../../../../libs/rust/core/tests/fixtures/empty.pdf");
 const HTML: &[u8] = b"<p>Page</p>";
 pub(crate) const STILL: &[(&str, &[u8])] = &[("240", b"a"), ("480", b"b"), ("960", b"c")];
 const PAGES: &[(&str, &[u8])] = &[("1", b"page one"), ("2", b"page two")];
-const WEBP: &str = "image/webp";
+const JPEG: &str = "image/jpeg";
+const JSON: &str = "application/json";
+const PNG: &str = "image/png";
 const DOWN_WARNING: &str = "the preview renderer is down; its files wait";
 
 #[tokio::test]
@@ -59,9 +69,130 @@ async fn render_preview_reads_ready_when_renderer_offers_pdf() {
 }
 
 #[tokio::test]
+async fn read_preview_page_serves_page_and_strip() {
+    let mut renderer = Renderer::start().await;
+    let server = renderer.lorebayd().await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let file = store_inline(&server, &agent, &task, "report.pdf", PDF).await;
+    // At two index entries a page, a 600-page pack's index is longer than one 64 KiB frame.
+    let pages: Vec<(String, String)> = (1..=600)
+        .flat_map(|n| {
+            [
+                (n.to_string(), format!("page {n}")),
+                (format!("{n}/strip"), format!("strip {n}")),
+            ]
+        })
+        .collect();
+    let parts: Vec<(&str, &[u8])> = pages
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_bytes()))
+        .collect();
+    for _ in 0..2 {
+        let call = renderer.call().await;
+        let still = call.request["rendition_kind"] == "still";
+        let packed = if still {
+            pack(PNG, STILL)
+        } else {
+            pack(JPEG, &parts)
+        };
+        call.answer(rendered(packed, json!({"pages":600})));
+    }
+    let token = ready_grant(&server, &browser, &file).await;
+    for (part, bytes) in [
+        ("pages/1", "page 1"),
+        ("pages/1/strip", "strip 1"),
+        ("pages/600", "page 600"),
+        ("pages/600/strip", "strip 600"),
+    ] {
+        let response = get_rendition(&server, &token, part).await;
+        assert_eq!(response.status(), StatusCode::OK, "{part}");
+        assert_eq!(response.headers()["content-type"], JPEG, "{part}");
+        assert_eq!(
+            response.headers()["content-length"],
+            bytes.len().to_string()
+        );
+        assert_eq!(response.text().await.unwrap(), bytes, "{part}");
+    }
+    for part in ["pages/601", "pages/0", "pages/01", "sprite"] {
+        let response = get_rendition(&server, &token, part).await;
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn read_preview_sprite_serves_sheet() {
+    let mut renderer = Renderer::start().await;
+    let server = renderer.lorebayd().await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let file = store_inline(&server, &agent, &task, "clip.mp4", b"ok").await;
+    for _ in 0..3 {
+        let call = renderer.call().await;
+        match call.request["rendition_kind"].as_str().unwrap() {
+            "still" => call.answer(rendered(pack(PNG, STILL), json!({}))),
+            "sprite" => call.answer(rendered(
+                pack(JPEG, &[("sprite", b"sheet")]),
+                json!({"frame_interval_ms":1000}),
+            )),
+            _ => call.answer(rendered(Vec::new(), json!({"plays_from_source":true}))),
+        }
+    }
+    let token = ready_grant(&server, &browser, &file).await;
+    let response = get_rendition(&server, &token, "sprite").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], JPEG);
+    assert_eq!(response.headers()["content-length"], "5");
+    assert_eq!(response.text().await.unwrap(), "sheet");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_file_preview_listing_reads_archive_entries() {
+    let mut renderer = Renderer::start().await;
+    let server = renderer.lorebayd().await;
+    let (person, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let file = store_inline(&server, &agent, &task, "bundle.zip", b"PK").await;
+    let id = file["id"].as_str().unwrap();
+    let path = format!("{}/listing", preview_path(id, "1"));
+    let call = renderer.call().await;
+    let response = internal_get(&server, &browser, &path).await;
+    let problem = assert_problem(response, StatusCode::CONFLICT, "previews.not_ready").await;
+    assert_eq!(problem["state"], "preparing");
+    let listing = json!({
+        "entries_total": 3,
+        "entries": [
+            {"path":"docs/","size":0,"kind":"folder"},
+            {"path":"docs/a.txt","size":5,"kind":"file"},
+        ],
+        "cut": {"shown":2,"total":3,"unit":"rows"},
+    });
+    let part = serde_json::to_vec(&listing).unwrap();
+    let packed = pack(JSON, &[("listing", &part)]);
+    call.answer(rendered(packed, json!({"entries":3})));
+    let preview = ready_state(&server, &browser, id).await;
+    for version in ["1", preview["version_id"].as_str().unwrap()] {
+        let path = format!("{}/listing", preview_path(id, version));
+        let response = internal_get(&server, &browser, &path).await;
+        assert_eq!(response.status(), StatusCode::OK, "{version}");
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert!(!response.headers().contains_key("etag"));
+        assert_eq!(response.json::<Value>().await.unwrap(), listing);
+    }
+    for caller in [&person, &agent] {
+        let response = internal_get(&server, caller, &path).await;
+        assert_problem(response, StatusCode::FORBIDDEN, "caller.browser_only").await;
+    }
+    assert_preview_namespaces(&server, &browser, &person, &path).await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn backfill_makes_missing_previews_when_renderer_is_added() {
     let mut renderer = Renderer::start().await;
-    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let page = store_inline(&server, &agent, &task, "page.html", HTML).await;
@@ -98,7 +229,7 @@ async fn backfill_makes_missing_previews_when_renderer_is_added() {
     for call in calls {
         let pages = call.request["rendition_kind"] == "pages";
         let parts = if pages { PAGES } else { STILL };
-        call.answer(rendered(pack(WEBP, parts), json!({"pages":2})));
+        call.answer(rendered(pack(PNG, parts), json!({"pages":2})));
     }
     let body = ready_state(&server, &browser, &ids[0]).await;
     assert_eq!(
@@ -140,6 +271,11 @@ async fn render_preview_reads_password_protected_when_archive_is_locked() {
         body["renditions"],
         json!([{"kind":"listing","state":"failed","reason":"password_protected","parts":0}])
     );
+    let path = preview_path(file["id"].as_str().unwrap(), "1");
+    let response = internal_get(&server, &browser, &format!("{path}/listing")).await;
+    let problem = assert_problem(response, StatusCode::CONFLICT, "previews.not_ready").await;
+    assert_eq!(problem["state"], "failed");
+    assert_eq!(problem["reason"], "password_protected");
     server.stop().await;
 }
 
@@ -157,7 +293,7 @@ async fn render_preview_reads_ready_when_renderer_was_busy() {
     renderer
         .call()
         .await
-        .answer(rendered(pack(WEBP, STILL), json!({})));
+        .answer(rendered(pack(PNG, STILL), json!({})));
     let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
     assert_eq!(body["state"], "ready");
     server.stop().await;
@@ -201,7 +337,6 @@ async fn render_preview_reads_failed_when_call_breaks_off() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["renderer_url"] = json!(url);
     })
     .await;
@@ -255,7 +390,7 @@ async fn read_render_source_refuses_grant_of_ended_attempt() {
     let response = read(&server, &source, Some(&grant)).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.bytes().await.unwrap(), HTML);
-    second.answer(rendered(pack(WEBP, STILL), json!({})));
+    second.answer(rendered(pack(PNG, STILL), json!({})));
     let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
     assert_eq!(body["state"], "ready");
     assert_refused(&server, &source, Some(&grant)).await;
@@ -269,8 +404,8 @@ async fn render_preview_reads_failed_when_rendition_is_too_long_or_short() {
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     // A still stops at 4 MB.
-    let long = pack(WEBP, &[("240", &vec![0; 4_000_000])]);
-    let mut short = pack(WEBP, STILL);
+    let long = pack(PNG, &[("240", &vec![0; 4_000_000])]);
+    let mut short = pack(PNG, STILL);
     short.pop();
     let cases = [
         ("long.html", long),
@@ -317,7 +452,7 @@ async fn office_preview_leaves_out_text_when_unscanned() {
         } else {
             PAGES
         };
-        call.answer(rendered(pack(WEBP, parts), json!({"pages":2})));
+        call.answer(rendered(pack(PNG, parts), json!({"pages":2})));
     }
     let id = document["id"].as_str().unwrap();
     let body = ready_state(&server, &browser, id).await;
@@ -360,14 +495,15 @@ impl Renderer {
         Self { url, calls }
     }
 
-    /// A `lorebayd` that releases previews and renders with this double.
+    /// A `lorebayd` that renders with this double, with a second account.
     async fn lorebayd(&self) -> Server {
-        Server::configured(|settings| self.configure(settings)).await
+        let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+        Server::configured_with_users(&users, |settings| self.configure(settings)).await
     }
 
     pub(crate) fn configure(&self, settings: &mut Value) {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["renderer_url"] = json!(self.url);
+        settings["previews"]["grant_key"] = json!(KEY_1);
     }
 
     pub(crate) async fn call(&mut self) -> Call {
@@ -437,7 +573,7 @@ async fn answer_pdf_call(server: &Server, call: Call) {
         assert_eq!(response.headers()[header], value, "{header}");
     }
     assert_eq!(response.bytes().await.unwrap(), PDF);
-    call.answer(rendered(pack(WEBP, parts), json!({"pages":2})));
+    call.answer(rendered(pack(PNG, parts), json!({"pages":2})));
 }
 
 async fn read(server: &Server, source: &str, grant: Option<&str>) -> reqwest::Response {
