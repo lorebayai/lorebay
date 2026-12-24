@@ -45,6 +45,8 @@ export type InboxWriteReceipt = {
   row: string;
   message: string;
   refused: boolean;
+  /** The record closed, so focus has to move to the page's heading. */
+  closed?: boolean;
 };
 export type InboxStatus =
   "ready" | "loading" | "list-error" | "stale" | "no-access";

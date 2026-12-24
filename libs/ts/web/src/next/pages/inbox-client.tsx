@@ -1938,9 +1938,19 @@ export function InboxClient({
       proposal: proposal.id,
       idempotencyKey: newIdempotencyKey(),
     });
+    if (result.ok) {
+      // A withdrawn request answers only as a link, so the record closes.
+      changeFilters(latest.current.filters);
+      setReceipt({
+        row: proposal.request.id,
+        message: "You took this change back.",
+        refused: false,
+        closed: true,
+      });
+      return;
+    }
     setFocus(undefined);
     void refresh(latest.current.filters);
-    if (result.ok) return;
     return result.code === "unavailable"
       ? { kind: "unknown", message: result.detail }
       : {

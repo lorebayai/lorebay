@@ -577,6 +577,19 @@ function InboxContent(projection: InboxViewProps) {
     keptRequest ??
     focused?.request ??
     rows[0];
+  const closed = view.receipt?.closed ? view.receipt.row : undefined;
+  const closeRecord = useEffectEvent(() => {
+    setOpen(false);
+    requestAnimationFrame(() => heading.current?.focus());
+  });
+  useLayoutEffect(() => {
+    if (!closed) return;
+    const frame = requestAnimationFrame(closeRecord);
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [closed]);
+
   const addressed = view.addressedActivity;
   const keptActivity =
     (open ? activities : allRows).find(({ id }) => id === selectedId) ??
