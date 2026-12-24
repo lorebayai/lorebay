@@ -64,8 +64,9 @@ pub(super) async fn read(state: &LibraryState, caller: &Caller, key: &str) -> Go
 
 pub(super) fn assert_refused<T: Debug>(result: Result<T, GoalError>, code: &str, detail: &str) {
     let problem = result.unwrap_err().problem().unwrap();
-    assert_eq!(problem.code.code, code, "{}", problem.detail);
-    assert!(problem.detail.starts_with(detail), "{}", problem.detail);
+    let refused = problem.detail.english();
+    assert_eq!(problem.code.code, code, "{refused}");
+    assert!(refused.starts_with(detail), "{refused}");
 }
 
 async fn sam_and_quill(f: &Fixture) -> (Caller, Caller) {

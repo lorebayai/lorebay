@@ -125,44 +125,52 @@ impl ServerNotificationDirectory {
         let (Some(tid), Some(pid)) = (r.tenant_id, r.person_id) else {
             return Ok(None);
         };
-        let mut identities = person_identities_in(tx, tid, &[pid]).await?;
-        let Some((account, role)) = identities
-            .remove(&pid)
-            .filter(|(id, _)| *id == r.account_id)
-        else {
+        let Some(current) = recipient_caller(tx, r.account_id, (tid, pid)).await? else {
             return Ok(None);
         };
-        let personal =
-            personal_namespaces_in(tx, &[account]).await?.get(&account) == Some(&(tid, pid));
-        let tenant_kind = if personal {
-            TenantKind::Personal
-        } else {
-            TenantKind::Org
-        };
-        if !personal && role.is_none() {
-            return Ok(None);
-        }
-        let mut caller = r.caller.clone().unwrap_or_else(|| {
-            Caller::builder()
-                .account_id(Some(account.to_string()))
-                .tenant_id(tid.to_string())
-                .person_id(pid.to_string())
-                .tenant_kind(tenant_kind)
-                .org_role(role)
-                .agent(None)
-                .agent_sign_in_id(None)
-                .build()
-        });
-        if caller.account_id.as_deref() != Some(account.to_string().as_str())
-            || caller.tenant_id != tid.to_string()
-            || caller.person_id != pid.to_string()
+        let mut caller = r.caller.clone().unwrap_or_else(|| current.clone());
+        if caller.account_id != current.account_id
+            || caller.tenant_id != current.tenant_id
+            || caller.person_id != current.person_id
         {
             return Ok(None);
         }
-        caller.tenant_kind = tenant_kind;
-        caller.org_role = if personal { None } else { role };
+        caller.tenant_kind = current.tenant_kind;
+        caller.org_role = current.org_role;
         Ok(Some(caller))
     }
+}
+
+/// The recipient as their own call would arrive; `None` once they have left the namespace.
+pub(crate) async fn recipient_caller(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+    (tid, pid): (Uuid, Uuid),
+) -> Result<Option<Caller>> {
+    let mut identities = person_identities_in(tx, tid, &[pid]).await?;
+    let Some((account, role)) = identities.remove(&pid).filter(|(id, _)| *id == account_id) else {
+        return Ok(None);
+    };
+    let personal = personal_namespaces_in(tx, &[account]).await?.get(&account) == Some(&(tid, pid));
+    let tenant_kind = if personal {
+        TenantKind::Personal
+    } else {
+        TenantKind::Org
+    };
+    if !personal && role.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(
+        Caller::builder()
+            .account_id(Some(account.to_string()))
+            .tenant_id(tid.to_string())
+            .person_id(pid.to_string())
+            .tenant_kind(tenant_kind)
+            .org_role(if personal { None } else { role })
+            .agent(None)
+            .agent_sign_in_id(None)
+            .build(),
+    ))
 }
 
 impl RecipientDirectory for ServerNotificationDirectory {

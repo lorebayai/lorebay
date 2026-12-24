@@ -3,6 +3,7 @@
 !Cargo.lock
 !rust-toolchain.toml
 !libs/rust/**
+!locales.json
 !services/daemon/**
 !apps/cli/**
 **/target

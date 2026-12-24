@@ -349,8 +349,9 @@ export class TaskPage {
 
   /** Expects the page to lead with the checkpoint's headline and the agent who recorded it. */
   async expectLatestCheckpoint(agent: string, headline: string): Promise<void> {
+    // The logo of the agent's tool may stand between the name and "says".
     await expect(
-      this.page.getByText(`${agent} says`, { exact: true }),
+      this.page.getByText(new RegExp(`^${agent}\\b.*\\bsays$`)),
     ).toBeVisible();
     await expect(this.page.getByText(headline, { exact: true })).toBeVisible();
   }

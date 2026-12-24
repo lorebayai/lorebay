@@ -18,6 +18,7 @@ use lorebay_http::{
     server_timeout,
 };
 use lorebay_jobs::migrations as jobs_migrations;
+use lorebay_messages::Message;
 use lorebay_problem::{ErrorCode, ExitCodes, Problem, ProblemDocument};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::{Clock, CursorBinding, KeysetPosition, SortKey};
@@ -505,7 +506,9 @@ fn example_items() -> impl Iterator<Item = Item> {
 async fn missing() -> ProblemResponse {
     Problem::builder()
         .code(MISSING)
-        .detail("Example E-1 doesn't exist or you don't have access.")
+        .detail(Message::verbatim(
+            "Example E-1 doesn't exist or you don't have access.",
+        ))
         .build()
         .into()
 }
@@ -513,7 +516,7 @@ async fn missing() -> ProblemResponse {
 async fn broken() -> ProblemResponse {
     Problem::builder()
         .code(BROKEN)
-        .detail("Private error context")
+        .detail(Message::verbatim("Private error context"))
         .build()
         .into()
 }
