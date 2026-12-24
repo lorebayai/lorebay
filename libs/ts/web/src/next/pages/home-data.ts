@@ -357,7 +357,7 @@ function homeAgent(
     state: agentStates[record.status],
     task: record.task && {
       title: record.task.title,
-      update: headline,
+      update: headline ?? "",
       step: 0,
       total: 0,
     },
