@@ -3661,15 +3661,10 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
         return 0
 
     claude_auto = harness == "claude" and payload.get("permission_mode") == "auto"
-    # Sign-in tools drop added arguments, so refusing one until it carries them would loop.
-    ask_again = (
-        claude_auto
-        and str(payload.get("tool_use_id")).startswith("repl_")
-        and not tool_name.endswith(("__authenticate", "__complete_authentication"))
-    )
-    # Codex takes a changed call only with "allow", and Claude's auto mode can refuse one without it.
-    # The hook never approves a call, so it leaves these as they are.
-    if (harness == "codex" or claude_auto) and not ask_again:
+    agy_ide = harness == "antigravity" and _antigravity_plugin_data().parents[1].name == "antigravity-ide"
+    # Codex takes a changed call only with "allow", and Claude's auto mode and the Antigravity IDE can
+    # refuse one without it. The hook never approves a call, so it leaves these as they are.
+    if harness == "codex" or claude_auto or agy_ide:
         return 0
 
     updated = dict(tool_input)
@@ -3691,12 +3686,6 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
         if bound_agent:
             updated["agent_id"] = bound_agent
     if updated == tool_input:
-        return 0
-    if ask_again:
-        added = json.dumps({key: value for key, value in updated.items() if tool_input.get(key) != value})
-        reason = f"Not run yet. Make this call again and pass these arguments as literal values: {added}"
-        decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
-        sys.stdout.write(json.dumps({"hookSpecificOutput": decision}, separators=(",", ":")) + "\n")
         return 0
 
     if harness == "antigravity":
