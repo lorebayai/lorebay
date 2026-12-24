@@ -27,13 +27,16 @@ export function findSpacePeople(
       `${base}/web/space-people?${search.toString()}`,
       { signal },
     );
+    signal.throwIfAborted();
     // An ended session or a lost space; the field keeps loading while the page reloads.
     if (response.status === 401 || response.status === 404) {
       window.location.reload();
       return new Promise<never>(() => {});
     }
     if (!response.ok) throw new Error("Couldn’t load people.");
-    const { items, more } = spacePeople.parse(await response.json());
+    const body: unknown = await response.json();
+    signal.throwIfAborted();
+    const { items, more } = spacePeople.parse(body);
     const names = items.map(({ name }) => name);
     const options = items.map(({ id, username, name }) => ({
       // An old address may name a person by username, which must still be checked.

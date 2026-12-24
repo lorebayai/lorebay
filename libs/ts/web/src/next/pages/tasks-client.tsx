@@ -217,8 +217,11 @@ export function TasksClient({
   const current =
     stored.source.answer === first ? stored : initialWindow(first, readAt);
   if (current !== stored) setWindow(current);
+  // The page's answer wins; a choice it has yet to answer is named from what was loaded.
   const chosen = optimistic.person
-    ? (known.get(optimistic.person) ?? chosenPerson)
+    ? ((optimistic.person === query.person ? chosenPerson : undefined) ??
+      known.get(optimistic.person) ??
+      chosenPerson)
     : undefined;
   const address = {
     // The page names an old address's person by ID, which the filter ticks.
