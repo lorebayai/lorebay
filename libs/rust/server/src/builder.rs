@@ -18,15 +18,16 @@ use lorebay_auth::{
     default_account_store, default_bot_check, default_sign_in_methods, default_sign_up_policy,
     rotate_signing_key, space_purge_functions, token_verifier,
 };
-use lorebay_config::{Checks, DiagnosticLevel, SectionsError};
+use lorebay_config::{Checks, SectionsError};
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, DecisionPages, Entitlements, EventLog,
     EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE, LibraryState, LiveBus,
-    RequestKinds, WidgetKindEntry, WidgetKinds, comment_purge_functions, default_entitlements,
-    export_location_owners, export_purge_functions, file_location_owners, file_purge_functions,
-    home_purge_functions, log_jobs, moment_fact_purge_functions, personal_context_purge_function,
-    pin_purge_functions, record_deletion_purge_functions, register_positions,
-    render_job_location_owners, render_job_purge_functions, space_layout_purge_functions,
+    RequestKinds, SHORT_LINKS_SURFACE, STEP_UP_SURFACE, WidgetKindEntry, WidgetKinds,
+    comment_purge_functions, default_entitlements, export_location_owners, export_purge_functions,
+    file_location_owners, file_purge_functions, home_purge_functions, log_jobs,
+    moment_fact_purge_functions, personal_context_purge_function, pin_purge_functions,
+    record_deletion_purge_functions, register_positions, render_job_location_owners,
+    render_job_purge_functions, space_layout_purge_functions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -40,8 +41,8 @@ use lorebay_live::{Hub, LiveOutboxJob, Replay, default_live_bus};
 use lorebay_mcp::McpTool;
 use lorebay_messages::HostCatalogs;
 use lorebay_notifications::{
-    EmailClass, NotificationType, Notifier, RecipientDirectory, TypeRegistry, UnsubscribeKeys,
-    confirm_link_type, core_types, default_notifier, notification_instances,
+    DigestTimer, EmailClass, NotificationType, Notifier, RecipientDirectory, TypeRegistry,
+    UnsubscribeKeys, confirm_link_type, core_types, default_notifier, notification_instances,
 };
 use lorebay_problem::ErrorCode;
 use lorebay_renderer::default_preview_renderer;
@@ -111,6 +112,8 @@ pub struct ServerBuilder {
     openapi: Option<OpenApi>,
     surfaces: &'static [Surface],
     serves_pages: bool,
+    /// The path and value of each number the configuration sets.
+    numbers_set: Vec<(String, String)>,
 }
 
 impl Server {
@@ -126,10 +129,10 @@ impl Server {
         parts.insert(default_key_provider(&config.storage));
         parts.insert(default_notifier(&config.notifier));
         parts.insert(default_org_directory(&config.org));
-        parts.insert(default_rate_limit_store(&config.http));
+        parts.insert(default_rate_limit_store());
         parts.insert(default_sign_up_policy(&config.identity));
         parts.insert(lorebay_core::ServerWords::default());
-        parts.insert(default_sign_in_methods(&config.identity));
+        parts.insert(default_sign_in_methods());
         parts.insert(if config.users_file.is_some() {
             PeopleSource::UsersFile
         } else {
@@ -161,6 +164,7 @@ impl Server {
             openapi: None,
             surfaces: &[],
             serves_pages: true,
+            numbers_set: Vec::new(),
         }
     }
 }
@@ -193,8 +197,7 @@ impl ServerBuilder {
     /// Bootstraps or renames the org and synchronizes users-file people,
     /// removing absent people's credentials and memberships.
     pub async fn build(mut self) -> Result<Router> {
-        let replay = self.check_config()?;
-        self.parts.insert(replay);
+        self.build_settings()?;
         let bases = self.validate_static()?;
         let (routers, ready, _, _) = self.assemble(bases).await?;
         ready.store(true, Ordering::Release);
@@ -369,7 +372,7 @@ impl ServerBuilder {
     }
 
     async fn run_command(mut self, command: ServerCommand) -> Result<()> {
-        self.check_config()?;
+        self.build_settings()?;
         create_data_directory(&self.config.data_directory).with_context(|| {
             format!(
                 "could not create data_directory {}",
@@ -417,21 +420,19 @@ impl ServerBuilder {
                     .parts
                     .get::<Arc<dyn Clock>>()
                     .context("missing Clock")?;
-                rotate_signing_key(
-                    database,
-                    keys.as_ref(),
-                    &self.config.identity,
-                    clock.as_ref(),
-                )
-                .await?;
+                let identity = self
+                    .parts
+                    .get::<lorebay_auth::Settings>()
+                    .context("missing auth Settings")?;
+                rotate_signing_key(database, keys.as_ref(), &identity, clock.as_ref()).await?;
                 Ok("Replaced the signing key. Running servers sign with the new key in about a minute. Tokens the old key signed work until they expire.".to_owned())
             }
             ServerCommand::Serve => Err(anyhow!("unexpected serve command")),
         }
     }
 
-    async fn run_server(self) -> Result<()> {
-        self.check_config()?;
+    async fn run_server(mut self) -> Result<()> {
+        self.build_settings()?;
         self.validate_static()?;
         let mut listener_checks = Checks::new(Vec::new());
         self.config.check_listeners(&mut listener_checks.root());
@@ -459,8 +460,7 @@ impl ServerBuilder {
         listeners: ServerListeners,
         shutdown: impl Future<Output = ()> + Send,
     ) -> Result<()> {
-        let replay = self.check_config()?;
-        self.parts.insert(replay);
+        self.build_settings()?;
         listeners.validate(&self.config.roles)?;
         let addresses = listeners.addresses()?;
         if let Some(render) = addresses.render {
@@ -506,13 +506,15 @@ impl ServerBuilder {
         }
     }
 
-    // A Host may offer fewer languages than Core, so its catalogs decide `default_language`.
-    fn check_config(&self) -> Result<Replay, SectionsError> {
+    /// Refuses a configuration with problems, and puts each crate's built settings in `parts`.
+    fn build_settings(&mut self) -> Result<(), SectionsError> {
         let mut checks = Checks::new(Vec::new());
+        // A Host may offer fewer languages than Core, so its catalogs decide `default_language`.
         let catalogs = catalogs(self.host_catalogs);
-        let replay = self.config.check_parts(&mut checks.root(), &catalogs);
-        checks.finish()?;
-        Ok(replay)
+        let built = self.config.check_parts(&mut checks.root(), &catalogs);
+        self.numbers_set = checks.finish()?;
+        built.insert_into(&mut self.parts);
+        Ok(())
     }
 
     fn validate_static(&self) -> Result<Bases> {
@@ -550,7 +552,7 @@ impl ServerBuilder {
         if self.config.bases.web.is_none() {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
-        self.emit_startup_diagnostics();
+        self.log_numbers_set();
         self.load_bot_check();
         let unsubscribe_keys = match UnsubscribeKeys::from_config(&self.config.notifications) {
             Ok(keys) => keys,
@@ -656,10 +658,12 @@ impl ServerBuilder {
             .context("missing Clock")?;
         let instances = notification_instances(database.connection()).await?;
         let notification_log_consumers =
-            notification_consumers(&self.parts, &self.config, bus, directory, &instances)?;
+            notification_consumers(&self.parts, bus, directory, &instances)?;
         let consumers = [
             oss_consumers(
-                &self.config,
+                self.parts
+                    .get::<DigestTimer>()
+                    .context("missing DigestTimer")?,
                 bus,
                 &entitlements,
                 &clock,
@@ -690,23 +694,17 @@ impl ServerBuilder {
         Ok(jobs)
     }
 
-    fn emit_startup_diagnostics(&self) {
-        for diagnostic in self
-            .config
-            .timers
-            .diagnostics()
-            .iter()
-            .chain(self.config.identity.diagnostics())
-        {
-            match diagnostic.level {
-                DiagnosticLevel::Info => {
-                    tracing::info!(key = diagnostic.key, "{}", diagnostic.message);
-                }
-                DiagnosticLevel::Warn => {
-                    tracing::warn!(key = diagnostic.key, "{}", diagnostic.message);
-                }
-            }
+    fn log_numbers_set(&self) {
+        if self.numbers_set.is_empty() {
+            return;
         }
+        let numbers = self
+            .numbers_set
+            .iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        tracing::info!("numbers set in the configuration: {numbers}");
     }
 
     fn register_erasure(&mut self) -> Result<()> {
@@ -879,13 +877,13 @@ impl ServerBuilder {
             .parts
             .get::<Arc<dyn Clock>>()
             .context("missing Clock")?;
-        lorebay_notifications::backfill_digest_settings(
-            database,
-            &*clock,
-            self.config.timers.digest,
-        )
-        .await
-        .context("could not backfill digest settings")?;
+        let digest = self
+            .parts
+            .get::<DigestTimer>()
+            .context("missing DigestTimer")?;
+        lorebay_notifications::backfill_digest_settings(database, &*clock, digest.0)
+            .await
+            .context("could not backfill digest settings")?;
         let org_tenant = OrgTenant::default();
         self.parts.insert(org_tenant.clone());
         self.open_library(database).await?;
@@ -951,7 +949,7 @@ impl ServerBuilder {
             .parts
             .get::<Arc<dyn Clock>>()
             .context("missing Clock")?;
-        self.jobs = [oss_jobs(&self.config, clock), take(&mut self.jobs)].concat();
+        self.jobs = [oss_jobs(&self.parts, clock)?, take(&mut self.jobs)].concat();
         check_server_jobs(&self.jobs)
     }
 
@@ -984,12 +982,8 @@ impl ServerBuilder {
             .parts
             .get::<Arc<dyn RecipientDirectory>>()
             .context("missing RecipientDirectory")?;
-        self.jobs.extend(notification_jobs(
-            &self.parts,
-            &self.config,
-            &bus,
-            &directory,
-        )?);
+        self.jobs
+            .extend(notification_jobs(&self.parts, &bus, &directory)?);
         check_server_jobs(&self.jobs)
     }
 
@@ -1013,7 +1007,7 @@ impl ServerBuilder {
             let store = self
                 .parts
                 .get::<Arc<dyn AccountStore>>()
-                .unwrap_or_else(|| default_account_store(&self.config.identity));
+                .unwrap_or_else(default_account_store);
             if let Some(accounts) = store.clone().database_accounts() {
                 self.parts.insert(accounts);
             }
@@ -1105,16 +1099,10 @@ impl ServerBuilder {
         settings.render_source_url = self.config.previews.render_source_url.clone();
         settings.request_kinds = RequestKinds::from(self.request_kinds.clone());
         settings.widget_kinds = WidgetKinds::from(self.widget_kinds.clone());
-        settings.task_timers = self
+        settings.core = self
             .parts
-            .get::<lorebay_core::TaskTimers>()
-            .context("missing TaskTimers")?;
-        settings.request_reminder = self.config.timers.request_reminder;
-        settings.check_findings_shown = self.config.core.check_findings_shown;
-        settings.agent_activity_saved_every = self.config.core.agent_activity_saved_every;
-        settings.kept_slugs_max = self.config.core.kept_slugs_max;
-        settings.exports_at_once = self.config.core.exports_at_once;
-        settings.other_agent_tasks_named = self.config.core.other_agent_tasks_named;
+            .get::<lorebay_core::Settings>()
+            .context("missing core Settings")?;
         settings.server_words = self
             .parts
             .get::<lorebay_core::ServerWords>()
@@ -1141,31 +1129,20 @@ fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
     DecisionPages::builder()
         .space(web && released.contains(Surface("space_pages")))
         .inbox(web && released.contains(INBOX_SURFACE))
+        .step_up(
+            web && released.contains(STEP_UP_SURFACE) && released.contains(SHORT_LINKS_SURFACE),
+        )
         .build()
 }
 
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
     parts.insert(config.identity.clone());
     parts.insert(config.bot_check.clone());
-    parts.insert(
-        lorebay_auth::AgentSignInTimers::builder()
-            .unused(config.timers.sign_in_unused)
-            .disconnect(config.timers.sign_in_disconnect)
-            .retention(config.timers.sign_in_retention)
-            .build(),
-    );
-    parts.insert(lorebay_core::TaskTimers {
-        claim_lease: config.timers.claim_lease,
-        quiet: config.timers.quiet,
-        quiet_early: config.timers.quiet_early,
-        lapse: config.timers.lapse,
-    });
     parts.insert(config.core.clone());
     parts.insert(config.http.clone());
     parts.insert(config.jobs.clone());
     parts.insert(config.live.clone());
     parts.insert(config.notifications.clone());
-    parts.insert(lorebay_notifications::DigestTimer(config.timers.digest));
     parts.insert(config.previews.clone());
     parts.insert(config.org.clone());
     parts.insert(config.notifier.clone());

@@ -140,7 +140,7 @@ async fn read_agent_session_start_tasks_unlocked(
         &query,
         &spaces,
         db_now,
-        state.settings().task_timers.claim_lease,
+        state.settings().core.task_timers.claim_lease,
     )
     .await?;
     let repository = TaskRepository::builder()
@@ -159,7 +159,7 @@ async fn read_agent_session_start_tasks_unlocked(
         handle,
         (state, caller),
         records,
-        (now, db_now, &state.settings().task_timers),
+        (now, db_now, &state.settings().core.task_timers),
     )
     .await?;
     let others = match others_in {
@@ -201,10 +201,10 @@ async fn read_other_agent_tasks(
     if !spaces.contains(&space) {
         return Ok(None);
     }
-    let lease = state.settings().task_timers.claim_lease;
+    let lease = state.settings().core.task_timers.claim_lease;
     let snapshot =
         TaskSnapshot::for_namespace(handle.transaction(), &query, &[space], db_now, lease).await?;
-    let limit = state.settings().other_agent_tasks_named.get();
+    let limit = state.settings().core.other_agent_tasks_named.get();
     let (records, total) = TaskRepository::builder()
         .connection(handle.transaction())
         .snapshot(Some(snapshot))
@@ -213,7 +213,7 @@ async fn read_other_agent_tasks(
         .await?;
     let started: Vec<_> = records.iter().map(|row| row.started_at).collect();
     let now = state.now_millis()?;
-    let timers = &state.settings().task_timers;
+    let timers = &state.settings().core.task_timers;
     let summaries =
         namespace_task_items(handle, (state, caller), records, (now, db_now, timers)).await?;
     let Some(space_name) = summaries.first().map(|item| item.space.name.clone()) else {

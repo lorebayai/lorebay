@@ -262,6 +262,7 @@ impl Lookups {
         match request.decided_channel.as_deref()? {
             "web" => Some("on the web".to_owned()),
             "cli" => Some("on the CLI".to_owned()),
+            "step_up" => Some(super::request_decide::decision_channel(request)),
             _ => None,
         }
     }

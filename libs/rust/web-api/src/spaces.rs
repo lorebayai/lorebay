@@ -470,7 +470,7 @@ pub(crate) struct JoinPromptResponse {
     join_code: String,
     mcp_address: String,
     prompt: String,
-    /// The message to paste into Claude Code or Codex; null for every other tool.
+    /// The message to paste into Claude Code, Codex or Antigravity; null for every other tool.
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
@@ -534,7 +534,7 @@ pub(crate) struct AccountJoinPromptResponse {
     mcp_address: String,
     /// The prompt for a connected tool to make the first space; null for someone who may not.
     prompt: Option<String>,
-    /// The same as a message for Claude Code or Codex; null for every other tool.
+    /// The same as a message for Claude Code, Codex or Antigravity; null for every other tool.
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,

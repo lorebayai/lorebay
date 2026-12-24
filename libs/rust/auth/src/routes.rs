@@ -237,6 +237,17 @@ where
     )
 }
 
+/// The step-up proof route, `create_step_up`, which Hosts mount on the Web API.
+pub fn step_up_routes<S>() -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new()
+        .route("/namespaces/{namespace}/step-ups", post(step_ups::create))
+        .layer(idempotency_layer())
+}
+
 mod accounts;
 mod agents;
 mod authorization;
@@ -249,6 +260,7 @@ mod person_sign_in;
 mod sessions;
 mod setup_links;
 mod sign_in_attempts;
+mod step_ups;
 mod username;
 mod users;
 

@@ -1969,6 +1969,7 @@ export function InboxClient({
       resolved={windowState.matches ? resolvedRows : []}
       updates={windowState.matches ? updates : []}
       newWork={windowState.matches ? newWorkRows : []}
+      newWorkTotal={windowState.matches ? current.newWorkTotal : undefined}
       editor={editor || undefined}
       focusedActivity={focusedActivity}
       receiptTrails={receiptTrails}

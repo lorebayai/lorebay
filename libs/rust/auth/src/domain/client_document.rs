@@ -386,7 +386,7 @@ async fn read_client(
             ClientDocumentFetchError::Unreachable => AppRefusal::Unreachable,
         })
         .and_then(|bytes| {
-            let name_max_bytes = state.config.registration_client_name_max_bytes;
+            let name_max_bytes = state.settings.registration_client_name_max_bytes;
             check_document(&bytes, url.as_str(), name_max_bytes)
         });
     match document {

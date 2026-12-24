@@ -6,8 +6,8 @@
 account creation, email, session ends, second-step passes, deletion and events in-process, with Host write forms for email, session ends, passes and events.
 `default_account_store` provides database accounts; `default_sign_in_methods` exports password and device grants.
 `default_sign_up_policy` uses `identity.sign_up`, and `change_allowlist_in`
-stores keyed address hashes. `state(&Parts)` needs `TokenVerifier` and
-`SignUpPolicy`. `profile_routes()` serves profile GET/PATCH under `profile`.
+stores keyed address hashes. `state(&Parts)` needs `TokenVerifier`,
+`SignUpPolicy` and `Settings`. `profile_routes()` serves `profile` GET/PATCH.
 `openapi()` documents contract routes. `routes()` serves `GET /namespaces` for
 people (CLI on Public, browser on Internal; Personal first, then orgs by join
 time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
@@ -82,7 +82,7 @@ defaults unused, disconnect and retention to 45/90/30 days. Activity resets
 inactivity; endings keep first reason/actor/time. Orgs retain departed sponsors'
 history; tenant deletion purges it, yet tokens answer `agent_sign_in.ended`.
 Past `retention`: reads/disconnects 404, unexpired tokens 401, lists omit rows.
-`retention_rules(&Config, sign_in_retention)` deletes ended `agent_sign_in` rows
+`retention_rules(sign_in_retention)` deletes ended `agent_sign_in` rows
 with dependents, sessions unused 430d or ended 30d with history, devices 400d,
 attempt keys after 1h, and setup links and their confirms 30d past expiry.
 Replaced setup codes answer `setup_link.ended`.
