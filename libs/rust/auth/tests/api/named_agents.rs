@@ -1833,9 +1833,9 @@ async fn create_space_locks_ended_and_live_sign_ins_in_id_order() -> Result<()> 
         let creating = tokio::spawn(async move {
             lorebay_auth::create_space_for_agent(&worker, &ended, input, None).await
         });
-        // PostgreSQL may truncate the query text before its trailing lock mode.
+        // PostgreSQL cuts this query's text before its ORDER BY; the probe below proves the order.
         wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
-            q[0].contains("agent_sign_in") && q[0].contains("ORDER BY \"agent_sign_in\".\"id\"")
+            q[0].starts_with("SELECT \"agent_sign_in\".")
         })
         .await?;
         assert!(
