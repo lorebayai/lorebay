@@ -69,7 +69,8 @@ pub struct ApprovalValue {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub struct AskQuestion {
-    pub to: String,
+    #[builder(default = None, setter(strip_option))]
+    pub to: Option<String>,
     pub question: String,
     #[serde(default)]
     #[builder(default = Vec::new())]
@@ -91,7 +92,8 @@ pub struct AskQuestion {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub struct AskApproval {
-    pub to: String,
+    #[builder(default = None, setter(strip_option))]
+    pub to: Option<String>,
     pub action: String,
     #[serde(default)]
     #[builder(default = Vec::new())]
@@ -184,7 +186,7 @@ pub async fn ask_request(
                 write,
                 caller,
                 space,
-                (&input.to, input.task_id.as_ref()),
+                (Some(input.to.as_str()), input.task_id.as_ref()),
                 kind.form().as_str(),
             )
             .await?
@@ -233,7 +235,7 @@ pub async fn ask_question(
         write,
         caller,
         space,
-        (&input.to, input.task_id.as_ref()),
+        (input.to.as_deref(), input.task_id.as_ref()),
         "question",
     )
     .await?;
@@ -262,7 +264,7 @@ pub async fn ask_approval(
         write,
         caller,
         space,
-        (&input.to, input.task_id.as_ref()),
+        (input.to.as_deref(), input.task_id.as_ref()),
         "approval",
     )
     .await?;
@@ -716,27 +718,12 @@ async fn opening(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    (to, task): (&str, Option<&Secret<String>>),
+    (to, task): (Option<&str>, Option<&Secret<String>>),
     kind: &str,
 ) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
     let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     let space_id = authorized.space.id.to_string();
-    let members = MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .active_in_space(&caller.tenant_id, &space_id)
-        .await?;
-    let recipient = stored_id(to).filter(|to| {
-        members.iter().any(|member| {
-            member.account_id == *to && member.agent_id.is_none() && member.role != "viewer"
-        })
-    });
-    let recipient = recipient.ok_or_else(|| {
-        invalid(
-            "to",
-            "Ask an active Owner, Admin, or Contributor in this space.",
-        )
-    })?;
+    let recipient = resolve_recipient(write.transaction(), caller, &space_id, to).await?;
     let mut task = if let Some(task) = task {
         let task = resolve_task(
             write.transaction(),
@@ -773,6 +760,58 @@ async fn opening(
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
     Ok((row, task))
+}
+
+async fn resolve_recipient(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space_id: &str,
+    to: Option<&str>,
+) -> Result<Uuid, PersonRequestError> {
+    let members = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_in_space(&caller.tenant_id, space_id)
+        .await?;
+    let eligible: Vec<_> = members
+        .iter()
+        .filter(|member| member.agent_id.is_none() && member.role != "viewer")
+        .map(|member| member.account_id)
+        .collect();
+    let candidate = match to {
+        Some(raw) => stored_id(raw),
+        None if caller.is_agent() => stored_id(caller.person_id()),
+        None => return Err(invalid("to", "Name who to ask.")),
+    };
+    if let Some(id) = candidate.filter(|id| eligible.contains(id)) {
+        return Ok(id);
+    }
+    let detail =
+        eligible_people_detail(transaction, &caller.tenant_id, &eligible, to.is_none()).await?;
+    Err(invalid("to", &detail))
+}
+
+async fn eligible_people_detail(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    eligible: &[Uuid],
+    defaulted: bool,
+) -> Result<String, PersonRequestError> {
+    if eligible.is_empty() {
+        return Ok("Ask an active Owner, Admin, or Contributor in this space.".to_owned());
+    }
+    let ids: Vec<String> = eligible.iter().map(ToString::to_string).collect();
+    let mut names: Vec<String> = people_names(transaction, tenant_id, &ids)
+        .await?
+        .into_values()
+        .collect();
+    names.sort_unstable();
+    let prefix = if defaulted {
+        "Your person can't be asked in this space."
+    } else {
+        "Ask an active Owner, Admin, or Contributor in this space."
+    };
+    Ok(format!("{prefix} Eligible people: {}.", names.join(", ")))
 }
 
 /// Takes the space's next request number and a new request's link token.
@@ -1078,7 +1117,7 @@ fn prepare_host_words(
         } => prepare_question(
             row,
             AskQuestion {
-                to: String::new(),
+                to: None,
                 question,
                 options,
                 why,
@@ -1095,7 +1134,7 @@ fn prepare_host_words(
         } => prepare_approval(
             row,
             AskApproval {
-                to: String::new(),
+                to: None,
                 action,
                 values,
                 meanwhile,

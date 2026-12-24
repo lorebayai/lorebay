@@ -9,15 +9,16 @@ use uuid::Uuid;
 
 use super::space_state::{SpaceEntry, open_space};
 use super::stored::{require_stored_id, stored_id};
+use crate::caller_policy::{target_space_row, visible_target_space};
 use crate::entity::member;
 use crate::entity::space::Model;
 use crate::operation::{OperationAccess, OperationHandle};
-use crate::repository::{MemberRepository, PersonRepository};
+use crate::repository::{KnowledgeRepository, MemberRepository, PersonRepository};
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, OrgRole, Tenant,
-    TenantError, TenantKind, TenantSlug, namespace_name, person_by_id, read_role,
-    require_live_tenant, resolve_tenant, tenants_by_id,
+    CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, OrgRole, TargetKind,
+    Tenant, TenantError, TenantKind, TenantSlug, namespace_name, person_by_id, read_role,
+    require_agent_space, require_live_tenant, resolve_tenant, tenants_by_id,
 };
 
 #[derive(Debug, Error)]
@@ -280,6 +281,105 @@ async fn wrong_namespace_error(
         own: namespace_name(caller.tenant_kind, own.name).name,
     }
     .into())
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentSpaceChoice {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AgentSpace {
+    Ambiguous(Vec<AgentSpaceChoice>),
+    Found(String),
+    MissingTarget,
+}
+
+/// Chooses the space an agent call names directly, through its target, or as its sole active space.
+pub async fn resolve_agent_space(
+    state: &LibraryState,
+    caller: &Caller,
+    explicit_space: Option<&str>,
+    target: CallTarget<'_>,
+) -> Result<AgentSpace, SpaceAccessError> {
+    if let Some(space) = explicit_space {
+        return Ok(AgentSpace::Found(space.to_owned()));
+    }
+    let resolved = state
+        .run_server_read(async |handle| {
+            let transaction = handle.transaction();
+            if target != CallTarget::None {
+                return Ok::<_, SpaceAccessError>(
+                    match target_space_for_agent(transaction, caller, target).await? {
+                        Some(id) => Some(AgentSpace::Found(id)),
+                        None => Some(AgentSpace::MissingTarget),
+                    },
+                );
+            }
+            let agent = caller.agent()?;
+            let spaces = MemberRepository::builder()
+                .connection(transaction)
+                .build()
+                .active_agent_spaces(&caller.tenant_id, caller.person_id(), agent)
+                .await?;
+            Ok(match spaces.as_slice() {
+                [] => None,
+                [(id, _)] => Some(AgentSpace::Found(id.to_string())),
+                many => Some(AgentSpace::Ambiguous(
+                    many.iter()
+                        .map(|(id, name)| AgentSpaceChoice {
+                            id: id.to_string(),
+                            name: name.clone(),
+                        })
+                        .collect(),
+                )),
+            })
+        })
+        .await?;
+    if let Some(resolved) = resolved {
+        return Ok(resolved);
+    }
+    if let Err(error) = require_agent_space(state, caller, CallTarget::None)
+        .await
+        .map_err(SpaceAccessError::Internal)?
+    {
+        return Err(error.into());
+    }
+    Ok(AgentSpace::Ambiguous(Vec::new()))
+}
+
+async fn target_space_for_agent(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    target: CallTarget<'_>,
+) -> Result<Option<String>, SpaceAccessError> {
+    let space = match target {
+        CallTarget::Object(TargetKind::KnowledgeEntry, id) => {
+            // Removed entries remain addressable for take-backs, so include unpublished rows.
+            match KnowledgeRepository::builder()
+                .connection(transaction)
+                .build()
+                .space_of(&caller.tenant_id, id, false)
+                .await?
+            {
+                Some(space_id) => SpaceRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .live_by_id(&space_id.to_string())
+                    .await?
+                    .filter(|found| Some(found.tenant_id) == stored_id(&caller.tenant_id)),
+                None => None,
+            }
+        }
+        other => target_space_row(transaction, caller, other).await?,
+    };
+    Ok(
+        visible_target_space(transaction, caller, target, space.as_ref())
+            .await?
+            .map(|space| space.id),
+    )
 }
 
 pub async fn resolve_space(
