@@ -744,7 +744,7 @@ async fn assert_oversized_split_and_caps(fixture: &Fixture) {
     fixture.space().await;
     let task = fixture.task("Oversized request task").await;
     save_checkpoint(fixture, &fixture.agent, &task, "Work", Some("Initial")).await;
-    let border = "边界🚀".repeat(2_650);
+    let border = "é—🚀".repeat(2_650);
     let q_body = format!("{}\n\n{}\n{}", "a".repeat(3_500), "b".repeat(3_500), border,);
     ask_on_task(fixture, &task, &q_body, true).await;
 
