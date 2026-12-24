@@ -32,10 +32,9 @@ use super::access::{
     ended_sign_in_error, link_org_role, lock_agent_graph,
 };
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence, person_name};
+use super::agent_names::{check_new_agent_name, refused_name_text};
 use super::agent_session_start::discover_agent_caller;
-use super::authorization::{
-    AuthorizationDecision, refuse_id_shaped_agent_name, validate_agent_name,
-};
+use super::authorization::{AuthorizationDecision, validate_agent_name};
 use super::caller::VerifiedCaller;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
@@ -2683,8 +2682,13 @@ async fn finish_join(
         ))
         .await;
     }
-    refuse_id_shaped_agent_name(&intent.input.name)
-        .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
+    refuse_join_name(
+        write.transaction(),
+        caller,
+        (connection, &carried),
+        &intent.input,
+    )
+    .await?;
     if !carried.is_empty() {
         return Box::pin(hand_off_second_agent(write, caller, intent, None, &carried)).await;
     }
@@ -2704,14 +2708,31 @@ async fn finish_join(
     Box::pin(attach_and_admit(write, caller, named, intent)).await
 }
 
+async fn refuse_join_name(
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+    (connection, carried): (&agent_sign_in::Model, &[agent::Model]),
+    input: &NamedJoinInput,
+) -> Result<(), NamedAgentError> {
+    // A sign-in that has an agent already is told so before anyone's name is compared.
+    let refused = if carried.is_empty() || input.new_agent {
+        let owner = (connection.tenant_id, require_stored_id(&caller.person_id)?);
+        check_new_agent_name(transaction, owner, &input.name, &connection.vendor_name).await?
+    } else {
+        refused_name_text(&input.name).map(str::to_owned)
+    };
+    match refused {
+        Some(sentence) => Err(NamedAgentError::InvalidName(sentence)),
+        None => Ok(()),
+    }
+}
+
 async fn rename_join(
     write: &mut Write<'_>,
     caller: &AgentCaller,
     (named, carried): (Option<agent::Model>, Vec<agent::Model>),
     mut intent: JoinIntent,
 ) -> Result<JoinAttempt, NamedAgentError> {
-    refuse_id_shaped_agent_name(&intent.input.name)
-        .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
     let target = carried
         .iter()
         .find(|agent| Some(agent.id.to_string()).as_ref() == intent.input.rename_of.as_ref())
@@ -2722,10 +2743,15 @@ async fn rename_join(
     if let Allowance::Refused(refusal) = intent.allowance {
         return retain_policy_refusal(write, target, refusal, intent.now).await;
     }
+    intent.graph_changed = target.name != intent.input.name;
+    if intent.graph_changed
+        && let Some(sentence) = refused_name_text(&intent.input.name)
+    {
+        return Err(NamedAgentError::InvalidName(sentence.into()));
+    }
     write
         .charge_agent_write(&target.id.to_string(), &target.name)
         .await??;
-    intent.graph_changed = target.name != intent.input.name;
     let mut renamed = target.clone();
     renamed.name = intent.input.name;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
@@ -2742,15 +2768,7 @@ async fn rename_join(
     )
     .await?;
     if intent.graph_changed {
-        let mut model = renamed.clone().into_active_model();
-        model.name = Set(renamed.name.clone());
-        model.name_key = Set(renamed.name.to_lowercase());
-        model.updated_at = Set(stored_time(intent.now)?);
-        AgentRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .update(model)
-            .await?;
+        store_checked_name(write.transaction(), &renamed, intent.now).await?;
     }
     Ok(JoinAttempt::Answer(Box::new(
         NamedJoin::builder()
@@ -2761,6 +2779,30 @@ async fn rename_join(
             .admission(Some(admission))
             .build(),
     )))
+}
+
+// Compared once the agent is known to be in the code's space; a refusal rolls the rename back.
+async fn store_checked_name(
+    transaction: &DatabaseTransaction,
+    renamed: &agent::Model,
+    now: i64,
+) -> Result<(), NamedAgentError> {
+    let owner = (renamed.tenant_id, renamed.sponsor_person_id);
+    let refused =
+        check_new_agent_name(transaction, owner, &renamed.name, &renamed.vendor_name).await?;
+    if let Some(sentence) = refused {
+        return Err(NamedAgentError::InvalidName(sentence));
+    }
+    let mut model = renamed.clone().into_active_model();
+    model.name = Set(renamed.name.clone());
+    model.name_key = Set(renamed.name.to_lowercase());
+    model.updated_at = Set(stored_time(now)?);
+    AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .update(model)
+        .await?;
+    Ok(())
 }
 
 async fn continue_named_join(
