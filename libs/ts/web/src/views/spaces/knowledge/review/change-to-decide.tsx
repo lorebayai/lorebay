@@ -6,7 +6,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { useTranslations } from "#translator";
 import css from "./change-to-decide.module.css";
 
@@ -35,34 +35,43 @@ function Facts({
   removes,
 }: ChangeFacts) {
   const t = useTranslations();
-  const lines = [
+  const sentences = [
     goesIn && t("web.knowledge.goesIn", { folder: goesIn }),
     movesTo && t("web.knowledge.movesTo", { folder: movesTo }),
     address && t("web.knowledge.newAddress", { path: address }),
-    title && t("web.knowledge.newTitle", { title }),
-    summary && (
-      <DiffView
-        path=""
-        title=""
-        changes={[{ byline: null, body: summary }]}
-        surface="embedded"
-        context="full"
-        header="legend"
-      />
-    ),
     rule && t("web.knowledge.ruleMark", { rule }),
     ...effects,
     removes && t("web.knowledge.removes"),
-  ].filter(Boolean);
-  if (!lines.length) return null;
+  ].filter((sentence) => typeof sentence === "string");
   return (
-    <ul className={css.facts} role="list">
-      {lines.map((line, index) => (
-        <li dir={typeof line === "string" ? "auto" : undefined} key={index}>
-          {line}
-        </li>
-      ))}
-    </ul>
+    <>
+      {sentences.length > 0 && (
+        <p>
+          {sentences.map((sentence, index) => (
+            <Fragment key={index}>
+              {index > 0 && " "}
+              {/* Not every server sentence ends with a full stop. */}
+              <bdi>
+                {/\p{Sentence_Terminal}$/u.test(sentence)
+                  ? sentence
+                  : `${sentence}.`}
+              </bdi>
+            </Fragment>
+          ))}
+        </p>
+      )}
+      {title && <p dir="auto">{t("web.knowledge.newTitle", { title })}</p>}
+      {summary && (
+        <DiffView
+          path=""
+          title=""
+          changes={[{ byline: null, body: summary }]}
+          surface="embedded"
+          context="full"
+          header="legend"
+        />
+      )}
+    </>
   );
 }
 

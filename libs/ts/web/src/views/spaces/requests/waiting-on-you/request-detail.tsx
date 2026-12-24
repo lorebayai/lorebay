@@ -325,6 +325,9 @@ export function RequestDetail({
         </div>
       )
     ));
+  const chat = !actionOverride && !currentReceipt && !outcome && (
+    <WaitingHint>{chatHint}</WaitingHint>
+  );
   const footer =
     (!declining || actionOverride || currentReceipt || outcome) &&
     (error || actions || afterActions) ? (
@@ -335,9 +338,7 @@ export function RequestDetail({
           </Notice>
         )}
         {actions}
-        {!actionOverride && !currentReceipt && !outcome && (
-          <WaitingHint>{chatHint}</WaitingHint>
-        )}
+        {chat}
         {afterActions}
       </>
     ) : undefined;
@@ -458,6 +459,9 @@ export function RequestDetail({
         </div>
       ) : (
         <DecisionEvidence request={request} navigation={navigation} />
+      )}
+      {!footer && !declining && chatHint && (
+        <div className={css.chat}>{chat}</div>
       )}
       {receipt?.trail && (
         <ol className={css.answerTrail} aria-label="Answer receipt">
