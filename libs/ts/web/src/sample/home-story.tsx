@@ -709,7 +709,7 @@ function HomeScenario({
         }
       }
       emptyCard={
-        (state === "connect-ai" || state === "connect-ai-org") && (
+        state === "connect-ai" || state === "connect-ai-org" ? (
           <ConnectAiCard
             organization={
               state === "connect-ai-org" ? world.org.name : undefined
@@ -720,7 +720,7 @@ function HomeScenario({
             onChoose={() => undefined}
             line={<SlotPlaceholder name="inboxEmpty" layout="block" />}
           />
-        )
+        ) : undefined
       }
       personal={{
         state: "ready",
