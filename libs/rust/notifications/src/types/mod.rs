@@ -238,6 +238,18 @@ pub struct RenderContext {
     /// The current authorized facts for a comment mention.
     #[builder(default = None)]
     pub comment: Option<Box<CommentNoticeFacts>>,
+    #[builder(default)]
+    pub task_names: TaskNames,
+}
+
+/// What rendered words call a task.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum TaskNames {
+    /// Its key, as the Inbox and single emails do.
+    #[default]
+    Keys,
+    /// Its title, as a digest does. A line about one task is left out where the title is `None`.
+    Titles(Option<String>),
 }
 
 /// The text and optional action of an update or email.
@@ -309,6 +321,16 @@ impl Fields {
             .get(key)?
             .as_str()
             .filter(|text| !text.trim().is_empty())
+    }
+}
+
+impl TaskNames {
+    /// What a line about one task calls it; `None` leaves the line out.
+    pub(crate) fn name<'a>(&'a self, key: &'a str) -> Option<&'a str> {
+        match self {
+            Self::Keys => Some(key),
+            Self::Titles(title) => title.as_deref(),
+        }
     }
 }
 

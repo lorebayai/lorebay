@@ -10,7 +10,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use crate::delivery::{DIGEST_PURPOSE, DeliveryState, REQUEST_PURPOSE};
+use crate::delivery::{DIGEST_PURPOSE, DeliveryState, NOTICE_PURPOSE, REQUEST_PURPOSE};
 use crate::entity::notification_delivery::{ActiveModel, Column, Entity, Model};
 
 pub(crate) struct DeliveryRows<'a, C> {
@@ -59,6 +59,29 @@ impl<'a, C: ConnectionTrait> DeliveryRows<'a, C> {
             .order_by_asc(Column::Id)
             .all(self.connection)
             .await
+    }
+
+    /// The `(source_key, type_key)` of each of these events already mailed to the account on its own.
+    pub(crate) async fn sent_notices(
+        &self,
+        recipient: Uuid,
+        source_keys: Vec<String>,
+    ) -> Result<HashSet<(String, String)>, DbErr> {
+        // The state is checked here: a term on it leads SQLite to the state index and every sent row.
+        let notices: Vec<(String, String, DeliveryState)> = Entity::find()
+            .select_only()
+            .columns([Column::SourceKey, Column::TypeKey, Column::State])
+            .filter(Column::SourceKey.is_in(source_keys))
+            .filter(Column::RecipientId.eq(recipient))
+            .filter(Column::Purpose.eq(NOTICE_PURPOSE))
+            .into_tuple()
+            .all(self.connection)
+            .await?;
+        Ok(notices
+            .into_iter()
+            .filter(|(.., state)| *state == DeliveryState::Sent)
+            .map(|(source_key, type_key, _)| (source_key, type_key))
+            .collect())
     }
 
     pub(crate) async fn claim_due(

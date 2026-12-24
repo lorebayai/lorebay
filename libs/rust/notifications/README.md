@@ -30,7 +30,9 @@ Released Inbox types with fields write updates and account hints together.
 `Notifier::capabilities()`, `RecipientDirectory`, `UnsubscribeKeys::from_config`,
 the clock and release gates.
 The digest skips accounts being deleted, covers one namespace and links through
-`RecipientDirectory::space_paths`. A `Notifier` sends `inline_images` inline.
+`RecipientDirectory::space_paths`. It takes what waits on the reader from
+`DigestSections`, neither lists nor counts an update already mailed on its own,
+and names tasks by title. A `Notifier` sends `inline_images` inline.
 Held-only relay copies are due when the decision's day ends, with 24 h to send.
 
 `list_inbox` and `unread_count` serve library-level queries; `routes()` serves `GET

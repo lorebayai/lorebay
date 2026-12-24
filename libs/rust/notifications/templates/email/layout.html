@@ -149,13 +149,33 @@
                 </h2>
                 {% endif %} {% for row in section.rows %}
                 <p style="margin: 16px 0 0">
-                  {% if let Some(url) = row.url %}
+                  {% if let Some(chip) = row.chip %}
+                  <span
+                    style="
+                      display: inline-block;
+                      margin-right: 4px;
+                      padding: 2px 8px;
+                      background-color: #ffebeb;
+                      border-radius: 4px;
+                      font-size: 13px;
+                      font-weight: 500;
+                      line-height: 1.45;
+                    "
+                    >{{ chip }}</span
+                  >
+                  {% endif %} {% if let Some(url) = row.url %}
                   <a
                     href="{{ url }}"
                     style="color: #1f6f78; text-decoration: underline"
                     >{{ row.title }}</a
                   >
-                  {% else %} {{ row.title }} {% endif %}
+                  {% else %} {{ row.title }} {% endif %} {% if let Some(aside) =
+                  row.aside %}
+                  <span
+                    style="color: #536468; font-size: 13px; white-space: nowrap"
+                    >· {{ aside }}</span
+                  >
+                  {% endif %}
                 </p>
                 {% for detail in row.details %}
                 <p style="margin: 8px 0 0">{{ detail }}</p>

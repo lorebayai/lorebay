@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::mem::take;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -6,23 +6,29 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_core::{Event, RecordRef};
+use jiff::tz::TimeZone;
+use lorebay_core::{Event, LogHandler, Position, RecordRef, read_events};
+use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, Delivery, DeliveryIntent,
-    DeliveryState, DigestAsk, DigestContributions, DigestSections, DigestSpace, EmailClass, Fields,
-    Link, NotificationFacts, NotificationType, RenderContext, RenderedEmail, RenderedText,
-    TypeHandler, TypeRegistry, core_types, list_inbox,
+    DeliveryState, DigestAsk, DigestContributions, DigestFrequency, DigestRequest, DigestSections,
+    DigestSetting, DigestSpace, EmailClass, Fields, Link, NotificationClass, NotificationFacts,
+    NotificationType, QuietDays, RenderContext, RenderedEmail, RenderedText, TypeHandler,
+    TypeRegistry, core_types, list_inbox, set_digest_setting,
 };
 use uuid::Uuid;
 
 use super::{add_member, run_digest, seed_schedule, update_zone};
-use crate::delivery::{TEST_ADDRESS, delivery_when, queue_mail};
+use crate::delivery::{TEST_ADDRESS, always, delivery_when, queue_mail};
 use crate::helpers::{
-    CapturingNotifier, TestClock, TestDatabase, released, run_worker, seed_directory,
-    with_database, worker_settings,
+    CapturingNotifier, InboxHarness, TestClock, TestDatabase, released, run_worker, seed_directory,
+    until, with_database, worker_settings,
 };
 use crate::inbox::inbox_query;
-use crate::pipeline::{Directory, account_event, fan_out, set_unavailable_kept_reader};
+use crate::new_work::finished_task;
+use crate::pipeline::{
+    Directory, account_event, commit_part, consumer, fan_out, set_unavailable_kept_reader,
+};
 use crate::types::comment_moment;
 use crate::unsubscribe::keys;
 
@@ -461,20 +467,26 @@ fn assert_messages(mail: &[RenderedEmail]) -> Result<()> {
 }
 
 fn assert_row_links(email: &RenderedEmail) {
+    let row = |title: &str, target: &str| (title.to_owned(), String::new(), target.to_owned(), 1);
+    let waiting = |title: String, target: String| (title, " · 1 min".to_owned(), target, 1);
     let mut links = vec![
-        ("A request waits".into(), REQUEST_TARGET.into(), 1),
+        waiting("A request waits".into(), REQUEST_TARGET.into()),
         (
             "You were added to Included org".into(),
+            String::new(),
             INBOX_TARGET.into(),
             5,
         ),
-        ("A goal changed".into(), GOAL_TARGET.into(), 1),
+        row("A goal changed", GOAL_TARGET),
     ];
-    links.extend((2..=5).map(|id| (format!("Waiting request {id}"), request_target(id), 1)));
+    links.extend((2..=5).map(|id| waiting(format!("Waiting request {id}"), request_target(id))));
     let html = email.html.split_whitespace().collect::<Vec<_>>().join(" ");
-    for (title, target, count) in links {
+    for (title, aside, target, count) in links {
         assert_eq!(
-            email.text.matches(&format!("{title}\n{target}")).count(),
+            email
+                .text
+                .matches(&format!("{title}{aside}\n{target}"))
+                .count(),
             count,
             "Each rendered row is followed by its full destination in plain text"
         );
@@ -572,9 +584,17 @@ impl DigestSections for Sections {
                     action: Some(fixture_action(target)?),
                 })
             };
-            let mut requests = vec![section("A request waits", REQUEST_TARGET)?];
+            let request = |subject: &str, target: &str| {
+                Ok::<_, anyhow::Error>(DigestRequest {
+                    text: section(subject, target)?,
+                    blocking: false,
+                    // Still ahead of every send here, so each wait reads the same.
+                    waiting_since: "2027-01-01T00:00:00Z".parse()?,
+                })
+            };
+            let mut requests = vec![request("A request waits", REQUEST_TARGET)?];
             for id in 2..=7 {
-                requests.push(section(
+                requests.push(request(
                     &format!("Waiting request {id}"),
                     &request_target(id),
                 )?);
@@ -593,6 +613,148 @@ impl DigestSections for Sections {
             })
         })
     }
+}
+
+#[tokio::test]
+async fn digest_is_not_sent_when_its_only_news_was_mailed() -> Result<()> {
+    with_database(async |db| {
+        let at = FLOOR.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(at));
+        let (mut event, mut directory) = fan_out(1)?;
+        event.occurred_at = at;
+        let tenant = event.tenant_id.context("missing tenant")?;
+        let person = event.recipients[0];
+        add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
+        directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+        directory
+            .digest_scopes
+            .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+        for current in [&mut directory.current, &mut directory.current_digest] {
+            current.insert((ACCOUNT, event.id), current_org(tenant, "Acme"));
+        }
+        let mut types = core_types();
+        let added = types
+            .iter_mut()
+            .find(|notice| notice.key == "tenancy.added_to_org")
+            .context("missing the mailed type")?;
+        added.class = NotificationClass::Transactional;
+        added.email = always();
+        seed_directory(db, Some(tenant), &directory).await?;
+        seed_daily_digest(db, &clock).await?;
+        queue_mail(db, types.clone(), &directory, &clock, &[event]).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(
+            directory.clone(),
+            clock.clone(),
+            notifier.clone(),
+            Some(keys()?),
+        )?;
+        let jobs = run_worker(db, TypeRegistry::new(types)?, settings).await?;
+        let digest = async {
+            delivery_when(db, ACCOUNT, |row| {
+                row.purpose == "notice" && row.state == DeliveryState::Sent
+            })
+            .await?;
+            clock.set(FIRST.parse()?);
+            run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
+            namespace_digest(db, tenant).await
+        }
+        .await;
+        jobs.stop().await;
+        let digest = digest?;
+
+        assert_eq!(
+            (digest.state, digest.reason.as_deref()),
+            (DeliveryState::Skipped, Some("quiet_day"))
+        );
+        assert_eq!(notifier.emails().len(), 1, "only the notice is mailed");
+        Ok(())
+    })
+    .await
+}
+
+/// A digest that would be sent even on a day with nothing new.
+async fn seed_daily_digest(db: &TestDatabase, clock: &TestClock) -> Result<()> {
+    let setting = DigestSetting {
+        account_id: ACCOUNT,
+        frequency: DigestFrequency::Daily,
+        hour: 8,
+        quiet_days: QuietDays::Send,
+        zone: TimeZone::get("Europe/Berlin")?,
+    };
+    set_digest_setting(&db.database, &setting, clock, DEFAULT_DIGEST_TIMER).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn digest_names_finished_task_by_its_title() -> Result<()> {
+    with_database(async |db| {
+        let harness = InboxHarness::new(db).await?;
+        harness.space("alice").await?;
+        finished_task(&harness, "alice", None).await?;
+        let mut event = until(async || {
+            let events = read_events(db.database.connection(), Position::START, 100).await?;
+            Ok(events
+                .into_iter()
+                .find(|event| event.kind == "task.finished"))
+        })
+        .await?;
+        let at = FLOOR.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(at));
+        event.occurred_at = at;
+        event.recipients = vec![harness.person];
+        let (account, tenant) = (harness.account, harness.tenant);
+        let mut directory = Directory {
+            accounts: HashMap::from([(harness.person, account)]),
+            ..Directory::default()
+        };
+        add_member(
+            &mut directory,
+            account,
+            tenant,
+            harness.person,
+            "Europe/Berlin",
+        );
+        directory.addresses.insert(account, TEST_ADDRESS.into());
+        directory
+            .digest_scopes
+            .insert((account, tenant), current_org(tenant, "Acme"));
+        directory
+            .current_digest
+            .insert((account, event.id), current_org(tenant, "Acme"));
+        seed_schedule(
+            db,
+            &clock,
+            account,
+            (8, "Europe/Berlin"),
+            DEFAULT_DIGEST_TIMER,
+        )
+        .await?;
+        let bus = Arc::new(InProcessLiveBus::default());
+        let producer = consumer(core_types(), directory.clone(), bus, 0)?;
+        db.register(producer.clone()).await?;
+        let events = [event];
+        let read = producer.read(&db.database, &events).await?;
+        commit_part(&db.database, &producer, &events[0], &read, None).await?;
+        clock.set(FIRST.parse()?);
+        run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (account, 1)).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let sent = delivery_when(db, account, |row| row.state == DeliveryState::Sent).await;
+        jobs.stop().await;
+        sent?;
+
+        let emails = notifier.emails();
+        let text = &emails.first().context("missing digest")?.text;
+        assert!(text.contains("delivered a result on Ship it"), "{text}");
+        assert!(
+            !text.contains("T-1\n"),
+            "the key never stands alone: {text}"
+        );
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

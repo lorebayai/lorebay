@@ -1,11 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
+use lorebay_core::inbox_records;
 use lorebay_database::Database;
 use url::Url;
 use uuid::Uuid;
 
+use crate::delivery::event_key;
 use crate::email::{DigestBody, DigestRow, DigestSection};
 use crate::entity::digest_setting;
 use crate::entity::notification_delivery::Model;
@@ -15,9 +17,10 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::zone::{short_date, zone_name};
 use crate::{
     Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker, DigestAsk,
-    DigestContributions, DigestUpdateLine, DigestUpdates, Fields, Link, NotificationCandidate,
-    NotificationFacts, NotificationReadKind, NotificationReader, NotificationSource, RenderContext,
-    RenderedText, SPACES_REMOVED, format_email_quote, with_moment_facts,
+    DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
+    NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
+    NotificationSource, RenderContext, RenderedText, SPACES_REMOVED, TaskNames, format_email_quote,
+    with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -35,7 +38,9 @@ impl DeliveryWorker {
         };
         let namespace = named(&context.names, tenant)?;
         let window = self.digest_window(database, row).await?;
-        let updates = self
+        let Gathering {
+            updates, mailed, ..
+        } = self
             .digest_updates(database, &scope, &window, context)
             .await?;
         let ask = DigestAsk {
@@ -58,6 +63,7 @@ impl DeliveryWorker {
             personal: self.is_personal(scope.account_id, tenant).await?,
             cadence: Cadence::from_source(&row.source_key)?,
             date: short_date(ask.window.end, &ask.zone).ok_or_else(unrenderable)?,
+            now: self.now(),
         };
         let setting = DigestSettingRows::new(database.connection())
             .find(scope.account_id)
@@ -71,7 +77,8 @@ impl DeliveryWorker {
                 .goals
                 .iter()
                 .all(|space| space.goals.is_empty());
-        if quiet && setting.skip_quiet {
+        // Mail the reader already has is never followed by one that says nothing is new.
+        if quiet && (setting.skip_quiet || mailed) {
             return Err(Resolution::Skipped(Reason::QuietDay));
         }
         let schedule = digest
@@ -120,13 +127,13 @@ impl DeliveryWorker {
         Ok(start.to_utc()..end)
     }
 
-    async fn digest_updates(
+    async fn digest_updates<'a>(
         &self,
-        database: &Database,
-        scope: &NotificationReader,
+        database: &'a Database,
+        scope: &'a NotificationReader,
         window: &Range<DateTime<Utc>>,
-        context: &RenderContext,
-    ) -> Result<DigestUpdates, Resolution> {
+        context: &'a RenderContext,
+    ) -> Result<Gathering<'a>, Resolution> {
         let (Some(tenant), Some(person)) = (scope.tenant_id, scope.person_id) else {
             return Err(unrenderable());
         };
@@ -139,25 +146,50 @@ impl DeliveryWorker {
             end: window.end.fixed_offset(),
             before: None,
         };
-        let mut updates = DigestUpdates::default();
+        let mut gathering = Gathering {
+            database,
+            scope,
+            context,
+            person,
+            updates: DigestUpdates::default(),
+            mailed: false,
+        };
         loop {
             let page = rows
                 .unread_in_window(&query, PAGE_SIZE)
                 .await
                 .map_err(|_| Resolution::unavailable())?;
             let Some(last) = page.last() else {
-                return Ok(updates);
+                return Ok(gathering);
             };
             query.before = Some((last.row.occurred_at, last.row.id));
-            self.digest_page(scope, context, &mut updates, page).await?;
+            let page = self.unmailed(&mut gathering, page).await?;
+            self.digest_page(&mut gathering, page).await?;
         }
+    }
+
+    /// Leaves out what was already mailed on its own.
+    async fn unmailed(
+        &self,
+        gathering: &mut Gathering<'_>,
+        mut page: Vec<StoredUpdate>,
+    ) -> Result<Vec<StoredUpdate>, Resolution> {
+        let events = page.iter().map(|update| event_key(update.row.event_id));
+        let sent = DeliveryRows::new(gathering.database.connection())
+            .sent_notices(gathering.scope.account_id, events.collect())
+            .await
+            .map_err(|_| Resolution::unavailable())?;
+        let found = page.len();
+        page.retain(|update| {
+            !sent.contains(&(event_key(update.row.event_id), update.row.type_key.clone()))
+        });
+        gathering.mailed |= page.len() < found;
+        Ok(page)
     }
 
     async fn digest_page(
         &self,
-        scope: &NotificationReader,
-        context: &RenderContext,
-        updates: &mut DigestUpdates,
+        gathering: &mut Gathering<'_>,
         page: Vec<StoredUpdate>,
     ) -> Result<(), Resolution> {
         let pairs = page
@@ -173,7 +205,7 @@ impl DeliveryWorker {
         }
         let directory = &self.settings.directory;
         let current = directory
-            .read_notifications(scope, &candidates)
+            .read_notifications(gathering.scope, &candidates)
             .await
             .map_err(|_| Resolution::unavailable())?;
         let space_paths = self.space_paths(&page, &candidates, &current).await?;
@@ -184,18 +216,22 @@ impl DeliveryWorker {
             .into_iter()
             .collect();
         let kept = directory
-            .moment_facts(scope, &events)
+            .moment_facts(gathering.scope, &events)
             .await
             .map_err(|_| Resolution::unavailable())?;
-        for (update, candidate) in page.into_iter().zip(candidates) {
-            let facts = match current.get(&candidate.id) {
-                Some(CurrentNotification::Denied) => continue,
-                Some(CurrentNotification::Ready(facts)) => facts,
-                _ => return Err(Resolution::unavailable()),
-            };
+        let readable = readable(page, &candidates, &current)?;
+        let records: Vec<_> = readable
+            .iter()
+            .filter_map(|(update, _)| update.row.record_id)
+            .collect();
+        let named = inbox_records(gathering.database.connection(), gathering.person, &records)
+            .await
+            .map_err(|_| Resolution::unavailable())?;
+        for (update, facts) in readable {
             let Ok(fields) = serde_json::from_value::<Fields>(update.row.fields.clone()) else {
                 continue;
             };
+            let task = update.row.record_id.and_then(|id| named.tasks.get(&id));
             let context = RenderContext {
                 comment: digest_comment(facts),
                 space_paths: row_paths(&space_paths, &update, facts),
@@ -204,16 +240,14 @@ impl DeliveryWorker {
                     facts.names.clone(),
                     kept.get(&update.row.event_id),
                 ),
-                ..context.clone()
+                task_names: TaskNames::Titles(task.map(|task| task.title.clone())),
+                ..gathering.context.clone()
             };
-            if let Some(text) = self.registry.render(&candidate.type_key, &fields, &context) {
-                updates.total += 1;
-                if updates.lines.len() < INBOX_LINES {
-                    updates.lines.push(DigestUpdateLine {
-                        text,
-                        occurred_at: update.row.occurred_at.to_utc(),
-                    });
-                }
+            if let Some(text) = self
+                .registry
+                .render(&update.row.type_key, &fields, &context)
+            {
+                gathering.list(text, update.row.occurred_at.to_utc());
             }
         }
         Ok(())
@@ -275,6 +309,28 @@ impl DeliveryWorker {
     }
 }
 
+/// One digest's unread updates, as its pages are read.
+struct Gathering<'a> {
+    database: &'a Database,
+    scope: &'a NotificationReader,
+    context: &'a RenderContext,
+    person: Uuid,
+    updates: DigestUpdates,
+    /// Whether an update was left out because it was mailed on its own.
+    mailed: bool,
+}
+
+impl Gathering<'_> {
+    fn list(&mut self, text: RenderedText, occurred_at: DateTime<Utc>) {
+        self.updates.total += 1;
+        if self.updates.lines.len() < INBOX_LINES {
+            self.updates
+                .lines
+                .push(DigestUpdateLine { text, occurred_at });
+        }
+    }
+}
+
 const INBOX_LINES: usize = 5;
 const PAGE_SIZE: u64 = 100;
 const PREHEADER_CHARS: usize = 80;
@@ -325,6 +381,7 @@ struct Digest<'a> {
     personal: bool,
     cadence: Cadence,
     date: String,
+    now: DateTime<Utc>,
 }
 
 impl Digest<'_> {
@@ -340,7 +397,7 @@ impl Digest<'_> {
         let waiting = context.namespace_link(self.tenant, WAITING_PATH, "Open your Inbox");
         let mut sections = digest_sections(
             contributions,
-            waiting.map(|link| link.url),
+            (waiting.map(|link| link.url), self.now),
             updates,
             self.all_updates(context).map(|link| link.url),
         );
@@ -352,13 +409,16 @@ impl Digest<'_> {
         }
         let first = requests
             .first()
+            .map(|request| &request.text)
             .or_else(|| updates.lines.first().map(|line| &line.text))
             .or_else(|| goals().next());
         let changed = updates.total.saturating_add(goals().count() as u64);
         let text = RenderedText {
             subject: self.subject(requests.len(), changed),
             preheader: Some(format_email_quote(
-                first.map_or(self.cadence.quiet_line(), |text| &text.subject),
+                first.map_or(self.cadence.quiet_line(), |text| {
+                    text.preheader.as_ref().unwrap_or(&text.subject)
+                }),
                 PREHEADER_CHARS,
             )),
             lines: Vec::new(),
@@ -440,11 +500,11 @@ impl Digest<'_> {
 
 fn digest_sections(
     contributions: &DigestContributions,
-    waiting: Option<Url>,
+    (waiting, now): (Option<Url>, DateTime<Utc>),
     updates: &DigestUpdates,
     all: Option<Url>,
 ) -> Vec<DigestSection> {
-    let requests = waiting_section(&contributions.requests, waiting);
+    let requests = waiting_section(&contributions.requests, waiting, now);
     let spaces = contributions
         .goals
         .iter()
@@ -460,14 +520,26 @@ fn digest_sections(
         .collect()
 }
 
-fn waiting_section(requests: &[RenderedText], inbox: Option<Url>) -> Option<DigestSection> {
+fn waiting_section(
+    requests: &[DigestRequest],
+    inbox: Option<Url>,
+    now: DateTime<Utc>,
+) -> Option<DigestSection> {
     if requests.is_empty() {
         return None;
     }
     let mut rows: Vec<_> = requests
         .iter()
         .take(REQUEST_LINES)
-        .map(contribution_row)
+        .map(|request| {
+            let row = contribution_row(&request.text);
+            DigestRow {
+                chip: request.blocking.then_some("Blocking"),
+                aside: Some(wait_words(now - request.waiting_since)),
+                url: row.url.or_else(|| inbox.clone()),
+                ..row
+            }
+        })
         .collect();
     let remaining = requests.len().saturating_sub(REQUEST_LINES);
     if remaining > 0 {
@@ -480,6 +552,17 @@ fn waiting_section(requests: &[RenderedText], inbox: Option<Url>) -> Option<Dige
         heading: Some(format!("Waiting on you ({})", requests.len())),
         rows,
     })
+}
+
+/// A wait in its largest whole unit, as the pages write it.
+fn wait_words(waited: TimeDelta) -> String {
+    if waited.num_days() > 0 {
+        format!("{} d", waited.num_days())
+    } else if waited.num_hours() > 0 {
+        format!("{} h", waited.num_hours())
+    } else {
+        format!("{} min", waited.num_minutes().max(1))
+    }
 }
 
 fn updates_section(updates: &DigestUpdates, inbox: Option<Url>) -> Option<DigestSection> {
@@ -507,6 +590,23 @@ fn updates_section(updates: &DigestUpdates, inbox: Option<Url>) -> Option<Digest
         heading: Some(format!("New for you ({})", updates.total)),
         rows,
     })
+}
+
+/// The updates the reader may see now, each with its current facts.
+fn readable<'a>(
+    page: Vec<StoredUpdate>,
+    candidates: &[NotificationCandidate],
+    current: &'a HashMap<Uuid, CurrentNotification>,
+) -> Result<Vec<(StoredUpdate, &'a NotificationFacts)>, Resolution> {
+    let mut readable = Vec::new();
+    for (update, candidate) in page.into_iter().zip(candidates) {
+        match current.get(&candidate.id) {
+            Some(CurrentNotification::Denied) => {}
+            Some(CurrentNotification::Ready(facts)) => readable.push((update, facts)),
+            _ => return Err(Resolution::unavailable()),
+        }
+    }
+    Ok(readable)
 }
 
 /// The space a row may link: the read names it only for a reader who may see it now.
@@ -545,8 +645,8 @@ fn digest_row(text: &RenderedText, details: Vec<String>) -> DigestRow {
         .and_then(|action| action.link.as_ref())
         .map(|link| link.url.clone());
     DigestRow {
-        title: text.subject.clone(),
-        details,
         url,
+        details,
+        ..DigestRow::plain(text.subject.clone())
     }
 }
