@@ -128,6 +128,7 @@ pub(crate) use spaces::{build_space, created_join_waiting};
 pub use task_access::TaskAccessError;
 pub use task_endings::*;
 pub use task_filter::*;
+mod upload_address;
 pub use task_group::*;
 pub use task_history::*;
 pub use task_holds::*;
@@ -149,6 +150,7 @@ pub use tenant_counts::*;
 pub use tenant_input::*;
 pub use tenant_rows_purge::tenant_purge_functions;
 pub use tenants::*;
+pub use upload_address::upload_address_caller;
 pub use waiting_requests::*;
 
 use crate::AGENT_WRITE_LIMIT;

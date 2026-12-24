@@ -25,6 +25,10 @@ pub struct Config {
     /// The old slugs a namespace keeps. Lowering it frees none; a namespace at or past it adds none.
     #[builder(default = DEFAULT_KEPT_SLUGS_MAX)]
     pub kept_slugs_max: NonZeroU32,
+    /// How long a started file upload and its address last: whole seconds, `1s` to `24h`.
+    #[builder(default = DEFAULT_UPLOAD_STORE_LIFETIME)]
+    #[serde(deserialize_with = "whole_duration")]
+    pub upload_store_lifetime: Duration,
 }
 
 impl Config {
@@ -36,6 +40,10 @@ impl Config {
                 "agent_activity_saved_every",
                 "a whole duration from 1s to 1h",
             );
+        }
+        let lifetime = self.upload_store_lifetime;
+        if lifetime.subsec_nanos() != 0 || !UPLOAD_STORE_LIFETIME_RANGE.contains(&lifetime) {
+            group.refuse("upload_store_lifetime", "a whole duration from 1s to 24h");
         }
         group.count(
             "exports_at_once",
@@ -61,6 +69,10 @@ const DEFAULT_EXPORTS_AT_ONCE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1
 // A build holds about 25 MiB, so more would crowd out the rest of the server.
 const EXPORTS_AT_ONCE_MAX: usize = 16;
 const DEFAULT_KEPT_SLUGS_MAX: NonZeroU32 = NonZeroU32::MIN.saturating_add(9);
+// A multipart write must finish before the one-day lifecycle and local orphan cleanup.
+const UPLOAD_STORE_LIFETIME_RANGE: RangeInclusive<Duration> =
+    Duration::from_secs(1)..=DEFAULT_UPLOAD_STORE_LIFETIME;
+const DEFAULT_UPLOAD_STORE_LIFETIME: Duration = Duration::from_secs(24 * 3600);
 
 fn whole_duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
     let value = String::deserialize(deserializer)?;

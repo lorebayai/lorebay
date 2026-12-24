@@ -198,6 +198,21 @@ async fn call_upload_agent_file_fails_with_error_result_when_name_is_empty() {
 }
 
 #[tokio::test]
+async fn call_upload_agent_file_counts_content_and_ignores_size() {
+    let (server, _, agent) = tasks::setup().await;
+    let task = tasks::create(&server, &agent, SPACE, "Counted content").await;
+    for (name, size) in [("none.txt", None), ("wrong.txt", Some(-1))] {
+        let mut arguments = json!({"task_id":task["task_id"],"name":name,"description":"Counted","content":"four","encoding":"utf-8"});
+        if let Some(size) = size {
+            arguments["size"] = json!(size);
+        }
+        let file = call(&server, &agent, "upload_file", arguments).await;
+        assert_eq!(file["size"], 4, "{name}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn call_upload_agent_file_succeeds_when_part_is_resent() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Retry upload").await;
@@ -235,10 +250,7 @@ async fn call_upload_agent_file_refuses_incomplete_store() {
         );
     }
     for arguments in [
-        json!({"store_id":store["id"]}),
         json!({"store_id":false,"sent":9}),
-        json!({"store_id":store["id"],"sent":-1}),
-        json!({"store_id":store["id"],"sent":0.5}),
         json!({"store_id":store["id"],"sent":9,"unknown":"private-sentinel"}),
     ] {
         let error = call_error(&server, &agent, "upload_file", arguments).await;
@@ -462,7 +474,7 @@ async fn complete(server: &Server, agent: &Value, store: &Value) -> Value {
         server,
         agent,
         "upload_file",
-        json!({"store_id":store["id"],"sent":store["declared_size"]}),
+        json!({"store_id":store["id"]}),
     )
     .await
 }

@@ -16,7 +16,8 @@ use uuid::Uuid;
 
 use super::account_deletion::refuse_deleted_account;
 use super::agent_ending::{ORG_DELETED_SENTENCE, sign_in_ended_sentence};
-use super::named_agents::{NamedAgentError, live_agent_in_connection};
+use super::caller::VerifiedCaller;
+use super::named_agents::{NamedAgentError, identity, live_agent_in_connection};
 use super::person_sign_in::Identity;
 use super::token::{Claims, TokenKind};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
@@ -492,6 +493,48 @@ pub(crate) async fn verified_agent_sign_in(
         return Err(CallerError::AgentNotFound.into());
     }
     Ok(row)
+}
+
+/// The caller `agent` is under its sign-in `sign_in`, checked as that sign-in's own token is.
+pub(crate) async fn signed_in_agent(
+    transaction: &DatabaseTransaction,
+    (tenant_id, sign_in, agent): (Uuid, Uuid, Uuid),
+    clock: &dyn Clock,
+    timers: &AgentSignInTimers,
+    words: &ServerWords,
+) -> anyhow::Result<Caller> {
+    let row = AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .read_by_id(sign_in)
+        .await?
+        .filter(|row| row.tenant_id == tenant_id)
+        .ok_or(AccessError::Unauthorized)?;
+    refuse_deleted_account(transaction, row.account_id).await?;
+    let tenant = tenant_id.to_string();
+    let kind = tenant_kind(transaction, &tenant).await?;
+    let (person, org_role) = linked_caller_person(transaction, row.account_id, &tenant, kind)
+        .await?
+        .ok_or(AccessError::Unauthorized)?;
+    let agent_caller = AgentCaller::builder()
+        .tenant_id(tenant)
+        .account_id(row.account_id.to_string())
+        .person_id(person.id)
+        .tenant_kind(kind)
+        .org_role(org_role)
+        .agent_sign_in_id(sign_in.to_string())
+        .agent(Some(AgentIdentity {
+            id: agent.to_string(),
+            name: String::new(),
+        }))
+        .build();
+    let mut caller = VerifiedCaller::Agent(agent_caller).library_caller();
+    verified_agent_sign_in(transaction, &caller, clock, timers, words).await?;
+    let named = live_agent_in_connection(transaction, tenant_id, sign_in, agent)
+        .await
+        .map_err(anyhow::Error::from)?;
+    caller.agent = Some(identity(&named));
+    Ok(caller)
 }
 
 /// Reads the caller's active account link and org role inside a transaction without locking.

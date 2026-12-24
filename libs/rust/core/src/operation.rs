@@ -298,6 +298,18 @@ pub trait CallerResolver: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// The caller `agent` is under its live agent sign-in `sign_in`, checked as that sign-in's token is.
+    /// Refuses by default; a Host's upload addresses work only once its resolver answers.
+    fn signed_in_agent_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _sign_in: Uuid,
+        _agent: Uuid,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Reads the current sign-in's audience in the operation's transaction.
     /// Defaults to direct answers. Hosts supporting shared-channel sign-ins must
     /// override this using trusted sign-in state to suppress request details.
@@ -477,6 +489,8 @@ pub struct LibrarySettings {
     pub kept_slugs_max: NonZeroU32,
     #[builder(default = crate::Config::default().exports_at_once)]
     pub exports_at_once: NonZeroUsize,
+    #[builder(default = crate::Config::default().upload_store_lifetime)]
+    pub upload_store_lifetime: Duration,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
@@ -689,6 +703,23 @@ impl LibraryState {
 
     pub(crate) fn task_outline_key(&self) -> [u8; 32] {
         self.hash_key.keyed_digest("task_outline", "v1")
+    }
+
+    pub(crate) fn upload_address_mac(&self, store: Uuid, sign_in: Uuid) -> [u8; 32] {
+        self.hash_key
+            .keyed_digest("upload_address", &format!("{store}:{sign_in}"))
+    }
+
+    pub(crate) async fn signed_in_agent(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        sign_in: Uuid,
+        agent: Uuid,
+    ) -> InterfaceResult<Option<Caller>> {
+        self.caller
+            .signed_in_agent_in_transaction(transaction, tenant_id, sign_in, agent)
+            .await
     }
 
     pub fn settings(&self) -> &LibrarySettings {
