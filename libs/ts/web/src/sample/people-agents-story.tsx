@@ -94,7 +94,8 @@ type StoryProps = {
   mode: string;
   /** The card a person in no space gets in place of the setup card. */
   connect?: ReactNode;
-
+  /** The org a person in no space has a space to join in. */
+  openSpaces?: string;
   phone?: boolean;
   linked?: {
     records: readonly AgentRecord[];
@@ -419,7 +420,7 @@ function acceptedAgentSubject(
 export function PeopleAgentsStory({
   mode: named,
   connect,
-
+  openSpaces,
   phone: forcePhone = false,
   linked,
   refusals,
@@ -1179,7 +1180,7 @@ export function PeopleAgentsStory({
       }
       empty={
         connect
-          ? { connect, createSpaceHref }
+          ? { connect, createSpaceHref, openSpaces }
           : ownsOrganization
             ? {
                 createSpaceHref:

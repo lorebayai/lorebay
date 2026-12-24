@@ -805,6 +805,14 @@ pub(crate) fn validate_schema(
                 && !(error.field == "revision" && error.code == "required")
         });
     }
+    if matches!(tool.handler, ToolHandler::Core(ToolName::UploadAgentFile)) {
+        // The server counts these bytes itself, so the caller's count of them is ignored.
+        errors.retain(|error| match error.field.as_ref() {
+            "sent" => !values.contains_key("store_id"),
+            "size" => !values.get("content").is_some_and(Value::is_string),
+            _ => true,
+        });
+    }
     if !errors.is_empty() {
         return Err(ToolError::validation_fields(errors));
     }

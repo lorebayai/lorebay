@@ -220,7 +220,7 @@ export function AgentView({
   const shortLabel = phone ? "Copy a prompt" : promptLabel;
   const prompt = record?.onReturn ? (
     <Button size="page-action" variant="primary" onClick={record.onReturn}>
-      Bring {identity?.name} back
+      Reconnect
     </Button>
   ) : record?.prompts?.length ? (
     <MenuButton

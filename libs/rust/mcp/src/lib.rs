@@ -82,7 +82,7 @@ impl ServerHandler for McpServer {
                 .build(),
         )
         .with_protocol_version(ProtocolVersion::V_2026_07_28)
-        .with_instructions(LOREBAY_INTRODUCTION)
+        .with_instructions(introduction(&self.state))
         .with_server_info(Implementation::new(
             self.state.settings().server_name.clone(),
             self.state.settings().server_version.clone(),
@@ -268,7 +268,7 @@ impl McpServer {
         {
             result
                 .content
-                .insert(0, ContentBlock::text(LOREBAY_INTRODUCTION));
+                .insert(0, ContentBlock::text(introduction(&self.state)));
         }
         Ok(result)
     }
@@ -548,6 +548,14 @@ impl McpServer {
             }
         }
     }
+}
+
+/// What every agent is told on connecting, ending with the pages for the changes no tool makes.
+fn introduction(state: &LibraryState) -> String {
+    let web = state.settings().web_base.trim_end_matches('/');
+    format!(
+        "{LOREBAY_INTRODUCTION}\n\nNo tool adds or removes people, changes a role, renames a space or changes who can find it. When your person asks for one of these, give them the page that does it, not an approval, which changes nothing: {web}/<organization>/<space>/members for a space's people and their roles, {web}/<organization>/<space>/settings for its name and who can find it, and {web}/<organization>/settings/members for the organization's people."
+    )
 }
 
 /// A text argument of `create_space`.

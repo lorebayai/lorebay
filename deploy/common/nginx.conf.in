@@ -47,6 +47,8 @@ server {
 
     # Stream file parts; inline starts remain buffered by the general location.
     location ~ ^/api/v1/namespaces/[^/]+/spaces/[^/]+/files/[^/]+/upload$ {
+        # The query holds the address's key, which nginx writes beside every error and can't edit.
+        error_log /dev/null emerg;
         client_max_body_size 9m;
         proxy_pass http://@UPSTREAM@;
         proxy_set_header Host $host;
