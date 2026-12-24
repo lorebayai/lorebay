@@ -33,6 +33,33 @@
   flex-wrap: wrap;
 }
 
+.waitingRow {
+  -webkit-tap-highlight-color: transparent;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  text-decoration: none;
+}
+
+.waitingRow:active {
+  background: var(--color-surface-hover);
+}
+
+.waitingAge {
+  margin-inline-start: auto;
+}
+
+@media (hover: hover) {
+  .waitingRow:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+@media (pointer: coarse) {
+  .waitingRow {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
 @media (width < 640px) {
   .question {
     padding-block: var(--space-xs);

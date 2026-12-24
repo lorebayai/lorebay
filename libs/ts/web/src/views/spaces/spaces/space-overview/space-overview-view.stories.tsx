@@ -2,6 +2,7 @@ import { expect, userEvent, within } from "storybook/test";
 import { personalFirstSpaceStory } from "../../../../sample/personal-first-space-story";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { SpaceOverviewStory } from "../../../../sample/space-overview-story";
+import { SpaceDataStory } from "../../../../sample/space-overview-space-story";
 
 const meta = {
   title: "Spaces/Spaces/Space overview",
@@ -428,4 +429,106 @@ export const PersonalFirstSpacePhone: Story = {
     true,
   ),
   name: "A personal namespace’s first space on a phone",
+};
+
+export const WithoutGoals: Story = {
+  name: "One space without goals",
+  render: () => <SpaceDataStory />,
+  tags: ["rtl"],
+};
+
+export const WithoutGoalsPhone: Story = {
+  name: "One space without goals on a phone",
+  render: () => <SpaceDataStory phone />,
+  tags: ["rtl"],
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const WaitingPanel: Story = {
+  name: "One space, waiting on people open",
+  render: () => <SpaceDataStory panel />,
+  tags: ["rtl"],
+};
+
+export const WaitingPanelPhone: Story = {
+  name: "One space, waiting on people open on a phone",
+  render: () => <SpaceDataStory panel phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const WidgetsLoading: Story = {
+  name: "One space loading",
+  render: () => <SpaceDataStory state="loading" />,
+};
+
+export const WidgetsLoadingPhone: Story = {
+  name: "One space loading on a phone",
+  render: () => <SpaceDataStory state="loading" phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const WidgetsFailed: Story = {
+  name: "One space failed",
+  render: () => <SpaceDataStory state="failed" />,
+};
+
+export const WidgetsFailedPhone: Story = {
+  name: "One space failed on a phone",
+  render: () => <SpaceDataStory state="failed" phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const SpaceViewer: Story = {
+  name: "One space for a Viewer",
+  render: () => <SpaceDataStory state="viewer" />,
+};
+
+export const SpaceViewerPhone: Story = {
+  name: "One space for a Viewer on a phone",
+  render: () => <SpaceDataStory state="viewer" phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const SpaceArchived: Story = {
+  name: "One space archived",
+  render: () => <SpaceDataStory state="archived" />,
+};
+
+export const SpaceArchivedPhone: Story = {
+  name: "One space archived on a phone",
+  render: () => <SpaceDataStory state="archived" phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const LongNames: Story = {
+  name: "One space with 20 long names",
+  render: () => <SpaceDataStory people="long-names" panel />,
+};
+
+export const LongNamesPhone: Story = {
+  name: "One space with 20 long names on a phone",
+  render: () => <SpaceDataStory people="long-names" panel phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const SameName: Story = {
+  name: "One space, two people with one name",
+  render: () => <SpaceDataStory people="same-name" />,
+};
+
+export const SameNamePhone: Story = {
+  name: "One space, two people with one name on a phone",
+  render: () => <SpaceDataStory people="same-name" phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const SameNamePanel: Story = {
+  name: "One space, two people with one name in the panel",
+  render: () => <SpaceDataStory people="same-name" panel />,
+};
+
+export const SameNamePanelPhone: Story = {
+  name: "One space, two people with one name in the panel on a phone",
+  render: () => <SpaceDataStory people="same-name" panel phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
