@@ -211,6 +211,6 @@ async function SpaceFrontPage({
 }
 
 export default withAreas(
-  ["agents", "files", "goals", "requests", "spaces", "widgets"],
+  ["agents", "files", "goals", "knowledge", "requests", "spaces", "widgets"],
   SpaceFrontPage,
 );

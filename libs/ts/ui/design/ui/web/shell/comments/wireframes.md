@@ -16,10 +16,11 @@ Delete confirmation
 
 ## Comments on a proposal
 
-Under a Knowledge proposal's rationale, Comments gives the count
-of its comments and replies. On desktop it opens the entry's Comments
-form in the Review pane in place of the reading, and Close comments
-returns to the reading and to Comments. On a phone it opens a bottom
+Comments gives the count of a Knowledge proposal's comments and replies. It
+stands below the change being decided, or under the rationale for a batch on
+desktop. On desktop it opens the entry's Comments form in the Review pane in
+place of the reading, and Close comments returns to the reading and to
+Comments. On a phone it opens a bottom
 sheet whose thread scrolls above the review actions. The review actions
 stay pinned at the foot, Approve the one filled button, so Post comment
 is secondary. A Viewer reads the thread, and the foot says Viewers can

@@ -251,6 +251,6 @@ async function NamespacePage({
 }
 
 export default withAreas(
-  ["agents", "files", "goals", "home", "requests", "spaces"],
+  ["agents", "files", "goals", "home", "knowledge", "requests", "spaces"],
   NamespacePage,
 );

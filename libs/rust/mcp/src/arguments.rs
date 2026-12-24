@@ -990,7 +990,7 @@ fn argument_error(name: &str, value: &Value, schema: &Value) -> Option<String> {
     let kind = matching_type(value, &types);
     let range_error = integer_error(name, value, schema, nullable);
     let valid = match kind {
-        Some("string" | "boolean" | "integer") => true,
+        Some("string" | "boolean" | "integer" | "number") => true,
         Some("array") => array_matches(value, schema),
         Some("object") => object_matches(value, schema),
         _ => false,
@@ -1046,6 +1046,7 @@ fn matching_type<'a>(value: &Value, types: &[&'a str]) -> Option<&'a str> {
         "string" => value.is_string(),
         "boolean" => value.is_boolean(),
         "integer" => value.is_i64() || value.is_u64(),
+        "number" => value.is_number(),
         "array" => value.is_array(),
         "object" => value.is_object(),
         _ => false,
@@ -1059,6 +1060,7 @@ fn expected_types(types: &[&str]) -> String {
             "string" => "a string",
             "boolean" => "a boolean",
             "integer" => "an integer",
+            "number" => "a number",
             "array" => "an array of valid items",
             "object" => "an object with the required fields",
             _ => "a valid value",
@@ -1120,8 +1122,16 @@ fn required_field(name: &str) -> InvalidField {
 
 // Tools take the ID alone, so an ordinary slug or a key is emptied and finds nothing.
 // A slug shaped like a UUID still passes: Core tries an ID that names no space as a slug.
-fn id_only(value: String) -> String {
+pub(crate) fn id_only(value: String) -> String {
     if canonical_uuid(&value).is_some() {
+        value
+    } else {
+        String::new()
+    }
+}
+
+pub(crate) fn task_id_only(value: String) -> String {
+    if decode_task_id(&value).is_some() {
         value
     } else {
         String::new()

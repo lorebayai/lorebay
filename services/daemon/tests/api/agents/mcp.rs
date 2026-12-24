@@ -641,6 +641,7 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("join_goal", false),
     ("release_goal", false),
     ("add_finding", false),
+    ("add_round", false),
     ("get_knowledge", true),
     ("propose_knowledge", false),
     ("list_requests", true),

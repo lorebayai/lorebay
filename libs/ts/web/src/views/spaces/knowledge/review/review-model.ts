@@ -36,8 +36,20 @@ export interface ReviewChange {
   summary?: string;
   summaryBefore?: string;
   rule?: boolean;
+  /** The entry is a Rule before the change. */
+  ruleBefore?: boolean;
+  /** The entry's title before a change that renames it. */
+  nameBefore?: string;
+  /** The entry's new path, when the change gives its last segment a new word. */
+  address?: string;
   before: string;
   after: string;
+  /** `before` and `after` name the change, and the entry's text stays. */
+  textUnchanged?: boolean;
+  key?: string;
+  path?: string;
+  /** The entry version the change was written for. */
+  writtenFor?: number;
   context?: string;
   placement: string;
   effects: readonly string[];
