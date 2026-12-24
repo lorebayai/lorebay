@@ -78,6 +78,10 @@ pub(crate) async fn replay(
     let repeated = repeated.json::<Value>().await.unwrap();
     assert_eq!(observed, status, "{path}: {repeated}");
     let mut expected = first.clone();
+    // A request's `address` comes with its sentence and is said once; a space's own stays.
+    if first.get("say").is_some() {
+        strip_notices(&mut expected, &["address"]);
+    }
     strip_notices(&mut expected, &["removed", "say", "was_outdated"]);
     if (path.ends_with("/disconnect") || (method == Method::DELETE && path.contains("/agents/")))
         && expected["outcome"] == "done"
@@ -99,7 +103,7 @@ pub(crate) async fn replay(
     (first, key)
 }
 
-fn strip_notices(value: &mut Value, notices: &[&str]) {
+pub(crate) fn strip_notices(value: &mut Value, notices: &[&str]) {
     if let Some(object) = value.as_object_mut() {
         object.retain(|name, _| !notices.contains(&name.as_str()));
     }
@@ -503,6 +507,13 @@ async fn first_inbox_code(server: &Server, session: &Value) -> String {
     .unwrap()
 }
 
+async fn cli_sign_in_path(server: &Server) -> String {
+    let cli = server.tokens().await;
+    let claims = api_helpers::decode_claims(cli["access_token"].as_str().unwrap());
+    let id = claims["sid"].as_str().unwrap();
+    format!("/v1/namespaces/team/cli-sign-ins/{id}")
+}
+
 async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<WriteCase<'a>> {
     let target = api_helpers::create_password_session_ok(
         server,
@@ -516,6 +527,7 @@ async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<Wri
         .unwrap()
         .to_owned();
     let inbox_code = first_inbox_code(server, session).await;
+    let cli_path = cli_sign_in_path(server).await;
     vec![
         (
             session,
@@ -541,6 +553,7 @@ async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<Wri
             format!("/v1/me/sessions/{id}"),
             Value::Null,
         ),
+        (session, Method::DELETE, cli_path, Value::Null),
         (
             session,
             Method::DELETE,

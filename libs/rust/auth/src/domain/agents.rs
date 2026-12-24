@@ -10,9 +10,9 @@ use lorebay_core::{
     AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
     AgentPromptError, AgentPromptInput, CallerError, Page, PageOptions, PromptKind, Refusal,
     RefusalKind, ResolvedAgentRequest, ResolvedAgentRequestsFacts, ServerWordPlace,
-    ServerWordsInput, SpaceRole, TenantError, VENDORS, WaitingProposal, load_agent_list_facts,
-    person_by_id, person_by_username, read_agent_after_write, read_agent_prompt_transaction,
-    read_agent_transaction,
+    ServerWordsInput, SpaceRole, TenantError, VENDORS, WaitingProposal, agent_has_space,
+    load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
+    read_agent_prompt_transaction, read_agent_transaction,
 };
 use lorebay_database::cursor_timestamp;
 use lorebay_http::ApiTime;
@@ -27,7 +27,8 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::authorization::{AuthorizationError, refuse_id_shaped_agent_name, validate_agent_name};
+use super::agent_names::check_new_agent_name;
+use super::authorization::{AuthorizationError, validate_agent_name};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::personal_context::is_personal_tool;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
@@ -613,17 +614,8 @@ pub async fn live_agent_tools(
             .as_deref()
             .filter(|code| lorebay_core::JOIN_PROMPT_TOOLS.contains(code))
             .map(str::to_owned)
-            // Claude Code adds its connection's name: "Claude Code (plugin:lorebay:lorebay)".
             .unwrap_or_else(|| {
-                match row
-                    .tool_name
-                    .split(" (")
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_ascii_lowercase()
-                    .as_str()
-                {
+                match tool_base_name(&row.tool_name).to_ascii_lowercase().as_str() {
                     "claude code" => "claude-code".into(),
                     "claude" => "claude-app".into(),
                     "codex" => "codex".into(),
@@ -1421,15 +1413,9 @@ pub(crate) async fn read_agent_prompt(
         let tenant = require_stored_id(&person.tenant_id)?;
         let sponsor_id = require_stored_id(&person.person_id)?;
         let row = resolve_agent_target(tx, (tenant, sponsor_id), (agent_ref, None), false).await?;
-        let name_taken = if let Some(new_name) = parsed.name.as_deref() {
-            AgentRepository::builder()
-                .connection(tx)
-                .build()
-                .by_name(tenant, sponsor_id, &new_name.to_lowercase())
-                .await?
-                .is_some_and(|other| other.id != row.id)
-        } else {
-            false
+        let name_taken = match parsed.name.as_deref() {
+            Some(new_name) => check_prompt_name(tx, &row, new_name).await?,
+            None => false,
         };
         Ok::<_, AgentError>(
             AgentPromptInput::builder()
@@ -1445,6 +1431,36 @@ pub(crate) async fn read_agent_prompt(
     .await?;
     let kind = chosen_kind.ok_or_else(|| anyhow::anyhow!("missing prompt kind"))?;
     Ok(AgentPromptResponse { kind, prompt })
+}
+
+/// Refuses a new name the agent can't take, and says whether another of its sponsor's has it.
+async fn check_prompt_name(
+    tx: &DatabaseTransaction,
+    row: &agent::Model,
+    new_name: &str,
+) -> Result<bool, AgentError> {
+    let owner = (row.tenant_id, row.sponsor_person_id);
+    // An agent in no space is told that before its new name is compared with anyone's.
+    if new_name != row.name
+        && agent_has_space(tx, owner, row.id).await?
+        && let Some(detail) = check_new_agent_name(tx, owner, new_name, &row.vendor_name).await?
+    {
+        return Err(AgentError::InvalidInput {
+            field: "name",
+            code: "invalid",
+            detail,
+        });
+    }
+    let other = AgentRepository::builder()
+        .connection(tx)
+        .build()
+        .by_name(
+            row.tenant_id,
+            row.sponsor_person_id,
+            &new_name.to_lowercase(),
+        )
+        .await?;
+    Ok(other.is_some_and(|other| other.id != row.id))
 }
 
 struct ParsedPromptQuery {
@@ -1550,7 +1566,7 @@ fn parse_prompt_name(raw_name: Option<String>) -> Result<String, AgentError> {
             detail: "Give the agent's new name.".to_owned(),
         });
     }
-    match validate_agent_name(&name).and_then(|()| refuse_id_shaped_agent_name(&name)) {
+    match validate_agent_name(&name) {
         Ok(()) => Ok(name),
         Err(AuthorizationError::AgentNameTooLong) => Err(AgentError::InvalidInput {
             field: "name",
@@ -1876,6 +1892,19 @@ pub(super) fn is_live_connection(row: &agent_sign_in::Model, now: i64) -> bool {
 
 pub(super) fn last_use(row: &agent_sign_in::Model) -> i64 {
     wire_time(row.last_used_at.unwrap_or(row.created_at))
+}
+
+/// A tool's name without one bracketed part at its end: Claude Code adds its connection's name there.
+pub(super) fn tool_base_name(name: &str) -> &str {
+    let name = name.trim();
+    name.strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .map(|(base, part)| (base.trim_end(), part))
+        // A name that is nothing but brackets would be cut down to another such name.
+        .filter(|(base, part)| {
+            !part.contains(['(', ')']) && !(base.starts_with('(') && base.ends_with(')'))
+        })
+        .map_or(name, |(base, _)| base)
 }
 
 fn is_unused_connection(row: &agent_sign_in::Model, time: ProjectionTime<'_>) -> bool {
@@ -2217,4 +2246,25 @@ fn disconnect_time(
         .deadline(last_use(row))
         .map_err(|error| DbErr::Custom(error.to_string()))?;
     Ok(ApiTime(stored_time(deadline)?.with_timezone(&chrono::Utc)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tool_base_name;
+
+    #[test]
+    fn tool_base_name_ignores_one_bracketed_part_at_end() {
+        for (name, base) in [
+            ("Claude Code", "Claude Code"),
+            (" Claude Code (lorebay-acme) ", "Claude Code"),
+            ("Claude Code (one) (two)", "Claude Code (one)"),
+            ("Claude Code (a (b))", "Claude Code (a (b))"),
+            ("(foo)", "(foo)"),
+            ("(foo) (bar)", "(foo) (bar)"),
+            ("() (x)", "() (x)"),
+            ("(beta) Tool (x)", "(beta) Tool"),
+        ] {
+            assert_eq!(tool_base_name(name), base, "{name}");
+        }
+    }
 }

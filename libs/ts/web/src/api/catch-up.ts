@@ -181,6 +181,14 @@ export const getUnseenCounts = endpoint({
   }),
 });
 
+export const getSpaceUnseenCounts = endpoint({
+  ...seenRead,
+  input: seenScope
+    .extend({ space: z.string().min(1) })
+    .transform((input) => ({ ...input, read: "counts" })),
+  answer: z.object({ by_kind: z.record(z.string(), count) }),
+});
+
 export const getChangedSpaces = endpoint({
   ...seenRead,
   input: seenScope

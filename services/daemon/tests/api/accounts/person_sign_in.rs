@@ -1981,6 +1981,48 @@ async fn session_end_own_id_works_with_security_surface_off() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn delete_cli_sign_in_fails_when_sign_in_is_not_the_callers() {
+    let server = api_helpers::two_people_with_personal_spaces().await;
+    let alice = login(&server, TEST_USERNAME).await;
+    let bob = login(&server, "bob").await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let namespaces = settings_read(&server, &browser, "/v1/namespaces").await;
+    let personal = namespaces["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|namespace| namespace["kind"] == "personal")
+        .unwrap()["slug"]
+        .as_str()
+        .unwrap();
+    for (tokens, namespace, sign_in) in [
+        (&alice, "team", session_id(&bob)),
+        (&browser, personal, session_id(&alice)),
+    ] {
+        let path = format!("/v1/namespaces/{namespace}/cli-sign-ins/{sign_in}");
+        let response = idempotency::send(
+            &server,
+            tokens,
+            (Method::DELETE, &path, &Uuid::now_v7().to_string()),
+            Value::Null,
+        )
+        .await;
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
+    let path = format!("/v1/namespaces/{personal}/tokens");
+    assert_eq!(
+        settings_read(&server, &browser, &path).await["items"],
+        json!([])
+    );
+    for tokens in [&alice, &bob] {
+        let listed = list(&server, tokens, &namespace_path("/tokens")).await;
+        let items = listed.as_array().unwrap();
+        assert!(items.iter().any(|item| item["id"] == session_id(tokens)));
+    }
+    server.stop().await;
+}
+
 async fn settings_read(server: &Server, person: &Value, path: &str) -> Value {
     let response = idempotency::send(
         server,

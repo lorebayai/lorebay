@@ -107,6 +107,10 @@ pub struct AskApproval {
 pub struct AskedRequest {
     pub request: PersonRequest,
     pub say: Option<String>,
+    /// The request's web address, given with `say`.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inbox: Option<String>,
@@ -400,6 +404,30 @@ pub async fn approval_words(
     caller: &Caller,
     request: &PersonRequest,
 ) -> Result<Option<String>, PersonRequestError> {
+    read_approval_words(state, caller, request, Answering::Read).await
+}
+
+/// The Approval's sentence for a resent ask: with no link where the Inbox holds the request.
+pub async fn resent_approval_words(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &PersonRequest,
+) -> Result<Option<String>, PersonRequestError> {
+    read_approval_words(state, caller, request, Answering::Ask).await
+}
+
+#[derive(Clone, Copy)]
+enum Answering {
+    Ask,
+    Read,
+}
+
+async fn read_approval_words(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &PersonRequest,
+    answering: Answering,
+) -> Result<Option<String>, PersonRequestError> {
     let id = request.details.id.as_str();
     let told = caller.is_agent() || person_in_cli(caller);
     if !told || request.details.kind != "approval" {
@@ -431,7 +459,8 @@ pub async fn approval_words(
                     .await?
                     .pop()
                     .ok_or(PersonRequestError::NotFound)?;
-                waiting_approval_words((handle.transaction(), state), caller, &row).await
+                let at = (handle.transaction(), state);
+                waiting_approval_words(at, caller, &row, answering).await
             },
         )
         .await
@@ -487,7 +516,7 @@ pub(super) async fn waiting_words(
     caller: &Caller,
     row: &space_person_request::Model,
     class: RequestWordClass,
-) -> Result<Option<String>, PersonRequestError> {
+) -> Result<Option<(String, String)>, PersonRequestError> {
     let (Some(space_id), Some(number)) = (row.space_id, row.number) else {
         return Ok(None);
     };
@@ -519,16 +548,23 @@ pub(super) async fn waiting_words(
         .person(person.name)
         .key(format_key(KeyKind::Request, number))
         .request_id(row.id.to_string())
-        .destination(destination)
+        .destination(destination.clone())
         .request_class(class)
         .has_chat(has_chat)
+        .inbox_released(shows_inbox(write.state()))
+        .request_kind(row.kind.clone())
         .build();
     let say = write
         .state()
         .settings()
         .server_words
         .render(ServerWordPlace::RequestWaiting, &input);
-    Ok((!say.is_empty()).then_some(say))
+    Ok((!say.is_empty()).then_some((say, destination)))
+}
+
+fn shows_inbox(state: &LibraryState) -> bool {
+    let settings = state.settings();
+    settings.decision_pages.inbox && settings.released.contains(crate::INBOX_SURFACE)
 }
 
 async fn waiting_destination(
@@ -554,24 +590,29 @@ async fn waiting_destination(
     .await
 }
 
+/// An ask's sentence and, when it waits for another person, the request's web address.
 async fn ask_words(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
-) -> Result<Option<String>, PersonRequestError> {
-    let waiting = waiting_words(write, caller, row, RequestWordClass::Urgent).await?;
+) -> Result<(Option<String>, Option<String>), PersonRequestError> {
+    let (waiting, address) = waiting_words(write, caller, row, RequestWordClass::Urgent)
+        .await?
+        .unzip();
     let at = (write.transaction(), write.state());
-    let approval = waiting_approval_words(at, caller, row).await?;
-    Ok(match (waiting, approval) {
+    let approval = waiting_approval_words(at, caller, row, Answering::Ask).await?;
+    let say = match (waiting, approval) {
         (Some(waiting), Some(approval)) => Some(format!("{waiting} {approval}")),
         (waiting, approval) => waiting.or(approval),
-    })
+    };
+    Ok((say, address))
 }
 
 async fn waiting_approval_words(
     (transaction, state): (&DatabaseTransaction, &LibraryState),
     caller: &Caller,
     row: &space_person_request::Model,
+    answering: Answering,
 ) -> Result<Option<String>, PersonRequestError> {
     let told = caller.is_agent() || person_in_cli(caller);
     let waiting = told && row.kind == "approval" && row.status == "pending";
@@ -593,6 +634,14 @@ async fn waiting_approval_words(
     let key = row
         .number
         .map(|number| format_key(KeyKind::Request, number));
+    // An ask that has just named their Inbox gives no second place to look.
+    let in_inbox =
+        matches!(answering, Answering::Ask) && row.number.is_some() && shows_inbox(state);
+    let at_link = if in_inbox {
+        String::new()
+    } else {
+        format!(" at {link}")
+    };
     Ok(Some(match (mine, key) {
         (true, Some(key)) => format!(
             "{key} waits for {person}. Give {person} this link and ask for a click on Approve: {link}. A yes in chat doesn't approve it. Don't do it until Lorebay says {key} was approved."
@@ -601,9 +650,9 @@ async fn waiting_approval_words(
             "This request waits for {person}. Give {person} this link and ask for a click on Approve: {link}. A yes in chat doesn't approve it."
         ),
         (false, Some(key)) => format!(
-            "Only {person}'s click on Approve at {link} counts. Don't do it until Lorebay says {key} was approved."
+            "Only {person}'s click on Approve{at_link} counts. Don't do it until Lorebay says {key} was approved."
         ),
-        (false, None) => format!("Only {person}'s click on Approve at {link} counts."),
+        (false, None) => format!("Only {person}'s click on Approve{at_link} counts."),
     }))
 }
 
@@ -873,7 +922,7 @@ async fn persist_ask(
         );
     }
     request_event(write, caller, &row, operation, None).await?;
-    let (say, inbox) = match row.space_id {
+    let ((say, address), inbox) = match row.space_id {
         Some(_) => (ask_words(write, caller, &row).await?, None),
         None => {
             let namespace = super::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
@@ -882,7 +931,7 @@ async fn persist_ask(
                 .remove(&caller.tenant_id)
                 .ok_or(PersonRequestError::NotFound)?;
             let inbox = inbox_destination(&write.state().settings().web_base, &namespace.slug);
-            (None, Some(inbox_with_request(&inbox, row.id)))
+            ((None, None), Some(inbox_with_request(&inbox, row.id)))
         }
     };
     let request = person_request_result(
@@ -896,6 +945,7 @@ async fn persist_ask(
     Ok(AskedRequest {
         request,
         say,
+        address,
         inbox,
         removed: cleaner.into_removals(),
     })

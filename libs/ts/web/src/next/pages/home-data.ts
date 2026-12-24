@@ -106,12 +106,15 @@ export function emptyData(context: HomeContext): HomeSecondaryData {
   };
 }
 
-function agePast(iso: string, nowMs: number): number {
+export function agePast(iso: string, nowMs: number): number {
   return Math.max(0, Math.floor((nowMs - Date.parse(iso)) / minuteMs));
 }
 
 // A row with no task or goal opens in its space, which shows the request there.
-function requestPage(row: InboxRequest, context: HomeContext) {
+export function requestPage(
+  row: InboxRequest,
+  context: Pick<HomeContext, "namespace" | "webBase">,
+) {
   if (!row.space) return undefined;
   const scope = { namespace: context.namespace, space: row.space.slug };
   const key = row.target?.key;

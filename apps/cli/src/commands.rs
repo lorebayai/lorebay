@@ -18,6 +18,7 @@ mod goals;
 mod knowledge;
 mod knowledge_proposals;
 mod knowledge_rules;
+mod logout;
 mod namespaces;
 mod open;
 mod pages;
@@ -87,9 +88,12 @@ pub(crate) async fn run(
         Command::Task { command } => tasks::run(command, &store, mode).await,
         Command::Unsupported(arguments) => Err(unsupported(&arguments)),
         Command::Person { command } => users::run(command, &store, mode).await,
-        Command::Logout => {
+        Command::Logout { device } => {
             if let Some(agent) = &store.agent {
                 return agent_shell::refuse_person_only(&store, agent, "logout", None).await;
+            }
+            if let Some(device) = device {
+                return logout::other_device(&store, &device).await;
             }
             http::logout(&store).await?;
             Ok(Outcome::completion("Signed out."))

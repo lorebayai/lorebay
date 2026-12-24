@@ -194,7 +194,7 @@ fn assert_attached_delivery(
     let arrived_index = content.iter().position(|block| {
         block["text"]
             .as_str()
-            .is_some_and(|text| text.starts_with("Arrived\n"))
+            .is_some_and(|text| text.starts_with("Arrived · tell your person"))
     });
     let matches: Vec<_> = content
         .iter()

@@ -18,7 +18,12 @@ import {
   withPageQuery,
 } from "../routes/web-address";
 import { namespaceName } from "../shell/namespace-name";
-import { namespaceHeader, requestAddress, webAddress } from "./address";
+import {
+  isPageRead,
+  namespaceHeader,
+  requestAddress,
+  webAddress,
+} from "./address";
 import { redirectWithPageQuery } from "./page-routes";
 import { call, WebApiError } from "./caller";
 import { readDiscovery } from "./discovery";
@@ -99,8 +104,9 @@ async function lostAddress(
 }
 
 type NamespaceResolution =
-  | { kind: "current"; namespace: PageNamespace }
-  | { kind: "move"; address: string }
+  | { kind: "current"; namespace: PageNamespace; moved?: true }
+  /** `asked` is this namespace under the address asked for, where only that changed. */
+  | { kind: "move"; address: string; asked?: PageNamespace }
   | { kind: "unknown"; coreDenied?: true };
 
 /** The page's address with `former` replaced, if its first segment or `?namespace=` holds it. */
@@ -195,16 +201,17 @@ export async function resolveNamespace(
   }
 
   try {
-    const namespace = await read(slug);
+    const record = await read(slug);
+    const namespace = { ...record, permissions: new Set(record.permissions) };
     // The server also answers to a slug the namespace had before.
     if (requested !== null && requested !== namespace.slug) {
       const moved = renamedAddress(bases, address, requested, namespace.slug);
-      if (moved) return { kind: "move", address: moved };
+      if (moved) {
+        const asked = { ...namespace, slug: requested };
+        return { kind: "move", address: moved, asked };
+      }
     }
-    return {
-      kind: "current",
-      namespace: { ...namespace, permissions: new Set(namespace.permissions) },
-    };
+    return { kind: "current", namespace };
   } catch (error) {
     if (error instanceof WebApiError && error.code === "not_found.generic")
       return unknownNamespace(
@@ -221,7 +228,7 @@ export const readNamespaceResolution = cache(async () => {
     requestAddress(),
   ]);
   const candidate = incoming.get(namespaceHeader);
-  return resolveNamespace(
+  const result = await resolveNamespace(
     {
       address,
       bases: host.bases,
@@ -240,6 +247,14 @@ export const readNamespaceResolution = cache(async () => {
       surfaces: namespaceSurfaces,
     },
   );
+  // An open tab keeps its old address for now: redirected, it would drop what is typed in it.
+  if (result.kind === "move" && result.asked && isPageRead(incoming))
+    return {
+      kind: "current" as const,
+      namespace: result.asked,
+      moved: true as const,
+    };
+  return result;
 });
 
 /** Resolves the page's namespace and its permissions before namespace-scoped reads. */

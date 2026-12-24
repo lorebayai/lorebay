@@ -138,7 +138,7 @@ pub async fn submit_agent_person_request(
             Method::POST,
             &format!("{}/knowledge/propose", space_path(space)),
             json!({
-                "task_id":task_id, "proposals":[{"rationale":"Publish the agent guide", "action": "create", "path": "agent.md", "summary": "Agent guide",
+                "task_id":task_id, "proposals":[{"rationale":"Publish the agent guide", "action": "create", "path": "agent.md", "summary": "Agent guide\n\t\u{1b}[31m",
                 "content": "# Shared\n\tcontent"}],
             }),
             agent["access_token"].as_str(),
@@ -661,6 +661,7 @@ pub fn parent_submission(mut value: Value) -> Value {
         value = request.clone();
     }
     value.as_object_mut().unwrap().remove("say");
+    value.as_object_mut().unwrap().remove("address");
     if let Some(ids) = value
         .as_object_mut()
         .and_then(|object| object.remove("proposal_ids"))
