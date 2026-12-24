@@ -436,7 +436,17 @@ test.describe("preview tab seal in real browsers", () => {
           });
           const page = await context.newPage();
           await installTopViolationWatcher(page);
+          const loaded = page
+            .waitForEvent("frameattached")
+            .then((frame) => frame.waitForLoadState("load"));
+          const live = page.waitForResponse(`${grant.address}live`);
           await page.goto(tabUrl);
+          const response = await live;
+          expect(response.status()).toBe(200);
+          expect(response.headers()["content-type"]).toMatch(
+            /^image\/(jpeg|png)$/,
+          );
+          await loaded;
           await expect(page.locator("iframe")).toHaveCount(1);
           const box = await page.locator("iframe").boundingBox();
           expect(box).toEqual({ x: 0, y: 0, width: 800, height: 600 });
