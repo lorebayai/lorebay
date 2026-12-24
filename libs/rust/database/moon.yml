@@ -2,6 +2,7 @@ language: "rust"
 layer: "library"
 
 dependsOn:
+  - "lorebay-config"
   - "lorebay-testkit"
   - "lorebay-types"
 
