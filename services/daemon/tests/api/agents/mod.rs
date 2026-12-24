@@ -2954,64 +2954,51 @@ async fn assert_status_filters(
 }
 
 #[tokio::test]
-async fn list_agents_derives_needs_sign_in_unused_and_sponsor_cap() {
+async fn list_agents_derives_connection_states_and_filters() {
     let server = two_people().await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
-    create_role_space(&server, &alice, "Contrib Space", ("contributor", "open")).await;
-    let needs = authorize_only(&server, &alice, "B-NeedsSignIn").await;
-    join_agent_in_space(&server, &alice, &needs, "contrib-space", "B-NeedsSignIn").await;
+    let (viewer, contrib, capped) = seed_connection_spaces(&server, &alice, &bob).await;
+    let b_needs = authorize_only(&server, &alice, "B-NeedsSignIn").await;
+    join_agent_in_space(&server, &alice, &b_needs, "contrib-space", "B-NeedsSignIn").await;
     server
         .expire_oauth_credential("agent_sign_in", "refresh_expires_at")
         .await;
-    let client = server.register_client("A-Unused").await;
-    let unused = exchange_client_with(&server, &client, &alice, REDIRECT_URI, Some(false)).await;
-    join_agent_in_space(&server, &alice, &unused, "contrib-space", "A-Unused").await;
-    let claims = decode_claims(unused["access_token"].as_str().unwrap());
-    // Past the default 45 days to unused, short of the 90 that disconnect.
-    server
-        .set_timestamp_by_id(
-            ("agent_sign_in", "last_used_at"),
-            Uuid::parse_str(claims["sid"].as_str().unwrap()).unwrap(),
-            (Utc::now() - TimeDelta::days(60)).fixed_offset(),
-        )
-        .await;
-    let space = create_role_space(&server, &bob, "Capped Space", ("contributor", "open")).await;
-    let members = format!("{}/members", namespace_space_path("capped-space"));
-    let body = json!({"person": "alice", "role": "viewer"});
-    let added = request(&server, &bob, Method::POST, &members, body).await;
-    assert_eq!(added.status(), StatusCode::CREATED);
-    let capped = authorize_only(&server, &alice, "F-SponsorCapped").await;
-    join_agent_in_space(&server, &alice, &capped, "capped-space", "F-SponsorCapped").await;
-
-    let page = list_page(&server, &alice, &agents_path(), &[("sort", "name")]).await;
-    assert_eq!(
-        names(&page),
-        json!(["A-Unused", "B-NeedsSignIn", "F-SponsorCapped"])
-    );
-    assert_eq!(page["items"][0]["connection"], "unused");
-    assert_eq!(page["items"][1]["connection"], "needs_sign_in");
-    assert_eq!(page["items"][2]["connection"], "reads_only");
-    assert_eq!(
-        page["items"][2]["spaces"],
-        json!([{"id": space["id"], "slug": space["slug"], "name": space["name"], "role": "viewer"}])
-    );
-    authorize_for_client(&server, &client, &alice).await;
-    let fresh = list_page(&server, &alice, &agents_path(), &[("sort", "name")]).await;
-    assert_eq!(fresh["items"][0]["connection"], "connected");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn withdraw_join_request_removes_agent_and_refuses_replay_when_sponsor_leaves() {
-    let server = two_people().await;
-    let alice = server.tokens().await;
-    let bob = login(&server, "bob").await;
-    create_role_space(&server, &alice, "Contrib Space", ("contributor", "open")).await;
-    let agent = authorize_only(&server, &alice, "C-WaitOk").await;
-    let pending = ask_to_join_approval_space(&server, &alice, &agent).await;
-    join_agent_in_space(&server, &alice, &agent, "contrib-space", "C-WaitOk").await;
-    assert_join_withdrawal(&server, &agent, &pending, (&alice, &bob)).await;
+    let a_unused_client = server.register_client("A-Unused").await;
+    let a_unused =
+        exchange_client_with(&server, &a_unused_client, &alice, REDIRECT_URI, Some(false)).await;
+    let c_wait_ok = authorize_only(&server, &alice, "C-WaitOk").await;
+    let d_reads = authorize_only(&server, &alice, "D-ReadsOnly").await;
+    let e_conn = authorize_only(&server, &alice, "E-Connected").await;
+    let f_capped = authorize_only(&server, &alice, "F-SponsorCapped").await;
+    let pending = join_connection_agents(
+        &server,
+        &alice,
+        (&a_unused, &c_wait_ok, &d_reads, &e_conn, &f_capped),
+    )
+    .await;
+    // Every sign-in's last use moves past the unused limit; only those that call again leave it.
+    for column in ["created_at", "last_used_at"] {
+        server
+            .expire_oauth_credential("agent_sign_in", column)
+            .await;
+    }
+    for active in [&d_reads, &e_conn, &f_capped] {
+        initialize(&server, active, "2025-11-25").await;
+        call_version(&server, active, "list_spaces", json!({}), "2025-11-25").await;
+    }
+    assert_connection_states(&server, &alice, (&viewer, &contrib, &capped)).await;
+    authorize_for_client(&server, &a_unused_client, &alice).await;
+    let after_fresh = list_page(&server, &alice, &agents_path(), &[("sort", "name")]).await;
+    let a_after = after_fresh["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["name"] == "A-Unused")
+        .unwrap();
+    assert_eq!(a_after["connection"], "connected");
+    join_agent_in_space(&server, &alice, &c_wait_ok, "contrib-space", "C-WaitOk").await;
+    assert_join_withdrawal(&server, &c_wait_ok, &pending, (&alice, &bob)).await;
     server.stop().await;
 }
 
@@ -3020,8 +3007,12 @@ async fn authorize_only(server: &Server, person: &Value, name: &str) -> Value {
     exchange_client_with(server, &client, person, REDIRECT_URI, Some(false)).await
 }
 
-async fn ask_to_join_approval_space(server: &Server, alice: &Value, agent: &Value) -> Value {
-    let space = server
+async fn seed_connection_spaces(
+    server: &Server,
+    alice: &Value,
+    bob: &Value,
+) -> (Value, Value, Value) {
+    let approval = server
         .json(
             Method::POST,
             &namespace_path("/spaces"),
@@ -3029,7 +3020,32 @@ async fn ask_to_join_approval_space(server: &Server, alice: &Value, agent: &Valu
             alice["access_token"].as_str(),
         )
         .await;
-    assert_eq!(space.status(), StatusCode::CREATED);
+    assert_eq!(approval.status(), StatusCode::CREATED);
+    let viewer = create_role_space(server, alice, "Viewer Space", ("viewer", "open")).await;
+    let contrib = create_role_space(server, alice, "Contrib Space", ("contributor", "open")).await;
+    let capped = create_role_space(server, bob, "Capped Space", ("contributor", "open")).await;
+    let add_alice = request(
+        server,
+        bob,
+        Method::POST,
+        &format!("{}/members", namespace_space_path("capped-space")),
+        json!({"person": "alice", "role": "viewer"}),
+    )
+    .await;
+    assert_eq!(add_alice.status(), StatusCode::CREATED);
+    (viewer, contrib, capped)
+}
+
+async fn join_connection_agents(
+    server: &Server,
+    alice: &Value,
+    (unused, wait_ok, reads_only, connected, capped): (&Value, &Value, &Value, &Value, &Value),
+) -> Value {
+    join_agent_in_space(server, alice, unused, "contrib-space", "A-Unused").await;
+    join_agent_in_space(server, alice, reads_only, "viewer-space", "D-ReadsOnly").await;
+    join_agent_in_space(server, alice, connected, "viewer-space", "E-Connected").await;
+    join_agent_in_space(server, alice, connected, "contrib-space", "E-Connected").await;
+    join_agent_in_space(server, alice, capped, "capped-space", "F-SponsorCapped").await;
     let prompt = server
         .internal(
             Method::GET,
@@ -3048,7 +3064,7 @@ async fn ask_to_join_approval_space(server: &Server, alice: &Value, agent: &Valu
             Method::POST,
             &format!("{}/join", namespace_space_path("approval-space")),
             json!({"name": "C-WaitOk", "code": prompt["join_code"]}),
-            agent["access_token"].as_str(),
+            wait_ok["access_token"].as_str(),
         )
         .await;
     assert_eq!(pending.status(), StatusCode::ACCEPTED);
@@ -3157,6 +3173,115 @@ async fn assert_join_replay_revoked(
         call_error(server, agent, "withdraw_request", args).await["code"],
         "not_found.generic"
     );
+}
+
+async fn assert_connection_states(
+    server: &Server,
+    alice: &Value,
+    (viewer, contrib, capped): (&Value, &Value, &Value),
+) {
+    let page = list_page(server, alice, &agents_path(), &[("sort", "name")]).await;
+    let items = page["items"].as_array().unwrap();
+    let by_name = |name: &str| items.iter().find(|item| item["name"] == name).unwrap();
+    assert_eq!(by_name("A-Unused")["connection"], "unused");
+    assert_eq!(by_name("B-NeedsSignIn")["connection"], "needs_sign_in");
+    assert!(by_name("B-NeedsSignIn")["vendor"].get("strength").is_none());
+    let needs_detail: Value = get_agent_detail(server, alice, "/B-NeedsSignIn")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(needs_detail["connection"], "needs_sign_in");
+    assert!(needs_detail["vendor"].get("strength").is_none());
+    assert_eq!(by_name("C-WaitOk")["connection"], "waiting_for_ok");
+    assert_eq!(by_name("C-WaitOk")["status"], "waiting_on_you");
+    assert_eq!(by_name("C-WaitOk")["awaiting_first_space"], false);
+    assert_wait_ok_detail(server, alice).await;
+    assert_eq!(by_name("D-ReadsOnly")["connection"], "reads_only");
+    assert_eq!(
+        by_name("D-ReadsOnly")["spaces"],
+        json!([{"id": viewer["id"], "slug": viewer["slug"], "name": viewer["name"], "role": "viewer"}])
+    );
+    assert_eq!(by_name("E-Connected")["connection"], "connected");
+    assert_eq!(
+        by_name("E-Connected")["spaces"],
+        json!([
+            {"id": contrib["id"], "slug": contrib["slug"], "name": contrib["name"], "role": "contributor"},
+            {"id": viewer["id"], "slug": viewer["slug"], "name": viewer["name"], "role": "viewer"}
+        ])
+    );
+    assert_eq!(by_name("F-SponsorCapped")["connection"], "reads_only");
+    assert_eq!(
+        by_name("F-SponsorCapped")["spaces"],
+        json!([{"id": capped["id"], "slug": capped["slug"], "name": capped["name"], "role": "viewer"}])
+    );
+    let filtered = list_page(
+        server,
+        alice,
+        &agents_path(),
+        &[
+            ("connection", "reads_only"),
+            ("connection", "waiting_for_ok"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        names(&filtered),
+        json!(["C-WaitOk", "D-ReadsOnly", "F-SponsorCapped"])
+    );
+}
+
+async fn assert_wait_ok_detail(server: &Server, alice: &Value) {
+    let wait_ok_detail: Value = get_agent_detail(server, alice, "/C-WaitOk")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(wait_ok_detail["status"], "waiting_on_you");
+    assert_eq!(wait_ok_detail["connection"], "waiting_for_ok");
+    let waiting = wait_ok_detail["waiting"].as_array().unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0]["kind"], "approval");
+    let request_id = waiting[0]["id"].as_str().unwrap();
+    let request_key = waiting[0]["key"].as_str().unwrap();
+    assert!(!request_id.is_empty() && !request_key.is_empty());
+    let detail: Value = get_agent_detail(server, alice, &format!("/../requests/{request_key}"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail["kind"], "approval");
+    assert_eq!(
+        detail["words"]["action"],
+        "C-WaitOk's request to work in Approval Space"
+    );
+    assert_eq!(detail["words"]["values"][2]["name"], "Mark");
+    assert_eq!(detail["words"]["values"][2]["value"], "self-described");
+    assert_eq!(detail["decisions"][0]["operation"], "ok_agent");
+    assert_eq!(detail["decisions"][0]["channel_limit"], "step_up_or_web");
+    assert_eq!(detail["decisions"][1]["operation"], "decline_agent");
+    let ns = agents_path().trim_end_matches("/agents").to_owned();
+    for path in [
+        format!("{ns}/requests?kind=approval"),
+        format!("{ns}/spaces/approval-space/requests"),
+        format!("{ns}/requests?view=waiting&kind=approval"),
+    ] {
+        let rows: Value = request(server, alice, Method::GET, &path, Value::Null)
+            .await
+            .json()
+            .await
+            .unwrap();
+        let items = rows["items"]
+            .as_array()
+            .or_else(|| rows.as_array())
+            .unwrap();
+        assert!(
+            items
+                .iter()
+                .any(|row| row["id"] == request_id && row["kind"] == "approval"),
+            "{path}: {rows}"
+        );
+    }
 }
 
 async fn get_agent_detail(server: &Server, person: &Value, path_suffix: &str) -> Response {
