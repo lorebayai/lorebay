@@ -344,7 +344,8 @@ function MyAgentsClientInNamespace({
     namespace: { slug: namespace.slug, name: namespace.name },
     memberSpaces,
     initialJoin,
-    initialView: openConnect ? "connect" : "prompt",
+    initialView:
+      openConnect && initialJoin?.connectedTool === null ? "connect" : "prompt",
     webBase,
     flowOpen: selection?.kind === "join",
     check: connectCheck,

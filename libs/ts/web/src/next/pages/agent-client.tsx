@@ -33,6 +33,7 @@ import { FrameWebBase } from "../../shell/app-frame";
 import { copyText } from "../../shell/copy-text";
 import { FrameContext } from "../../shell/frame-context";
 import {
+  allowedRouteHref,
   basedRouteHref,
   connectToolAddress,
 } from "../../shell/route-navigation";
@@ -388,6 +389,20 @@ export default function AgentClient({
     [promptModal, requestPrompt, showReceipt],
   );
 
+  const released = frameContext?.frame.released ?? new Set<string>();
+  const navigation = {
+    released,
+    restrictedTo: frameContext?.frame.restrictedTo,
+    namespace: namespace.slug,
+    permissions: new Set(permissions),
+    spaces: frameContext?.frame.spaces,
+    onNavigate:
+      frameContext?.navigate ??
+      ((href: string) => {
+        router.push(href);
+      }),
+  };
+
   const mapped = agentDetail(detail, {
     nowMs,
     timeZone,
@@ -398,7 +413,12 @@ export default function AgentClient({
   });
 
   const canAct = mapped.isSponsor && detail.disconnected === null;
-  const agentsHref = basedRouteHref(webBase, "my_agents");
+  const agentsHref = allowedRouteHref(
+    webBase,
+    navigation,
+    basedRouteHref(webBase, "my_agents"),
+    "my_agents",
+  );
   const record = {
     ...mapped.record,
     onReturn:
@@ -460,17 +480,24 @@ export default function AgentClient({
           void openOne({ id: detail.id, name: detail.name });
         }
       : undefined,
-    spaces: mapped.record.spaces.map((space) =>
-      detail.disconnected === null &&
-      (mapped.isSponsor || managedSpaceIds.includes(space.id))
+    spaces: mapped.record.spaces.map((space) => {
+      const leads = mapped.isSponsor || managedSpaceIds.includes(space.id);
+      return detail.disconnected === null &&
+        (leads || permissions.includes("manage_agents"))
         ? {
             ...space,
             onRemove: () => {
-              void openOne({ id: detail.id, name: detail.name, space });
+              void openOne({
+                id: detail.id,
+                name: detail.name,
+                space,
+                // Anyone else who may remove the agent has to name its sponsor.
+                sponsor: leads ? undefined : detail.sponsor,
+              });
             },
           }
-        : space,
-    ),
+        : space;
+    }),
     signIns: mapped.record.signIns.map((entry) => {
       const source = detail.sign_ins.find((signIn) => signIn.id === entry.id);
       if (!source || !canAct) return entry;
@@ -625,20 +652,6 @@ export default function AgentClient({
       },
     };
   }, [detail.name, formId, inputId, phone, promptModal, submitFormPrompt]);
-
-  const released = frameContext?.frame.released ?? new Set<string>();
-  const navigation = {
-    released,
-    restrictedTo: frameContext?.frame.restrictedTo,
-    namespace: namespace.slug,
-    permissions: new Set(permissions),
-    spaces: frameContext?.frame.spaces,
-    onNavigate:
-      frameContext?.navigate ??
-      ((href: string) => {
-        router.push(href);
-      }),
-  };
 
   return (
     <AgentView

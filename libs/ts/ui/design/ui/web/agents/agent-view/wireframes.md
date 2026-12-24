@@ -16,8 +16,8 @@ with the rest behind ⓘ. Copy a prompt's menu ends with a collapsed
 run", which first asks "For which space?" when the agent works in
 several, from the prompt menu.
 
-For the sponsor and for a space’s leads, that space’s ⋯ holds “Remove from
-this space…”, which opens
+For the sponsor, a space’s leads and the people the server names to remove any
+agent, that space’s ⋯ holds “Remove from this space…”, which opens
 [its confirmation](../disconnect/wireframes.md#disconnect-an-agent).
 
 For the sponsor, a live Claude Code sign-in that hasn't run the plugin says

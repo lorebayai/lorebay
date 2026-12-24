@@ -550,7 +550,6 @@ impl McpServer {
     }
 }
 
-/// A text argument of `create_space`.
 /// What every agent is told on connecting, ending with the pages for the changes no tool makes.
 fn introduction(state: &LibraryState) -> String {
     let web = state.settings().web_base.trim_end_matches('/');
@@ -559,6 +558,7 @@ fn introduction(state: &LibraryState) -> String {
     )
 }
 
+/// A text argument of `create_space`.
 fn create_argument<'a>(request: &'a CallToolRequestParams, name: &str) -> Option<&'a str> {
     if request.name != "create_space" {
         return None;

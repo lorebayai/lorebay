@@ -163,6 +163,7 @@ export function useAgentDisconnect({
       name: string;
       /** Removes the agent from this space alone. */
       space?: { id: string; name: string };
+      sponsor?: string;
     }) => {
       if (busy.current) return;
       busy.current = true;
@@ -186,7 +187,12 @@ export function useAgentDisconnect({
         >;
         return networkResult<ActionResult<Answer>>(() =>
           space
-            ? removeAgentFromSpaceAction({ ...input, space: space.id })
+            ? removeAgentFromSpaceAction({
+                ...input,
+                namespace: namespaceId,
+                space: space.id,
+                sponsor: target.sponsor,
+              })
             : disconnectAgentAction(input),
         );
       };

@@ -6,8 +6,8 @@ The Members screen's text wireframes, one state per heading. [Spaces screens](..
 
 Crew launch’s roster gives role counts in the header. The rows show each person’s role and work. Open a record for its joined date and actions.
 While a new agent waits for a lead’s OK, its row reads Waiting for an OK;
-for a lead, pressing it opens that request in the Inbox, where it is
-decided.
+for a person who may give the OK, pressing it opens that request in the Inbox,
+where it is decided.
 
 Stories in Storybook
 

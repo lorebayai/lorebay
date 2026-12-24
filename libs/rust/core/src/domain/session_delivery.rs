@@ -255,32 +255,6 @@ pub async fn deliver_join_session(
     }
 }
 
-async fn ask_for_first_goal(
-    state: &LibraryState,
-    start: &mut SessionStart,
-) -> Result<(), DeliveryError> {
-    let space = parse_id(&start.space_id)?;
-    let has_goals = state
-        .run_server_read(async |handle| {
-            let goals = GoalRepository::builder()
-                .connection(handle.transaction())
-                .build();
-            Ok::<_, DeliveryError>(goals.any_in_space(space).await?)
-        })
-        .await?;
-    if has_goals {
-        return Ok(());
-    }
-    let ask = format!("No goals yet. Ask {} what to work on.", start.sponsor.name);
-    let text = start.text.expose();
-    let text = match text.split_once("\n\n") {
-        Some((opening, rest)) => format!("{opening} {ask}\n\n{rest}"),
-        None => format!("{text} {ask}"),
-    };
-    start.text = Secret::from(text);
-    Ok(())
-}
-
 /// Delivers authorized session start or space-switch Part 5 after the main call completes.
 pub async fn deliver_session(
     state: &LibraryState,
@@ -330,6 +304,32 @@ pub async fn deliver_session(
         SnapshotOutcome::NeedsWrite(plan) => plan,
     };
     run_delivery_write(state, &selected_caller, (&request, ids, &tagged_key), plan).await
+}
+
+async fn ask_for_first_goal(
+    state: &LibraryState,
+    start: &mut SessionStart,
+) -> Result<(), DeliveryError> {
+    let space = parse_id(&start.space_id)?;
+    let has_goals = state
+        .run_server_read(async |handle| {
+            let goals = GoalRepository::builder()
+                .connection(handle.transaction())
+                .build();
+            Ok::<_, DeliveryError>(goals.any_in_space(space).await?)
+        })
+        .await?;
+    if has_goals {
+        return Ok(());
+    }
+    let ask = format!("No goals yet. Ask {} what to work on.", start.sponsor.name);
+    let text = start.text.expose();
+    let text = match text.split_once("\n\n") {
+        Some((opening, rest)) => format!("{opening} {ask}\n\n{rest}"),
+        None => format!("{text} {ask}"),
+    };
+    start.text = Secret::from(text);
+    Ok(())
 }
 
 const SESSION_SPACE_PAGE_SIZE: u64 = 100;

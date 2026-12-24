@@ -236,9 +236,11 @@ export async function disconnectAgentAction(
 }
 
 const removeFromSpaceSchema = z.strictObject({
-  namespace: liveSlug,
+  // A renamed org's slug can pass to another; the ID stays this one.
+  namespace: z.uuid(),
   space: z.string().min(1),
   agent: z.string().min(1),
+  sponsor: z.string().min(1).optional(),
   confirm: z.boolean(),
   idempotencyKey: z.uuidv7(),
 });

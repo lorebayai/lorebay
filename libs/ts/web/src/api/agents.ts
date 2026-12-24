@@ -287,6 +287,8 @@ export const removeAgentFromSpace = {
     space: z.string().min(1),
     agent: z.string().min(1),
     confirm: z.boolean(),
+    /** Set to remove another person's agent without leading the space. */
+    sponsor: z.string().optional(),
   }),
   answer: z.object({
     outcome: z.enum(["preview", "done"]),

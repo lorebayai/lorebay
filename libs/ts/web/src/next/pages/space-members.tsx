@@ -35,28 +35,41 @@ import {
 
 type Params = { namespace: string; space: string };
 
-/** The Inbox address of each waiting agent's join request. */
+/** By waiting agent: the request in which the reader gives it their OK. */
 async function readOkRequests(
-  scope: Params,
+  { namespace, space }: Awaited<ReturnType<typeof readSpacePage>>,
+  reader: string,
   address: string,
 ): Promise<ReadonlyMap<string, string>> {
+  const found = new Map<string, string>();
   try {
-    const { items } = await call(listSpaceRequests, {
-      ...scope,
-      status: "pending",
-      limit: 100,
-    });
-    return new Map(
-      items.flatMap(({ id, kind, requester_agent_id: agent }) =>
-        kind === "agent_join" && agent
-          ? [[agent, inboxAddress(scope.namespace, id).href] as const]
-          : [],
-      ),
-    );
+    let cursor: string | undefined;
+    do {
+      const page = await call(listSpaceRequests, {
+        namespace: namespace.id,
+        space: space.id,
+        status: "pending",
+        limit: 100,
+        cursor,
+      });
+      for (const item of page.items) {
+        const { requester_agent_id: agent, agent_join: join } = item;
+        if (
+          agent &&
+          join?.state === "pending" &&
+          join.waiting_on.includes(reader)
+        ) {
+          found.set(agent, inboxAddress(namespace.slug, item.id).href);
+        }
+      }
+      const next = page.next_cursor ?? undefined;
+      if (next === cursor) break;
+      cursor = next;
+    } while (cursor);
   } catch (error) {
     endSessionOnRefusal(error, address);
-    return new Map();
   }
+  return found;
 }
 
 async function readSpaceMembers(
@@ -94,14 +107,14 @@ async function readSpaceMembers(
       : Promise.resolve([] as Person[]),
   ]);
 
-  // Leads give a waiting agent its OK, in the Inbox.
+  const reader = page.namespace.person_id;
   const okHrefs =
-    (page.space.role === "owner" || page.space.role === "admin") &&
+    reader &&
     isReleased("inbox", new Set(discovery.surfaces)) &&
     current.some(({ agents }) =>
       agents.some(({ state }) => state === "pending"),
     )
-      ? await readOkRequests(spaceScope, address)
+      ? await readOkRequests(page, reader, address)
       : undefined;
 
   return {

@@ -569,6 +569,16 @@ async fn call_create_task_returns_task_id_and_key() {
     )
     .await;
     assert_eq!(unnamed["code"], "agent.not_named");
+    let wrong_code = call_error(
+        &server,
+        &agent,
+        "join_space",
+        json!({"name":"Research agent","code":"wrong"}),
+    )
+    .await;
+    assert_eq!(wrong_code["code"], "space.join_code_invalid");
+    let refusal = wrong_code["detail"].as_str().unwrap();
+    assert!(refusal.starts_with("This tool is connected to "));
     let joined = call(
         &server,
         &agent,

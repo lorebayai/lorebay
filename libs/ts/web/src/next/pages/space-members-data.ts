@@ -377,7 +377,10 @@ export function rosterRows(
           clock,
           mayChangeAgents,
         ),
-        okHref: options.okHrefs?.get(agent.agent.id),
+        okHref:
+          agent.state === "pending"
+            ? options.okHrefs?.get(agent.agent.id)
+            : undefined,
       })),
       ...(formerAgents?.length ? { formerAgents } : {}),
       ...pickerRoles(
