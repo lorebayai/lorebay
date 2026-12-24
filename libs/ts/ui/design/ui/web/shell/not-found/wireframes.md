@@ -98,7 +98,9 @@ Stories in Storybook
 When nothing has loaded, the shell centers the worried seal, a title, one
 line and one primary Try again button. When data has loaded, it stays in
 place. A warning notice under the title offers Try again at the end of the
-line on desktop and below it on a phone.
+line on desktop and below it on a phone. Where a proxy answers for a server
+it can't reach, the notice says that Lorebay is away for a moment, not that
+the person is offline.
 
 Stories in Storybook
 

@@ -153,8 +153,14 @@ async fn write_sign_up(
     update.signed_up_account_id = Set(Some(account.value));
     update.updated_at = Set(now);
     links.update(update).await.map_err(anyhow::Error::from)?;
-    let session =
-        write_session_and_device(state, transaction, account.value, &sign_up.device, None).await?;
+    let session = write_session_and_device(
+        state,
+        transaction,
+        account.value,
+        &sign_up.device,
+        (None, None),
+    )
+    .await?;
     account.records.push(account_scoped_record(
         WriteOperation::CreateSession,
         account.value,
