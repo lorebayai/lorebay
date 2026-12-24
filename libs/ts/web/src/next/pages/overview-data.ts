@@ -127,7 +127,10 @@ function atWork(
   const record = {
     id: task.key,
     space: context.space,
-    agent: agentMark(id, name),
+    agent: {
+      ...agentMark(id, name),
+      sponsor: { id: task.person_id, name: task.person },
+    },
     age: age(context, task.last_activity_at),
     headline: task.latest_checkpoint?.headline ?? task.title,
   };
