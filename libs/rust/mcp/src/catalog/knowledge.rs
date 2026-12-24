@@ -11,7 +11,7 @@ use crate::request_card::URI;
 pub(super) fn ask_question() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AskQuestion,
-        "Ask a person a Question, with optional choices and a written-answer option. Pass their person ID as to. On your held task, task_id and wait=true keep it Waiting until its holding Questions and Approvals resolve. Without wait the task keeps its state.",
+        "Ask a person a Question, with optional choices and a written-answer option. Pass their person ID as to. On your held task, task_id and wait=true keep it Waiting until its holding Questions and Approvals resolve. Without wait the task keeps its state. To ask permission for an action, use ask_approval: a yes to a Question approves nothing.",
         json!({
             "space_id":space_id(), "to":{"type":"string"}, "question":{"type":"string"},
             "options":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"recommended":{"type":"boolean"}},"required":["label"],"additionalProperties":false}},
@@ -27,7 +27,7 @@ pub(super) fn ask_question() -> (ToolName, Tool) {
 pub(super) fn ask_approval() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AskApproval,
-        "Ask a person for approval before an action, with the exact values it acts on. Pass their person ID as to. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve.",
+        "Ask a person for approval before an action, with the exact values it acts on. Pass their person ID as to. Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve.",
         json!({
             "space_id":space_id(), "to":{"type":"string"}, "action":{"type":"string"},
             "values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"value":{"type":"string"}},"required":["name","value"],"additionalProperties":false}},
@@ -99,7 +99,7 @@ pub(super) fn list_person_requests() -> (ToolName, Tool) {
 pub(super) fn get_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::GetPersonRequest,
-        "Read one request by request_id (Question, Approval, Knowledge proposal, or Result review), including who it asks (waits_on), status, resolution/answer, assignment history, and each proposal target, content, revision, hash, decisions and actors.",
+        "Read one request by request_id (Question, Approval, Knowledge proposal, or Result review), including who it asks (waits_on), status, resolution/answer, assignment history, and each proposal target, content, revision, hash, decisions and actors. For a waiting Approval, say holds the link where its person approves it.",
         json!({"request_id":request_id()}),
         &["request_id"],
         true,
@@ -231,21 +231,10 @@ pub(super) fn answer_request() -> (ToolName, Tool) {
     ))
 }
 
-pub(super) fn approve_request() -> (ToolName, Tool) {
-    with_request_card(tool(
-        ToolName::ApproveRequest,
-        "Record your person's own approval of an Approval request that asks them, in their name, with their exact words in quote. Only what they said in answer to this request counts: never use their words about something else, or your own judgment.",
-        json!({"request_id":request_id(), "quote":{"type":"string"},
-            "version":{"type":"integer","minimum":1}}),
-        &["request_id"],
-        false,
-    ))
-}
-
 pub(super) fn decline_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::DeclineRequest,
-        "Record your person's own decline of an Approval request that asks them, in their name, with their exact words in quote. Only what they said in answer to this request counts: never use their words about something else, or your own judgment.",
+        "Record your person's own no to an Approval that asks them, in their name, with their exact words in quote. Only what they said in answer to this request counts: never use their words about something else, or your own judgment. No tool records a yes: your person clicks Approve at the request's link.",
         json!({"request_id":request_id(), "reason":{"type":"string"}, "quote":{"type":"string"},
             "version":{"type":"integer","minimum":1}}),
         &["request_id"],
@@ -256,7 +245,7 @@ pub(super) fn decline_request() -> (ToolName, Tool) {
 pub(super) fn approve_knowledge() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::ApproveKnowledge,
-        "Record your person's own approval of a Knowledge proposal in their name, with their exact words in quote. Never use your own judgment. A Rule change, a change you proposed, or removing an entry already removed is refused. Read the proposal and send its current hash.",
+        "Record your person's own approval of a Knowledge proposal in their name, with their exact words in quote. Never use your own judgment. A Rule change, a change you proposed, or removing an entry already removed is refused. Read the proposal and send its current hash. This is a review, so your person's yes in chat counts.",
         json!({"space_id":space_id(), "proposal_id":{"type":"string","format":"uuid"}, "hash":{"type":"string"}, "quote":{"type":"string"}}),
         &["space_id", "proposal_id", "hash"],
         false,

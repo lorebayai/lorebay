@@ -516,6 +516,7 @@ pub(crate) struct NamespaceTaskPath {
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ListTasksQuery {
+    /// A person's ID or username.
     person: Option<String>,
     agent: Option<String>,
     /// A goal's key or ID, or `unfiled`.
@@ -924,6 +925,7 @@ pub(crate) struct TaskSummaryResponse {
     #[schema(nullable = false)]
     waiting_request: Option<TaskWaitingRequestResponse>,
     person: String,
+    person_id: String,
     #[schema(required = true)]
     agent_id: Option<String>,
     agent_name: Option<String>,
@@ -1001,7 +1003,6 @@ pub(crate) struct TaskResponse {
     space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: SpaceTaskSummaryResponse,
-    person_id: String,
     /// Every checkpoint of the task, not only the outline page.
     checkpoint_count: u64,
     #[schema(required = true)]
@@ -1924,6 +1925,7 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .review_request(task.review_request.map(Into::into))
             .waiting_request(task.waiting_request.map(Into::into))
             .person(task.person)
+            .person_id(task.person_id)
             .agent_id(task.agent_id)
             .agent_name(task.agent_name)
             .holder_id(task.holder_id)
@@ -2075,7 +2077,6 @@ impl TryFrom<TaskRead> for TaskResponse {
         let page = read.outline.map(api_page).transpose()?;
         let preview = read.preview.map(TryInto::try_into).transpose()?;
         Ok(Self::builder()
-            .person_id(task.person_id.clone())
             .checkpoint_count(task.checkpoint_count)
             .waiting_requests(
                 read.waiting_requests

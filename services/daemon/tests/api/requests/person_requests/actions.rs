@@ -1,13 +1,114 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use super::helpers::{body, requests_path};
+use super::helpers::{body, read, requests_path};
 use crate::helpers::{
     Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call, create_space,
     list_page, login, namespace_path, request, two_people,
 };
 use crate::idempotency::{replay, send};
 use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
+
+#[tokio::test]
+async fn ask_approval_is_refused_when_server_has_no_web_process() {
+    let server = Server::configured(|config| {
+        config.as_object_mut().unwrap().remove("web_process_url");
+    })
+    .await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &alice, "alice").await;
+    let path = format!("{}/ask-approval", requests_path());
+    let input = json!({"to":to,"action":"Deploy"});
+    assert_problem(
+        request(&server, &agent, Method::POST, &path, input).await,
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
+    )
+    .await;
+    let left = list_page(&server, &alice, &requests_path(), &[]).await;
+    assert_eq!(left["items"], json!([]));
+    let path = format!("{}/ask", requests_path());
+    let question = json!({"to":to,"question":"Which region?"});
+    let asked = request(&server, &agent, Method::POST, &path, question).await;
+    assert_eq!(asked.status(), StatusCode::CREATED);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ask_approval_links_into_inbox_when_space_pages_are_off() {
+    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+    let off = |config: &mut Value| config["release"]["space_pages"] = json!(false);
+    let server = Server::configured_with_users(&users, off).await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &bob, "bob").await;
+    let input = json!({"space_id":server.space_id(),"to":to,"action":"Deploy"});
+    let asked = call(&server, &agent, "ask_approval", input).await;
+    let id = asked["id"].as_str().unwrap();
+    let link = format!("/inbox?namespace=team&request={id}");
+    let path = format!("{}/{id}/decline", requests_path());
+    let relayed = json!({"quote":"No."});
+    let response = request(&server, &agent, Method::POST, &path, relayed).await;
+    let refused = assert_problem(response, StatusCode::FORBIDDEN, "request.not_decider").await;
+    for words in [&asked["say"], &refused["detail"]] {
+        let words = words.as_str().unwrap();
+        assert!(
+            words.contains(&link) && !words.contains("/requests/R-"),
+            "{words}"
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ask_approval_gives_link_again_when_ask_is_repeated() {
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let input = json!({"to":person_id(&server, &alice, "alice").await,"action":"Deploy"});
+    let path = format!("{}/ask-approval", requests_path());
+    let ask = (input.clone(), None);
+    let call = (Method::POST, path.as_str());
+    let (asked, key) = replay(&server, &agent, call, ask, StatusCode::CREATED).await;
+    let again = send(&server, &agent, (Method::POST, &path, &key), input).await;
+    let again = again.json::<Value>().await.unwrap();
+    assert!(asked["say"].is_string(), "{asked}");
+    assert_eq!(again["say"], asked["say"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn decline_request_repeat_gives_no_link_when_approval_is_open_again() {
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &alice, "alice").await;
+    let input = json!({"space_id":server.space_id(),"to":to,"action":"Deploy"});
+    let asked = call(&server, &agent, "ask_approval", input).await;
+    let id = asked["id"].as_str().unwrap();
+    let path = format!("{}/{id}/decline", requests_path());
+    let relayed = json!({"quote":"No."});
+    let decline = (Method::POST, path.as_str());
+    let sent = (relayed.clone(), None);
+    let (_, key) = replay(&server, &agent, decline, sent, StatusCode::OK).await;
+    let declined = read(&server, &alice, id).await;
+    let not_me = format!("{}/{id}/not-me", requests_path());
+    let taken = json!({"decision":declined["resolution"]["not_me"]["decision"]});
+    let response = request(&server, &alice, Method::POST, &not_me, taken).await;
+    body(response, StatusCode::OK).await;
+    let again = send(&server, &agent, (Method::POST, &path, &key), relayed).await;
+    let again = body(again, StatusCode::OK).await;
+    assert_eq!(again["status"], "pending");
+    assert_eq!(again["say"], Value::Null);
+    server.stop().await;
+}
 
 #[tokio::test]
 #[expect(
@@ -345,14 +446,16 @@ async fn approval_flow(server: &Server, agent: &Value, bob: &Value, to: &str) {
                 .await;
             }
         }
-        let (decided, _) = replay(
-            server,
-            bob,
-            (Method::POST, &format!("{path}/{id}/{decision}")),
-            (input, None),
-            StatusCode::OK,
-        )
-        .await;
+        let decide = format!("{path}/{id}/{decision}");
+        let decided = if decision == "approve" {
+            let clicked = server.browser_post("bob", &decide, &input).await;
+            body(clicked, StatusCode::OK).await
+        } else {
+            let decline = (Method::POST, decide.as_str());
+            replay(server, bob, decline, (input, None), StatusCode::OK)
+                .await
+                .0
+        };
         assert_eq!(
             decided["resolution"]["decision"],
             format!("{decision}_request")
@@ -535,8 +638,9 @@ async fn request_waiting_words_without_inbox_follow_connected_agents() {
     assert_eq!(
         true_urgent["say"],
         format!(
-            "{} is waiting on bob; bob's agent brings it at its next session start. To reach bob sooner, tell bob, or have bob ask their agent.",
-            true_urgent["key"].as_str().unwrap()
+            "{key} is waiting on bob; bob's agent brings it at its next session start. To reach bob sooner, tell bob, or have bob ask their agent. Only bob's click on Approve at {link} counts. Don't do it until Lorebay says {key} was approved.",
+            key = true_urgent["key"].as_str().unwrap(),
+            link = at(&true_urgent["key"])
         )
     );
     super::helpers::submit(&server, &asker, creation("Third proposal")).await;
@@ -667,21 +771,30 @@ async fn ask_answers_say_request_is_in_inbox_and_who_can_answer_it() {
     let done = body(done, StatusCode::OK).await;
 
     let space = format!("{}/team/team", server.public_url.trim_end_matches('/'));
-    for (answer, key, only) in [
+    let [asked, gated, review] = [
+        &question["key"],
+        &approval["key"],
+        &done["review_request"]["key"],
+    ]
+    .map(|key| key.as_str().unwrap());
+    let share = "Share its address only if your person asks.";
+    let click = format!("Only bob's click on Approve at {space}/requests/{gated} counts.");
+    for (answer, key, rest) in [
         (
             &question,
-            &question["key"],
-            " Only bob's own words answer it.",
+            asked,
+            format!("Only bob's own words answer it. {share}"),
         ),
-        (&approval, &approval["key"], " Only bob can decide it."),
-        (&done, &done["review_request"]["key"], ""),
+        (
+            &approval,
+            gated,
+            format!("{click} Don't do it until Lorebay says {gated} was approved."),
+        ),
+        (&done, review, share.to_owned()),
     ] {
-        let key = key.as_str().unwrap();
         assert_eq!(
             answer["say"],
-            format!(
-                "{key} is in bob's Inbox; you don't need to send anything.{only} Share its address only if your person asks."
-            )
+            format!("{key} is in bob's Inbox; you don't need to send anything. {rest}")
         );
         assert_eq!(answer["address"], format!("{space}/requests/{key}"));
     }

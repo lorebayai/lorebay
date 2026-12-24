@@ -147,14 +147,15 @@ fn request_waiting(input: &ServerWordsInput) -> String {
         ..
     } = input;
     if *inbox_released {
-        let who = match request_kind.as_str() {
-            "approval" => format!(" Only {person} can decide it."),
-            "question" => format!(" Only {person}'s own words answer it."),
-            _ => String::new(),
+        let sent = format!("{key} is in {person}'s Inbox; you don't need to send anything.");
+        return match request_kind.as_str() {
+            // The Approval's own sentence follows, with who approves it and where.
+            "approval" => sent,
+            "question" => format!(
+                "{sent} Only {person}'s own words answer it. Share its address only if your person asks."
+            ),
+            _ => format!("{sent} Share its address only if your person asks."),
         };
-        return format!(
-            "{key} is in {person}'s Inbox; you don't need to send anything.{who} Share its address only if your person asks."
-        );
     }
     match (request_class, has_chat) {
         (RequestWordClass::Urgent, true) => format!(

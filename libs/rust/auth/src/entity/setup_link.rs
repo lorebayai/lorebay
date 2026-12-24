@@ -24,6 +24,8 @@ pub struct Model {
     )]
     pub email_key: Option<String>,
     pub issued_by: Option<Uuid>,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub spaces: Json,
     #[sea_orm(column_type = "Text", unique)]
     pub code_hash: String,
     pub revision: i32,

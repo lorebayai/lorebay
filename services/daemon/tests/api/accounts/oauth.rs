@@ -21,6 +21,7 @@ use crate::helpers::{
 async fn get_authorization_server_metadata_returns_endpoints_under_bases() {
     let server = Server::configured(|config| {
         config["bases"]["web"] = json!("https://lorebay.test:8443/".to_owned());
+        config.as_object_mut().unwrap().remove("web_process_url");
     })
     .await;
     let response = server

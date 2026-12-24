@@ -37,7 +37,11 @@ const settings = z.object({
 
 export type NotificationSettings = z.output<typeof settings>;
 
-const inboxUpdate = update.extend({ position: z.string(), read: z.boolean() });
+const inboxUpdate = update.extend({
+  position: z.string(),
+  read: z.boolean(),
+  record_title: z.string().nullable(),
+});
 export type InboxUpdate = z.output<typeof inboxUpdate>;
 
 export const listInbox = {

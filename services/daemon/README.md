@@ -56,7 +56,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `listen_address` | `127.0.0.1:8080` | IP and port; 0 selects a free port |
 | `data_directory` | `data` | Nonempty directory for signing keys and local files |
 | `users_file`, `server_admins` | Unset, `[]` | When `users_file` is unset, the database keeps the accounts. With a nonempty YAML or JSON users file, `server_admins` must list at least one Server admin as `{"name", "username"}` with each username in the file, or start refuses. Each start joins or promotes them as org admins; no start demotes anyone; JSON config only |
-| `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset serves no page; native health and API/MCP win; Internal/Render never forward |
+| `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset serves no page, so agents' asks for approval are refused; native health and API/MCP win; Internal/Render never forward |
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; stock Docker/native nginx covers default bases only: custom API prefixes require updating the content upload location and the device per-caller map in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |
 | `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
@@ -74,7 +74,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `identity.access_token_lifetime_seconds`, `identity.refresh_token_lifetime_seconds` | `900`, `7862400` | 1..315360000 seconds each. A CLI sign-in ends after 90 days unused. The renewal lifetime is a day longer by default, so that rule decides while access tokens live less than a day; a shorter renewal lifetime ends an unused sign-in sooner |
 | `identity.registration_rate_limit`, `identity.registration_rate_window_seconds` | `200`, `3600` | Positive count and window seconds. Per client address, the limit allows that many stored client registrations and, counted apart, that many refused as invalid; past either count, every registration from the address waits |
 | `identity.registration_client_name_max_bytes`, `identity.registration_redirect_uri_max_bytes`, `identity.registration_body_limit_bytes` | `256`, `2048`, `65536` | Positive byte limits; a registration body over 64,000 bytes is always refused |
-| `identity.registration_redirect_uri_limit` | `4` | Positive URI count |
+| `identity.registration_redirect_uri_limit`, `identity.setup_link_space_limit` | `4`, `20` | Positive counts of redirect URIs and of spaces on one setup link |
 | `identity.device_request_lifetime_seconds`, `identity.device_poll_interval_seconds` | `600`, `5` | Seconds; the interval is shorter than the lifetime |
 | `identity.device_rate_limit`, `identity.device_rate_window_seconds`, `identity.device_verification_rate_limit`, `identity.device_verification_rate_window_seconds` | `10`, `60`, `10`, `60` | Positive attempts and window seconds |
 | `identity.agent_sign_in_limit`, `identity.agent_sign_in_rate_limit` | `25`, `20` | Positive live sign-ins per tenant and hourly starts per account (invalid/omitted values default with diagnostics) |

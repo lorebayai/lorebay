@@ -1,9 +1,9 @@
 # Native deployment
 
 Install one Lorebay server on x86_64 Debian 12 or Ubuntu 26.04 with systemd as
-PID 1. nginx serves HTTPS and caller limits; `lorebayd` and `lorebay-web`
-listen on loopback. Dedicated trusted-user hosts only: any local process can
-reach `lorebayd` on loopback without nginx's per-caller limits.
+PID 1. nginx serves HTTPS and caller limits; `lorebayd` and `lorebay-web`, where
+people approve what agents ask, listen on loopback. Dedicated trusted-user hosts
+only: any local process can reach `lorebayd` there without nginx's caller limits.
 
 ## Usage
 

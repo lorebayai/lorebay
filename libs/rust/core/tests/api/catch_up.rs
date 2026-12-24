@@ -15,12 +15,13 @@ use lorebay_core::{
     DisplayNameChange, Event, EventLog, EventWake, FeedError, FeedFilters, FeedPosition, Hint,
     KnowledgeChanges, KnowledgeTarget, LibraryState, LiveBus, LiveBusCapabilities, LiveMessage,
     LogConsumerJob, LogHandler, NewKnowledgeEntry, Position, Presence, RESYNC_KIND, RecordRef,
-    Refs, Refusal, RefusalKind, Scope, SeenMark, SeenMutes, SeenRead, SpaceChanges, States,
-    TargetKind, TaskError, VersionedKnowledgeTarget, WriteOperation, applied_position,
-    catch_up_purge_functions, change_index_consumer, change_knowledge_entry, change_space,
-    check_live_scopes, create_knowledge_entry, delete_task, event_kinds, finish_task,
+    Refs, Refusal, RefusalKind, RemovalConfirmation, Scope, SeenMark, SeenMutes, SeenRead,
+    SpaceChanges, States, TargetKind, TaskError, VersionedKnowledgeTarget, WriteOperation,
+    applied_position, catch_up_purge_functions, change_index_consumer, change_knowledge_entry,
+    change_space, check_live_scopes, create_knowledge_entry, delete_task, event_kinds, finish_task,
     get_since_you_looked, list_feed, mark_seen, parked_events, read_events, register_positions,
-    resolve_live_open, resolve_task_viewer, resolve_viewer_scopes_in_namespace, space_of_target,
+    remove_space_member, resolve_live_open, resolve_task_viewer,
+    resolve_viewer_scopes_in_namespace, space_of_target,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{
@@ -41,9 +42,10 @@ use super::events::harness::{
     EventsDatabase, WAIT, append, event, eventually, on_both_backends, run_job, start_retention_at,
 };
 use super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, org_member, target, wait_for_events,
-    with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, mk_space, org_member, target, uid,
+    wait_for_events, with_postgres, with_sqlite,
 };
+use super::isolation::other_tenant;
 
 #[tokio::test]
 async fn registered_change_index_advances_past_foreign_history_and_parks_core_versions() {
@@ -1415,10 +1417,49 @@ async fn resolve_task_viewer_hides_policy_refused_task() {
         let denied = deny_task_view(fixture, task.task_id.expose());
         for reference in [&task.key, task.task_id.expose()] {
             assert!(matches!(
-                resolve_task_viewer(&denied, &fixture.person, SPACE, reference).await,
+                resolve_task_viewer(&denied, &fixture.person, ("team", SPACE), reference, |_| {
+                    Vec::new()
+                })
+                .await,
                 Err(TaskError::NotFound)
             ));
         }
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn resolve_task_viewer_names_only_space_members() {
+    let scenario = async |fixture: &Fixture| {
+        fixture.space().await;
+        let key = fixture.task("Shared task").await.key;
+        let (state, owner) = (&fixture.state, &fixture.person);
+        let resolver = TestCallerResolver::default();
+        let (_, member) = org_member(state, &resolver, owner, "member", &[SPACE]).await;
+        let other = mk_space(state, owner, "other").await;
+        let (_, outsider) = org_member(state, &resolver, owner, "outsider", &[&other]).await;
+        let (_, former) = org_member(state, &resolver, owner, "former", &[SPACE]).await;
+        let confirmation = RemovalConfirmation::Confirmed;
+        remove_space_member(state, owner, SPACE, "former", confirmation)
+            .await
+            .unwrap();
+        let foreign = other_tenant(fixture).await.person_id;
+        let present = [&member, &outsider, &former, &foreign].map(|id| uid(id));
+        let name = async |state: &LibraryState| {
+            let scope = ("team", SPACE);
+            let (_, people) = resolve_task_viewer(state, owner, scope, &key, |_| present.to_vec())
+                .await
+                .unwrap();
+            people
+                .into_iter()
+                .map(|person| person.id)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(name(state).await, [uid(&member)]);
+        let refused = refused_read(fixture, "list_members", None);
+        assert_eq!(name(&refused).await, Vec::<Uuid>::new());
     };
     with_postgres(scenario).await;
     with_sqlite(async |fixture, _| scenario(fixture).await).await;
@@ -1470,7 +1511,7 @@ async fn viewer_reads_hide_erased_task() {
 
         let (state, caller, id) = (&fixture.state, &fixture.person, task.task_id.expose());
         assert!(matches!(
-            resolve_task_viewer(state, caller, SPACE, id).await,
+            resolve_task_viewer(state, caller, ("team", SPACE), id, |_| Vec::new()).await,
             Err(TaskError::NotFound)
         ));
         let items = resolve_viewer_scopes_in_namespace(state, caller, "team", SPACE, Some(id))
@@ -2177,7 +2218,7 @@ async fn seen_point_follows_join_leave_and_rejoin() {
 }
 
 async fn check_seen_point(fixture: &Fixture) {
-    use lorebay_core::{RemovalConfirmation, SpaceRole, add_space_member, remove_space_member};
+    use lorebay_core::{SpaceRole, add_space_member};
 
     let (_, events) = seed_purge_events(fixture).await;
     let result = events

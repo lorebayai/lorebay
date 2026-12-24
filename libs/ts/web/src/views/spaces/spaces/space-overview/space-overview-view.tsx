@@ -3,6 +3,7 @@
 import { ActionDialog } from "../../../../shell/dialog-parts";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { needsStepUp, type Request } from "../../requests/request";
+import type { SpaceMemberRole } from "../../../../api/space-members";
 import { matchedQuestion } from "../../tasks/task-page/model";
 import { useQuestionAcceptance } from "../../tasks/task-page/use-task";
 import { requestTargetHref } from "../../requests/request-target";
@@ -74,6 +75,8 @@ export type { OverviewWidget } from "./overview-widgets";
 export type SpaceOverviewViewProps = {
   navigation: RouteNavigation;
   webBase?: string;
+  /** The reader's role in this space. Without it, the organization's permission says who writes. */
+  spaceRole?: SpaceMemberRole;
   namespace: string;
   spaceId: string;
   spaceSlug: string;
@@ -118,7 +121,7 @@ export type SpaceOverviewViewProps = {
     widgetKind?: string;
     people?: Pick<
       ComponentProps<typeof PeoplePanel>,
-      "records" | "spaces" | "actors" | "view"
+      "records" | "spaces" | "actors" | "readerId" | "view"
     >;
     body?: ReactNode;
     footer?: ReactNode;
@@ -324,17 +327,21 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const questionActions = useQuestionAcceptance();
   const { navigation, namespace, spaceId, spaceSlug, webBase: base } = props;
   const params = { namespace, space: spaceSlug };
-  const lead = navigation.spaces?.some(
-    ({ id, lead }) => id === spaceId && lead,
-  );
+  const lead = props.spaceRole
+    ? props.spaceRole === "owner" || props.spaceRole === "admin"
+    : navigation.spaces?.some(({ id, lead }) => id === spaceId && lead);
   const canWrite =
-    !props.notice && navigation.permissions?.has("write_content");
+    !props.notice &&
+    (props.spaceRole
+      ? props.spaceRole !== "viewer"
+      : navigation.permissions?.has("write_content"));
   const scope = {
     navigation,
     spaceId,
     params,
     base,
     canWrite: Boolean(canWrite),
+    lead: Boolean(lead),
     questionActions,
   };
   const widgets = Object.fromEntries(
@@ -622,9 +629,12 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       }}
     />
   );
+  const asked = props.record?.widgetKind
+    ? widgets[props.record.widgetKind]
+    : undefined;
   const record =
     props.record?.people ||
-    (props.record?.widgetKind && !widgets[props.record.widgetKind])
+    (props.record?.widgetKind && (!asked || asked.loading))
       ? undefined
       : props.record;
   const detail = record?.widgetKind ? widgets[record.widgetKind] : undefined;
@@ -632,6 +642,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const framedDetail =
     detailType === "live" ||
     detailType === "results" ||
+    detailType === "since" ||
     detailType === "pinned";
   const dock = props.phone &&
     waiting &&
@@ -688,7 +699,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           </>
         )}
       </SidePanel>
-      {props.record?.people && (
+      {props.record?.people && !widgets.waiting?.loading && (
         <PeoplePanel
           mode="waiting-on-people"
           phone={props.phone}
@@ -696,6 +707,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           navigation={navigation}
           webBase={base}
           spaceId={spaceId}
+          mayAct={Boolean(canWrite)}
           {...props.record.people}
         />
       )}

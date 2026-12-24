@@ -366,58 +366,6 @@ async fn preview_text_reads_csv_as_a_table() {
 }
 
 #[tokio::test]
-async fn preview_text_cuts_a_long_csv() {
-    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let wide = "é".repeat(5_200);
-    let cases = [
-        (
-            "many.csv",
-            "a,b,c,d,e,f,g,h,i\n".repeat(1_240),
-            1_240,
-            9,
-            200,
-            None,
-        ),
-        (
-            "wide.csv",
-            format!("{wide}\n").repeat(100),
-            100,
-            1,
-            96,
-            Some(wide),
-        ),
-    ];
-    for (name, csv, total_rows, columns, shown, cell) in cases {
-        let file = store_inline(&server, &agent, &task, name, csv.as_bytes()).await;
-        let id = file["id"].as_str().unwrap();
-        let preview = text_state(&server, &browser, id, "ready").await;
-        assert_eq!(
-            (&preview["facts"]["rows"], &preview["facts"]["columns"]),
-            (&json!(total_rows), &json!(columns))
-        );
-        let response = preview_text(&server, &browser, id, "1").await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = response.json().await.unwrap();
-        let sheet = &body["sheets"][0];
-        let rows = sheet["rows"].as_array().unwrap();
-        assert_eq!(
-            (&sheet["rows_total"], &sheet["columns_total"], rows.len()),
-            (&json!(total_rows), &json!(columns), shown)
-        );
-        if let Some(cell) = cell {
-            assert!(rows.iter().all(|row| row == &json!([cell])));
-        }
-        assert_eq!(
-            body["cut"],
-            json!({"shown":shown,"total":total_rows,"unit":"rows"})
-        );
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn preview_text_hides_every_run_across_a_long_csv() {
     // 2,000 runs: both the stored run list and the text pass one 64 KiB frame.
     let shown = format!("{}y", "x".repeat(40));

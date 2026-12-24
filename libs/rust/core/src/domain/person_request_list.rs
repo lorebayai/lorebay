@@ -1995,7 +1995,12 @@ fn request_decision(operation: &str, label: &str, version: i64) -> RequestDecisi
         },
         bound: DecisionBound::Version { version },
         requires_step_up: false,
-        channel_limit: "ordinary".into(),
+        channel_limit: if operation == "approve_request" {
+            "step_up_or_web"
+        } else {
+            "ordinary"
+        }
+        .into(),
     }
 }
 

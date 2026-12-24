@@ -238,7 +238,7 @@ function createSession(page: LiveOutlinePage, base: string) {
               arrivals: 0,
               status: "reading",
             });
-            void faces.refresh("members");
+            void faces.refresh();
           },
           following,
         );
@@ -373,14 +373,14 @@ function createSession(page: LiveOutlinePage, base: string) {
           scopes.some(({ scope }) => scope === "tenant"))
       ) {
         enqueue({ content: "all", access: state.paused });
-        void faces.refresh("members");
+        void faces.refresh();
         return true;
       }
       if (
         kind === "presence" &&
         scopes.some(({ scope }) => scope === "live_view")
       ) {
-        void faces.refresh("ids");
+        void faces.refresh();
         return true;
       }
       if (

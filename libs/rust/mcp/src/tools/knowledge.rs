@@ -1,11 +1,11 @@
 use lorebay_core::{
-    ApproveRequestOutcome, CallTarget, Caller, DecidedRequest, KnowledgeChanges, LibraryState,
+    CallTarget, Caller, DecidedRequest, KnowledgeChanges, LibraryState, PersonRequest,
     PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
-    RequestAnswer, RequestApproval, RequestDecline, SpaceIdentity, SubmittedPersonRequest,
-    TargetKind, Write, WriteOperation, answer_request_in_namespace, approve_request_in_namespace,
-    decline_request_in_namespace, list_knowledge, list_person_requests, read_knowledge_entry,
-    read_knowledge_entry_by_id, read_person_request_after_withdrawal, read_person_request_by_id,
-    read_person_request_by_proposal_id, read_task_by_id, revise_person_request_by_id,
+    RequestAnswer, RequestDecline, SpaceIdentity, SubmittedPersonRequest, TargetKind, Write,
+    WriteOperation, answer_request_in_namespace, approval_words, decline_request_in_namespace,
+    list_knowledge, list_person_requests, read_knowledge_entry, read_knowledge_entry_by_id,
+    read_person_request_after_withdrawal, read_person_request_by_id,
+    read_person_request_by_proposal_id, read_task_by_id, revise_person_request_by_id, rule_words,
     submit_person_request_with_space, withdraw_person_request,
 };
 use lorebay_http::WriteResult;
@@ -50,9 +50,10 @@ pub(super) async fn ask(
         Written::Repeated(outcome) => {
             let (request, _) =
                 read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
+            let say = approval_words(state, caller, &request).await?;
             lorebay_core::AskedRequest {
                 request,
-                say: None,
+                say,
                 address: None,
                 inbox: None,
                 removed: Vec::new(),
@@ -139,7 +140,7 @@ pub(super) async fn propose(
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
             (
                 SubmittedPersonRequest {
-                    say: None,
+                    say: rule_words(&request).map(str::to_owned),
                     address: None,
                     removed: Vec::new(),
                     person_request: request,
@@ -178,22 +179,21 @@ pub(super) async fn person_request(
     let (mut request, space) =
         read_person_request_by_id(state, caller, &arguments.string("request_id")?).await?;
     lorebay_core::record_pickup_if_needed(state, caller, &mut request).await?;
+    let say = approval_words(state, caller, &request)
+        .await?
+        .or_else(|| rule_words(&request).map(str::to_owned))
+        .or_else(|| question_words(&request));
+    request_result(with_say(value(request)?, say.as_deref()), space)
+}
+
+/// Said of a Question that still waits: who it asks and whose words answer it.
+fn question_words(request: &PersonRequest) -> Option<String> {
     let details = &request.details;
-    let open_question =
-        details.kind == "question" && details.status == PersonRequestStatus::Pending;
-    let note = details
-        .waits_on
-        .as_ref()
-        .filter(|_| open_question)
-        .map(|asked| {
-            let name = &asked.name;
-            format!("This Question asks {name}; only {name}'s own words answer it.")
-        });
-    let mut body = value(request)?;
-    if let Some(note) = note {
-        body["note"] = json!(note);
-    }
-    request_result(body, space)
+    let asked = details.waits_on.as_ref()?;
+    (details.kind == "question" && details.status == PersonRequestStatus::Pending).then(|| {
+        let name = &asked.name;
+        format!("This Question asks {name}; only {name}'s own words answer it.")
+    })
 }
 
 pub(super) async fn revise(
@@ -239,15 +239,19 @@ pub(super) async fn revise(
     })
     .await?;
     match written {
-        Written::First((request, space)) => request_result(request, Some(space)),
+        Written::First((request, space)) => {
+            let say = rule_words(&request.person_request);
+            request_result(with_say(value(request)?, say), Some(space))
+        }
         // No earlier revision is kept, so a repeat can't say whether the request was outdated.
         Written::Repeated(outcome) => {
             let id = first_id(&outcome)?;
             let (request, space) =
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
+            let say = rule_words(&request);
             let mut request = value(request)?;
             request["proposal_id"] = json!(id.to_string());
-            request_result(request, Some(space))
+            request_result(with_say(request, say), Some(space))
         }
     }
 }
@@ -282,6 +286,13 @@ pub(super) async fn withdraw(
     let mut result = value(request)?;
     result["outcome"] = json!("done");
     Ok(CallToolResult::structured(result))
+}
+
+fn with_say(mut request: Value, say: Option<&str>) -> Value {
+    if let Some(say) = say {
+        request["say"] = json!(say);
+    }
+    request
 }
 
 fn request_result(
@@ -395,7 +406,6 @@ pub(super) async fn decide_request(
     let request_id = arguments.id("request_id")?;
     let operation = match name {
         ToolName::AnswerRequest => WriteOperation::AnswerRequest,
-        ToolName::ApproveRequest => WriteOperation::ApproveRequest,
         _ => WriteOperation::DeclineRequest,
     };
     let call = arguments.write_call(
@@ -430,14 +440,6 @@ async fn relay_decision(
                 ..RequestAnswer::default()
             };
             answer_request_in_namespace(write, caller, request, input).await?
-        }
-        ToolName::ApproveRequest => {
-            let input = RequestApproval { version, quote };
-            match approve_request_in_namespace(write, caller, request, input).await? {
-                ApproveRequestOutcome::Done(result) => *result,
-                // Only an agent's join waits on a step-up, and no agent decides one.
-                ApproveRequestOutcome::Waiting(_) => return Err(ToolError::internal()),
-            }
         }
         _ => {
             let input = RequestDecline {

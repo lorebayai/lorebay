@@ -6,7 +6,7 @@ use super::{Acceptance, SetupLinkAcceptance, SetupLinkAccepted, SetupLinkError};
 use crate::AuthState;
 
 /// Call directly on a bounded Host transaction; commit the outcome once with finish_write, or roll back.
-/// Runs the sole Core entry internally; AlreadyIn consumes the link without adding a person event.
+/// Runs the sole Core entry internally; AlreadyIn consumes the link, adding its spaces and no person event.
 pub async fn accept_setup_link_in_transaction(
     state: &AuthState,
     transaction: &DatabaseTransaction,

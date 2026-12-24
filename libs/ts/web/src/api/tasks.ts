@@ -103,6 +103,7 @@ const taskSummaryFields = {
   state_changed_at: z.string(),
   group: z.enum(taskGroupNames).nullable(),
   person: z.string(),
+  person_id: z.string(),
   agent_id: z.string().nullable(),
   holder_id: z.string().nullable().optional(),
   agent_name: z.string().nullable(),

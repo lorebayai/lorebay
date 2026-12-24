@@ -19,9 +19,9 @@ domain, certificate, key and private data path, and optionally the org name
 and slug. The installer checks the selected archives against the release's
 `SHA256SUMS`. Back up the data directory only while `lorebayd` is stopped.
 
-Both installation guides run `lorebayd` and the `@lorebay/app` web process to
-serve pages, agent consent and browser-assisted device sign-in; the native
-install requires Node.js 26 on the host.
+Both installation guides run `lorebayd` and the `@lorebay/app` web process,
+which serves agent consent, device sign-in and the pages where people approve
+what agents ask; without it an ask is refused. Native installs need Node.js 26.
 
 On each person's machine, get `lorebay` from the same release on Linux, using
 `lorebay-$(uname -m)-unknown-linux-musl.tar.gz`, check it against `SHA256SUMS`,

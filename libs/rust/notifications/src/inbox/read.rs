@@ -243,6 +243,7 @@ pub(crate) async fn show_inbox_update(
         kind: &resolved.kind,
         names: &resolved.names,
         record_id,
+        record_title: None,
         rendered: &resolved.rendered,
         update: &resolved.update,
     };
@@ -852,6 +853,11 @@ impl<'a> InboxReader<'a> {
                 kind: &r.kind,
                 names: &names,
                 record_id,
+                record_title: Delivered::title(
+                    req.filter.delivered,
+                    r.update.row.record_id,
+                    &named,
+                ),
                 rendered: &rendered,
                 update: &r.update,
             };
@@ -1058,6 +1064,16 @@ impl<'a> InboxReader<'a> {
 }
 
 impl Delivered {
+    /// The task title a New for you item carries; `record` is one the reader's update may name.
+    fn title(
+        delivered: Option<Self>,
+        record: Option<Uuid>,
+        named: &InboxRecords,
+    ) -> Option<String> {
+        let id = record.filter(|_| delivered == Some(Self::NewWork))?;
+        named.tasks.get(&id).map(|task| task.title.clone())
+    }
+
     fn holds(self, update: &StoredUpdate) -> bool {
         let row = &update.row;
         delivered_result(&row.type_key, &row.fields)

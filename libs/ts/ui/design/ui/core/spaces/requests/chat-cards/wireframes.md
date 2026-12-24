@@ -77,8 +77,8 @@ the caption, then gives the one receipt line without a separate box.
 ## Card in chat: a gate approval
 
 The exact values and gate wording come from Lorebay. Ledger's quote is its
-claim. An approval with evidence that the person gave it counts as a
-step-up.
+claim. Only the person's click in their browser approves, so the card opens
+the request there.
 
 ```text
 What needs my approval on vendor payments?
@@ -92,7 +92,7 @@ What needs my approval on vendor payments?
 │ Ledger says: “matches the purchase order”                                          │
 │ October invoice INV-2291                                                           │
 │                                                                                    │
-│ [ Approve $1,240.00 to Acme ]  [ Decline… ]                                        │
+│ [ Open in Lorebay ]  [ Decline… ]                                                  │
 └────────────────────────────────────────────────────────────────────────────────────┘
 
 Ledger has October’s paperwork handy.
@@ -102,14 +102,12 @@ Decline… replaces the two actions with a Reason (optional) field followed
 by Decline and Cancel. Sending disables the field and actions and reads
 "Sending…". A decline replaces the decision details and actions with
 "✓ You declined · on the card in Claude · 10:24", followed by the reason
-if given. An approval reads "✓ You approved $1,240.00 to Acme · on the card
-in Claude · 10:24". Plain and control Approvals use these same states.
+if given. Plain and control Approvals use these same states.
 
 ## Card in chat: a control Approval
 
 Lorebay names the exact change and everything it lists before
-confirmation. An approval with evidence that the person gave it counts as
-a step-up.
+confirmation, which happens on the request in their browser.
 
 ```text
 Can you make Ana a Viewer in Annual plans?
@@ -124,7 +122,7 @@ Can you make Ana a Viewer in Annual plans?
 │            to Planned.                                                             │
 │ Requests   One request is withdrawn.                                               │
 │                                                                                    │
-│ [ Approve making Ana a Viewer ]  [ Decline… ]                                      │
+│ [ Open in Lorebay ]  [ Decline… ]                                                  │
 └────────────────────────────────────────────────────────────────────────────────────┘
 
 Harbor can help with the handover.
@@ -225,7 +223,7 @@ Is the Acme invoice ready?
 │ Ledger says: “Pay Acme for October?”                                               │
 │ Invoice INV-2291                                                                   │
 │                                                                                    │
-│ [ Approve $1,240.00 to Acme ]  [ Decline… ]                                        │
+│ [ Open in Lorebay ]  [ Decline… ]                                                  │
 └────────────────────────────────────────────────────────────────────────────────────┘
 
 Ledger has the purchase order handy.

@@ -7,11 +7,12 @@ use axum::{
 };
 use lorebay_core::{
     ApprovalValue, ApproveRequestOutcome, AskApproval, AskQuestion, AskQuestionOption, CallTarget,
-    Caller, DecidedRequest, IfNoAnswer, NotMeRequestInput, PersonRequest, PersonRequestTarget,
-    RequestAnswer, RequestApproval, RequestDecline, TargetKind, Write, WriteCall, WriteOperation,
-    Written, answer_request, answer_request_in_namespace, approve_request,
-    approve_request_in_namespace, ask_question, decline_request, decline_request_in_namespace,
-    read_person_request, read_person_request_by_id, read_person_request_in_namespace, write_once,
+    Caller, DecidedRequest, IfNoAnswer, NotMeRequestInput, PersonRequest, PersonRequestError,
+    PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, TargetKind, Write,
+    WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
+    approval_words, approve_request, approve_request_in_namespace, ask_question, decline_request,
+    decline_request_in_namespace, read_person_request, read_person_request_by_id,
+    read_person_request_in_namespace, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
@@ -165,6 +166,7 @@ pub(crate) async fn ask<S: WebApiState>(
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
     ))]
 pub(crate) async fn ask_approval<S: WebApiState>(
@@ -269,7 +271,7 @@ pub(crate) async fn answer_namespace<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve", operation_id = "approve_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = ApproveBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
-        (status = 202, body = WaitingApprovalResponse),
+        (status = 202, description = "Waiting, with nothing recorded: only a click in the person's browser approves an Approval", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -307,7 +309,7 @@ pub(crate) async fn approve<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/approve", operation_id = "approve_namespace_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("request" = String, Path)), request_body = ApproveBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
-        (status = 202, body = WaitingApprovalResponse),
+        (status = 202, description = "Waiting, with nothing recorded: only a click in the person's browser approves an Approval", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -631,8 +633,11 @@ async fn approve_outcome(
         Some(space) => approve_request(write, caller, space, request, input).await,
         None => approve_request_in_namespace(write, caller, request, input).await,
     }
-    .map_err(ApiProblem::from)
-    .map_err(ApproveExit::Problem)?;
+    .map_err(|error| match error {
+        // The refusal leaves with nothing recorded, and reads as the caller's approval waiting.
+        PersonRequestError::NeedsClick(wait) => ApproveExit::Waiting(wait),
+        error => ApproveExit::Problem(error.into()),
+    })?;
     match outcome {
         ApproveRequestOutcome::Done(decided) => Ok(*decided),
         ApproveRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
@@ -689,13 +694,13 @@ async fn perform<S: WebApiState>(
         Ok::<_, ApproveExit>((result, outcome))
     })
     .await;
-    finish_action(state, caller, status, written).await
+    finish_action(state, caller, (status, operation), written).await
 }
 
 async fn finish_action<S: WebApiState>(
     state: &S,
     caller: &Caller,
-    status: StatusCode,
+    (status, operation): (StatusCode, WriteOperation),
     written: ActionWriteResult,
 ) -> Result<Response, ApiProblem> {
     let (request, (say, address), removed) = match written {
@@ -707,7 +712,13 @@ async fn finish_action<S: WebApiState>(
                 &outcome.result_ids[0].to_string(),
             )
             .await?;
-            (request, (None, None), Vec::new())
+            // Only an ask says where to click the first time, so only its repeat does.
+            let say = if operation == WriteOperation::AskApproval {
+                approval_words(state.library(), caller, &request).await?
+            } else {
+                None
+            };
+            (request, (say, None), Vec::new())
         }
         Err(ApproveExit::Waiting(wait)) => {
             return Ok((

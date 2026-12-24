@@ -1,6 +1,7 @@
 export {
   AtWorkNow,
   type AtWorkNowAgent,
+  type AtWorkNowGroup,
   type AtWorkNowOrder,
   type AtWorkNowPresence,
   type AtWorkNowProps,

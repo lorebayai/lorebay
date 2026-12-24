@@ -3,7 +3,7 @@ export {
   type FilterBarLabels,
   type FilterBarProps,
   type FilterField,
-  type FilterOption,
   type FilterSearch,
   type FilterSelections,
 } from "./filter-bar";
+export { FindNote, useFind, type FilterFind, type FilterOption } from "./find";
