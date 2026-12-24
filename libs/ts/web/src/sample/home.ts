@@ -77,6 +77,8 @@ export const states = {
   "ask-owner": "No space yet · Ask an owner",
   "ask-long-name": "No space yet · Ask an owner with a long name",
   "personal-empty": "Personal namespace · No space",
+  "connect-ai": "No space yet · Connect your AI",
+  "connect-ai-org": "No space yet · Connect your AI to an organization",
 
   suggested: "Suggested template",
   "suggested-widget": "Suggested widget",

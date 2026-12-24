@@ -368,6 +368,22 @@ export const PersonalEmptyPhone: Story = {
   ...story("personal-empty", true),
   name: "Personal namespace · No space on a phone",
 };
+export const ConnectAi: Story = {
+  ...story("connect-ai"),
+  name: "No space yet · Connect your AI",
+};
+export const ConnectAiPhone: Story = {
+  ...story("connect-ai", true),
+  name: "No space yet · Connect your AI on a phone",
+};
+export const ConnectAiOrganization: Story = {
+  ...story("connect-ai-org"),
+  name: "No space yet · Connect your AI to an organization",
+};
+export const ConnectAiOrganizationPhone: Story = {
+  ...story("connect-ai-org", true),
+  name: "No space yet · Connect your AI to an organization on a phone",
+};
 export const Suggested: Story = {
   ...story("suggested"),
   name: "Suggested template",

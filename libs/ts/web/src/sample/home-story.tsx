@@ -5,6 +5,8 @@ import { matchRoute, routePath } from "../routes";
 import { FrameWebBase } from "../shell/app-frame";
 
 import { useSampleMe } from "./me-navigation";
+import { agentServer, joinTools } from "./people";
+import { ConnectAiCard } from "../views/agents/connect-ai/connect-ai";
 
 import type { WidgetKind } from "../views/home/home-page/catalog";
 import { widget, widgetKind } from "../views/home/home-page/catalog";
@@ -31,6 +33,7 @@ import { mountedStoryFrame, withStorySearch } from "./frame-search";
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
 import { ChevronRight } from "lucide-react";
 import { useContext, useEffect, useState, type ReactNode } from "react";
@@ -256,9 +259,11 @@ function without<T>(values: Readonly<Record<string, T>>, key: string) {
 function accountMode(state: State): HomeMode {
   if (state === "loading") return "loading";
   if (state === "offline" || state === "offline-populated") return "offline";
-  if (["no-space", "ask-owner", "ask-long-name"].includes(state))
+  if (
+    ["no-space", "ask-owner", "ask-long-name", "connect-ai-org"].includes(state)
+  )
     return "no-space";
-  if (state === "personal-empty") return "personal";
+  if (state === "personal-empty" || state === "connect-ai") return "personal";
   if (state === "unknown-address") return "unknown";
   if (state === "forbidden-address") return "no-access";
   return "ready";
@@ -702,6 +707,20 @@ function HomeScenario({
             username: "jordan",
           }),
         }
+      }
+      emptyCard={
+        (state === "connect-ai" || state === "connect-ai-org") && (
+          <ConnectAiCard
+            organization={
+              state === "connect-ai-org" ? world.org.name : undefined
+            }
+            tools={joinTools(agentServer)}
+            phone={phone}
+            address={`https://${agentServer}${routePath("home")}?namespace=01981c3e-7b10-7cc2-9f0e-4a7d2b6c8e15`}
+            onChoose={() => undefined}
+            line={<SlotPlaceholder name="inboxEmpty" layout="block" />}
+          />
+        )
       }
       personal={{
         state: "ready",

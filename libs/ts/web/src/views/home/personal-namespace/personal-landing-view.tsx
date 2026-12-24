@@ -97,26 +97,28 @@ function PersonalContent(props: PersonalLandingProps) {
         <FrameOfflineNotice />
       )}
       {personalSpaces ? (
-        <PageListState
-          title="You’re in no spaces yet"
-          line={
-            isReleased("goal_page", navigation.released)
-              ? "Create a space to bring in an agent or set a goal."
-              : "Create a space to bring in an agent."
-          }
-          actionContent={
-            props.onCreateSpace && (
-              <Button
-                size={phone ? "touch" : "lg"}
-                variant="primary"
-                disabled={offline}
-                onClick={props.onCreateSpace}
-              >
-                Create a space
-              </Button>
-            )
-          }
-        />
+        (props.emptyCard ?? (
+          <PageListState
+            title="You’re in no spaces yet"
+            line={
+              isReleased("goal_page", navigation.released)
+                ? "Create a space to bring in an agent or set a goal."
+                : "Create a space to bring in an agent."
+            }
+            actionContent={
+              props.onCreateSpace && (
+                <Button
+                  size={phone ? "touch" : "lg"}
+                  variant="primary"
+                  disabled={offline}
+                  onClick={props.onCreateSpace}
+                >
+                  Create a space
+                </Button>
+              )
+            }
+          />
+        ))
       ) : (
         <InboxUpdates updates={props.updates ?? []} />
       )}
