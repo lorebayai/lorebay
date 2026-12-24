@@ -28,7 +28,7 @@ pub(crate) const KEY_1: &str = "111111111111111111111111111111111111111111111111
 const KEY_2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 const KEY_3: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 
-async fn post_grants(
+pub(crate) async fn post_grants(
     server: &Server,
     caller: &Value,
     namespace: &str,
@@ -589,7 +589,7 @@ async fn retention_deletes_grants_a_day_after_they_lapse() {
     })
     .await;
     server
-        .wait_for_worker_event("retention sweep finished")
+        .wait_for_worker_event("preview grant retention sweep finished")
         .await;
     let body = renew_ok(&server, &browser, &[t1, t2]).await;
     assert_refused_item(&body["items"][0], "previews.grant_refused");
@@ -651,6 +651,7 @@ fn assert_issued_grant(item: &Value, public_url: &str, expected_preview: &Value)
     assert_eq!(grant["address"], format!("{public_url}/previews/{token}/"));
     assert!(grant["expires_at"].is_string());
     assert!(grant.get("scripts").is_none(), "{grant}");
+    assert!(grant.get("tab_key").is_none(), "{grant}");
     assert_eq!(&grant["preview"], expected_preview);
 }
 
@@ -746,7 +747,7 @@ pub(crate) async fn add_viewer(server: &Server, owner: &Value, username: &str) {
     assert_eq!(response.status(), StatusCode::CREATED);
 }
 
-fn token_id(token: &str) -> Uuid {
+pub(crate) fn token_id(token: &str) -> Uuid {
     let raw = URL_SAFE_NO_PAD.decode(token).unwrap();
     Uuid::from_slice(&raw[..16]).unwrap()
 }

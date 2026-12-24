@@ -3,17 +3,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use aws_lc_rs::constant_time::verify_slices_are_equal;
 use lorebay_auth::{BrowserSessionIds, browser_session_caller};
 use lorebay_core::{
     Caller, FilePreview, LibraryState, PREVIEWS_SURFACE, PreviewError, PreviewVersion,
-    RICH_PREVIEWS_SURFACE, read_preview_versions, require_preview_browser,
+    RICH_PREVIEWS_SURFACE, random_secret_hex, read_preview_tab, read_preview_versions,
+    require_preview_browser,
 };
 use lorebay_database::Database;
 use lorebay_storage::{Scope, ScopeKind, StorageError, covering_tombstones};
-use lorebay_types::{Bases, Clock, Parts};
+use lorebay_types::{Bases, Clock, Parts, Secret, sha256_hex};
 use lorebay_web_api::{
     ClientHints, GrantPurpose, GrantRefusal, GrantRequest, IssueItem, IssuedGrant, OpenedGrant,
-    RenewItem, live_scripts_on,
+    OpenedTab, RenewItem, live_scripts_on,
 };
 use sea_orm::Set;
 use sea_orm::prelude::DateTimeUtc;
@@ -21,12 +23,14 @@ use url::Url;
 use uuid::Uuid;
 
 pub(crate) use purge::preview_grant_purge_functions;
+pub(crate) use retention::PreviewGrantRetentionJob;
 pub(crate) use token::{GrantFields, PreviewGrantKeys};
 
 use crate::entity::preview_grant::{ActiveModel, Model};
 use crate::repository::PreviewGrantRepository;
 
 mod purge;
+mod retention;
 mod token;
 
 const GRANT_LIFETIME: Duration = Duration::from_secs(60);
@@ -83,7 +87,7 @@ impl PreviewGrants {
             true,
         )
         .await?;
-        let slots = initial_issue_slots(items, versions, self.rich_released())?;
+        let slots = initial_issue_slots(items, versions, self.offer())?;
         if slots.iter().all(Result::is_err) {
             return Ok(slots
                 .into_iter()
@@ -105,7 +109,7 @@ impl PreviewGrants {
             .into_iter()
             .map(|slot| match slot {
                 Err(refusal) => IssueItem::Refused(refusal),
-                Ok((id, version_id, purpose, preview)) => {
+                Ok((id, version_id, purpose, preview, tab_key)) => {
                     let token = keys.sign(&GrantFields {
                         id,
                         person_id: ids.person_id,
@@ -119,6 +123,7 @@ impl PreviewGrants {
                         expires_at,
                         preview,
                         scripts: (purpose == GrantPurpose::Frame).then_some(frame_scripts),
+                        tab_key,
                     })
                 }
             })
@@ -154,14 +159,14 @@ impl PreviewGrants {
             false,
         )
         .await?;
-        let rich_released = self.rich_released();
+        let offer = self.offer();
         let mut renew_ids: Vec<_> = candidates
             .iter()
             .flatten()
             .zip(checked)
             .filter_map(|((id, _, purpose), version)| {
                 version
-                    .filter(|version| purpose_offered(*purpose, version, rich_released))
+                    .filter(|version| purpose_offered(*purpose, version, offer))
                     .map(|_| *id)
             })
             .collect();
@@ -182,26 +187,88 @@ impl PreviewGrants {
 
     /// The grant a preview address stands for, or `None` when the token no longer opens one.
     pub(crate) async fn open(&self, token: &str) -> Result<Option<OpenedGrant>> {
+        let Some(row) = self.verified_row(token).await? else {
+            return Ok(None);
+        };
+        let now = DateTimeUtc::from(self.clock.now());
+        if row.expires_at <= now {
+            return Ok(None);
+        }
+        self.opened_row(&row).await
+    }
+
+    /// Opens a grant for the tab page, letting a lapsed `tab` grant through past its expiry.
+    pub(crate) async fn open_tab(&self, token: &str) -> Result<Option<OpenedTab>> {
+        let Some(row) = self.verified_row(token).await? else {
+            return Ok(None);
+        };
+        let now = DateTimeUtc::from(self.clock.now());
+        let lapsed = row.expires_at <= now;
+        if lapsed && row.purpose != GrantPurpose::Tab.name() {
+            return Ok(None);
+        }
+        let Some(grant) = self.opened_row(&row).await? else {
+            return Ok(None);
+        };
+        Ok(Some(
+            OpenedTab::builder().grant(grant).lapsed(lapsed).build(),
+        ))
+    }
+
+    /// Renews a `tab` grant using its tab key, reviving a lapsed grant after checking access.
+    pub(crate) async fn renew_tab(
+        &self,
+        token: &str,
+        tab_key: &str,
+    ) -> Result<Option<DateTimeUtc>, PreviewError> {
+        let Some(row) = self.verified_row(token).await? else {
+            return Ok(None);
+        };
+        let Some(grant) = self.opened_row(&row).await? else {
+            return Ok(None);
+        };
+        let Some(stored_hash) = row.tab_key_hash.as_deref() else {
+            return Ok(None);
+        };
+        let actual_hash = sha256_hex(tab_key);
+        if verify_slices_are_equal(stored_hash.as_bytes(), actual_hash.as_bytes()).is_err() {
+            return Ok(None);
+        }
+        if grant.purpose != GrantPurpose::Tab {
+            return Ok(None);
+        }
+        if read_preview_tab(&self.library, &grant.caller, grant.version_id)
+            .await?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let (renewed, expires_utc) = self.commit_renewals(row.tenant_id, &[row.id]).await?;
+        Ok(renewed.contains(&row.id).then_some(expires_utc))
+    }
+
+    async fn verified_row(&self, token: &str) -> Result<Option<Model>> {
         let Some((keys, (id, mac))) = self.keys.as_ref().zip(PreviewGrantKeys::parse(token)) else {
             return Ok(None);
         };
-        let connection = self.database.connection();
         let row = PreviewGrantRepository::builder()
-            .connection(connection)
+            .connection(self.database.connection())
             .build()
             .by_id(id)
             .await?;
-        let now = DateTimeUtc::from(self.clock.now());
-        let Some(row) = row.filter(|row| keys.verify(&row.into(), &mac) && row.expires_at > now)
-        else {
-            return Ok(None);
-        };
+        Ok(row.filter(|row| {
+            keys.verify(&row.into(), &mac)
+                && (row.purpose != GrantPurpose::Tab.name() || self.has_preview_base)
+        }))
+    }
+
+    async fn opened_row(&self, row: &Model) -> Result<Option<OpenedGrant>> {
         let account = Scope {
             kind: ScopeKind::Account,
             id: row.account_id,
         };
         // A database restored from a backup can hold a deleted account's session until its purge.
-        if !covering_tombstones(connection, &[account])
+        if !covering_tombstones(self.database.connection(), &[account])
             .await?
             .is_empty()
         {
@@ -230,9 +297,15 @@ impl PreviewGrants {
             .ok_or_else(|| anyhow::anyhow!("previews.grant_key is not set").into())
     }
 
-    fn rich_released(&self) -> bool {
-        let released = &self.library.settings().released;
-        released.contains(RICH_PREVIEWS_SURFACE)
+    fn offer(&self) -> GrantOffer {
+        GrantOffer {
+            rich_released: self
+                .library
+                .settings()
+                .released
+                .contains(RICH_PREVIEWS_SURFACE),
+            has_preview_base: self.has_preview_base,
+        }
     }
 
     async fn insert_grants(
@@ -259,7 +332,7 @@ impl PreviewGrants {
                     .map(|tombstone| tombstone.scope)
                     .collect();
                 let (results, models) =
-                    build_grant_models(ids, slots, &erased, (now_utc, expires_utc));
+                    build_grant_models(ids, slots, &erased, (now_utc, expires_utc))?;
                 if !models.is_empty() {
                     PreviewGrantRepository::builder()
                         .connection(tx)
@@ -356,13 +429,28 @@ impl<'a> From<&'a Model> for GrantFields<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct GrantOffer {
+    rich_released: bool,
+    has_preview_base: bool,
+}
+
 type IssueSlot = Result<(PreviewVersion, GrantPurpose, FilePreview), GrantRefusal>;
-type SettledGrant = Result<(Uuid, Uuid, GrantPurpose, FilePreview), GrantRefusal>;
+type SettledGrant = Result<
+    (
+        Uuid,
+        Uuid,
+        GrantPurpose,
+        FilePreview,
+        Option<Secret<String>>,
+    ),
+    GrantRefusal,
+>;
 
 fn initial_issue_slots(
     items: &[GrantRequest],
     versions: Vec<Option<PreviewVersion>>,
-    rich_released: bool,
+    offer: GrantOffer,
 ) -> Result<Vec<IssueSlot>, PreviewError> {
     let mut slots = Vec::with_capacity(items.len());
     for (item, version) in items.iter().zip(versions) {
@@ -370,7 +458,7 @@ fn initial_issue_slots(
             slots.push(Err(GrantRefusal::NotFound));
             continue;
         };
-        if !purpose_offered(item.purpose, &version, rich_released) {
+        if !purpose_offered(item.purpose, &version, offer) {
             slots.push(Err(GrantRefusal::PurposeNotOffered));
             continue;
         }
@@ -384,12 +472,12 @@ fn initial_issue_slots(
 }
 
 /// Whether an issue or a renewal may give `purpose` for the version.
-fn purpose_offered(purpose: GrantPurpose, version: &PreviewVersion, rich_released: bool) -> bool {
+fn purpose_offered(purpose: GrantPurpose, version: &PreviewVersion, offer: GrantOffer) -> bool {
     match purpose {
-        GrantPurpose::Frame => rich_released && version.takes_frame,
-        GrantPurpose::Media => rich_released && version.takes_media,
+        GrantPurpose::Frame => offer.rich_released && version.takes_frame,
+        GrantPurpose::Media => offer.rich_released && version.takes_media,
         GrantPurpose::Rendition => version.takes_rendition,
-        GrantPurpose::Tab => false,
+        GrantPurpose::Tab => offer.rich_released && offer.has_preview_base && version.takes_frame,
     }
 }
 
@@ -409,7 +497,7 @@ fn build_grant_models(
     slots: Vec<IssueSlot>,
     erased: &HashSet<Scope>,
     (now_utc, expires_utc): (DateTimeUtc, DateTimeUtc),
-) -> (Vec<SettledGrant>, Vec<ActiveModel>) {
+) -> Result<(Vec<SettledGrant>, Vec<ActiveModel>), StorageError> {
     let account_erased = erased.contains(&Scope {
         kind: ScopeKind::Account,
         id: ids.account_id,
@@ -434,6 +522,13 @@ fn build_grant_models(
             results.push(Err(GrantRefusal::NotFound));
             continue;
         }
+        let (tab_key, tab_key_hash) = if purpose == GrantPurpose::Tab {
+            let key = random_secret_hex().map_err(|error| StorageError::Other(error.into()))?;
+            let hash = sha256_hex(key.expose());
+            (Some(key), Some(hash))
+        } else {
+            (None, None)
+        };
         let id = Uuid::now_v7();
         models.push(ActiveModel {
             id: Set(id),
@@ -446,13 +541,14 @@ fn build_grant_models(
             person_sign_in_id: Set(ids.person_sign_in_id),
             account_id: Set(ids.account_id),
             purpose: Set(purpose.name().to_owned()),
+            tab_key_hash: Set(tab_key_hash),
             created_at: Set(now),
             updated_at: Set(now),
             expires_at: Set(expires),
         });
-        results.push(Ok((id, version.version_id, purpose, preview)));
+        results.push(Ok((id, version.version_id, purpose, preview, tab_key)));
     }
-    (results, models)
+    Ok((results, models))
 }
 
 fn matching_candidates(

@@ -1,5 +1,4 @@
 use std::future::ready;
-use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -9,40 +8,25 @@ use axum::http::header::{self, HeaderName};
 use axum::http::{HeaderMap, HeaderValue, Method};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
+use axum::routing::get;
 use lorebay_auth::bearer;
 use lorebay_core::{PREVIEWS_SURFACE, RICH_PREVIEWS_SURFACE, read_render_source};
-use lorebay_database::RetentionRule;
 use lorebay_http::{
-    ProblemResponse, RouteLimits, apply_limits, apply_problems, feature_unsupported,
-    method_not_allowed, server_internal,
+    ProblemResponse, RouteLimits, apply_limits, apply_problems, method_not_allowed, server_internal,
 };
 use lorebay_problem::{ErrorCode, ExitCodes, Problem};
 use lorebay_types::Surface;
 use lorebay_web_api::{
     WebApiState, preview_image_routes, preview_live_routes, preview_media_routes,
+    preview_tab_routes,
 };
 use uuid::Uuid;
 
 use crate::AppState;
 use crate::release_gate::gate;
 
-pub(crate) fn retention_rules() -> Vec<RetentionRule> {
-    vec![
-        RetentionRule::builder()
-            .table("preview_grant")
-            .age_column("expires_at")
-            .window(Duration::from_secs(24 * 60 * 60))
-            .build(),
-    ]
-}
-
 pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     let routes = Router::new()
-        // TODO(#589): serve preview tabs.
-        .route("/previews/{token}/tab", any(rich_unsupported))
-        // TODO(#589): renew preview tabs.
-        .route("/previews/{token}/tab/renewals", any(rich_unsupported))
         .merge(grant_routes(
             state,
             preview_image_routes(),
@@ -56,6 +40,11 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
         .merge(grant_routes(
             state,
             preview_live_routes(state.web_api.live_settings.clone()),
+            RICH_PREVIEWS_SURFACE,
+        ))
+        .merge(grant_routes(
+            state,
+            preview_tab_routes(state.web_api.live_settings.clone()),
             RICH_PREVIEWS_SURFACE,
         ));
     let routes = apply_problems(routes, state.problem_settings(ExitCodes::Omit));
@@ -146,8 +135,4 @@ fn with_preview_headers(routes: Router<AppState>, state: &AppState) -> Router<Ap
         }
         ready(response)
     }))
-}
-
-async fn rich_unsupported() -> ProblemResponse {
-    feature_unsupported("rich_previews").into()
 }

@@ -35,7 +35,7 @@ pub(crate) use agent_files::file_display_name;
 pub use export_revocation::{REVOKE_EXPORTS_LEASE, RevokeExportsJob};
 pub use export_storage::{export_location_owners, export_purge_functions};
 pub use exports::*;
-pub use id::{decode_task_id, encode_task_id};
+pub use id::{decode_task_id, encode_task_id, random_secret_hex};
 pub use inbox_requests::*;
 pub use inbox_tasks::*;
 pub use join_prompt_connect::JOIN_PROMPT_TOOLS;

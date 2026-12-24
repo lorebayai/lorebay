@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use lorebay_core::{FilePreview, require_preview_browser};
 use lorebay_http::ApiTime;
 use lorebay_problem::ProblemDocument;
+use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -82,6 +83,8 @@ pub struct IssuedGrant {
     pub expires_at: DateTime<Utc>,
     pub preview: FilePreview,
     pub scripts: Option<&'static str>,
+    #[builder(default = None)]
+    pub tab_key: Option<Secret<String>>,
 }
 
 impl fmt::Debug for IssuedGrant {
@@ -93,6 +96,7 @@ impl fmt::Debug for IssuedGrant {
             .field("expires_at", &self.expires_at)
             .field("preview", &self.preview)
             .field("scripts", &self.scripts)
+            .field("tab_key", &self.tab_key)
             .finish()
     }
 }
@@ -165,6 +169,9 @@ struct IssuedGrantResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     scripts: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    tab_key: Option<Secret<String>>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -320,6 +327,7 @@ fn render_issue_item(item: IssueItem) -> IssueGrantItemResponse {
                 expires_at: ApiTime(grant.expires_at),
                 preview: PreviewResponse::from(grant.preview),
                 scripts: grant.scripts,
+                tab_key: grant.tab_key,
             }),
             refusal: None,
         },

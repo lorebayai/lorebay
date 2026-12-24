@@ -1,0 +1,235 @@
+use axum::Router;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Extension, Path, State};
+use axum::http::header::HeaderName;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use lorebay_core::{PreviewTab, PreviewTabRendition, read_preview_tab};
+use lorebay_http::ApiTime;
+
+use crate::live_mode::{list_header, single_header};
+use crate::preview_route::{hidden, not_found, refused};
+use crate::problems::ApiProblem;
+use crate::{GrantPurpose, LiveSettings, WebApiState, live_scripts_on};
+
+/// The tab page and its key-authenticated renewal route, with no other sign-in.
+pub fn preview_tab_routes<S: WebApiState>(settings: LiveSettings) -> Router<S> {
+    Router::new()
+        .route("/previews/{token}/tab", get(tab::<S>))
+        .route("/previews/{token}/tab/renewals", post(renew_tab::<S>))
+        .layer(Extension(settings))
+}
+
+async fn tab<S: WebApiState>(
+    State(state): State<S>,
+    Extension(settings): Extension<LiveSettings>,
+    asked: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Response, Response> {
+    let Path(token) = path.map_err(|_| refused())?;
+    let opened = state
+        .open_tab_grant(&token)
+        .await
+        .map_err(|error| ApiProblem::from(error).into_response())?
+        .ok_or_else(refused)?;
+    if opened.grant.purpose != GrantPurpose::Tab {
+        return Err(not_found());
+    }
+    let preview = read_preview_tab(
+        state.library(),
+        &opened.grant.caller,
+        opened.grant.version_id,
+    )
+    .await
+    .map_err(hidden)?
+    .ok_or_else(not_found)?;
+    let Some(base) = settings.preview_base.as_deref() else {
+        return Err(refused());
+    };
+    let ua = list_header(&asked, "sec-ch-ua");
+    let ua_platform = single_header(&asked, "sec-ch-ua-platform");
+    let scripts = live_scripts_on(true, ua.as_deref(), ua_platform);
+    let (state_attr, note_text) = if opened.lapsed {
+        ("lapsed", "")
+    } else {
+        tab_state(scripts, preview)
+    };
+    tab_response(
+        base,
+        &token,
+        &settings.tab_script_hash,
+        (state_attr, note_text),
+    )
+}
+
+fn tab_state(scripts: bool, preview: PreviewTab) -> (&'static str, &'static str) {
+    if scripts {
+        ("live", "")
+    } else {
+        match preview.scripts_off {
+            PreviewTabRendition::Ready if preview.is_page => (
+                "live",
+                "Scripts are off in this browser, so this page shows as it was saved.",
+            ),
+            PreviewTabRendition::Ready => ("live", ""),
+            PreviewTabRendition::Preparing => ("preparing", "Preparing preview"),
+            PreviewTabRendition::Failed => ("failed", "Preview failed"),
+        }
+    }
+}
+
+fn tab_response(
+    base: &str,
+    token: &str,
+    script_hash: &str,
+    (state_attr, note_text): (&str, &str),
+) -> Result<Response, Response> {
+    let csp = format!(
+        "default-src 'none'; script-src 'sha256-{script_hash}'; frame-src {base}previews/{token}/live; \
+         connect-src {base}previews/{token}/tab/renewals; frame-ancestors 'none'"
+    );
+    let csp = HeaderValue::from_str(&csp)
+        .map_err(|error| ApiProblem::internal(&error).into_response())?;
+    let html = format!(
+        "<!doctype html><meta charset=\"utf-8\"><title>Lorebay Preview</title>\
+         <body data-state=\"{state_attr}\"><p id=\"n\">{note_text}</p>\
+         <script>{TAB_SCRIPT}</script></body>"
+    );
+    let headers = [
+        (
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/html; charset=utf-8"),
+        ),
+        (header::CONTENT_LENGTH, HeaderValue::from(html.len())),
+        (header::CONTENT_SECURITY_POLICY, csp),
+        (
+            HeaderName::from_static("cross-origin-opener-policy"),
+            HeaderValue::from_static("same-origin"),
+        ),
+        (
+            header::VARY,
+            HeaderValue::from_static("Sec-CH-UA, Sec-CH-UA-Platform"),
+        ),
+    ];
+    Ok((headers, html).into_response())
+}
+
+async fn renew_tab<S: WebApiState>(
+    State(state): State<S>,
+    asked: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Response, Response> {
+    let Path(token) = path.map_err(|_| refused())?;
+    let key = single_header(&asked, "lorebay-tab-key")
+        .filter(|value| !value.is_empty())
+        .ok_or_else(refused)?;
+    let expires_at = state
+        .renew_tab_grant(&token, key)
+        .await
+        .map_err(hidden)?
+        .ok_or_else(refused)?;
+    let header = HeaderValue::from_str(&ApiTime(expires_at).wire_value())
+        .map_err(|error| ApiProblem::internal(&error).into_response())?;
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(HeaderName::from_static("lorebay-expires-at"), header)],
+    )
+        .into_response())
+}
+
+pub(crate) const TAB_SCRIPT: &str = r#"(() => {
+  const body = document.body;
+  const note = document.getElementById("n");
+  const state = body.dataset.state || "";
+  const storageKey = "lorebay:tab-key:" + location.pathname;
+  const hash = location.hash;
+  let key = hash.length > 1 ? hash.slice(1) : "";
+  if (hash) {
+    history.replaceState(null, "", location.pathname);
+    if (key) {
+      try { sessionStorage.setItem(storageKey, key); } catch {}
+    }
+  } else {
+    try { key = sessionStorage.getItem(storageKey) || ""; } catch { key = ""; }
+  }
+  document.documentElement.style.height = "100%";
+  body.style.margin = "0";
+  body.style.height = "100%";
+  body.style.display = "flex";
+  body.style.flexDirection = "column";
+  note.style.margin = "0";
+  note.style.fontFamily = "system-ui, sans-serif";
+  note.style.fontSize = "14px";
+  if (note.textContent) {
+    note.style.padding = "8px 12px";
+  } else {
+    note.style.display = "none";
+  }
+  let frame = null;
+  if (state === "live") {
+    frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.style.border = "0";
+    frame.style.width = "100%";
+    frame.style.flex = "1";
+    frame.style.minHeight = "0";
+    frame.style.display = "block";
+    let loaded = false;
+    frame.addEventListener("load", () => {
+      if (!loaded) {
+        loaded = true;
+        return;
+      }
+      if (frame) {
+        frame.remove();
+        frame = null;
+      }
+    });
+    frame.src = "live";
+    body.insertBefore(frame, note);
+  }
+  const showEnded = () => {
+    key = "";
+    try { sessionStorage.removeItem(storageKey); } catch {}
+    if (frame) {
+      frame.remove();
+      frame = null;
+    }
+    note.textContent = "This preview has ended. Open the file again in Lorebay.";
+    note.style.padding = "16px";
+    note.style.display = "block";
+  };
+  if (!key) {
+    if (state === "lapsed") showEnded();
+    return;
+  }
+  let timer = 0;
+  let renewing = false;
+  const renew = async () => {
+    if (renewing || !key) return;
+    renewing = true;
+    try {
+      const response = await fetch("tab/renewals", {
+        method: "POST",
+        headers: { "Lorebay-Tab-Key": key },
+        credentials: "omit",
+      });
+      if (response.status === 204) {
+        if (state === "preparing" || state === "lapsed") {
+          location.reload();
+        }
+      } else if (response.status === 403) {
+        clearInterval(timer);
+        showEnded();
+      }
+    } catch {} finally {
+      renewing = false;
+    }
+  };
+  timer = setInterval(renew, 30000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void renew();
+  });
+  if (state === "lapsed") void renew();
+})();"#;

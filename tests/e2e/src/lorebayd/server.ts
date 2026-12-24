@@ -307,6 +307,8 @@ export interface ServerOptions {
   /** The users file the daemon applies at each start. */
   readonly users: string;
   readonly databaseUrl: string;
+  readonly previewBase?: string;
+  readonly richPreviews?: boolean;
 }
 
 /** A started `lorebayd` with its own `@lorebay/app`. */
@@ -323,6 +325,7 @@ function serverConfig(
   options: ServerOptions,
   org: ServerOptions["org"],
   hashKey: string,
+  grantKey: string,
 ) {
   return {
     database_url: options.databaseUrl,
@@ -333,7 +336,15 @@ function serverConfig(
     internal_listen_address: options.at.internal,
     render_listen_address: options.at.render,
     web_process_url: `http://${options.at.webProcess}`,
-    bases: { web: options.at.web },
+    bases: options.previewBase
+      ? { web: options.at.web, previews: options.previewBase }
+      : { web: options.at.web },
+    ...(options.previewBase && {
+      previews: { grant_key: grantKey },
+    }),
+    ...(options.richPreviews && {
+      release: { rich_previews: true },
+    }),
     org,
     audit: true,
     telemetry: { log_format: "json" },
@@ -371,11 +382,16 @@ export async function startServerUntilClose(
   const config = join(folder, "lorebayd.json");
   // A restart that keeps the hash key keeps every session and sign-in the server issued.
   const hashKey = randomBytes(32).toString("hex");
+  const grantKey = randomBytes(32).toString("hex");
   const children: ServerProcess[] = [];
   const writeConfig = (org: ServerOptions["org"]) =>
-    writeFile(config, JSON.stringify(serverConfig(options, org, hashKey)), {
-      mode: 0o600,
-    });
+    writeFile(
+      config,
+      JSON.stringify(serverConfig(options, org, hashKey, grantKey)),
+      {
+        mode: 0o600,
+      },
+    );
   const startDaemon = async (log: string): Promise<ServerProcess> => {
     closing.throwIfAborted();
     const daemon = start(

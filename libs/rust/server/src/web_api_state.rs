@@ -14,9 +14,10 @@ use lorebay_http::KeyedWrite;
 use lorebay_problem::Problem;
 use lorebay_types::{Bases, Parts};
 use lorebay_web_api::{
-    ClientHints, GrantRequest, IssueItem, LiveSettings, OpenedGrant, RenewItem, UploadSlots,
-    WebApiState,
+    ClientHints, GrantRequest, IssueItem, LiveSettings, OpenedGrant, OpenedTab, RenewItem,
+    UploadSlots, WebApiState,
 };
+use sea_orm::prelude::DateTimeUtc;
 use serde_json::Value;
 
 use crate::AppState;
@@ -189,5 +190,20 @@ impl WebApiState for AppState {
         token: &'a str,
     ) -> BoxFuture<'a, anyhow::Result<Option<OpenedGrant>>> {
         Box::pin(self.web_api.preview_grants.open(token))
+    }
+
+    fn open_tab_grant<'a>(
+        &'a self,
+        token: &'a str,
+    ) -> BoxFuture<'a, anyhow::Result<Option<OpenedTab>>> {
+        Box::pin(self.web_api.preview_grants.open_tab(token))
+    }
+
+    fn renew_tab_grant<'a>(
+        &'a self,
+        token: &'a str,
+        tab_key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DateTimeUtc>, PreviewError>> {
+        Box::pin(self.web_api.preview_grants.renew_tab(token, tab_key))
     }
 }

@@ -6,30 +6,34 @@ use axum::http::header::{HeaderName, InvalidHeaderValue};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use lorebay_core::{
     PreviewError, PreviewPart, read_preview_live, read_preview_media, read_preview_rendition,
 };
 use lorebay_problem::ErrorCode;
-use lorebay_types::Bases;
+use lorebay_types::{Bases, Sha256};
 
 use crate::files::content::range;
 use crate::files::headers::range_headers;
 use crate::live_mode::{list_header, single_header};
 use crate::preview_grants::{GRANT_REFUSED_CODE, GRANT_REFUSED_DETAIL};
+use crate::preview_tab::TAB_SCRIPT;
 use crate::previews::refusal;
 use crate::problems::ApiProblem;
 use crate::{GrantPurpose, OpenedGrant, WebApiState, live_scripts_on};
 
-/// Settings `/previews/{token}/live` needs from the host's base URLs.
+/// Settings `/previews/{token}/live` and `/previews/{token}/tab` need from the host's base URLs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LiveSettings {
-    has_preview_base: bool,
+    pub(crate) preview_base: Option<String>,
+    pub(crate) tab_script_hash: String,
     scripts_on_csp: HeaderValue,
     scripts_off_csp: HeaderValue,
 }
 
 impl LiveSettings {
-    /// Builds the two live content policies from the configured bases.
+    /// Builds the live content policies and tab script hash from the configured bases.
     pub fn from_bases(bases: &Bases) -> Result<Self, InvalidHeaderValue> {
         let ancestors = match &bases.previews {
             Some(previews) => format!(
@@ -46,8 +50,11 @@ impl LiveSettings {
                  base-uri 'none'; webrtc 'block'; frame-ancestors {ancestors}"
             ))
         };
+        let mut digest = Sha256::new();
+        digest.update(TAB_SCRIPT.as_bytes());
         Ok(Self {
-            has_preview_base: bases.previews.is_some(),
+            preview_base: bases.previews.as_ref().map(|url| url.as_str().to_owned()),
+            tab_script_hash: BASE64_STANDARD.encode(digest.finish_bytes()),
             scripts_on_csp: policy("sandbox allow-scripts", "'unsafe-inline' 'unsafe-eval'")?,
             scripts_off_csp: policy("sandbox", "'none'")?,
         })
@@ -205,12 +212,12 @@ async fn live<S: WebApiState>(
     }
     let Path(token) = path.map_err(|_| refused())?;
     let grant = opened(&state, &token).await?;
-    if grant.purpose != GrantPurpose::Frame {
+    if !matches!(grant.purpose, GrantPurpose::Frame | GrantPurpose::Tab) {
         return Err(not_found());
     }
     let ua = list_header(&asked, "sec-ch-ua");
     let ua_platform = single_header(&asked, "sec-ch-ua-platform");
-    let scripts = live_scripts_on(settings.has_preview_base, ua.as_deref(), ua_platform);
+    let scripts = live_scripts_on(settings.preview_base.is_some(), ua.as_deref(), ua_platform);
     let document = read_preview_live(
         (state.library(), state.file_streams()),
         &grant.caller,
@@ -257,7 +264,7 @@ async fn opened<S: WebApiState>(state: &S, token: &str) -> Result<OpenedGrant, R
 }
 
 /// The address signs nobody in, so only this server's own faults say more than the 403.
-fn hidden(error: PreviewError) -> Response {
+pub(crate) fn hidden(error: PreviewError) -> Response {
     let response = refusal(error).into_response();
     if response.status().is_server_error() {
         response
@@ -266,10 +273,10 @@ fn hidden(error: PreviewError) -> Response {
     }
 }
 
-fn not_found() -> Response {
+pub(crate) fn not_found() -> Response {
     ApiProblem::not_found().into_response()
 }
 
-fn refused() -> Response {
+pub(crate) fn refused() -> Response {
     ApiProblem::new(GRANT_REFUSED, GRANT_REFUSED_DETAIL).into_response()
 }

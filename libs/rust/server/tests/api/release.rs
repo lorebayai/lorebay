@@ -964,7 +964,7 @@ async fn assert_public_previews(base: Option<&str>, overrides: Value) {
     ] {
         // The routes that serve images, media and live frames are checked below.
         if previews_released && surface == "previews"
-            || rich_released && matches!(suffix, "media" | "live")
+            || rich_released && matches!(suffix, "media" | "live" | "tab" | "tab/renewals")
         {
             continue;
         }
@@ -1057,16 +1057,105 @@ async fn assert_preview_http_ordering(
         }
     }
     assert_live_http_ordering(address, authority, prefix, rich_released).await;
-    let tab = format!("{prefix}/previews/invalid-token/tab");
-    let call = ("PATCH", tab.as_str(), Some("bad"), text, "invalid JSON");
-    let response = mounted_request_at(address, authority, call).await;
-    assert_preview_problem(&response, "rich_previews", None);
-    let response = mounted_request_at(address, authority, ("HEAD", &tab, None, "", "")).await;
-    assert!(response.starts_with("HTTP/1.1 501 "), "{response}");
-    assert_eq!(response.split_once("\r\n\r\n").unwrap().1, "");
+    assert_tab_http_ordering(address, authority, prefix, rich_released).await;
     let unknown = format!("{prefix}/previews/x");
     let response = mounted_request_at(address, authority, ("GET", &unknown, None, "", "")).await;
     mounted_body(&response, 404);
+}
+
+async fn assert_tab_http_ordering(
+    address: SocketAddr,
+    authority: &str,
+    prefix: &str,
+    rich_released: bool,
+) {
+    let text = "Content-Type: text/plain\r\n";
+    let ended = "This preview has ended. Open the file again in Lorebay.";
+    let policies = if prefix.is_empty() { 2 } else { 1 };
+    let cases = [
+        ("tab", "GET", "", "", 403, "previews.grant_refused", ended),
+        ("tab", "HEAD", "", "", 403, "", ""),
+        (
+            "tab",
+            "PATCH",
+            text,
+            "invalid JSON",
+            405,
+            "validation.method_not_allowed",
+            "This preview doesn't take PATCH.",
+        ),
+        (
+            "tab",
+            "GET",
+            text,
+            "x",
+            415,
+            "validation.unsupported_media_type",
+            "This call doesn't take text/plain.",
+        ),
+        (
+            "tab/renewals",
+            "POST",
+            "",
+            "",
+            403,
+            "previews.grant_refused",
+            ended,
+        ),
+        (
+            "tab/renewals",
+            "GET",
+            "",
+            "",
+            405,
+            "validation.method_not_allowed",
+            "This preview doesn't take GET.",
+        ),
+        (
+            "tab/renewals",
+            "POST",
+            text,
+            "x",
+            415,
+            "validation.unsupported_media_type",
+            "This call doesn't take text/plain.",
+        ),
+    ];
+    for (suffix, method, headers, body, status, code, detail) in cases {
+        let path = format!("{prefix}/previews/invalid-token/{suffix}");
+        let case = (path.as_str(), method, headers, body, status, code, detail);
+        assert_tab_ordering_case(address, authority, policies, rich_released, case).await;
+    }
+}
+
+async fn assert_tab_ordering_case(
+    address: SocketAddr,
+    authority: &str,
+    policies: usize,
+    rich_released: bool,
+    (path, method, headers, body, status, code, detail): (&str, &str, &str, &str, u16, &str, &str),
+) {
+    let call = (method, path, Some("bad"), headers, body);
+    let response = mounted_request_at(address, authority, call).await;
+    let expected_status = if rich_released { status } else { 501 };
+    let (head, sent) = response.split_once("\r\n\r\n").unwrap();
+    assert!(
+        head.starts_with(&format!("HTTP/1.1 {expected_status} ")),
+        "{response}"
+    );
+    assert_preview_headers(head, policies);
+    if method == "HEAD" {
+        assert_eq!(sent, "");
+        return;
+    }
+    let problem = mounted_body(&response, expected_status);
+    assert!(problem.get("exit_code").is_none(), "{response}");
+    if rich_released {
+        assert_eq!(problem["code"], code, "{response}");
+        if !detail.is_empty() {
+            assert_eq!(problem["detail"], detail, "{response}");
+        }
+    }
 }
 
 async fn assert_live_http_ordering(
