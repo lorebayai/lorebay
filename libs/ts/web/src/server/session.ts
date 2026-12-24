@@ -82,6 +82,7 @@ export async function acceptsSignIn(
     // A pending second step or a Host's rule refuses the read, not the sign-in.
     if (
       error instanceof WebApiError &&
+      error.kind === "problem" &&
       (error.status === 402 || error.status === 403)
     )
       return true;

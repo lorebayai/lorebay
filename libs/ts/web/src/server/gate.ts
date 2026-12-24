@@ -19,10 +19,10 @@ import { personalFrameMode } from "./frame-counts";
 import { pageNamespace, type PageNamespace } from "./namespace";
 import {
   acceptsSignIn,
-  endSessionOnRefusal,
   getViewer,
   refusesSignIn,
   requireViewer,
+  sessionRefusalAddress,
   type Viewer,
 } from "./session";
 import { readPageRoutes, redirectWithPageQuery } from "./page-routes";
@@ -36,6 +36,7 @@ const checkedPages: ReadonlySet<string> = new Set([
   "sign_up",
   "setup_link",
   "auth_confirm",
+  "second_step",
 ]);
 
 // One item is enough to learn whether the server takes the token, on any release of the web.
@@ -61,7 +62,11 @@ export async function isDeletedSignIn(): Promise<boolean> {
 async function requireAcceptedViewer(address: string): Promise<Viewer> {
   const viewer = await requireViewer(address);
   await readSignIn().catch((error: unknown) => {
-    if (refusesSignIn(error)) endSessionOnRefusal(error, address);
+    if (!refusesSignIn(error)) return;
+    const next = sessionRefusalAddress(host.bases, error, address);
+    // Redirecting a page to itself would loop; it draws its notice instead.
+    if (next && next.pathname !== returnAddress(host.bases, address).pathname)
+      redirect(next.href);
   });
   return viewer;
 }
