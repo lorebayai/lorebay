@@ -851,7 +851,7 @@ fn task_result_schema() -> Value {
                         "kind":{"type":"string", "enum":["note", "watch_for"], "default":"note"},
                         "text":{"type":"string", "minLength":1},
                         "if_happens":{"type":"string", "minLength":1},
-                        "passage":{"type":"object","properties":{"file":{"type":"string","format":"uuid"},"version":{"type":"integer","minimum":1},"lines":{"type":"object","properties":{"start":{"type":"integer","minimum":1},"end":{"type":"integer","minimum":1}},"required":["start","end"],"additionalProperties":false},"quote":{"type":"string","minLength":1,"maxLength":300}},"required":["file","quote"],"additionalProperties":false}
+                        "passage":{"type":"object","properties":{"file":{"type":"string","format":"uuid"},"version":{"type":"integer","minimum":1,"maximum":i64::MAX},"lines":{"type":"object","properties":{"start":{"type":"integer","minimum":1,"maximum":i64::MAX},"end":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["start","end"],"additionalProperties":false},"quote":{"type":"string","minLength":1,"maxLength":300}},"required":["file","quote"],"additionalProperties":false}
                     },
                     "required":["text"],
                     "additionalProperties":false

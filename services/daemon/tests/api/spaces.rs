@@ -1331,12 +1331,24 @@ async fn assert_stale_live_tools(server: &Server, person: &Value, path: &str, cl
 }
 
 #[tokio::test]
-async fn create_space_without_slug_gives_fallback_for_non_latin_name() {
+async fn create_space_without_slug_refuses_non_latin_name_for_person() {
     let server = Server::start().await;
     let person = server.tokens().await;
-    let first = create_space(&server, &person, "春のキャンペーン").await;
-    let second = create_space(&server, &person, "日本語").await;
-    assert_eq!(first["slug"], "space");
-    assert_eq!(second["slug"], "space-2");
+    let response = request(
+        &server,
+        &person,
+        Method::POST,
+        &namespace_path("/spaces"),
+        json!({"name": "春のキャンペーン"}),
+    )
+    .await;
+    let problem = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "slug");
+    assert_eq!(problem["errors"][0]["code"], "required");
     server.stop().await;
 }

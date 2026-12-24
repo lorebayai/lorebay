@@ -1227,7 +1227,10 @@ fn parse_passage(value: &Value) -> Result<NotePassageInput, ToolError> {
         .and_then(Value::as_str)
         .ok_or_else(ToolError::internal)?
         .to_owned();
-    let version = object.get("version").and_then(Value::as_i64);
+    let version = object
+        .get("version")
+        .map(|value| value.as_i64().ok_or_else(ToolError::internal))
+        .transpose()?;
     let (start, end) = match object.get("lines") {
         Some(value) => {
             let lines = value.as_object().ok_or_else(ToolError::internal)?;

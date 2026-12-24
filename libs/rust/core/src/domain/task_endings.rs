@@ -168,6 +168,12 @@ pub async fn finish_task(
     finish_active_task(write, caller, task, input).await
 }
 
+impl TaskFinishInput {
+    pub fn validate(&self) -> Result<(), TaskError> {
+        validate_finish_input(self)
+    }
+}
+
 fn validate_finish_input(input: &TaskFinishInput) -> Result<(), TaskError> {
     if (input.review.is_some() || input.reviewer.is_some())
         && !matches!(input.ending, TaskEnding::Done)

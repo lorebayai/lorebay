@@ -355,7 +355,7 @@ pub(crate) async fn live_archived_space(
 #[derive(Clone, Debug)]
 pub struct NewSpace {
     name: String,
-    // None when a name sets no slug; claim_new_space_slug picks `space` or `space-2`.
+    // None only for an agent's create whose name sets no slug.
     slug: Option<String>,
     agent_ok: bool,
     agent_role: SpaceRole,
@@ -366,15 +366,8 @@ impl NewSpace {
     /// A new space has no About line; `change_space` sets one.
     pub fn new(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
         validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
-        let slug = match slug {
-            Some(slug) => Some(checked_slug(slug)?),
-            None => match slug_from_name(&name) {
-                Ok(slug) => Some(slug),
-                Err(SpaceInputError::SlugRequired) => None,
-                Err(error) => return Err(error),
-            },
-        };
-        Ok(Self::with_slug(name, slug))
+        let slug = slug.map_or_else(|| slug_from_name(&name), checked_slug)?;
+        Ok(Self::with_slug(name, Some(slug)))
     }
 
     /// As `new`, but never refuses a name that sets no slug: the space takes `space` or the next free one.

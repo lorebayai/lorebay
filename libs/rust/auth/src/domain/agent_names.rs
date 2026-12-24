@@ -42,18 +42,26 @@ pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
     )))
 }
 
-/// Picks the sign-in's tool name when valid and unreserved, else `fallback` when usable.
+/// Picks the sign-in's tool name when valid, unreserved, and not held by another tool,
+/// else `fallback`. Returns `Err` with the names that collided with another tool.
 pub(crate) async fn choose_default_agent_name<C: ConnectionTrait>(
     connection: &C,
-    tenant: Uuid,
-    vendor_name: &str,
-    fallback: &str,
-) -> Result<Option<String>, DbErr> {
+    (tenant, vendor_name, fallback): (Uuid, &str, &str),
+    other_vendor_keys: &HashSet<String>,
+) -> Result<Result<String, Vec<String>>, DbErr> {
     let reserved = reserved_keys(connection, tenant).await?;
-    Ok([vendor_name.trim(), fallback.trim()]
-        .into_iter()
-        .find(|name| usable_default_name(name, &reserved))
-        .map(str::to_owned))
+    let mut collided = Vec::new();
+    for candidate in [vendor_name.trim(), fallback.trim()] {
+        if !usable_default_name(candidate, &reserved) {
+            continue;
+        }
+        if other_vendor_keys.contains(&candidate.to_lowercase()) {
+            collided.push(candidate.to_owned());
+            continue;
+        }
+        return Ok(Ok(candidate.to_owned()));
+    }
+    Ok(Err(collided))
 }
 
 async fn reserved_keys<C: ConnectionTrait>(

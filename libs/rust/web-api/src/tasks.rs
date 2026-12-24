@@ -227,13 +227,17 @@ pub(crate) struct OpenNoteRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NotePassageRequest {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
+    #[schema(required = true, nullable = false)]
     file: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
     version: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
     lines: Option<PassageLinesRequest>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
+    #[schema(required = true, nullable = false)]
     quote: Option<String>,
 }
 
@@ -241,9 +245,11 @@ pub(crate) struct NotePassageRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PassageLinesRequest {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
+    #[schema(required = true, nullable = false)]
     start: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
+    #[schema(required = true, nullable = false)]
     end: Option<i64>,
 }
 
@@ -2612,6 +2618,7 @@ pub(crate) async fn change<S: WebApiState>(
     ApiJson(request): ApiJson<ChangeTaskRequest>,
 ) -> Result<Json<TaskWriteResponse>, ApiProblem> {
     let mut changes: TaskChanges = request.clone().try_into()?;
+    changes.validate()?;
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
         "PATCH",
@@ -2664,13 +2671,20 @@ async fn resolve_passages_if_fresh<S: WebApiState>(
     target: TaskTarget<'_>,
     result: Option<&mut TaskResultInput>,
 ) -> Result<(), ApiProblem> {
-    if let Some(result) = result
+    if let Some(result) = result.filter(|result| result.needs_passage_lookup())
         && find_repeat::<ApiProblem>(state.library(), call)
             .await?
             .is_none()
     {
         let streams = state.file_streams();
-        resolve_result_passages(state.library(), streams, call.caller, target, result).await?;
+        resolve_result_passages(
+            (state.library(), streams),
+            call.caller,
+            call.operation,
+            target,
+            result,
+        )
+        .await?;
     }
     Ok(())
 }
@@ -2968,6 +2982,7 @@ pub(crate) async fn finish<S: WebApiState>(
     ApiJson(request): ApiJson<FinishTaskRequest>,
 ) -> Result<Json<TaskWriteResponse>, ApiProblem> {
     let mut changes: TaskFinishInput = request.clone().try_into()?;
+    changes.validate()?;
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
         "POST",

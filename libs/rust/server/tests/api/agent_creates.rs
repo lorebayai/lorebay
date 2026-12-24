@@ -190,12 +190,49 @@ async fn create_space_without_agent_name_mints_tool_name_and_fallback_slug() {
     let body = json!({"name": "春のキャンペーン", "idempotency_key": key});
     let first = mcp_tool_call(public, &tool, "create_space", body.clone()).await;
     let repeat = mcp_tool_call(public, &tool, "create_space", body).await;
+    let second = mcp_tool_call(public, &tool, "create_space", json!({"name": "日本語"})).await;
 
     assert!(first.contains(r#""slug":"space""#), "{first}");
     assert!(first.contains(r#""name":"Research tool""#), "{first}");
     assert!(first.contains(r#""existing":false"#), "{first}");
     assert!(repeat.contains(r#""existing":false"#), "{repeat}");
     assert!(repeat.contains(r#""slug":"space""#), "{repeat}");
+    assert!(second.contains(r#""slug":"space-2""#), "{second}");
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn create_space_without_agent_name_skips_cross_vendor_tool_name() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let spaces = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", spaces),
+        &alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    let path = format!("{spaces}/team/join-prompt?tool=other");
+    let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    let first = oauth_agent_connection((public, internal), &alice, &prompt, "Vendor A").await;
+    let code = prompt["join_code"].as_str().unwrap();
+    let space = prompt["space"]["id"].as_str().unwrap();
+    join_space_agent(public, &first, space, ("Vendor B", code, 200)).await;
+    let second = oauth_agent_connection((public, internal), &alice, &prompt, "Vendor B").await;
+
+    let created = mcp_tool_call(public, &second, "create_space", json!({"name": "Ops"})).await;
+
+    assert!(created.contains(r#""name":"Agent""#), "{created}");
 
     serving.abort();
     let _ = serving.await;

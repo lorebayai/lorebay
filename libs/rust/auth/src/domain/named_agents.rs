@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt::{self, Debug, Formatter};
 use std::slice::from_ref;
 use std::time::SystemTime;
@@ -16,7 +17,7 @@ use lorebay_core::{
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
-    RecordedOutcome, RequestDigest, RouteCall, claim_write, find_outcome,
+    RecordedOutcome, RequestDigest, RouteCall, claim_write,
 };
 use lorebay_messages::message;
 use lorebay_types::{Secret, unix_millis};
@@ -1064,33 +1065,22 @@ pub async fn create_space_for_agent(
     }
 }
 
-/// The caller as its sign-in's one agent, or `None` when it carries none; several are refused.
+/// The caller as its sign-in's one agent, for a create that names none; with none or several it is refused.
 pub async fn sole_carried_caller(
     state: &AuthState,
     caller: &Caller,
-) -> Result<Option<Caller>, NamedAgentError> {
+) -> Result<Caller, NamedAgentError> {
     let (_, connection) = discover_agent_caller(state, caller).await?;
     let carried = read_carried_agents(state, &connection).await?;
     match carried_creator(&carried, None) {
-        Some(agent) => Ok(Some(acting_as(caller, agent))),
-        None if carried.is_empty() => Ok(None),
+        Some(agent) => Ok(acting_as(caller, agent)),
         None => Err(no_creator(&carried, None)),
     }
 }
 
-/// Whether the sign-in key already recorded a space create (with matching digest).
-pub async fn has_named_space_repeat(
-    state: &AuthState,
-    keyed: &KeyedWrite,
-) -> Result<bool, NamedAgentError> {
-    let transaction = lorebay_database::begin_read(state.database.connection()).await?;
-    let found = find_outcome(&transaction, keyed).await?;
-    transaction.commit().await?;
-    Ok(found.is_some())
-}
-
-/// Creates a space for a sign-in that omits `agent_name`, picking a default name when it carries none.
-pub async fn create_space_with_default_agent(
+/// Creates a space for a sign-in that omits `agent_name`, atomically using its selected or sole
+/// carried agent, or picking a default name when it carries none.
+pub async fn create_space_without_agent_name(
     state: &AuthState,
     caller: &Caller,
     input: NewSpace,
@@ -1415,10 +1405,7 @@ async fn run_named_create(
     if let Some(outcome) = recorded {
         return replay_named_create(write, (current_caller, connection), &outcome).await;
     }
-    let creator = carried_creator(&carried, name);
-    if creator.is_none() && !carried.is_empty() {
-        return Err(no_creator(&carried, name).into());
-    }
+    let creator = select_creator(current_caller, &carried, name)?;
     if let Some(agent) = creator {
         let acting = acting_as(current_caller, agent);
         let found = own_space_named(write.transaction(), &acting, input.name()).await?;
@@ -1466,6 +1453,11 @@ async fn replay_named_create(
     let [space_id, agent_id] = outcome.result_ids[..] else {
         return Err(NamedAgentError::NotFound.into());
     };
+    if let Some(selected) = &current_caller.agent
+        && selected.id != agent_id.to_string()
+    {
+        return Err(NamedAgentError::AgentsDisagree.into());
+    }
     let agent_id = agent_id.to_string();
     let agent = locked_live_agent(write.transaction(), connection, &agent_id).await?;
     write.finish_without_record();
@@ -1525,6 +1517,27 @@ async fn live_carried_agents(
     Ok(carried)
 }
 
+fn select_creator<'a>(
+    caller: &Caller,
+    carried: &'a [agent::Model],
+    name: Option<&str>,
+) -> Result<Option<&'a agent::Model>, NamedAgentError> {
+    let creator = match (name, &caller.agent) {
+        (None, Some(selected)) => {
+            return carried
+                .iter()
+                .find(|agent| agent.id.to_string() == selected.id)
+                .map(Some)
+                .ok_or(NamedAgentError::NotFound);
+        }
+        _ => carried_creator(carried, name),
+    };
+    if creator.is_none() && !carried.is_empty() {
+        return Err(no_creator(carried, name));
+    }
+    Ok(creator)
+}
+
 /// The carried agent a create acts as: the one of exactly this name, or the only one.
 fn carried_creator<'a>(
     carried: &'a [agent::Model],
@@ -1566,6 +1579,7 @@ async fn name_default_agent(
     now: i64,
 ) -> Result<(agent::Model, bool), NamedAgentError> {
     let tenant = require_stored_id(&connection.tenant_id)?;
+    let sponsor = require_stored_id(&connection.person_id)?;
     let account = require_stored_id(&connection.account_id)?;
     let sign_in = rows
         .iter()
@@ -1580,9 +1594,31 @@ async fn name_default_agent(
     let fallback = message!(messages, "auth-default-agent-name")
         .render(&locale)
         .unwrap_or_else(|| "Agent".to_owned());
-    let chosen = choose_default_agent_name(transaction, tenant, &sign_in.vendor_name, &fallback)
+    let other_vendor_keys: HashSet<String> = AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .in_sponsor(tenant, sponsor)
         .await?
-        .ok_or_else(|| no_creator(&[], None))?;
+        .into_iter()
+        .filter(|agent| !same_vendor(agent, sign_in))
+        .map(|agent| agent.name_key)
+        .collect();
+    let chosen = match choose_default_agent_name(
+        transaction,
+        (tenant, &sign_in.vendor_name, &fallback),
+        &other_vendor_keys,
+    )
+    .await?
+    {
+        Ok(chosen) => chosen,
+        Err(collided) if collided.is_empty() => return Err(no_creator(&[], None)),
+        Err(collided) => {
+            return Err(NamedAgentError::NotNamed(format!(
+                "Couldn't pick a default agent name because {} belongs to another tool. Create the space again with a different agent_name.",
+                collided.join(" and ")
+            )));
+        }
+    };
     name_first_agent(transaction, connection, rows, (&chosen, now)).await
 }
 

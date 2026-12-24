@@ -3,8 +3,8 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use super::{
-    DecisionInput, DecisionItem, OpenNote, OpenNoteInput, OpenNoteKind, ResultConfidence,
-    ResultDeliverable, ResultSection, TaskError, VerifiedItem, VerifiedItemInput,
+    DecisionInput, DecisionItem, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
+    ResultConfidence, ResultDeliverable, ResultSection, TaskError, VerifiedItem, VerifiedItemInput,
     empty_sections_for, validate_nonempty_no_nul,
 };
 
@@ -187,6 +187,15 @@ impl TaskResultInput {
         &mut self.open
     }
 
+    /// Whether any open note carries a passage whose line numbers must be looked up.
+    pub fn needs_passage_lookup(&self) -> bool {
+        self.open.iter().any(|note| {
+            note.passage
+                .as_ref()
+                .is_some_and(|passage| passage.start.is_none() || passage.end.is_none())
+        })
+    }
+
     pub(super) fn into_draft(self) -> TaskResultDraft {
         TaskResultDraft {
             headline: self.headline,
@@ -239,51 +248,55 @@ fn validate_draft_items(draft: &TaskResultDraft) -> Result<(), TaskError> {
             validate_nonempty_no_nul(if_happens, "result.open")?;
         }
         if let Some(passage) = &note.passage {
-            if note.kind == OpenNoteKind::WatchFor {
-                return Err(TaskError::Validation {
-                    field: "result.open",
-                    code: "invalid",
-                    detail: "Send passage only on notes.".into(),
-                });
-            }
-            if passage.version.is_some_and(|version| version < 1) {
-                return Err(TaskError::Validation {
-                    field: "result.open",
-                    code: "invalid",
-                    detail: "A passage's version and lines count from 1.".into(),
-                });
-            }
-            match (passage.start, passage.end) {
-                (Some(start), Some(end)) => {
-                    if start < 1 || end < 1 {
-                        return Err(TaskError::Validation {
-                            field: "result.open",
-                            code: "invalid",
-                            detail: "A passage's version and lines count from 1.".into(),
-                        });
-                    }
-                    if start > end {
-                        return Err(TaskError::Validation {
-                            field: "result.open",
-                            code: "invalid",
-                            detail: "A passage's lines.start must not be past its lines.end."
-                                .into(),
-                        });
-                    }
-                }
-                (None, None) => {}
-                _ => {
-                    return Err(TaskError::Validation {
-                        field: "result.open",
-                        code: "invalid",
-                        detail: "Send both lines.start and lines.end, or leave lines out.".into(),
-                    });
-                }
-            }
-            validate_nonempty_no_nul(&passage.file, "result.open")?;
+            validate_note_passage(note, passage)?;
         }
     }
     Ok(())
+}
+
+fn validate_note_passage(
+    note: &OpenNoteInput,
+    passage: &NotePassageInput,
+) -> Result<(), TaskError> {
+    if note.kind == OpenNoteKind::WatchFor {
+        return Err(TaskError::Validation {
+            field: "result.open",
+            code: "invalid",
+            detail: "Send passage only on notes.".into(),
+        });
+    }
+    if passage.version.is_some_and(|version| version < 1) {
+        return Err(TaskError::Validation {
+            field: "result.open",
+            code: "invalid",
+            detail: "A passage's version and lines count from 1.".into(),
+        });
+    }
+    match (passage.start, passage.end) {
+        (Some(start), Some(end)) if start < 1 || end < 1 => {
+            return Err(TaskError::Validation {
+                field: "result.open",
+                code: "invalid",
+                detail: "A passage's version and lines count from 1.".into(),
+            });
+        }
+        (Some(start), Some(end)) if start > end => {
+            return Err(TaskError::Validation {
+                field: "result.open",
+                code: "invalid",
+                detail: "A passage's lines.start must not be past its lines.end.".into(),
+            });
+        }
+        (Some(_), Some(_)) | (None, None) => {}
+        _ => {
+            return Err(TaskError::Validation {
+                field: "result.open",
+                code: "invalid",
+                detail: "Send both lines.start and lines.end, or leave lines out.".into(),
+            });
+        }
+    }
+    validate_nonempty_no_nul(&passage.file, "result.open")
 }
 
 impl TaskReason {

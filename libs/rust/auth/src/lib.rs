@@ -25,9 +25,9 @@ pub use domain::{
     named_agents::{
         AgentControl, JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session,
         create_space_as_named, create_space_for_agent, create_space_key,
-        create_space_with_default_agent, decide_hand_off, disconnect_agent,
-        disconnect_agent_for_sponsor, disconnect_sign_in, has_named_space_repeat, join_space,
-        join_space_key, named_space_key, sole_carried_caller,
+        create_space_without_agent_name, decide_hand_off, disconnect_agent,
+        disconnect_agent_for_sponsor, disconnect_sign_in, join_space, join_space_key,
+        named_space_key, sole_carried_caller,
     },
     password::hash_password,
     people_admin::{OrgPersonChange, change_org_person_checked_in, change_org_person_in},

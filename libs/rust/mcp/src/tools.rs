@@ -305,13 +305,20 @@ async fn resolve_if_fresh(
     (arguments, operation): (&Arguments, WriteOperation),
     result: Option<&mut lorebay_core::TaskResultInput>,
 ) -> Result<(), ToolError> {
-    let Some(result) = result else {
+    let Some(result) = result.filter(|result| result.needs_passage_lookup()) else {
         return Ok(());
     };
     let task_id = arguments.string("task_id")?;
     let call = arguments.write_call(caller, operation, target(&task_id));
     if find_repeat::<ToolError>(state, &call).await?.is_none() {
-        resolve_result_passages(state, streams, caller, target(&task_id), result).await?;
+        resolve_result_passages(
+            (state, streams),
+            caller,
+            operation,
+            target(&task_id),
+            result,
+        )
+        .await?;
     }
     Ok(())
 }
@@ -323,6 +330,7 @@ async fn change(
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
     let mut changes = arguments.change_task()?;
+    changes.validate()?;
     let call = (arguments, WriteOperation::ChangeTask);
     resolve_if_fresh((state, streams), caller, call, changes.result.as_mut()).await?;
     let read = write_task(
@@ -345,6 +353,7 @@ async fn finish(
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
     let mut input = arguments.finish_task()?;
+    input.validate()?;
     let call = (arguments, WriteOperation::FinishTask);
     resolve_if_fresh((state, streams), caller, call, input.result.as_mut()).await?;
     let read = write_task(

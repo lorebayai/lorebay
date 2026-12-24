@@ -416,3 +416,120 @@ async fn change_task_refuses_ambiguous_passage_quote_without_writing() {
     assert_eq!(read(&server, &person, &task_key(1)).await, baseline);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn change_task_refuses_same_line_repeated_quote_with_singular_line() {
+    let (server, _person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Same line repeat").await;
+    let file = upload_deliverable(
+        &server,
+        &agent,
+        &task,
+        ("requested", "dup.md", "ab ab\ncd\n"),
+    )
+    .await;
+    let problem = call_error(
+        &server,
+        &agent,
+        "change_task",
+        json!({
+            "task_id": task["task_id"],
+            "result": {
+                "headline": "Should not save",
+                "open": [{
+                    "kind": "note",
+                    "text": "Repeated on one line",
+                    "passage": {"file": file["id"], "quote": "ab"}
+                }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(problem["code"], "task.passage_ambiguous");
+    let detail = problem["detail"].as_str().unwrap();
+    assert!(detail.contains("(line 1)"), "{detail}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finish_task_validates_ending_before_passage_lookup() {
+    let (server, _person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Validate first").await;
+    let file = upload_deliverable(&server, &agent, &task, ("requested", "faq.md", "a\n")).await;
+    let problem = call_error(
+        &server,
+        &agent,
+        "finish_task",
+        json!({
+            "task_id": task["task_id"],
+            "state": "failed",
+            "reason": "Stopped",
+            "review": true,
+            "result": {
+                "headline": "Partial",
+                "open": [{
+                    "kind": "note",
+                    "text": "Missing",
+                    "passage": {"file": file["id"], "quote": "absent"}
+                }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(problem["code"], "validation.failed");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn change_task_refuses_null_passage_version_and_lines_over_web_api() {
+    let (server, _person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Null passage fields").await;
+    let file = upload_deliverable(&server, &agent, &task, ("requested", "faq.md", "a\n")).await;
+    for passage in [
+        json!({"file": file["id"], "version": null, "quote": "a"}),
+        json!({"file": file["id"], "lines": null, "quote": "a"}),
+    ] {
+        let response = request(
+            &server,
+            &agent,
+            Method::PATCH,
+            &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
+            json!({"result": {"headline": "Draft", "open": [{"kind": "note", "text": "Bad", "passage": passage}]}}),
+        )
+        .await;
+        assert_problem(response, StatusCode::BAD_REQUEST, "validation.malformed").await;
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finish_task_resolves_passage_quote_past_one_megabyte() {
+    let (server, _person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Large file quote").await;
+    let mut content = "x".repeat(1_000_010);
+    content.push_str("\nTail: 99\n");
+    let file = upload_deliverable(&server, &agent, &task, ("requested", "big.txt", &content)).await;
+    let finished = call(
+        &server,
+        &agent,
+        "finish_task",
+        json!({
+            "task_id": task["task_id"],
+            "state": "done",
+            "result": {
+                "headline": "Found past 1 MB",
+                "open": [{
+                    "kind": "note",
+                    "text": "Tail value",
+                    "passage": {"file": file["id"], "quote": "Tail: 99"}
+                }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(
+        finished["result"]["open"][0]["passage"]["lines"],
+        json!({"start": 2, "end": 2})
+    );
+    server.stop().await;
+}
