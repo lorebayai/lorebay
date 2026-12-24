@@ -93,7 +93,43 @@ export type Task = {
   unopened?: boolean;
   /** Finished before the days Done keeps a task. */
   pastDone?: boolean;
+  /** The task this one was planned under. */
+  parentId?: string;
 };
+
+/** How folded away a group is, from rows shown to hidden. */
+const folding: Record<TaskGroup, number> = {
+  waiting: 0,
+  review: 0,
+  failed: 0,
+  returned: 0,
+  working: 0,
+  planned: 1,
+  done: 2,
+  canceled: 3,
+};
+
+// A sub-task that needs a person stays in its own group, as does a result nobody has opened.
+const staysInGroup = new Set<TaskGroup>([
+  "waiting",
+  "review",
+  "failed",
+  "returned",
+]);
+
+/** The rows to draw under each parent, keyed by the parent's ID. */
+export function subtaskRows(tasks: readonly Task[]) {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const under = new Map<string, Task[]>();
+  for (const task of tasks) {
+    const parent = task.parentId ? byId.get(task.parentId) : undefined;
+    if (!parent || task.unopened || staysInGroup.has(task.group)) continue;
+    // Never hide a row inside a group that is folded further than its own.
+    if (folding[parent.group] > folding[task.group]) continue;
+    under.set(parent.id, [...(under.get(parent.id) ?? []), task]);
+  }
+  return under;
+}
 
 export function resultKind(
   file?: string,

@@ -176,6 +176,7 @@ export function taskRow(
     group,
     ...rowAgent(summary),
     sponsor: summary.person,
+    parentId: summary.parent?.task_id,
     version: summary.attempt,
     blocker: blockedWords(summary),
     ...fields,

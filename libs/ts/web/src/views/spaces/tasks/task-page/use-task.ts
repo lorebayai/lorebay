@@ -58,6 +58,7 @@ import type {
   FailedContent,
   NowContent,
   PlannedContent,
+  TaskReference,
 } from "./views";
 
 export type { ResultVerdict as Verdict } from "../../requests/waiting-on-you/result-verdict";
@@ -320,6 +321,7 @@ export interface TaskPageViewProps extends SceneNavigation {
     canceled?: CanceledContent;
     delivered?: DeliveredContent;
     planned?: PlannedContent;
+    subtasks?: { items: readonly TaskReference[]; more?: string };
     history?: readonly HistoryChapter[];
   };
   navigate: (href: string) => void;

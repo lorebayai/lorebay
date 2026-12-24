@@ -321,6 +321,14 @@ function TasksListScenario({
             }
           : task,
       );
+    if (state === "subtasks") {
+      const parent = initial.find(({ key }) => key === "T-67")?.id;
+      return initial.map((task) =>
+        ["T-22", "T-43", "T-68", "T-44"].includes(task.key)
+          ? { ...task, parentId: parent }
+          : task,
+      );
+    }
     return state === "accept"
       ? initial.map((task) =>
           task.key === "T-19"

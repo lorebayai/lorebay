@@ -9,6 +9,7 @@ import {
   NowView,
   outlineChapter,
   PlannedView,
+  Subtasks,
 } from "./views";
 import css from "./page.module.css";
 
@@ -36,6 +37,7 @@ export function TaskBody({
     return (
       <>
         <ResultPage view={view} />
+        <Subtasks view={view} />
         {view.historyRequest && <TaskHistory view={view} />}
       </>
     );
@@ -54,6 +56,7 @@ export function TaskBody({
   return (
     <>
       {body}
+      {view.tab !== "details" && !filesShown && <Subtasks view={view} />}
       {kind === "canceled" && view.tab !== "details" && !filesShown && (
         <ResultComments view={view} />
       )}

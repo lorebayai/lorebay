@@ -23,6 +23,17 @@ Harbor’s latest interview-email checkpoint leads one block with its progress, 
 
 Story: Task page, working.
 
+## Sub-tasks
+
+A task lists the tasks planned under it below its work, each with its title,
+state and agent, if any, open ones first, then a line such as “and 2 more”. A
+sub-task's facts name the task it is part of.
+
+- Working · sub-tasks
+- Working · sub-tasks on a phone
+- Planned · sub-task
+- Planned · sub-task on a phone
+
 ## Task page, waiting on a person
 
 Harbor asks Elena when to send the launch email. Waiting on you gives the answer on the same card. A wait on Miles appears in status.

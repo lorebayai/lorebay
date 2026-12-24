@@ -80,8 +80,9 @@ type Draft = {
     }
 );
 
-type TaskReference = Reference & {
-  agent: string;
+export type TaskReference = Reference & {
+  /** Absent while nobody has the task. */
+  agent?: string;
   harness?: string;
   state: string;
 };
@@ -154,7 +155,7 @@ export type CanceledContent = {
   /** Markdown. */
   result?: string;
   at?: number;
-  replacement?: TaskReference;
+  replacement?: TaskReference & { agent: string };
   partial?: string;
   sideEffect?: string;
   followUpPrompt?: string;
@@ -995,14 +996,42 @@ export function DeliveredWork({
 function TaskReferenceRow({ item }: { item: TaskReference }) {
   return (
     <Link href={item.href} className={css.dependency}>
-      <Mark name={item.agent} size="md" />
+      {item.agent ? (
+        <Mark name={item.agent} size="md" />
+      ) : (
+        <span className={css.noAgent} aria-hidden="true" />
+      )}
       <span>
         <strong>{item.label}</strong>
         <small>
-          {item.state} · <Name name={item.agent} harness={item.harness} />
+          {item.state}
+          {item.agent && (
+            <>
+              {" · "}
+              <Name name={item.agent} harness={item.harness} />
+            </>
+          )}
         </small>
       </span>
     </Link>
+  );
+}
+
+export function Subtasks({ view }: { view: TaskView }) {
+  const { subtasks } = view.content;
+  if (!subtasks) return null;
+  return (
+    <section
+      className={css.subtasks}
+      data-phone={view.phone || undefined}
+      aria-label="Sub-tasks"
+    >
+      <p>Sub-tasks</p>
+      {subtasks.items.map((item) => (
+        <TaskReferenceRow key={item.href + item.label} item={item} />
+      ))}
+      {subtasks.more && <small>{subtasks.more}</small>}
+    </section>
   );
 }
 

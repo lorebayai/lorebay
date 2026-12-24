@@ -85,6 +85,7 @@ import { ReviewTaskFold, TaskFold } from "./task-fold";
 import {
   groupNames,
   order,
+  subtaskRows,
   type Task,
   type TaskGroup,
   type TaskResultBinding,
@@ -784,6 +785,10 @@ function ScopedTasksList(props: TasksListViewProps) {
       : tasks
     : orderedTasks(tasks, address, reader, readerId);
   const folded = ordered.filter(({ key }) => foldedResults.includes(key));
+  const under = subtaskRows(
+    ordered.filter(({ key }) => !foldedResults.includes(key)),
+  );
+  const nested = new Set([...under.values()].flat());
   const groupCounts = order.flatMap((key) => {
     const loaded = (served ? tasks : ordered).filter(
       ({ group }) => group === key,
@@ -847,7 +852,27 @@ function ScopedTasksList(props: TasksListViewProps) {
     onAddress({ ...address, record: undefined });
     requestAnimationFrame(() => origin.current?.focus({ preventScroll: true }));
   }
-  function row(task: Task) {
+  function row(task: Task): ReactNode {
+    const subtasks = under.get(task.id);
+    if (!subtasks) return taskRecordRow(task);
+    return (
+      <div key={task.key}>
+        {taskRecordRow(task)}
+        <div className={css.subtasks}>
+          <TaskFold
+            label={
+              subtasks.length === 1
+                ? "1 sub-task"
+                : `${String(subtasks.length)} sub-tasks`
+            }
+          >
+            {subtasks.map(row)}
+          </TaskFold>
+        </div>
+      </div>
+    );
+  }
+  function taskRecordRow(task: Task) {
     return (
       <Row
         key={task.key}
@@ -1170,12 +1195,19 @@ function ScopedTasksList(props: TasksListViewProps) {
   ]);
   const groups = order.map((key) => {
     const items = ordered.filter(
-      ({ group, key: id }) =>
-        group === key && (!foldedGroup || !foldedResults.includes(id)),
+      (task) =>
+        task.group === key &&
+        !nested.has(task) &&
+        (!foldedGroup || !foldedResults.includes(task.key)),
     );
     const [first] = items;
     if (!first && !(key === "review" && foldedGroup)) return null;
-    const total = served?.counts[key];
+    const inGroup = served?.counts[key];
+    // The group's heading counts the rows under it, not those drawn under a parent elsewhere.
+    const total =
+      inGroup === undefined
+        ? undefined
+        : inGroup - [...nested].filter((task) => task.group === key).length;
     const count = Math.max(total ?? 0, items.length);
     const paging = {
       rows: items,
