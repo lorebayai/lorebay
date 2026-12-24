@@ -1,9 +1,10 @@
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    Caller, LibraryState, MAX_PAGE_SIZE, PageOptions, PersonRequestError, PersonRequestListItem,
-    PersonRequestStatus, RequestAsker, RequestWords, WaitingRequestFilters, list_waiting_requests,
-    namespace_name, namespace_slugs_in, notification_names_in, space_address,
+    ACHIEVEMENT_REQUESTS_SURFACE, AchievementCheck, Caller, GoalTextPart, LibraryState,
+    MAX_PAGE_SIZE, PageOptions, PersonRequestError, PersonRequestListItem, PersonRequestStatus,
+    RequestAsker, RequestWords, WaitingRequestFilters, list_waiting_requests, namespace_name,
+    namespace_slugs_in, notification_names_in, space_address,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
@@ -46,6 +47,11 @@ impl ServerDigestSections {
         let namespace = namespace_name(caller.tenant_kind, name).name;
         let slug = slugs.remove(&ask.tenant_id).unwrap_or_default();
         let mut waiting = self.waiting(&caller).await?;
+        // With the surface off, nobody can answer an Achievement request left open.
+        let released = &self.library.settings().released;
+        let answerable = released.contains(ACHIEVEMENT_REQUESTS_SURFACE);
+        waiting
+            .retain(|item| answerable || !matches!(item.words, Some(RequestWords::Achievement(_))));
         // Blocking first, then by when the asker needs an answer, then the oldest.
         waiting.sort_by_key(|item| (!item.blocking, item.due.is_none(), item.due, item.asked_at));
         Ok(waiting
@@ -174,6 +180,9 @@ fn asked(item: &PersonRequestListItem) -> (String, Option<String>) {
         return ("asks to join".into(), None);
     }
     match &item.words {
+        Some(RequestWords::Achievement(words)) => {
+            ("asks to confirm".into(), Some(wordings(&words.checks)))
+        }
         Some(RequestWords::Approval(words)) => {
             ("asks to approve".into(), Some(words.action.clone()))
         }
@@ -196,4 +205,15 @@ fn asked(item: &PersonRequestListItem) -> (String, Option<String>) {
         ),
         None => ("asks".into(), None),
     }
+}
+
+fn wordings(checks: &[AchievementCheck]) -> String {
+    let worded = |check: &AchievementCheck| {
+        let parts = check.wording.parts.iter().map(|part| match part {
+            GoalTextPart::Inferred { inferred } => inferred.as_str(),
+            GoalTextPart::Quoted { quoted, .. } => quoted.as_str(),
+        });
+        parts.collect::<String>()
+    };
+    checks.iter().map(worded).collect::<Vec<_>>().join("; ")
 }
