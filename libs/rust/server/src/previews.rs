@@ -11,14 +11,15 @@ use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use lorebay_auth::{WEB_API_SURFACE, bearer};
-use lorebay_core::{PREVIEWS_SURFACE, read_render_source};
+use lorebay_core::{PREVIEWS_SURFACE, RICH_PREVIEWS_SURFACE, read_render_source};
 use lorebay_database::RetentionRule;
 use lorebay_http::{
     ProblemResponse, ProblemSettings, RouteLimits, apply_limits, apply_problems,
     feature_unsupported, method_not_allowed, server_internal,
 };
 use lorebay_problem::{ErrorCode, ExitCodes, Problem};
-use lorebay_web_api::{WebApiState, preview_image_routes};
+use lorebay_types::Surface;
+use lorebay_web_api::{WebApiState, preview_image_routes, preview_media_routes};
 use uuid::Uuid;
 
 use crate::AppState;
@@ -52,15 +53,22 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
         .route("/previews/{token}/pages/{n}/strip", any(unsupported))
         // TODO(#589): serve preview sprites.
         .route("/previews/{token}/sprite", any(unsupported))
-        // TODO(#589): serve preview media.
-        .route("/previews/{token}/media", any(rich_unsupported))
         // TODO(#589): serve live previews.
         .route("/previews/{token}/live", any(rich_unsupported))
         // TODO(#589): serve preview tabs.
         .route("/previews/{token}/tab", any(rich_unsupported))
         // TODO(#589): renew preview tabs.
         .route("/previews/{token}/tab/renewals", any(rich_unsupported))
-        .merge(image_routes(state));
+        .merge(grant_routes(
+            state,
+            preview_image_routes(),
+            PREVIEWS_SURFACE,
+        ))
+        .merge(grant_routes(
+            state,
+            preview_media_routes(),
+            RICH_PREVIEWS_SURFACE,
+        ));
     let routes = apply_problems(
         routes,
         ProblemSettings::builder()
@@ -94,12 +102,12 @@ const PREVIEW_HEADERS: [(HeaderName, &str); 4] = [
     ),
 ];
 
-fn image_routes(state: &AppState) -> Router<AppState> {
+/// Routes a grant's token opens, with the refusals they share, closed while `surface` isn't released.
+fn grant_routes(state: &AppState, routes: Router<AppState>, surface: Surface) -> Router<AppState> {
     // No media type is listed, so any body is refused.
     let limits = RouteLimits::builder().media_types(Vec::new()).build();
-    let routes =
-        apply_limits(preview_image_routes(), limits).method_not_allowed_fallback(method_refused);
-    gate(routes, state, PREVIEWS_SURFACE, None)
+    let routes = apply_limits(routes, limits).method_not_allowed_fallback(method_refused);
+    gate(routes, state, surface, None)
 }
 
 /// The bytes of the version one render attempt reads, for the sidecar holding that attempt's grant.
