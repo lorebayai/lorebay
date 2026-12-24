@@ -554,7 +554,7 @@ impl McpServer {
 fn introduction(state: &LibraryState) -> String {
     let web = state.settings().web_base.trim_end_matches('/');
     format!(
-        "{LOREBAY_INTRODUCTION}\n\nNo tool adds or removes people, changes a role, renames a space or changes who can find it. When your person asks for one of these, give them the page that does it, not an approval, which changes nothing: {web}/<organization>/<space>/members for a space's people and their roles, {web}/<organization>/<space>/settings for its name and who can find it, and {web}/<organization>/settings/members for the organization's people."
+        "{LOREBAY_INTRODUCTION}\n\nNo tool adds or removes people or changes a role. When your person asks for one of these, give them the page that does it, not an approval, which changes nothing: {web}/<organization>/<space>/members for a space's people and their roles, and {web}/<organization>/settings/members for the organization's people."
     )
 }
 

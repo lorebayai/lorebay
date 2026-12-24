@@ -19,9 +19,8 @@ Lorebay server doesn't support <feature>.", say that sentence as written and
 never work around it.
 
 When your person asks for a change no tool makes, such as adding or removing
-people, changing a role, renaming a space or changing who can find it, give them
-the web address of the page that does it (Lorebay's introduction names them),
-not an approval, which changes nothing.
+people or changing a role, give them the web address of the page that does it
+(Lorebay's introduction names them), not an approval, which changes nothing.
 
 Never use the person's sign-in or personal token, on the CLI or anywhere else.
 Run the `lorebay` CLI only while `lorebay status` names you as the agent;
