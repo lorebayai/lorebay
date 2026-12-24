@@ -1126,7 +1126,7 @@ export function knowledgeSample(state: string) {
   ].includes(state);
   const contributor = state === "contributor";
   const readOnly = state === "readonly" || state === "offline";
-  const empty = ["empty", "empty-connect"].includes(state);
+  const empty = ["empty", "empty-connect", "empty-proposed"].includes(state);
   const waiting =
     !empty &&
     ![
@@ -1510,6 +1510,13 @@ const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
 const elenaReviewer = { kind: "person" as const, ...approvers.elena };
 
 export function initialDecisions(state: string): Record<string, Decision> {
+  if (state === "can-also-decide") return { "r34-users": { kind: "approved" } };
+  if (state === "one-left")
+    return {
+      "r34-users": { kind: "approved" },
+      "r34-phone": { kind: "approved" },
+      "r15-rule": { kind: "approved", revision: "1" },
+    };
   if (state === "review-mixed")
     return { "r34-name": { kind: "declined", reason: "Not needed" } };
   if (state === "proposal-comments-decided-viewer")
@@ -1541,6 +1548,14 @@ export function reviewFixture(state: string) {
         state === "proposal-comments-viewer"
           ? [...otherChanges, { entryId: "crew-plan-limits", hours: 3 }]
           : otherChanges,
+      hiddenRules: 0,
+      opening: { viewed: [] },
+    };
+  if (state === "empty-proposed")
+    return {
+      queue: [newEntry],
+      initial: undefined,
+      others: [],
       hiddenRules: 0,
       opening: { viewed: [] },
     };

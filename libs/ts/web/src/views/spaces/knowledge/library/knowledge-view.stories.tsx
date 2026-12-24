@@ -48,6 +48,14 @@ export const OthersPhone: Story = {
   ...story("others", true),
   name: "Waiting on others on a phone",
 };
+export const OneChangeLeft: Story = {
+  ...story("one-left"),
+  name: "One change left",
+};
+export const OneChangeLeftPhone: Story = {
+  ...story("one-left", true),
+  name: "One change left on a phone",
+};
 export const Quiet: Story = { ...story("quiet"), name: "Nothing waiting" };
 export const QuietPhone: Story = {
   ...story("quiet", true),
@@ -68,6 +76,14 @@ export const EmptyConnect: Story = {
 export const EmptyConnectPhone: Story = {
   ...story("empty-connect", true),
   name: "Empty space · connect your tool on a phone",
+};
+export const EmptyProposed: Story = {
+  ...story("empty-proposed"),
+  name: "Empty, with a proposed change",
+};
+export const EmptyProposedPhone: Story = {
+  ...story("empty-proposed", true),
+  name: "Empty, with a proposed change on a phone",
 };
 export const Busy: Story = { ...story("busy"), name: "Loading" };
 export const BusyPhone: Story = {

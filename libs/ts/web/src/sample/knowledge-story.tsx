@@ -277,7 +277,9 @@ function KnowledgeScenario({
   const [first] = shown;
   const count = shown.reduce((sum, row) => sum + row.count, 0);
   const waiting: Waiting | undefined =
-    first && all.some(({ waitingChanges }) => waitingChanges)
+    first &&
+    (state === "empty-proposed" ||
+      all.some(({ waitingChanges }) => waitingChanges))
       ? {
           actor: first.proposal.agent,
           harness: first.proposal.harness,
