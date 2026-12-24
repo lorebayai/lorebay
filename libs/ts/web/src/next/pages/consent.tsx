@@ -51,8 +51,9 @@ function consentTool(
   { tool, data_terms }: SignInRequest,
   request: Authorization | string,
 ): ConsentTool {
-  const uri =
-    typeof request === "string" ? null : URL.parse(request.redirect_uri);
+  const address =
+    typeof request === "string" ? tool.redirect_uri : request.redirect_uri;
+  const uri = address ? URL.parse(address) : null;
   const local =
     uri &&
     (!["https:", "http:"].includes(uri.protocol) ||
