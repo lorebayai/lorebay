@@ -347,7 +347,7 @@ async fn require_export_permission(
     Err(CallerError::Refused(Refusal {
         kind: RefusalKind::Rule,
         code: "access.role_not_allowed",
-        sentence,
+        sentence: sentence.into(),
         members: Default::default(),
     })
     .into())

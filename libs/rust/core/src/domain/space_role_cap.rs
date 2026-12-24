@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use lorebay_messages::Message;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::json;
@@ -97,7 +98,7 @@ pub struct CappedSpacePreview {
 pub struct SpaceRoleCapPreview {
     pub person_name: String,
     pub spaces: Vec<CappedSpacePreview>,
-    pub lines: Vec<String>,
+    pub lines: Vec<Message>,
     pub refusal: Option<Refusal>,
 }
 

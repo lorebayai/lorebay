@@ -37,6 +37,7 @@ pub struct HostCatalogs {
 pub struct Catalogs {
     pub(crate) catalogs: Vec<&'static Catalog>,
     pub(crate) offered: Vec<Locale>,
+    pub(crate) default: Option<Locale>,
 }
 
 impl File {
@@ -143,6 +144,7 @@ impl Catalogs {
         Self {
             catalogs: [&[&messages::MESSAGES], catalogs].concat(),
             offered,
+            default: None,
         }
     }
 
