@@ -616,10 +616,11 @@ async fn lock_batch_tasks(
     Ok(batches)
 }
 
-/// Whether the write stales the entry's other batches: a delete, or a taken-back approval.
+/// Whether the write sweeps the entry's other batches: a delete, a promote-to-Rule, or a taken-back approval.
 fn sweeps_entry(operation: WriteOperation, child: &proposal::Model) -> bool {
     operation == WriteOperation::NotMeKnowledge
-        || (operation == WriteOperation::ApprovePersonRequest && child.action == "delete")
+        || (operation == WriteOperation::ApprovePersonRequest
+            && (child.action == "delete" || child.new_rule == Some(true)))
 }
 
 /// The batches a sweep of the entry may settle: with an open proposal on it, or a held Not me.
@@ -1066,8 +1067,18 @@ async fn apply_bound_proposal(
         }
         spent_step_up = true;
     }
+    let before_rule = entry.rule;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let entry = apply_person_request(write.transaction(), caller, model, entry).await?;
+    if !before_rule && entry.rule {
+        super::knowledge_rules::pass_pending_rule_parents(
+            write,
+            &caller.tenant_id,
+            &entry,
+            Some(parent.id),
+        )
+        .await?;
+    }
     if model.action == "delete" {
         stale_open_proposals(
             write,

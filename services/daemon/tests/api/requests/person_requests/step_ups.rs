@@ -714,3 +714,65 @@ async fn step_up_off_returns_501_and_short_links_off_proposes_legacy() {
     assert!(say.contains("Rule changes can't be approved here yet"), "{say}");
     no_links.server.stop().await;
 }
+
+#[tokio::test]
+async fn approving_promote_to_rule_reroutes_pending_contributor_request() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let target = seed(&team.server, &team.sam, "Shared guide").await;
+    tasks::space_member(&team.server, &team.sam, Method::PATCH, "admin").await;
+    let mut non_rule = Value::Null;
+    for index in 0..2 {
+        let task = tasks::create(&team.server, &team.juno, "team", &format!("Edit {index}")).await;
+        let candidate = call(
+            &team.server,
+            &team.juno,
+            "propose_knowledge",
+            json!({
+                "task_id": task["task_id"],
+                "action": "change",
+                "target_entry_id": target["id"],
+                "version": 1,
+                "summary": format!("Summary {index}"),
+                "rationale": "Improve summary"
+            }),
+        )
+        .await;
+        if candidate["waits_on"]["name"] == "bob" {
+            non_rule = candidate;
+            break;
+        }
+    }
+    assert_eq!(non_rule["waits_on"]["name"], "bob");
+    tasks::space_member(&team.server, &team.sam, Method::PATCH, "contributor").await;
+
+    let rule_task = tasks::create(&team.server, &team.harbor, "team", "Promote guide").await;
+    let rule_req = call(
+        &team.server,
+        &team.harbor,
+        "propose_knowledge",
+        json!({
+            "task_id": rule_task["task_id"],
+            "action": "change",
+            "target_entry_id": target["id"],
+            "version": 1,
+            "rule": true,
+            "rationale": "Promote to rule"
+        }),
+    )
+    .await;
+    let web = create_password_session_ok(&team.server, DEVICE_A).await;
+    create_step_up_ok(&team.server, &web, &rule_req, 0).await;
+    body(
+        web_approve(&team.server, &web, &rule_req, 0, None).await,
+        StatusCode::OK,
+    )
+    .await;
+
+    let rerouted = read(&team.server, &team.sam, non_rule["id"].as_str().unwrap()).await;
+    assert_eq!(rerouted["waits_on"]["name"], TEST_USERNAME);
+    assert_eq!(
+        rerouted["proposals"][0]["decisions"][0]["requires_step_up"],
+        true
+    );
+    team.server.stop().await;
+}
