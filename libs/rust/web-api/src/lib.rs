@@ -7,12 +7,15 @@ pub use feed::feed_routes;
 pub use figures::figure_routes;
 pub use files::{UploadSlots, routes as file_routes};
 pub use home::home_routes;
+pub use live_mode::live_scripts_on;
 pub use openapi::openapi;
 pub use pins::pin_routes;
 pub use preview_grants::{
-    GrantPurpose, GrantRefusal, GrantRequest, IssueItem, IssuedGrant, RenewItem,
+    ClientHints, GrantPurpose, GrantRefusal, GrantRequest, IssueItem, IssuedGrant, RenewItem,
 };
-pub use preview_route::{preview_image_routes, preview_media_routes};
+pub use preview_route::{
+    LiveSettings, preview_image_routes, preview_live_routes, preview_media_routes,
+};
 pub use previews::preview_routes;
 pub use routes::*;
 pub use search::search_routes;
@@ -32,6 +35,7 @@ mod goals;
 mod home;
 mod idempotency;
 mod knowledge;
+mod live_mode;
 mod namespaces;
 mod nullable;
 mod openapi;

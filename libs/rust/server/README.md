@@ -59,7 +59,7 @@ moon run root:entities-check-server
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base |
 | `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
-| `bases.previews` | None | Base for `/previews/…` paths; omission uses the web base. `{token}/still/{width}`, `/display`, `/pages/{n}[/strip]` and `/sprite` serve a grant's images (501 with `previews` off) and `{token}/media` its video or audio (501 with `rich_previews` off), other paths answer 501 |
+| `bases.previews` | None | Separate-domain base for `/previews/…` paths; omission uses the web base, and sharing another base's origin refuses start. `{token}/still/{width}`, `/display`, `/pages/{n}[/strip]` and `/sprite` serve a grant's images (501 with `previews` off), and `/media` and `/live` its media and isolated frame (501 with `rich_previews` off); `/tab` paths answer 501 |
 | `users_file`, `server_admins` | None, `[]` | Optional YAML or JSON users file; without one, the default store keeps accounts in the database. With one, each start joins or promotes each `server_admins` username, which the file must hold, as an org admin, and demotes no one |
 | `help_email` | None | Email address for help, given by discovery to anyone who reaches the server; the web's "Email us" writes to it and isn't shown without it. Any other value refuses start |
 | `org.name`, `org.slug` | `Our organization`, `team` | Name and slug of the bootstrap org |

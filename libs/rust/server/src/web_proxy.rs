@@ -69,7 +69,6 @@ impl WebProxy {
             web_path: bases.web.path().trim_end_matches('/').to_owned(),
             native_paths: [&bases.api, &bases.mcp]
                 .into_iter()
-                .chain(bases.previews.iter())
                 .filter(|base| base.origin() == bases.web.origin())
                 .map(|base| base.path().trim_end_matches('/').to_owned())
                 .chain(["/.well-known/oauth-protected-resource".to_owned()])
