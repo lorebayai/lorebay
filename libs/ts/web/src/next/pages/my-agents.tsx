@@ -59,6 +59,7 @@ async function readJoinControl(
       prompt: answer.prompt,
       mcpAddress: answer.mcp_address,
       connectedTool: answer.connected_tool,
+      pluginRequest: answer.plugin_request,
     };
   } catch (error) {
     endSessionOnRefusal(error, address);
