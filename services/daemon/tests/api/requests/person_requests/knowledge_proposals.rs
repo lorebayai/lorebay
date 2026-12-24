@@ -198,10 +198,9 @@ async fn propose_and_revise_repeats_say_nobody_can_approve_rule_change() {
     let guide = seed(&server, &owner, "guides/alpha").await;
     let change = json!({"action":"change","version":1,"target_key":guide["key"],"rule":true});
     let path = submit_path();
-    let proposed = repeat_says_unapprovable(&server, &owner, &path, batch(change)).await;
-    let parent = &proposed["requests"][0];
+    let parent = repeat_says_unapprovable(&server, &owner, &path, batch(change)).await;
     let path = format!("{}/revisions", by_key(parent["key"].as_str().unwrap()));
-    let revision = json!({"proposal_id":parent["proposal_ids"][0],"summary":"Sharper"});
+    let revision = json!({"proposal_id":parent["proposals"][0]["id"],"summary":"Sharper"});
     repeat_says_unapprovable(&server, &owner, &path, revision).await;
     server.stop().await;
 }
@@ -220,10 +219,7 @@ async fn repeat_says_unapprovable(
     let again = idempotency::send(server, tokens, call, input).await;
     let again = body(again, StatusCode::CREATED).await;
     for answer in [&first, &again] {
-        let said = answer
-            .get("requests")
-            .map_or(answer, |requests| &requests[0]);
-        let say = said["say"].as_str().unwrap_or_default();
+        let say = answer["say"].as_str().unwrap_or_default();
         assert!(
             say.starts_with("Nobody can approve a Rule change"),
             "{answer}"

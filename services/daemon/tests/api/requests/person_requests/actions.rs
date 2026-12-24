@@ -1,7 +1,7 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use super::helpers::{body, requests_path};
+use super::helpers::{body, read, requests_path};
 use crate::helpers::{
     Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call, create_space,
     list_page, login, namespace_path, request, two_people,
@@ -97,7 +97,8 @@ async fn decline_request_repeat_gives_no_link_when_approval_is_open_again() {
     let relayed = json!({"quote":"No."});
     let decline = (Method::POST, path.as_str());
     let sent = (relayed.clone(), None);
-    let (declined, key) = replay(&server, &agent, decline, sent, StatusCode::OK).await;
+    let (_, key) = replay(&server, &agent, decline, sent, StatusCode::OK).await;
+    let declined = read(&server, &alice, id).await;
     let not_me = format!("{}/{id}/not-me", requests_path());
     let taken = json!({"decision":declined["resolution"]["not_me"]["decision"]});
     let response = request(&server, &alice, Method::POST, &not_me, taken).await;
