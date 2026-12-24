@@ -250,13 +250,10 @@ pub(crate) async fn create_step_up(
 }
 
 fn prepare_step_up_write(
-    outcome: Result<Option<StepUp>, StepUpWriteExit>,
+    outcome: Result<PreparedWrite<StepUpResult>, StepUpWriteExit>,
 ) -> Result<PreparedWrite<StepUpResult>, StepUpError> {
     match outcome {
-        Ok(Some(step_up)) => Ok(PreparedWrite::empty(StepUpResult::Created(step_up))),
-        Ok(None) => Err(StepUpError::Internal(anyhow::anyhow!(
-            "step-up write returned empty"
-        ))),
+        Ok(prepared) => Ok(prepared),
         Err(StepUpWriteExit::Replay(id)) => Ok(PreparedWrite::empty(StepUpResult::Replay(id))),
         Err(StepUpWriteExit::Error(error)) => Err(error),
     }
@@ -302,7 +299,7 @@ async fn write_step_up_in(
     transaction: &sea_orm::DatabaseTransaction,
     (account, lib_caller, request_id): (SignedInAccount, &lorebay_core::Caller, Uuid),
     (input, keyed, checked): (&StepUpInput, Option<&KeyedWrite>, Option<CheckedPassword>),
-) -> Result<Option<StepUp>, StepUpWriteExit> {
+) -> Result<PreparedWrite<StepUpResult>, StepUpWriteExit> {
     let run = claim_step_up_write(transaction, keyed).await?;
     if let Some(checked) = checked {
         require_same_password(state, transaction, checked.id, checked.age)
@@ -326,19 +323,25 @@ async fn write_step_up_in(
             .map_err(StepUpError::from)
         })
         .await?;
-    let created = write_outcome.value;
     if checked.is_none() {
-        consume_request_link(state, transaction, account.session_id, &created.link_token).await?;
+        consume_request_link(
+            state,
+            transaction,
+            account.session_id,
+            &write_outcome.value.link_token,
+        )
+        .await?;
     }
     if let Some(run) = run {
-        let id = Uuid::parse_str(&created.step_up.id).map_err(anyhow::Error::from)?;
+        let id = Uuid::parse_str(&write_outcome.value.step_up.id).map_err(anyhow::Error::from)?;
         let outcome = RecordedOutcome::builder()
             .status(201_u16)
             .result_ids(vec![id])
             .build();
         run.record(transaction, &outcome).await?;
     }
-    Ok(Some(created.step_up))
+    let step_up = write_outcome.value.step_up.clone();
+    Ok(PreparedWrite::from(write_outcome).with_value(StepUpResult::Created(step_up)))
 }
 
 async fn claim_step_up_write(

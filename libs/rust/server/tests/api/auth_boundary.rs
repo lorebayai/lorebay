@@ -13,13 +13,16 @@ use axum::response::Response;
 use axum::routing::get;
 use lorebay_auth::{
     AccountStore, AuthState, Identity, OrgTenant, TokenVerifier, UsersFileAccounts,
-    WEB_API_SURFACE, begin_org_write, caller_resolver, delete_account, token_verifier,
+    WEB_API_SURFACE, begin_org_write, caller_resolver, delete_account, step_up_routes,
+    token_verifier,
 };
 use lorebay_core::{
-    Caller, NewSpace, OperationWriteRecord, PersonDetails, RecordRef, Refs, SpaceRole,
-    TenantDetails, TenantError, TenantKind, TenantSlug, WriteOperation, WriteScope, add_person,
-    change_tenant, create_space_as_owner, delete_tenant, people_in_tenant, read_role,
-    resolve_space,
+    Caller, DisplayNameChange, KnowledgeChanges, KnowledgeTarget, KnowledgeWriteOutcome,
+    NewKnowledgeEntry, NewSpace, OperationWriteRecord, OrgRole, PersonDetails,
+    PersonRequestContent, PersonRequestSource, RecordRef, Refs, SpaceRole, SubmittedPersonRequest,
+    TenantDetails, TenantError, TenantKind, TenantSlug, VersionedKnowledgeTarget, WriteOperation,
+    WriteScope, add_person, change_tenant, create_knowledge_entry, create_space_as_owner,
+    delete_tenant, people_in_tenant, read_role, resolve_space, submit_person_requests,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_http::{ClientIp, ListenerKind, ProblemSettings, RateLimitStore, apply_problems};
@@ -55,8 +58,9 @@ use uuid::Uuid;
 use crate::STARTUP_TIMEOUT;
 use crate::helpers::{
     Commit, Fixture, RecordingAccountMap, Records, TestUsersFileAccountMap, WriteBoundary,
-    host_job, observed_library, public_listener, recording_library, rollback_library, sign_in_with,
-    users_file_builder, wait_for_database_lock_waiters, write_users_file,
+    host_job, observed_library, public_listener, recording_library,
+    recording_library_with_settings, rollback_library, sign_in_with, users_file_builder,
+    wait_for_database_lock_waiters, write_users_file,
 };
 
 use crate::helpers::{browser_session, cli_credentials, network_cli_credentials};
@@ -506,6 +510,112 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
     .await
     .unwrap();
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn create_step_up_forwards_operation_record_to_host_adapter() {
+    let fixture = Fixture::new().await;
+    with_auth(&fixture, async |mut auth, _| {
+        let mut settings = auth.library.settings().clone();
+        settings.decision_pages.step_up = true;
+        let records = Records::default();
+        auth.library =
+            recording_library_with_settings(settings, &auth.database, records.clone()).await?;
+        let submitted = seed_rule_proposal(&auth).await?;
+        let session = sign_in_session(&auth).await?;
+        let bearer = session["access_token"].as_str().context("missing session")?;
+        records.lock().unwrap().clear();
+        let payload = json!({
+            "request": submitted.person_request.details.id,
+            "decision": "approve",
+            "proposal": submitted.proposal_ids[0],
+            "hash": submitted.person_request.details.proposals[0].hash,
+            "password": PASSWORD,
+        });
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/namespaces/team/step-ups")
+            .extension(ListenerKind::Internal)
+            .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
+            .extension(ClientIp([127, 0, 0, 1].into()))
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {bearer}"))
+            .body(Body::from(payload.to_string()))?;
+        let resp = step_up_routes().with_state(auth).oneshot(req).await?;
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let committed: Vec<_> = records.lock().unwrap().iter().flatten().cloned().collect();
+        assert!(
+            committed
+                .iter()
+                .any(|record| record.operation == WriteOperation::CreateStepUp),
+            "expected CreateStepUp record, got {committed:?}"
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+    fixture.close().await;
+}
+
+async fn seed_rule_proposal(auth: &AuthState) -> Result<SubmittedPersonRequest> {
+    let tenant = auth.org_tenant.get().context("missing org")?.to_owned();
+    let alice = people_in_tenant(auth.database.connection(), &tenant)
+        .await?
+        .remove(0);
+    let caller = Caller {
+        sign_in_device: None,
+        account_id: None,
+        person_id: alice.id,
+        person_sign_in_id: None,
+        tenant_id: tenant,
+        agent: None,
+        agent_sign_in_id: None,
+        agent_session_key: None,
+        channel: None,
+        tenant_kind: TenantKind::Org,
+        org_role: Some(OrgRole::Member),
+    };
+    let space =
+        create_space_as_owner(&auth.library, &caller, NewSpace::new("Team".into(), None)?).await?;
+    let outcome = auth
+        .library
+        .run_write(async |write| {
+            create_knowledge_entry(
+                write,
+                &caller,
+                &space.id,
+                NewKnowledgeEntry::new("guide.md".into(), None, "Guide".into(), "Body".into())?,
+            )
+            .await
+        })
+        .await?;
+    let KnowledgeWriteOutcome::Direct(created) = outcome else {
+        anyhow::bail!("expected direct knowledge entry creation");
+    };
+    let target = KnowledgeTarget::new(None, Some(created.entry.key))?;
+    Ok(auth
+        .library
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &caller,
+                PersonRequestSource::Space(&space.id),
+                vec![PersonRequestContent::Change {
+                    target: VersionedKnowledgeTarget::new(target, 1)?,
+                    changes: KnowledgeChanges::new(
+                        None,
+                        DisplayNameChange::Keep,
+                        None,
+                        None,
+                        Some(true),
+                    )?,
+                    rationale: None,
+                }],
+            )
+            .await
+        })
+        .await?
+        .remove(0))
 }
 
 async fn assert_resolved_people(
