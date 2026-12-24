@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use aws_lc_rs::rand::fill;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
