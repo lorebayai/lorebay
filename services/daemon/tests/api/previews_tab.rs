@@ -349,6 +349,7 @@ fn assert_tab_headers(headers: &HeaderMap, token: &str) {
     assert_eq!(headers["cross-origin-opener-policy"], "same-origin");
     assert_eq!(headers["vary"], "Sec-CH-UA, Sec-CH-UA-Platform");
     let csp = headers["content-security-policy"].to_str().unwrap();
+    assert!(csp.starts_with("default-src 'none';"), "{csp}");
     assert!(
         csp.contains(&format!("frame-src {PREVIEW_BASE}/previews/{token}/live")),
         "{csp}"
