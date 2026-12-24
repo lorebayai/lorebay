@@ -408,6 +408,20 @@ pub(super) fn format_goal_dropped(
     format_goal_notice(row, lookups, "goal_dropped")
 }
 
+pub(super) fn format_goal_achieved(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    format_goal_notice(row, lookups, "goal_achieved")
+}
+
+pub(super) fn format_goal_not_yet(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    format_goal_notice(row, lookups, "goal_not_yet")
+}
+
 pub(super) fn format_check_flipped(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
@@ -499,19 +513,26 @@ fn format_goal_notice(
     let task_key = task.map(|task| format_key(KeyKind::Task, task.number));
     let address = goal_web_address(lookups, goal.space_id, &goal_key);
     let words = if lookups.audience == RequestAudience::SharedChannel {
-        let what = if kind == "goal_changed" {
-            "A goal changed"
-        } else {
-            "A goal was dropped"
+        let what = match kind {
+            "goal_achieved" => "A goal was achieved",
+            "goal_changed" => "A goal changed",
+            "goal_not_yet" => "A goal isn't achieved yet",
+            _ => "A goal was dropped",
         };
         format!("{what} · open in Lorebay: {address}")
     } else {
         let actor = person_name(lookups.names, row.actor_person_id);
-        if kind == "goal_changed" {
-            let version = row.version.unwrap_or(goal.terms_version);
-            changed_words(&goal_key, task_key.as_deref(), &actor, version)
-        } else {
-            dropped_words(goal, &goal_key, task_key.as_deref(), &actor)
+        match kind {
+            "goal_achieved" => achieved_words(&goal_key, task_key.as_deref(), &actor),
+            "goal_changed" => {
+                let version = row.version.unwrap_or(goal.terms_version);
+                changed_words(&goal_key, task_key.as_deref(), &actor, version)
+            }
+            "goal_not_yet" => {
+                let request = lookups.requests.get(&row.request_id?)?;
+                not_yet_words(&goal_key, request.resolution_text.as_deref()?, &actor)
+            }
+            _ => dropped_words(goal, &goal_key, task_key.as_deref(), &actor),
         }
     };
     let task_id = task.map(|task| encode_task_id(task.random_id));
@@ -527,6 +548,20 @@ fn changed_words(goal_key: &str, task_key: Option<&str>, actor: &str, version: i
     let with_task = task_key.map_or_else(String::new, |key| format!(" with {key}"));
     format!(
         "{goal_key} is at terms v{version} now, changed by {actor}. Read {goal_key} before you go on{with_task}."
+    )
+}
+
+fn achieved_words(goal_key: &str, task_key: Option<&str>, actor: &str) -> String {
+    let next = task_key.map_or_else(
+        || "Stop working on it".to_owned(),
+        |task| format!("Finish or cancel {task}"),
+    );
+    format!("{actor} confirmed {goal_key} achieved. {next}; nothing new is filed under {goal_key}.")
+}
+
+fn not_yet_words(goal_key: &str, reason: &str, actor: &str) -> String {
+    format!(
+        "{actor} said not yet on {goal_key}: '{reason}'. Keep working on it and record a finding when it's ready."
     )
 }
 

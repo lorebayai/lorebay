@@ -25,10 +25,11 @@ use crate::domain::request_notifications::{QuestionKey, question_key};
 use crate::domain::short_links::{LinkKind, request_short_link, short_link_address};
 use crate::encode_task_id;
 use crate::entity::{
-    change_card as card, indexed_change as change, member, space_knowledge as knowledge,
-    space_knowledge_proposal as proposal, space_knowledge_version as version,
-    space_person as person, space_person_request as request, space_request_relay as relay,
-    space_task as task, space_task_result as result, space_task_verdict as verdict,
+    change_card as card, indexed_change as change, member, space_goal as goal,
+    space_knowledge as knowledge, space_knowledge_proposal as proposal,
+    space_knowledge_version as version, space_person as person, space_person_request as request,
+    space_request_relay as relay, space_task as task, space_task_result as result,
+    space_task_verdict as verdict,
 };
 use crate::repository::{RequestRelayRepository, TaskVerdictRepository};
 use crate::{
@@ -153,6 +154,7 @@ struct Records {
     versions: HashMap<Uuid, VersionIdentity>,
     results: HashMap<Uuid, result::Model>,
     requests: HashMap<Uuid, request::Model>,
+    goals: HashMap<Uuid, goal::Model>,
     people: HashMap<Uuid, person::Model>,
     agents: HashMap<(Uuid, Uuid), member::Model>,
     vendor_marks: HashMap<Uuid, AgentVendorMark>,
@@ -305,6 +307,8 @@ impl Records {
             ..Self::default()
         };
         records.load_proposals(access, rows.clone()).await?;
+        let goals = records.requests.values().filter_map(|row| row.goal_id);
+        records.goals = by_id!(load!(tx, tenant, goals, goal, Id));
         records
             .check_anchors(access, refs("task"), cards.clone())
             .await?;
@@ -673,6 +677,10 @@ impl Records {
                 words.push_str(&format!(" v{}", request.target_version));
             } else if let Some(prompt) = &request.prompt {
                 words.push_str(": ");
+                if let Some(goal) = request.goal_id.and_then(|id| self.goals.get(&id)) {
+                    let key = format_key(KeyKind::Goal, goal.number);
+                    words.push_str(&format!("{key} {}: ", goal.title));
+                }
                 words.push_str(prompt);
             }
             words

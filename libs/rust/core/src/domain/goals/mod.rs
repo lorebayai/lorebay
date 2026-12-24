@@ -1,5 +1,8 @@
+use std::collections::BTreeMap;
+
 use lorebay_http::ApiTime;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -11,6 +14,9 @@ use crate::{CallerError, SpaceAccessError, TenantError};
 
 pub(crate) use change::authorize_owner_repeat;
 pub use change::{change_goal, change_goal_gates};
+pub(crate) use confirm::authorize_decision_repeat;
+pub use confirm::{ConfirmGoalOutcome, GoalConfirm, GoalNotYetAnswer, confirm_goal, not_yet_goal};
+pub(super) use confirmation::AchievementValues;
 pub(crate) use departure::{goal_successor, pass_ineligible_goals, preview_passing_goals};
 pub use findings::{add_finding, goal_check_id, read_finding};
 pub use finish::{drop_goal, reopen_goal};
@@ -20,11 +26,13 @@ pub(super) use pursuit::{end_departed_pursuits, named_agents};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub use rounds::{add_round, read_round};
 pub use verifying::join_goal;
-pub(super) use words::goal_dropped_reason;
+pub(super) use words::{goal_achieved_reason, goal_dropped_reason};
 pub use write::set_goal;
 
 mod change;
 mod check_state;
+mod confirm;
+mod confirmation;
 mod departure;
 mod findings;
 mod finish;
@@ -53,7 +61,7 @@ pub struct GoalSpace {
 }
 
 /// Attributed words in reading order.
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalText {
     /// Quoted and inferred passages in their original reading order.
@@ -647,6 +655,8 @@ pub struct GoalNotYet {
     pub reason: String,
     /// When the described action occurred, in RFC 3339 UTC.
     pub at: ApiTime,
+    /// The answer in words, such as `Sam said not yet: 'the EU page isn't live' · Nov 30`.
+    pub words: String,
 }
 
 /// Who finished a goal and why.
@@ -660,6 +670,8 @@ pub struct GoalFinished {
     /// The recorded reason explaining this state or decision.
     #[schema(required = true)]
     pub reason: Option<String>,
+    /// The end in words, such as `Achieved Nov 30 · confirmed by Sam`.
+    pub words: String,
 }
 
 /// An ownership pass-on in the same membership change.
@@ -1043,7 +1055,7 @@ pub struct GoalRead {
 }
 
 /// The attributed parts of a goal text field.
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(untagged)]
 pub enum GoalTextPart {
     Inferred {
@@ -1137,6 +1149,17 @@ pub enum GoalError {
     Caller(#[from] CallerError),
     #[error("{0}")]
     CheckChanged(String),
+    /// The checks changed since the preview; `preview` gives them as they stand.
+    #[error("{goal}'s checks changed since you read them. Read them, then confirm again.")]
+    ChecksChanged {
+        goal: String,
+        preview: BTreeMap<String, Value>,
+    },
+    #[error("Confirm that {goal} is achieved.")]
+    ConfirmPreview {
+        goal: String,
+        preview: BTreeMap<String, Value>,
+    },
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     #[error("{0}")]
@@ -1151,6 +1174,8 @@ pub enum GoalError {
     NotJoined(String),
     #[error("{0}")]
     NotPursuer(String),
+    #[error("{0}")]
+    NotReady(String),
     #[error("Not recorded: C-{check} takes a pass or a fail, not a reading.")]
     NotTargetCheck { check: i64 },
     #[error("{0}")]
@@ -1161,6 +1186,12 @@ pub enum GoalError {
         given: String,
         expected: String,
     },
+    #[error("{0}")]
+    RequestDecided(String),
+    #[error("{0}")]
+    RequestStale(String),
+    #[error("{0}")]
+    RequestWithdrawn(String),
     #[error("{0}")]
     RoleHeld(String),
     #[error("{0}")]
