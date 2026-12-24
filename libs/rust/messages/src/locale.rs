@@ -32,8 +32,12 @@ pub(crate) fn negotiate<'a>(
     let mut wanted: Vec<(&str, f64)> = accept_language
         .flat_map(|value| value.split(','))
         .take(entries)
+        .filter(|entry| entry.len() <= LONGEST_ENTRY_BYTES)
         .filter_map(accepted)
         .collect();
+    if wanted.is_empty() {
+        return None;
+    }
     // The sort is stable, so tags of one weight keep their order.
     wanted.sort_by(|first, second| second.1.total_cmp(&first.1));
     let expander = LocaleExpander::new_common();
@@ -42,6 +46,9 @@ pub(crate) fn negotiate<'a>(
         .into_iter()
         .find_map(|(tag, _)| serving(offered, tag, &expander, &mut earlier))
 }
+
+// RFC 5646 §4.4.1 asks room for a 35-character tag; no real tag and weight comes near this.
+const LONGEST_ENTRY_BYTES: usize = 100;
 
 // The list the web reads its offered languages from.
 static LISTED: LazyLock<Vec<String>> = LazyLock::new(|| {
@@ -141,6 +148,8 @@ mod tests {
         ] {
             assert_eq!(answer(&OFFERED, header), "zh-CN", "{header}");
         }
+        let long = format!("zh-CN-x{}", "-abcdefgh".repeat(12));
+        assert_eq!(answer(&OFFERED, &long), "en");
         assert_eq!(answer(&[Locale::ENGLISH], "zh-CN, en"), "en");
     }
 }

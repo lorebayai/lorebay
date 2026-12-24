@@ -20,21 +20,28 @@ macro_rules! message {
 #[doc(hidden)]
 #[expect(clippy::panic, reason = "a panic in a constant is the compile error")]
 pub const fn assert_uses(files: &[File], id: &str, names: &[&str]) {
-    let Some(entry) = english_entry(files, id.as_bytes()) else {
+    let Some(value) = english_value(files, id.as_bytes()) else {
         panic!("message! names an ID that no English file defines");
     };
-    let mut rest = entry;
-    while let Some((name, after)) = next_name(rest) {
+    assert!(
+        !value.trim_ascii().is_empty(),
+        "message! names an ID whose English message has no value"
+    );
+    let mut scan = Scan {
+        rest: value,
+        inside: false,
+    };
+    while let Some((name, after)) = next_name(scan) {
         assert!(
             holds(names, name),
             "message! lacks a value that the English message names"
         );
-        rest = after;
+        scan = after;
     }
     let mut passed = names;
     while let [name, others @ ..] = passed {
         assert!(
-            formats(entry, name.as_bytes()),
+            formats(value, name.as_bytes()),
             "message! passes a value that the English message doesn't name"
         );
         passed = others;
@@ -82,6 +89,13 @@ impl Catalogs {
 
 /// The value names of each pattern of a message: its value (`None`) and its attributes.
 type Shape = BTreeMap<Option<&'static str>, BTreeSet<&'static str>>;
+
+/// The text of a value left to scan, and whether it starts inside an expression.
+#[derive(Clone, Copy)]
+struct Scan<'a> {
+    rest: &'a [u8],
+    inside: bool,
+}
 
 fn compare(catalog: &Catalog, locale: Locale, faults: &mut Vec<String>) {
     let language = locale.as_str();
@@ -175,8 +189,8 @@ fn inline_names(inline: &InlineExpression<&'static str>, names: &mut BTreeSet<&'
 
 // The functions below read Fluent as bytes, since a constant can't run the parser.
 
-/// What follows `id =` in the English file that defines it, up to the next entry.
-const fn english_entry<'a>(files: &'a [File], id: &[u8]) -> Option<&'a [u8]> {
+/// The value of `id` in the English file that defines it, without its attributes.
+const fn english_value<'a>(files: &'a [File], id: &[u8]) -> Option<&'a [u8]> {
     let mut files = files;
     while let [file, others @ ..] = files {
         if same(file.locale.as_bytes(), Locale::ENGLISH.as_str().as_bytes()) {
@@ -184,7 +198,7 @@ const fn english_entry<'a>(files: &'a [File], id: &[u8]) -> Option<&'a [u8]> {
             let mut line_start = true;
             while let [byte, after @ ..] = rest {
                 if line_start && let Some(value) = defined(rest, id) {
-                    return Some(to_next_entry(value));
+                    return Some(to_value_end(value));
                 }
                 line_start = *byte == b'\n';
                 rest = after;
@@ -215,13 +229,15 @@ const fn defined<'a>(line: &'a [u8], id: &[u8]) -> Option<&'a [u8]> {
     }
 }
 
-/// The text up to the next line that starts an entry or a comment.
-const fn to_next_entry(text: &[u8]) -> &[u8] {
+/// The text up to the next line that starts an attribute, an entry or a comment.
+const fn to_value_end(text: &[u8]) -> &[u8] {
     let mut length = 0;
     let mut rest = text;
     while let [byte, after @ ..] = rest {
         length += 1;
-        if *byte == b'\n' && matches!(after, [b'a'..=b'z' | b'A'..=b'Z' | b'-' | b'#', ..]) {
+        if *byte == b'\n'
+            && (matches!(after, [b'a'..=b'z' | b'A'..=b'Z' | b'-' | b'#', ..]) || attribute(after))
+        {
             break;
         }
         rest = after;
@@ -229,18 +245,30 @@ const fn to_next_entry(text: &[u8]) -> &[u8] {
     text.split_at(length).0
 }
 
-/// The next `$name` an expression formats, and the text after it. A `$` in prose follows
-/// neither `{`, `(` nor `,`.
-const fn next_name(text: &[u8]) -> Option<(&[u8], &[u8])> {
-    let mut rest = text;
-    let mut expression = false;
+const fn attribute(line: &[u8]) -> bool {
+    let mut rest = line;
+    while let [b' ', after @ ..] = rest {
+        rest = after;
+    }
+    matches!(rest, [b'.', ..])
+}
+
+/// The next `$name` an expression formats. A `$` outside one is prose.
+const fn next_name(scan: Scan<'_>) -> Option<(&[u8], Scan<'_>)> {
+    let Scan {
+        mut rest,
+        mut inside,
+    } = scan;
     while let [byte, after @ ..] = rest {
+        rest = after;
         match *byte {
-            b'{' | b'(' | b',' => expression = true,
-            b' ' | b'\n' | b'\r' => {}
-            b'$' if expression => {
+            b'{' => inside = true,
+            // `]` ends a variant's key, where its text starts.
+            b'}' | b']' => inside = false,
+            b'"' if inside => rest = after_string(rest),
+            b'$' if inside => {
                 let mut length = 0;
-                let mut name = after;
+                let mut name = rest;
                 while let [byte, others @ ..] = name {
                     if !(byte.is_ascii_alphanumeric() || *byte == b'_' || *byte == b'-') {
                         break;
@@ -248,22 +276,43 @@ const fn next_name(text: &[u8]) -> Option<(&[u8], &[u8])> {
                     length += 1;
                     name = others;
                 }
-                return Some(after.split_at(length));
+                let (name, rest) = rest.split_at(length);
+                return Some((name, Scan { rest, inside }));
             }
-            _ => expression = false,
+            _ => {}
         }
-        rest = after;
     }
     None
 }
 
-const fn formats(entry: &[u8], name: &[u8]) -> bool {
-    let mut rest = entry;
-    while let Some((used, after)) = next_name(rest) {
+/// The text after a string literal's closing quote; the literal can hold a brace.
+const fn after_string(text: &[u8]) -> &[u8] {
+    let mut rest = text;
+    while let [byte, after @ ..] = rest {
+        rest = after;
+        match *byte {
+            b'\\' => {
+                if let [_, further @ ..] = rest {
+                    rest = further;
+                }
+            }
+            b'"' => break,
+            _ => {}
+        }
+    }
+    rest
+}
+
+const fn formats(value: &[u8], name: &[u8]) -> bool {
+    let mut scan = Scan {
+        rest: value,
+        inside: false,
+    };
+    while let Some((used, after)) = next_name(scan) {
         if same(used, name) {
             return true;
         }
-        rest = after;
+        scan = after;
     }
     false
 }
@@ -295,7 +344,14 @@ const fn same(first: &[u8], second: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Catalog, Catalogs, File, Locale};
+    use crate::{Catalog, Catalogs, File, Locale, assert_uses};
+
+    #[test]
+    #[should_panic(expected = "has no value")]
+    fn assert_uses_refuses_title_only_message() {
+        let headed = File::new("en", "things", "headed =\n    .title = A title\n");
+        assert_uses(&[headed], "headed", &[]);
+    }
 
     const FILES: &[File] = &[
         File::new(
