@@ -366,8 +366,8 @@ async fn save_mark(
     if rule && !previous {
         pass_pending_rule_parents(write, &caller.tenant_id, &entry).await?;
     }
-    let after = EntrySnapshot::read(write.transaction(), &entry).await?;
-    rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
+    let operation = WriteOperation::RuleKnowledge;
+    rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = entry.latest_version;
     write.record_metadata(

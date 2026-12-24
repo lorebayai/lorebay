@@ -181,8 +181,8 @@ pub async fn change_knowledge_entry(
     let changes = clean_changes(changes, &mut sanitizer, &entry.path)?;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let entry = apply_changes(write.transaction(), caller, entry, changes, (None, None)).await?;
-    let after = EntrySnapshot::read(write.transaction(), &entry).await?;
-    rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
+    let operation = WriteOperation::ChangeKnowledgeEntry;
+    rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
@@ -848,8 +848,7 @@ async fn apply_direct_change(
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let entry = apply_changes(write.transaction(), caller, entry, changes, (None, None)).await?;
-    let after = EntrySnapshot::read(write.transaction(), &entry).await?;
-    rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
+    rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);

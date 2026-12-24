@@ -1,16 +1,18 @@
 use lorebay_core::{
-    Caller, DisplayNameChange, KnowledgeChanges, KnowledgeEntryState, KnowledgeProposalFilters,
-    KnowledgeTarget, KnowledgeWriteOutcome, NewKnowledgeEntry, PageOptions, PersonRequestContent,
-    PersonRequestSource, SpaceRole, TenantKind, VersionedKnowledgeTarget, change_knowledge_entry,
-    create_knowledge_entry, delete_tenant, list_knowledge_proposals, read_knowledge_entry,
-    submit_person_request,
+    Caller, DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState,
+    KnowledgeProposalFilters, KnowledgeTarget, KnowledgeWriteOutcome, NewKnowledgeEntry,
+    PageOptions, PersonRequestContent, PersonRequestSource, SpaceRole, TenantKind,
+    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry, delete_tenant,
+    list_knowledge_proposals, read_knowledge_entry, submit_person_request,
 };
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DbBackend, ExprTrait, Statement};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::super::helpers::{Fixture, SPACE, TENANT_ID, with_postgres, with_sqlite};
+use super::super::helpers::{
+    Fixture, SPACE, TENANT_ID, wait_for_events, with_postgres, with_sqlite,
+};
 use super::writes::{direct_entry, member, new_entry, person};
 
 /// An owner's entry with a Contributor's change to its summary waiting.
@@ -65,6 +67,33 @@ async fn assert_change_waiting(fixture: &Fixture) -> anyhow::Result<()> {
     let target = KnowledgeTarget::new(None, Some(key))?;
     let entry = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target).await?;
     assert_eq!(entry.state, KnowledgeEntryState::ChangeWaiting);
+    Ok(())
+}
+
+#[tokio::test]
+async fn change_knowledge_entry_tells_proposer_when_proposal_no_longer_applies() {
+    with_postgres(async |fixture| assert_proposer_told_once(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_proposer_told_once(fixture).await.unwrap()).await;
+}
+
+async fn assert_proposer_told_once(fixture: &Fixture) -> anyhow::Result<()> {
+    let (bob, key) = waiting_change(fixture).await?;
+    change_summary(fixture, &fixture.person, &key, 1, "Landed first").await?;
+    change_summary(fixture, &fixture.person, &key, 2, "Landed second").await?;
+    let edited = |event: &Event| event.kind == "knowledge.edited";
+    let events = wait_for_events(&fixture.database, 2, edited).await?;
+    let told: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "knowledge.out_of_date")
+        .map(|event| {
+            let record = event.refs.record.as_ref();
+            (
+                event.recipients.clone(),
+                record.and_then(|record| record.key.clone()),
+            )
+        })
+        .collect();
+    assert_eq!(told, [(vec![Uuid::parse_str(&bob.person_id)?], Some(key))]);
     Ok(())
 }
 
