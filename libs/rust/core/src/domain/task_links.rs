@@ -19,7 +19,9 @@ use super::request_arrivals::NewArrival;
 use super::space_access::{SpaceAccessError, tenant_space};
 use super::stored::{require_stored_id, stored_time};
 use super::task_input::validate_one_line;
-use super::{KnowledgeTarget, Task, TaskError, TaskFlag, TaskFlagKind, TaskState};
+use super::{
+    KnowledgeProposalVendor, KnowledgeTarget, Task, TaskError, TaskFlag, TaskFlagKind, TaskState,
+};
 use crate::entity::{space_task as task, space_task_blocker as blocker, space_task_knowledge};
 use crate::repository::{
     GoalPursuitRepository, KnowledgeRepository, TaskBlockerRepository, TaskKnowledgeRepository,
@@ -40,6 +42,12 @@ pub struct TaskLink {
     pub state: TaskState,
     /// The holder's name, or else the planner's.
     pub agent_name: Option<String>,
+    /// The ID of the agent `agent_name` names.
+    #[serde(skip)]
+    pub agent_id: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -487,6 +495,7 @@ async fn linked_tasks(
                         .map_err(|_| anyhow::anyhow!("Invalid task state"))?,
                 )
                 .agent_name(agent.map(|id| agent_name(&names, id)).transpose()?)
+                .agent_id(agent.map(|id| id.to_string()))
                 .build();
             Ok((row.id, (row.number, link)))
         })

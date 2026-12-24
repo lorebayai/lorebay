@@ -28,6 +28,8 @@ use crate::writes::WriteKey;
 
 use super::knowledge::entry_named;
 use super::records::{self, RecordKind};
+use super::request_words::{change_field, words_fields};
+use super::tasks::multiline_indent;
 use super::{
     Listing, api_path, content, display_field, display_value, list_page, namespaces, next_page,
     page_outcome, read_page,
@@ -273,12 +275,16 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         Field::SingleLine(label, value)
     })
     .collect::<Vec<_>>();
+    values.splice(1..1, words_fields(request));
     values.extend(assignment_fields(request));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
-        values.extend(proposal_fields(proposal));
+        values.extend(proposal_fields(&body["words"], proposal));
     }
     if let Some(say) = body.get("say") {
         values.push(Field::SingleLine("Note", display_value(say)));
+    }
+    if let Some(note) = body["words"]["note"].as_str() {
+        values.push(Field::SingleLine("Note", note.to_owned()));
     }
     if let Some(was_outdated) = body.get("was_outdated") {
         values.push(Field::SingleLine(
@@ -1198,7 +1204,7 @@ fn utc_hh_mm(timestamp: &str) -> Option<&str> {
     timestamp.get(11..16)
 }
 
-fn proposal_fields(proposal: &Value) -> Vec<Field> {
+fn proposal_fields(words: &Value, proposal: &Value) -> Vec<Field> {
     [
         ("Proposal", "id"),
         ("Action", "action"),
@@ -1229,13 +1235,15 @@ fn proposal_fields(proposal: &Value) -> Vec<Field> {
     ]
     .into_iter()
     .filter(|(_, field)| *field != "new_rule" || !proposal["new_rule"].is_null())
-    .map(|(label, field)| {
+    .flat_map(|(label, field)| {
         let value = person_request_field(proposal, field);
         if field == "new_content" {
-            Field::Multiline(label, value)
+            let content = Field::Multiline(label, multiline_indent(&value));
+            [Some(content), change_field(words, proposal)]
         } else {
-            Field::SingleLine(label, value)
+            [Some(Field::SingleLine(label, value)), None]
         }
     })
+    .flatten()
     .collect()
 }

@@ -151,7 +151,8 @@ impl Board {
             Some(finding) => {
                 let setter = self.setter(finding)?;
                 let author = self.author(setter, names)?;
-                state_words(setter, self.worded(setter)?, &author)?
+                let checker = self.checker(setter, names)?;
+                state_words(setter, self.worded(setter)?, (&author, &checker))?
             }
             None => match &check.reset {
                 Some(reset) => reset.clone(),
@@ -266,7 +267,7 @@ impl Board {
             let day = format_month_day(row.created_at);
             format!("{author} reports {value} {unit} · {day}")
         } else {
-            state_words(row, worded, &author)?
+            state_words(row, worded, (&author, &self.checker(row, names)?))?
         })
     }
 
@@ -288,6 +289,18 @@ impl Board {
     ) -> Result<String, GoalError> {
         Ok(match finding.agent_id {
             Some(id) => self.agent(id)?.name.clone(),
+            None => person(names, finding.person_id)?.name,
+        })
+    }
+
+    /// Who a `checked this` line names: a person, or an agent with its vendor.
+    fn checker(
+        &self,
+        finding: &space_goal_finding::Model,
+        names: &Names,
+    ) -> Result<String, GoalError> {
+        Ok(match finding.agent_id {
+            Some(id) => self.agent(id)?.label(),
             None => person(names, finding.person_id)?.name,
         })
     }
@@ -447,14 +460,15 @@ fn target_words(row: &space_goal_term_check::Model) -> Result<String, GoalError>
 fn state_words(
     finding: &space_goal_finding::Model,
     worded: &space_goal_term_check::Model,
-    author: &str,
+    (author, checker): (&str, &str),
 ) -> Result<String, GoalError> {
     let failed = finding.verdict == FAILED;
+    let checked = finding.independent && has_evidence(finding);
     let day = format_month_day(finding.created_at);
     if let Some((value, unit)) = finding.reading_value.zip(finding.reading_unit.as_ref()) {
         let reading = format!("{value} {unit} · {}", target_words(worded)?);
-        return Ok(if finding.independent {
-            format!("{reading} · {author} checked this · {day}")
+        return Ok(if checked {
+            format!("{reading} · {checker} checked this · {day}")
         } else {
             format!("{author} reports {reading}")
         });
@@ -463,7 +477,7 @@ fn state_words(
         ("judgment", true) => format!("{author} decided it isn't ready · {day}"),
         ("judgment", false) => format!("{author} decided it's ready · {day}"),
         (_, true) => format!("failure reported by {author}"),
-        (_, false) if finding.independent => format!("{author} checked this · {day}"),
+        (_, false) if checked => format!("{checker} checked this · {day}"),
         (_, false) => format!("{author} says it passes"),
     })
 }

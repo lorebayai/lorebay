@@ -8,9 +8,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::DateTime;
 use lorebay_core::{
-    AgentIdentity, AgentWaitingRequestsPage, ApprovePersonRequestOutcome, CallTarget,
-    RequestDecision, RequestHold, RequestReceipts, RequestResolution, RequestWords, SpaceError,
-    StepUpWait, WriteCall, WriteOperation, Written, list_agent_waiting_requests, write_once,
+    AgentIdentity, AgentWaitingRequestsPage, ApprovePersonRequestOutcome, CallTarget, Caller,
+    LibraryState, RequestDecision, RequestHold, RequestReceipts, RequestResolution, RequestWords,
+    SpaceError, StepUpWait, WriteCall, WriteOperation, Written, approval_words,
+    list_agent_waiting_requests, write_once,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -472,6 +473,16 @@ pub(crate) struct PersonRequestResponse {
     #[schema(required = true)]
     decided_at: Option<ApiTime>,
 }
+/// One request as it is read, with where the reader's waiting Approval is clicked.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ReadRequestResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    say: Option<String>,
+    #[serde(flatten)]
+    request: PersonRequestResponse,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingApprovalResponse {
@@ -1211,7 +1222,7 @@ pub(crate) async fn list<S: WebApiState>(
         OpeningQuery,
     ),
     responses(
-        (status = 200, body = PersonRequestResponse),
+        (status = 200, body = ReadRequestResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -1229,13 +1240,23 @@ pub(crate) async fn read<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<RequestPath>,
     ApiQuery(query): ApiQuery<OpeningQuery>,
-) -> Result<Json<PersonRequestResponse>, ApiProblem> {
+) -> Result<Json<ReadRequestResponse>, ApiProblem> {
     let opening = opening_id(&state, query.opening.as_deref())?;
     let mut request =
         read_person_request(state.library(), &caller, &path.space, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
     record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    Ok(Json(request.try_into()?))
+    read_answer(state.library(), &caller, request).await
+}
+
+async fn read_answer(
+    state: &LibraryState,
+    caller: &Caller,
+    request: PersonRequest,
+) -> Result<Json<ReadRequestResponse>, ApiProblem> {
+    let say = approval_words(state, caller, &request).await?;
+    let request = request.try_into()?;
+    Ok(Json(ReadRequestResponse { say, request }))
 }
 
 #[utoipa::path(
@@ -1933,7 +1954,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
         OpeningQuery,
     ),
     responses(
-        (status = 200, body = PersonRequestResponse),
+        (status = 200, body = ReadRequestResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -1951,13 +1972,13 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<NamespaceRequestPath>,
     ApiQuery(query): ApiQuery<OpeningQuery>,
-) -> Result<Json<PersonRequestResponse>, ApiProblem> {
+) -> Result<Json<ReadRequestResponse>, ApiProblem> {
     let opening = opening_id(&state, query.opening.as_deref())?;
     let mut request =
         read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
     record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    Ok(Json(request.try_into()?))
+    read_answer(state.library(), &caller, request).await
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw", operation_id = "withdraw_request",

@@ -10,7 +10,7 @@ use crate::entity::{
     space_person_request, space_request_assignment, space_request_relay, space_task,
     space_task_verdict,
 };
-use crate::{LibrarySettings, RequestAudience, ServerWordsInput};
+use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
 
 use super::agent_waiting::worded_request;
 use super::id::encode_task_id;
@@ -29,6 +29,8 @@ use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 pub(super) struct FlippedCheck {
     pub finding: space_goal_finding::Model,
     pub number: i64,
+    /// The finding's author when an agent recorded it.
+    pub agent: Option<GoalAgent>,
 }
 
 pub(super) struct ArrivalLookups<'a> {
@@ -410,18 +412,22 @@ pub(super) fn format_check_flipped(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
 ) -> Option<ArrivalItem> {
-    let FlippedCheck { finding, number } = lookups.flips.get(&row.source_id?)?;
+    let FlippedCheck {
+        finding,
+        number,
+        agent,
+    } = lookups.flips.get(&row.source_id?)?;
     let goal = lookups.goals.get(&finding.goal_id)?;
     let goal_key = format_key(KeyKind::Goal, goal.number);
     let address = goal_web_address(lookups, goal.space_id, &goal_key);
     let words = if lookups.audience == RequestAudience::SharedChannel {
         format!("A goal's check changed · open in Lorebay: {address}")
     } else {
-        let actor = person_name(lookups.names, row.actor_person_id);
-        let change = if finding.state == "passed" {
-            format!("passed · {actor} checked this")
-        } else {
-            format!("failed · failure reported by {actor}")
+        let (author, checker) = flip_author(row, lookups, agent.as_ref());
+        let change = match finding.state.as_str() {
+            "passed" => format!("passed · {checker} checked this"),
+            "claimed_pass" => format!("has a claimed pass · {author} says it passes"),
+            _ => format!("failed · failure reported by {author}"),
         };
         format!(
             "{} of {goal_key} {change} · {}",
@@ -435,6 +441,21 @@ pub(super) fn format_check_flipped(
         ("check_flipped", None),
         (goal_key, address, words),
     ))
+}
+
+/// The name of a finding's author, and the name a `checked this` line gives them.
+fn flip_author(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+    agent: Option<&GoalAgent>,
+) -> (String, String) {
+    agent.map_or_else(
+        || {
+            let person = person_name(lookups.names, row.actor_person_id);
+            (person.clone(), person)
+        },
+        |agent| (agent.name.clone(), agent.label()),
+    )
 }
 
 pub(super) fn format_pursuit_released(

@@ -509,6 +509,44 @@ fn assert_agent_role_output(changed: &Output, mode: &str) {
 }
 
 #[tokio::test]
+async fn space_create_takes_slug_for_name_without_latin_letters() {
+    let server = team().await;
+    assert_success(
+        &server
+            .run(&["space", "create", "团队", "--slug", "research"])
+            .await,
+    );
+    let shown = server.run(&["space", "show", "research", "--json"]).await;
+    assert_success(&shown);
+    assert_eq!(body(&shown)["name"], "团队");
+}
+
+#[tokio::test]
+async fn member_add_refuses_other_role_for_member() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    let add = async |role: &str| {
+        let arguments = [
+            "member",
+            "add",
+            SECOND_USERNAME,
+            "--space",
+            &space,
+            "--role",
+            role,
+            "--json",
+        ];
+        server.run(&arguments).await
+    };
+    assert_success(&add("contributor").await);
+    assert_json_error(&add("viewer").await, 1, "cli.already_member");
+    let roster = server
+        .run(&["member", "list", "--space", &space, "--json"])
+        .await;
+    assert_eq!(list_items(&roster)[1]["role"], "contributor");
+}
+
+#[tokio::test]
 async fn member_add_fails_with_server_error_when_caller_is_contributor() {
     let server = team().await;
     let space = create(&server, "Team").await;
@@ -1501,4 +1539,17 @@ async fn person_change_refuses_member() {
     let after = server.run(&["person", "list", "--json"]).await;
     assert_success(&after);
     assert_eq!(list_items(&after), people);
+}
+
+#[tokio::test]
+async fn member_add_says_nothing_changed_when_person_is_already_in() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    let arguments = ["member", "add", SECOND_USERNAME, "--space", &space];
+    assert_success(&server.run(&arguments).await);
+    let again = server.run(&arguments).await;
+    assert_success(&again);
+    let text = String::from_utf8_lossy(&again.stdout);
+    let note = format!("\n{SECOND_USERNAME} was already in this space. Nothing changed.\n");
+    assert!(text.ends_with(&note), "{text}");
 }

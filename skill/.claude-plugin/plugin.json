@@ -12,19 +12,5 @@
     "./skills/clear-choice",
     "./skills/status"
   ],
-  "hooks": "./hooks/hooks.json",
-  "userConfig": {
-    "mcp_url": {
-      "type": "string",
-      "title": "Lorebay MCP address",
-      "description": "Lorebay namespace MCP address",
-      "sensitive": false
-    }
-  },
-  "mcpServers": {
-    "lorebay": {
-      "type": "http",
-      "url": "${user_config.mcp_url}"
-    }
-  }
+  "hooks": "./hooks/hooks.json"
 }

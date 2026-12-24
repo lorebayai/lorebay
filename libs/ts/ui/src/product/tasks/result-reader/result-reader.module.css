@@ -83,6 +83,10 @@
   box-shadow: none;
 }
 
+.tool {
+  margin-inline-start: var(--space-3xs);
+}
+
 .noteHead {
   display: flex;
   gap: var(--space-xs);

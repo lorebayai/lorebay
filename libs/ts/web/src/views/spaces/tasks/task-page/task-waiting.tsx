@@ -4,6 +4,8 @@ import { longAge } from "../tasks-list/task-appearance";
 import { Button } from "@lorebay/ui/button";
 import { Dock } from "@lorebay/ui/dock";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { resolveHarness } from "@lorebay/ui/harness-logo";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { TaskLink as Link } from "./frame";
 import { Agent } from "@lorebay/ui/space-list";
@@ -98,7 +100,8 @@ export function AskSponsor({
               ? undefined
               : {
                   id: "ask-to-retry",
-                  heading: t("web.tasks.retry"),
+                  // Only names the dock; the offered retry's dock is already "Retry".
+                  heading: label,
                   title: label,
                   actor: <Mark name={view.scene.agent} size="md" />,
                   short:
@@ -113,7 +116,9 @@ export function AskSponsor({
           }
         />
       ) : retry ? (
-        <WaitingNotice heading={t("web.tasks.retry")}>{action}</WaitingNotice>
+        <WaitingNotice heading={t("web.tasks.retry")} label={label}>
+          {action}
+        </WaitingNotice>
       ) : (
         action
       )}
@@ -284,16 +289,16 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
   return {
     id: ask.id,
     actor: compactOtherParty ? (
-      <RecordWaitingMark name={ask.who} />
+      <RecordWaitingMark name={ask.who} harness={ask.harness} />
     ) : (
       <Mark name={ask.who} size="md" />
     ),
     lead: (
       <>
         {compactOtherParty ? (
-          (ask.name ?? ask.who)
+          <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
         ) : (
-          <Name name={ask.who} label={ask.name} />
+          <Name name={ask.who} label={ask.name} harness={ask.harness} />
         )}{" "}
         {ask.verb}
         {!unavailableReason && (ask.requestKey || age) && (
@@ -329,11 +334,29 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
   };
 }
 
-function RecordWaitingMark({ name }: { name: string }) {
+// The mark beside this name is hidden, so the name says the tool.
+function MarkedName({ name, harness }: { name: string; harness?: string }) {
+  return (
+    <>
+      {name}
+      {harness && (
+        <VisuallyHidden>, {resolveHarness(harness).name}</VisuallyHidden>
+      )}
+    </>
+  );
+}
+
+function RecordWaitingMark({
+  name,
+  harness,
+}: {
+  name: string;
+  harness?: string;
+}) {
   const actor = useTaskActor(name);
-  return actor?.harness ? (
+  return harness ? (
     <span aria-hidden="true">
-      <Agent name={name} harness={actor.harness} tint={actor.tint} />
+      <Agent name={name} harness={harness} tint={actor?.tint} />
     </span>
   ) : (
     <Mark name={name} size="md" />
@@ -389,16 +412,16 @@ export function currentAction(
   return {
     id: ask.id,
     actor: view.embedded ? (
-      <RecordWaitingMark name={ask.who} />
+      <RecordWaitingMark name={ask.who} harness={ask.harness} />
     ) : (
       <Mark name={ask.who} size="md" />
     ),
     lead: (
       <>
         {view.embedded ? (
-          (ask.name ?? ask.who)
+          <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
         ) : (
-          <Name name={ask.who} label={ask.name} />
+          <Name name={ask.who} label={ask.name} harness={ask.harness} />
         )}{" "}
         {ask.verb}
         <small className={css.actionOrigin}>
@@ -478,7 +501,8 @@ function reviewBarAction(view: TaskView): WaitingAction | undefined {
     short: ask.title,
     subtitle: (
       <>
-        <Name name={ask.who} label={ask.name} /> {ask.verb}
+        <Name name={ask.who} label={ask.name} harness={ask.harness} />{" "}
+        {ask.verb}
         {ask.age ? (
           <>
             {" "}

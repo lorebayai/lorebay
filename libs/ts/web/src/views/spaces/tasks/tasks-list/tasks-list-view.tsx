@@ -79,6 +79,7 @@ import {
   TaskAgent,
   TaskMark,
   taskTone,
+  spokenAgent,
 } from "./task-appearance";
 import { ReviewTaskFold, TaskFold } from "./task-fold";
 import {
@@ -854,7 +855,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         title={
           <>
             <RecordTitle task={task} />
-            <VisuallyHidden> {task.agent}</VisuallyHidden>
+            <VisuallyHidden> {spokenAgent(task)}</VisuallyHidden>
           </>
         }
         reason={
@@ -1051,7 +1052,12 @@ function ScopedTasksList(props: TasksListViewProps) {
             {sample.map((task) => (
               <Row
                 key={task.key}
-                title={task.title}
+                title={
+                  <>
+                    {task.title}
+                    <VisuallyHidden> {spokenAgent(task)}</VisuallyHidden>
+                  </>
+                }
                 leading={<TaskAgent name={task.agent} {...task.agentInfo} />}
                 reason={task.reason}
                 status={statusWord(task, reader, readerId)}
@@ -1254,12 +1260,21 @@ function ScopedTasksList(props: TasksListViewProps) {
             task.goal === burst.goal,
         );
         const toStart = batch.filter((task) => task.group === "planned").length;
+        const oneTool = batch.every(
+          (task) => task.agentInfo?.harness === burst.agentInfo?.harness,
+        );
         return (
           <Group key={key} title={heading(key)} count={count}>
             <RowGroup>
               <TaskFold
                 label={`${burst.agent} planned ${String(batch.length)} for ${burst.goalLabel ?? "this space"}, ${String(batch.length - toStart)} started, ${String(toStart)} to start`}
-                leading={<TaskAgent name={burst.agent} {...burst.agentInfo} />}
+                leading={
+                  <TaskAgent
+                    name={burst.agent}
+                    {...burst.agentInfo}
+                    harness={oneTool ? burst.agentInfo?.harness : undefined}
+                  />
+                }
               >
                 <PagedRows {...paging} />
               </TaskFold>
