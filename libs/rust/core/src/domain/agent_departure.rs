@@ -22,6 +22,7 @@ use super::stored::{require_stored_id, stored_id, stored_time};
 use super::task_leases::{cancel_target, flags, record_flag_change, task_claim, task_episodes};
 use super::task_links::queue_upstream_canceled;
 use super::tenants::namespace_name;
+use super::{TASK_REASON_MAX_CHARACTERS, TaskTextError};
 use crate::entity::{
     member, space, space_agent_approval, space_goal, space_goal_pursuit, space_person,
     space_person_request, space_request_hold, space_task,
@@ -109,7 +110,8 @@ impl AgentDeparture {
 /// Host-authorized departure in one space, or the whole tenant when unscoped.
 ///
 /// `cause` is the machine code; `reason` is separate human-readable text stored
-/// on both tasks and requests. Use [`agent_work_reason`] for generated reasons.
+/// on both tasks and requests, at most [`TASK_REASON_MAX_CHARACTERS`] characters.
+/// Use [`agent_work_reason`] for generated reasons.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentDepartureInput {
@@ -216,7 +218,7 @@ async fn disconnection_reason(
 /// `space` selects a Viewer role change; `None` selects a disconnection. Only
 /// interpolated names are shortened, preserving the rule wording.
 pub fn agent_work_reason(name: &str, space: Option<&str>) -> String {
-    let limit = super::TASK_REASON_MAX_CHARACTERS;
+    let limit = TASK_REASON_MAX_CHARACTERS;
     if let Some(space) = space {
         let rule = " became a Viewer of ";
         let space = bounded_reason_name(space, (limit - rule.len()) / 2);
@@ -414,6 +416,10 @@ pub async fn end_agent_work(
     tenant: &str,
     input: &AgentDepartureInput,
 ) -> Result<AgentDeparture, AgentMembershipError> {
+    if input.reason.chars().count() > TASK_REASON_MAX_CHARACTERS {
+        let refusal = TaskTextError::TooLong(TASK_REASON_MAX_CHARACTERS);
+        return Err(anyhow::Error::from(refusal).into());
+    }
     lock_tenant_for_write(write.transaction(), tenant)
         .await
         .map_err(SpaceAccessError::from)?;

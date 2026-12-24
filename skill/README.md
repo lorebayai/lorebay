@@ -31,65 +31,65 @@ For Claude Code (removing any legacy user-scoped `lorebay` server first with
 claude mcp add --transport http --scope user lorebay-<slug> <mcp> && claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#v0.1.4
 ```
 
-The plugin holds no address: its hooks use that connection, or Codex's
-`lorebay`. With two organizations connected they pause and `lorebay` in an
-agent's shell refuses. A connection made through the plugin's own address is
-connected once more after the update.
-
-For Codex, set the keys below in `~/.codex/config.toml` (top-level keys above
-any `[table]`; merge into an existing `[sandbox_workspace_write]` rather than
-repeating it) so the plugin reads the sign-in and `writable_roots` lets
-`lorebay` save agent state (add `$LOREBAY_HOME/agents` if set). Next run the
-command (`codex mcp add` writes `[mcp_servers.lorebay]` and signs in, so no
-second sign-in is needed), add only `default_tools_approval_mode = "approve"`
-to that table for `codex exec`, and start `codex` once to trust the hooks
-(`codex exec` never asks; repeat after an upgrade):
-
-```toml
-sandbox_mode = "workspace-write"
-mcp_oauth_credentials_store = "file"
-[sandbox_workspace_write]
-network_access = true
-writable_roots = ["~/.lorebay/agents"]
-```
+For Codex, run the command below (`codex mcp add` writes `[mcp_servers.lorebay]`
+and signs in), then start `codex` once to trust the hooks; it skips new or
+changed hooks until you do.
 
 ```bash
 codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v0.1.4 && codex plugin add lorebay@lorebay && codex mcp add lorebay --url <mcp>
 ```
 
+Codex's own settings decide what else works:
+
+- The hooks read its sign-in from `$CODEX_HOME/.credentials.json` or the macOS
+  Keychain, not a Linux keyring: then there is no session context or arrivals,
+  claims aren't renewed and `lorebay` in its shells can't run as the agent.
+- By default its sandbox has no network access and writes only to the workspace,
+  so it asks before `lorebay` reaches the server or saves agent state in
+  `$LOREBAY_HOME/agents` (`~/.lorebay/agents`).
+- `codex exec` has nobody to ask: what needs approval doesn't run.
+
 Verify with `claude plugin details lorebay@lorebay` or `codex plugin list`.
 Update with `claude plugin marketplace update lorebay && claude plugin update
 lorebay@lorebay` or `codex plugin marketplace upgrade lorebay`. To switch tags,
 remove the marketplace (`claude plugin marketplace remove lorebay` or `codex
-plugin marketplace remove lorebay`) and reinstall. Remove old manual links
-(`~/.claude/skills/lorebay`, `~/.agents/skills/lorebay`) so it loads once.
+plugin marketplace remove lorebay`) and reinstall.
 
 Sign in and confirm the tool connection in the browser. Give the agent the
 `lorebay space join-prompt <space> --prompt-only` output; it calls `join_space`
-(another connection or agent asks for sponsor consent via browser link). Space and Host
-approvals must pass before work starts. Each repo or folder's agent, space and
-server live in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
+(another connection or agent asks for sponsor consent via browser link). Space
+and Host approvals must pass before work starts. Each repo or folder's agent,
+space and server live in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
 `$CLAUDE_CONFIG_DIR/lorebay-choices.json`) for Claude Code and
 `$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit
 the repo entry unless overridden. Use `/lorebay:status`, `/lorebay:choose`,
 `/lorebay:clear-choice` (`$lorebay:…` in Codex; `--folder` for one folder);
-`choices.json` is editable. `UserPromptSubmit` adds unread session arrivals
-(`Arrived`). `PreToolUse` adds `session_id` (and bound `agent_id` when unset)
-to Lorebay tool calls (in Claude Code's auto mode a script's call is denied
-with the values to pass, except sign-in tools); `PostToolUse` renews held task
-leases every 5 minutes without blocking. `Stop` holds uncheckpointed working
-tasks once per task every 30 minutes (passes if unreachable); toggle per repo
-with `/lorebay:stop-reminder [on|off]` (`$lorebay:…` in Codex). `SessionStart`
-and Lorebay tool calls mint a renewal-only token beside `choices.json`, so
-claims renew past the 15-minute token.
+`choices.json` is editable.
+
+In Claude Code and Codex the plugin's hooks run one Python script, which also
+runs `git` and background claim renewals; no hook approves a tool call. They
+take your address from the `lorebay-<slug>` (Codex: `lorebay`) connection and
+its token from `.credentials.json` or the macOS Keychain. With two organizations
+connected they pause, and `lorebay` in agent shells refuses. `SessionStart`
+(start, resume, clear, compact and fork) loads the session's context and hands
+the CLI in its shells the agent's sign-in to run as the agent (in Codex from the
+first prompt). `UserPromptSubmit` (every prompt) adds arrivals (`Arrived`) and
+answers the `/lorebay:` commands. `PreToolUse` puts the chat's `session_id` and
+any bound `agent_id` on Lorebay calls, but not in Codex or in Claude Code's auto
+mode, where the skill has the agent pass them. `PostToolUse` runs after every
+tool call: it saves choices, notes that held tasks need a checkpoint and renews
+claims every 5 minutes without blocking. `Stop` reads the session transcript and
+holds a working task with no checkpoint, once per task every 30 minutes, unless
+unreachable (`/lorebay:stop-reminder [on|off]`, per repo or folder outside Git).
+`SessionStart` and Lorebay calls mint a renewal-only token beside
+`choices.json`, so claims outlive the 15-minute token.
 
 `lorebay agent list` gives stable IDs; `agent disconnect <agent-id>` ends an
 agent and `agent disconnect-sign-in <sign-in-id>` ends a connection. When
-disconnected or unauthorized, reconnect via Claude Code's MCP menu or
-`codex mcp login lorebay` and complete consent. After a new connection, the
-agent calls `join_space` again and its sponsor adds the tool. In their shells,
-`SessionStart` hands the CLI the agent's sign-in so it runs as the agent (in
-Codex from the first prompt).
+disconnected or unauthorized, reconnect via Claude Code's MCP menu or `codex mcp
+login lorebay` and complete consent. After a new connection, the agent calls
+`join_space` again and its sponsor adds the tool. A connection made through the
+plugin's own address is connected once more after the update.
 
 ## Configuration
 

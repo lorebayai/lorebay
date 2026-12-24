@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
 
 import { listInbox } from "../../api/notifications";
 import { listPeople } from "../../api/people";
@@ -6,9 +7,11 @@ import { listTasks, readTask, type TaskSummary } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
+import { readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
+import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
@@ -118,9 +121,10 @@ async function readChosenPerson(
 
 async function readTasks(scope: Params, search: TasksSearch, address: string) {
   const query = tasksQuery(search);
-  const [page, answer] = await Promise.all([
+  const [page, answer, discovery] = await Promise.all([
     readSpacePage(scope),
     call(listTasks, { ...scope, ...apiInput(query) }),
+    host.slots.spaceBanner ? readDiscovery() : undefined,
   ]);
   const chosenPerson = await readChosenPerson(
     scope.namespace,
@@ -144,6 +148,7 @@ async function readTasks(scope: Params, search: TasksSearch, address: string) {
     query,
     answer,
     chosenPerson,
+    discovery,
     readAt: Date.now(),
   } as const;
 }
@@ -166,7 +171,8 @@ async function TasksPage({
     return <SpacePageFailure address={address} detail={result.detail} />;
   if (result.value.kind === "notice") return <LinkNoticePage />;
   const { namespace, space, query, answer, navigation, readAt } = result.value;
-  const { chosenPerson, unopened, moreUnopened } = result.value;
+  const { chosenPerson, unopened, moreUnopened, discovery } = result.value;
+  const locale = await getLocale();
   redirectToCurrentSpace(address, "tasks", await params, space);
   return (
     <>
@@ -188,6 +194,17 @@ async function TasksPage({
         moreUnopened={moreUnopened}
         chosenPerson={chosenPerson}
         webBase={host.bases.web}
+        spaceBanner={
+          discovery &&
+          host.slots.spaceBanner?.(
+            slotContext(
+              discovery,
+              namespace,
+              { id: space.id, slug: space.slug },
+              locale,
+            ),
+          )
+        }
         canConnect={
           namespace.permissions.has("write_content") &&
           space.role !== "viewer" &&

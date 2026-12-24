@@ -1,3 +1,4 @@
+use lorebay_types::TEXT_CEILING;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, big_integer_null, json_binary_null, text, text_null, timestamp_with_time_zone,
@@ -118,7 +119,7 @@ fn comment_checks(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_comment_body_check",
-            length(Comment::Body).lte(120_000),
+            length(Comment::Body).lte(TEXT_CEILING),
         ))
         .check((
             "space_comment_non_live_body_check",

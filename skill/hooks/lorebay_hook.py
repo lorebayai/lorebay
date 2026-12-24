@@ -916,14 +916,13 @@ def _take_session_agent(paths: dict[str, Path], session_id: str, mcp_url: str) -
         entry = current.get(session_id)
         if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
             return doc
-        bound_agent = _nonempty_str(entry.get("agent_id"))
-        if not bound_agent:
+        unbound = {k: v for k, v in entry.items() if k != "agent_id" and k not in AGENT_SCOPED_FIELDS}
+        if unbound == entry:
             return doc
-        taken.append(bound_agent)
+        if bound_agent := _nonempty_str(entry.get("agent_id")):
+            taken.append(bound_agent)
         updated_sessions = dict(current)
-        updated_sessions[session_id] = {
-            k: v for k, v in entry.items() if k != "agent_id" and k not in AGENT_SCOPED_FIELDS
-        }
+        updated_sessions[session_id] = unbound
         return _sessions_doc(doc, updated_sessions)
 
     update_json_file(paths["sessions"], mutate)
@@ -2845,6 +2844,10 @@ def _record_lorebay_tool_use(
         return
     tool_input = parsed_input if parsed_input is not None else {}
 
+    # The sign-in may have changed, so an answer that names no agent leaves none bound.
+    if bare_name == "get_session_start" and session_id and not isinstance(result.get("agent"), dict):
+        _take_session_agent(paths, session_id, mcp_url)
+
     if (
         bare_name == "get_session_start"
         and isinstance(result.get("agents"), list)
@@ -2858,8 +2861,6 @@ def _record_lorebay_tool_use(
             def mark_mcp_awaiting(doc: dict[str, Any]) -> dict[str, Any]:
                 current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
                 entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
-                if _normalize_url(entry.get("server")) == mcp_url and _nonempty_str(entry.get("agent_id")):
-                    return doc
                 updated = dict(entry)
                 if _normalize_url(updated.get("server")) != mcp_url:
                     for key in SERVER_SCOPED_FIELDS:
@@ -3712,6 +3713,13 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
     if tool_input is None:
         return 0
 
+    claude_auto = harness == "claude" and payload.get("permission_mode") == "auto"
+    agy_ide = harness == "antigravity" and _antigravity_plugin_data().parents[1].name == "antigravity-ide"
+    # Codex takes a changed call only with "allow", and Claude's auto mode and the Antigravity IDE can
+    # refuse one without it. The hook never approves a call, so it leaves these as they are.
+    if harness == "codex" or claude_auto or agy_ide:
+        return 0
+
     updated = dict(tool_input)
     if updated.get("session_id") != session_id:
         updated["session_id"] = session_id
@@ -3732,31 +3740,16 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
             updated["agent_id"] = bound_agent
     if updated == tool_input:
         return 0
-    claude_auto = harness == "claude" and payload.get("permission_mode") == "auto"
-    script_call = str(payload.get("tool_use_id")).startswith("repl_")
-    # Auto mode can refuse a script call a hook changed; sign-in tools drop added arguments, so a deny would loop.
-    if claude_auto and script_call and not tool_name.endswith(("__authenticate", "__complete_authentication")):
-        added = json.dumps({key: value for key, value in updated.items() if tool_input.get(key) != value})
-        reason = f"Not run yet. Make this call again and pass these arguments as literal values: {added}"
-        decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
-        sys.stdout.write(json.dumps({"hookSpecificOutput": decision}, separators=(",", ":")) + "\n")
-        return 0
 
     if harness == "antigravity":
         # Antigravity merges top-level keys only: the general form needs its whole `Arguments` object back.
         changed = {key: value for key, value in updated.items() if tool_input.get(key) != value}
         overwrite = {"Arguments": updated} if payload.get("general_call") else changed
-        _answer_antigravity({"decision": "allow", "overwrite": overwrite})
+        # With no `decision`, Antigravity runs its own permission checks.
+        _answer_antigravity({"overwrite": overwrite})
         return 0
 
-    hook_specific: dict[str, Any] = {
-        "hookEventName": "PreToolUse",
-        "updatedInput": updated,
-    }
-    if harness == "codex" or claude_auto:
-        # Codex ignores updatedInput without permissionDecision (MCP approvals still prompt);
-        # Claude auto mode refuses modified calls without it, while other Claude modes still prompt.
-        hook_specific["permissionDecision"] = "allow"
+    hook_specific = {"hookEventName": "PreToolUse", "updatedInput": updated}
     sys.stdout.write(json.dumps({"hookSpecificOutput": hook_specific}, separators=(",", ":")) + "\n")
     return 0
 
