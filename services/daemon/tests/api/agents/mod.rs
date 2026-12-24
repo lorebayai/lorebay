@@ -4394,10 +4394,9 @@ async fn agent_write_limit_shares_across_sign_ins_and_channels() {
     )
     .await;
     assert_eq!(error["code"], "agent.too_many_writes");
-    assert_eq!(
-        call(&server, &second, "add_checkpoint", arguments).await,
-        recorded
-    );
+    let mut repeated = call(&server, &second, "add_checkpoint", arguments).await;
+    repeated.as_object_mut().unwrap().remove("news");
+    assert_eq!(repeated, recorded);
     let http_repeat = idempotency::send(
         &server,
         &first,

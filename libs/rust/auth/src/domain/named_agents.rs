@@ -312,6 +312,9 @@ pub struct NamedJoin {
     pub map: Option<lorebay_core::KnowledgeMap>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub news: Option<lorebay_core::SpaceNews>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_on: Option<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -520,6 +523,16 @@ pub async fn join_space(
     input: JoinSpaceInput,
     keyed: Option<KeyedWrite>,
 ) -> Result<NamedJoin, NamedAgentError> {
+    join_and_start(state, caller, input, (keyed, false)).await
+}
+
+/// `join_space`, whose session start tells of others' work where `news` asks for it.
+pub(super) async fn join_and_start(
+    state: &AuthState,
+    caller: &AgentCaller,
+    input: JoinSpaceInput,
+    (keyed, news): (Option<KeyedWrite>, bool),
+) -> Result<NamedJoin, NamedAgentError> {
     let JoinSpaceInput {
         name,
         join_code,
@@ -557,7 +570,8 @@ pub async fn join_space(
             .await
             .map_err(|error| departure_error(error, notice.as_ref()))?;
     }
-    attach_join_part5(state, caller, org_role, session.as_deref(), &mut answer)
+    let delivery = (session.as_deref(), news);
+    attach_join_part5(state, caller, org_role, delivery, &mut answer)
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
     answer.plugin_suggestion = plugin_offer::suggestion_for(state, &answer, suggestion_due);
@@ -615,7 +629,7 @@ async fn attach_join_part5(
     state: &AuthState,
     caller: &AgentCaller,
     org_role: Option<lorebay_core::OrgRole>,
-    session: Option<&str>,
+    (session, news): (Option<&str>, bool),
     answer: &mut NamedJoin,
 ) -> Result<(), NamedAgentError> {
     if answer.join.as_deref() != Some("joined") {
@@ -637,6 +651,7 @@ async fn attach_join_part5(
             .mode(DeliveryMode::Direct)
             .selection(DeliveryAgentSource::Explicit(agent.id.clone()))
             .session(session.map(str::to_owned))
+            .news(news)
             .build(),
     )
     .await?;
@@ -662,6 +677,7 @@ fn apply_join_session_start(answer: &mut NamedJoin, start: SessionStart) {
     answer.rules = Some(start.rules);
     answer.personal_context = start.personal_context;
     answer.map = Some(start.map);
+    answer.news = start.news;
     answer.text = Some(start.text);
 }
 

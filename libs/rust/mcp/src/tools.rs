@@ -1,16 +1,16 @@
 use lorebay_core::{
     AcceptTaskInput, CallTarget, Caller, DEFAULT_PAGE_SIZE, DeclineTaskInput, FileStreams,
-    LibraryState, ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput,
+    LibraryState, ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput, SpaceNews,
     SpaceRoleCap, SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle,
     TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task,
     change_task, claim_task, create_task, decline_task, decode_task_id, encode_task_id,
-    finish_task, list_arrivals, list_directory_people, list_space_members, list_spaces_filtered,
-    list_task_groups, plan_task, read_checkpoint, read_review_outcome, read_space, read_task_by_id,
-    read_task_history, read_task_verdict, read_verified_item, return_task, review_task,
-    verify_task,
+    finish_task, list_arrivals_with_news, list_directory_people, list_space_members,
+    list_spaces_filtered, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
+    read_space, read_task_by_id, read_task_history, read_task_verdict, read_verified_item,
+    return_task, review_task, verify_task,
 };
 use lorebay_http::WriteResult;
-use rmcp::model::CallToolResult;
+use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -69,9 +69,7 @@ pub(super) async fn call(
         ToolName::AddCheckpoint => append(state, caller, &arguments).await,
         ToolName::UploadAgentFile => files::upload(state, streams, caller, &arguments).await,
         ToolName::LinkFile => files::link(state, caller, &arguments).await,
-        ToolName::ListArrivals => {
-            value(list_arrivals(state, caller, arguments.optional_string("seen").as_deref()).await?)
-        }
+        ToolName::ListArrivals => return arrivals(state, caller, &arguments).await,
         ToolName::ListFiles => files::list(state, caller, &arguments).await,
         ToolName::GetFile => files::read(state, streams, caller, &arguments).await,
         ToolName::GetAgentFileUrl => files::download_url(state, caller, &arguments).await,
@@ -102,6 +100,19 @@ pub(super) async fn call(
         }
     }?;
     Ok(CallToolResult::structured(result))
+}
+
+async fn arrivals(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<CallToolResult, ToolError> {
+    let seen = arguments.optional_string("seen");
+    let list = list_arrivals_with_news(state, caller, seen.as_deref()).await?;
+    let others = list.news.as_ref().map(SpaceNews::text);
+    let mut result = CallToolResult::structured(value(list)?);
+    result.content.extend(others.map(ContentBlock::text));
+    Ok(result)
 }
 
 async fn people(

@@ -7761,7 +7761,7 @@ pub(super) async fn create_named_task(
         .await?)
 }
 
-async fn add_task_checkpoint(
+pub(super) async fn add_task_checkpoint(
     library: &lorebay_core::LibraryState,
     caller: &Caller,
     task_id: &str,

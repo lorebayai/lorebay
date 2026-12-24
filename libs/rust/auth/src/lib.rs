@@ -17,8 +17,10 @@ pub use domain::{
     account_stop::{change_account_stop, org_person_account},
     agent_notices::event_kinds,
     agent_session_start::{
-        check_session_start, get_session_start, get_space_session_start, join_space_as_caller,
-        list_agent_arrivals, read_space_session_start,
+        check_session_start, get_session_start, get_session_start_with_news,
+        get_space_session_start, join_space_as_caller, join_space_as_caller_with_news,
+        list_agent_arrivals, list_agent_arrivals_with_news, read_space_session_start,
+        read_space_session_start_with_news,
     },
     agents::{audit_agent_names, live_agent_tools},
     caller::{BrowserCallerError, PersonCallerError, VerifiedCaller},
