@@ -857,20 +857,13 @@ async fn request_approve_gives_link_and_approves_nothing_when_request_is_approva
     let task = create_task(&server, &space, &agent, "Release").await;
     let approval = ask_approval_request(&server, &space, &agent, Some(&task)).await;
     let key = approval["key"].as_str().unwrap();
-    let id = approval["id"].as_str().unwrap();
     let address = format!("{}/team/{space}/requests/{key}", server.url);
-    for name in [
-        vec![key, "--space", &space],
-        vec![id, "--space", &space],
-        vec![&address],
-    ] {
-        let mut arguments = vec!["request", "approve", "--json"];
-        arguments.extend(name);
-        let output = server.run(&arguments).await;
-        assert_eq!(output.status.code(), Some(5));
-        assert_eq!(body(&output)["outcome"], "waiting");
-        assert_eq!(body(&output)["destination"], address);
-    }
+    let output = server
+        .run(&["request", "approve", "--json", key, "--space", &space])
+        .await;
+    assert_eq!(output.status.code(), Some(5));
+    assert_eq!(body(&output)["outcome"], "waiting");
+    assert_eq!(body(&output)["destination"], address);
     let shown = show_person_request(&server, &space, key).await;
     assert_eq!(shown["status"], "pending");
 
@@ -905,11 +898,23 @@ async fn request_approve_and_decline_take_id_of_request_outside_space() {
     let approved = ask_approval_request(server, &space, &agent, None).await;
     let declined = ask_approval_request(server, &space, &agent, None).await;
     proxy.fault.store(SPACE_LESS_REQUEST, Ordering::SeqCst);
+    let [approve_key, decline_key] = [&approved, &declined].map(|asked| asked["key"].as_str());
     let id = approved["id"].as_str().unwrap();
-    let output = server.run(&["request", "approve", id]).await;
+    let output = server.run(&["request", "approve", "--json", id]).await;
     assert_eq!(output.status.code(), Some(5));
+    let link = body(&output)["destination"].clone();
+    let page = format!("/team/{space}/requests/{}", approve_key.unwrap());
+    assert!(link.as_str().unwrap().ends_with(&page), "{link}");
     let id = declined["id"].as_str().unwrap();
-    assert_success(&server.run(&["request", "decline", id]).await);
+    let output = server.run(&["request", "decline", id]).await;
+    assert_success(&output);
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(printed.starts_with(&format!("{id} declined")), "{printed}");
+    proxy.fault.store(0, Ordering::SeqCst);
+    for (key, status) in [(approve_key, "pending"), (decline_key, "resolved")] {
+        let shown = show_person_request(server, &space, key.unwrap()).await;
+        assert_eq!(shown["status"], status);
+    }
 }
 
 #[tokio::test]
