@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use lorebay_messages::{Value, message};
 use lorebay_types::{CursorBinding, SortKey};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -11,6 +12,7 @@ use super::super::pagination::{MAX_PAGE_SIZE, cursor_binding, decode_keyset, enc
 use super::changes::{Changes, Guard, reset};
 use super::{OutlineRead, PageArgument, Position, TaskError, TaskOutlineInput};
 use crate::events::{Position as EventPosition, head_position, outline_event_id};
+use crate::messages;
 
 const CURSOR_VERSION: u16 = 2;
 const REVISION_VERSION: u8 = 2;
@@ -272,6 +274,10 @@ pub(super) fn invalid(field: &'static str) -> TaskError {
     TaskError::Validation {
         field,
         code: "invalid",
-        detail: format!("Send a valid outline {field}."),
+        detail: message!(
+            messages,
+            "task-validation-outline-field",
+            field = Value::Text(field.to_owned())
+        ),
     }
 }

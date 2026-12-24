@@ -1248,16 +1248,19 @@ async fn confirm_abandoned(
         }
         _ => false,
     };
+    let task = Value::Text(format_key(KeyKind::Task, row.number));
     if !abandoned {
-        return Err(TaskError::NotAbandoned(format!(
-            "T-{} isn’t abandoned, so only its agent ends it. Stopping happens in its agent’s own chat.",
-            row.number
+        return Err(TaskError::NotAbandoned(message!(
+            messages,
+            "task-not-abandoned",
+            task = task
         )));
     }
     if !confirm {
-        return Err(TaskError::CancelPreview(format!(
-            "Cancel T-{}? This closes its record but cannot stop its agent. The person it acts for is told why.",
-            row.number
+        return Err(TaskError::CancelPreview(message!(
+            messages,
+            "task-cancel-preview",
+            task = task
         )));
     }
     Ok(())

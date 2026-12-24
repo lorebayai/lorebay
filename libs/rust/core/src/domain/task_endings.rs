@@ -1,5 +1,6 @@
 use std::slice::from_ref;
 
+use lorebay_messages::message;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -29,7 +30,7 @@ use super::{
 };
 use crate::entity::space_task as task;
 use crate::repository::TaskRepository;
-use crate::{Caller, TextSanitizer, Write, WriteOperation};
+use crate::{Caller, TextSanitizer, Write, WriteOperation, messages};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TaskEnding {
@@ -130,7 +131,7 @@ impl TryFrom<&str> for TaskCancelCode {
             _ => Err(TaskError::Validation {
                 field: "reason.code",
                 code: "invalid",
-                detail: "Choose duplicate, not_needed, stopped or wont_do.".into(),
+                detail: message!(messages, "task-validation-cancel-code"),
             }),
         }
     }
@@ -179,14 +180,14 @@ fn validate_finish_input(input: &TaskFinishInput) -> Result<(), TaskError> {
                 "review"
             },
             code: "invalid",
-            detail: "Ask for review only when finishing a task as done.".into(),
+            detail: message!(messages, "task-validation-review-done-only"),
         });
     }
     if input.review == Some(false) && input.reviewer.is_some() {
         return Err(TaskError::Validation {
             field: "review",
             code: "invalid",
-            detail: "Do not set review to false when naming a reviewer.".into(),
+            detail: message!(messages, "task-validation-review-false-reviewer"),
         });
     }
     if let Some(reviewer) = input.reviewer.as_ref() {
@@ -305,7 +306,7 @@ async fn apply_ending(
                 return Err(TaskError::Validation {
                     field: "result.headline",
                     code: "required",
-                    detail: "Provide a result headline to finish this task.".into(),
+                    detail: message!(messages, "task-validation-result-headline-required"),
                 });
             }
             change_state(task, TaskState::Done, None, caller, now)?;
@@ -383,14 +384,14 @@ pub(super) fn validate_cancel_input(
                 return Err(TaskError::Validation {
                     field: "reason.of",
                     code: "required",
-                    detail: "Name another task in this space.".into(),
+                    detail: message!(messages, "task-validation-other-task"),
                 });
             }
             if *code != TaskCancelCode::Duplicate && of.is_some() {
                 return Err(TaskError::Validation {
                     field: "reason.of",
                     code: "invalid",
-                    detail: "Send reason.of only when code is duplicate.".into(),
+                    detail: message!(messages, "task-validation-cancel-duplicate-only"),
                 });
             }
             Ok(())
@@ -398,20 +399,20 @@ pub(super) fn validate_cancel_input(
         (true, TaskCancelReason::Person(_)) => Err(TaskError::Validation {
             field: "reason",
             code: "invalid",
-            detail: "Send an agent cancel reason with code and words.".into(),
+            detail: message!(messages, "task-validation-agent-cancel-reason"),
         }),
         (false, TaskCancelReason::Person(_)) if input.side_effects.is_some() => {
             Err(TaskError::Validation {
                 field: "side_effects",
                 code: "invalid",
-                detail: "People cannot send side_effects when canceling a task.".into(),
+                detail: message!(messages, "task-validation-people-side-effects"),
             })
         }
         (false, TaskCancelReason::Person(_)) => Ok(()),
         (false, TaskCancelReason::Agent { .. }) => Err(TaskError::Validation {
             field: "reason",
             code: "invalid",
-            detail: "Send cancel words as a person.".into(),
+            detail: message!(messages, "task-validation-person-cancel-reason"),
         }),
     }
 }
@@ -560,7 +561,7 @@ fn invalid_duplicate_task(field: &'static str) -> TaskError {
     TaskError::Validation {
         field,
         code: "invalid",
-        detail: "Name another task in this space.".into(),
+        detail: message!(messages, "task-validation-other-task"),
     }
 }
 

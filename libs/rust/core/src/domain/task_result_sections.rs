@@ -1,3 +1,4 @@
+use lorebay_messages::message;
 use lorebay_storage::{Scope, ScopeKind};
 use std::collections::{BTreeSet, HashMap};
 
@@ -26,7 +27,7 @@ use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, TaskResultDecisionRepository,
     TaskResultDeliverableRepository, TaskResultOpenNoteRepository,
 };
-use crate::{AgentFileError, Caller, TextSanitizer};
+use crate::{AgentFileError, Caller, TextSanitizer, messages};
 
 pub const RESULT_SECTION_MAX_CHARACTERS: usize = 20_000;
 pub const PASSAGE_QUOTE_MAX_CHARACTERS: usize = 300;
@@ -719,7 +720,7 @@ fn prepare_open_notes(
             return Err(TaskError::Validation {
                 field: "result.open",
                 code: "invalid",
-                detail: "Send if_happens only on watch_for notes.".into(),
+                detail: message!(messages, "task-validation-if-happens-watch-for"),
             });
         }
         let passage = match item.passage {

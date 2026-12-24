@@ -1,3 +1,4 @@
+use lorebay_messages::{Value, message};
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
@@ -5,7 +6,7 @@ use thiserror::Error;
 use super::TASK_REASON_MAX_CHARACTERS;
 use super::task_access::{TaskAccessError, invalid_state_hint};
 use super::tasks::TaskError;
-use crate::Caller;
+use crate::{Caller, messages};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task::Model;
 
@@ -149,7 +150,11 @@ fn validate_reason(state: TaskState, reason: Option<&str>) -> Result<(), TaskErr
         Err(TaskError::Validation {
             field: "reason",
             code: "invalid",
-            detail: "A one-line reason of 1 to 2000 characters without NUL bytes is required for failed and canceled; other states take no reason.".into(),
+            detail: message!(
+                messages,
+                "task-validation-reason-rule",
+                max = Value::Count(TASK_REASON_MAX_CHARACTERS as i64)
+            ),
         })
     }
 }

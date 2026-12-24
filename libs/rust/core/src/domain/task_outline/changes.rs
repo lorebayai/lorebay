@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use lorebay_messages::message;
 use lorebay_storage::{TombstoneWindow, read_tombstone_window};
 use lorebay_types::Sha256;
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -16,7 +17,7 @@ use crate::events::{
     REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, backfill_position, outline_event_id, read_events,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
-use crate::{Allowance, CallContext, CallOperation, CallTarget};
+use crate::{Allowance, CallContext, CallOperation, CallTarget, messages};
 
 const EVENT_LIMIT: u64 = 500;
 const TOMBSTONE_LIMIT: u64 = 500;
@@ -447,7 +448,7 @@ pub(super) fn reset() -> TaskError {
     TaskError::Validation {
         field: "since",
         code: "invalid",
-        detail: "Read the outline again.".into(),
+        detail: message!(messages, "task-validation-outline-since"),
     }
 }
 
