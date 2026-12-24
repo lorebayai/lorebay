@@ -60,7 +60,6 @@ import {
   initialDecisions,
   knowledgeDate,
   knowledgeSample,
-  knowledgeSpaceLink,
   projectLibrary,
   proposalCommentRecord,
   proposalCommentScenario,
@@ -690,20 +689,11 @@ function KnowledgeScenario({
             canReview={fixture.canReview}
             canEdit={fixture.canEdit}
             canFix={fixture.canFix}
-            canCopyPrompt={fixture.canCopyPrompt}
             empty={fixture.isEmpty}
-            emptyPrompt={
-              fixture.canCopyPrompt && state !== "empty-connect"
-                ? `Propose Knowledge entries for ${space.name} from our existing docs: ${knowledgeSpaceLink}`
-                : undefined
-            }
-            connectStep={
+            onConnectTool={
               state === "empty-connect"
-                ? {
-                    label: "Connect your tool",
-                    onOpen: () => {
-                      onAction("/connect");
-                    },
+                ? () => {
+                    onAction("/connect");
                   }
                 : undefined
             }

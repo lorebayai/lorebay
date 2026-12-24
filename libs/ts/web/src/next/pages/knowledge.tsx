@@ -2,6 +2,7 @@ import { getLocale } from "next-intl/server";
 import { host } from "@host";
 import { notFound } from "next/navigation";
 
+import { listAgents } from "../../api/agents";
 import { getKnowledgeRequest } from "../../api/knowledge";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
@@ -75,6 +76,24 @@ async function redirectUnpublishedProposal(
   ]);
 }
 
+// The empty page asks for a tool only from a reader with none that can write here.
+async function lacksWritingAgent(namespace: string, space: string) {
+  try {
+    const { items } = await call(listAgents, {
+      namespace,
+      space: [space],
+      connection: ["connected"],
+    });
+    return !items.some(({ spaces }) =>
+      spaces.some(({ id, role }) => id === space && role === "contributor"),
+    );
+  } catch (error) {
+    // "New entry" still works when the agents can't be read.
+    if (error instanceof WebApiError) return false;
+    throw error;
+  }
+}
+
 async function readKnowledgePage(params: Params, search: Search) {
   const [{ frame }, page, timeZone] = await Promise.all([
     readFrameProjection(),
@@ -142,9 +161,21 @@ async function readKnowledgePage(params: Params, search: Search) {
       ? { ...resolvedBase, root: review.root }
       : resolvedBase;
 
+  const emptyForWriter =
+    resolved?.mode === "landing" &&
+    !resolved.root.entries.length &&
+    !resolved.root.folders.length &&
+    Boolean(page.space.role) &&
+    page.space.role !== "viewer" &&
+    page.space.state !== "archived" &&
+    !page.space.held;
+  const needsTool =
+    emptyForWriter && (await lacksWritingAgent(scope.namespace, page.space.id));
+
   return {
     kind: "open",
     ...page,
+    needsTool,
     resolved,
     review,
     reviewMode: reviewView && resolved?.mode === "landing",
@@ -196,6 +227,7 @@ async function KnowledgePage({
     viewer,
     webBase,
     today,
+    needsTool,
   } = result.value;
   // Not the request's address: the space redirect strips `notice` from it.
   const addressKey = viewStateKey(
@@ -267,6 +299,7 @@ async function KnowledgePage({
         reviewMode={reviewMode}
         focusedRequestKey={focusedRequestKey}
         today={today}
+        needsTool={needsTool}
       />
     </>
   );

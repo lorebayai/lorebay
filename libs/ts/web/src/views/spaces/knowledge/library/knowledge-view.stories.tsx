@@ -1,6 +1,4 @@
 import { expect, waitFor, within } from "storybook/test";
-import { knowledgeSpaceLink } from "../../../../sample/knowledge";
-import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { KnowledgeStory } from "../../../../sample/knowledge-story";
 const meta = {
@@ -111,23 +109,6 @@ export const WorstCase: Story = { ...story("worst"), name: "Worst case" };
 export const WorstCasePhone: Story = {
   ...story("worst", true),
   name: "Worst case",
-};
-
-const clipboard = trackClipboardRefusal();
-
-export const KnowledgePromptCopyRefused: Story = {
-  ...story("empty"),
-  name: "Knowledge prompt copy refused",
-  beforeEach: clipboard.beforeEach,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "Copy prompt" }));
-    const manual = await canvas.findByLabelText("Knowledge prompt");
-    const expected = `Propose Knowledge entries for Crew launch from our existing docs: ${knowledgeSpaceLink}`;
-    await expect(clipboard.writes).toEqual([expected]);
-    await expect(manual.ownerDocument.getSelection()?.toString()).toBe(
-      expected,
-    );
-  },
 };
 
 export const DeepPhone: Story = {

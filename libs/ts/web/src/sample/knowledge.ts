@@ -283,8 +283,6 @@ function isoDate(date: string) {
 }
 
 export const knowledgeDate = "2026-11-25";
-export const knowledgeSpaceLink =
-  sampleBases.web + routePath("space_link", { token: "5pg7cm3w" });
 
 const crewLines = [
   "Crew includes up to 20 users.",
@@ -1217,7 +1215,6 @@ export function knowledgeSample(state: string) {
     canEdit: !viewer && !readOnly,
     canFix: !viewer && !readOnly,
     isEmpty: empty,
-    canCopyPrompt: !viewer && !readOnly,
     ruleUse:
       state === "rules-limit" ? 82 : state === "rules-over-limit" ? 100 : 41,
   };

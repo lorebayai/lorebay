@@ -3,5 +3,9 @@
   "changeTo": "{count} change to {title}",
   "waitingOnYou": "Waiting on you",
   "waitingOnOther": "Waiting on <person>{name}</person>",
-  "alsoDecide": "You can also decide"
+  "alsoDecide": "You can also decide",
+  "emptyTitle": "No entries yet",
+  "emptyLine": "Agents read what’s written here.",
+  "newEntry": "New entry",
+  "connectTool": "Connect your tool"
 }
