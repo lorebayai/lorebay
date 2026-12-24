@@ -240,7 +240,7 @@ pub(crate) fn feed_problem(error: FeedError) -> ApiProblem {
         FeedError::SeenStateUnsupported => lorebay_http::feature_unsupported("seen_state").into(),
         FeedError::PersonOnly(_) => {
             let mut problem = CallerError::PersonRequired.problem();
-            problem.detail = error.to_string();
+            problem.detail = error.to_string().into();
             problem.into()
         }
         FeedError::NotFound | FeedError::Space(SpaceAccessError::NotFound) => {

@@ -19,6 +19,19 @@ export function AppNavigation({ children }: { children: ReactNode }) {
   return createElement(InApp.Provider, { value: group === "(app)" }, children);
 }
 
+// A download or a stopped load leaves the page open; the person's next input shows it stayed.
+const stayedSigns = ["pageshow", "pointerdown", "keydown"];
+
+/** Runs `run` once, at the first sign that a load started from this page left it open. */
+export function whenStayed(run: () => void) {
+  const once = () => {
+    for (const type of stayedSigns)
+      window.removeEventListener(type, once, true);
+    run();
+  };
+  for (const type of stayedSigns) window.addEventListener(type, once, true);
+}
+
 let noted = 0;
 let shown = 0;
 let leaving = false;
@@ -53,9 +66,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", () => {
     leaving = true;
   });
-  // A download or a stopped load leaves the page open; the person's next input shows it stayed.
-  for (const type of ["pageshow", "pointerdown", "keydown"])
-    window.addEventListener(type, stayed, true);
+  for (const type of stayedSigns) window.addEventListener(type, stayed, true);
 }
 
 export const AppRefreshScope = createContext<(() => void) | null>(null);
