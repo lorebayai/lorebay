@@ -2,8 +2,8 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import { Notice } from "@lorebay/ui/notice";
-import { useContext, type ReactNode } from "react";
-import { OfflineRetry, ServerAway } from "./offline-retry";
+import type { ReactNode } from "react";
+import { OfflineRetry, OfflineWords } from "./offline-retry";
 import css from "./state-view.module.css";
 
 export function PageListState({
@@ -50,15 +50,10 @@ export function OfflineNotice({
   onRetry?: () => void;
   children?: ReactNode;
 }) {
-  const t = useTranslations();
-  const away = useContext(ServerAway);
   return (
     <div className={css.offline}>
       <Notice tone="warning" role="status">
-        {children ??
-          (away
-            ? t("web.shell.stateView.away", { brand: t("brand") })
-            : t("web.shell.stateView.offline"))}
+        {children ?? <OfflineWords />}
       </Notice>
       <OfflineRetry onRetry={onRetry} />
     </div>
