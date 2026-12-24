@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::agent_file_links::parse_link_audience;
 use super::agent_file_stores::cleanup_file_versions;
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
@@ -644,12 +644,12 @@ async fn create_file_parent(
 
 pub(super) async fn completed(
     transaction: &DatabaseTransaction,
+    caller: &Caller,
     file: agent_file::Model,
     stored: &version::Model,
-    task_id: String,
-    task_title: String,
+    (task_id, task_title): (String, String),
 ) -> Result<AgentFileCompleted, AgentFileError> {
-    let names = agent_names(transaction, &[file.space_id]).await?;
+    let names = agent_names_for_caller(transaction, &[file.space_id], caller).await?;
     let name = agent_name(&names, file_agent(stored.agent_id)?)?;
     Ok(AgentFileCompleted {
         agent_file: AgentFile::from_row(file, Some(stored), name, &HashMap::new())?,
@@ -661,14 +661,14 @@ pub(super) async fn completed(
 /// A repeat can come after the work was declined or canceled, which the first answer can't.
 pub(super) async fn replayed(
     transaction: &DatabaseTransaction,
+    caller: &Caller,
     file: agent_file::Model,
     stored: &version::Model,
-    task_id: String,
-    task_title: String,
+    task: (String, String),
 ) -> Result<AgentFileCompleted, AgentFileError> {
     let turned_down = TurnedDown::load(transaction, from_ref(&file)).await?;
     let id = file.id;
-    let mut answer = completed(transaction, file, stored, task_id, task_title).await?;
+    let mut answer = completed(transaction, caller, file, stored, task).await?;
     turned_down.mark(id, &mut answer.agent_file);
     Ok(answer)
 }

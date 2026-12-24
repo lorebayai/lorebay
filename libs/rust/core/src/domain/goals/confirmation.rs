@@ -14,6 +14,7 @@ use super::check_state::{Board, CLAIMED_PASS, PASSED};
 use super::words::{self, Names};
 use super::{GoalConfirmation, GoalError, GoalFinding, GoalNotYet, GoalRequest, GoalWaiting};
 use crate::domain::agent_members::and_list;
+use crate::domain::agent_names::qualified_agent_name;
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
@@ -115,7 +116,7 @@ impl StandingCheck {
             .map(|finding| (finding.source.by.id, finding.source.by.name.as_str()))
     }
 
-    /// Who the setting finding came from, such as `Quill (Codex) for Sam`.
+    /// The setting finding's source formatted without a reader (always `"Sam's Quill"`).
     pub fn source(&self) -> String {
         let Some(source) = self.setter.as_ref().map(|finding| &finding.source) else {
             return String::new();
@@ -123,9 +124,15 @@ impl StandingCheck {
         let Some(sponsor) = &source.sponsor else {
             return source.by.name.clone();
         };
-        let vendor = source.vendor.as_ref();
-        let vendor = vendor.map_or_else(String::new, |vendor| format!(" ({vendor})"));
-        format!("{}{vendor} for {}", source.by.name, sponsor.name)
+        qualified_agent_name(&source.by.name, Some(sponsor.name.as_str()))
+    }
+
+    /// The setting finding's source as already named on this check's board.
+    pub fn reader_source(&self) -> String {
+        self.setter
+            .as_ref()
+            .map(|finding| finding.source.by.name.clone())
+            .unwrap_or_default()
     }
 
     pub fn evidence(&self) -> Vec<ConfirmEvidence> {
@@ -190,6 +197,16 @@ pub(super) async fn standing_checks(
     goal: &space_goal::Model,
     space: &AuthorizedSpace,
 ) -> Result<Vec<StandingCheck>, GoalError> {
+    standing_checks_for(write, goal, space, None).await
+}
+
+/// Loads the goal's standing checks, naming agents for `reader_person` when given.
+pub(super) async fn standing_checks_for(
+    write: &Write<'_>,
+    goal: &space_goal::Model,
+    space: &AuthorizedSpace,
+    reader_person: Option<&str>,
+) -> Result<Vec<StandingCheck>, GoalError> {
     let tx = write.transaction();
     let rows = GoalTermCheckRepository::builder()
         .connection(tx)
@@ -201,16 +218,21 @@ pub(super) async fn standing_checks(
         .build()
         .for_goal(goal.id)
         .await?;
-    let at = (tx, write.state());
+    let at = (tx, write.state(), None);
     let ids: Vec<_> = rows.iter().map(|row| row.check_id).collect();
     let claims = GoalFindingRepository::builder()
         .connection(tx)
         .build()
         .claims_and_failures(&ids)
         .await?;
-    let board = Board::load(at, goal, space, (&rows, goal.terms_version), &claims).await?;
-    let findings = (from_ref(goal), board.findings().chain(&claims));
+    let mut board = Board::load(at, goal, space, (&rows, goal.terms_version), &claims).await?;
     let tenant = goal.tenant_id.to_string();
+    if let Some(reader) = reader_person {
+        board
+            .qualify_agents_for(tx, (&tenant, goal.space_id), reader)
+            .await?;
+    }
+    let findings = (from_ref(goal), board.findings().chain(&claims));
     let names = words::names(tx, &tenant, findings, &[], &rows).await?;
     let checks = words::checks(&identities, &rows, &names, &board)?;
     checks
