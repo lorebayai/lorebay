@@ -2,12 +2,13 @@ use lorebay_types::{HashKey, Secret};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait, JoinType, LockType, Query};
 use sea_orm::{
-    ActiveEnum as _, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveIden,
-    EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set,
-    Unchanged,
+    ActiveEnum as _, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set, Unchanged,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
+
+use super::SpaceTenant;
 
 use crate::database_accounts::Login;
 use crate::entity::account::{ActiveModel, Column, Entity, Model};
@@ -294,12 +295,4 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
             .all(self.connection)
             .await
     }
-}
-
-#[derive(DeriveIden)]
-enum SpaceTenant {
-    DeletedAt,
-    Id,
-    Slug,
-    Table,
 }

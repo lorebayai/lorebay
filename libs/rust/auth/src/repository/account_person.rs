@@ -10,6 +10,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::SpaceTenant;
 use crate::entity::account_person::{ActiveModel, Column, Entity, Model};
 use crate::entity::{account, account_change};
 use crate::repository::account_change::AccountChangeKind;
@@ -325,14 +326,6 @@ enum SpacePerson {
     RemovedAt,
     Table,
     TenantId,
-}
-
-#[derive(DeriveIden)]
-enum SpaceTenant {
-    DeletedAt,
-    Id,
-    Slug,
-    Table,
 }
 
 fn lookup_by_folded_name_select(org_tenant_id: Uuid, folded_name: &str) -> SelectStatement {
