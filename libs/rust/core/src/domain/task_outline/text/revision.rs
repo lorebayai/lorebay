@@ -307,12 +307,14 @@ fn apply_task_record_event(rebuilt: &mut RebuiltChanges, event: &Event) {
         TASK_STARTED.name,
         TASK_CLAIMED.name,
         TASK_UNCLAIMED.name,
-        TASK_RETURNED.name,
     ]
     .contains(&kind)
     {
         rebuilt.live_scope_changed = true;
-    } else if kind == TASK_ACCEPTED.name || kind == TASK_DECLINED.name {
+    } else if [TASK_ACCEPTED.name, TASK_DECLINED.name, TASK_RETURNED.name].contains(&kind) {
+        if kind == TASK_RETURNED.name {
+            rebuilt.live_scope_changed = true;
+        }
         if let Some(d) = uuid_meta(event, "decision") {
             rebuilt.dropped_verdicts.insert(d.to_string());
         }

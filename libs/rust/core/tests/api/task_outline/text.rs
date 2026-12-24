@@ -1032,6 +1032,77 @@ async fn assert_whole_omission_near_cap(fixture: &Fixture) {
     assert_eq!(holder.text.replace(" (you)", ""), person.text);
 }
 
+#[tokio::test]
+async fn read_task_outline_text_drops_returned_verdict_on_closed_chapter_rebuild() {
+    with_postgres(async |fixture| assert_returned_verdict_dropped_on_reclose(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_returned_verdict_dropped_on_reclose(fixture).await).await;
+}
+
+async fn assert_returned_verdict_dropped_on_reclose(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Returned verdict rebuild").await;
+    save_checkpoint(fixture, &fixture.agent, &task, "Work step", None).await;
+    let finish_in = |headline: &str| {
+        let res = TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some(headline.to_owned()))
+                .build(),
+        )
+        .unwrap();
+        TaskFinishInput::builder()
+            .result(res)
+            .ending(TaskEnding::Done)
+            .build()
+    };
+    fixture
+        .state
+        .run_write(async |w| {
+            finish_task(w, &fixture.agent, key_target(&task), finish_in("v1")).await
+        })
+        .await
+        .unwrap();
+    let before = read_text(fixture, &fixture.agent, &task, empty_input())
+        .await
+        .unwrap();
+
+    let ret_in = ReturnTaskInput::builder()
+        .version(1)
+        .tag(TaskReturnTag::Incomplete)
+        .reason(TaskReason::try_from("Needs another pass".to_owned()).unwrap())
+        .build();
+    fixture
+        .state
+        .run_write(async |w| return_task(w, &fixture.person, key_target(&task), ret_in).await)
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |w| claim_task(w, &fixture.agent, key_target(&task)).await)
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |w| {
+            finish_task(w, &fixture.agent, key_target(&task), finish_in("v2")).await
+        })
+        .await
+        .unwrap();
+    wait_kind(fixture, 1, TASK_RETURNED.name).await;
+
+    let ch2 = read_text(
+        fixture,
+        &fixture.agent,
+        &task,
+        TaskOutlineTextInput::builder()
+            .chapter(PageArgument::Text("2".to_owned()))
+            .revision(PageArgument::Text(before.revision))
+            .build(),
+    )
+    .await
+    .unwrap();
+    assert!(!ch2.text.contains("Verdict on v1"), "{}", ch2.text);
+}
+
 async fn create_claimed_task(fixture: &Fixture, agent: &Caller, title: &str) -> CreatedTask {
     let input = NewTask::builder()
         .title(TaskTitle::try_from(title.to_owned()).unwrap())
