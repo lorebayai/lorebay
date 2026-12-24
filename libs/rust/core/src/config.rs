@@ -25,6 +25,9 @@ pub struct Config {
     /// The old slugs a namespace keeps. Lowering it frees none; a namespace at or past it adds none.
     #[builder(default = DEFAULT_KEPT_SLUGS_MAX)]
     pub kept_slugs_max: NonZeroU32,
+    /// The tasks of a person's other agents a session start names before it counts the rest: 1 to 100.
+    #[builder(default = DEFAULT_OTHER_AGENT_TASKS_NAMED)]
+    pub other_agent_tasks_named: NonZeroUsize,
 }
 
 impl Config {
@@ -42,6 +45,12 @@ impl Config {
             Some(self.exports_at_once.get()),
             DEFAULT_EXPORTS_AT_ONCE.get(),
             1..=EXPORTS_AT_ONCE_MAX,
+        );
+        group.count(
+            "other_agent_tasks_named",
+            Some(self.other_agent_tasks_named.get()),
+            DEFAULT_OTHER_AGENT_TASKS_NAMED.get(),
+            1..=OTHER_AGENT_TASKS_NAMED_MAX,
         );
     }
 }
@@ -61,6 +70,8 @@ const DEFAULT_EXPORTS_AT_ONCE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1
 // A build holds about 25 MiB, so more would crowd out the rest of the server.
 const EXPORTS_AT_ONCE_MAX: usize = 16;
 const DEFAULT_KEPT_SLUGS_MAX: NonZeroU32 = NonZeroU32::MIN.saturating_add(9);
+const DEFAULT_OTHER_AGENT_TASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4);
+const OTHER_AGENT_TASKS_NAMED_MAX: usize = 100;
 
 fn whole_duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
     let value = String::deserialize(deserializer)?;

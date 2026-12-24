@@ -683,6 +683,26 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(rows)
     }
 
+    /// The query's newest-started tasks in the space that another agent holds, and their count.
+    pub async fn held_by_others(
+        &self,
+        query: &NamespaceTaskQuery<'_>,
+        (space, agent): (Uuid, Uuid),
+        limit: u64,
+    ) -> Result<(Vec<Model>, u64), DbErr> {
+        let others = namespace_query(self.query(), query)
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::Holder.ne(agent));
+        let total = others.clone().count(self.connection).await?;
+        let newest = others
+            .order_by_desc(Column::StartedAt)
+            .order_by_desc(Column::Id)
+            .limit(limit)
+            .all(self.connection)
+            .await?;
+        Ok((newest, total))
+    }
+
     pub async fn count_namespace(
         &self,
         query: &NamespaceTaskQuery<'_>,

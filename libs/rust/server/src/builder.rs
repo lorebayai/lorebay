@@ -1089,6 +1089,7 @@ impl ServerBuilder {
         settings.agent_activity_saved_every = self.config.core.agent_activity_saved_every;
         settings.kept_slugs_max = self.config.core.kept_slugs_max;
         settings.exports_at_once = self.config.core.exports_at_once;
+        settings.other_agent_tasks_named = self.config.core.other_agent_tasks_named;
         settings.server_words = self
             .parts
             .get::<lorebay_core::ServerWords>()

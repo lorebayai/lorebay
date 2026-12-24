@@ -497,6 +497,8 @@ pub struct LibrarySettings {
     #[builder(default = "main".into())]
     pub source_ref: String,
     pub authorization_server: String,
+    #[builder(default = crate::Config::default().other_agent_tasks_named)]
+    pub other_agent_tasks_named: NonZeroUsize,
 }
 
 impl LibrarySettings {

@@ -1238,13 +1238,34 @@ def _render_part2_tasks(data: dict[str, Any], harness: str) -> str:
         headline = (task.get("latest_checkpoint") or {}).get("headline")
         lines.append(f"{base} · {headline}" if headline else base)
     server_more = (data.get("more") or {}).get("tasks") or 0
+    others = _safe_text(_render_other_agent_tasks, data, harness)
 
     def render(kept: list[str], dropped: int) -> str:
         more = dropped + server_more
         counted = [f"{more} more task{'' if more == 1 else 's'} · ask for your tasks"] if more else []
-        return "\n".join(kept + counted)
+        return "\n".join(kept + counted + ([others] if others else []))
 
     return _shorten_list(lines, SESSION_START_LIST_PART_LIMIT, harness, render)
+
+
+def _render_other_agent_tasks(data: dict[str, Any], harness: str) -> str:
+    others = data.get("other_agent_tasks")
+    if not others:
+        return ""
+    space_name = (data.get("space") or {}).get("name") or "this space"
+    lines = [
+        f"{task.get('key', '')} (task_id: {task.get('task_id', '')}) · {task.get('title', '')}"
+        f" · {task.get('agent_name', '')} · {_task_status_words(task)} · started {task.get('started', '')}"
+        for task in others["items"]
+    ]
+
+    def render(kept: list[str], dropped: int) -> str:
+        more = dropped + (others.get("more") or 0)
+        counted = [f"and {more} more"] if more else []
+        return "\n".join([f"Your person's other agents in {space_name}:", *kept, *counted])
+
+    # Half the part at most, as the server gives it, so these never push out the agent's own tasks.
+    return _shorten_list(lines, SESSION_START_LIST_PART_LIMIT // 2, harness, render)
 
 
 def _request_line(item: dict[str, Any]) -> str:
