@@ -185,7 +185,7 @@ pub async fn rule_knowledge(
         .await?;
     let after = usage(count, used);
     let version = latest(write.transaction(), &entry).await?;
-    let entry = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
+    let entry = named_entry((write.state(), caller), write.handle(), entry, version).await?;
     Ok(KnowledgeWriteOutcome::Direct(change(entry, before, after)))
 }
 
@@ -231,7 +231,7 @@ pub async fn read_knowledge_rule_change(
                     .ok_or(KnowledgeError::NotFound)?;
                 let version = latest(handle.transaction(), &entry).await?;
                 let (count, used) = repository.rules_usage(&space.space.id.to_string()).await?;
-                let entry = named_entry(&caller.tenant_id, handle, entry, version).await?;
+                let entry = named_entry((state, caller), handle, entry, version).await?;
                 let current = usage(count, used);
                 Ok(change(entry, current.clone(), current))
             },

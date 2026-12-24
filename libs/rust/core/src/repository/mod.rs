@@ -108,7 +108,9 @@ pub(crate) use export::{ExportContent, ExportRepository, contents_match, export_
 mod knowledge;
 mod knowledge_proposal;
 mod knowledge_proposal_revision;
-pub(crate) use knowledge_proposal::{KnowledgeProposalRepository, OpenProposalMeta};
+pub(crate) use knowledge_proposal::{
+    KnowledgeProposalRepository, OpenProposalMeta, ProposalRequester,
+};
 pub(crate) use knowledge_proposal_revision::KnowledgeProposalRevisionRepository;
 mod knowledge_version;
 mod member;

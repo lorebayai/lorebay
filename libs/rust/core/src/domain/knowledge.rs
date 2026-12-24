@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::slice::from_ref;
 use uuid::Uuid;
 
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set, SqlErr};
@@ -11,18 +10,18 @@ use crate::repository::PinLockRepository;
 
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
+use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenance};
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::live::{ReadRecord, readable_records};
-use super::people::people_names;
-use super::person_request_list::own_party_approval_mark;
 use super::person_requests::submit_in_space;
 use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::time::now_millis;
 use super::{
-    DisplayNameChange, KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeTarget,
-    NewKnowledgeEntry, PersonRequestContent, SubmittedPersonRequest, VersionedKnowledgeTarget,
+    DisplayNameChange, KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeProvenance,
+    KnowledgeTarget, NewKnowledgeEntry, PersonRequestContent, SubmittedPersonRequest,
+    VersionedKnowledgeTarget,
 };
-use crate::domain::stored::{require_stored_id, stored_time, wire_time};
+use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space, space_knowledge as entry, space_knowledge_version as version};
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
@@ -60,11 +59,8 @@ pub struct KnowledgeEntry {
     pub state: KnowledgeEntryState,
     pub summary: Option<String>,
     pub content: Option<String>,
-    pub applied_by: Option<String>,
-    pub applied_at: Option<i64>,
-    #[builder(default = None)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub approval_mark: Option<String>,
+    /// None for a proposed entry, which has no version in force.
+    pub provenance: Option<KnowledgeProvenance>,
 }
 
 #[derive(Clone, Debug)]
@@ -187,7 +183,7 @@ pub async fn change_knowledge_entry(
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
     let version_id = version.id;
-    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
+    let result = named_entry((write.state(), caller), write.handle(), entry, version).await?;
     write.record_metadata(
         WriteOperation::ChangeKnowledgeEntry,
         &caller.tenant_id,
@@ -258,7 +254,7 @@ pub async fn read_knowledge_entry(
             caller,
             "get_knowledge",
             CallTarget::Space(space),
-            async |handle| entry_in_space(handle, caller, space, &target).await,
+            async |handle| entry_in_space((state, caller), handle, space, &target).await,
         )
         .await
 }
@@ -289,7 +285,7 @@ pub async fn read_knowledge_entry_by_id(
                     path: None,
                     key: Some(entry_id.to_owned()),
                 };
-                entry_in_space(handle, caller, &space.to_string(), &target)
+                entry_in_space((state, caller), handle, &space.to_string(), &target)
                     .await
                     .map_err(unknown_entry)
             },
@@ -472,21 +468,11 @@ pub async fn resolve_knowledge_target_id(
 }
 
 pub(super) async fn named_entry(
-    tenant: &str,
+    (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
     entry: entry::Model,
     version: version::Model,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    let names = people_names(
-        handle.transaction(),
-        tenant,
-        from_ref(&version.applied_by.to_string()),
-    )
-    .await?;
-    let applied_by = names
-        .get(&version.applied_by.to_string())
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
     let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
     let space = super::space_identity(handle.transaction(), &entry.space_id.to_string()).await?;
     let rule_notice = if version.rule
@@ -502,34 +488,30 @@ pub(super) async fn named_entry(
     } else {
         None
     };
-    let state = entry_state(handle.transaction(), &entry, &version).await?;
-    let approval_mark = if let Some(req_id) = version.person_request_id {
-        let req = PersonRequestRepository::builder()
-            .connection(handle.transaction())
-            .build()
-            .by_id(&req_id.to_string())
-            .await?;
-        req.filter(|row| row.reverses_decision.is_none() && row.requested_by == version.applied_by)
-            .map(|row| own_party_approval_mark(&applied_by, row.requester_agent_id.is_some()))
-    } else {
-        None
-    };
+    let audience = read_audience(state, handle, caller).await?;
+    let source = ProvenanceSource::from(&version);
+    let provenance = read_provenance(
+        (state, handle),
+        &caller.tenant_id,
+        (entry.space_id, audience),
+        &[source],
+    )
+    .await?
+    .pop();
     Ok(KnowledgeEntry {
         space: Some(space),
         rule: version.rule,
         rule_notice,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
+        state: entry_state(handle.transaction(), &entry, &version).await?,
         name: resolved_display_name(&entry),
         path: entry.path,
         version: Some(version.version),
         kind: Some(kind),
-        state,
         summary: version.summary,
         content: version.content,
-        applied_by: Some(applied_by),
-        applied_at: Some(wire_time(version.created_at)),
-        approval_mark,
+        provenance,
     })
 }
 
@@ -753,7 +735,7 @@ async fn create_direct_entry(
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
     let version_id = version.id;
-    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
+    let result = named_entry((write.state(), caller), write.handle(), entry, version).await?;
     write.record_metadata(
         WriteOperation::CreateKnowledgeEntry,
         &caller.tenant_id,
@@ -794,7 +776,7 @@ async fn delete_direct_entry(
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
     let version_id = version.id;
-    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
+    let result = named_entry((write.state(), caller), write.handle(), entry, version).await?;
     write.record_metadata(
         WriteOperation::DeleteKnowledgeEntry,
         &caller.tenant_id,
@@ -853,7 +835,7 @@ async fn apply_direct_change(
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
     let version_id = version.id;
-    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
+    let result = named_entry((write.state(), caller), write.handle(), entry, version).await?;
     write.record_metadata(
         operation,
         &caller.tenant_id,
@@ -1010,8 +992,8 @@ pub(super) async fn latest(
 }
 
 async fn entry_in_space(
+    (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
-    caller: &Caller,
     space: &str,
     target: &KnowledgeTarget,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
@@ -1035,13 +1017,11 @@ async fn entry_in_space(
             state: KnowledgeEntryState::Proposed,
             summary: None,
             content: None,
-            applied_by: None,
-            applied_at: None,
-            approval_mark: None,
+            provenance: None,
         });
     }
     let version = latest(handle.transaction(), &entry).await?;
-    named_entry(&caller.tenant_id, handle, entry, version).await
+    named_entry((state, caller), handle, entry, version).await
 }
 
 pub(super) async fn find_entry_in_space(

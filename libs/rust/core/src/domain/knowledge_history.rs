@@ -7,20 +7,19 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::domain::stored::wire_time;
 use crate::entity::space_knowledge;
 use crate::operation::OperationAccess;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, KnowledgeVersionRow};
-use crate::{CallTarget, Caller, CallerError, LibraryState, OperationHandle, RequestAudience};
+use crate::{CallTarget, Caller, LibraryState, OperationHandle, RequestAudience};
 
 use super::key::{KeyKind, format_key};
 use super::knowledge::{entry_visible_to, named_entry};
+use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenance};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::people::people_names;
-use super::person_request_list::own_party_approval_mark;
 use super::space_access::{READ_ROLES, check_space};
 use super::{
-    KnowledgeEntry, KnowledgeError, KnowledgeTarget, KnowledgeVersionKind, Page, PageOptions,
+    KnowledgeEntry, KnowledgeError, KnowledgeProvenance, KnowledgeTarget, KnowledgeVersionKind,
+    Page, PageOptions,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -29,12 +28,8 @@ pub struct KnowledgeVersion {
     pub rule: bool,
     pub version: i64,
     pub kind: KnowledgeVersionKind,
-    pub applied_by: String,
-    pub applied_at: i64,
+    pub provenance: KnowledgeProvenance,
     pub request_key: Option<String>,
-    #[builder(default = None)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub approval_mark: Option<String>,
     #[builder(default = None)]
     pub not_me: Option<NotMe>,
     #[builder(default = None)]
@@ -65,7 +60,7 @@ pub async fn list_knowledge_versions(
             CallTarget::Space(space),
             async |handle| {
                 let space = history_space(handle, caller, space).await?;
-                let audience = history_audience(state, handle, caller).await?;
+                let audience = read_audience(state, handle, caller).await?;
                 let entry = history_entry(handle, caller, &space, &target).await?;
                 let binding = cursor_binding(
                     format!("knowledge-versions:{}", sha256_hex(&entry.id.to_string())),
@@ -84,15 +79,17 @@ pub async fn list_knowledge_versions(
                     .last()
                     .filter(|_| has_more)
                     .map(|row| encode_keyset(&binding, SortKey::Integer(row.version), entry.id));
-                let names = person_names(
+                let sources: Vec<_> = rows.iter().map(|row| row_source(entry.id, row)).collect();
+                let provenance = read_provenance(
+                    (state, handle),
                     &caller.tenant_id,
-                    handle,
-                    rows.iter().map(|row| row.applied_by.to_string()).collect(),
+                    (entry.space_id, audience),
+                    &sources,
                 )
                 .await?;
                 let not_me = history_not_me((handle, state), caller, entry.id, &rows).await?;
                 Ok(Page {
-                    items: named_versions(entry.id, rows, &names, audience, not_me)?,
+                    items: named_versions(entry.id, (rows, provenance), audience, not_me)?,
                     next_cursor,
                 })
             },
@@ -123,27 +120,10 @@ pub async fn read_knowledge_version(
                     .find_by_number(&entry.id.to_string(), version)
                     .await?
                     .ok_or(KnowledgeError::VersionNotFound)?;
-                named_entry(&caller.tenant_id, handle, entry, version).await
+                named_entry((state, caller), handle, entry, version).await
             },
         )
         .await
-}
-
-async fn history_audience(
-    state: &LibraryState,
-    handle: OperationHandle<'_>,
-    caller: &Caller,
-) -> Result<RequestAudience, KnowledgeError> {
-    if !caller.is_agent() {
-        return Ok(RequestAudience::Direct);
-    }
-    state
-        .request_audience(handle.transaction(), caller)
-        .await
-        .map_err(|error| match error.downcast::<CallerError>() {
-            Ok(error) => error.into(),
-            Err(error) => error.into(),
-        })
 }
 
 async fn history_space(
@@ -171,16 +151,6 @@ async fn history_entry(
         .ok_or(KnowledgeError::NotFound)
 }
 
-async fn person_names(
-    tenant: &str,
-    handle: OperationHandle<'_>,
-    mut people: Vec<String>,
-) -> Result<HashMap<String, String>, KnowledgeError> {
-    people.sort();
-    people.dedup();
-    Ok(people_names(handle.transaction(), tenant, &people).await?)
-}
-
 fn cursor_number(
     options: &PageOptions,
     binding: &CursorBinding,
@@ -199,43 +169,42 @@ fn cursor_number(
     }
 }
 
+fn row_source(knowledge_id: Uuid, row: &KnowledgeVersionRow) -> ProvenanceSource {
+    ProvenanceSource {
+        knowledge_id,
+        version: row.version,
+        applied_by: row.applied_by,
+        created_at: row.created_at,
+        takes_back: row.takes_back,
+        request_id: row.person_request_id,
+    }
+}
+
 fn named_version(
-    row: KnowledgeVersionRow,
-    names: &HashMap<String, String>,
+    (row, provenance): (KnowledgeVersionRow, KnowledgeProvenance),
     audience: RequestAudience,
     not_me: Option<NotMe>,
 ) -> Result<KnowledgeVersion, KnowledgeError> {
-    let applied_by = person_name(names, &row.applied_by.to_string())?;
-    let approval_mark = (row.person_request_reverses_decision.is_none()
-        && row.person_request_requested_by == Some(row.applied_by))
-    .then(|| own_party_approval_mark(&applied_by, row.person_request_requester_agent_id.is_some()));
+    // Whoever took a change back is the one who wrote the version that does.
+    let taken_back = row
+        .takes_back
+        .zip(provenance.written_by.as_ref())
+        .map(|(version, writer)| KnowledgeTakenBackVersion {
+            version,
+            by: writer.person.clone(),
+        });
     Ok(KnowledgeVersion {
         rule: row.rule,
         version: row.version,
         kind: KnowledgeVersionKind::try_from(row.kind.as_str())?,
-        taken_back: row.takes_back.map(|version| KnowledgeTakenBackVersion {
-            version,
-            by: PersonRequestPerson {
-                id: row.applied_by.to_string(),
-                name: applied_by.clone(),
-            },
-        }),
+        taken_back,
         not_me,
-        applied_by,
-        applied_at: wire_time(row.created_at),
+        provenance,
         request_key: row
             .person_request_number
             .filter(|_| audience == RequestAudience::Direct)
             .map(|number| format_key(KeyKind::Request, number)),
-        approval_mark,
     })
-}
-
-fn person_name(names: &HashMap<String, String>, person: &str) -> Result<String, KnowledgeError> {
-    names
-        .get(person)
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("Person name is missing").into())
 }
 
 async fn history_not_me(
@@ -277,20 +246,19 @@ async fn history_not_me(
 
 fn named_versions(
     entry_id: Uuid,
-    rows: Vec<KnowledgeVersionRow>,
-    names: &HashMap<String, String>,
+    (rows, provenance): (Vec<KnowledgeVersionRow>, Vec<KnowledgeProvenance>),
     audience: RequestAudience,
     mut not_me: HashMap<DecisionTarget, NotMeRead>,
 ) -> Result<Vec<KnowledgeVersion>, KnowledgeError> {
     rows.into_iter()
-        .map(|row| {
+        .zip(provenance)
+        .map(|(row, provenance)| {
             let state = not_me.remove(&DecisionTarget::Knowledge {
                 entry_id,
                 version: row.version,
             });
             named_version(
-                row,
-                names,
+                (row, provenance),
                 audience,
                 state.and_then(|state| {
                     if let NotMeRead::State(state) = state {
