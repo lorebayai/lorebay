@@ -108,6 +108,46 @@ pub fn step_up_decisions(
         .collect()
 }
 
+/// Checks that `request` offers an `approve_knowledge` step-up for `proposal_id` matching `hash`.
+pub fn check_step_up_target(
+    settings: &LibrarySettings,
+    request: &PersonRequest,
+    proposal_id: Uuid,
+    hash: &str,
+) -> Result<(), PersonRequestError> {
+    if !step_up_served(settings) || request.details.status != PersonRequestStatus::Pending {
+        return Err(PersonRequestError::NotFound);
+    }
+    let proposal_id_str = proposal_id.to_string();
+    let Some(proposal) = request
+        .details
+        .proposals
+        .iter()
+        .find(|proposal| proposal.id == proposal_id_str)
+    else {
+        return Err(PersonRequestError::NotFound);
+    };
+    let Some(current_hash) = proposal.decisions.iter().find_map(|decision| {
+        if !decision.requires_step_up || decision.operation != "approve_knowledge" {
+            return None;
+        }
+        match &decision.bound {
+            DecisionBound::Proposal { proposal, hash } if proposal == &proposal_id_str => {
+                Some(hash.as_str())
+            }
+            _ => None,
+        }
+    }) else {
+        return Err(PersonRequestError::NotFound);
+    };
+    if current_hash != hash {
+        return Err(PersonRequestError::ProposalChanged {
+            proposal: Box::new(proposal.clone()),
+        });
+    }
+    Ok(())
+}
+
 pub async fn read_request_step_up(
     state: &LibraryState,
     caller: &Caller,
@@ -160,19 +200,7 @@ pub async fn create_step_up(
     let session_id = browser_session_id(caller)?;
     let (request, space) =
         read_request_in_tenant((write.handle(), write.state()), caller, &request_id_str).await?;
-    let proposal_id_str = proposal_id.to_string();
-    let matching = step_up_decisions(write.state().settings(), &request)
-        .into_iter()
-        .any(|item| {
-            item.decision.operation == "approve_knowledge"
-                && matches!(
-                    &item.decision.bound,
-                    DecisionBound::Proposal { proposal, .. } if proposal == &proposal_id_str
-                )
-        });
-    if !matching {
-        return Err(PersonRequestError::NotFound);
-    }
+    check_step_up_target(write.state().settings(), &request, proposal_id, input.hash)?;
     if let Some(space) = space {
         let authorized = check_space(write.access(), caller, &space.id, READ_ROLES).await?;
         crate::open_space(

@@ -5,10 +5,10 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     CallerError, CheckpointStepsError, CommentError, HomeError, KnowledgeError,
-    KnowledgeInputError, KnowledgeProposal, PersonRequestError, PersonalContextError, PinError,
-    Refusal, SearchError, SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError,
-    SpaceMemberError, TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError,
-    TaskStateError, TaskTextError, TenantError,
+    KnowledgeInputError, PersonRequestError, PersonalContextError, PinError, Refusal, SearchError,
+    SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError, SpaceMemberError,
+    TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskStateError,
+    TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -17,9 +17,6 @@ use lorebay_http::{
 };
 use lorebay_messages::Message;
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem};
-use serde_json::to_value;
-
-use super::person_requests::KnowledgeProposalResponse;
 
 pub(crate) const ACCESS_ROLE_NOT_ALLOWED: ErrorCode = ErrorCode {
     code: "access.role_not_allowed",
@@ -38,12 +35,6 @@ pub(crate) const KNOWLEDGE_PATH_TAKEN: ErrorCode = ErrorCode {
     code: "knowledge.path_taken",
     status: 409,
     title: "Path taken",
-    exit_code: 1,
-};
-pub(crate) const KNOWLEDGE_PROPOSAL_CHANGED: ErrorCode = ErrorCode {
-    code: "knowledge.proposal_changed",
-    status: 409,
-    title: "Proposal changed",
     exit_code: 1,
 };
 pub(crate) const KNOWLEDGE_PROPOSAL_OUT_OF_DATE: ErrorCode = ErrorCode {
@@ -652,7 +643,8 @@ impl From<PersonRequestError> for ApiProblem {
     fn from(error: PersonRequestError) -> Self {
         match error {
             error @ (PersonRequestError::ConfirmRequired { .. }
-            | PersonRequestError::PreviewChanged { .. }) => error
+            | PersonRequestError::PreviewChanged { .. }
+            | PersonRequestError::ProposalChanged { .. }) => error
                 .problem()
                 .map(Into::into)
                 .unwrap_or_else(|| Self::internal(&error)),
@@ -702,7 +694,6 @@ impl From<PersonRequestError> for ApiProblem {
             PersonRequestError::OwnParty { .. } => {
                 Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string())
             }
-            PersonRequestError::ProposalChanged { proposal } => proposal_changed(*proposal),
             PersonRequestError::ProposalStale => {
                 Self::new(KNOWLEDGE_PROPOSAL_STALE, error.to_string())
             }
@@ -782,20 +773,6 @@ fn delete_space_preview(preview: lorebay_core::DeletePreview) -> ApiProblem {
         ("files".into(), preview.files.into()),
     ]))]);
     problem.into()
-}
-
-fn proposal_changed(proposal: KnowledgeProposal) -> ApiProblem {
-    match KnowledgeProposalResponse::try_from(proposal)
-        .and_then(|proposal| to_value(proposal).map_err(|error| ApiProblem::internal(&error)))
-    {
-        Ok(proposal) => Problem::builder()
-            .code(KNOWLEDGE_PROPOSAL_CHANGED)
-            .detail("Proposal changed since you opened it.")
-            .proposal(Some(proposal))
-            .build()
-            .into(),
-        Err(error) => error,
-    }
 }
 
 fn invalid_request_input(error: PersonRequestError) -> ApiProblem {

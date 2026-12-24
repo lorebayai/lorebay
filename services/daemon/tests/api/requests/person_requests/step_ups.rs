@@ -795,3 +795,40 @@ async fn approving_promote_to_rule_reroutes_pending_contributor_request() {
     );
     team.server.stop().await;
 }
+
+#[tokio::test]
+async fn step_up_refuses_stale_hash_without_consuming_request_link() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let req = propose_rule_via_mcp(&team, "Stale hash").await;
+    let tok = link_token(&req["short_link"]);
+    let link_web = create_session_with_link(&team.server, Some(tok)).await;
+    let revised = revise(
+        &team.server,
+        &team.harbor,
+        req["id"].as_str().unwrap(),
+        json!({"content": "Updated rule content"}),
+    )
+    .await;
+
+    let stale = post_step_up(
+        &team.server,
+        &link_web,
+        "127.0.0.1",
+        None,
+        step_up_body(&req, 0, None),
+    )
+    .await;
+    let problem = assert_problem(stale, StatusCode::CONFLICT, "knowledge.proposal_changed").await;
+    assert_eq!(problem["proposal"]["hash"], revised["proposals"][0]["hash"]);
+
+    let fresh = post_step_up(
+        &team.server,
+        &link_web,
+        "127.0.0.1",
+        None,
+        step_up_body(&revised, 0, None),
+    )
+    .await;
+    assert_eq!(fresh.status(), StatusCode::CREATED);
+    team.server.stop().await;
+}

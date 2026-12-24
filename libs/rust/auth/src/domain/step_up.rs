@@ -179,6 +179,9 @@ fn request_problem(error: PersonRequestError) -> AuthProblem {
         PersonRequestError::Access(error) => error
             .problem()
             .map_or_else(|| internal_problem(&error, "step-up").into(), Into::into),
+        PersonRequestError::ProposalChanged { .. } => error
+            .problem()
+            .map_or_else(|| internal_problem(&error, "step-up").into(), Into::into),
         other => internal_problem(&other, "step-up creation").into(),
     }
 }
