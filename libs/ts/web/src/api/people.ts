@@ -40,6 +40,8 @@ export const acceptSetupLink = endpoint({
     outcome: z.literal("done"),
     person: personResponse,
     message: z.string(),
+    message_code: z.enum(["person.joined", "person.already_in"]),
+    message_values: z.object({ name: z.string(), org: z.string() }),
   }),
   surface: "sign_in",
   caller: "web_session",

@@ -359,6 +359,11 @@ async fn add_person_adds_new_person_when_username_is_free() -> Result<()> {
         .await?;
         assert_eq!(first["outcome"], "done");
         assert_eq!(first["message"], "Lee Park is in Acme.");
+        assert_eq!(first["message_code"], "person.joined");
+        assert_eq!(
+            first["message_values"],
+            json!({"name": "Lee Park", "org": "Acme"})
+        );
         assert_eq!(first["person"]["role"], "member");
         assert_eq!(first["person"]["username"], "lee");
         assert!(first.get("setup_link").is_none());
@@ -592,6 +597,11 @@ async fn add_person_changes_nothing_when_person_is_in() -> Result<()> {
         assert_eq!(response["person"]["id"], bob_person_id);
         assert_eq!(response["person"]["role"], "admin");
         assert_eq!(response["message"], "bob is already in Acme.");
+        assert_eq!(response["message_code"], "person.already_in");
+        assert_eq!(
+            response["message_values"],
+            json!({"name": "bob", "org": "Acme"})
+        );
         Ok(())
     })
     .await

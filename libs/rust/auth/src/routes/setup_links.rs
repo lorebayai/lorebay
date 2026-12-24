@@ -168,15 +168,21 @@ fn accept_response(
     spaces: Vec<SetupLinkSpaceResponse>,
 ) -> Result<Response, Response> {
     let status = joined.status();
-    let (person, description) = match joined {
-        Joined::Added(person) => (person, "is in"),
-        Joined::AlreadyIn(person) => (person, "is already in"),
+    let (person, description, message_code) = match joined {
+        Joined::Added(person) => (person, "is in", "person.joined"),
+        Joined::AlreadyIn(person) => (person, "is already in", "person.already_in"),
     };
     let message = format!("{} {description} {org}.", person.name);
+    let message_values = AcceptMessageValues {
+        name: person.name.clone(),
+        org,
+    };
     let body = AcceptResponse::builder()
         .outcome(WriteOutcome::Done)
         .person(person_response(person, role).map_err(IntoResponse::into_response)?)
         .message(message)
+        .message_code(message_code)
+        .message_values(message_values)
         .spaces(spaces)
         .build();
     Ok((status, no_store_headers(), Json(body)).into_response())
@@ -429,11 +435,22 @@ struct AcceptRequest {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+struct AcceptMessageValues {
+    name: String,
+    org: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct AcceptResponse {
     /// Always `done`.
     outcome: WriteOutcome,
     person: PersonResponse,
     message: String,
+    /// `person.joined` or `person.already_in`.
+    #[schema(value_type = String)]
+    message_code: &'static str,
+    message_values: AcceptMessageValues,
     /// The link's spaces the person is now in; omitted when there are none.
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
