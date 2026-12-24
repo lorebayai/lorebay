@@ -453,4 +453,6 @@ When the person asks to connect Lorebay, or to change its server or org,
 register its MCP server at the org's MCP address: the MCP base that the
 server's discovery answer gives, then the org's slug. Name it `lorebay-` and
 the org's slug in Claude Code, and `lorebay` elsewhere. Never build that
-address from the server's own.
+address from the server's own. When the person asks to turn off Lorebay's
+plugin in Claude Code, run `claude plugin disable lorebay`; if that is
+refused, tell them to type `/plugin` and open Installed.
