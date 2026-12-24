@@ -469,6 +469,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::CompleteAgentFile
         | WriteOperation::CreateAccount
         | WriteOperation::CreateCliSignIn
+        | WriteOperation::DeleteCliSignIn
         | WriteOperation::AddComment
         | WriteOperation::AddPin
         | WriteOperation::ChangeGoal

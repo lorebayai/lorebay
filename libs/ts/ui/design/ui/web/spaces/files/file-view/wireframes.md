@@ -25,6 +25,27 @@ Stories in Storybook
 - Hidden text in a file
 - Hidden text in a file · phone
 
+## Work declined or canceled
+
+A file of work that was declined or canceled says "work declined" or "work
+canceled" beside its version, in the version list and on a link's card. Its
+task link leads to who decided and why.
+
+Stories in Storybook
+
+- Work declined
+- Work declined on a phone
+
+## No preview
+
+A stored file with no preview and no extracted text shows "No preview" with its
+kind, extension and size. Download stays.
+
+Stories in Storybook
+
+- No preview
+- No preview on a phone
+
 ## A file Lorebay doesn't scan
 
 The file keeps its name and download action, with the reason Lorebay does not scan it.

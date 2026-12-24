@@ -24,7 +24,7 @@ use crate::repository::{
     WaitingAccess, WaitingRequestRepository, unique_uuids,
 };
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience,
+    CallContext, CallOperation, CallTarget, Caller, LibrarySettings, LibraryState, RequestAudience,
     ServerWordsInput, Write,
 };
 
@@ -66,6 +66,10 @@ pub struct ArrivalItem {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// The request's short link, on an answer, a handoff and a withdrawal outside a shared channel.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub short_link: Option<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
@@ -624,7 +628,7 @@ async fn render_rows(
         (&context, &filtered, &lookups.requests),
     )
     .await?;
-    assemble_items(&context, &lookups, filtered)
+    assemble_items(state.settings(), &context, &lookups, filtered)
 }
 
 /// Unlinks a duplicate's target the agent cannot read, so that no decline names it.
@@ -1433,11 +1437,13 @@ fn is_hold_expired(req: &space_person_request::Model, expired_picks: &HashSet<Uu
 }
 
 fn assemble_items(
+    settings: &LibrarySettings,
     context: &ArrivalContext,
     lookups: &LoadedLookups,
     filtered: Vec<agent_arrival::Model>,
 ) -> Result<RenderedArrivals, PersonRequestError> {
     let format_lookups = ArrivalLookups {
+        settings,
         names: &lookups.names,
         space_slugs: &lookups.space_slugs,
         tasks: &lookups.tasks,

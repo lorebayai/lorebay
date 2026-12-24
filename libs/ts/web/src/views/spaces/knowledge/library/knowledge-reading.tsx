@@ -162,7 +162,10 @@ export function KnowledgeReading({
                 },
               }
             : undefined,
-        proposer: entry.proposed ? waiting : undefined,
+        proposer:
+          entry.proposed && waiting?.actor
+            ? { ...waiting, actor: waiting.actor }
+            : undefined,
       }}
       entries={markdown}
       rule={entry.rule && !entry.proposed}

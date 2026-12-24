@@ -18,13 +18,17 @@ import {
 import { readDiscovery } from "../../server/discovery";
 import { WebApiError } from "../../server/caller";
 import { readFrame } from "../../server/frame";
-import { gate, isInboxScopeDenial, readInboxAccess } from "../../server/gate";
+import {
+  gate,
+  getAcceptedViewer,
+  isInboxScopeDenial,
+  readInboxAccess,
+} from "../../server/gate";
 import { pageNamespace, readNamespaceResolution } from "../../server/namespace";
 import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
   requireViewer,
-  getViewer,
 } from "../../server/session";
 import { slotContext } from "../../slots";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
@@ -129,7 +133,7 @@ async function readAppFrame(
   if (
     hostPage &&
     (!settingsRouteScope(pageRoute(hostPage, readPageRoutes())) ||
-      !(await getViewer()))
+      !(await getAcceptedViewer()))
   ) {
     const access = await gate(hostPage);
     if (access.kind === "open" && !access.viewer) return { outside: true };

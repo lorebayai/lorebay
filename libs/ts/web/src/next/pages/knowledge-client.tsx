@@ -14,6 +14,7 @@ import {
   useState,
   type ComponentProps,
   type ReactElement,
+  type ReactNode,
 } from "react";
 
 import {
@@ -40,7 +41,9 @@ import { useAppNavigate } from "../../shell/navigation";
 import { FrameOfflineRetry } from "../../shell/offline-retry";
 import { OfflineNotice } from "../../shell/state-view";
 import {
+  allowedRouteHref,
   basedRouteHref,
+  connectToolAddress,
   followRouteLink,
   type RouteNavigation,
 } from "../../shell/route-navigation";
@@ -98,6 +101,7 @@ import {
 } from "../actions/knowledge";
 import css from "./knowledge.module.css";
 import { personalContextSource } from "./personal-context-source";
+import { filled } from "../../slots";
 import { usePhone } from "./use-phone";
 
 export interface KnowledgeClientProps {
@@ -125,6 +129,9 @@ export interface KnowledgeClientProps {
   reviewMode: boolean;
   focusedRequestKey?: string;
   today: string;
+  needsTool: boolean;
+  /** A host's line, above the page's own notices. */
+  hostBanner?: ReactNode;
 }
 
 type EditorSession = {
@@ -275,6 +282,8 @@ function KnowledgeWorkspace({
   reviewMode,
   focusedRequestKey,
   today,
+  needsTool,
+  hostBanner,
 }: WorkspaceProps) {
   const router = useRouter();
   const navigate = useAppNavigate();
@@ -452,6 +461,15 @@ function KnowledgeWorkspace({
     resolved.mode === "landing" &&
     resolved.root.entries.length === 0 &&
     resolved.root.folders.length === 0;
+
+  const agents = needsTool
+    ? allowedRouteHref(
+        webBase,
+        scene.navigation,
+        basedRouteHref(webBase, "my_agents"),
+        "my_agents",
+      )
+    : undefined;
 
   function openCreateEditor() {
     if (!canWrite) return;
@@ -1146,11 +1164,14 @@ function KnowledgeWorkspace({
     </ConfirmDialogPresence>
   );
 
-  const hasBanner = Boolean(
-    (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
-  );
+  const hasBanner =
+    filled(hostBanner) ||
+    Boolean(
+      (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
+    );
   const spaceBanner = hasBanner ? (
     <>
+      {hostBanner}
       {olderVersion && entryHref && (
         <Notice variant="tinted" tone="info">
           Version {olderVersion.viewing}. Version {olderVersion.latest} is in
@@ -1452,6 +1473,15 @@ function KnowledgeWorkspace({
         }
         activity={false}
         empty={isEmpty && !editor}
+        onConnectTool={
+          agents
+            ? () => {
+                router.push(
+                  connectToolAddress(agents, scene.namespace, scene.spaceId),
+                );
+              }
+            : undefined
+        }
         ruleUse={0}
         entryEditDock={
           resolved.mode === "entry" &&

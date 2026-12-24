@@ -70,7 +70,15 @@ impl TypeHandler for SpaceNotice {
     }
 
     fn recipients(&self, event: &Event) -> Option<BTreeSet<Uuid>> {
-        (*self == Self::Removed).then(|| moments::person(event).into_iter().collect())
+        let person = moments::person(event);
+        match self {
+            // Nobody is told they added themselves.
+            Self::Added => {
+                (person.is_some() && person == moments::actor_person(event)).then(BTreeSet::new)
+            }
+            Self::JoinedThroughReach => None,
+            Self::Removed => Some(person.into_iter().collect()),
+        }
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {

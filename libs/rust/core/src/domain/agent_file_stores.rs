@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use super::agent_files::{SCAN_UNFINISHED_CODE, SECRET_FOUND_CODE};
 use super::agent_files::{
-    agent_file_refs, completed, insert_registration, path_file, record_file_work,
+    agent_file_refs, completed, insert_registration, path_file, record_file_work, replayed,
 };
 use super::file_scan::{self, ScanPath};
 use super::id::encode_task_id;
@@ -44,6 +44,7 @@ use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_file_report, check_task};
 use super::tenants::lock_live_job_tenant;
 use super::time::now_millis;
+use super::turned_down::TurnedDown;
 use crate::entity::{space_agent_file as file, space_agent_file_version as version, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{
@@ -75,6 +76,10 @@ pub enum ByteRange {
 #[builder(field_defaults(setter(into)))]
 pub struct AgentFileDownload {
     pub download: String,
+    /// Present only when the work that made the file was declined or canceled.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<FileVersionState>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -357,7 +362,7 @@ pub async fn read_started_agent_file(
                     .ok_or(AgentFileError::NotFound)?;
                 if row.completed_at.is_some() {
                     return Ok(StartedAgentFile::Completed(
-                        completed(
+                        replayed(
                             handle.transaction(),
                             parent,
                             &row,
@@ -524,7 +529,7 @@ pub async fn complete_agent_file(
     report_ready(&row, caller, report.sent)?;
     if row.completed_at.is_some() {
         write.finish_without_record();
-        return completed(
+        return replayed(
             write.transaction(),
             parent,
             &row,
@@ -752,7 +757,17 @@ pub async fn get_agent_file_download(
                 .await?;
                 let number = row.version_number.ok_or(StorageError::Corrupt)?;
                 let download = format!("{download}?v={number}");
-                Ok(AgentFileDownload { download })
+                let stored = row.state.as_deref().map(FileVersionState::from_db);
+                let state = TurnedDown::load(handle.transaction(), from_ref(&parent))
+                    .await?
+                    .state(parent.id, Some(number as u64), stored.transpose()?)
+                    .filter(|state| {
+                        matches!(
+                            state,
+                            FileVersionState::Canceled | FileVersionState::Declined
+                        )
+                    });
+                Ok(AgentFileDownload { download, state })
             },
         )
         .await

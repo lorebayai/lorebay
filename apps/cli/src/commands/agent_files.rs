@@ -371,6 +371,9 @@ fn link_output(body: Value) -> Outcome {
         .into_iter()
         .map(|(label, field)| Field::SingleLine(label, display_field(&body, field)))
         .collect();
+    if let Some(state) = body["state"].as_str() {
+        values.push(Field::SingleLine("State", state.to_owned()));
+    }
     if let Some(summary) = body["summary"].as_str() {
         values.push(Field::SingleLine("Summary", summary.to_owned()));
     }

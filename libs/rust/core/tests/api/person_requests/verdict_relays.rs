@@ -391,7 +391,8 @@ fn decision_target(task: &TaskWrite, decision: &str) -> DecisionTarget {
 async fn assert_verdict_states(fixture: &Fixture, bob: &Caller, targets: [DecisionTarget; 4]) {
     let tenant = Uuid::parse_str(&fixture.person.tenant_id).unwrap();
     let ana = Uuid::parse_str(fixture.person.person_id()).unwrap();
-    let states = read_not_me_states(&fixture.database, tenant, ana, &targets)
+    let settings = fixture.state.settings();
+    let states = read_not_me_states(&fixture.database, tenant, ana, &targets, settings)
         .await
         .unwrap();
     assert!(
@@ -420,6 +421,7 @@ async fn assert_verdict_states(fixture: &Fixture, bob: &Caller, targets: [Decisi
         tenant,
         Uuid::parse_str(bob.person_id()).unwrap(),
         &targets[..1],
+        settings,
     )
     .await
     .unwrap();

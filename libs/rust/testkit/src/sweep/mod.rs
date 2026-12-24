@@ -58,7 +58,13 @@ pub async fn run(server: &RunningServer) -> Result<Ledger> {
         .host
         .mint_token(&fixture.bob, &fixture.personal_b, AuthKind::CliDevice)
         .await?;
-    extra::previews(server, &personal_a, &cli, &mut ledger).await?;
+    extra::previews(
+        server,
+        &personal_a,
+        [&cli, &fixture.bob.browser],
+        &mut ledger,
+    )
+    .await?;
     host_cases(server, &fixture, &mut ledger).await?;
     mcp::complete(server, &fixture.personal_a, &personal_a.agent, &ledger).await?;
     if let Some((org, target)) = &org_target {
@@ -275,6 +281,7 @@ macro_rules! isolation_sweep {
             CreateAccount => $crate::IsolationWriteDriver::Http("POST", "/v1/me/sessions"),
             CreateAgentSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             CreateCliSignIn => $crate::IsolationWriteDriver::Http("POST", "/v1/me/device-requests/{user_code}"),
+            DeleteCliSignIn => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/cli-sign-ins/{cli_sign_in}"),
             CreateConfirmLink => $crate::IsolationWriteDriver::Http("POST", "/v1/me/setup-links/{link}/confirm-links"),
             CreateExport => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/exports"),
             CreateKnowledgeEntry => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),

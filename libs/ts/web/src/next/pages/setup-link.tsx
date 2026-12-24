@@ -47,7 +47,8 @@ const Page = withAuthPageRetry(async function SetupLinkPage() {
   const document = await readAccountDocument();
   const link =
     document?.setup ??
-    (await call(getSetupLink, { code })
+    // The cookie may still hold a token the server refuses, which would refuse this read too.
+    (await call(getSetupLink, { code }, { token: null })
       .then(projectSetupLink)
       .catch((error: unknown) => {
         endSessionOnRefusal(error, path);

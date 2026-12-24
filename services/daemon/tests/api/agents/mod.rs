@@ -1363,6 +1363,9 @@ async fn assert_resolved_initial_page(
         (approved_req, space, alice_id),
         (approved_id, "Resolved Approved", true),
     );
+    let own = namespace_path(&format!("/requests/{approved_req}"));
+    let own = list_page(server, alice, &own, &[]).await;
+    assert_eq!(item(approved_req)["short_link"], own["short_link"]);
     let filtered = list_page(
         server,
         alice,
@@ -1650,7 +1653,7 @@ fn assert_resolved_join_item(
 ) {
     assert_eq!(item["id"], req_id);
     assert!(item["key"].as_str().is_some_and(|k| k.starts_with("R-")));
-    assert_eq!(item.get("short_link"), Some(&Value::Null));
+    assert!(item["short_link"].is_string(), "{item}");
     assert_eq!(item["kind"], "approval");
     assert_eq!(item["verb"], "approve");
     assert_eq!(
@@ -2617,9 +2620,10 @@ async fn assert_status_waiting_details(server: &Server, alice: &Value) {
             "id": you_req["id"],
             "key": you_req["key"],
             "kind": "proposal",
-            "short_link": Value::Null,
+            "short_link": you_req["short_link"],
         }])
     );
+    assert!(you_req["short_link"].is_string());
     let c_detail: Value = get_agent_detail(server, alice, "/C-WaitOther")
         .await
         .json()
@@ -3603,7 +3607,7 @@ async fn web_prompt_request(server: &Server, web: &Value, agent: &str, query: &s
 
 async fn assert_zero_space_prompts(server: &Server, (web, cli): (&Value, &Value), agent_id: &str) {
     let rename_err = assert_problem(
-        web_prompt_request(server, web, agent_id, "?kind=rename&name=NewName").await,
+        web_prompt_request(server, web, agent_id, "?kind=rename&name=Bob").await,
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation.failed",
     )
@@ -4309,6 +4313,11 @@ async fn assert_prompt_query_validation(server: &Server, cli: &Value, agent_id: 
         ("?kind=rename&name=.", "name"),
         ("?kind=rename&name=..", "name"),
         ("?kind=rename&name=%00", "name"),
+        ("?kind=rename&name=A%0AB", "name"),
+        ("?kind=rename&name=A%1BB", "name"),
+        ("?kind=rename&name=A%E2%80%8BB", "name"),
+        ("?kind=rename&name=Lorebay", "name"),
+        ("?kind=rename&name=Bob", "name"),
         ("?kind=rename&name=A&name=B", "name"),
         (too_long.as_str(), "name"),
     ] {

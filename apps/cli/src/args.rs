@@ -445,7 +445,10 @@ pub(crate) enum Command {
         device: bool,
     },
     /// End your sign-in and remove local credentials.
-    Logout,
+    Logout {
+        #[arg(long, help = "Sign out your CLI on another device, by its name")]
+        device: Option<String>,
+    },
     /// Manage a space's members.
     Member {
         #[command(subcommand)]

@@ -263,7 +263,10 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     ]
     .into_iter()
     .map(|(label, field)| {
-        let value = person_request_field(request, field);
+        let value = match field {
+            "key" => request_label(request).unwrap_or_default().to_owned(),
+            _ => person_request_field(request, field),
+        };
         Field::SingleLine(label, value)
     })
     .collect::<Vec<_>>();
@@ -295,36 +298,27 @@ pub(super) fn outdated_guidance(failure: Failure) -> Failure {
 const PERSON_REQUESTS: &str = "requests";
 const WAITING_VERBS: [&str; 4] = ["answer", "approve", "review", "decide"];
 
-async fn show_request(
+pub(super) async fn show_request(
     store: &Store,
     supplied: Option<&str>,
     person_request: &str,
 ) -> Result<Outcome> {
     let named = records::named(store, supplied, person_request, RecordKind::Request).await?;
-    let (space, key) = Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP)?;
-    show(&space, &key).await
+    let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item)?;
+    request(
+        place.session(),
+        (Method::GET, place.path(&[&key])?),
+        None,
+        None,
+    )
+    .await
 }
 
 async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> Result<Outcome> {
     let named = records::named(store, space, person_request, RecordKind::Request).await?;
-    let space = named.space.as_deref();
-    let person_request = named.item.as_str();
-    let (session, path) = if space.is_none() && Uuid::parse_str(person_request).is_ok() {
-        let session = resolve_sign_in(store, REQUEST_GROUP)?;
-        let path = api_path(&[
-            "namespaces",
-            &session.sign_in.namespace,
-            "requests",
-            person_request,
-            "withdraw",
-        ])?;
-        (session, path)
-    } else {
-        let (space, key) = Space::item(store, space, person_request, REQUEST_GROUP)?;
-        let path = space.path(&[PERSON_REQUESTS, &key, "withdraw"])?;
-        (space.session, path)
-    };
-    request(&session, (Method::POST, path), Some(&json!({})), None).await
+    let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item)?;
+    let call = (Method::POST, place.path(&[&key, "withdraw"])?);
+    request(place.session(), call, Some(&json!({})), None).await
 }
 
 async fn change(
@@ -607,6 +601,7 @@ fn waiting_field(request: &Value, field: &str) -> String {
         "asker" => display_value(&request["asker"]["name"]),
         "blocking" if request["blocking"] == true => "yes".to_owned(),
         "blocking" => "no".to_owned(),
+        "key" => request_label(request).unwrap_or_default().to_owned(),
         "space" => display_value(&request["space"]["slug"]),
         _ => display_field(request, field),
     }
@@ -910,7 +905,7 @@ async fn approve_agent_join(session: &Session, current: Value, no_wait: bool) ->
 }
 
 fn closed_agent_join_outcome(current: Value) -> Result<Outcome> {
-    let label = current["key"].as_str().unwrap_or("the request");
+    let label = request_label(&current).unwrap_or("the request");
     match current["status"].as_str() {
         Some("withdrawn") => {
             let detail = match current["cause"].as_str() {
@@ -948,7 +943,7 @@ fn closed_agent_join_outcome(current: Value) -> Result<Outcome> {
 }
 
 fn already_decided_detail(current: &Value) -> String {
-    let label = current["key"].as_str().unwrap_or("the request");
+    let label = request_label(current).unwrap_or("the request");
     let resolution = &current["resolution"];
     let verb = match resolution["decision"].as_str() {
         Some("ok_agent" | "approve_request") => "approved",
@@ -1131,6 +1126,13 @@ fn decision_call(
     Ok((path, body))
 }
 
+/// A request's key, or its short link when it has none: either one names it to a command.
+fn request_label(request: &Value) -> Option<&str> {
+    request["key"]
+        .as_str()
+        .or_else(|| request["short_link"].as_str())
+}
+
 fn receipt_line(body: &Value, action: &str) -> String {
     let verb = match body["resolution"]["decision"].as_str() {
         Some("ok_agent") => "approved",
@@ -1141,7 +1143,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
             _ => "declined",
         },
     };
-    let named = body["key"].as_str().or_else(|| body["id"].as_str());
+    let named = request_label(body).or_else(|| body["id"].as_str());
     let mut line = format!("{} {verb}", named.unwrap_or("the request"));
     let resolution = &body["resolution"];
     let (by, at, channel, reason) = if resolution.is_object() {

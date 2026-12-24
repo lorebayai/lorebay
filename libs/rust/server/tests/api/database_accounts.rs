@@ -13,6 +13,7 @@ use lorebay_auth::{
     SetupLinkGiven, SignUpAsk, SignUpCapabilities, SignUpMode, SignUpPolicy, create_setup_link,
     default_account_store, delete_account, prepare_password, set_password_in,
 };
+use lorebay_core::{SetupLinkSpaceOffer, SpaceRole};
 use lorebay_server::{Server, ServerBuilder, ServerConfig};
 use lorebay_types::Secret;
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
@@ -115,6 +116,44 @@ async fn password_sign_in_succeeds_when_host_supplies_default_account_store() {
 }
 
 #[tokio::test]
+async fn accepting_a_setup_link_gives_no_added_update() {
+    let (fixture, serving, internal, auth) = start(|builder, _| builder).await;
+    let client = Client::builder().no_proxy().build().unwrap();
+    let link = give_link(&auth, None).await;
+    let (inviter, person) = join(&auth, &client, internal, "yuna", &link).await;
+    let plans = create_space(&client, internal, &inviter, "Plans").await;
+    let person = Uuid::parse_str(person["id"].as_str().unwrap()).unwrap();
+    let offered = SetupLinkSpaceOffer::builder()
+        .space_id(Uuid::parse_str(plans["id"].as_str().unwrap()).unwrap())
+        .role(SpaceRole::Contributor)
+        .given_by(Some(person))
+        .build();
+    let offer = NewSetupLink::builder()
+        .tenant_id(Uuid::parse_str(auth.org_tenant.get().unwrap()).unwrap())
+        .role(OrgRole::Member)
+        .issued_by(Some(person))
+        .spaces(Some(vec![offered]))
+        .build();
+    let link = create_setup_link(&auth, offer).await.unwrap();
+    let (newcomer, _) = join(&auth, &client, internal, "omar", &link).await;
+
+    let later = create_space(&client, internal, &inviter, "Later").await;
+    let slug = later["slug"].as_str().unwrap();
+    let members = format!("http://{internal}/v1/namespaces/team/spaces/{slug}/members");
+    let added = json!({"person": "omar", "role": "contributor"});
+    create(&client, members, &inviter, added).await;
+
+    // Events are read in order, so once this addition shows, the join has had its turn.
+    let page = join_notice(&client, internal, &newcomer).await;
+    assert_eq!(
+        page.matches("You were added to ").count(),
+        page.matches("You were added to Later").count(),
+        "the join gave an update: {page}"
+    );
+    stop(fixture, serving).await;
+}
+
+#[tokio::test]
 async fn setup_link_creates_a_database_account() {
     let (fixture, serving, internal, auth) = start(|builder, config| {
         assert_eq!(config.identity.sign_up, SignUpMode::InviteOnly);
@@ -142,36 +181,10 @@ async fn setup_link_creates_a_database_account() {
 
     check_addressed_sign_up(&auth, &client, internal).await;
     check_ended_links(&auth, &client, internal, &other).await;
-    check_join_notices(&auth, &client, internal).await;
     check_deleted_account_link(&auth, &client, internal).await;
     check_sign_up_rollback(&auth, &client, internal).await;
     stop(fixture, serving).await;
     check_host_sign_up(&client).await;
-}
-
-/// A setup-link join is the joiner's own write, so its notice names whoever gave the link.
-async fn check_join_notices(auth: &AuthState, client: &Client, internal: SocketAddr) {
-    let link = give_link(auth, None).await;
-    let (unadded, issuer) = join(auth, client, internal, "yuna", &link).await;
-    let offer = NewSetupLink::builder()
-        .tenant_id(Uuid::parse_str(auth.org_tenant.get().unwrap()).unwrap())
-        .role(OrgRole::Member)
-        .issued_by(Some(
-            Uuid::parse_str(issuer["id"].as_str().unwrap()).unwrap(),
-        ))
-        .build();
-    let link = create_setup_link(auth, offer).await.unwrap();
-    let (session, _) = join(auth, client, internal, "omar", &link).await;
-    let notice = join_notice(client, internal, &session).await;
-    let by_issuer = format!(" by {}", issuer["name"].as_str().unwrap());
-    assert!(notice.contains(&by_issuer), "{notice}");
-
-    // Events are read in order, so the earlier join has had its turn.
-    let earlier = inbox(client, internal, &unadded).await;
-    assert!(
-        !earlier.contains("You were added to "),
-        "no person gave the server's link: {earlier}"
-    );
 }
 
 /// A new account accepts the link; returns its session and its person in the org.
@@ -194,6 +207,19 @@ async fn join(
     assert_eq!(joined.status(), StatusCode::CREATED);
     let mut body = joined.json::<Value>().await.unwrap();
     (session, body["person"].take())
+}
+
+async fn create_space(client: &Client, internal: SocketAddr, session: &Value, name: &str) -> Value {
+    let spaces = format!("http://{internal}/v1/namespaces/team/spaces");
+    create(client, spaces, session, json!({"name": name})).await
+}
+
+async fn create(client: &Client, url: String, session: &Value, body: Value) -> Value {
+    let token = session["access_token"].as_str().unwrap();
+    let request = client.post(url).bearer_auth(token).json(&body);
+    let response = request.send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json::<Value>().await.unwrap()
 }
 
 async fn inbox(client: &Client, internal: SocketAddr, session: &Value) -> String {

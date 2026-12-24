@@ -10,7 +10,7 @@ use crate::entity::{
     space_person_request, space_request_assignment, space_request_relay, space_task,
     space_task_verdict,
 };
-use crate::{GoalAgent, RequestAudience, ServerWordsInput};
+use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
 
 use super::agent_waiting::worded_request;
 use super::id::encode_task_id;
@@ -21,6 +21,7 @@ use super::request_arrivals::ArrivalItem;
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::request_decide::{decision_channel, decision_outcome};
 use super::request_relays::relay_channel;
+use super::short_links::request_short_link;
 use super::spaces::space_address;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 
@@ -33,6 +34,7 @@ pub(super) struct FlippedCheck {
 }
 
 pub(super) struct ArrivalLookups<'a> {
+    pub settings: &'a LibrarySettings,
     pub names: &'a HashMap<String, String>,
     pub space_slugs: &'a HashMap<Uuid, String>,
     pub tasks: &'a HashMap<Uuid, space_task::Model>,
@@ -96,6 +98,7 @@ pub(super) fn format_handoff(
             .task_id(task.map(|task| encode_task_id(task.random_id)))
             .key((!shared).then_some(key).flatten())
             .address(Some(address))
+            .short_link(private_short_link(lookups, request))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .waits_on(waits_on)
@@ -162,6 +165,7 @@ pub(super) fn format_withdrawal(
             .task_id(task.map(|task| encode_task_id(task.random_id)))
             .key((!shared).then_some(key).flatten())
             .address(Some(address))
+            .short_link(private_short_link(lookups, request))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .build(),
@@ -178,6 +182,15 @@ fn person_if_private(
     }
     id.map(|person_id| named_person(names, person_id))
         .transpose()
+}
+
+fn private_short_link(
+    lookups: &ArrivalLookups<'_>,
+    request: &space_person_request::Model,
+) -> Option<String> {
+    (lookups.audience != RequestAudience::SharedChannel)
+        .then(|| request_short_link(lookups.settings, &request.link_token))
+        .flatten()
 }
 
 pub(super) fn format_answer(
@@ -207,6 +220,7 @@ pub(super) fn format_answer(
             .task_id(task.map(|task| encode_task_id(task.random_id)))
             .key((!shared).then_some(key).flatten())
             .address(Some(address))
+            .short_link(private_short_link(lookups, request))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .build(),

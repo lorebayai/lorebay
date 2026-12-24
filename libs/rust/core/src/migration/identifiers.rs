@@ -294,6 +294,7 @@ pub(super) enum SpacePersonRequest {
     IfNoAnswerAt,
     IfNoAnswerText,
     Kind,
+    LinkToken,
     Meanwhile,
     Number,
     OpenTaskId,

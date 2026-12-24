@@ -30,6 +30,33 @@ for (const signedIn of [true, false]) {
   });
 }
 
+test("web/account/accounts: Send an old link with a refused sign-in to sign in", async ({
+  target,
+  discovery,
+  hostRun,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  const { page } = await signIn(org, personAt(org, 0));
+  hostRun.backend.set({ shortLinks: true, refusal: "auth.unauthorized" });
+  const link = new URL("/s/old", discovery.bases.web);
+  await page.goto(link.href);
+  await page.waitForURL((url) => isSignInFor(url, discovery.bases.web, link));
+});
+
+test("web/account/accounts: Draw the deletion page for a deleted sign-in where deletion is unreleased", async ({
+  target,
+  discovery,
+  hostRun,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  const { page } = await signIn(org, personAt(org, 0));
+  hostRun.backend.set({ refusal: "caller.account_deleted" });
+  await page.goto(discovery.bases.web + "/account-deleted");
+  await expectLinkNotice(page);
+});
+
 test("web/host-pages/navigation: List a host page in the rail, phone and filtered search", async ({
   target,
   discovery,
@@ -192,22 +219,66 @@ publicTest.describe("public audience", () => {
       ).toBeVisible();
     },
   );
-});
-for (const variant of ["signed_out", "permission"] as const) {
-  const audienceTest = test.extend({ variant });
-  audienceTest.describe(variant, () => {
-    audienceTest(
-      `web/host-pages/access: Refuse ${variant === "signed_out" ? "a signed-in reader of a signed-out page" : "a reader without the permission"}`,
+  publicTest(
+    "web/host-settings/access: Serve a signed-out Settings page past a refused sign-in",
+    async ({ target, discovery, hostRun, signIn }) => {
+      const org = await target.makeOrg(1);
+      const { page } = await signIn(org, personAt(org, 0));
+      hostRun.backend.set({ refusal: "session.ended" });
+      await page.goto(discovery.bases.web + `/${org.slug}/settings/calendars`);
+      await expect(
+        page.getByRole("heading", { name: "Directory", exact: true }),
+      ).toBeVisible();
+    },
+  );
+  for (const refusal of [
+    "caller.account_deleted",
+    "session.ended",
+    "caller.account_stopped",
+  ]) {
+    publicTest(
+      `web/host-pages/access: Serve an any page as signed out after ${refusal}`,
       async ({ target, discovery, hostRun, signIn }) => {
         const org = await target.makeOrg(1);
         const { page } = await signIn(org, personAt(org, 0));
-        await page.goto(discovery.bases.web + "/help");
-        await expectGenericPage(page);
-        expect(hostRun.backend.counts.payload).toBe(0);
+        hostRun.backend.set({ refusal });
+        const address = discovery.bases.web + "/help?bare=1";
+        expect((await page.goto(address))?.status()).toBe(200);
+        await expect(
+          page.getByRole("heading", { name: "Directory", exact: true }),
+        ).toBeVisible();
       },
     );
-  });
-}
+  }
+});
+const permissionTest = test.extend({ variant: "permission" });
+permissionTest.describe("permission", () => {
+  permissionTest(
+    "web/host-pages/access: Refuse a reader without the permission",
+    async ({ target, discovery, hostRun, signIn }) => {
+      const org = await target.makeOrg(1);
+      const { page } = await signIn(org, personAt(org, 0));
+      await page.goto(discovery.bases.web + "/help");
+      await expectGenericPage(page);
+      expect(hostRun.backend.counts.payload).toBe(0);
+    },
+  );
+});
+
+const signedOutTest = test.extend({ variant: "signed_out" });
+signedOutTest.describe("signed_out", () => {
+  signedOutTest(
+    "web/host-pages/access: Send a signed-in reader of a signed-out page to its next page",
+    async ({ target, discovery, signIn }) => {
+      const org = await target.makeOrg(1);
+      const { page } = await signIn(org, personAt(org, 0));
+      await page.goto(discovery.bases.web + "/help?next=/settings/profile");
+      await page.waitForURL(discovery.bases.web + "/settings/profile");
+      await page.goto(discovery.bases.web + "/help");
+      await page.waitForURL(discovery.bases.web + "/");
+    },
+  );
+});
 
 const staticTest = test.extend({ variant: "static" });
 staticTest.describe("static precedence", () => {

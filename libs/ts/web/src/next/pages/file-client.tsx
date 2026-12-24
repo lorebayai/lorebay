@@ -295,6 +295,7 @@ function FileDetailView({
             date: created,
             size: "",
             author: actor,
+            state: file.state,
           },
         ]
       : file.versions.map((version) =>

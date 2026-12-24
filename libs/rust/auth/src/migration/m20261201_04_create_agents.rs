@@ -1,3 +1,4 @@
+use lorebay_types::INDEXED_LINE_CEILING;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, blob, blob_null, boolean, boolean_null, text, text_null, text_uniq,
@@ -145,7 +146,7 @@ fn agent_sign_in() -> TableCreateStatement {
             "agent_sign_in_last_refused_name_check",
             Expr::col(AgentSignIn::LastRefusedName)
                 .is_null()
-                .or(length(AgentSignIn::LastRefusedName).between(1, 100)),
+                .or(length(AgentSignIn::LastRefusedName).between(1, INDEXED_LINE_CEILING)),
         ))
         .col(timestamp_with_time_zone_null(AgentSignIn::FirstUsedAt))
         .col(timestamp_with_time_zone_null(AgentSignIn::LastUsedAt))
@@ -425,7 +426,10 @@ fn agent() -> TableCreateStatement {
                 .col(Agent::SponsorPersonId)
                 .col(Agent::NameKey),
         )
-        .check(("agent_name_check", length(Agent::Name).between(1, 100)))
+        .check((
+            "agent_name_check",
+            length(Agent::Name).between(1, INDEXED_LINE_CEILING),
+        ))
         .foreign_key(
             ForeignKey::create()
                 .name("agent_tenant_id_sponsor_person_id_fkey")
@@ -641,7 +645,7 @@ fn consent_hand_off() -> TableCreateStatement {
         .col(text(ConsentHandOff::Name))
         .check((
             "consent_hand_off_name_check",
-            length(ConsentHandOff::Name).between(1, 100),
+            length(ConsentHandOff::Name).between(1, INDEXED_LINE_CEILING),
         ))
         .col(text(ConsentHandOff::Kind))
         .col(text_null(ConsentHandOff::Decision))

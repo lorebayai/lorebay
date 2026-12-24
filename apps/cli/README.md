@@ -75,7 +75,7 @@ cargo run -p lorebay-cli -- context show --space acme/team
 cargo run -p lorebay-cli -- context set --space acme/team --revision <rev> --body-file - < notes.md
 cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
 cargo run -p lorebay-cli -- audit list --actor people --csv
-cargo run -p lorebay-cli -- logout
+cargo run -p lorebay-cli -- logout # or: logout --device sam-laptop
 ```
 Sign in per server/namespace (`--namespace`) via device code; `login` alone uses the last server or asks. A fresh sign-in opens the browser; signing in again on a device ends the sign-in it replaces. In Claude Code and Codex shells, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.

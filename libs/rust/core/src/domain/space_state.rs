@@ -248,6 +248,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | CreateAccount
         | CreateAgentSignIn
         | CreateCliSignIn
+        | DeleteCliSignIn
         | CreateExport
         | CreateSession
         | CreateSetupLink
@@ -406,6 +407,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | CreateAccount
         | CreateAgentSignIn
         | CreateCliSignIn
+        | DeleteCliSignIn
         | CreateConfirmLink
         | CreateSession
         | CreateSetupLink

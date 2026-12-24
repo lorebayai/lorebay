@@ -79,6 +79,14 @@ export const PreviewsOff: Story = {
   ...story("previews-off"),
   name: "Previews off on this server",
 };
+export const WorkDeclined: Story = {
+  ...story("declined"),
+  name: "Work declined",
+};
+export const WorkDeclinedPhone: Story = {
+  ...story("declined", true),
+  name: "Work declined on a phone",
+};
 export const OlderVersion: Story = {
   ...story("older-version"),
   name: "Older file version",

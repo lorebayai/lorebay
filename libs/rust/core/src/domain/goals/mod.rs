@@ -776,6 +776,8 @@ pub struct GoalWorkQuestion {
     pub key: String,
     /// The person's title, at most 200 characters.
     pub title: String,
+    /// The request's short link; null where short links aren't released.
+    pub short_link: Option<String>,
 }
 
 /// A result of work serving a goal.

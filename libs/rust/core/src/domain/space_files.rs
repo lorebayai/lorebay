@@ -22,6 +22,7 @@ use super::people::people_names;
 use super::request_decide::live_database_now;
 use super::space_access::{READ_ROLES, check_space};
 use super::spaces::space_identity;
+use super::turned_down::TurnedDown;
 use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::entity::{space_agent_file, space_agent_file_version, space_task};
 use crate::operation::OperationAccess;
@@ -297,9 +298,16 @@ pub(super) async fn file_detail(
         .ok_or(AgentFileError::NotFound)?;
     let people = link_person_names(tx, tenant_id, from_ref(&file)).await?;
     let names = agent_names(tx, &[task.space_id]).await?;
-    let versions = file_history(state, tx, &file, &names).await?;
+    let turned_down = TurnedDown::load(tx, from_ref(&file)).await?;
+    let id = file.id;
+    let mut versions = file_history(state, tx, &file, &names).await?;
+    for version in &mut versions {
+        turned_down.mark_version(id, version);
+    }
+    let mut summary = file_summary(file, version, task.number, &names, &people)?;
+    turned_down.mark(id, &mut summary.file);
     Ok(AgentFileDetail {
-        file: file_summary(file, version, task.number, &names, &people)?,
+        file: summary,
         space: identity,
         task: Some(task.into()),
         attached_to: None,
@@ -525,13 +533,16 @@ async fn list_task_file_page(
     let names = agent_names(handle.transaction(), &[authorized.space.id]).await?;
     let people = link_person_names(handle.transaction(), &caller.tenant_id, &files).await?;
     let versions = FileVisibility::load(handle.transaction(), &files).await?;
+    let turned_down = TurnedDown::load(handle.transaction(), &files).await?;
     let items = files
         .into_iter()
         .filter(|file| versions.visible(file))
         .map(|file| {
-            let version = versions.version(file.id);
+            let id = file.id;
+            let version = versions.version(id);
             file_summary(file, version, task.number, &names, &people).map(|mut summary| {
                 summary.space = Some(identity.clone());
+                turned_down.mark(id, &mut summary.file);
                 summary
             })
         })
@@ -607,10 +618,12 @@ async fn list_file_page(
     let names = agent_names(handle.transaction(), &[authorized.space.id]).await?;
     let people = link_person_names(handle.transaction(), &caller.tenant_id, &files).await?;
     let versions = FileVisibility::load(handle.transaction(), &files).await?;
+    let turned_down = TurnedDown::load(handle.transaction(), &files).await?;
     let mut items = Vec::with_capacity(tasks.len());
     for (id, _) in tasks {
         let task = task_rows.get(&id).ok_or(AgentFileError::NotFound)?;
-        let group = task_file_group(task, &files, &versions, (&names, &people), &identity)?;
+        let states = (&versions, &turned_down);
+        let group = task_file_group(task, &files, states, (&names, &people), &identity)?;
         if !group.files.is_empty() {
             items.push(group);
         }
@@ -621,7 +634,7 @@ async fn list_file_page(
 fn task_file_group(
     task: &space_task::Model,
     files: &[space_agent_file::Model],
-    versions: &FileVisibility,
+    (versions, turned_down): (&FileVisibility, &TurnedDown),
     (names, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
     identity: &SpaceIdentity,
 ) -> Result<TaskFileGroup, AgentFileError> {
@@ -637,6 +650,7 @@ fn task_file_group(
                 people,
             )?;
             summary.space = Some(identity.clone());
+            turned_down.mark(file.id, &mut summary.file);
             Ok(summary)
         })
         .collect::<Result<Vec<_>, AgentFileError>>()?;

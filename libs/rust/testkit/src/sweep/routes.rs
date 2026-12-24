@@ -173,6 +173,11 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/agents/{agent}/session-start",
     ),
     ("GET", "/v1/namespaces/{namespace}/agents/{agent}/sign-ins"),
+    ("GET", "/v1/namespaces/{namespace}/tokens"),
+    (
+        "DELETE",
+        "/v1/namespaces/{namespace}/cli-sign-ins/{cli_sign_in}",
+    ),
     ("GET", "/v1/namespaces/{namespace}/audit-events"),
     ("GET", "/v1/namespaces/{namespace}/session-start"),
     ("GET", "/v1/namespaces/{namespace}/sign-ins"),
@@ -537,10 +542,12 @@ impl Target {
             .replace("{file}", text(&self.file, "key")?)
             .replace("{record}", text(&self.file, "id")?)
             .replace("{comment}", "1")
+            .replace("{version}", "1")
             .replace("{member}", &self.owner.username)
             .replace("{person}", &self.person_id)
             .replace("{agent}", &self.agent_id)
             .replace("{sign_in}", &self.sign_in_id)
+            .replace("{cli_sign_in}", "019b0200-0000-7000-8000-000000000099")
             .replace("{export}", "019b0200-0000-7000-8000-000000000099")
             .replace("{update}", "up_7k2m")
             .replace("{suggestion}", "setup_line"))

@@ -1,3 +1,4 @@
+use lorebay_types::{INDEXED_LINE_CEILING, LINE_CEILING};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, boolean, text, text_null, text_uniq, timestamp_with_time_zone,
@@ -79,7 +80,7 @@ fn short_link() -> TableCreateStatement {
         .col(text(ShortLink::Kind))
         .check((
             "short_link_kind_check",
-            Expr::col(ShortLink::Kind).is_in(["c", "s", "g"]),
+            Expr::col(ShortLink::Kind).is_in(["c", "g", "r", "s"]),
         ))
         .to_owned()
 }
@@ -90,9 +91,12 @@ fn space() -> TableCreateStatement {
         .col(uuid(Space::Id).primary_key())
         .col(uuid(Space::TenantId))
         .col(text(Space::Name))
-        .check(("space_name_check", length(Space::Name).between(1, 100)))
+        .check((
+            "space_name_check",
+            length(Space::Name).between(1, INDEXED_LINE_CEILING),
+        ))
         .col(text_null(Space::About))
-        .check(("space_about_check", length(Space::About).lte(120)))
+        .check(("space_about_check", length(Space::About).lte(LINE_CEILING)))
         .col(text_uniq(Space::LinkToken))
         .col(text(Space::JoinCode))
         .col(boolean(Space::AgentOk))
@@ -196,7 +200,7 @@ fn space_hold() -> TableCreateStatement {
         ))
         .check((
             "space_hold_sentence_check",
-            length(Hold::Sentence).between(1, 500),
+            length(Hold::Sentence).between(1, LINE_CEILING),
         ))
         .check((
             "space_hold_revision_check",
@@ -309,7 +313,7 @@ fn member_checks_and_keys(table: &mut TableCreateStatement) {
             "member_agent_name_check",
             Expr::col(Member::AgentName)
                 .is_null()
-                .or(length(Member::AgentName).between(1, 100)),
+                .or(length(Member::AgentName).between(1, INDEXED_LINE_CEILING)),
         ))
         .check((
             "member_agent_admission_check",
@@ -430,7 +434,7 @@ fn agent_departure_notice() -> TableCreateStatement {
         .col(text(AgentDepartureNotice::SpaceName))
         .check((
             "agent_departure_notice_space_name_check",
-            length(AgentDepartureNotice::SpaceName).between(1, 100),
+            length(AgentDepartureNotice::SpaceName).between(1, INDEXED_LINE_CEILING),
         ))
         .col(text(AgentDepartureNotice::AgentName))
         .col(text(AgentDepartureNotice::SponsorName))

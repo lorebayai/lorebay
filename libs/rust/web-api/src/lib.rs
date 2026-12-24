@@ -12,7 +12,7 @@ pub use pins::pin_routes;
 pub use preview_grants::{
     GrantPurpose, GrantRefusal, GrantRequest, IssueItem, IssuedGrant, RenewItem,
 };
-pub use preview_route::preview_image_routes;
+pub use preview_route::{preview_image_routes, preview_media_routes};
 pub use previews::preview_routes;
 pub use routes::*;
 pub use search::search_routes;

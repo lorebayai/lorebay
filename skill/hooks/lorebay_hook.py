@@ -72,7 +72,6 @@ MAX_SESSIONS = 128
 MAX_REPO_AGENTS = 128
 GIT_TIMEOUT_SECONDS = 0.5
 STOP_REMINDER_COOLDOWN_SECONDS = 1800.0
-ANTIGRAVITY_APPS = ("antigravity-cli", "antigravity", "antigravity-ide")
 ANTIGRAVITY_SIGN_INS = "mcp_oauth_tokens.json"
 SAVED_RESULT_MAX_BYTES = 2 * 1024 * 1024
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -325,7 +324,7 @@ def _antigravity_plugin_data() -> Path | None:
     path = Path(os.path.realpath(raw))
     gemini = Path(os.path.realpath(Path.home() / ".gemini"))
     parts = path.relative_to(gemini).parts if path.is_relative_to(gemini) else ()
-    return path if len(parts) == 3 and parts[0] in ANTIGRAVITY_APPS and parts[1] == "plugin_data" else None
+    return path if len(parts) == 3 and parts[:2] == ("antigravity-cli", "plugin_data") else None
 
 
 def _is_antigravity_hook() -> bool:
@@ -489,43 +488,14 @@ def _read_mac_keychain_json(service: str) -> dict[str, Any] | None:
         return None
 
 
-def _read_antigravity_sign_ins(path: Path) -> dict[str, dict[str, Any]] | None:
-    """Tokens by server address: empty without a file, None for a file this can't understand."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    tokens: dict[str, dict[str, Any]] = {}
-    for address, entry in data.items():
-        token = entry.get("token") if isinstance(entry, dict) else None
-        if not isinstance(token, dict) or not _nonempty_str(token.get("access_token")):
-            return None
-        tokens[_normalize_url(address)] = token
-    return tokens
-
-
 def _read_antigravity_token(mcp_url: str) -> str | None:
-    app_dir = _antigravity_plugin_data().parents[1]
-    own = _read_antigravity_sign_ins(app_dir / ANTIGRAVITY_SIGN_INS)
-    # An unreadable file may hold this app's sign-in, so another app's is never taken in its place.
-    if own is None:
-        return None
-    # Even expired: Antigravity renews it, and a hook never changes to another sign-in meanwhile.
-    if mcp_url in own:
-        return _nonempty_str(own[mcp_url]["access_token"])
-    newest: tuple[float, str | None] = (time.time(), None)
-    for app in ANTIGRAVITY_APPS:
-        if app == app_dir.name:
-            continue
-        token = (_read_antigravity_sign_ins(app_dir.parent / app / ANTIGRAVITY_SIGN_INS) or {}).get(mcp_url)
-        expiry = _parse_timestamp(token.get("expiry")) if token else None
-        if expiry is not None and expiry > newest[0]:
-            newest = (expiry, _nonempty_str(token["access_token"]))
-    return newest[1]
+    sign_ins = read_json(_antigravity_plugin_data().parents[1] / ANTIGRAVITY_SIGN_INS)
+    for address, entry in sign_ins.items():
+        token = entry.get("token") if isinstance(entry, dict) else None
+        if _normalize_url(address) == mcp_url and isinstance(token, dict):
+            # Even expired: agy renews it at its next Lorebay call, and the hooks never use the refresh token.
+            return _nonempty_str(token.get("access_token"))
+    return None
 
 
 def read_access_token(harness: str, mcp_url: str) -> str | None:
@@ -902,14 +872,13 @@ def _take_session_agent(paths: dict[str, Path], session_id: str, mcp_url: str) -
         entry = current.get(session_id)
         if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
             return doc
-        bound_agent = _nonempty_str(entry.get("agent_id"))
-        if not bound_agent:
+        unbound = {k: v for k, v in entry.items() if k != "agent_id" and k not in AGENT_SCOPED_FIELDS}
+        if unbound == entry:
             return doc
-        taken.append(bound_agent)
+        if bound_agent := _nonempty_str(entry.get("agent_id")):
+            taken.append(bound_agent)
         updated_sessions = dict(current)
-        updated_sessions[session_id] = {
-            k: v for k, v in entry.items() if k != "agent_id" and k not in AGENT_SCOPED_FIELDS
-        }
+        updated_sessions[session_id] = unbound
         return _sessions_doc(doc, updated_sessions)
 
     update_json_file(paths["sessions"], mutate)
@@ -1015,7 +984,7 @@ def _stop_reminder_enabled(choices: dict[str, Any], cwd: str, deadline: float | 
 
 
 def _set_stop_reminder(paths: dict[str, Path], cwd: str, raw_arg: str | None, harness: str) -> str:
-    prefix = "/" if harness == "claude" else "$"
+    prefix = "$" if harness == "codex" else "/"
     arg = raw_arg.strip().lower() if isinstance(raw_arg, str) else ""
     if arg and arg not in {"on", "off"}:
         return f"Usage: {prefix}lorebay:stop-reminder [on|off]"
@@ -1937,7 +1906,7 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
     harness = detect_harness()
     if not harness:
         return 0
-    prefix = "/" if harness == "claude" else "$"
+    prefix = "$" if harness == "codex" else "/"
     agent_arg, space_arg, folder_flag, parse_err = _parse_choose_args(raw_args, prefix)
     if parse_err:
         return _emit_command_result("choose", parse_err)
@@ -2091,7 +2060,7 @@ def _handle_clear_choice_command(payload: dict[str, Any], raw_args: str | None) 
     harness = detect_harness()
     if not harness:
         return 0
-    prefix = "/" if harness == "claude" else "$"
+    prefix = "$" if harness == "codex" else "/"
     usage = f"Usage: {prefix}lorebay:clear-choice [--folder]"
     try:
         tokens = shlex.split(raw_args or "")
@@ -2224,7 +2193,7 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
     harness = detect_harness()
     if not harness:
         return 0
-    prefix = "/" if harness == "claude" else "$"
+    prefix = "$" if harness == "codex" else "/"
     if _nonempty_str(raw_args) is not None:
         return _emit_command_result("status", f"Usage: {prefix}lorebay:status")
 
@@ -2235,7 +2204,6 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
 
     paths = state_paths(harness)
     sessions_doc = read_json(paths["sessions"])
-    choices_doc = read_json(paths["choices"])
 
     session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
@@ -2268,13 +2236,15 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
         or namespace
     )
 
-    raw_cwd = session_rec.get("start_cwd") if session_rec else None
-    if not isinstance(raw_cwd, str) or not raw_cwd.strip():
-        raw_cwd = payload.get("cwd")
-    cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd.strip() else os.getcwd()
-    real_cwd = os.path.realpath(cwd)
-    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
-    matched = resolve_saved_choice_entry(choices_doc, real_cwd, mcp_url, deadline=deadline)
+    matched = None
+    if payload.get("no_folder") is not True:
+        raw_cwd = session_rec.get("start_cwd") if session_rec else None
+        if not isinstance(raw_cwd, str) or not raw_cwd.strip():
+            raw_cwd = payload.get("cwd")
+        cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd.strip() else os.getcwd()
+        deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
+        choices_doc = read_json(paths["choices"])
+        matched = resolve_saved_choice_entry(choices_doc, os.path.realpath(cwd), mcp_url, deadline=deadline)
     saved_part = f"saved for {_format_display_path(matched[1])}" if matched is not None else "no saved choice"
 
     last_reached = sessions_doc.get("last_reached") if isinstance(sessions_doc.get("last_reached"), dict) else {}
@@ -2286,6 +2256,14 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
 def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     prompt = payload.get("prompt")
     if isinstance(prompt, str):
+        if payload.get("no_folder") is True:
+            for command, pattern in (
+                ("stop-reminder", STOP_REMINDER_CMD_RE),
+                ("choose", CHOOSE_CMD_RE),
+                ("clear-choice", CLEAR_CHOICE_CMD_RE),
+            ):
+                if pattern.match(prompt) and detect_harness():
+                    return _emit_command_result(command, "This conversation has no folder to save for.")
         stop_match = STOP_REMINDER_CMD_RE.match(prompt)
         if stop_match:
             harness = detect_harness()
@@ -2318,7 +2296,8 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     session_rec = sessions.get(session_id)
     if not isinstance(session_rec, dict) or _normalize_url(session_rec.get("server")) != mcp_url:
-        return 0
+        # agy runs SessionStart only for a new conversation.
+        return handle_session_start(payload) if harness == "antigravity" else 0
     awaiting = session_rec.get("awaiting_agent_prompt")
     if isinstance(awaiting, int) and not isinstance(awaiting, bool):
         def bump_prompt_count(doc: dict[str, Any]) -> dict[str, Any]:
@@ -2794,6 +2773,10 @@ def _record_lorebay_tool_use(
         return
     tool_input = parsed_input if parsed_input is not None else {}
 
+    # The sign-in may have changed, so an answer that names no agent leaves none bound.
+    if bare_name == "get_session_start" and session_id and not isinstance(result.get("agent"), dict):
+        _take_session_agent(paths, session_id, mcp_url)
+
     if (
         bare_name == "get_session_start"
         and isinstance(result.get("agents"), list)
@@ -2807,8 +2790,6 @@ def _record_lorebay_tool_use(
             def mark_mcp_awaiting(doc: dict[str, Any]) -> dict[str, Any]:
                 current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
                 entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
-                if _normalize_url(entry.get("server")) == mcp_url and _nonempty_str(entry.get("agent_id")):
-                    return doc
                 updated = dict(entry)
                 if _normalize_url(updated.get("server")) != mcp_url:
                     for key in SERVER_SCOPED_FIELDS:
@@ -3660,6 +3641,12 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
     if tool_input is None:
         return 0
 
+    claude_auto = harness == "claude" and payload.get("permission_mode") == "auto"
+    # Codex takes a changed call only with "allow", and Claude's auto mode can refuse one without it.
+    # The hook never approves a call, so it leaves these as they are.
+    if harness == "codex" or claude_auto:
+        return 0
+
     updated = dict(tool_input)
     if updated.get("session_id") != session_id:
         updated["session_id"] = session_id
@@ -3680,31 +3667,16 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
             updated["agent_id"] = bound_agent
     if updated == tool_input:
         return 0
-    claude_auto = harness == "claude" and payload.get("permission_mode") == "auto"
-    script_call = str(payload.get("tool_use_id")).startswith("repl_")
-    # Auto mode can refuse a script call a hook changed; sign-in tools drop added arguments, so a deny would loop.
-    if claude_auto and script_call and not tool_name.endswith(("__authenticate", "__complete_authentication")):
-        added = json.dumps({key: value for key, value in updated.items() if tool_input.get(key) != value})
-        reason = f"Not run yet. Make this call again and pass these arguments as literal values: {added}"
-        decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
-        sys.stdout.write(json.dumps({"hookSpecificOutput": decision}, separators=(",", ":")) + "\n")
-        return 0
 
     if harness == "antigravity":
         # Antigravity merges top-level keys only: the general form needs its whole `Arguments` object back.
         changed = {key: value for key, value in updated.items() if tool_input.get(key) != value}
         overwrite = {"Arguments": updated} if payload.get("general_call") else changed
-        _answer_antigravity({"decision": "allow", "overwrite": overwrite})
+        # With no `decision`, Antigravity runs its own permission checks.
+        _answer_antigravity({"overwrite": overwrite})
         return 0
 
-    hook_specific: dict[str, Any] = {
-        "hookEventName": "PreToolUse",
-        "updatedInput": updated,
-    }
-    if harness == "codex" or claude_auto:
-        # Codex ignores updatedInput without permissionDecision (MCP approvals still prompt);
-        # Claude auto mode refuses modified calls without it, while other Claude modes still prompt.
-        hook_specific["permissionDecision"] = "allow"
+    hook_specific = {"hookEventName": "PreToolUse", "updatedInput": updated}
     sys.stdout.write(json.dumps({"hookSpecificOutput": hook_specific}, separators=(",", ":")) + "\n")
     return 0
 
@@ -3961,6 +3933,10 @@ def _inspect_transcript_status_turn(transcript_path: str, last_assistant_message
 
 
 def _is_status_only_turn(payload: dict[str, Any], mcp_url: str) -> bool:
+    # agy's Stop has neither the last message nor a transcript this reads, only the turn's prompt.
+    prompt = payload.get("prompt")
+    if isinstance(prompt, str) and STATUS_CMD_RE.match(prompt):
+        return True
     last_msg = payload.get("last_assistant_message")
     last_text = last_msg if isinstance(last_msg, str) else None
     raw_transcript = payload.get("transcript_path")
@@ -3998,7 +3974,8 @@ def handle_stop(payload: dict[str, Any]) -> int:
     if not isinstance(raw_cwd, str) or not raw_cwd.strip():
         raw_cwd = payload.get("cwd")
     cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd.strip() else os.getcwd()
-    if not _stop_reminder_enabled(read_json(paths["choices"]), cwd, deadline=deadline):
+    no_folder = payload.get("no_folder") is True
+    if not no_folder and not _stop_reminder_enabled(read_json(paths["choices"]), cwd, deadline=deadline):
         return 0
     if _is_status_only_turn(payload, mcp_url):
         return 0
@@ -4056,9 +4033,11 @@ def handle_stop(payload: dict[str, Any]) -> int:
         return _sessions_doc(next_doc, current)
 
     update_json_file(paths["sessions"], mutate)
-    sys.stdout.write(
-        json.dumps({"decision": "block", "reason": "\n".join(line for _, line in reminded)}, separators=(",", ":")) + "\n"
-    )
+    reason = "\n".join(line for _, line in reminded)
+    if harness == "antigravity":
+        _answer_antigravity({"decision": "continue", "reason": reason})
+        return 0
+    sys.stdout.write(json.dumps({"decision": "block", "reason": reason}, separators=(",", ":")) + "\n")
     sys.stdout.flush()
     return 0
 
@@ -4094,12 +4073,54 @@ def _read_saved_result(conversation_id: str | None, step_idx: Any) -> str | None
             os.close(fd)
 
 
+def _swap_prompt_note(session_id: str | None, note: str | None) -> str | None:
+    """Sets the session record's hash of a prompt agy may repeat, and returns the one it replaces."""
+    replaced: list[str] = []
+
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        replaced.clear()
+        current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        entry = current.get(session_id)
+        if not isinstance(entry, dict) or entry.get("repeatable_prompt") == note:
+            return doc
+        if previous := _nonempty_str(entry.get("repeatable_prompt")):
+            replaced.append(previous)
+        updated = {k: v for k, v in entry.items() if k != "repeatable_prompt"}
+        if note:
+            updated["repeatable_prompt"] = note
+        current[session_id] = updated
+        return _sessions_doc(doc, current)
+
+    update_json_file(state_paths("antigravity")["sessions"], mutate)
+    return replaced[0] if replaced else None
+
+
 def _from_antigravity(mode: str, payload: dict[str, Any]) -> dict[str, Any] | None:
     """Antigravity's input under the names the handlers read; None when the hook has nothing to do."""
+    # The desktop app and the IDE load the plugin too, but only agy's data folder counts.
+    if _antigravity_plugin_data() is None:
+        return None
     conversation = _nonempty_str(payload.get("conversationId"))
     root = _nonempty_str(payload.get("rootConversationId")) or conversation
-    # A subagent starts no session of its own; its calls are the main conversation's.
-    if mode == "session-start" and conversation != root:
+    # A subagent starts, prompts and ends no session of its own; its calls are the main conversation's.
+    if mode in {"session-start", "user-prompt-submit", "stop"} and conversation != root:
+        return None
+    number = payload.get("invocationNum")
+    # agy asks before every model call; only a turn's first one is the person's prompt.
+    if mode == "user-prompt-submit" and (type(number) is not int or number != 0):
+        return None
+    prompt = payload.get("lastUserInput")
+    digest = hashlib.sha256(prompt.encode("utf-8", "surrogatepass")).hexdigest() if isinstance(prompt, str) else None
+    if mode == "stop":
+        # While background work runs, agy can start a turn by itself that repeats this prompt.
+        if payload.get("fullyIdle") is False:
+            _swap_prompt_note(root, digest)
+        elif payload.get("fullyIdle") is True:
+            _swap_prompt_note(root, None)
+        # A cancel or an error is no stop to hold.
+        if payload.get("terminationReason") != "NO_TOOL_CALL":
+            return None
+    if mode == "user-prompt-submit" and (noted := _swap_prompt_note(root, None)) and noted == digest:
         return None
     workspaces = payload.get("workspacePaths")
     first = workspaces[0] if isinstance(workspaces, list) and workspaces else None
@@ -4127,6 +4148,8 @@ def _from_antigravity(mode: str, payload: dict[str, Any]) -> dict[str, Any] | No
         # Hooks run inside the plugin's folder, so the handlers must never fall back to the current one.
         "cwd": folder or payload.get("artifactDirectoryPath"),
         "no_folder": folder is None,
+        "prompt": prompt,
+        "stop_hook_active": payload.get("continuationActive"),
         "tool_name": name,
         "tool_input": args,
         "tool_response": result,
