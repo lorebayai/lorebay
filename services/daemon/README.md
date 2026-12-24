@@ -49,7 +49,7 @@ changes no process environment. Relative paths use the working directory. The de
 
 | Key | Default | Values |
 | --- | --- | --- |
-| `database_url` | Required | Secret file-backed `sqlite:` or Postgres URL (TCP host or Unix socket) |
+| `database_url` | Required | Secret file-backed `sqlite:` or Postgres URL (TCP host or Unix socket); [SQLite durability and backups](../../deploy/README.md#usage) |
 | `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health and runs jobs; one role alone needs Postgres and both `jobs.leases` and `live.bus` at `postgres` ([process layouts](../../libs/rust/server/README.md#configuration)) |
 | `internal_listen_address` | None | Required Internal IP and port; 0 selects a free port |
 | `render_listen_address` | None | Required when roles include `work`; 0 selects a free port |
