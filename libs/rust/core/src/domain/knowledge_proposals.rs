@@ -14,7 +14,7 @@ use super::agent_names::agent_names;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
 use super::knowledge_diff::{
-    KnowledgeProposalBefore, compares_text, find_content_version, proposal_before,
+    KnowledgeProposalBefore, find_content_version, proposal_before,
     proposal_difference_within_budget,
 };
 use super::knowledge_hash::proposal_hash;
@@ -1433,7 +1433,7 @@ fn build_change(
             files: Vec::new(),
         })
     };
-    let diff = proposal_difference_within_budget(child, entry, versions);
+    let (diff, text_changed) = proposal_difference_within_budget(child, entry, versions);
     let diff_too_large = diff.is_err();
     let difference = match diff {
         Ok(lines) => KnowledgeProposalDifference::Lines(lines),
@@ -1446,7 +1446,7 @@ fn build_change(
         entry: entry_after,
         difference,
         folder,
-        text_changed: compares_text(child, entry, versions),
+        text_changed,
     };
     (change, !body_too_large && !diff_too_large)
 }

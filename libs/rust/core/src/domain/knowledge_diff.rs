@@ -52,20 +52,23 @@ pub(super) fn proposal_difference(
     rows
 }
 
+/// The rows, or their size over the budget, and whether the last one compares the text.
 pub(super) fn proposal_difference_within_budget(
     child: &proposal::Model,
     entry: &entry::Model,
     versions: &[version::Model],
-) -> Result<Vec<String>, (usize, usize)> {
+) -> (Result<Vec<String>, (usize, usize)>, bool) {
     let (mut rows, body_diff) = build_difference(child, entry, versions);
+    let compares_text = body_diff.is_some();
     if let Some((old, new, rule_change)) = body_diff {
         let (row, body_chars) = diff_body_measured(old, new, rule_change);
         if body_chars > KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS {
-            return Err((body_chars, KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS));
+            let over = (body_chars, KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS);
+            return (Err(over), compares_text);
         }
         rows.push(row);
     }
-    Ok(rows)
+    (Ok(rows), compares_text)
 }
 
 /// Nothing for a new entry, which has nothing in force.
@@ -84,15 +87,6 @@ pub(super) fn proposal_before(
         summary: old.summary.to_owned(),
         rule: old.rule,
     })
-}
-
-/// Whether the difference ends in a row that compares the text.
-pub(super) fn compares_text(
-    child: &proposal::Model,
-    entry: &entry::Model,
-    versions: &[version::Model],
-) -> bool {
-    build_difference(child, entry, versions).1.is_some()
 }
 
 fn build_difference<'a>(
