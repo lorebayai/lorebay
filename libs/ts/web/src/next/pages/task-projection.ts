@@ -1019,6 +1019,7 @@ export function projectTask(
     facts: taskFacts(task, reader, clock, requestHref, waitingRequest?.id),
     headline: result?.headline ?? undefined,
     ask,
+    claimLapsed: task.flags.some(({ kind }) => kind === "claim_lapsed"),
     comments: 0,
   };
   const agents = [
