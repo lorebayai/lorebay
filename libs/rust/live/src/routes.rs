@@ -11,8 +11,8 @@ use axum::{Json, Router};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_auth::{AuthProblem, AuthState, VerifiedCaller};
 use lorebay_core::{
-    SpaceAccessError, TaskAccessError, TaskError, TenantError, read_namespace, resolve_live_open,
-    resolve_task_viewer, resolve_viewer_scopes_in_namespace,
+    SpaceAccessError, SpaceRole, TaskAccessError, TaskError, TaskViewer, TenantError,
+    resolve_live_open, resolve_task_viewer, resolve_viewer_scopes_in_namespace,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -59,9 +59,30 @@ struct ViewerPath {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct Viewers {
-    #[schema(value_type = Vec<String>)]
-    people: Vec<Uuid>,
+struct TaskViewers {
+    people: Vec<PersonViewing>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PersonViewing {
+    #[schema(value_type = String)]
+    id: Uuid,
+    username: String,
+    name: String,
+    #[schema(value_type = String)]
+    role: SpaceRole,
+}
+
+impl From<TaskViewer> for PersonViewing {
+    fn from(viewer: TaskViewer) -> Self {
+        Self::builder()
+            .id(viewer.id)
+            .username(viewer.username)
+            .name(viewer.name)
+            .role(viewer.role)
+            .build()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -226,7 +247,7 @@ async fn watch(
         .into_response())
 }
 
-#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers", params(("namespace" = String, Path), ("space" = String, Path), ("task" = String, Path)), responses((status = 200, body = Viewers),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers", params(("namespace" = String, Path), ("space" = String, Path), ("task" = String, Path)), responses((status = 200, body = TaskViewers),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -238,19 +259,22 @@ async fn task_viewers(
     State(live): State<LiveState>,
     caller: VerifiedCaller,
     path: Result<Path<ViewerPath>, PathRejection>,
-) -> Result<Json<Viewers>, AuthProblem> {
+) -> Result<Json<TaskViewers>, AuthProblem> {
     caller.person()?;
     caller.web_session(&auth.bases.web)?;
     let Path(path) = path.map_err(|_| not_found())?;
     let core = caller.library_caller();
-    read_namespace(&auth.library, &core, &path.namespace).await?;
     let task = path.task.as_deref().ok_or_else(not_found)?;
-    let id = resolve_task_viewer(&auth.library, &core, &path.space, task)
-        .await
-        .map_err(|error| task_problem(error, "read task viewers"))?;
-    Ok(Json(Viewers {
-        people: live.hub.viewers(id),
-    }))
+    let scope = (path.namespace.as_str(), path.space.as_str());
+    let (_, people) =
+        resolve_task_viewer(&auth.library, &core, scope, task, |id| live.hub.viewers(id))
+            .await
+            .map_err(|error| task_problem(error, "read task viewers"))?;
+    let people = people
+        .into_iter()
+        .map(PersonViewing::from)
+        .collect::<Vec<_>>();
+    Ok(Json(TaskViewers { people }))
 }
 
 #[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/viewers", params(("namespace" = String, Path), ("space" = String, Path), ("ids" = String, Query)), responses((status = 200, body = ViewerItems),(status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),(status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),

@@ -94,9 +94,16 @@ async fn assert_blocker_reads(fixture: &Fixture, (parent, blocker): (&CreatedTas
 
 async fn assert_erased_links(fixture: &Fixture) {
     let (t1, t2, t3) = setup_links(fixture).await;
-    let id = resolve_task_viewer(&fixture.state, &fixture.person, SPACE, &t1.key)
-        .await
-        .unwrap();
+    let id = resolve_task_viewer(
+        &fixture.state,
+        &fixture.person,
+        ("team", SPACE),
+        &t1.key,
+        |_| Vec::new(),
+    )
+    .await
+    .unwrap()
+    .0;
     tombstone(
         fixture,
         space_id(fixture).await,
@@ -132,9 +139,16 @@ async fn assert_refused_cancel(fixture: &Fixture) {
         assert_invalid_duplicate(&error);
         assert_eq!(error.to_string(), missing.to_string());
     }
-    let id = resolve_task_viewer(&fixture.state, &fixture.person, SPACE, &t1.key)
-        .await
-        .unwrap();
+    let id = resolve_task_viewer(
+        &fixture.state,
+        &fixture.person,
+        ("team", SPACE),
+        &t1.key,
+        |_| Vec::new(),
+    )
+    .await
+    .unwrap()
+    .0;
     tombstone(
         fixture,
         space_id(fixture).await,

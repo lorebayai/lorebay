@@ -102,9 +102,16 @@ async fn assert_reader_policy(fixture: &Fixture) {
 
 async fn assert_erased_duplicate(fixture: &Fixture) {
     let (bob, t1, t2, req_key, verdict_id) = setup_declined_duplicate(fixture).await;
-    let t1_id = resolve_task_viewer(&fixture.state, &fixture.person, SPACE, &t1.key)
-        .await
-        .unwrap();
+    let t1_id = resolve_task_viewer(
+        &fixture.state,
+        &fixture.person,
+        ("team", SPACE),
+        &t1.key,
+        |_| Vec::new(),
+    )
+    .await
+    .unwrap()
+    .0;
     let space = read_space(&fixture.state, &fixture.person, SPACE)
         .await
         .unwrap();
@@ -157,9 +164,16 @@ async fn assert_refused_decline(fixture: &Fixture) {
         assert_invalid_decline_duplicate(&error);
         assert_eq!(error.to_string(), missing.to_string());
     }
-    let t1_id = resolve_task_viewer(&fixture.state, &fixture.person, SPACE, &t1.key)
-        .await
-        .unwrap();
+    let t1_id = resolve_task_viewer(
+        &fixture.state,
+        &fixture.person,
+        ("team", SPACE),
+        &t1.key,
+        |_| Vec::new(),
+    )
+    .await
+    .unwrap()
+    .0;
     tombstone(
         fixture,
         uid(&space),

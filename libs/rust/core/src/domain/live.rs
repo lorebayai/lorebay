@@ -3,18 +3,18 @@ use std::slice::from_ref;
 
 use anyhow::Result;
 use lorebay_storage::{ErasureCause, Scope as StorageScope, ScopeKind, covering_tombstones};
-use sea_orm::DatabaseTransaction;
+use sea_orm::{DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::key::{KeyKind, parse_key};
 use super::space_access::{
-    AuthorizedSpace, READ_ROLES, SpaceAccessError, check_active_person, check_caller_namespace,
-    check_space, read_operation_allowed, roles_in_spaces,
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_active_person,
+    check_caller_namespace, check_space, read_operation_allowed, roles_in_spaces,
 };
 use crate::entity::space_task;
 use crate::operation::OperationAccess;
-use crate::repository::{RESULT_BATCH, SpaceRepository, TaskRepository};
+use crate::repository::{MemberRepository, RESULT_BATCH, SpaceRepository, TaskRepository};
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState,
     OperationHandle, Scope, TargetKind, TaskError, TenantError,
@@ -165,27 +165,75 @@ pub async fn resolve_viewer_scopes_in_namespace(
         .await
 }
 
-/// Resolves the task named on a presence route after checking its space access.
+/// A space member shown as having a task open, with the role they act with.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskViewer {
+    pub id: Uuid,
+    pub username: String,
+    pub name: String,
+    pub role: SpaceRole,
+}
+
+/// Resolves the task named on a presence route and the members among those `present` lists for it,
+/// none when the policy refuses `list_members`.
+/// `present` runs inside the read: it must answer from memory, synchronously, with no database work.
 pub async fn resolve_task_viewer(
     state: &LibraryState,
     caller: &Caller,
-    space: &str,
+    (namespace, space): (&str, &str),
     task: &str,
-) -> Result<Uuid, TaskError> {
+    present: impl FnOnce(Uuid) -> Vec<Uuid>,
+) -> Result<(Uuid, Vec<TaskViewer>), TaskError> {
+    caller.person()?;
+    let target = CallTarget::Space(space);
     state
-        .run_read(
-            caller,
-            "list_viewers",
-            CallTarget::Space(space),
-            async |handle| {
-                check_active_person(handle, caller)
-                    .await
-                    .map_err(live_space_error)?;
-                let task = super::tasks::task_in_space(handle, caller, space, task).await?;
-                require_live_task(state, handle, caller, &task).await
-            },
-        )
+        .run_read(caller, "list_viewers", target, async |handle| {
+            let tx = handle.transaction();
+            check_caller_namespace(tx, caller, namespace)
+                .await
+                .map_err(live_namespace_error)?;
+            check_active_person(handle, caller)
+                .await
+                .map_err(live_space_error)?;
+            let task = super::tasks::task_in_space(handle, caller, space, task).await?;
+            let id = require_live_task(state, handle, caller, &task).await?;
+            let people =
+                if read_operation_allowed(tx, state, caller, target, "list_members").await? {
+                    member_viewers(handle, &task, present(id)).await?
+                } else {
+                    Vec::new()
+                };
+            Ok((id, people))
+        })
         .await
+}
+
+async fn member_viewers(
+    handle: OperationHandle<'_>,
+    task: &space_task::Model,
+    mut ids: Vec<Uuid>,
+) -> Result<Vec<TaskViewer>, TaskError> {
+    ids.sort_unstable();
+    ids.dedup();
+    let people = MemberRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .active_space_viewers(task.tenant_id, task.space_id, &ids)
+        .await?;
+    people
+        .into_iter()
+        .map(|(id, username, name, role)| {
+            let role = SpaceRole::try_from(role.as_str())
+                .map_err(|error| DbErr::Type(error.to_string()))?;
+            Ok(TaskViewer::builder()
+                .id(id)
+                .username(username)
+                .name(name)
+                .role(role)
+                .build())
+        })
+        .collect()
 }
 
 /// A record as erasure scopes and the caller policy each name it.
