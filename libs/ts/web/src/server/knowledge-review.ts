@@ -32,6 +32,11 @@ import type {
 import { ageText } from "../views/spaces/requests/request";
 import { call, WebApiError } from "./caller";
 import { collectPages, mergeEntry, projectEntry } from "./knowledge";
+import {
+  mayReadPending,
+  ownChangeRights,
+  type SpaceStanding,
+} from "./knowledge-own-change";
 
 export interface ProposalChangeBinding {
   proposalUuid: string;
@@ -51,6 +56,8 @@ export interface KnowledgeReviewData {
   bindings: Readonly<Record<string, ProposalChangeBinding>>;
   focusedKey?: string;
   focusedRequestId?: string;
+  /** Pending changes from the reader or their agents. */
+  own?: { waiting: number; redo: number };
   /** Request IDs by review row, for the rows that wait on the viewer. */
   waitingOnViewer: Readonly<Record<string, string>>;
   ruleLimit?: RuleLimit;
@@ -91,19 +98,27 @@ const hidesRule = (req: SpaceRequest) =>
 const harnessOf = (req: SpaceRequest) =>
   req.asker.kind === "agent" ? req.asker.vendor?.name : undefined;
 
+function whoseChange(
+  req: SpaceRequest,
+  viewerPersonId: string | undefined,
+): ReviewProposal["mine"] {
+  // Only the way back proposed after "Not me" carries a note; it is nobody's own.
+  if (!viewerPersonId || req.words?.note) return undefined;
+  if (req.asker.kind === "agent")
+    return req.asker.sponsor === viewerPersonId ? "agent" : undefined;
+  return req.asker.id === viewerPersonId ? "person" : undefined;
+}
+
 /** The reader's group in Review, which the bar over the library follows. */
 function readerGroup(
   req: SpaceRequest,
   viewerPersonId: string | undefined,
 ): ReviewProposal["group"] {
-  if (viewerPersonId && req.waits_on?.id === viewerPersonId) return "you";
-  // As in Core, whoever may dismiss a reversal also decides it, whoever asked.
-  if (req.proposals.some((p) => hasOp(p.decisions, "dismiss_knowledge")))
-    return "also";
-  const own =
-    (req.asker.kind === "agent" ? req.asker.sponsor : req.asker.id) ===
-    viewerPersonId;
-  return canApproveRequest(req) && !own ? "also" : "agents";
+  if (whoseChange(req, viewerPersonId)) return "agents";
+  // An out-of-date change waits on nobody.
+  const pending = req.proposals.filter((p) => p.status === "pending");
+  if (pending.length > 0 && pending.every((p) => p.outdated)) return "also";
+  return viewerPersonId && req.waits_on?.id === viewerPersonId ? "you" : "also";
 }
 
 const parentSegments = (path: string | null | undefined) =>
@@ -363,24 +378,7 @@ const isKnowledgeRequest = (row: {
   proposals: readonly unknown[];
 }) => row.kind === "proposal" || row.proposals.length > 0;
 
-export async function readKnowledgeReviewData({
-  namespace,
-  space,
-  root,
-  timeZone,
-  viewerPersonId,
-  focusRequestKey,
-  includeAllOpen,
-}: {
-  namespace: string;
-  space: string;
-  root: Folder;
-  timeZone: string;
-  viewerPersonId?: string;
-  focusRequestKey?: string;
-  includeAllOpen: boolean;
-}): Promise<KnowledgeReviewData> {
-  const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
+async function readPendingChanges(namespace: string, space: string) {
   const pending = await collectPages((cursor) =>
     call(listKnowledgeRequests, {
       namespace,
@@ -390,11 +388,105 @@ export async function readKnowledgeReviewData({
       cursor,
     }),
   );
+  return pending.filter(isKnowledgeRequest);
+}
+
+/** Where an entry's waiting line leads this reader; `request` is set when there is one. */
+export async function readWayToChange({
+  namespace,
+  space,
+  entryId,
+  viewerPersonId,
+  opensRequest,
+}: {
+  namespace: string;
+  space: string;
+  entryId: string;
+  viewerPersonId?: string;
+  /** Whether an entry's address can open one request. */
+  opensRequest: boolean;
+}) {
+  const here = (p: KnowledgeProposalItem) =>
+    p.status === "pending" && p.target.id === entryId;
+  const open = (await readPendingChanges(namespace, space)).filter((row) =>
+    row.proposals.some(here),
+  );
+  const approvable = open.filter((row) =>
+    row.proposals.some((p) => here(p) && !p.outdated && canApproveProposal(p)),
+  );
+  const shown = approvable.length
+    ? approvable
+    : open.filter((row) => whoseChange(row, viewerPersonId));
+  const [first] = shown;
+  if (!first) return undefined;
+  return {
+    entryId,
+    approves: approvable.length > 0,
+    ...(opensRequest && shown.length === 1
+      ? { request: first.key ?? first.id }
+      : {}),
+  };
+}
+
+const changesRule = (item: KnowledgeProposalItem) =>
+  item.rule_change === true || item.new_rule != null;
+
+/** `req` with only the pending changes this reader's list holds. */
+function readableRequest<T extends SpaceRequest>(
+  req: T,
+  standing: SpaceStanding,
+  viewerPersonId: string | undefined,
+): T | undefined {
+  const mine = whoseChange(req, viewerPersonId);
+  const proposals = req.proposals.filter(
+    (p) =>
+      (p.status !== "pending" && p.status !== "stale") ||
+      mayReadPending(standing, { mine, rule: changesRule(p) }),
+  );
+  if (req.proposals.length && !proposals.length) return undefined;
+  return { ...req, proposals };
+}
+
+function ownOpen(
+  rows: readonly SpaceRequest[],
+  viewerPersonId: string | undefined,
+) {
+  const open = rows
+    .filter((row) => whoseChange(row, viewerPersonId))
+    .flatMap((row) => row.proposals.filter((p) => p.status === "pending"));
+  if (!open.length) return undefined;
+  const redo = open.filter((p) => p.outdated).length;
+  return { waiting: open.length - redo, redo };
+}
+
+export async function readKnowledgeReviewData({
+  namespace,
+  space,
+  root,
+  timeZone,
+  standing,
+  viewerPersonId,
+  focusRequestKey,
+  includeAllOpen,
+}: {
+  namespace: string;
+  space: string;
+  root: Folder;
+  timeZone: string;
+  standing: SpaceStanding;
+  viewerPersonId?: string;
+  focusRequestKey?: string;
+  includeAllOpen: boolean;
+}): Promise<KnowledgeReviewData> {
+  const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
+  const proposalRows = await readPendingChanges(namespace, space);
   const nowMs = Date.now();
-  const proposalRows = pending.filter(isKnowledgeRequest);
   const waiting = waitingBar(t, proposalRows, viewerPersonId, nowMs);
-  const hiddenRules = proposalRows.filter(hidesRule).length;
-  const otherWaits = proposalRows
+  const theirs = proposalRows.filter(
+    (row) => !whoseChange(row, viewerPersonId),
+  );
+  const hiddenRules = theirs.filter(hidesRule).length;
+  const otherWaits = theirs
     .filter(
       (row) =>
         !hidesRule(row) &&
@@ -415,12 +507,21 @@ export async function readKnowledgeReviewData({
       return isKnowledgeRequest(detail) ? detail : undefined;
     });
   const focusLower = focusRequestKey?.toLowerCase();
+  const isFocus = (row: SpaceRequest) =>
+    (row.key ?? row.id).toLowerCase() === focusLower;
+  // A change opened by its address is whole for everyone in the space; the list is not.
   const [focus, ...others] = await Promise.all([
     focusRequestKey ? readDetail(focusRequestKey) : undefined,
     ...(includeAllOpen
       ? proposalRows
-          .filter((row) => (row.key ?? row.id).toLowerCase() !== focusLower)
-          .map((row) => readDetail(row.key ?? row.id))
+          .filter(
+            (row) =>
+              !isFocus(row) && readableRequest(row, standing, viewerPersonId),
+          )
+          .map(async (row) => {
+            const detail = await readDetail(row.key ?? row.id);
+            return detail && readableRequest(detail, standing, viewerPersonId);
+          })
       : []),
   ]);
   const seen = new Set<string>();
@@ -510,16 +611,23 @@ export async function readKnowledgeReviewData({
     const withdrawal = withdrawn
       ? mapWithdrawal(locale, req, timeZone, nowMs)
       : undefined;
+    const mine = whoseChange(req, viewerPersonId);
     const condition: ReviewProposal["condition"] = withdrawn
       ? "decided"
       : req.proposals.some((p) => hasOp(p.decisions, "dismiss_knowledge"))
         ? "reversing"
         : !allDecided && !canApprove
-          ? canDeclineOwn
+          ? mine || canDeclineOwn
             ? "own-party"
             : "viewer"
           : undefined;
     const first = req.proposals[0];
+    const rights = (item: KnowledgeProposalItem) =>
+      ownChangeRights(standing, {
+        mine,
+        open: item.status === "pending",
+        approves: canApproveProposal(item),
+      });
     const changes: ReviewChange[] = req.proposals.map((item) => {
       const baseEntry = baseEntries.get(baseKeyOf(item));
       const baseContent = baseEntry?.content ?? "";
@@ -550,7 +658,7 @@ export async function readKnowledgeReviewData({
         dismissal: hasOp(item.decisions, "dismiss_knowledge")
           ? "dismiss"
           : "decline",
-        requestId: requestKey,
+        requestId: req.id,
         entryPath: item.target.path || (item.new_path ?? ""),
       };
       let before: string;
@@ -637,10 +745,14 @@ export async function readKnowledgeReviewData({
           ? { withdrawn: mapWithdrawal(locale, req, timeZone, nowMs, item) }
           : {}),
         revision: String(item.revision),
+        ...(rights(item).mayTakeBack ? { mayTakeBack: true } : {}),
         // A Rule change takes a step-up, and this server offers none.
         ...(item.rule_change ? { unapprovable: true } : {}),
         ...(item.status === "pending" && !canApproveProposal(item)
           ? { noApproveDecision: true }
+          : {}),
+        ...(item.status === "pending" && !canDeclineProposal(item)
+          ? { noDeclineDecision: true }
           : {}),
       };
     });
@@ -663,13 +775,24 @@ export async function readKnowledgeReviewData({
       ...(person ? { person } : {}),
       rationale: first?.rationale ?? "",
       group: readerGroup(req, viewerPersonId),
+      ...(mine ? { mine } : {}),
+      ...(req.proposals.some((item) => rights(item).leftToAdmin)
+        ? { leftToAdmin: true }
+        : {}),
+      ...(standing.role === "contributor" &&
+      !mine &&
+      req.proposals.some(changesRule)
+        ? { adminDecides: true }
+        : {}),
       changes,
       ...(condition ? { condition } : {}),
       ...(withdrawal ? { withdrawal } : {}),
     };
   });
 
+  const own = ownOpen(proposalRows, viewerPersonId);
   return {
+    ...(own ? { own } : {}),
     root: nextRoot,
     proposals,
     decisions,

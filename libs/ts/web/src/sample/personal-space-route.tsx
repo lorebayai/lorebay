@@ -438,7 +438,7 @@ function PersonalSpacePage({
               layout={{ items: [] }}
               widgets={{}}
               setup={
-                listed && !agents.length
+                listed && !agents.length && !session.setupHidden[setupKey]
                   ? {
                       data: {
                         space: record.name,
@@ -460,11 +460,10 @@ function PersonalSpacePage({
                           [setupKey]: true,
                         }));
                       },
-                      defaultHidden: Boolean(session.setupHidden[setupKey]),
-                      onHiddenChange: (hidden) => {
+                      onHide: () => {
                         session.setSetupHidden((current) => ({
                           ...current,
-                          [setupKey]: hidden,
+                          [setupKey]: true,
                         }));
                       },
                     }

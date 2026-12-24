@@ -51,6 +51,7 @@ Story: A new space's Overview.
 
 A new space opens with the setup card, here for a reader in an
 org who sponsors no agent, as [Get started](../get-started/wireframes.md#get-started-1) draws its states.
+It stays until the reader's agent joins this space or the reader hides it.
 It sits below any widget holding a request in this space that waits on the
 reader; when no widget holds one, the line "1 waiting on you · Open" sits
 directly above it. The Inbox count of 3 comes from other spaces, so no

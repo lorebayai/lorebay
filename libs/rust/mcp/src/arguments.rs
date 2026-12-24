@@ -42,6 +42,8 @@ const UNKNOWN_FIELD_ELLIPSIS: &str = "...";
 pub(crate) struct Arguments {
     values: JsonObject,
     keyed: Option<KeyedWrite>,
+    #[builder(default = None)]
+    resolved_space: Option<String>,
 }
 
 impl Arguments {
@@ -72,13 +74,25 @@ impl Arguments {
         caller: &Caller,
         tool: &Tool,
         values: Option<JsonObject>,
+        resolved_space: Option<String>,
     ) -> Result<Self, ToolError> {
         let mut values = values.unwrap_or_default();
         let key = take_key(tool, &mut values)?;
         let keyed = key
-            .map(|key| keyed_write(caller, tool, key, &values))
+            .map(|key| keyed_write(caller, tool, key, &values, resolved_space.as_deref()))
             .transpose()?;
-        Ok(Self { values, keyed })
+        Ok(Self {
+            values,
+            keyed,
+            resolved_space,
+        })
+    }
+
+    pub fn space_id(&self) -> Result<String, ToolError> {
+        match &self.resolved_space {
+            Some(space) => Ok(space.clone()),
+            None => self.id("space_id"),
+        }
     }
 
     pub fn write_call<'a>(
@@ -690,27 +704,10 @@ impl Arguments {
         &self,
         allow_unfiled: bool,
     ) -> Result<Option<String>, ToolError> {
-        let Some(value) = self.values.get("goal_id") else {
-            return Ok(None);
-        };
-        let Some(raw) = value.as_str() else {
-            return Err(ToolError::validation_field(
-                "goal_id",
-                "invalid",
-                "`goal_id` takes a goal's ID from list_goals or get_goal.",
-            ));
-        };
-        if allow_unfiled && raw == "unfiled" {
-            return Ok(Some(raw.to_owned()));
-        }
-        if canonical_uuid(raw).is_none() {
-            return Err(ToolError::validation_field(
-                "goal_id",
-                "invalid",
-                "`goal_id` takes a goal's ID from list_goals or get_goal.",
-            ));
-        }
-        Ok(Some(raw.to_owned()))
+        self.values
+            .get("goal_id")
+            .map(|value| parse_goal_id(value, allow_unfiled))
+            .transpose()
     }
 
     fn contains(&self, name: &str) -> bool {
@@ -1140,7 +1137,7 @@ pub(crate) fn task_id_only(value: String) -> String {
     }
 }
 
-fn canonical_uuid(value: &str) -> Option<Uuid> {
+pub(crate) fn canonical_uuid(value: &str) -> Option<Uuid> {
     Uuid::parse_str(value)
         .ok()
         .filter(|id| id.hyphenated().to_string() == value)
@@ -1277,6 +1274,27 @@ fn parse_confidence(value: &Value) -> Result<ResultConfidence, ToolError> {
         .level(level)
         .reason(reason)
         .build())
+}
+
+pub(crate) fn parse_goal_id(value: &Value, allow_unfiled: bool) -> Result<String, ToolError> {
+    let Some(raw) = value.as_str() else {
+        return Err(ToolError::validation_field(
+            "goal_id",
+            "invalid",
+            "`goal_id` takes a goal's ID from list_goals or get_goal.",
+        ));
+    };
+    if allow_unfiled && raw == "unfiled" {
+        return Ok(raw.to_owned());
+    }
+    if canonical_uuid(raw).is_none() {
+        return Err(ToolError::validation_field(
+            "goal_id",
+            "invalid",
+            "`goal_id` takes a goal's ID from list_goals or get_goal.",
+        ));
+    }
+    Ok(raw.to_owned())
 }
 
 fn optional_field(object: &JsonObject, key: &str) -> Option<String> {

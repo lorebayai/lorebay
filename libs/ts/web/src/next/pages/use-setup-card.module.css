@@ -1,0 +1,8 @@
+@media (width <= 640px) {
+  :global(body:has(nav[aria-label="Phone navigation"])) .region {
+    --toast-bottom-offset: calc(
+      var(--space-target-touch) + var(--space-sm) +
+        max(var(--space-xs), env(safe-area-inset-bottom))
+    );
+  }
+}
