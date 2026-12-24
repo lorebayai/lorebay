@@ -59,14 +59,14 @@ moon run root:entities-check-server
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base |
 | `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
-| `bases.previews` | None | Base for `/previews/…` paths; omission uses the web base. `{token}/still/{width}` and `{token}/display` serve a grant's images (501 with `previews` off), other paths answer 501 |
+| `bases.previews` | None | Base for `/previews/…` paths; omission uses the web base. `{token}/still/{width}`, `/display`, `/pages/{n}[/strip]` and `/sprite` serve a grant's images (501 with `previews` off) and `{token}/media` its video or audio (501 with `rich_previews` off), other paths answer 501 |
 | `users_file`, `server_admins` | None, `[]` | Optional YAML or JSON users file; without one, the default store keeps accounts in the database. With one, each start joins or promotes each `server_admins` username, which the file must hold, as an org admin, and demotes no one |
 | `help_email` | None | Email address for help, given by discovery to anyone who reaches the server; the web's "Email us" writes to it and isn't shown without it. Any other value refuses start |
 | `org.name`, `org.slug` | `Our organization`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
 | `identity` | 900s access tokens, 7862400s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits. A CLI sign-in ends after 90 days unused. The renewal lifetime is a day longer by default, so that rule decides while access tokens live less than a day; a shorter renewal lifetime ends an unused sign-in sooner |
 | `bot_check.provider`, `bot_check.site_key`, `bot_check.secret_key` | `none`, unset keys | `turnstile` and `hcaptcha` both require a site key and secret key. The server logs invalid settings and disables bot checks. |
-| `release.<surface>` | Surface default | Overrides for Core and host surfaces. Default-off surfaces include `comments`, `personal_spaces`, `previews` and `rich_previews`; enable previews with `release.previews`/`release.rich_previews`. With `release.pins = false` pin routes answer `501 server.feature_unsupported` and discovery and OpenAPI omit them. Unknown names are ignored and logged |
+| `release.<surface>` | Surface default | Overrides for Core and host surfaces. Default-off surfaces include `comments`, `personal_spaces` and `rich_previews`; enable rich previews with `release.rich_previews`. With `release.pins = false` pin routes answer `501 server.feature_unsupported` and discovery and OpenAPI omit them. Unknown names are ignored and logged |
 | `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
 | `live.bus`, `live.replay_seconds`, `live.replay_margin_ms` | `in_process`, `30`, `2000` | `in_process` or `postgres`; share `postgres` across processes on one Postgres database; single-role Postgres with `in_process` refuses start, naming `live.bus`. The `replay_*` keys bound what a page's stream is sent from before it opened ([live](../live/README.md#configuration)) |
 | `jobs.leases` | `in_process` | `in_process` serves one process with both roles. `postgres` needs a Postgres `database_url`. Several processes on one Postgres database, split by role or each with both, need `postgres` in every process. One role alone on Postgres with `in_process` refuses the start, naming `jobs.leases`. Several with both roles start without it, since a process can't see the others, but each then runs every leased job itself |
@@ -75,7 +75,8 @@ moon run root:entities-check-server
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
 | `core.agent_activity_saved_every`, `core.check_findings_shown`, `core.kept_slugs_max`, `core.exports_at_once` | `1m`, `20`, `10`, `2` | Least time between saves of an agent's last call, a whole duration from `1s` to `1h`: a task can show "agent silent" up to that much early, and a failed save never fails the call. Entries of finding history each goal check shows, newest first; a run of failures counts as one. Old addresses a namespace keeps, past which a change to a new one is refused. Those two are positive whole numbers. Exports one process builds side by side, each of a different namespace, from `1` to `16` |
 
-Public answers 404 to `…/preview[/text]` and `…/preview-grants[/renewals]`. Public `/previews/…` answers carry no `exit_code`.
+Public answers 404 to `…/preview[/text|/listing]` and
+`…/preview-grants[/renewals]`; Public `/previews/…` carries no `exit_code`.
 
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.
 Builder entry points refuse non-HTTPS bases outside loopback, unreserved first

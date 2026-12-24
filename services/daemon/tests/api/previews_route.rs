@@ -382,7 +382,7 @@ impl KeyProvider for ThrottledKeys {
 }
 
 /// The headers of a preview under the web base, which adds a second sandbox policy.
-fn assert_safety_headers(headers: &HeaderMap) {
+pub(crate) fn assert_safety_headers(headers: &HeaderMap) {
     for (header, value) in SAFETY_HEADERS {
         assert_eq!(headers[header], value);
     }

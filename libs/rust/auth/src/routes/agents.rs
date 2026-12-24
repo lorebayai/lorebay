@@ -101,6 +101,8 @@ pub(crate) struct OkAgentWaitingResponse {
     destination: String,
     request_id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     space: String,
     agent: String,
 }
@@ -141,6 +143,8 @@ pub(crate) struct AdmissionResponse {
     space_id: String,
     state: String,
     request: Option<String>,
+    #[schema(required = true)]
+    short_link: Option<String>,
     waiting_on: Vec<String>,
 }
 
@@ -687,6 +691,7 @@ impl From<lorebay_core::AgentAdmission> for AdmissionResponse {
             space_id: value.space_id,
             state: value.state,
             request: value.request,
+            short_link: value.short_link,
             waiting_on: value.waiting_on,
         }
     }
@@ -1956,6 +1961,7 @@ async fn ok_pending(
             destination: handoff.destination,
             request_id: pending.request,
             key: handoff.key,
+            short_link: handoff.short_link,
             space: handoff.space,
             agent: pending.agent.name,
         }));
@@ -2210,7 +2216,8 @@ async fn read_join_admission(
     let tx = lorebay_database::begin_read(state.database.connection())
         .await
         .map_err(anyhow::Error::from)?;
-    let admission = lorebay_core::read_agent_admission(&tx, tenant, agent_id, space_id)
+    let settings = Some(state.library.settings());
+    let admission = lorebay_core::read_agent_admission(&tx, settings, tenant, agent_id, space_id)
         .await
         .map_err(|error| named_problem(error.into()))?;
     tx.commit().await.map_err(anyhow::Error::from)?;

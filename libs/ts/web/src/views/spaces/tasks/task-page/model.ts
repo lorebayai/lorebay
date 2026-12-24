@@ -269,6 +269,11 @@ export function acceptWords(t: Translate, version: number, named: boolean) {
   return named ? `Accept version ${String(version)}` : "Accept result";
 }
 
+/** Heads a prompt the page offers, which nobody is waiting for. */
+export function offerWords(t: Translate, kind: Scene["kind"]) {
+  return kind === "failed" ? t("web.tasks.retry") : t("web.tasks.nextAttempt");
+}
+
 export function isUnrequestedDelivery(
   scene: Pick<Scene, "kind" | "word" | "status" | "noReviewerReason">,
 ) {

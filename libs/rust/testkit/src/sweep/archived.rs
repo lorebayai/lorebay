@@ -770,6 +770,7 @@ macro_rules! __archived_write_cases {
             CreateAccount => Unscoped("operates outside a single space"),
             CreateAgentSignIn => Unscoped("operates outside a single space"),
             CreateCliSignIn => Unscoped("operates outside a single space"),
+            DeleteCliSignIn => Unscoped("operates outside a single space"),
             CreateExport => Allowed(Library("create_export_saves_space_zip_for_owner")),
             CreateKnowledgeEntry => Refused(Case("archived_CreateKnowledgeEntry")),
             CreateSession => Unscoped("operates outside a single space"),

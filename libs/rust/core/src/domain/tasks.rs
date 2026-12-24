@@ -29,6 +29,7 @@ use super::pagination::{
 };
 use super::people::{people_names, person_by_id, person_by_username};
 use super::record_deletion::{DeletedRecord, RecordDeletion};
+use super::short_links::request_short_link;
 use super::space_access::{
     READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
 };
@@ -48,6 +49,7 @@ use super::task_results::{delete_results_for_task, hydrate_task_results, result_
 use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review};
 use super::task_state::change_state;
 use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_task_verdicts};
+use super::turned_down::TurnedDown;
 use super::{
     AgentCheckpointPreview, AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody,
     CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint, TaskCancelCode,
@@ -70,8 +72,8 @@ use crate::repository::{
     TaskListFilter, TaskRepository, TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
 };
 use crate::{
-    AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibraryState, OperationHandle,
-    TargetKind, TextSanitizer, Write, WriteOperation,
+    AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
+    OperationHandle, TargetKind, TextSanitizer, Write, WriteOperation,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -392,6 +394,7 @@ pub struct TaskWaitingRequest {
     pub kind: String,
     pub waits_on: Option<TaskWaitingPerson>,
     pub asked_at: ApiTime,
+    pub short_link: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -1914,7 +1917,7 @@ pub(super) async fn full_task(
     )
     .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
-    read.waiting_requests = waiting_request_records(holding, &names)?;
+    read.waiting_requests = waiting_request_records(holding, &names, state.settings())?;
     Ok(read)
 }
 
@@ -2009,6 +2012,7 @@ async fn populate_done_task_review(
             latest_verdict,
             last_accepted_version: last_accepted,
             space_name: Some(space_name),
+            settings: state.settings(),
         },
         names,
         true,
@@ -2071,8 +2075,10 @@ async fn full_task_names(
 pub(super) fn waiting_request_record(
     row: space_person_request::Model,
     names: &HashMap<String, String>,
+    settings: &LibrarySettings,
 ) -> Result<TaskWaitingRequest, DbErr> {
     Ok(TaskWaitingRequest {
+        short_link: request_short_link(settings, &row.link_token),
         id: row.id.to_string(),
         key: format_key(
             KeyKind::Request,
@@ -2138,9 +2144,10 @@ pub(super) fn current_result_versions(task: &task::Model) -> impl Iterator<Item 
 fn waiting_request_records(
     rows: Vec<space_person_request::Model>,
     names: &HashMap<String, String>,
+    settings: &LibrarySettings,
 ) -> Result<Vec<TaskWaitingRequest>, DbErr> {
     rows.into_iter()
-        .map(|row| waiting_request_record(row, names))
+        .map(|row| waiting_request_record(row, names, settings))
         .collect()
 }
 
@@ -2240,15 +2247,19 @@ async fn completed_agent_files(
     let names = agent_names(transaction, from_ref(&task.space_id)).await?;
     let people = link_person_names(transaction, tenant, &rows).await?;
     let versions = FileVisibility::load(transaction, &rows).await?;
+    let turned_down = TurnedDown::load(transaction, &rows).await?;
     rows.into_iter()
         .filter(|row| versions.visible(row))
         .map(|row| {
-            let version = versions.version(row.id);
+            let id = row.id;
+            let version = versions.version(id);
             let name = agent_name(
                 &names,
                 file_agent(version.map_or(row.agent_id, |row| row.agent_id))?,
             )?;
-            AgentFile::from_row(row, version, name, &people)
+            let mut file = AgentFile::from_row(row, version, name, &people)?;
+            turned_down.mark(id, &mut file);
+            Ok(file)
         })
         .collect()
 }
@@ -2589,7 +2600,8 @@ pub(super) async fn namespace_task_items(
             let mut task =
                 named_task(row, &names, (now, pause, timers), false, (&parents, &goals))?;
             if let Some(request) = waiting_holding.remove(&id) {
-                task.waiting_request = Some(waiting_request_record(request, &names)?);
+                task.waiting_request =
+                    Some(waiting_request_record(request, &names, state.settings())?);
             }
             task.flags.extend(blocked.remove(&id).into_iter().flatten());
             Ok(NamespaceTaskSummary {

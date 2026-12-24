@@ -12,7 +12,7 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::people::{people_names, person_by_username};
 use super::person_request_events::request_event_metadata;
 use super::person_requests::{PersonRequest, person_request_result};
-use super::request_ask::waiting_words;
+use super::request_ask::{next_identifiers, waiting_words};
 use super::request_routing::next_leads_excluding;
 use super::space_access::{SpaceAccessError, tenant_space};
 use super::spaces::space_identity;
@@ -21,17 +21,16 @@ use super::task_access::{TaskAccessError, TaskAction, check_task, resolve_task};
 use super::task_verdicts::already_decided_error;
 use super::tasks::{Task, TaskError, TaskTarget, readable_task};
 use crate::entity::{
-    member, space, space_person_request, space_task, space_task_result, space_task_verdict,
+    member, space_person_request, space_task, space_task_result, space_task_verdict,
 };
 use crate::events::REQUEST_CREATED;
 use crate::operation::object_refs;
 use crate::repository::{
-    MemberRepository, PersonRequestRepository, SpaceRepository, TaskResultRepository,
-    TaskVerdictRepository,
+    MemberRepository, PersonRequestRepository, TaskResultRepository, TaskVerdictRepository,
 };
 use crate::{
-    CallTarget, Caller, EventKind, LibraryState, RequestWordClass, TargetKind, Write,
-    WriteOperation, lock_tenant_for_write,
+    CallTarget, Caller, EventKind, LibrarySettings, LibraryState, RequestWordClass, TargetKind,
+    Write, WriteOperation, lock_tenant_for_write,
 };
 
 pub const TASK_REVIEW_ASKED: EventKind = EventKind {
@@ -347,6 +346,7 @@ pub(super) struct TaskReviewContext<'a> {
     pub latest_verdict: Option<&'a space_task_verdict::Model>,
     pub last_accepted_version: Option<i64>,
     pub space_name: Option<&'a str>,
+    pub settings: &'a LibrarySettings,
 }
 
 pub(super) fn unreviewed_to_review_words(version: i64, last_accepted: Option<i64>) -> String {
@@ -400,6 +400,7 @@ pub(super) fn apply_task_review(
                     no_reviewer_yet,
                     context.last_accepted_version,
                     context.space_name,
+                    context.settings,
                 ),
                 names,
                 grouped,
@@ -411,11 +412,12 @@ pub(super) fn apply_task_review(
 
 fn apply_unreviewed_review(
     task: &mut Task,
-    (open_result, no_reviewer_yet, last_accepted, space_name): (
+    (open_result, no_reviewer_yet, last_accepted, space_name, settings): (
         Option<space_person_request::Model>,
         bool,
         Option<i64>,
         Option<&str>,
+        &LibrarySettings,
     ),
     names: &HashMap<String, String>,
     grouped: bool,
@@ -429,7 +431,9 @@ fn apply_unreviewed_review(
             last_accepted,
         ));
         task.review_reason = None;
-        task.review_request = Some(super::tasks::waiting_request_record(request, names)?);
+        task.review_request = Some(super::tasks::waiting_request_record(
+            request, names, settings,
+        )?);
     } else if no_reviewer_yet {
         let space = space_name
             .ok_or_else(|| DbErr::Type("Missing space name for No reviewer yet".into()))?;
@@ -579,19 +583,13 @@ async fn insert_result_request(
     reviewer_id: Uuid,
     now: i64,
 ) -> Result<space_person_request::Model, TaskError> {
-    let number = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .take_number(
-            &task.space_id.to_string(),
-            space::Column::NextPersonRequestNumber,
-        )
-        .await?;
+    let (number, link_token) = next_identifiers(transaction, &task.space_id.to_string()).await?;
     let row = space_person_request::Model {
         id: primary_key(),
         tenant_id: require_stored_id(&caller.tenant_id)?,
         space_id: Some(task.space_id),
         number: Some(number),
+        link_token,
         requested_by: task.person_id,
         requester_agent_id: caller.agent_id(),
         reverses_decision: None,

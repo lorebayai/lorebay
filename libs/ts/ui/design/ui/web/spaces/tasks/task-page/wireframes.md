@@ -78,13 +78,13 @@ Story: Task page, delivered with no review.
 
 ## Task page, returned
 
-Elena’s reason appears in status. Miles can copy the next-attempt prompt. The task menu (`More`) gives Review, `Accept result…` (for a reader who may accept) and `Decline…` allowed for the current version on page, panel, and phone. Each action opens the review sheet with that verdict chosen.
+Elena’s reason appears in status. Miles can copy the next-attempt prompt from a card headed `Next attempt`, never `Waiting on you`. The task menu (`More`) gives Review, `Accept result…` (for a reader who may accept) and `Decline…` allowed for the current version on page, panel, and phone. Each action opens the review sheet with that verdict chosen.
 
 Story: Task page, returned.
 
 ## Task page, failed
 
-Harbor reports why the Crew launch preview failed. The result gives what it tried, what it needs and the next step. Miles can copy the retry prompt.
+Harbor reports why the Crew launch preview failed. The result gives what it tried, what it needs and the next step. Miles can copy the retry prompt from a card headed `Retry`, never `Waiting on you`.
 
 Story: Task page, failed.
 

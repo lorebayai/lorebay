@@ -1790,7 +1790,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry, CreateSession,
         CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
         DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
-        DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
+        DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAuthorizationCodes,
         DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
         DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
@@ -1893,6 +1893,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | CreateAccount
         | CreateAgentSignIn
         | CreateCliSignIn
+        | DeleteCliSignIn
         | CreateSession
         | CreateSetupLink
         | CreateConfirmLink

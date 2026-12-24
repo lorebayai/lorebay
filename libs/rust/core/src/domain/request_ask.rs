@@ -6,7 +6,7 @@ use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
 use lorebay_types::Secret;
-use sea_orm::{DatabaseTransaction, IntoActiveModel};
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -18,6 +18,7 @@ use super::person_request_list::effective_requests;
 use super::person_requests::person_request_result;
 use super::request_decide::{is_task_holding_caller, live_database_now, request_event};
 use super::request_routing::{lock_caller, lock_caller_for_people_change, lock_request_space};
+use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{SpaceAccessError, WRITE_ROLES, check_active_person};
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::space_address;
@@ -730,19 +731,29 @@ async fn opening(
     if let Some(task) = task.as_mut() {
         super::task_leases::renew(write, caller, task).await?;
     }
-    let number = SpaceRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .take_number(&space_id, space::Column::NextPersonRequestNumber)
-        .await?;
+    let (number, link_token) = next_identifiers(write.transaction(), &space_id).await?;
     let row = new_request(
         caller,
-        (Some(authorized.space.id), Some(number)),
+        (Some(authorized.space.id), Some(number), link_token),
         (kind, task.as_ref()),
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
     Ok((row, task))
+}
+
+/// Takes the space's next request number and a new request's link token.
+pub(super) async fn next_identifiers(
+    transaction: &DatabaseTransaction,
+    space_id: &str,
+) -> Result<(i64, String), DbErr> {
+    let number = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .take_number(space_id, space::Column::NextPersonRequestNumber)
+        .await?;
+    let link_token = reserve_link_token(transaction, LinkKind::Request).await?;
+    Ok((number, link_token))
 }
 
 async fn opening_in_tenant(
@@ -788,9 +799,10 @@ async fn opening_in_tenant(
     if !active {
         return Err(invalid("to", "Ask an active person in this workspace."));
     }
+    let link_token = reserve_link_token(write.transaction(), LinkKind::Request).await?;
     let row = new_request(
         caller,
-        (None, None),
+        (None, None, link_token),
         (kind.form().as_str(), None),
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
@@ -800,7 +812,7 @@ async fn opening_in_tenant(
 
 fn new_request(
     caller: &Caller,
-    (space_id, number): (Option<Uuid>, Option<i64>),
+    (space_id, number, link_token): (Option<Uuid>, Option<i64>, String),
     (kind, task): (&str, Option<&space_task::Model>),
     recipient: Uuid,
     now: DateTime<Utc>,
@@ -810,6 +822,7 @@ fn new_request(
         tenant_id: require_stored_id(&caller.tenant_id)?,
         space_id,
         number,
+        link_token,
         requested_by: require_stored_id(caller.person_id())?,
         requester_agent_id: caller.agent_id(),
         reverses_decision: None,

@@ -24,7 +24,7 @@ const LOGO_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" h
 
 #[tokio::test]
 async fn get_file_preview_reads_ready_for_images_and_svgs() {
-    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     // turned.jpg is 80 × 40 with a quarter turn in its orientation tag; moving.gif repeats its first frame.
@@ -82,7 +82,7 @@ async fn get_file_preview_reads_ready_for_images_and_svgs() {
 
 #[tokio::test]
 async fn get_file_preview_reads_ready_for_text_files() {
-    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let notes = format!(
@@ -130,7 +130,7 @@ async fn get_file_preview_reads_ready_for_text_files() {
 
 #[tokio::test]
 async fn get_file_preview_reads_failed_when_image_cannot_be_drawn() {
-    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let chain = mask_chain();
@@ -151,7 +151,7 @@ async fn get_file_preview_reads_failed_when_image_cannot_be_drawn() {
 
 #[tokio::test]
 async fn get_file_preview_reads_failed_when_over_limit_or_without_preview() {
-    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let big = large_image(&server, &agent, &task).await;
@@ -177,10 +177,9 @@ async fn get_file_preview_reads_failed_when_over_limit_or_without_preview() {
 
 #[tokio::test]
 async fn get_file_preview_refuses_other_callers_namespaces_and_versions() {
-    let server = Server::restart_with_users_configured(
+    let server = Server::restart_with_users(
         TempDir::new().unwrap(),
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-        |settings| settings["release"]["previews"] = json!(true),
     )
     .await;
     let (person, agent, task) = prepare(&server).await;
@@ -203,7 +202,7 @@ async fn get_file_preview_refuses_other_callers_namespaces_and_versions() {
 
 #[tokio::test]
 async fn preview_text_reads_plain_text_lines() {
-    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let text = "one\r\ntwo\u{200B}x\nthree\n".as_bytes();
@@ -227,7 +226,7 @@ async fn preview_text_reads_plain_text_lines() {
 
 #[tokio::test]
 async fn preview_text_cuts_long_plain_text() {
-    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let text = "x\n".repeat(5_001);
@@ -247,7 +246,7 @@ async fn preview_text_cuts_long_plain_text() {
 
 #[tokio::test]
 async fn preview_text_reads_highlighted_code_and_json() {
-    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let code = "// a\u{200B}b\nfn main() {}\n".as_bytes();
@@ -332,7 +331,7 @@ async fn preview_text_keeps_text_of_deeply_nested_markdown() {
 
 #[tokio::test]
 async fn preview_text_reads_csv_as_a_table() {
-    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let csv = concat!(
@@ -379,10 +378,9 @@ async fn preview_text_hides_every_run_across_a_long_csv() {
 
 #[tokio::test]
 async fn preview_text_refuses_unready_absent_and_other_callers() {
-    let server = Server::restart_with_users_configured(
+    let server = Server::restart_with_users(
         TempDir::new().unwrap(),
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-        |settings| settings["release"]["previews"] = json!(true),
     )
     .await;
     let (person, agent, task) = prepare(&server).await;
@@ -419,7 +417,7 @@ async fn preview_text_refuses_unready_absent_and_other_callers() {
 
 /// Stores `text` as `name` on a server of its own and reads its preview text once it is ready.
 async fn text_of(name: &str, text: &str) -> Value {
-    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let file = store_inline(&server, &agent, &task, name, text.as_bytes()).await;
@@ -595,11 +593,11 @@ pub(crate) async fn preview_text(
     internal_get(server, caller, &path).await
 }
 
-fn preview_path(file: &str, version: &str) -> String {
+pub(crate) fn preview_path(file: &str, version: &str) -> String {
     format!("/v1/namespaces/team/spaces/{SPACE}/files/{file}/versions/{version}/preview")
 }
 
-async fn internal_get(server: &Server, caller: &Value, path: &str) -> Response {
+pub(crate) async fn internal_get(server: &Server, caller: &Value, path: &str) -> Response {
     server
         .internal(Method::GET, path, "127.0.0.1")
         .bearer_auth(caller["access_token"].as_str().unwrap())
@@ -609,6 +607,16 @@ async fn internal_get(server: &Server, caller: &Value, path: &str) -> Response {
 }
 
 pub(crate) async fn text_state(server: &Server, browser: &Value, file: &str, state: &str) -> Value {
+    rendition_state(server, browser, file, ("text", state)).await
+}
+
+/// Waits until the version's rendition of `kind` reads `state`.
+pub(crate) async fn rendition_state(
+    server: &Server,
+    browser: &Value,
+    file: &str,
+    (kind, state): (&str, &str),
+) -> Value {
     let _event_log_visibility = observe_postgres_event_log().await;
     timeout(TEST_TIMEOUT, async {
         loop {
@@ -616,7 +624,7 @@ pub(crate) async fn text_state(server: &Server, browser: &Value, file: &str, sta
             let body: Value = response.json().await.unwrap();
             let renditions = body["renditions"].as_array().unwrap().iter();
             if renditions
-                .filter(|rendition| rendition["kind"] == "text")
+                .filter(|rendition| rendition["kind"] == kind)
                 .any(|rendition| rendition["state"] == state)
             {
                 return body;
@@ -704,7 +712,12 @@ async fn assert_preview_versions(server: &Server, browser: &Value, id: &str) {
     }
 }
 
-async fn assert_preview_namespaces(server: &Server, browser: &Value, person: &Value, path: &str) {
+pub(crate) async fn assert_preview_namespaces(
+    server: &Server,
+    browser: &Value,
+    person: &Value,
+    path: &str,
+) {
     assert_problem(
         request(server, person, Method::GET, path, Value::Null).await,
         StatusCode::NOT_FOUND,

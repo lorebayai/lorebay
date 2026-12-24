@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::slice::from_ref;
+use std::slice::{from_mut, from_ref};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -12,6 +12,7 @@ use super::join_prompt_connect::{self, ConnectMessage};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::request_arrivals::NewArrival;
+use super::short_links::{LinkKind, request_short_link, reserve_link_token};
 use super::space_access::tenant_space;
 use crate::domain::request_routing::next_leads;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
@@ -25,9 +26,9 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, CallerError, HeldJoin, HostTarget,
-    LibraryState, MEMBER_JOINED, RequestForm, RouteAsk, SpaceAccessError, SpaceIdentity,
-    SpaceInputError, SpaceRole, Write, WriteOperation, lock_tenant_for_write, person_by_id,
-    read_role, require_live_tenant,
+    LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk, SHORT_LINKS_SURFACE,
+    SpaceAccessError, SpaceIdentity, SpaceInputError, SpaceRole, Write, WriteOperation,
+    lock_tenant_for_write, person_by_id, read_role, require_live_tenant,
 };
 
 /// Longest agent name, in characters.
@@ -74,6 +75,8 @@ pub struct AgentAdmission {
     pub space_id: String,
     pub state: String,
     pub request: Option<String>,
+    #[builder(default = None)]
+    pub short_link: Option<String>,
     pub waiting_on: Vec<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -111,6 +114,7 @@ pub struct PendingJoinHandoff {
     pub space: String,
     pub waiting_on: String,
     pub destination: String,
+    pub short_link: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -475,7 +479,12 @@ async fn finish_existing_admission(
     existing: &member::Model,
     input: AgentAdmissionInput,
 ) -> Result<AgentAdmission, AgentMembershipError> {
-    let answer = admission_for_member(write.transaction(), existing).await?;
+    let answer = admission_for_member(
+        write.transaction(),
+        Some(write.state().settings()),
+        existing,
+    )
+    .await?;
     let agent = require_stored_id(&input.agent.id)?;
     if input.graph_changed {
         write.record_agent(
@@ -620,7 +629,7 @@ pub async fn rename_agent_memberships(
     .await?
     .filter(|row| row.state == "active" && row.account_id.to_string() == caller.person_id())
     .ok_or(AgentMembershipError::NotJoined)?;
-    let answer = admission_for_member(transaction, &member).await?;
+    let answer = admission_for_member(transaction, Some(write.state().settings()), &member).await?;
     if input.graph_changed {
         members
             .rename_agent(&ids, &input.agent.name, input.now)
@@ -784,7 +793,12 @@ pub(super) async fn finish_join_decision(
             return refuse_closed_join(write.transaction(), &prepared.parent, &membership).await;
         }
         write.finish_without_record();
-        return admission_for_member(write.transaction(), &membership).await;
+        return admission_for_member(
+            write.transaction(),
+            Some(write.state().settings()),
+            &membership,
+        )
+        .await;
     }
     let resolved = apply_join_decision(
         write,
@@ -807,7 +821,12 @@ pub(super) async fn finish_join_decision(
         resolved,
         prepared.operation,
     )?;
-    admission_for_member(write.transaction(), &updated).await
+    admission_for_member(
+        write.transaction(),
+        Some(write.state().settings()),
+        &updated,
+    )
+    .await
 }
 
 fn record_join_decision_events(
@@ -977,8 +996,10 @@ pub async fn agent_join_code(
     Ok(space.join_code)
 }
 
+/// Reads one named agent's admission; `settings` also gives it its request's short link.
 pub async fn read_agent_admission(
     transaction: &DatabaseTransaction,
+    settings: Option<&LibrarySettings>,
     tenant: &str,
     agent: &str,
     space: &str,
@@ -996,7 +1017,7 @@ pub async fn read_agent_admission(
         .by_agent(found.id, require_stored_id(agent)?)
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
-    admission_for_member(transaction, &member).await
+    admission_for_member(transaction, settings, &member).await
 }
 
 pub async fn read_agent_admissions(
@@ -1009,7 +1030,9 @@ pub async fn read_agent_admissions(
             caller,
             "get_agent_admissions",
             CallTarget::None,
-            async |handle| read_agent_admissions_unlocked(handle, caller, agent).await,
+            async |handle| {
+                read_agent_admissions_unlocked((handle, state.settings()), caller, agent).await
+            },
         )
         .await
 }
@@ -1033,11 +1056,11 @@ pub(super) async fn read_agent_admissions_in(
         .allow_call(handle.transaction(), &call)
         .await?
         .map_err(AgentMembershipError::from)?;
-    read_agent_admissions_unlocked(handle, caller, agent).await
+    read_agent_admissions_unlocked((handle, state.settings()), caller, agent).await
 }
 
 async fn read_agent_admissions_unlocked(
-    handle: OperationHandle<'_>,
+    (handle, settings): (OperationHandle<'_>, &LibrarySettings),
     caller: &Caller,
     agent: &str,
 ) -> Result<Vec<AgentAdmission>, AgentMembershipError> {
@@ -1088,6 +1111,7 @@ async fn read_agent_admissions_unlocked(
             results.push(admission);
         }
     }
+    link_admissions(handle.transaction(), settings, &mut results).await?;
     Ok::<_, AgentMembershipError>(results)
 }
 
@@ -1302,6 +1326,7 @@ pub async fn read_pending_join_handoff(
                     &namespace.slug,
                 );
                 Ok(PendingJoinHandoff {
+                    short_link: request_short_link(state.settings(), &row.link_token),
                     key: format_key(KeyKind::Request, number),
                     space: space.name,
                     waiting_on,
@@ -1682,7 +1707,7 @@ async fn admit_membership(
         vec![object_refs("agent", agent, Some(space.id))],
         identity,
     );
-    admission_for_member(write.transaction(), &member).await
+    admission_for_member(write.transaction(), Some(write.state().settings()), &member).await
 }
 
 async fn open_pending_join_requests(
@@ -1774,11 +1799,13 @@ async fn open_host_request(
         title: identity.name.clone(),
     })
     .map_err(anyhow::Error::from)?;
+    let link_token = reserve_link_token(write.transaction(), LinkKind::Request).await?;
     let r = build_host_request_model(
         caller,
         identity,
         (agent, host_waiter),
         (host_kind, target_kind, target, time),
+        link_token,
     )?;
     let r_id = r.id;
     let r_tenant = r.tenant_id;
@@ -1815,12 +1842,14 @@ fn build_host_request_model(
     identity: &AgentIdentity,
     (agent, host_waiter): (Uuid, Uuid),
     (host_kind, target_kind, target, time): (String, &str, serde_json::Value, DateTimeWithTimeZone),
+    link_token: String,
 ) -> Result<space_person_request::Model, AgentMembershipError> {
     Ok(space_person_request::Model {
         id: Uuid::now_v7(),
         tenant_id: require_stored_id(&caller.tenant_id)?,
         space_id: None,
         number: None,
+        link_token,
         requested_by: require_stored_id(caller.person_id())?,
         requester_agent_id: Some(agent),
         reverses_decision: None,
@@ -1957,10 +1986,12 @@ async fn open_join_request(
     let time = stored_time(now)?;
     let tenant_id = require_stored_id(&caller.tenant_id)?;
     let requester_id = require_stored_id(caller.person_id())?;
+    let link_token = reserve_link_token(transaction, LinkKind::Request).await?;
     let row = join_request_model(
         (id, tenant_id, requester_id, lead_waiter),
         membership,
         (number, time),
+        link_token,
     );
     PersonRequestRepository::builder()
         .connection(transaction)
@@ -1989,12 +2020,14 @@ fn join_request_model(
     (id, tenant_id, requested_by, lead_waiter): (Uuid, Uuid, Uuid, Uuid),
     membership: &member::Model,
     (number, created_at): (i64, DateTimeWithTimeZone),
+    link_token: String,
 ) -> space_person_request::Model {
     space_person_request::Model {
         id,
         tenant_id,
         space_id: Some(membership.space_id),
         number: Some(number),
+        link_token,
         requested_by,
         requester_agent_id: membership.agent_id,
         reverses_decision: None,
@@ -2113,8 +2146,36 @@ fn waiting_line(
     format!("{agent_name} waits for {phrase} to OK it.")
 }
 
+async fn link_admissions(
+    transaction: &DatabaseTransaction,
+    settings: &LibrarySettings,
+    admissions: &mut [AgentAdmission],
+) -> Result<(), DbErr> {
+    if !settings.released.contains(SHORT_LINKS_SURFACE) {
+        return Ok(());
+    }
+    let ids: Vec<_> = admissions
+        .iter()
+        .filter_map(|admission| admission.request.as_deref().and_then(stored_id))
+        .collect();
+    let requests = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&ids)
+        .await?;
+    for admission in admissions {
+        let request = admission.request.as_deref().and_then(stored_id);
+        admission.short_link = requests
+            .iter()
+            .find(|row| request == Some(row.id))
+            .and_then(|row| request_short_link(settings, &row.link_token));
+    }
+    Ok(())
+}
+
 async fn admission_for_member(
     transaction: &DatabaseTransaction,
+    settings: Option<&LibrarySettings>,
     membership: &member::Model,
 ) -> Result<AgentAdmission, AgentMembershipError> {
     let rows = AgentApprovalRepository::builder()
@@ -2133,7 +2194,11 @@ async fn admission_for_member(
     } else {
         HashMap::new()
     };
-    admission_from_rows(membership, &rows, &space.name, &names)
+    let mut admission = admission_from_rows(membership, &rows, &space.name, &names)?;
+    if let Some(settings) = settings {
+        link_admissions(transaction, settings, from_mut(&mut admission)).await?;
+    }
+    Ok(admission)
 }
 
 async fn host_names_for_approvals(
@@ -2237,6 +2302,7 @@ fn admission_from_rows(
         space_id: membership.space_id.to_string(),
         state: membership.state.clone(),
         request: request.map(|id| id.to_string()),
+        short_link: None,
         waiting_on,
     })
 }

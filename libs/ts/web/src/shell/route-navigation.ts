@@ -339,6 +339,19 @@ export function allowedRouteHref(
     : target.href;
 }
 
+/** My agents, with the steps that connect a tool to the space open. */
+export function connectToolAddress(
+  agents: string,
+  namespace: string,
+  spaceId: string,
+) {
+  const url = new URL(agents, window.location.origin);
+  url.searchParams.set("namespace", namespace);
+  // Not `space`, which filters the Agents list.
+  url.searchParams.set("connect", spaceId);
+  return url.href;
+}
+
 export function externalWebHref(base: string, href: string) {
   const target = URL.parse(href);
   const configured = configuredBase(base);

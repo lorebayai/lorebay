@@ -139,7 +139,11 @@ pub(super) async fn record_rendition(
     };
     let tx = write.transaction();
     let live = locked.version.completed_at.is_some() && locked.version.erased_at.is_none();
-    if !is_current(&locked.job, attempt) || !live || !take_bytes(tx, location).await? {
+    // A rendition without a part reserved no location to take.
+    let lost = !is_current(&locked.job, attempt)
+        || !live
+        || (parts > 0 && !take_bytes(tx, location).await?);
+    if lost {
         write.finish_without_record();
         return Ok(());
     }

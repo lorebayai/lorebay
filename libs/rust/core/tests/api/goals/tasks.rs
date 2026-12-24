@@ -409,7 +409,9 @@ async fn get_goal_counts_its_work_by_state() {
         let read = get_goal(&f.state, &f.person, SPACE, "G-1", None).await.unwrap();
         assert_eq!(serde_json::to_value(&read.work.counts).unwrap(), json!({"planned": 1, "working": 1, "waiting": 1, "done": 1, "failed": 1, "canceled": 0}));
         let req_key = req.request.details.key.as_deref().unwrap();
-        assert_eq!(serde_json::to_value(&read.work.questions).unwrap(), json!([{"id": req.request.details.id, "key": req_key, "title": "Which host?"}]));
+        let link = serde_json::to_value(&req.request.details).unwrap()["short_link"].clone();
+        assert!(link.is_string());
+        assert_eq!(serde_json::to_value(&read.work.questions).unwrap(), json!([{"id": req.request.details.id, "key": req_key, "title": "Which host?", "short_link": link}]));
         let g1_list = list_g(&f.state, (&f.person, SPACE), (Some("G-1"), None), (100, None)).await.unwrap();
         let done_summary = g1_list.items.iter().find(|i| i.key == done.key).unwrap();
         assert_eq!(serde_json::to_value(&read.work.results).unwrap(), json!([{"task_id": done.task_id.expose(), "key": done.key, "title": "Done task", "review": done_summary.review_words.clone().unwrap_or_default()}]));

@@ -839,6 +839,13 @@ async fn assert_multi_agent_selection(
             .contains("waits for an owner or admin")
     );
     assert_eq!(pending_start["joins"][0]["state"], "pending");
+    let join = pending_join["admission"]["request"].as_str().unwrap();
+    let own = namespace_path(&format!("/requests/{join}"));
+    let own = list_page(server, person, &own, &[]).await;
+    assert!(own["short_link"].is_string());
+    assert_eq!(pending_join["short_link"], own["short_link"]);
+    assert_eq!(pending_join["admission"]["short_link"], own["short_link"]);
+    assert_eq!(pending_start["joins"][0]["short_link"], own["short_link"]);
     let pending_space = list_page(server, person, &namespace_space_path("pending-gate"), &[]).await;
     assert_eq!(pending_space["counts"]["agents"], 0);
     assert_eq!(pending_space["counts"]["people"], 1);
