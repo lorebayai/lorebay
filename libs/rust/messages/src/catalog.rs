@@ -8,7 +8,7 @@ use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use typed_builder::TypedBuilder;
 use unic_langid::LanguageIdentifier;
 
-use crate::{Locale, Message, Value};
+use crate::{Locale, Message, Value, messages};
 
 /// One Fluent file a crate ships: its locale, its name and its text.
 #[derive(Clone, Copy, Debug)]
@@ -84,8 +84,7 @@ impl Catalog {
         for (name, value) in values {
             let value: FluentValue = match value {
                 Value::Count(count) => (*count).into(),
-                Value::Message(message) => message.render(&locale)?.into(),
-                Value::Text(text) => text.as_str().into(),
+                value => value.render(&locale)?.into(),
             };
             args.set(name.as_ref(), value);
         }
@@ -126,14 +125,14 @@ impl PartialEq for Catalog {
 impl Eq for Catalog {}
 
 impl Catalogs {
-    /// These catalogs, offering the locales `locales.json` lists.
+    /// These catalogs and this crate's formats, offering the locales `locales.json` lists.
     pub fn new(catalogs: &[&'static Catalog]) -> Self {
         let mut offered = Locale::listed();
         if cfg!(feature = "fixture-locale") {
             offered.push(Locale::FIXTURE);
         }
         Self {
-            catalogs: catalogs.to_vec(),
+            catalogs: [&[&messages::MESSAGES], catalogs].concat(),
             offered,
         }
     }

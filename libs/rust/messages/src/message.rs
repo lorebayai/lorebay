@@ -1,7 +1,10 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use crate::{Catalog, Locale};
+use chrono::{DateTime, Utc};
+use jiff::tz::TimeZone;
+
+use crate::{Catalog, Locale, TimeStyle};
 
 /// A sentence a person reads: a catalog message with its values, or words as they are.
 ///
@@ -13,9 +16,22 @@ pub struct Message(Box<Words>);
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Value {
+    /// A number that picks a plural form, written ungrouped.
     Count(i64),
+    /// Values joined as the language joins a list with "and".
+    List(Vec<Value>),
     Message(Message),
+    /// A number, grouped as the language groups it.
+    Number(i64),
+    /// A size in bytes.
+    Size(u64),
     Text(String),
+    /// A moment in `zone`; without one, in UTC.
+    Time {
+        at: DateTime<Utc>,
+        zone: Option<TimeZone>,
+        style: TimeStyle,
+    },
 }
 
 impl Message {
