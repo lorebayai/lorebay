@@ -130,6 +130,7 @@ export function ActivityRow({
   const words = (
     <VisuallyHidden>
       {item.kind && `${item.kind} · `}
+      {item.title && item.text && `${item.title} · `}
       <Sentence item={item} />
       {otherSpace && ` · ${otherSpace}`}
       {item.state && ` · ${item.state}`}
