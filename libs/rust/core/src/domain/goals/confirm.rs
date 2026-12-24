@@ -141,7 +141,8 @@ pub async fn confirm_goal(
     }
     require_confirmable(&row)?;
     let (request, opened) = open_achievement(write, (caller, &space), &row).await?;
-    let checks = confirmation::standing_checks(write, &row, &space).await?;
+    let checks =
+        confirmation::standing_checks_for(write, &row, &space, Some(caller.person_id())).await?;
     require_revision(write, caller, (&row, &request), (input.revision, &checks)).await?;
     if let Some(wait) = claimed_wait(write, caller, (&row, &request), &checks).await? {
         // A request opened here stays, so the goal no longer wants an agent.
@@ -511,10 +512,7 @@ async fn preview(
             first.make_ascii_lowercase();
         }
     }
-    let checks: Vec<_> = checks
-        .iter()
-        .map(|check| preview_check(check, caller.person_id()))
-        .collect();
+    let checks: Vec<_> = checks.iter().map(preview_check).collect();
     Ok(BTreeMap::from([
         ("revision".to_owned(), json!(request.target_version)),
         ("checks".to_owned(), json!(checks)),
@@ -523,13 +521,13 @@ async fn preview(
     ]))
 }
 
-fn preview_check(check: &StandingCheck, reader_person: &str) -> PreviewCheck {
+fn preview_check(check: &StandingCheck) -> PreviewCheck {
     PreviewCheck {
         key: check.check.key.clone(),
         wording: check.check.wording.clone(),
         state: check.check.state.clone(),
         state_line: check.check.state_line.clone(),
-        source: check.source(Some(reader_person)),
+        source: check.reader_source(),
         evidence: check.evidence(),
         corroboration: check.corroboration.clone(),
     }

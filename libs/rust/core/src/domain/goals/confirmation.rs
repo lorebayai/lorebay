@@ -116,17 +116,23 @@ impl StandingCheck {
             .map(|finding| (finding.source.by.id, finding.source.by.name.as_str()))
     }
 
-    /// Who the setting finding came from, in `reader_person`'s form (such as `Sam's Quill`).
-    pub fn source(&self, reader_person: Option<&str>) -> String {
+    /// The setting finding's source formatted without a reader (always `"Sam's Quill"`).
+    pub fn source(&self) -> String {
         let Some(source) = self.setter.as_ref().map(|finding| &finding.source) else {
             return String::new();
         };
         let Some(sponsor) = &source.sponsor else {
             return source.by.name.clone();
         };
-        let person = (reader_person != Some(sponsor.id.to_string().as_str()))
-            .then_some(sponsor.name.as_str());
-        qualified_agent_name(&source.by.name, person)
+        qualified_agent_name(&source.by.name, Some(sponsor.name.as_str()))
+    }
+
+    /// The setting finding's source as already named on this check's board.
+    pub fn reader_source(&self) -> String {
+        self.setter
+            .as_ref()
+            .map(|finding| finding.source.by.name.clone())
+            .unwrap_or_default()
     }
 
     pub fn evidence(&self) -> Vec<ConfirmEvidence> {
@@ -151,7 +157,7 @@ impl StandingCheck {
             .collect()
     }
 
-    fn listed(&self, owner: Option<&str>) -> AchievementCheck {
+    fn listed(&self) -> AchievementCheck {
         let evidence = self.evidence().into_iter().map(|item| {
             let label = item.label.split_whitespace().collect::<Vec<_>>().join(" ");
             match item.attached {
@@ -163,7 +169,7 @@ impl StandingCheck {
             key: self.check.key.clone(),
             wording: self.check.wording.clone(),
             evidence: evidence.collect(),
-            source: self.source(owner),
+            source: self.source(),
         }
     }
 }
@@ -191,6 +197,16 @@ pub(super) async fn standing_checks(
     goal: &space_goal::Model,
     space: &AuthorizedSpace,
 ) -> Result<Vec<StandingCheck>, GoalError> {
+    standing_checks_for(write, goal, space, None).await
+}
+
+/// Loads the goal's standing checks, naming agents for `reader_person` when given.
+pub(super) async fn standing_checks_for(
+    write: &Write<'_>,
+    goal: &space_goal::Model,
+    space: &AuthorizedSpace,
+    reader_person: Option<&str>,
+) -> Result<Vec<StandingCheck>, GoalError> {
     let tx = write.transaction();
     let rows = GoalTermCheckRepository::builder()
         .connection(tx)
@@ -209,9 +225,14 @@ pub(super) async fn standing_checks(
         .build()
         .claims_and_failures(&ids)
         .await?;
-    let board = Board::load(at, goal, space, (&rows, goal.terms_version), &claims).await?;
-    let findings = (from_ref(goal), board.findings().chain(&claims));
+    let mut board = Board::load(at, goal, space, (&rows, goal.terms_version), &claims).await?;
     let tenant = goal.tenant_id.to_string();
+    if let Some(reader) = reader_person {
+        board
+            .qualify_agents_for(tx, (&tenant, goal.space_id), reader)
+            .await?;
+    }
+    let findings = (from_ref(goal), board.findings().chain(&claims));
     let names = words::names(tx, &tenant, findings, &[], &rows).await?;
     let checks = words::checks(&identities, &rows, &names, &board)?;
     checks
@@ -400,7 +421,7 @@ pub(super) async fn not_yet_stands(
     Ok(!findings.iter().any(|finding| finding.created_at > at))
 }
 
-fn values(checks: &[StandingCheck], owner: Option<&str>) -> AchievementValues {
+fn values(checks: &[StandingCheck]) -> AchievementValues {
     let claimed = checks
         .iter()
         .filter(|check| check.claimant().is_some())
@@ -412,7 +433,7 @@ fn values(checks: &[StandingCheck], owner: Option<&str>) -> AchievementValues {
         (claimed, _) => format!("{} {claimed} checks pass", claimants(checks)),
     };
     AchievementValues {
-        checks: checks.iter().map(|check| check.listed(owner)).collect(),
+        checks: checks.iter().map(StandingCheck::listed).collect(),
         head,
         claimed,
     }
@@ -474,8 +495,7 @@ async fn new_request(
 ) -> Result<space_person_request::Model, GoalError> {
     let space = goal.space_id.to_string();
     let (number, link_token) = next_identifiers(write.transaction(), &space).await?;
-    let owner = goal.owner_person_id.to_string();
-    let values = values(checks, Some(&owner));
+    let values = values(checks);
     let now = stored_time(write.now_millis()?)?;
     Ok(space_person_request::Model {
         id: primary_key(),
@@ -532,8 +552,7 @@ async fn refresh(
     checks: &[StandingCheck],
     touched: Option<i64>,
 ) -> Result<(), GoalError> {
-    let owner = row.waits_on.map(|id| id.to_string());
-    let values = values(checks, owner.as_deref());
+    let values = values(checks);
     let prompt = Some(values.label(None));
     let values = Some(json!(values));
     if touched.is_none() && row.prompt == prompt && row.values == values {
