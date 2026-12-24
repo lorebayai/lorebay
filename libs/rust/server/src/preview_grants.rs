@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,6 +35,14 @@ mod retention;
 mod token;
 
 const GRANT_LIFETIME: Duration = Duration::from_secs(60);
+// A tab's next renewal must come before the grant its last one extended lapses.
+pub(crate) const TAB_RENEWED_EVERY_RANGE: RangeInclusive<Duration> =
+    Duration::from_secs(1)..=GRANT_LIFETIME.saturating_sub(Duration::from_secs(1));
+pub(crate) const DEFAULT_TAB_RENEWED_EVERY: Duration = Duration::from_secs(30);
+
+/// The checked `previews.tab_renewed_every`.
+#[derive(Clone, Copy)]
+pub(crate) struct TabRenewedEvery(pub(crate) Duration);
 
 #[derive(Clone)]
 pub(crate) struct PreviewGrants {

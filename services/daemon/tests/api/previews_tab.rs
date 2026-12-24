@@ -109,6 +109,27 @@ async fn tab_page_follows_its_browser_hints() {
 }
 
 #[tokio::test]
+async fn tab_page_renews_as_often_as_configured() {
+    let server = Server::configured(|settings| {
+        settings["previews"]["grant_key"] = json!(KEY_1);
+        settings["previews"]["tab_renewed_every"] = json!("10s");
+        settings["bases"]["previews"] = json!(PREVIEW_BASE);
+    })
+    .await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let svg = store_inline(&server, &agent, &task, "logo.svg", SVG_BYTES).await;
+    let state = ready_state(&server, &browser, svg["id"].as_str().unwrap()).await;
+    let grant = issue_tab(&server, &browser, state["version_id"].as_str().unwrap()).await;
+
+    let page = get_tab(&server, grant["token"].as_str().unwrap(), None).await;
+
+    let body = page.text().await.unwrap();
+    assert!(body.contains(r#"data-renew-ms="10000""#), "{body}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn tab_page_shows_preparing_then_failed() {
     let (mut renderer, server) = start_with_renderer(Some(PREVIEW_BASE)).await;
     let (_, agent, task) = prepare(&server).await;
@@ -324,6 +345,7 @@ async fn assert_tab_hint(server: &Server, token: &str, ua: Option<&str>, expect_
     assert_tab_headers(&headers, token);
     let body = response.text().await.unwrap();
     assert!(body.contains(r#"data-state="live""#), "{body}");
+    assert!(body.contains(r#"data-renew-ms="30000""#), "{body}");
     assert_eq!(body.contains(SCRIPTS_OFF_LINE), expect_line, "{body}");
     let script = body
         .split_once("<script>")

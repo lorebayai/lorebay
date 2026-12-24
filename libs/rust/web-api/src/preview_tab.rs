@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::Router;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Extension, Path, State};
@@ -14,16 +16,25 @@ use crate::problems::ApiProblem;
 use crate::{GrantPurpose, LiveSettings, WebApiState, live_scripts_on};
 
 /// The tab page and its key-authenticated renewal route, with no other sign-in.
-pub fn preview_tab_routes<S: WebApiState>(settings: LiveSettings) -> Router<S> {
+/// The page renews its grant every `renewed_every`, which must be shorter than a grant lasts.
+pub fn preview_tab_routes<S: WebApiState>(
+    settings: LiveSettings,
+    renewed_every: Duration,
+) -> Router<S> {
     Router::new()
         .route("/previews/{token}/tab", get(tab::<S>))
         .route("/previews/{token}/tab/renewals", post(renew_tab::<S>))
         .layer(Extension(settings))
+        .layer(Extension(RenewedEvery(renewed_every)))
 }
+
+#[derive(Clone, Copy)]
+struct RenewedEvery(Duration);
 
 async fn tab<S: WebApiState>(
     State(state): State<S>,
     Extension(settings): Extension<LiveSettings>,
+    Extension(RenewedEvery(renewed_every)): Extension<RenewedEvery>,
     asked: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, Response> {
@@ -59,7 +70,7 @@ async fn tab<S: WebApiState>(
         base,
         &token,
         &settings.tab_script_hash,
-        (state_attr, note_text),
+        (state_attr, note_text, renewed_every),
     )
 }
 
@@ -83,7 +94,7 @@ fn tab_response(
     base: &str,
     token: &str,
     script_hash: &str,
-    (state_attr, note_text): (&str, &str),
+    (state_attr, note_text, renewed_every): (&str, &str, Duration),
 ) -> Result<Response, Response> {
     let csp = format!(
         "default-src 'none'; script-src 'sha256-{script_hash}'; frame-src {base}previews/{token}/live; \
@@ -91,9 +102,10 @@ fn tab_response(
     );
     let csp = HeaderValue::from_str(&csp)
         .map_err(|error| ApiProblem::internal(&error).into_response())?;
+    let renew_ms = renewed_every.as_millis();
     let html = format!(
         "<!doctype html><meta charset=\"utf-8\"><title>Lorebay Preview</title>\
-         <body data-state=\"{state_attr}\"><p id=\"n\">{note_text}</p>\
+         <body data-state=\"{state_attr}\" data-renew-ms=\"{renew_ms}\"><p id=\"n\">{note_text}</p>\
          <script>{TAB_SCRIPT}</script></body>"
     );
     let headers = [
@@ -227,7 +239,7 @@ pub(crate) const TAB_SCRIPT: &str = r#"(() => {
       renewing = false;
     }
   };
-  timer = setInterval(renew, 30000);
+  timer = setInterval(renew, Number(body.dataset.renewMs));
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void renew();
   });

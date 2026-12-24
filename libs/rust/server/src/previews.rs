@@ -44,7 +44,10 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
         ))
         .merge(grant_routes(
             state,
-            preview_tab_routes(state.web_api.live_settings.clone()),
+            preview_tab_routes(
+                state.web_api.live_settings.clone(),
+                state.web_api.tab_renewed_every.0,
+            ),
             RICH_PREVIEWS_SURFACE,
         ));
     let routes = apply_problems(routes, state.problem_settings(ExitCodes::Omit));

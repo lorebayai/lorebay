@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use crate::AppState;
 use crate::agent_tools::create_agent_space;
-use crate::preview_grants::PreviewGrants;
+use crate::preview_grants::{PreviewGrants, TabRenewedEvery};
 
 #[derive(Clone)]
 pub(crate) struct WebApiParts {
@@ -36,6 +36,7 @@ pub(crate) struct WebApiParts {
     agent_timers: lorebay_auth::AgentSignInTimers,
     preview_grants: PreviewGrants,
     pub(crate) live_settings: LiveSettings,
+    pub(crate) tab_renewed_every: TabRenewedEvery,
 }
 
 impl WebApiParts {
@@ -62,6 +63,9 @@ impl WebApiParts {
                 .context("missing AgentSignInTimers")?,
             preview_grants: PreviewGrants::new(parts)?,
             live_settings: LiveSettings::from_bases(&bases)?,
+            tab_renewed_every: parts
+                .get::<TabRenewedEvery>()
+                .context("missing TabRenewedEvery")?,
         })
     }
 }
