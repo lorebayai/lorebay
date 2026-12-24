@@ -478,6 +478,8 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
 ];
 
+const MISSING_NAMESPACE_ID: &str = "019b0200-0000-7000-8000-000000000098";
+
 const COMMENT_COLLECTIONS: [&str; 4] = [
     "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments",
     "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments",
@@ -729,11 +731,42 @@ pub async fn namespace_routes(
             .await
             .with_context(|| format!("{} {path} on {base}", method))?;
         }
+        ids_answer_alike(server, target, outsider, (&method, template, &path)).await?;
         record(ledger, method.as_str(), template);
     }
     ensure!(
         target.snapshot(server).await? == before,
         "foreign HTTP calls changed target state"
+    );
+    Ok(())
+}
+
+/// Another namespace's ID must answer like an ID that names none.
+async fn ids_answer_alike(
+    server: &RunningServer,
+    target: &Target,
+    outsider: &TokenHandle,
+    (method, template, path): (&Method, &str, &str),
+) -> Result<()> {
+    let by_slug = format!("/namespaces/{}", target.namespace.slug);
+    let mut answers = Vec::new();
+    for id in [target.namespace.id.as_str(), MISSING_NAMESPACE_ID] {
+        let path = path.replacen(&by_slug, &format!("/namespaces/{id}"), 1);
+        let request = server
+            .client
+            .request(method.clone(), format!("{}{path}", server.internal))
+            .header("Lorebay-Client-Address", "127.0.0.1")
+            .bearer_auth(&outsider.bearer);
+        let response = namespace_payload(request, method, template, target)
+            .send()
+            .await?;
+        answers.push((response.status(), response.text().await?));
+    }
+    ensure!(
+        !answers[0].0.is_success() && answers[0] == answers[1],
+        "{method} {template}: another namespace's ID answers {:?}, a missing one {:?}",
+        answers[0],
+        answers[1]
     );
     Ok(())
 }

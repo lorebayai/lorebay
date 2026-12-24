@@ -429,6 +429,28 @@ async fn setup_link_accept_names_personal_org_only_to_its_owner() -> Result<()> 
 }
 
 #[tokio::test]
+async fn setup_link_accept_answers_org_id_like_missing_one_without_link() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, state, _, other) = fixture(db, &["alice", "bob"]).await?;
+        let session = create_browser_session(&state, "alice").await?;
+        for namespace in [other.tenant.id, Uuid::now_v7().to_string()] {
+            let response = auth_request(
+                &state,
+                Method::POST,
+                &format!("/namespaces/{namespace}/people"),
+                json!({"setup_link": Uuid::now_v7(), "revision": 1}),
+                Some(token(&session)?),
+            )
+            .await?;
+            let body = response_json(response, StatusCode::NOT_FOUND).await?;
+            assert_eq!(body["code"], "not_found.generic");
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn org_role_change_returns_personal_namespace_refusal() -> Result<()> {
     with_database(async |db| {
         let f = RoleFixture::new(db, None, ROLE_PEOPLE).await?;

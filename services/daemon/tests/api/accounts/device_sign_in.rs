@@ -354,6 +354,30 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
 }
 
 #[tokio::test]
+async fn approve_device_request_accepts_namespace_id_and_former_slug() {
+    let directory = Server::start().await.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["org"]["slug"] = json!("acme");
+    })
+    .await;
+    let person = create_password_session_ok(&server, DEVICE_A).await;
+    let first = codes(&server).await;
+    let details = read(&server, first["user_code"].as_str().unwrap(), &person)
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let namespaces = details["namespaces"].as_array().unwrap();
+    let org = namespaces.iter().find(|item| item["slug"] == "acme");
+    let id = org.unwrap()["id"].as_str().unwrap();
+    for (codes, namespace) in [(first, id), (codes(&server).await, "team")] {
+        let response = decide(&server, &codes, &person, "confirm", Some(namespace)).await;
+        assert_decision(response, "confirm").await;
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn exchange_device_code_fails_when_person_declined() {
     let server = Server::start().await;
     let codes = codes(&server).await;

@@ -200,6 +200,26 @@ async fn delete_org_repeat_answers_first_outcome_and_spares_new_org_at_address()
 }
 
 #[tokio::test]
+async fn namespace_routes_answer_by_id_as_by_slug() -> Result<()> {
+    let server = start(TestConfig::from_environment(NamespaceMode::OrgAndPersonal)).await?;
+    let fixture = two_tenants(&server).await?;
+    let org = fixture.org_a.as_ref().unwrap();
+    let owner = &fixture.alice.browser;
+    // One route each of the auth, audit, notifications and Web API crates.
+    for route in ["people", "audit-events", "inbox", "spaces"] {
+        let by_slug = format!("/v1/namespaces/{}/{route}", org.slug);
+        let by_id = format!("/v1/namespaces/{}/{route}", org.id);
+        let answer = read(&server, &by_id, owner).await?;
+        assert_eq!(answer, read(&server, &by_slug, owner).await?, "{route}");
+    }
+    // The live crate's route is a stream, so only its opening is compared.
+    let changes = format!("/v1/namespaces/{}/changes", org.id);
+    let opened = server.request(Method::GET, &changes, Some(owner)).send();
+    assert_eq!(opened.await?.status(), StatusCode::OK);
+    server.finish().await
+}
+
+#[tokio::test]
 async fn isolation_sweep_many_orgs() -> Result<()> {
     let server = start(TestConfig::from_environment(NamespaceMode::OrgAndPersonal)).await?;
     let fixture = two_tenants(&server).await?;
