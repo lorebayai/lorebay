@@ -920,7 +920,7 @@ async fn load_done_deliverables<C: ConnectionTrait>(
     let people = link_person_names(connection, tenant_id, &files).await?;
     let versions = load_snapshot_versions(connection, &rows).await?;
     let covered = snapshot_tombstones(connection, &files, versions.values()).await?;
-    let turned_down = TurnedDown::of_tasks(connection, &files).await?;
+    let turned_down = TurnedDown::load(connection, &files).await?;
     let file_map: HashMap<_, _> = files.into_iter().map(|file| (file.id, file)).collect();
     let mut map = HashMap::<_, Vec<_>>::new();
     for row in rows {
@@ -943,7 +943,7 @@ async fn load_done_deliverables<C: ConnectionTrait>(
             } else {
                 note_file(result_id, file.id, version.map(|row| row.id));
                 let mut summary = file_deliverable(version, file, number, agents, &people)?;
-                turned_down.mark_in(result, file_id, &mut summary.file);
+                turned_down.mark(file_id, &mut summary.file);
                 ResultDeliverable::File(Box::new(summary))
             }
         } else {

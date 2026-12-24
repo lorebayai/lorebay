@@ -4,7 +4,7 @@ use sea_orm::{ConnectionTrait, DbErr};
 use uuid::Uuid;
 
 use super::task_review::TaskReviewState;
-use crate::entity::{space_agent_file, space_task_result};
+use crate::entity::space_agent_file;
 use crate::repository::{TaskRepository, TaskResultDeliverableRepository};
 use crate::{AgentFile, FileVersion, FileVersionState};
 
@@ -42,17 +42,44 @@ impl TurnedDown {
         Ok(turned_down)
     }
 
-    /// Without the accepted versions, for a finished result, whose own verdict says it.
-    pub(super) async fn of_tasks(
+    /// Sets the state a stored version or a link answers with.
+    pub(super) fn mark(&self, file: Uuid, answer: &mut AgentFile) {
+        answer.state = self.state(file, answer.version, answer.state);
+    }
+
+    /// Sets the state one version in a file's history answers with.
+    pub(super) fn mark_version(&self, file: Uuid, version: &mut FileVersion) {
+        if let FileVersion::Live { number, state, .. } = version
+            && let Some(answered) = self.state(file, Some(*number), Some(*state))
+        {
+            *state = answered;
+        }
+    }
+
+    /// The one rule: unless an accepted result keeps it, a version that isn't superseded says
+    /// that its work was turned down.
+    pub(super) fn state(
+        &self,
+        file: Uuid,
+        version: Option<u64>,
+        stored: Option<FileVersionState>,
+    ) -> Option<FileVersionState> {
+        match self.files.get(&file) {
+            Some(&turned_down)
+                if !self.accepted.contains(&(file, version))
+                    && stored != Some(FileVersionState::Superseded) =>
+            {
+                Some(turned_down)
+            }
+            _ => stored,
+        }
+    }
+
+    async fn of_tasks(
         tx: &impl ConnectionTrait,
         files: &[space_agent_file::Model],
     ) -> Result<Self, DbErr> {
-        let tasks: Vec<_> = files
-            .iter()
-            .map(|file| file.task_id)
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
+        let tasks: Vec<_> = files.iter().map(|file| file.task_id).collect();
         let tasks: HashMap<_, _> = TaskRepository::builder()
             .connection(tx)
             .build()
@@ -77,55 +104,5 @@ impl TurnedDown {
             accepted: HashSet::new(),
             files,
         })
-    }
-
-    /// Sets the state a stored version or a link answers with.
-    pub(super) fn mark(&self, file: Uuid, answer: &mut AgentFile) {
-        answer.state = self.state(file, answer.version, answer.state);
-    }
-
-    /// Sets the state one version in a file's history answers with.
-    pub(super) fn mark_version(&self, file: Uuid, version: &mut FileVersion) {
-        if let FileVersion::Live { number, state, .. } = version
-            && let Some(answered) = self.state(file, Some(*number), Some(*state))
-        {
-            *state = answered;
-        }
-    }
-
-    /// Sets the state a finished result's file answers with, from that result's own verdict.
-    pub(super) fn mark_in(
-        &self,
-        result: &space_task_result::Model,
-        file: Uuid,
-        answer: &mut AgentFile,
-    ) {
-        let accepted = result.review_state == TaskReviewState::Accepted.as_str();
-        answer.state = self.state_in(file, answer.state, accepted);
-    }
-
-    pub(super) fn state(
-        &self,
-        file: Uuid,
-        version: Option<u64>,
-        stored: Option<FileVersionState>,
-    ) -> Option<FileVersionState> {
-        self.state_in(file, stored, self.accepted.contains(&(file, version)))
-    }
-
-    /// The one rule: unless an accepted result keeps it, a version that isn't superseded says
-    /// that its work was turned down.
-    fn state_in(
-        &self,
-        file: Uuid,
-        stored: Option<FileVersionState>,
-        accepted: bool,
-    ) -> Option<FileVersionState> {
-        match self.files.get(&file) {
-            Some(&turned_down) if !accepted && stored != Some(FileVersionState::Superseded) => {
-                Some(turned_down)
-            }
-            _ => stored,
-        }
     }
 }

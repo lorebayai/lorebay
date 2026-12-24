@@ -500,7 +500,7 @@ fn link_file() -> (ToolName, Tool) {
 fn get_agent_file_url() -> (ToolName, Tool) {
     tool(
         ToolName::GetAgentFileUrl,
-        "Get the authenticated download address of a completed file. Pass v to download a specific version, or omit it for the latest. GET download with the MCP bearer token.",
+        "Get the authenticated download address of a completed file. Pass v to download a specific version, or omit it for the latest. GET download with the MCP bearer token. It has a state only when the file's work was declined or canceled: don't use that file as a result unless asked.",
         json!({
             "file_id": {"type":"string", "description":"File ID from list_files, get_task or upload_file."},
             "v": file_version(),

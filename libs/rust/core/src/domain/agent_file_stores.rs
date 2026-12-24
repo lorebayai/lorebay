@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use super::agent_files::{SCAN_UNFINISHED_CODE, SECRET_FOUND_CODE};
 use super::agent_files::{
-    agent_file_refs, completed, insert_registration, path_file, record_file_work,
+    agent_file_refs, completed, insert_registration, path_file, record_file_work, replayed,
 };
 use super::file_scan::{self, ScanPath};
 use super::id::encode_task_id;
@@ -362,7 +362,7 @@ pub async fn read_started_agent_file(
                     .ok_or(AgentFileError::NotFound)?;
                 if row.completed_at.is_some() {
                     return Ok(StartedAgentFile::Completed(
-                        completed(
+                        replayed(
                             handle.transaction(),
                             parent,
                             &row,
@@ -529,7 +529,7 @@ pub async fn complete_agent_file(
     report_ready(&row, caller, report.sent)?;
     if row.completed_at.is_some() {
         write.finish_without_record();
-        return completed(
+        return replayed(
             write.transaction(),
             parent,
             &row,

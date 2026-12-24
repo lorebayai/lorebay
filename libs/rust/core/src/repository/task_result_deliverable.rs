@@ -37,7 +37,7 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
         file_ids: &[Uuid],
     ) -> Result<Vec<(Uuid, Option<i64>, String)>, DbErr> {
         let mut rows = Vec::new();
-        for chunk in file_ids.chunks(RESULT_BATCH) {
+        for chunk in super::unique_uuids(file_ids).chunks(RESULT_BATCH) {
             rows.extend(
                 Entity::find()
                     .select_only()

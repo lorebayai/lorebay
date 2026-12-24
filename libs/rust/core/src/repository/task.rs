@@ -410,7 +410,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                     .into_condition()
             });
         let mut rows = Vec::new();
-        for chunk in ids.chunks(RESULT_BATCH) {
+        for chunk in super::unique_uuids(ids).chunks(RESULT_BATCH) {
             rows.extend(
                 self.query()
                     .select_only()
