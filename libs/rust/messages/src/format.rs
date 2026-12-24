@@ -51,7 +51,9 @@ impl Value {
             Self::Number(number) => grouped(*number, locale),
             Self::Size(bytes) => size(*bytes, locale),
             Self::Text(text) => Some(marks.value(text)),
-            Self::Time { at, zone, style } => time(*at, zone.as_ref(), *style, locale),
+            // A zone can be built under any name, so its words lose the private marks too.
+            Self::Time { at, zone, style } => time(*at, zone.as_ref(), *style, locale)
+                .map(|words| marks.unisolated().value(&words)),
         }
     }
 }

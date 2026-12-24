@@ -87,7 +87,7 @@ impl Catalog {
         for (name, value) in values {
             // A `select` picks its variant by the value, which marks would hide.
             let marks = if selects(pattern, name) {
-                Marks::Plain
+                marks.unisolated()
             } else {
                 marks
             };
@@ -193,16 +193,23 @@ fn bundles(files: &'static [File]) -> BTreeMap<&'static str, Bundle> {
 }
 
 fn selects(pattern: &Pattern<&str>, name: &str) -> bool {
-    pattern.elements.iter().any(|element| {
-        let PatternElement::Placeable {
-            expression: Expression::Select { selector, variants },
-        } = element
-        else {
-            return false;
-        };
-        matches!(selector, InlineExpression::VariableReference { id } if id.name == name)
-            || variants.iter().any(|variant| selects(&variant.value, name))
+    pattern.elements.iter().any(|element| match element {
+        PatternElement::Placeable { expression } => expression_selects(expression, name),
+        PatternElement::TextElement { .. } => false,
     })
+}
+
+fn expression_selects(expression: &Expression<&str>, name: &str) -> bool {
+    match expression {
+        Expression::Inline(InlineExpression::Placeable { expression }) => {
+            expression_selects(expression, name)
+        }
+        Expression::Inline(_) => false,
+        Expression::Select { selector, variants } => {
+            matches!(selector, InlineExpression::VariableReference { id } if id.name == name)
+                || variants.iter().any(|variant| selects(&variant.value, name))
+        }
+    }
 }
 
 fn empty_bundle(locale: &str) -> Bundle {

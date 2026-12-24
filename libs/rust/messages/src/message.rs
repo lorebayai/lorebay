@@ -55,7 +55,7 @@ impl Message {
     }
 
     /// `render` as HTML for mail: the words escaped, and each value from outside the catalogs in
-    /// `<bdi>`.
+    /// `<bdi>`, except one its message also selects on.
     pub fn render_html(&self, locale: &Locale) -> Option<String> {
         let words = match self.0.as_ref() {
             Words::Verbatim(text) => unmarked(text),
@@ -171,6 +171,8 @@ impl From<&String> for Message {
 /// Whether words mark each value from outside the catalogs, for markup to isolate.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Marks {
+    /// For markup, with no mark added.
+    Bare,
     Isolate,
     Plain,
 }
@@ -179,8 +181,16 @@ impl Marks {
     /// A value from outside the catalogs.
     pub(crate) fn value(self, text: &str) -> String {
         match self {
+            Self::Bare => unmarked(text),
             Self::Isolate => format!("{OPEN}{}{CLOSE}", unmarked(text)),
             Self::Plain => text.to_owned(),
+        }
+    }
+
+    pub(crate) fn unisolated(self) -> Self {
+        match self {
+            Self::Bare | Self::Isolate => Self::Bare,
+            Self::Plain => Self::Plain,
         }
     }
 }

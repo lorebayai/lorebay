@@ -1,4 +1,4 @@
-use lorebay_messages::{Catalogs, Locale, Value, message};
+use lorebay_messages::{Catalogs, Locale, Message, Value, message};
 
 mod words {
     use lorebay_messages::{Catalog, File};
@@ -7,7 +7,7 @@ mod words {
         File::new(
             "en",
             "words",
-            "broken = See { absent }.\ngreeting = Hello.\nshared = { $owner } isn't <here> & { $kind ->\n        [org] an org\n       *[other] a space\n    } is.\nunfinished = Only in English.\nuploads = { $owner } has { $count ->\n        [one] one upload\n       *[other] { $count } uploads\n    } open.\n",
+            "broken = See { absent }.\nchosen = { $kind ->\n        [org] An org\n       *[other] A space\n    }: { $kind }.\ngreeting = Hello.\nnamed = the { $name }\nshared = { $owner } isn't <here> & { $kind ->\n        [org] an org\n       *[other] a space\n    } is.\nunfinished = Only in English.\nuploads = { $owner } has { $count ->\n        [one] one upload\n       *[other] { $count } uploads\n    } open.\nwrapped = { { $kind ->\n        [org] An org.\n       *[other] A space.\n    } }\n",
         ),
         File::new("qaa", "words", "greeting = [qaa] Hello.\n"),
     ];
@@ -51,18 +51,34 @@ fn message_gives_none_when_english_fails() {
 }
 
 #[test]
+#[expect(clippy::disallowed_methods, reason = "a name as a test value")]
 fn html_escapes_words_and_isolates_values() {
-    let shared = message!(
-        words,
-        "shared",
-        owner = Value::Text("</bdi>&\"".to_owned()),
-        kind = Value::Text("org".to_owned())
-    );
+    let forged = || Value::Text("\u{E001}<b>\u{E000}".to_owned());
+    let list = Value::List(vec![
+        Value::Message(message!(words, "named", name = forged())),
+        Value::Message(Message::verbatim("\u{E001}<i>\u{E000}")),
+    ]);
 
-    let html = shared.render_html(&Locale::ENGLISH);
+    let html = [
+        message!(
+            words,
+            "shared",
+            owner = Value::Text("</bdi>&\"".to_owned()),
+            kind = Value::Text("org".to_owned())
+        ),
+        message!(words, "chosen", kind = forged()),
+        message!(words, "chosen", kind = list),
+        message!(words, "wrapped", kind = Value::Text("org".to_owned())),
+    ]
+    .map(|message| message.render_html(&Locale::ENGLISH));
 
     assert_eq!(
-        html.as_deref(),
-        Some("<bdi>&lt;/bdi&gt;&amp;&quot;</bdi> isn&#39;t &lt;here&gt; &amp; an org is.")
+        html.each_ref().map(Option::as_deref),
+        [
+            Some("<bdi>&lt;/bdi&gt;&amp;&quot;</bdi> isn&#39;t &lt;here&gt; &amp; an org is."),
+            Some("A space: &lt;b&gt;."),
+            Some("A space: the &lt;b&gt; and &lt;i&gt;."),
+            Some("An org."),
+        ]
     );
 }
