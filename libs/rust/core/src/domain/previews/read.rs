@@ -98,7 +98,7 @@ pub struct PreviewMedia {
 #[derive(TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PreviewLive {
-    /// `text/html`, `text/html; charset=utf-8`, `image/png` or `image/svg+xml`.
+    /// `text/html`, `text/html; charset=utf-8`, `image/jpeg`, `image/png` or `image/svg+xml`.
     pub media_type: &'static str,
     pub length: u64,
     pub bytes: ByteStream<'static>,
