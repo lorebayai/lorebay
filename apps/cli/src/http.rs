@@ -218,15 +218,28 @@ impl Http {
                 .build(),
         )
         .await
+        .map(|(_, body)| body)
     }
 
     pub async fn authorized_input(
         &self,
         session: &Session,
-        (method, path): (Method, &str),
+        target: (Method, &str),
         body: Option<&Value>,
         input_digest: Option<&str>,
     ) -> Result<Value> {
+        let answered = self.authorized_status(session, target, body, input_digest);
+        answered.await.map(|(_, body)| body)
+    }
+
+    /// As `authorized_input`, with the status, which tells a new record from one already there.
+    pub async fn authorized_status(
+        &self,
+        session: &Session,
+        (method, path): (Method, &str),
+        body: Option<&Value>,
+        input_digest: Option<&str>,
+    ) -> Result<(StatusCode, Value)> {
         let store = &session.store;
         let sign_in = session.sign_in.clone();
         let write = if method == Method::GET {
@@ -268,7 +281,7 @@ impl Http {
         write
             .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
             .await?;
-        result
+        result.map(|(_, body)| body)
     }
 
     pub async fn authorized_write(
@@ -299,9 +312,14 @@ impl Http {
                 .build(),
         )
         .await
+        .map(|(_, body)| body)
     }
 
-    async fn execute(&self, session: &Session, request: ApiRequest<'_>) -> Result<Value> {
+    async fn execute(
+        &self,
+        session: &Session,
+        request: ApiRequest<'_>,
+    ) -> Result<(StatusCode, Value)> {
         let mut retry = None;
         let response = self
             .request(
@@ -311,7 +329,9 @@ impl Http {
                 &mut retry,
             )
             .await?;
-        within_retry(retry.as_ref(), decode(response, &[])).await
+        let status = response.status();
+        let body = within_retry(retry.as_ref(), decode(response, &[])).await?;
+        Ok((status, body))
     }
 
     pub async fn content(&self, session: &Session, path: &str) -> Result<Response> {

@@ -1,4 +1,4 @@
-use reqwest::Method;
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::addressing::Space;
@@ -89,22 +89,24 @@ async fn add(
     if let Some(role) = role {
         request["role"] = json!(role);
     }
-    let body = Http::new()?
-        .authorized(
-            &space.session,
-            Method::POST,
-            &space.path(&[SPACE_MEMBERS])?,
-            Some(&request),
-        )
+    let path = space.path(&[SPACE_MEMBERS])?;
+    let target = (Method::POST, path.as_str());
+    let (status, body) = Http::new()?
+        .authorized_status(&space.session, target, Some(&request), None)
         .await?;
-    // Adding someone who is already in changes nothing and answers the role they hold.
+    // The server answers 201 for a new member, and 200 for one already in, whom it leaves alone.
+    if status != StatusCode::OK {
+        return Ok(space_member_output(body));
+    }
+    let person = body["username"].as_str().unwrap_or(username).to_owned();
     if let Some(asked) = role
         && body["role"] != asked
     {
-        let person = body["username"].as_str().unwrap_or(username);
-        return Err(already_member(&space, person, &body["role"], asked));
+        return Err(already_member(&space, &person, &body["role"], asked));
     }
-    Ok(space_member_output(body))
+    let person = output::safe(&person);
+    let note = format!("{person} was already in this space. Nothing changed.");
+    Ok(space_member_output(body).with_human_footer(note))
 }
 
 fn already_member(space: &Space, person: &str, held: &Value, asked: &str) -> Failure {

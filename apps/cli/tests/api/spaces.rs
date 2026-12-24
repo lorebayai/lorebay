@@ -1538,3 +1538,16 @@ async fn person_change_refuses_member() {
     assert_success(&after);
     assert_eq!(list_items(&after), people);
 }
+
+#[tokio::test]
+async fn member_add_says_nothing_changed_when_person_is_already_in() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    let arguments = ["member", "add", SECOND_USERNAME, "--space", &space];
+    assert_success(&server.run(&arguments).await);
+    let again = server.run(&arguments).await;
+    assert_success(&again);
+    let text = String::from_utf8_lossy(&again.stdout);
+    let note = format!("\n{SECOND_USERNAME} was already in this space. Nothing changed.\n");
+    assert!(text.ends_with(&note), "{text}");
+}

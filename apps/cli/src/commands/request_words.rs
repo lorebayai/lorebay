@@ -40,11 +40,12 @@ pub(super) fn change_field(words: &Value, proposal: &Value) -> Option<Field> {
 
 fn asker_field(request: &Value) -> Field {
     let person = display_value(&request["requested_by"]);
-    let agent = request["asker"]["name"]
-        .as_str()
-        .filter(|name| request["asker"]["kind"] == "agent" && !name.is_empty());
-    let asker = agent.map_or_else(|| person.clone(), |agent| format!("{agent} for {person}"));
-    Field::SingleLine("Asked by", asker)
+    if request["asker"]["kind"] != "agent" {
+        return Field::SingleLine("Asked by", person);
+    }
+    let name = request["asker"]["name"].as_str();
+    let agent = name.filter(|name| !name.is_empty()).unwrap_or("an agent");
+    Field::SingleLine("Asked by", format!("{agent} for {person}"))
 }
 
 fn question_fields(words: &Value) -> Vec<Field> {
@@ -77,7 +78,7 @@ fn question_fields(words: &Value) -> Vec<Field> {
         let line = format!(
             "{} · by {}",
             multiline_indent(text),
-            display_value(&fallback["by"])
+            output::safe(&display_value(&fallback["by"]))
         );
         fields.push(Field::Multiline("If no answer", line));
     }
@@ -111,10 +112,10 @@ fn result_field(request: &Value, words: &Value) -> Field {
     let task = request["target"]["key"]
         .as_str()
         .or_else(|| request["from_task_key"].as_str())
-        .map_or_else(String::new, |key| format!(" of {key}"));
+        .map_or_else(String::new, |key| format!(" of {}", output::safe(key)));
     let line = format!(
         "version {}{task}: {}",
-        display_value(&words["version"]),
+        output::safe(&display_value(&words["version"])),
         multiline_indent(&display_value(&words["headline"]))
     );
     Field::Multiline("Result to review", line)

@@ -1481,6 +1481,12 @@ fn clean_decision(
 
 fn kind_refusal(caller: &Caller, row: &space_person_request::Model) -> PersonRequestError {
     let named = request_name(row, "This request");
+    // A proposal that reverses a change can't be declined, only dismissed.
+    let no = if row.reverses_decision.is_some() {
+        "dismiss"
+    } else {
+        "decline"
+    };
     let detail = match (row.kind.as_str(), person_in_cli(caller)) {
         ("agent_join", false) => {
             "Use approve_request or decline_request to decide an agent's request to join."
@@ -1489,10 +1495,10 @@ fn kind_refusal(caller: &Caller, row: &space_person_request::Model) -> PersonReq
             "{named} is an agent's request to join. Use lorebay request approve or lorebay request decline."
         ),
         ("knowledge", false) => {
-            "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal."
+            &format!("Use approve_knowledge or {no}_knowledge to decide a Knowledge proposal.")
         }
         ("knowledge", true) => &format!(
-            "{named} is a Knowledge proposal. Use lorebay knowledge approve or lorebay knowledge decline."
+            "{named} is a Knowledge proposal. Use lorebay knowledge approve or lorebay knowledge {no}."
         ),
         ("question", false) => "Use answer_request to decide a Question.",
         ("question", true) => &format!("{named} is a question. Use lorebay request answer."),
