@@ -38,7 +38,7 @@ const kinds = [
     many: "people and live views",
   },
 ] as const;
-const orders = [
+const orderOptions = [
   { value: "most-change", label: "Most change" },
   { value: "by-kind", label: "By kind" },
 ] as const;
@@ -47,7 +47,7 @@ const healthRank = { off: 0, risk: 1, on: 2 } as const;
 const number = new Intl.NumberFormat("en-US");
 
 export type SinceYouLookedKind = (typeof kinds)[number]["id"];
-export type SinceYouLookedOrder = (typeof orders)[number]["value"];
+export type SinceYouLookedOrder = (typeof orderOptions)[number]["value"];
 /** Unseen changes by kind. Counts are nonnegative whole numbers. */
 export type SinceYouLookedCounts = Readonly<
   Partial<Record<SinceYouLookedKind, number>>
@@ -98,6 +98,8 @@ export type SinceYouLookedProps = Omit<
   /** Present before the reader has any counted history. */
   firstVisit?: SinceYouLookedFirstVisit;
   defaultOrder?: SinceYouLookedOrder;
+  /** Orders offered. With fewer than two there is no order menu. */
+  orders?: readonly SinceYouLookedOrder[];
   seeAll?:
     { href: string; onClick?: never } | { onClick: () => void; href?: never };
 };
@@ -336,6 +338,7 @@ export function SinceYouLooked({
   scopeIds,
   firstVisit,
   defaultOrder = "most-change",
+  orders,
   size = "M",
   state,
   menu,
@@ -344,7 +347,24 @@ export function SinceYouLooked({
   cardClassName,
   ...frameProps
 }: SinceYouLookedProps) {
-  const [order, setOrder] = useState<SinceYouLookedOrder>(defaultOrder);
+  const [localOrder, setOrder] = useState<SinceYouLookedOrder>(defaultOrder);
+  const options = orderOptions.filter(
+    ({ value }) => orders?.includes(value) ?? true,
+  );
+  const order = options.some(({ value }) => value === localOrder)
+    ? localOrder
+    : (options[0]?.value ?? "most-change");
+  const orderMenu =
+    options.length > 1
+      ? (menu?.order ?? {
+          value: order,
+          options,
+          onChange: (value: string) => {
+            const selected = options.find((option) => option.value === value);
+            if (selected) setOrder(selected.value);
+          },
+        })
+      : undefined;
   const current =
     firstVisit && (space ? firstVisit.space.id === space.id : !scopeIds?.length)
       ? firstVisit
@@ -395,7 +415,7 @@ export function SinceYouLooked({
         changes={positive}
         size={chartSize}
         space={space}
-        byKind={(menu?.order?.value ?? order) === "by-kind"}
+        byKind={(orderMenu?.value ?? order) === "by-kind"}
       />
     ));
 
@@ -412,17 +432,7 @@ export function SinceYouLooked({
       state={frameState}
       className={cx(styles.frame, className)}
       cardClassName={cx(pending && styles.pending, cardClassName)}
-      menu={{
-        ...menu,
-        order: menu?.order ?? {
-          value: order,
-          options: orders,
-          onChange: (value) => {
-            const selected = orders.find((option) => option.value === value);
-            if (selected) setOrder(selected.value);
-          },
-        },
-      }}
+      menu={menu || orderMenu ? { ...menu, order: orderMenu } : undefined}
       seeAll={
         seeAll && {
           ...seeAll,

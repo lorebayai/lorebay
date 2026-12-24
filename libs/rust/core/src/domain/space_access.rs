@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::slice::from_ref;
 
 use sea_orm::{DatabaseTransaction, DbErr};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -107,7 +107,7 @@ pub struct Namespace {
     pub permissions: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SpaceRole {
     Admin,

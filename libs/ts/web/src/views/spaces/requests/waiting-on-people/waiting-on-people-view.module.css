@@ -76,17 +76,36 @@
   font: var(--type-body-sm);
 }
 
+/* A row nobody can act on keeps the places of a queue row. */
 .readOnlyRow {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: var(--kind-mark-size) minmax(0, 1fr);
   align-items: start;
   gap: var(--space-sm);
-  padding-block: var(--space-sm);
+  padding: var(--space-sm);
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
   overflow-wrap: anywhere;
 }
 
+.readOnlyRow .readOnlyMark {
+  margin-block-start: 2px;
+}
+
 .readOnlyCopy {
   display: grid;
-  gap: var(--space-2xs);
+  gap: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.readOnlyCopy strong {
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  font-weight: 600;
+}
+
+.readOnlyMeta {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-xs);
 }

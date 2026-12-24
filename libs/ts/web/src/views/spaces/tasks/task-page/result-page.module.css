@@ -27,6 +27,16 @@
   min-inline-size: 0;
 }
 
+.fileTabs {
+  padding-inline: 0;
+}
+
+/* The chips scroll to the screen's edges and start at the title's. */
+.result[data-phone] .fileChips {
+  max-inline-size: none;
+  margin-inline: calc(-1 * var(--space-md));
+}
+
 .result[data-phone] .chip {
   min-block-size: var(--space-target-touch);
 }

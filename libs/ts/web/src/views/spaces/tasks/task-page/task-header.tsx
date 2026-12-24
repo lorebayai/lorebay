@@ -123,6 +123,14 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         )}
       </>
     ) : undefined;
+  // A waiting review's bar, card or phone dock may quote the headline; the review dock has no words.
+  const askQuotesHeadline =
+    !view.receipt &&
+    !showsReviewDock(view) &&
+    scene.ask?.kind === "verdict" &&
+    scene.ask.title === scene.headline;
+  const showHeadline =
+    scene.kind === "delivered" && !view.historyRequest && !askQuotesHeadline;
   const showReturnContext =
     !view.historyRequest &&
     (scene.word === "Working" || scene.word.startsWith("Waiting")) &&
@@ -170,6 +178,14 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         verdict={verdict}
         phone={phone}
       />
+      {showHeadline && scene.headline && (
+        <p className={css.headline}>
+          {!phone && <Mark name={scene.agent} />}
+          <span>
+            <Name name={scene.agent} /> says <q dir="auto">{scene.headline}</q>
+          </span>
+        </p>
+      )}
       {!phone &&
         isResultPage(view) &&
         !view.historyRequest &&

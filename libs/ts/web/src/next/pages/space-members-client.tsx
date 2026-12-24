@@ -72,6 +72,8 @@ export function SpaceMembersClient({
   add,
   spaceBanner,
   personalSpaceLineEnd,
+  addPeopleOutside,
+  spaceMembersEnd,
 }: {
   namespace: {
     id: string;
@@ -98,6 +100,8 @@ export function SpaceMembersClient({
   };
   spaceBanner?: ReactNode;
   personalSpaceLineEnd?: ReactNode;
+  addPeopleOutside?: ReactNode;
+  spaceMembersEnd?: ReactNode;
 }) {
   const router = useRouter();
   const refresh = useAppRefresh();
@@ -568,6 +572,8 @@ export function SpaceMembersClient({
       }
       spaceBanner={spaceBanner}
       personalSpaceLineEnd={personalSpaceLineEnd}
+      addPeopleOutside={addPeopleOutside}
+      spaceMembersEnd={spaceMembersEnd}
       workspaceDock={showPhoneAddDock}
       rows={rows}
       address={membersAddress(shownQuery, { record, agentOffsets })}
