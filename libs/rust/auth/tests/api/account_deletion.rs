@@ -28,6 +28,7 @@ use lorebay_core::{
     set_goal, set_personal_context, tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
+use lorebay_messages::{Message, message};
 use lorebay_problem::ProblemMembers;
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Parts, sha256_hex};
@@ -44,11 +45,11 @@ use uuid::Uuid;
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in,
     approved_device_code, assert_agent_ended, assert_cli_ended, assert_cli_ended_http,
-    assert_commits, auth_request, change_space_member_role, cli_sign_in, create_browser_session,
-    default_bases, delete_account_record, delete_tenant_record, future_org_id, hold_row,
-    join_agent_setup, past_org_id, person_id_in, probe_nowait, register_and_authorize,
-    remove_person_record, resolve_agent, response_json, token, token_sid, until, verify_token,
-    wait_for_database_lock_waiters, wait_for_events, with_database,
+    assert_commits, auth_request, auth_request_with_headers, change_space_member_role, cli_sign_in,
+    create_browser_session, default_bases, delete_account_record, delete_tenant_record,
+    future_org_id, hold_row, join_agent_setup, past_org_id, person_id_in, probe_nowait,
+    register_and_authorize, remove_person_record, resolve_agent, response_json, token, token_sid,
+    until, verify_token, wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::tokens::refresh_oauth_response;
 
@@ -2317,6 +2318,7 @@ fn refresh(tokens: &Value) -> Result<&str> {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct PeopleEntitlements {
     refusal: Option<Refusal>,
+    line: Message,
     asks: Arc<Mutex<Vec<PeopleAsk>>>,
 }
 
@@ -2373,7 +2375,7 @@ impl Entitlements for PeopleEntitlements {
     ) -> BoxFuture<'a, Result<Preview>> {
         Box::pin(async move {
             Ok(Preview {
-                lines: vec!["The server records this departure.".to_owned()],
+                lines: vec![self.line.clone()],
                 refusal: self.refusal(connection, ask).await?,
             })
         })
@@ -2422,6 +2424,7 @@ impl PeopleEntitlements {
                     .sentence("People change refused by entitlements.")
                     .build()
             }),
+            line: "The server records this departure.".into(),
             asks: Arc::default(),
         }
     }
@@ -2747,18 +2750,21 @@ async fn refusal_members_reach_preview_and_route_problem() -> Result<()> {
         let (harness, org_a, state, _, alice, ..) = setup_removal_interleaving(db).await?;
         let person = person_id_in(&harness, org_a, "alice").await?.to_string();
         let mut port = PeopleEntitlements::new(Some(RefusalKind::Conflict));
+        port.line = message!(lorebay_http, "validation-failed-limit");
         let refusal = port.refusal.as_mut().context("configured refusal")?;
+        refusal.sentence = port.line.clone();
         refusal.members = ProblemMembers::try_from(Map::from_iter([
             ("affected".into(), json!([{"key": "T-1", "reason": null}])),
             ("count".into(), json!(1)),
             ("sentence".into(), json!("Host value")),
         ]))?;
-        let account_item =
+        let mut account_item =
             serde_json::to_value(refusal.account_deletion_preview_item().english())?;
         assert_eq!(account_item, json!({
             "kind": "host_refusal", "status": 409, "code": refusal.code,
-            "sentence": refusal.sentence, "members": refusal.members.as_map()
+            "sentence": refusal.sentence.english(), "members": refusal.members.as_map()
         }));
+        account_item["sentence"] = json!("[qaa] Send a limit from 1 to 100.");
         let port = Arc::new(port);
         let state = harness.with_entitlements(&state, port.clone())?;
         let path = format!("/namespaces/org-a/people/{person}");
@@ -2768,8 +2774,10 @@ async fn refusal_members_reach_preview_and_route_problem() -> Result<()> {
             (true, StatusCode::CONFLICT),
         ] {
             let input = json!({"confirm": confirm});
-            let request = auth_request(&state, Method::DELETE, &path, input, bearer).await?;
-            let body = response_json(request, status).await?;
+            let request = (Method::DELETE, path.as_str());
+            let asked = [("accept-language", "qaa")];
+            let response = auth_request_with_headers(&state, request, input, bearer, &asked);
+            let body = response_json(response.await?, status).await?;
             if confirm {
                 assert_eq!(body, json!({
                     "type": "about:blank", "title": "Conflict", "exit_code": 1,
@@ -2781,6 +2789,7 @@ async fn refusal_members_reach_preview_and_route_problem() -> Result<()> {
                 let mut expected = account_item.clone();
                 expected["kind"] = json!("refusal");
                 assert_eq!(items.last(), Some(&expected));
+                assert!(items.contains(&account_item["sentence"]));
                 assert!(["members", "affected", "count", "sentence"]
                     .iter().all(|key| body.get(key).is_none()));
             }

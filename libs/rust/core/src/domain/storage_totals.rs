@@ -163,7 +163,7 @@ fn leads_only(space: String) -> Result<SpaceAccessError, SpaceAccessError> {
     Ok(CallerError::Refused(Refusal {
         kind: RefusalKind::Rule,
         code: "access.role_not_allowed",
-        sentence,
+        sentence: sentence.into(),
         members: members.try_into().map_err(anyhow::Error::from)?,
     })
     .into())

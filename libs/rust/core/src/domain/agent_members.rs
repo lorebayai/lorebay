@@ -46,7 +46,9 @@ pub enum AgentMembershipError {
     Idempotency(#[from] lorebay_http::IdempotencyError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("This join code isn't valid. Copy the join prompt again from the space.")]
+    #[error(
+        "This join code isn't valid. If you already joined the space, you need no code: call get_session_start. Otherwise copy the join prompt again from the space."
+    )]
     InvalidCode,
     #[error("Choose a tool: {}.", crate::JOIN_PROMPT_TOOLS.join(", "))]
     InvalidTool,
