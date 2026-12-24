@@ -886,14 +886,16 @@ class Suite:
         self.certificate_checks()
         self.native_persistence(name)
         config = json.loads(self.execute(name, "cat", "/etc/lorebay/lorebayd.json").stdout)
+        self.secrets.append(config["previews"]["grant_key"])
         require(
             re.fullmatch(r"[0-9a-f]{64}", config["identity"]["hash_key"]) is not None
+            and re.fullmatch(r"[0-9a-f]{64}", config["previews"]["grant_key"]) is not None
             and config["http"]["trusted_proxies"] == ["127.0.0.1/32"]
             and self.execute(name, "stat", "-c", "%U:%G %a", "/etc/lorebay/lorebayd.json").stdout.strip()
             == "root:lorebay 640"
             and self.execute(name, "stat", "-c", "%U:%G %a", "/etc/lorebay/web.env").stdout.strip()
             == "root:root 600",
-            "Native config must have a private hash key and trust loopback nginx",
+            "Native config must have private hash and preview grant keys and trust loopback nginx",
         )
         self.say("PASS native_config_preserves_private_hash_key_and_trusted_proxy")
         self.native_removal(name, base)
@@ -1303,10 +1305,13 @@ class Suite:
         config_file.chmod(0o644)
         actions_key = base64.b64encode(secrets.token_bytes(32)).decode()
         self.secrets.append(actions_key)
+        previews_grant_key = secrets.token_hex(32)
+        self.secrets.append(previews_grant_key)
         env = self.root / "compose.env"
         env.write_text(
             f"HASH_KEY={secrets.token_hex(32)}\nORG_SLUG=journeys\nORG_NAME=Journeys\n"
             f"ACTIONS_KEY={actions_key}\nDOMAIN={self.domain}\n"
+            f"PREVIEWS_GRANT_KEY={previews_grant_key}\n"
             f"HTTPS_PORT=127.0.0.1:{self.port}\nHTTPS_SUFFIX=\n"
             f"DATA_DIRECTORY={data}\nUSERS_FILE={self.compose_users}\n"
             f"CONFIG_FILE={config_file}\nCERTIFICATE_DIRECTORY={tls}\n"
