@@ -73,6 +73,8 @@ export interface ReviewChange {
   unapprovable?: boolean;
   /** Pending, and the reader gets no approve decision for it. */
   noApproveDecision?: boolean;
+  /** Pending, and the reader gets no decision that declines it. */
+  noDeclineDecision?: boolean;
 }
 
 export interface ReviewProposal {
@@ -88,6 +90,8 @@ export interface ReviewProposal {
   person?: { name: string; initials: string };
   rationale: string;
   group: "you" | "also" | "agents";
+  /** Set on the reader's own: written by hand, or by their agent. */
+  mine?: "person" | "agent";
   changes: readonly ReviewChange[];
   condition?: "revised" | "own-party" | "decided" | "reversing" | "viewer";
   settlement?: {

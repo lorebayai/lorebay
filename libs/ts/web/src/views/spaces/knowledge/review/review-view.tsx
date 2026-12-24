@@ -51,7 +51,7 @@ import css from "./review-view.module.css";
 const groups = [
   { id: "you", name: "Waiting on you" },
   { id: "also", name: "You can also decide" },
-  { id: "agents", name: "From your agents" },
+  { id: "agents", name: "From you and your agents" },
 ] as const;
 
 export interface ReviewViewProps extends SceneNavigation {
@@ -247,7 +247,11 @@ function KnowledgeReview({
     .map((proposal) => {
       const standing = proposalDecisions(proposal, decisions);
       const left = proposal.changes.filter(
-        (change) => !change.stale && !change.withdrawn && !standing[change.id],
+        (change) =>
+          (!change.stale ||
+            (proposal.mine && change.staleReason !== "removed")) &&
+          !change.withdrawn &&
+          !standing[change.id],
       );
       return { proposal, left, count: left.length };
     })
@@ -438,10 +442,10 @@ function KnowledgeReview({
       <div
         className={css.split}
         data-single={!current || undefined}
-        data-empty={(!hasWaiting && !current) || undefined}
+        data-empty={(!queue.length && !current) || undefined}
       >
         <div className={css.queue}>
-          {!hasWaiting && !current && (
+          {!queue.length && !current && (
             <PageListState
               title="Nothing waits on you"
               line="Knowledge changes your agents propose show up here for your review."

@@ -21,6 +21,7 @@ import {
   type ReviewContext,
   type ReviewDrafts,
   type ReviewEdits,
+  type ReviewProposal,
 } from "./review-model";
 import css from "./focused-review.module.css";
 import { WithdrawnOutcome } from "./review-withdrawn";
@@ -49,6 +50,7 @@ export function ReviewChangeActions({
   phone,
   single,
   ownParty,
+  mine,
   decidedElsewhere,
   form,
   draft,
@@ -75,6 +77,7 @@ export function ReviewChangeActions({
   phone: boolean;
   single: boolean;
   ownParty: boolean;
+  mine?: ReviewProposal["mine"];
   decidedElsewhere: boolean;
   form: FormMode | null;
   draft: FormDraft;
@@ -207,7 +210,7 @@ export function ReviewChangeActions({
 
   return (
     <div className={css.actions}>
-      {change.unapprovable && <UnapprovableRule />}
+      {!(ownParty && mine) && change.unapprovable && <UnapprovableRule />}
       {!ownParty && !change.unapprovable && (
         <Button
           size={actionSize}
@@ -233,16 +236,18 @@ export function ReviewChangeActions({
           Edit
         </Button>
       )}
-      <Button
-        ref={declineTrigger}
-        variant={ownParty ? "ghost" : "secondary"}
-        size={actionSize}
-        onClick={() => {
-          onOpenForm("decline");
-        }}
-      >
-        Decline…
-      </Button>
+      {!change.noDeclineDecision && (
+        <Button
+          ref={declineTrigger}
+          variant={ownParty ? "ghost" : "secondary"}
+          size={actionSize}
+          onClick={() => {
+            onOpenForm("decline");
+          }}
+        >
+          Decline…
+        </Button>
+      )}
       {approveAll && !phone && !ownParty && !single && !viewed && (
         <Button
           size={actionSize}

@@ -626,6 +626,7 @@ export function FocusedReview({
     phone,
     single,
     ownParty,
+    mine: proposal.mine,
     decidedElsewhere,
     form,
     draft: formDraft,

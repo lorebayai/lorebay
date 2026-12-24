@@ -91,19 +91,24 @@ const hidesRule = (req: SpaceRequest) =>
 const harnessOf = (req: SpaceRequest) =>
   req.asker.kind === "agent" ? req.asker.vendor?.name : undefined;
 
+function whoseChange(
+  req: SpaceRequest,
+  viewerPersonId: string | undefined,
+): ReviewProposal["mine"] {
+  // Only the way back proposed after "Not me" carries a note; it is nobody's own.
+  if (!viewerPersonId || req.words?.note) return undefined;
+  if (req.asker.kind === "agent")
+    return req.asker.sponsor === viewerPersonId ? "agent" : undefined;
+  return req.asker.id === viewerPersonId ? "person" : undefined;
+}
+
 /** The reader's group in Review, which the bar over the library follows. */
 function readerGroup(
   req: SpaceRequest,
   viewerPersonId: string | undefined,
 ): ReviewProposal["group"] {
-  if (viewerPersonId && req.waits_on?.id === viewerPersonId) return "you";
-  // As in Core, whoever may dismiss a reversal also decides it, whoever asked.
-  if (req.proposals.some((p) => hasOp(p.decisions, "dismiss_knowledge")))
-    return "also";
-  const own =
-    (req.asker.kind === "agent" ? req.asker.sponsor : req.asker.id) ===
-    viewerPersonId;
-  return canApproveRequest(req) && !own ? "also" : "agents";
+  if (whoseChange(req, viewerPersonId)) return "agents";
+  return viewerPersonId && req.waits_on?.id === viewerPersonId ? "you" : "also";
 }
 
 const parentSegments = (path: string | null | undefined) =>
@@ -393,8 +398,11 @@ export async function readKnowledgeReviewData({
   const nowMs = Date.now();
   const proposalRows = pending.filter(isKnowledgeRequest);
   const waiting = waitingBar(t, proposalRows, viewerPersonId, nowMs);
-  const hiddenRules = proposalRows.filter(hidesRule).length;
-  const otherWaits = proposalRows
+  const theirs = proposalRows.filter(
+    (row) => !whoseChange(row, viewerPersonId),
+  );
+  const hiddenRules = theirs.filter(hidesRule).length;
+  const otherWaits = theirs
     .filter(
       (row) =>
         !hidesRule(row) &&
@@ -510,12 +518,13 @@ export async function readKnowledgeReviewData({
     const withdrawal = withdrawn
       ? mapWithdrawal(locale, req, timeZone, nowMs)
       : undefined;
+    const mine = whoseChange(req, viewerPersonId);
     const condition: ReviewProposal["condition"] = withdrawn
       ? "decided"
       : req.proposals.some((p) => hasOp(p.decisions, "dismiss_knowledge"))
         ? "reversing"
         : !allDecided && !canApprove
-          ? canDeclineOwn
+          ? mine || canDeclineOwn
             ? "own-party"
             : "viewer"
           : undefined;
@@ -642,6 +651,9 @@ export async function readKnowledgeReviewData({
         ...(item.status === "pending" && !canApproveProposal(item)
           ? { noApproveDecision: true }
           : {}),
+        ...(item.status === "pending" && !canDeclineProposal(item)
+          ? { noDeclineDecision: true }
+          : {}),
       };
     });
     const person = req.requester_agent_name
@@ -663,6 +675,7 @@ export async function readKnowledgeReviewData({
       ...(person ? { person } : {}),
       rationale: first?.rationale ?? "",
       group: readerGroup(req, viewerPersonId),
+      ...(mine ? { mine } : {}),
       changes,
       ...(condition ? { condition } : {}),
       ...(withdrawal ? { withdrawal } : {}),
