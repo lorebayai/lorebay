@@ -37,6 +37,18 @@ pub(crate) struct OpenProposalMeta {
     pub entry_rule: bool,
 }
 
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ProposalRequester {
+    pub id: Uuid,
+    pub request_id: Uuid,
+    pub knowledge_id: Uuid,
+    pub requested_by: Uuid,
+    pub requester_agent_id: Option<Uuid>,
+    pub base_version: Option<i64>,
+    pub status: String,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeProposalRepository<'a, C> {
@@ -123,6 +135,30 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             )
             .all(self.connection)
             .await
+    }
+    /// Lists who asked for each change of these requests, decided changes included.
+    pub async fn requesters(&self, requests: &[Uuid]) -> Result<Vec<ProposalRequester>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in super::unique_uuids(requests).chunks(super::RESULT_BATCH) {
+            rows.extend(
+                proposal::Entity::find()
+                    .select_only()
+                    .columns([
+                        proposal::Column::Id,
+                        proposal::Column::RequestId,
+                        proposal::Column::KnowledgeId,
+                        proposal::Column::RequestedBy,
+                        proposal::Column::RequesterAgentId,
+                        proposal::Column::BaseVersion,
+                        proposal::Column::Status,
+                    ])
+                    .filter(proposal::Column::RequestId.is_in(chunk.iter().copied()))
+                    .into_model()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
     pub async fn locked(&self, request: Uuid, id: &str) -> Result<Option<proposal::Model>, DbErr> {
         let Some(id) = stored_id(id) else {

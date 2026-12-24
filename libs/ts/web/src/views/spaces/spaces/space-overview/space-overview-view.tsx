@@ -89,6 +89,8 @@ export type SpaceOverviewViewProps = {
   headline?: string;
   notice?: SpaceNoticeData;
   layout: SpaceLayout;
+  /** The sizes each widget's editor offers; every size where absent. */
+  controls?: ComponentProps<typeof WidgetPage>["controls"];
   widgets: Readonly<Record<string, OverviewWidget | undefined>>;
   setup?: Omit<
     SetupCardProps,
@@ -351,7 +353,10 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     ]),
   );
   const layout = useSpaceLayout(
-    lead && canWrite ? props.layout : { items: props.layout.items },
+    // An open editor stays when the right is lost, so its draft isn't thrown away.
+    props.layout.editor || (lead && canWrite)
+      ? props.layout
+      : { items: props.layout.items },
     (kind) => {
       const widget = widgets[kind];
       return widget ? (
@@ -505,6 +510,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       {...layout}
       phone={props.phone}
       variant="configurable"
+      controls={props.controls}
       header={(editAction) => (
         <div className={css.intro}>
           <div className={css.identity} data-phone={props.phone || undefined}>
@@ -682,6 +688,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           if (!open) props.onCloseRecord();
         }}
         footer={record?.footer}
+        phoneBackLabel="Back to Overview"
       >
         {record && (
           <>

@@ -733,6 +733,8 @@ export function agentRow(
         : "never used",
       personalContext: signIn.receives_personal_context,
     })),
+    pluginRequest: item.sign_ins.find((signIn) => signIn.plugin_request)
+      ?.plugin_request,
     refusal: item.refusal ?? undefined,
   };
 
@@ -1016,6 +1018,7 @@ export function agentDetail(
       summary: used,
       detail: posts,
       personalContext: signIn.receives_personal_context,
+      pluginRequest: signIn.plugin_request,
       unverified: signIn.vendor.strength !== "verified",
       strength: signIn.vendor.strength,
       ...(sharedWith.length > 0

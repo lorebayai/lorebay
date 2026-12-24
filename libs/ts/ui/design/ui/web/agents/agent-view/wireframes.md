@@ -16,6 +16,12 @@ with the rest behind ⓘ. Copy a prompt's menu ends with a collapsed
 run", which first asks "For which space?" when the agent works in
 several, from the prompt menu.
 
+For the sponsor, a live Claude Code sign-in that hasn't run the plugin says
+"Suggested: add the plugin", which opens the
+[same block as My agents](../my-agents/wireframes.md#my-agents-1).
+
+Stories: Plugin suggested, Plugin suggested on a phone.
+
 Each connected tool's line also says whether it posts in a shared team
 channel, and who said so: you or the tool. For the sponsor, each live
 sign-in also says "Receives Personal context" or "No Personal context",

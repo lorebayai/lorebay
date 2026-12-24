@@ -145,6 +145,11 @@
   white-space: nowrap;
 }
 
+.signInPlugin {
+  display: block;
+  padding-block-start: var(--space-3xs);
+}
+
 .signInMeta {
   display: flex;
   flex-wrap: wrap;

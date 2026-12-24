@@ -21,6 +21,17 @@ export const DefaultPhone: Story = {
   globals: onPhone,
 };
 
+export const Linked: Story = {
+  name: "A link into the space",
+  args: { state: "linked" },
+};
+
+export const LinkedPhone: Story = {
+  name: "A link into the space on a phone",
+  args: { state: "linked", phone: true },
+  globals: onPhone,
+};
+
 export const Joining: Story = { name: "Joining", args: { state: "joining" } };
 
 export const JoiningPhone: Story = {

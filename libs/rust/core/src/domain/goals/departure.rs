@@ -7,7 +7,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::domain::key::{KeyKind, format_key};
-use crate::domain::request_routing::preview_recipients;
+use crate::domain::request_routing::{PlannedRoster, preview_recipients};
 use crate::domain::stored::stored_time;
 use crate::entity::{member, space_goal};
 use crate::members::goal_departure_roster;
@@ -76,11 +76,18 @@ pub(crate) async fn preview_passing_goals(
     tenant: &str,
     space: Uuid,
     (person, removing_lead): (Uuid, Option<Uuid>),
+    change: PlannedRoster<'_>,
 ) -> Result<Vec<PassingGoalPreview>, SpaceAccessError> {
     let transaction = write.transaction();
-    let dropped = (None, Some(person));
+    let planned = (None, Some((person, change)));
     let roster =
-        goal_departure_roster(write.state(), transaction, tenant, &[space], dropped).await?;
+        goal_departure_roster(write.state(), transaction, tenant, &[space], planned).await?;
+    if roster
+        .iter()
+        .any(|member| member.account_id == person && member.role != "viewer")
+    {
+        return Ok(Vec::new());
+    }
     let goals = GoalRepository::builder()
         .connection(transaction)
         .build()

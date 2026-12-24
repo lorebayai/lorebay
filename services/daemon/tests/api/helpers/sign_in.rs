@@ -364,6 +364,21 @@ impl Server {
         database.close().await.unwrap();
     }
 
+    /// Ends every stored lifetime that runs out by `deadline`, as though that time had come.
+    pub async fn lapse_through(&self, table: &str, column: &str, deadline: DateTime<FixedOffset>) {
+        let database = self.open_database().await;
+        let statement = Query::update()
+            .table(Alias::new(table))
+            .value(
+                Alias::new(column),
+                Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
+            )
+            .and_where(Expr::col(Alias::new(column)).lte(deadline))
+            .to_owned();
+        database.execute(&statement).await.unwrap();
+        database.close().await.unwrap();
+    }
+
     pub async fn set_timestamp_by_hash(
         &self,
         (table, hash_column, time_column): (&str, &str, &str),

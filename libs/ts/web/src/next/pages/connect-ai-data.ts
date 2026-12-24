@@ -21,8 +21,11 @@ export type ConnectState =
   | {
       readonly kind: "next";
       readonly tool: JoinPromptTool;
+      /** The space its message and prompt join; absent for a person in none. */
+      readonly space?: ConnectSpace;
       readonly message?: string;
       readonly prompt?: string;
+      readonly pluginRequest?: string;
     }
   | {
       readonly kind: "works";
@@ -73,8 +76,10 @@ async function readConnectState(
   return {
     kind: "next",
     tool,
+    space,
     message: answer.connect_message ?? undefined,
     prompt: answer.prompt ?? undefined,
+    pluginRequest: answer.plugin_request ?? undefined,
   };
 }
 

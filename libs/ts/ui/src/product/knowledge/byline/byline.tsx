@@ -4,7 +4,7 @@ import { Check, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
-import { HarnessLogo } from "../../agents/harness-logo";
+import { HarnessLogo, resolveHarness } from "../../agents/harness-logo";
 import { personInitials } from "../../shared/person-initials";
 import { IconButton } from "../../../primitives/icon-button";
 import {
@@ -37,6 +37,8 @@ export interface ProvenanceFact extends ProvenanceActor {
   date: string;
   isoDate?: string;
   forWhom?: ProvenanceActor;
+  /** Shown under the name, such as how an approval was given. */
+  note?: string;
 }
 
 export interface ProvenanceRow extends ProvenanceFact {
@@ -107,15 +109,15 @@ function actorName(actor: ProvenanceActor) {
   );
 }
 
-function actorLabel(actor: ProvenanceActor) {
-  return actor.harness ? `${actor.name} (${actor.harness})` : actor.name;
+function actorLabel({ name, harness }: ProvenanceActor) {
+  return harness ? `${name} (${resolveHarness(harness).name})` : name;
 }
 
 function provenanceLabel(provenance: readonly ProvenanceRow[]) {
   return provenance
     .map(
       (row) =>
-        `${row.label} ${actorLabel(row)}${row.forWhom ? ` for ${actorLabel(row.forWhom)}` : ""}, ${row.date}`,
+        `${row.label} ${actorLabel(row)}${row.forWhom ? ` for ${actorLabel(row.forWhom)}` : ""}${row.note ? `, ${row.note}` : ""}, ${row.date}`,
     )
     .join(" · ");
 }
@@ -239,6 +241,7 @@ export function Byline({
                           {face(row.forWhom)} for {actorName(row.forWhom)}
                         </small>
                       )}
+                      {row.note && <small>{row.note}</small>}
                       <small>{row.date}</small>
                     </span>
                   </li>

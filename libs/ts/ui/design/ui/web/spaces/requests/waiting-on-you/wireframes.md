@@ -117,12 +117,16 @@ Stories in Storybook
 ## Connect your AI
 
 Where Home isn't released, a person with nothing to decide and no tool signed
-in gets the Connect your AI card in place of "Nothing is waiting on you". It
+in gets the Connect your AI card in place of "Nothing is waiting on you". Where
+Home is released, a person in no space gets it on
+[Home](../../../catch-up/catch-up/home/wireframes.md#in-no-space-yet). It
 shows with no filter set, nothing waiting and nothing resolved today, to
-someone who may write in a space or create one. Where the server shows a
-banner above the Inbox, such as an invitation, the banner shows and the card
-doesn't. In an organization the card's title names the organization. A server
-may put one line under the card, in its `inboxEmpty` place.
+someone who may write in a space or create one. A banner the server shows
+above the Inbox, such as an invitation, stands above the card, and the card's
+main button is secondary while it shows. The Inbox then never says "Nothing is
+waiting on you": with no card or next step, nothing stands under the banner.
+In an organization the card's title names the organization. A server may put
+one line under the card, in its `inboxEmpty` place.
 
 The card offers Claude, Claude Code and Codex, with the rest under More. A
 choice opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
@@ -132,7 +136,11 @@ with this page's address to copy.
 The card reads the connection again when the page is focused and when the
 steps close. With a tool signed in and no agent in a space it says the next
 step: go back to Claude Code and say you're signed in, paste the message again
-in a new Codex chat, or paste the prompt into any other tool. Once an agent
+in a new Codex chat, or paste the prompt into any other tool. Under every
+connected line, a quiet row holds Connect another tool, which shows the tool
+choice in place, and for Claude Code also Copy the message again. While Lorebay
+hasn't heard from Claude Code's plugin, the card then holds the
+[suggestion to add it](../../../agents/join-prompt/wireframes.md). Once an agent
 works in a space, "Nothing is waiting on you" says which agent and space, or,
 with several, where their questions show. What follows a connection shows
 whenever nothing waits and no filter is set, above the resolved requests; only
@@ -158,6 +166,12 @@ Stories in Storybook
 - Codex connected on a phone
 - Another tool connected
 - Another tool connected on a phone
+- Connect your AI with an invitation waiting
+- Connect your AI with an invitation waiting on a phone
+- Codex connected with an invitation waiting
+- Codex connected with an invitation waiting on a phone
+- Invitation waiting with no card
+- Invitation waiting with no card on a phone
 - One agent at work
 - One agent at work on a phone
 - Several agents at work

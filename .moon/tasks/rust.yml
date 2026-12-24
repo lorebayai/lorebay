@@ -7,9 +7,11 @@ env:
 fileGroups:
   rust:
     - "src/**/*"
+    - "messages/**/*"
     - "Cargo.toml"
     - "/Cargo.toml"
     - "/Cargo.lock"
+    - "/locales.json"
     - "/rust-toolchain.toml"
     - "/clippy.toml"
     - "/rustfmt.toml"
@@ -23,17 +25,17 @@ tasks:
       - "@group(rust)"
       - "@group(rust-tests)"
       - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
+        filter: ["src/**/*", "messages/**/*", "Cargo.toml"]
   lint:
     command: "cargo clippy --all-targets --locked -- -D warnings"
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"
       - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
+        filter: ["src/**/*", "messages/**/*", "Cargo.toml"]
   build:
     command: "cargo build --locked"
     inputs:
       - "@group(rust)"
       - project: "^"
-        filter: ["src/**/*", "Cargo.toml"]
+        filter: ["src/**/*", "messages/**/*", "Cargo.toml"]
