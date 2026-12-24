@@ -21,7 +21,11 @@ export function readFailure(
   validationFields?: readonly string[],
 ): Response {
   if (error instanceof AccountStoreUnreachable) return emptyResponse(503);
-  if (!(error instanceof WebApiError)) return emptyResponse(500);
+  if (!(error instanceof WebApiError)) {
+    // The browser gets a bare 500, so this is the only record of why.
+    console.error("500:", error);
+    return emptyResponse(500);
+  }
 
   if (error.code === "not_found.generic") return emptyResponse(404);
   if (error.status === 401) return emptyResponse(401);
