@@ -8,8 +8,8 @@ use tokio::task::spawn;
 use uuid::Uuid;
 
 use lorebay_core::{
-    NamespaceIdentity, Person, TenantError, VendorMark, namespace_name, tenants_by_id,
-    tenants_by_slug,
+    AGENT_NAME_MAX_CHARS, NamespaceIdentity, Person, TenantError, VendorMark, namespace_name,
+    tenants_by_id, tenants_by_slug,
 };
 use lorebay_http::{
     ApiTime, AttemptLimit, Claim, Decision, FreshRun, IdempotencyError, KeyedWrite,
@@ -54,7 +54,7 @@ pub(crate) enum AuthorizationDecision {
 pub(crate) enum AuthorizationError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("Agent name must be at most {AGENT_NAME_MAX_CHARACTERS} characters.")]
+    #[error("Agent name must be at most {AGENT_NAME_MAX_CHARS} characters.")]
     AgentNameTooLong,
     #[error("This app can't connect.")]
     AppRefused {
@@ -575,7 +575,7 @@ pub(crate) fn validate_agent_name(name: &str) -> Result<(), AuthorizationError> 
     if name.trim().is_empty() || matches!(name, "." | "..") {
         return Err(AuthorizationError::InvalidParameter("agent_name"));
     }
-    if name.chars().count() > AGENT_NAME_MAX_CHARACTERS {
+    if name.chars().count() > AGENT_NAME_MAX_CHARS {
         return Err(AuthorizationError::AgentNameTooLong);
     }
     Ok(())
@@ -589,7 +589,6 @@ pub(crate) fn refuse_id_shaped_agent_name(name: &str) -> Result<(), Authorizatio
     Ok(())
 }
 
-const AGENT_NAME_MAX_CHARACTERS: usize = 100;
 const CODE_LIFETIME_MILLIS: i64 = 300_000;
 
 #[derive(Clone, Debug, TypedBuilder)]

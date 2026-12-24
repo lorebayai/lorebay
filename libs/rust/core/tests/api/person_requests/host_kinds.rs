@@ -6,21 +6,21 @@ use std::time::{Duration, SystemTime};
 use chrono::Utc;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AgentDepartureInput, AgentListFactsRequest, AgentMembershipEffect, AllowAll,
-    Allowance, ApprovalValue, ApproveRequestOutcome, AskHostRequest, AskQuestionOption,
-    AskedRequest, CallContext, CallTarget, Caller, CallerError, CallerPolicy, CancelTaskInput,
-    CreatedTask, DecisionRequiredParts, HostReason, HostRequestKind, HostRequestWords, HostTarget,
-    KindDecision, KindDecisionAsk, KindDetails, KindOperation, KindReadAsk, LibraryState,
-    PageOptions, PersonRequestError, PersonRequestFilters, PersonRequestListItem,
-    PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind, RequestAnswer, RequestApproval,
-    RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceRole, TaskCancelReason, TaskGroup,
-    TaskGroupQuery, TaskState, WaitingRequestFilters, Write, WriteOperation, add_space_member,
-    answer_request, approve_request, approve_request_in_namespace, archive_space, ask_request,
-    cancel_task, decline_request, end_agent_work, list_arrivals, list_person_requests,
-    list_task_groups, list_waiting_requests, load_agent_list_facts, lock_tenant_for_person_change,
-    preview_agent_departure, preview_person_departure, read_person_request,
-    read_person_request_by_id, read_task_by_id, record_agent_call, remove_agent,
-    withdraw_host_request, withdraw_person_request,
+    ActorChannel, AgentDepartureInput, AgentListFactsRequest, AgentMembershipEffect,
+    AgentMembershipError, AllowAll, Allowance, ApprovalValue, ApproveRequestOutcome,
+    AskHostRequest, AskQuestionOption, AskedRequest, CallContext, CallTarget, Caller, CallerError,
+    CallerPolicy, CancelTaskInput, CreatedTask, DecisionRequiredParts, HostReason, HostRequestKind,
+    HostRequestWords, HostTarget, KindDecision, KindDecisionAsk, KindDetails, KindOperation,
+    KindReadAsk, LibraryState, PageOptions, PersonRequestError, PersonRequestFilters,
+    PersonRequestListItem, PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind,
+    RequestAnswer, RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceRole,
+    TaskCancelReason, TaskGroup, TaskGroupQuery, TaskState, TaskTextError, WaitingRequestFilters,
+    Write, WriteOperation, add_space_member, answer_request, approve_request,
+    approve_request_in_namespace, archive_space, ask_request, cancel_task, decline_request,
+    end_agent_work, list_arrivals, list_person_requests, list_task_groups, list_waiting_requests,
+    load_agent_list_facts, lock_tenant_for_person_change, preview_agent_departure,
+    preview_person_departure, read_person_request, read_person_request_by_id, read_task_by_id,
+    record_agent_call, remove_agent, withdraw_host_request, withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, TransactionTrait};
@@ -1345,6 +1345,44 @@ async fn disconnects(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .await?;
     assert_withdrawn_alone(fixture, &state, &gone, &kept).await
+}
+
+#[tokio::test]
+async fn end_agent_work_refuses_reason_over_task_reason_limit() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let departure = AgentDepartureInput {
+            agent_id: fixture.agent.agent().unwrap().into(),
+            space_id: None,
+            cause: "agent_disconnected".into(),
+            reason: "r".repeat(2_001),
+            actor_id: None,
+            now: lorebay_types::now_millis().unwrap(),
+            membership: AgentMembershipEffect::Remove,
+        };
+
+        let refused = fixture
+            .state
+            .run_write(async |write| {
+                let operation = WriteOperation::DisconnectAgent;
+                write
+                    .begin_operation(&fixture.person, operation, CallTarget::None)
+                    .await??;
+                end_agent_work(write, TENANT_ID, &departure).await?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await
+            .unwrap_err();
+
+        let Some(AgentMembershipError::Internal(cause)) = refused.downcast_ref() else {
+            panic!("{refused:?}");
+        };
+        assert!(matches!(
+            cause.downcast_ref(),
+            Some(TaskTextError::TooLong(2_000))
+        ));
+    })
+    .await;
 }
 
 #[tokio::test]
