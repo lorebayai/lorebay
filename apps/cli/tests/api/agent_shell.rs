@@ -1018,7 +1018,7 @@ async fn agent_shell_refuses_broken_pointer() {
         "--json",
     ];
     let base_cmd = json!(["true"]);
-    // A command that answers, so only the second tool's session can refuse its row.
+    // A command that answers, so only the second tool's session can refuse those rows.
     let answer = json!({"session": "s", "access_token": "t", "agent_id": Uuid::now_v7()});
     let answering = json!(["echo", answer.to_string()]);
     let rows: Vec<Vec<(String, String)>> = vec![
@@ -1028,7 +1028,7 @@ async fn agent_shell_refuses_broken_pointer() {
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":"127.0.0.1/mcp/team","session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "other".into())],
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":base_cmd}).to_string())],
-        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into()), ("CODEX_SESSION_ID".into(), "c".into())],
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into()), ("CODEX_SESSION_ID".into(), "c".into())],
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into()), ("ANTIGRAVITY_ROOT_CONVERSATION_ID".into(), "a".into())],
     ];
     for mut env in rows {
@@ -1343,7 +1343,9 @@ fn break_codex_pointer(
     let mut env = codex_shell(session);
     match row {
         Broken::AntigravitySessionToo => {
-            env.push(("ANTIGRAVITY_ROOT_CONVERSATION_ID".into(), session.into()));
+            // Another conversation's ID: one naming this file refuses it as another tool's.
+            let conversation = Uuid::now_v7().to_string();
+            env.push(("ANTIGRAVITY_ROOT_CONVERSATION_ID".into(), conversation));
         }
         Broken::ClaudeSessionToo => env.push(("CLAUDE_CODE_SESSION_ID".into(), session.into())),
         Broken::ClaudeTool => {
