@@ -39,6 +39,10 @@
   text-decoration: none;
 }
 
+.waitingRow > :last-child {
+  margin-inline-start: auto;
+}
+
 @media (hover: hover) {
   .waitingRow:hover {
     background: var(--color-surface-hover);

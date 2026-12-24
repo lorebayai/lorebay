@@ -1276,7 +1276,8 @@ export function OverviewWidgetFrame({
         seeAll={preview ? undefined : data.data.seeAll}
       />
     );
-  if (!preview && data.type === "deadlines" && data.records.length)
+  // The timeline keeps its date axis behind a loading or failed state, so the plain frame draws those.
+  if (!preview && !pending && data.type === "deadlines" && data.records.length)
     return (
       <Deadlines
         {...frame}
@@ -1284,7 +1285,6 @@ export function OverviewWidgetFrame({
         viewer={data.viewer}
         viewerId={data.viewerId}
         records={data.records}
-        state={pending}
         onTitleOpen={title}
         seeAll={title && { onClick: title }}
       />
@@ -1324,7 +1324,7 @@ export function OverviewWidgetFrame({
           : undefined
       }
     >
-      {widget.empty ? undefined : body}
+      {widget.empty || widget.loading ? undefined : body}
     </WidgetFrame>
   );
 }
