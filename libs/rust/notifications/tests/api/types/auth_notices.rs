@@ -1403,7 +1403,8 @@ async fn agent_inbox(db: &TestDatabase, harness: &InboxHarness, events: &[Event]
         rows.iter()
             .filter(|row| row.type_key == "agents.disconnected")
             .count(),
-        2
+        1,
+        "only a disconnect someone else made is news to the sponsor"
     );
     assert_eq!(
         rows.iter()
@@ -1434,8 +1435,8 @@ async fn agent_inbox(db: &TestDatabase, harness: &InboxHarness, events: &[Event]
         list_deliveries(db.database.connection(), harness.account)
             .await?
             .len(),
-        5,
-        "new sign-ins, an own disconnect receipt and a cut-off sign-in create email intents"
+        4,
+        "new sign-ins and a cut-off sign-in create email intents"
     );
     Ok(())
 }

@@ -11,20 +11,31 @@ use super::{
     TaskNames, TypeHandler, UpdateKind, moments,
 };
 
+pub(crate) const SPACES_ADDED: &str = "spaces.added";
 pub(crate) const SPACES_REMOVED: &str = "spaces.removed";
 
-pub(super) fn types() -> [NotificationType; 3] {
+const GOAL_KEY: &str = "goal_key";
+const PERSON_ID: &str = "person_id";
+const ROLE: &str = "role";
+
+pub(super) fn types() -> [NotificationType; 4] {
     [
-        ("spaces.added", &["member.added"][..], SpaceNotice::Added),
+        (SPACES_ADDED, &["member.added"][..], SpaceNotice::Added),
         (
             SPACES_REMOVED,
             &["member.removed"][..],
             SpaceNotice::Removed,
         ),
+        // One type may claim a moment, so this one tells a new Viewer too.
         (
             "spaces.joined_through_reach",
             &["member.joined", "member.changed"][..],
-            SpaceNotice::JoinedThroughReach,
+            SpaceNotice::Changed,
+        ),
+        (
+            "spaces.goals_received",
+            &["goal.owner_changed"][..],
+            SpaceNotice::GoalsReceived,
         ),
     ]
     .map(|(key, moments, notice)| {
@@ -47,21 +58,33 @@ pub(super) fn types() -> [NotificationType; 3] {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SpaceNotice {
     Added,
-    JoinedThroughReach,
+    Changed,
+    GoalsReceived,
     Removed,
 }
 
 impl TypeHandler for SpaceNotice {
     fn fields(&self, event: &Event) -> Option<Fields> {
-        if *self == Self::JoinedThroughReach
-            && event.metadata.get("reach") != Some(&Value::Bool(true))
-        {
-            return None;
+        let made_viewer = event.metadata.get(ROLE).and_then(Value::as_str) == Some("viewer");
+        let reach = event.metadata.get("reach") == Some(&Value::Bool(true));
+        // Only a role that stopped the last owner holding a goal is news of a new Viewer.
+        let passed = event.metadata.get("cause").and_then(Value::as_str) == Some("role_changed");
+        match self {
+            Self::Changed if !made_viewer && !reach => return None,
+            Self::GoalsReceived if !passed => return None,
+            _ => {}
         }
         let mut fields = BTreeMap::from([
             (SPACE_ID.into(), json!(event.refs.space_id?)),
             (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),
         ]);
+        if made_viewer {
+            fields.insert(ROLE.into(), json!("viewer"));
+        }
+        if *self == Self::GoalsReceived {
+            fields.insert(PERSON_ID.into(), event.metadata.get("from")?.clone());
+            fields.insert(GOAL_KEY.into(), event.metadata.get("key")?.clone());
+        }
         if *self == Self::Removed {
             let canceled = value_keys(event.metadata.get(moments::CANCELED_TASKS));
             fields.insert(moments::CANCELED_TASKS.into(), json!(canceled));
@@ -76,7 +99,7 @@ impl TypeHandler for SpaceNotice {
             Self::Added => {
                 (person.is_some() && person == moments::actor_person(event)).then(BTreeSet::new)
             }
-            Self::JoinedThroughReach => None,
+            Self::Changed | Self::GoalsReceived => None,
             Self::Removed => Some(person.into_iter().collect()),
         }
     }
@@ -90,10 +113,7 @@ impl TypeHandler for SpaceNotice {
         let actor = context.name(actor_id);
         match self {
             Self::Added => {
-                let words = match actor {
-                    Some(actor) => format!("You were added to {space} by {actor}"),
-                    None => format!("You were added to {space}"),
-                };
+                let words = added_to(&[space], actor);
                 let action = Action {
                     sentence: format!("Open {space} in Lorebay."),
                     link: context.space_page(space_id, "", format!("Open {space}")),
@@ -113,7 +133,31 @@ impl TypeHandler for SpaceNotice {
                     Action::button(context.home_link()),
                 ))
             }
-            Self::JoinedThroughReach => Some(RenderedText::sentence(
+            Self::GoalsReceived => {
+                let person = context
+                    .name(fields.uuid(PERSON_ID))
+                    .unwrap_or("A former member");
+                let goal = fields.text(GOAL_KEY)?;
+                Some(RenderedText::sentence(
+                    format!("{person} became a Viewer of {space}: {goal} passed to you"),
+                    Action::button(context.space_page(space_id, "", format!("Open {space}"))),
+                ))
+            }
+            Self::Changed if fields.0.get(ROLE).is_some_and(|role| !role.is_null()) => {
+                if fields.text(ROLE) != Some("viewer") {
+                    return None;
+                }
+                let words = match actor {
+                    Some(actor) => format!("You were made a Viewer of {space} by {actor}"),
+                    None => format!("You were made a Viewer of {space}"),
+                };
+                let action = Action {
+                    sentence: format!("Open {space} in Lorebay."),
+                    link: context.space_page(space_id, "", format!("Open {space}")),
+                };
+                Some(RenderedText::sentence(words, Some(action)))
+            }
+            Self::Changed => Some(RenderedText::sentence(
                 format!(
                     "{} joined {space} as an Owner through reach into every space",
                     actor.unwrap_or("Someone")
@@ -121,6 +165,29 @@ impl TypeHandler for SpaceNotice {
                 Action::button(context.space_page(space_id, "", format!("Open {space}"))),
             )),
         }
+    }
+}
+
+/// An ID and its current display name.
+pub(crate) type Named<'a> = (Uuid, &'a str);
+
+/// The space a row names and, where the row has one, the person who acted.
+pub(crate) fn addition<'a>(
+    fields: &Fields,
+    context: &'a RenderContext,
+) -> Option<(Named<'a>, Option<Named<'a>>)> {
+    let space = fields.uuid(SPACE_ID)?;
+    let actor = fields.optional_uuid(ACTOR_PERSON_ID).flatten();
+    let actor = actor.and_then(|id| Some((id, context.name(Some(id))?)));
+    Some(((space, context.name(Some(space))?), actor))
+}
+
+/// One sentence for every space the reader was added to.
+pub(crate) fn added_to(spaces: &[&str], actor: Option<&str>) -> String {
+    let words = format!("You were added to {}", join_keys(spaces));
+    match actor {
+        Some(actor) => format!("{words} by {actor}"),
+        None => words,
     }
 }
 

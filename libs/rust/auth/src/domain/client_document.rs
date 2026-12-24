@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 
 use lorebay_http::RateLimitReservation;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{Bases, unix_millis};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveEnum, DatabaseTransaction, DeriveActiveEnum, EnumIter, Set};
@@ -27,7 +28,7 @@ use crate::rate_limit::{
     DOCUMENT_ACCOUNT_PREFIX, DOCUMENT_HOST_PREFIX, FixedRateLimit, RateLimitError,
 };
 use crate::repository::OAuthClientRepository;
-use crate::{AuthState, ClientDocumentFetchError};
+use crate::{AuthState, ClientDocumentFetchError, messages};
 
 /// Why an app that identifies by a document can't connect.
 #[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
@@ -54,27 +55,32 @@ impl AppRefusal {
         self.to_value()
     }
 
-    pub(crate) fn sentence(self, host: Option<&str>) -> String {
-        let site = host.unwrap_or("the app's site");
-        let fault = match self {
-            Self::Address => "Lorebay can't use this app's address.".to_owned(),
-            Self::ClientIdMismatch => {
-                format!("The app details at {site} belong to another address.")
-            }
-            Self::InvalidDocument => format!("Lorebay can't use the app details at {site}."),
-            Self::RedirectUriNotListed => {
-                format!("The app details at {site} don't list where this sign-in would return.")
-            }
-            Self::Response => format!("{site} didn't answer with the app's details."),
-            Self::TooLarge => format!("The app details at {site} are too large."),
-            Self::Unreachable => {
-                return format!(
-                    "Lorebay couldn't reach {site}. \
-                     Try again in a few minutes, or ask your server's administrator."
-                );
-            }
+    pub(crate) fn message(self, host: Option<&str>) -> Message {
+        let Some(host) = host else {
+            return message!(messages, "sign-in-app-refused-address");
         };
-        format!("{fault} Tell the people who make the app.")
+        let site = MessageValue::Text(host.to_owned());
+        match self {
+            Self::Address => message!(messages, "sign-in-app-refused-address"),
+            Self::ClientIdMismatch => message!(
+                messages,
+                "sign-in-app-refused-client-id-mismatch",
+                host = site
+            ),
+            Self::InvalidDocument => message!(
+                messages,
+                "sign-in-app-refused-invalid-document",
+                host = site
+            ),
+            Self::RedirectUriNotListed => message!(
+                messages,
+                "sign-in-app-refused-redirect-uri-not-listed",
+                host = site
+            ),
+            Self::Response => message!(messages, "sign-in-app-refused-response", host = site),
+            Self::TooLarge => message!(messages, "sign-in-app-refused-too-large", host = site),
+            Self::Unreachable => message!(messages, "sign-in-app-refused-unreachable", host = site),
+        }
     }
 }
 

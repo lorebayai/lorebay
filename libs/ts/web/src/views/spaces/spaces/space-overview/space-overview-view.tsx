@@ -93,6 +93,10 @@ export type SpaceOverviewViewProps = {
   spaceBanner?: ReactNode;
   setupCardLine?: ReactNode;
   setupInvite?: { href: string; showInPeopleCount: boolean };
+  /** Stands directly above the card, and only with it, in place of `waiting`'s own line. */
+  waitingLine?: { count: number } & (
+    { href: string; onOpen?: never } | { href?: never; onOpen: () => void }
+  );
   onDismissSetup?: () => void;
   sample?: {
     title: string;
@@ -295,10 +299,10 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   );
   const next = useRef<HTMLDivElement>(null);
   // The card leaves with the button that had focus, so the page takes it.
-  const keepFocus = useCallback((card: HTMLDivElement | null) => {
-    if (!card) return;
+  const keepFocus = useCallback((part: HTMLElement | null) => {
+    if (!part) return;
     return () => {
-      if (card.contains(document.activeElement))
+      if (part.contains(document.activeElement))
         next.current?.focus({ preventScroll: true });
     };
   }, []);
@@ -406,29 +410,28 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     </div>
   );
   const setupMenu = setup &&
+    !editing &&
     lead &&
     isReleased("suggestions", navigation.released) &&
     props.onDismissSetup && (
-      <Menu presentation={props.phone ? "sheet" : undefined}>
-        <MenuTrigger
-          render={
-            <IconButton icon={Ellipsis} label="Space menu" size="touch" />
-          }
-        />
-        <MenuContent aria-label="Space menu">
-          <MenuItem
-            onSelect={() => {
-              props.onDismissSetup?.();
-              requestAnimationFrame(() =>
-                next.current?.focus({ preventScroll: true }),
-              );
-            }}
-          >
-            Dismiss for everyone
-          </MenuItem>
-        </MenuContent>
-      </Menu>
+      // The menu leaves with the card, once the server has answered.
+      <span className={css.menuFocus} ref={keepFocus}>
+        <Menu presentation={props.phone ? "sheet" : undefined}>
+          <MenuTrigger
+            render={
+              <IconButton icon={Ellipsis} label="Space menu" size="touch" />
+            }
+          />
+          <MenuContent aria-label="Space menu">
+            <MenuItem onSelect={props.onDismissSetup}>
+              Dismiss for everyone
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      </span>
     );
+  const line = props.waitingLine;
+  const lineHref = line?.href;
   const heading = (
     <OverviewHeading
       title={props.title}
@@ -486,6 +489,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             props.suggestion}
           {props.footer}
           {!editing &&
+            !line &&
             waiting &&
             !waiting.inLayout &&
             !waiting.outcome &&
@@ -502,7 +506,26 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                 </Link>
               </p>
             )}
-          {!editing && !waiting?.inLayout && setup}
+          {!editing && setup && line && (
+            <p className={css.waitingLine} ref={keepFocus}>
+              {line.count} waiting on you ·{" "}
+              {lineHref ? (
+                <Link
+                  href={lineHref}
+                  onClick={(event) => {
+                    followRouteLink(event, lineHref, navigation.onNavigate);
+                  }}
+                >
+                  Open
+                </Link>
+              ) : (
+                <Link render={<button type="button" />} onClick={line.onOpen}>
+                  Open
+                </Link>
+              )}
+            </p>
+          )}
+          {!editing && setup}
           {props.sample && (
             <WidgetFrame title="Sample" icon={Tag} size="L">
               <Rows
@@ -546,15 +569,12 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         };
         return item.kind === "waiting" && waiting?.inLayout && !isEditing ? (
           <div ref={setWaitingAnchor}>
-            {
-              <OverviewWidgetFrame
-                widget={widget}
-                frame={frame}
-                phone={props.phone}
-                navigation={navigation}
-              />
-            }
-            {setup}
+            <OverviewWidgetFrame
+              widget={widget}
+              frame={frame}
+              phone={props.phone}
+              navigation={navigation}
+            />
           </div>
         ) : (
           <OverviewWidgetFrame

@@ -18,7 +18,7 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_relay_item::RelayItemRows;
 use crate::{
     Category, Choice, EmailClass, EmailPace, EmailRule, EventPolicy, NotificationClass,
-    NotificationPreferences, NotificationType, NotifierCapabilities, RelayCopy,
+    NotificationPreferences, NotificationType, NotifierCapabilities, RelayCopy, UpdateKind,
 };
 
 use super::{Kept, PreparedUpdate, Recipient};
@@ -40,6 +40,8 @@ pub(super) struct DeliveryEffects {
     pub(super) category: Option<Category>,
     pub(super) pace: Option<EmailPace>,
     pub(super) relay: RelayCopy,
+    /// Whether this moment's policy is a security notice.
+    pub(super) security: bool,
     class: EmailClass,
 }
 
@@ -79,6 +81,8 @@ impl DeliveryEffects {
             category,
             pace: pace.filter(|pace| *pace != EmailPace::Gathered),
             relay,
+            security: policy.class == NotificationClass::Security
+                || policy.update_kind == Some(UpdateKind::Security),
             class,
         }
     }
