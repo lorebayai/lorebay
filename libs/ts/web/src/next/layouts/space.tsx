@@ -14,6 +14,7 @@ import { directorySpace } from "../pages/namespace-projection";
 import { redirectToCurrentSpace } from "../pages/space-page";
 import { withAreas } from "../messages";
 import { DrawnNamespace } from "./current-namespace";
+import { MovedAddress } from "./moved-address";
 import { SpaceMoved } from "./space-moved";
 import { SpacePanel } from "./space-panel";
 
@@ -79,6 +80,7 @@ async function SpaceLayout({
       ) : (
         <SpacePanel panel={panel}>{children}</SpacePanel>
       )}
+      <MovedAddress moved={read !== undefined && "moved" in read.record} />
     </>
   );
 }

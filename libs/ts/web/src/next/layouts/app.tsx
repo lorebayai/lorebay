@@ -32,6 +32,7 @@ import { saveSingleKeyShortcutsAction, signOutAction } from "../actions/shell";
 import NotFoundPage from "../not-found";
 import { withAreas } from "../messages";
 import FrameRoute from "./frame-route";
+import { MovedAddress } from "./moved-address";
 
 async function AppLayout({
   children,
@@ -90,7 +91,7 @@ async function AppLayout({
       />
     );
 
-  const { frame, namespace, reader } = result;
+  const { frame, namespace, reader, moved } = result;
   const { id, slug, kind, permissions } = namespace;
   const fill = host.slots.pageBanner;
   const discovery = fill ? await readDiscovery() : undefined;
@@ -116,6 +117,7 @@ async function AppLayout({
       panel={panel}
     >
       {children}
+      <MovedAddress moved={moved} />
     </FrameRoute>
   );
 }
@@ -147,8 +149,13 @@ async function readAppFrame(
       redirectWithPageQuery(host.bases.web, selection.address, address);
     if (selection.kind === "unknown") return { scopeDenied: true };
   }
-  const [frame, namespace] = await Promise.all([readFrame(), pageNamespace()]);
-  return { frame, namespace, reader: viewer.userId };
+  const [frame, namespace, resolution] = await Promise.all([
+    readFrame(),
+    pageNamespace(),
+    readNamespaceResolution(),
+  ]);
+  const moved = resolution.kind === "current" && resolution.moved === true;
+  return { frame, namespace, reader: viewer.userId, moved };
 }
 
 export default withAreas(["agents", "catchUp"], AppLayout);

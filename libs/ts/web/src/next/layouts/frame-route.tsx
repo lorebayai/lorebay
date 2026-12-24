@@ -280,9 +280,18 @@ export default function FrameRoute({
         ).href
       : undefined;
   const openSpace = match?.params.space;
-  const currentSpace = spaceAddress
+  const listed = spaceAddress
     ? frame.spaces.find(({ href }) => href === spaceAddress)
     : undefined;
+  // A tab can outlast its space's address; losing the space remounts the page and drops typed text.
+  const [kept, setKept] = useState<{ href: string; id: string }>();
+  if (listed && (kept?.href !== listed.href || kept.id !== listed.id))
+    setKept({ href: listed.href, id: listed.id });
+  const currentSpace =
+    listed ??
+    (kept?.href === spaceAddress
+      ? frame.spaces.find(({ id }) => id === kept?.id)
+      : undefined);
   const spaceId = currentSpace?.id;
   const rail = Object.keys(routes)
     .filter(isRouteId)
