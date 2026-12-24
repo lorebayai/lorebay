@@ -1933,7 +1933,7 @@ fn rule_refusal(code: &'static str, sentence: String) -> PersonalContextError {
     PersonalContextError::Caller(CallerError::Refused(Refusal {
         kind: RefusalKind::Rule,
         code,
-        sentence,
+        sentence: sentence.into(),
         members: Default::default(),
     }))
 }

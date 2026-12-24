@@ -90,6 +90,8 @@ export type MyAgentsClientProps = {
   connect?: Connect;
   /** Opens the connect steps on arrival, for the space `initialJoin` holds. */
   openConnect?: boolean;
+  /** The org has a space the person, in none, may join. */
+  openSpaces?: boolean;
   otherNamespaces: readonly { slug: string; name: string; count: number }[];
   permissions: readonly string[];
   myAgentsBand?: ReactNode;
@@ -133,6 +135,7 @@ function MyAgentsClientInNamespace({
   initialJoin,
   connect,
   openConnect = false,
+  openSpaces = false,
   otherNamespaces,
   permissions,
   myAgentsBand,
@@ -341,7 +344,8 @@ function MyAgentsClientInNamespace({
     namespace: { slug: namespace.slug, name: namespace.name },
     memberSpaces,
     initialJoin,
-    initialView: openConnect ? "connect" : "prompt",
+    initialView:
+      openConnect && initialJoin?.connectedTool === null ? "connect" : "prompt",
     webBase,
     flowOpen: selection?.kind === "join",
     check: connectCheck,
@@ -368,11 +372,6 @@ function MyAgentsClientInNamespace({
   const viewerOnly =
     memberSpaces.length > 0 &&
     memberSpaces.every(({ role }) => role === "viewer");
-  const agentViewReleased = isReleased(
-    "agent_view",
-    frameContext.frame.released,
-  );
-  const canBringBack = !viewerOnly && agentViewReleased;
 
   const formatOptions = {
     nowMs: roster.nowMs,
@@ -417,10 +416,12 @@ function MyAgentsClientInNamespace({
       {
         ...mapped.record,
         historyLine: mapped.historyLine,
-        ...(canBringBack
+        // The join prompt, with the connect step while no tool is live, brings it back.
+        ...(!viewerOnly && join
           ? {
               bringBack: () => {
-                openAgentPage(mapped.record.name);
+                openJoin(join.connected ? "prompt" : "connect");
+                setSelection({ kind: "join" });
               },
             }
           : {}),
@@ -720,9 +721,13 @@ function MyAgentsClientInNamespace({
           : undefined
       }
       empty={{
-        createSpaceHref: canCreateSpace
-          ? basedRouteHref(webBase, "namespace", { namespace: namespace.slug })
-          : undefined,
+        createSpaceHref:
+          canCreateSpace || openSpaces
+            ? basedRouteHref(webBase, "namespace", {
+                namespace: namespace.slug,
+              })
+            : undefined,
+        openSpaces: openSpaces ? namespace.name : undefined,
         connect: connect && (
           <ConnectAi
             data={connect}

@@ -5,6 +5,7 @@ import { getLocale } from "next-intl/server";
 
 import {
   disconnectAgent,
+  removeAgentFromSpace,
   disconnectSignIn,
   getAgentPrompt,
   listAgents,
@@ -47,10 +48,16 @@ export type DisconnectSignInActionValue = AgentControlResponse & {
   >;
 };
 
-async function resolvePreviewTaskDetails(
+async function resolvePreviewTaskDetails<
+  Preview extends Pick<DisconnectedAgentResponse, "effects">,
+>(
   namespace: string,
-  response: DisconnectedAgentResponse,
-): Promise<DisconnectActionValue> {
+  response: Preview,
+): Promise<
+  Preview & {
+    taskDetails?: Readonly<Record<string, DisconnectTaskDetail>>;
+  }
+> {
   if (!response.effects) return response;
   const previewRefs = [
     ...response.effects.canceled_task_keys.slice(0, 5),
@@ -224,6 +231,37 @@ export async function disconnectAgentAction(
       } catch {
         return detailed;
       }
+    },
+  );
+}
+
+const removeFromSpaceSchema = z.strictObject({
+  // A renamed org's slug can pass to another; the ID stays this one.
+  namespace: z.uuid(),
+  space: z.string().min(1),
+  agent: z.string().min(1),
+  sponsor: z.string().min(1).optional(),
+  confirm: z.boolean(),
+  idempotencyKey: z.uuidv7(),
+});
+
+export async function removeAgentFromSpaceAction(
+  input: z.input<typeof removeFromSpaceSchema>,
+) {
+  const checked = removeFromSpaceSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" } as const;
+  const { idempotencyKey, ...payload } = checked.data;
+  return runGatedAgentAction(
+    payload.namespace,
+    [{ surface: "agent_view", entryId: "agent" }],
+    "Couldn’t remove the agent. Try again.",
+    async () => {
+      const response = await call(removeAgentFromSpace, payload, {
+        idempotencyKey,
+      });
+      return payload.confirm
+        ? response
+        : resolvePreviewTaskDetails(payload.namespace, response);
     },
   );
 }

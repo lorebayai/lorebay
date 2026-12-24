@@ -1,16 +1,27 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use anyhow::Result;
+use axum::http::{Method, StatusCode};
 use chrono::Utc;
 use lorebay_auth::{
-    AccountInbound, AccountPersonState, account_address_in, account_people_in, delete_account,
-    delete_org_tenant, person_identities_in, tenant_kind_in,
+    AccountInbound, AccountPersonState, Config, DatabaseAccounts, NewSetupLink, OrgRole,
+    SETUP_LINK_LIFETIME, account_address_in, account_language_in, account_people_in,
+    create_setup_link, delete_account, delete_org_tenant, person_identities_in, tenant_kind_in,
 };
 use lorebay_core::{TenantKind, remove_person};
 use lorebay_database::begin_read;
+use lorebay_messages::Locale;
+use lorebay_types::{Released, Secret, Surface};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use serde_json::json;
 use uuid::Uuid;
 
-use super::helpers::{AuthHarness, past_org_id, person_id_in, with_database};
+use super::helpers::{
+    AuthHarness, auth_request_with_headers, default_bases, past_org_id, person_id_in,
+    response_json, with_database,
+};
 
 #[tokio::test]
 async fn account_people_read_marks_removed_person_and_deleting_tenant() -> Result<()> {
@@ -100,6 +111,79 @@ async fn account_address_read_returns_verified_state() -> Result<()> {
         for account in [alice, Uuid::now_v7()] {
             assert!(account_address_in(&tx, account).await?.is_none());
         }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn sign_up_keeps_detected_language() -> Result<()> {
+    with_database(async |db| {
+        let org = past_org_id(2);
+        let mut h = AuthHarness::open_with(db, None, default_bases()?, None, Some(org)).await?;
+        h.create_org(org, "db-team").await?;
+        let accounts = Arc::new(DatabaseAccounts::default());
+        Arc::get_mut(&mut h.parts).unwrap().insert(accounts.clone());
+        let config = Config::builder().hash_key(Secret::from("0".repeat(64)));
+        h.configure(config.build(), accounts, vec![]).await?;
+        let released = Released::builder().surfaces(HashSet::from([Surface("sign_in")]));
+        let auth = h.with_released(&h.state, released.build())?;
+
+        for (username, asked, detected) in [
+            ("ada", Some("en-GB"), Some(Locale::ENGLISH)),
+            ("bob", None, None),
+        ] {
+            let offer = NewSetupLink::builder().tenant_id(org).role(OrgRole::Member);
+            let offer = offer.lifetime(SETUP_LINK_LIFETIME).build();
+            let body = json!({
+                "code": create_setup_link(&auth, offer).await?.code, "username": username,
+                "email": format!("{username}@example.com"), "name": username,
+                "password": "café station password", "time_zone": "Asia/Seoul"
+            });
+            let device = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+            let mut headers = vec![("lorebay-device", device)];
+            headers.extend(asked.map(|value| ("accept-language", value)));
+            let request = (Method::POST, "/me/account");
+            let created = auth_request_with_headers(&auth, request, body, None, &headers).await?;
+            response_json(created, StatusCode::CREATED).await?;
+
+            let account = h.account_id_from_records(&h.personal_tenant(username).await?.id)?;
+            let kept = account_language_in(h.state.database.connection(), account).await?;
+            assert_eq!(
+                (kept.language, kept.language_detected),
+                (None, detected),
+                "{username}"
+            );
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn account_language_reads_live_and_deleted_accounts() -> Result<()> {
+    with_database(async |db| {
+        let h = AuthHarness::with_people(db, &["alice"]).await?;
+        let state = &h.state;
+        let alice = h.account_id_from_records(&h.personal_tenant("alice").await?.id)?;
+        let tx = state.database.begin_write().await?;
+        let stored = Query::update()
+            .table(Alias::new("account"))
+            .value(Alias::new("language"), "en")
+            .value(Alias::new("language_detected"), "zz")
+            .and_where(Expr::col(Alias::new("id")).eq(alice))
+            .to_owned();
+        tx.execute(&stored).await?;
+        state.database.commit_write(tx).await?;
+
+        let connection = state.database.connection();
+        let live = account_language_in(connection, alice).await?;
+        assert_eq!(
+            (live.language, live.language_detected),
+            (Some(Locale::ENGLISH), None)
+        );
+        delete_account(state, alice).await?;
+        assert_eq!(account_language_in(connection, alice).await?, live);
         Ok(())
     })
     .await

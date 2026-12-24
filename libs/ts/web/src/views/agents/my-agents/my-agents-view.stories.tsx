@@ -266,6 +266,25 @@ export const ConnectYourAiPhone: Story = {
   args: { mode: "empty-account", phone: true, connect: connectCard(true) },
   name: "Connect your AI on a phone",
 };
+export const ASpaceToJoin: Story = {
+  ...story("empty-account"),
+  args: {
+    mode: "empty-account",
+    connect: connectCard(false),
+    openSpaces: world.org.name,
+  },
+  name: "A space to join",
+};
+export const ASpaceToJoinPhone: Story = {
+  ...story("empty-account", true),
+  args: {
+    mode: "empty-account",
+    phone: true,
+    connect: connectCard(true),
+    openSpaces: world.org.name,
+  },
+  name: "A space to join on a phone",
+};
 export const RecentlyDisconnected: Story = {
   ...story("disconnected"),
   name: "Recently disconnected",

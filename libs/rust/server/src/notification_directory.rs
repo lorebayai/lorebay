@@ -7,10 +7,10 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountEmailLookup as AuthEmailLookup, AccountEmailRead as AuthEmailRead,
-    AccountEmailState as AuthEmailState, account_email_states_in, account_time_zones_in,
-    agent_names_in, deleting_accounts_in, notification_accounts_in, notification_tenant_links_in,
-    person_identities_in, personal_namespaces_in, personal_tenants_in,
-    previous_account_addresses_in, sign_in_names_in,
+    AccountEmailState as AuthEmailState, account_email_states_in, account_languages_in,
+    account_time_zones_in, agent_names_in, deleting_accounts_in, notification_accounts_in,
+    notification_tenant_links_in, person_identities_in, personal_namespaces_in,
+    personal_tenants_in, previous_account_addresses_in, sign_in_names_in,
 };
 use lorebay_core::{
     Caller, CallerPolicy, FactsReader, IdenticalQuestionAsk, NotificationObjectKind,
@@ -20,6 +20,7 @@ use lorebay_core::{
     read_comment_notifications_in, read_notifications_in, request_notifications_in, space_paths_in,
 };
 use lorebay_database::{Database, begin_read};
+use lorebay_messages::AccountLanguage;
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, CommentNoticeFacts, CurrentNotification, EmailLookup,
     IdenticalAsk, NotificationCandidate, NotificationFacts, NotificationReadKind,
@@ -196,6 +197,13 @@ impl RecipientDirectory for ServerNotificationDirectory {
         a: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
         Box::pin(async move { Ok(account_time_zones_in(tx, a).await?) })
+    }
+
+    fn languages<'a>(
+        &'a self,
+        a: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountLanguage>>> {
+        Box::pin(async move { Ok(account_languages_in(self.db(), a).await?) })
     }
 
     fn email_accounts<'a>(
