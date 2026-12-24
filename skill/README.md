@@ -1,39 +1,41 @@
 # Lorebay skill
 
-Lorebay's plugin and agent skill (`lorebay/`) teach coding agents to record
-work, files, evidence, reviews and proposals in a Lorebay space. It targets
-Claude Code 2.1.347 or Codex 0.177.4 (or newer), and
-[Antigravity](../docs/antigravity.md), with Python 3.11+ on `PATH`.
+Lorebay's plugin and agent skill (`lorebay/`) teach coding agents to record work, files,
+evidence, reviews and proposals in a Lorebay space. It targets Claude Code 2.1.347 or
+Codex 0.177.4 (or newer), and [Antigravity](../docs/antigravity.md), with Python 3.11+ on
+`PATH`.
 
 ## Usage
 
-Install the CLI and sign in with `lorebay login --device --server <url>`; see
-the [root README](../README.md#getting-started) and
-[apps/cli/README.md](../apps/cli/README.md). Install the plugin from this
-repo's marketplace at the server's release tag (`v0.1.4`) or `main`; a server
-built with `LOREBAY_SOURCE_REF=<ref>` names that ref. `<url>` is the server's
-HTTPS origin, such as `https://lorebay.example.com:8443` (OAuth rejects
-`http://` outside `localhost`, `127.0.0.1` and `::1`). `<mcp>` is your
-namespace's MCP address from Lorebay's connect step, or `bases.mcp` in
-`curl <url>/v1/discovery` plus `/` and your namespace slug.
+Connecting a tool needs no plugin: the message on Lorebay's Agents page adds only the
+connection. The plugin is a separate choice: it adds the skill, the `/lorebay:` commands
+and the hooks described below. For it, install the CLI and sign in with
+`lorebay login --device --server <url>`; see the [root
+README](../README.md#getting-started) and [apps/cli/README.md](../apps/cli/README.md).
+Install the plugin from this repo's marketplace at the server's release tag (`v0.1.4`) or
+`main`; a server built with `LOREBAY_SOURCE_REF=<ref>` names that ref. `<url>` is the
+server's HTTPS origin, such as `https://lorebay.example.com:8443` (OAuth rejects `http://`
+outside `localhost`, `127.0.0.1` and `::1`). `<mcp>` is your namespace's MCP address from
+Lorebay's connect step, or `bases.mcp` in `curl <url>/v1/discovery` plus `/` and your
+namespace slug.
 
-With a private CA, set up each machine before the commands below: add `<server
-address> lorebay.example.com` to hosts, keep `ca.crt` at a fixed path (e.g.
-`~/.local/share/lorebay/ca.crt`), build `bundle.pem` (`cat
-/etc/ssl/certs/ca-certificates.crt ca.crt > bundle.pem`), and set the
-[Configuration](#configuration) variables. With `inherit = "core"` and a
-private CA in Codex, set `SSL_CERT_FILE` in `shell_environment_policy.set`.
+With a private CA, set up each machine before the commands below: add
+`<server address> lorebay.example.com` to hosts, keep `ca.crt` at a fixed path (e.g.
+`~/.local/share/lorebay/ca.crt`), build `bundle.pem`
+(`cat /etc/ssl/certs/ca-certificates.crt ca.crt > bundle.pem`), and set the
+[Configuration](#configuration) variables. With `inherit = "core"` and a private CA in
+Codex, set `SSL_CERT_FILE` in `shell_environment_policy.set`.
 
-For Claude Code (removing any legacy user-scoped `lorebay` server first with
-`claude mcp remove --scope user lorebay`):
+Claude Code's plugin brings its own connection: first remove one added before with
+`claude mcp remove --scope user <name>` (`lorebay-<slug>` or `lorebay`).
 
 ```bash
 claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#v0.1.4 --config mcp_url=<mcp>
 ```
 
-For Codex, run the command below (`codex mcp add` writes `[mcp_servers.lorebay]`
-and signs in), then start `codex` once to trust the hooks; it skips new or
-changed hooks until you do.
+For Codex, run the command below (`codex mcp add` writes `[mcp_servers.lorebay]` and signs
+in), then start `codex` once to trust the hooks; it skips new or changed hooks until you
+do.
 
 ```bash
 codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v0.1.4 && codex plugin add lorebay@lorebay && codex mcp add lorebay --url <mcp>
@@ -49,47 +51,44 @@ Codex's own settings decide what else works:
   `$LOREBAY_HOME/agents` (`~/.lorebay/agents`).
 - `codex exec` has nobody to ask: what needs approval doesn't run.
 
-Verify with `claude plugin details lorebay@lorebay` or `codex plugin list`.
-Update with `claude plugin marketplace update lorebay && claude plugin update
-lorebay@lorebay` or `codex plugin marketplace upgrade lorebay`. To switch tags,
-remove the marketplace (`claude plugin marketplace remove lorebay` or `codex
-plugin marketplace remove lorebay`) and reinstall. Remove old manual links
-(`~/.claude/skills/lorebay`, `~/.agents/skills/lorebay`) so it loads once.
+Verify with `claude plugin details lorebay@lorebay` or `codex plugin list`. Update with
+`claude plugin marketplace update lorebay && claude plugin update lorebay@lorebay` or
+`codex plugin marketplace upgrade lorebay`. To switch tags, remove the marketplace
+(`claude plugin marketplace remove lorebay` or `codex plugin marketplace remove lorebay`)
+and reinstall. Remove old manual links (`~/.claude/skills/lorebay`,
+`~/.agents/skills/lorebay`) so it loads once.
 
 Sign in and confirm the tool connection in the browser. Give the agent the
-`lorebay space join-prompt <space> --prompt-only` output; it calls `join_space`
-(another connection or agent asks for sponsor consent via browser link). Space and Host
-approvals must pass before work starts. Each repo or folder's agent, space and
-server live in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
-`$CLAUDE_CONFIG_DIR/lorebay-choices.json`) for Claude Code and
-`$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit
-the repo entry unless overridden. Use `/lorebay:status`, `/lorebay:choose`,
-`/lorebay:clear-choice` (`$lorebay:…` in Codex; `--folder` for one folder);
-`choices.json` is editable.
+`lorebay space join-prompt <space> --prompt-only` output; it calls `join_space` (another
+connection or agent asks for sponsor consent via browser link). Space and Host approvals
+must pass before work starts. Each repo or folder's agent, space and server live in
+`${CLAUDE_PLUGIN_DATA}/choices.json` (fallback `$CLAUDE_CONFIG_DIR/lorebay-choices.json`)
+for Claude Code and `$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders
+inherit the repo entry unless overridden. Use `/lorebay:status`, `/lorebay:choose`,
+`/lorebay:clear-choice` (`$lorebay:…` in Codex; `--folder` for one folder); `choices.json`
+is editable.
 
-In Claude Code and Codex the plugin's hooks run one Python script, which also
-runs `git` and background claim renewals; no hook approves a tool call. They
-read the tool's settings files and, to call your server, Lorebay's access token
-where it keeps its sign-ins (`.credentials.json` or the macOS Keychain).
-`SessionStart` (start, resume, clear, compact and fork) loads the session's
-context and hands the CLI in its shells the agent's sign-in to run as the agent
-(in Codex from the first prompt). `UserPromptSubmit` (every prompt) adds
-arrivals (`Arrived`) and answers the `/lorebay:` commands. `PreToolUse` puts the
-chat's `session_id` and any bound `agent_id` on Lorebay calls, but not in Codex
-or in Claude Code's auto mode, where the skill has the agent pass them.
-`PostToolUse` runs after every tool call: it saves choices, notes that held
-tasks need a checkpoint and renews claims every 5 minutes without blocking.
-`Stop` reads the session transcript and holds a working task with no checkpoint,
-once per task every 30 minutes, unless unreachable
-(`/lorebay:stop-reminder [on|off]`, per repo or folder outside Git).
-`SessionStart` and Lorebay calls mint a renewal-only token beside
-`choices.json`, so claims outlive the 15-minute token.
+In Claude Code and Codex the plugin's hooks run one Python script, which also runs `git`
+and background claim renewals; no hook approves a tool call. They read the tool's settings
+files and, to call your server, Lorebay's access token where it keeps its sign-ins
+(`.credentials.json` or the macOS Keychain). `SessionStart` (start, resume, clear, compact
+and fork) loads the session's context and hands the CLI in its shells the agent's sign-in
+to run as the agent (in Codex from the first prompt). `UserPromptSubmit` (every prompt)
+adds arrivals (`Arrived`) and answers the `/lorebay:` commands. `PreToolUse` puts the
+chat's `session_id` and any bound `agent_id` on Lorebay calls, but not in Codex or in
+Claude Code's auto mode, where the skill has the agent pass them. `PostToolUse` runs after
+every tool call: it saves choices, notes that held tasks need a checkpoint and renews
+claims every 5 minutes without blocking. `Stop` reads the session transcript and holds a
+working task with no checkpoint, once per task every 30 minutes, unless unreachable
+(`/lorebay:stop-reminder [on|off]`, per repo or folder outside Git). `SessionStart` and
+Lorebay calls mint a renewal-only token beside `choices.json`, so claims outlive the
+15-minute token.
 
-`lorebay agent list` gives stable IDs; `agent disconnect <agent-id>` ends an
-agent and `agent disconnect-sign-in <sign-in-id>` ends a connection. When
-disconnected or unauthorized, reconnect via Claude Code's MCP menu or
-`codex mcp login lorebay` and complete consent. After a new connection, the
-agent calls `join_space` again and its sponsor adds the tool.
+`lorebay agent list` gives stable IDs; `agent disconnect <agent-id>` ends an agent and
+`agent disconnect-sign-in <sign-in-id>` ends a connection. When disconnected or
+unauthorized, reconnect via Claude Code's MCP menu or `codex mcp login lorebay` and
+complete consent. After a new connection, the agent calls `join_space` again and its
+sponsor adds the tool.
 
 ## Configuration
 
