@@ -16,7 +16,8 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::access::{AccessError, PersonCaller, active_linked_person, tenant_kind};
+use super::access::AccessError;
+use super::access::PersonCaller;
 use super::account::{NewAccountRow, create_database_account};
 use super::account_change::read_personal_slug;
 use super::account_deletion::refuse_deleted_account;
@@ -27,7 +28,7 @@ use super::write::{PreparedWrite, finish_write};
 use crate::entity::account;
 use crate::hosted::{
     AuthorizedOrgAdd, OrgAddAuth, OrgAddAuthError, OrgTargetJoin, authorize_org_add,
-    join_org_target,
+    join_org_target, verify_org_admin_actor,
 };
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::AccountChangeRepository;
@@ -160,16 +161,16 @@ pub(crate) async fn add_person_direct(
         .key
         .map(|key| build_keyed_add(state, &context, &input, key))
         .transpose()?;
-    let plan = match read_add_plan(state, &context, &input, keyed.as_ref()).await? {
+    let resolved = match read_add_plan(state, &context, &input, keyed.as_ref()).await? {
         ReadOutcome::Replay(result) => return Ok(result),
-        ReadOutcome::Proceed(plan) => plan,
+        ReadOutcome::Proceed(resolved) => resolved,
     };
-    let step4 = match plan {
-        AddPlan::New { username, name } => {
+    let step4 = match resolved {
+        ResolvedTarget::New { username, name } => {
             create_unfinished_account(state, &context, username, name).await?
         }
-        AddPlan::Existing(account_id) => Step4Target::Account(account_id),
-        AddPlan::UnfinishedUsername(username) => Step4Target::Username(username),
+        ResolvedTarget::Existing { account_id, .. } => Step4Target::Account(account_id),
+        ResolvedTarget::UnfinishedUsername { username, .. } => Step4Target::Username(username),
     };
     run_org_add(state, &context, keyed.as_ref(), step4).await
 }
@@ -191,14 +192,8 @@ impl AddContext {
 }
 
 enum ReadOutcome {
-    Proceed(AddPlan),
+    Proceed(ResolvedTarget),
     Replay(PersonAddResult),
-}
-
-enum AddPlan {
-    Existing(Uuid),
-    New { username: TenantSlug, name: String },
-    UnfinishedUsername(TenantSlug),
 }
 
 enum Step4Target {
@@ -207,9 +202,18 @@ enum Step4Target {
 }
 
 enum ResolvedTarget {
-    Existing { account_id: Uuid, already_in: bool },
-    New { username: TenantSlug, name: String },
-    UnfinishedUsername { username: TenantSlug, account_id: Uuid },
+    Existing {
+        account_id: Uuid,
+        already_in: bool,
+    },
+    New {
+        username: TenantSlug,
+        name: String,
+    },
+    UnfinishedUsername {
+        username: TenantSlug,
+        account_id: Uuid,
+    },
 }
 
 impl ResolvedTarget {
@@ -286,14 +290,7 @@ async fn read_add_plan(
         preview_add_entitlements(state, &tx, context, &resolved).await?;
     }
     tx.commit().await?;
-    let plan = match resolved {
-        ResolvedTarget::New { username, name } => AddPlan::New { username, name },
-        ResolvedTarget::Existing { account_id, .. } => AddPlan::Existing(account_id),
-        ResolvedTarget::UnfinishedUsername { username, .. } => {
-            AddPlan::UnfinishedUsername(username)
-        }
-    };
-    Ok(ReadOutcome::Proceed(plan))
+    Ok(ReadOutcome::Proceed(resolved))
 }
 
 async fn check_actor_and_server(
@@ -306,25 +303,14 @@ async fn check_actor_and_server(
     let actor_link = AccountPersonRepository { connection: tx }
         .by_account_and_tenant(context.actor_account_id, context.tenant_uuid)
         .await?;
-    let actor = active_linked_person(tx, &tenant.id, actor_link.clone())
-        .await?
-        .filter(|person| person.id == context.library_caller.person_id);
-    if actor.is_none() {
-        return Err(PersonAddError::NotFound);
-    }
-    if tenant_kind(tx, &tenant.id).await? == TenantKind::Personal {
-        return Err(PersonAddError::PersonalNamespace {
-            name: tenant.name.clone(),
-        });
-    }
-    if context.library_caller.tenant_kind != TenantKind::Org {
-        return Err(PersonAddError::NotFound);
-    }
-    if actor_link.and_then(|link| link.role).as_deref() != Some(OrgRole::Admin.as_str()) {
-        return Err(PersonAddError::RoleNotAllowed {
-            tenant_name: tenant.name.clone(),
-        });
-    }
+    verify_org_admin_actor(
+        tx,
+        &context.library_caller,
+        &tenant.id,
+        &tenant.name,
+        actor_link,
+    )
+    .await?;
     if state.people_source == PeopleSource::UsersFile {
         return Err(PersonAddError::UsersFile {
             org: tenant.name.clone(),
@@ -429,13 +415,7 @@ async fn resolve_by_id(
                 .by_person(org_uuid, person_uuid)
                 .await?
                 .ok_or(PersonAddError::NotFound)?;
-            if AccountChangeRepository::builder()
-                .connection(tx)
-                .build()
-                .deletion_by_account(link.account_id)
-                .await?
-                .is_some()
-            {
+            if is_deleting(tx, link.account_id).await? {
                 return Err(PersonAddError::NotFound);
             }
             let person = person_by_id(tx, &tenant.id, &person_uuid.to_string())
@@ -464,12 +444,7 @@ async fn resolve_outside_account_by_id(
     account: account::Model,
     folded_name: &str,
 ) -> Result<ResolvedTarget, PersonAddError> {
-    if AccountChangeRepository::builder()
-        .connection(tx)
-        .build()
-        .deletion_by_account(account.id)
-        .await?
-        .is_some()
+    if is_deleting(tx, account.id).await?
         || is_unfinished_account(tx, &account, UnfinishedScope::AnyOrg).await?
     {
         return Err(PersonAddError::NotFound);
@@ -567,9 +542,7 @@ async fn current_slug_account(
         return Ok(None);
     };
     let personal_uuid = require_stored_id(&personal.id)?;
-    Ok(AccountRepository::builder()
-        .connection(tx)
-        .build()
+    Ok(AccountRepository { connection: tx }
         .by_namespace(personal_uuid)
         .await?)
 }
@@ -578,6 +551,13 @@ async fn current_slug_account(
 enum UnfinishedScope {
     AnyOrg,
     Org(Uuid),
+}
+
+async fn is_deleting(tx: &DatabaseTransaction, account_id: Uuid) -> Result<bool, DbErr> {
+    Ok(AccountChangeRepository { connection: tx }
+        .deletion_by_account(account_id)
+        .await?
+        .is_some())
 }
 
 async fn is_unfinished_account(
@@ -592,30 +572,19 @@ async fn is_unfinished_account(
     if !org_matches || account.signed_in_before {
         return Ok(false);
     }
-    if AccountChangeRepository::builder()
-        .connection(tx)
-        .build()
-        .deletion_by_account(account.id)
-        .await?
-        .is_some()
-        || AccountPasswordRepository::builder()
-            .connection(tx)
-            .build()
+    if is_deleting(tx, account.id).await?
+        || (AccountPasswordRepository { connection: tx })
             .set_at(account.id)
             .await?
             .is_some()
-        || !AccountIdentityRepository::builder()
-            .connection(tx)
-            .build()
+        || !(AccountIdentityRepository { connection: tx })
             .by_account(account.id)
             .await?
             .is_empty()
     {
         return Ok(false);
     }
-    let links = AccountPersonRepository::builder()
-        .connection(tx)
-        .build()
+    let links = AccountPersonRepository { connection: tx }
         .by_account(account.id)
         .await?;
     Ok(links

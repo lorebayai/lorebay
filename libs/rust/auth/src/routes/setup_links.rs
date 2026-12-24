@@ -1,3 +1,5 @@
+use std::fmt::Display;
+
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::{PathRejection, QueryRejection};
@@ -399,8 +401,7 @@ enum AddPersonBody {
     Direct(AddPersonRequest),
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct AddPersonRequest {
     name: String,
@@ -616,14 +617,18 @@ fn parse_direct_add(
         .build())
 }
 
-fn direct_add_problem(error: PersonAddError) -> Response {
-    let mut response = direct_add_problem_response(error).into_response();
+fn with_bearer_challenge(problem: ProblemResponse) -> Response {
+    let mut response = problem.into_response();
     if response.status() == StatusCode::UNAUTHORIZED {
         response
             .headers_mut()
             .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
     }
     response
+}
+
+fn direct_add_problem(error: PersonAddError) -> Response {
+    with_bearer_challenge(direct_add_problem_response(error))
 }
 
 fn direct_add_problem_response(error: PersonAddError) -> ProblemResponse {
@@ -659,10 +664,10 @@ fn direct_add_problem_response(error: PersonAddError) -> ProblemResponse {
     }
 }
 
-fn code_problem(code: ErrorCode, error: PersonAddError) -> ProblemResponse {
+fn code_problem(code: ErrorCode, detail: impl Display) -> ProblemResponse {
     Problem::builder()
         .code(code)
-        .detail(error.to_string())
+        .detail(detail.to_string())
         .build()
         .into()
 }
@@ -710,13 +715,7 @@ async fn read_acceptance(
 }
 
 fn acceptance_problem(error: SetupLinkError) -> Response {
-    let mut response = setup_link_problem(error).into_response();
-    if response.status() == StatusCode::UNAUTHORIZED {
-        response
-            .headers_mut()
-            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-    }
-    response
+    with_bearer_challenge(setup_link_problem(error))
 }
 
 fn setup_link_problem(error: SetupLinkError) -> ProblemResponse {
@@ -751,9 +750,5 @@ fn setup_link_problem(error: SetupLinkError) -> ProblemResponse {
             return field_problem("spaces", "out_of_range", error.to_string()).into();
         }
     };
-    Problem::builder()
-        .code(code)
-        .detail(error.to_string())
-        .build()
-        .into()
+    code_problem(code, error)
 }

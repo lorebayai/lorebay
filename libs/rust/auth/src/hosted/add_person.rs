@@ -15,7 +15,7 @@ use crate::domain::account::{OrgJoin, add_linked_person};
 use crate::domain::account_deletion::refuse_deleted_account;
 use crate::domain::primary_key;
 use crate::domain::write::{PreparedWrite, finish_write};
-use crate::entity::account;
+use crate::entity::{account, account_person};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::{AuthState, begin_org_write};
@@ -240,18 +240,27 @@ async fn authorize_locked_org_actor(
     tenant_id: &str,
     tenant_name: &str,
 ) -> Result<(), AddOrgPersonError> {
-    let links = AccountPersonRepository {
+    let actor = AccountPersonRepository {
         connection: transaction,
-    };
-    let actor = links
-        .lock_share(auth.actor_account_id, auth.tenant_id)
-        .await?
-        .ok_or(AddOrgPersonError::NotFound)?;
+    }
+    .lock_share(auth.actor_account_id, auth.tenant_id)
+    .await?;
+    verify_org_admin_actor(transaction, auth.caller, tenant_id, tenant_name, actor).await
+}
+
+pub(crate) async fn verify_org_admin_actor(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    tenant_id: &str,
+    tenant_name: &str,
+    actor_link: Option<account_person::Model>,
+) -> Result<(), AddOrgPersonError> {
+    let actor = actor_link.ok_or(AddOrgPersonError::NotFound)?;
     let person = person_by_id(transaction, tenant_id, &actor.person_id.to_string())
         .await?
         .filter(|person| person.removed_at.is_none())
         .ok_or(AddOrgPersonError::NotFound)?;
-    if auth.caller.tenant_id != tenant_id || auth.caller.person_id() != person.id {
+    if caller.tenant_id != tenant_id || caller.person_id() != person.id {
         return Err(AddOrgPersonError::NotFound);
     }
     if tenant_kind(transaction, tenant_id).await? == TenantKind::Personal {
@@ -259,7 +268,7 @@ async fn authorize_locked_org_actor(
             name: tenant_name.to_owned(),
         });
     }
-    if auth.caller.tenant_kind != TenantKind::Org {
+    if caller.tenant_kind != TenantKind::Org {
         return Err(AddOrgPersonError::NotFound);
     }
     if actor.role.as_deref() != Some(OrgRole::Admin.as_str()) {
