@@ -192,7 +192,7 @@ export const goalTerms = z.object({
     .object({
       amount: z.number().nonnegative(),
       unit: z.string(),
-      words: z.object({ parts: z.tuple([quoted], quoted) }),
+      words: goalText,
     })
     .nullable(),
   gates: z.array(z.object({ id, wording: goalText, person: named })),

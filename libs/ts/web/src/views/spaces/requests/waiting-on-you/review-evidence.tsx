@@ -991,7 +991,7 @@ export function TermWords({
   none?: string;
 }) {
   if (value === null) return <NoneStated words={none} />;
-  if (typeof value === "string") return value;
+  if (typeof value === "string") return <bdi>{value}</bdi>;
   return value.parts.map((part, index) => (
     <span key={index}>
       {index > 0 && " "}
@@ -1202,7 +1202,7 @@ export function GoalProposal({
                       </span>
                       <p className={css.muted}>
                         Evidence:{" "}
-                        {check.evidence_needed ? (
+                        {check.evidence_needed?.parts.length ? (
                           <TermWords value={check.evidence_needed} />
                         ) : (
                           "a link or a note"

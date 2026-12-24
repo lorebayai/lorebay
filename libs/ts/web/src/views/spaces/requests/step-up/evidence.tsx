@@ -224,7 +224,8 @@ export function ProofCheck({
         </strong>
         <div className={css.checkDetails}>
           <div className={css.checkSource}>
-            {keepTogether(`${check.state_line} · ${check.source}`)}
+            <bdi>{keepTogether(check.state_line)}</bdi> ·{" "}
+            <bdi>{keepTogether(check.source)}</bdi>
           </div>
           {"corroboration" in check && check.corroboration && (
             <p dir="auto">{check.corroboration}</p>
@@ -253,7 +254,12 @@ export function ProofCheck({
                 ) : (
                   <bdi>{label}</bdi>
                 )}
-                {attached && keepTogether(` · ${attached}`)}
+                {attached && (
+                  <>
+                    {" · "}
+                    <bdi>{keepTogether(attached)}</bdi>
+                  </>
+                )}
               </div>
             );
           })}

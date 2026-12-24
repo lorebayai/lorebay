@@ -16,6 +16,7 @@ import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
   followRouteLink,
+  routeIsVisible,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { needsStepUp, requestHref, shownTarget } from "../request";
@@ -37,6 +38,7 @@ import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import {
   DecisionActions,
   DecisionEvidence,
+  confirmBlocked,
   hasDecisionActions,
 } from "./decision-view";
 import type {
@@ -160,12 +162,8 @@ export function RequestDetail({
   const [draft, setDraft] = useState(written ?? "");
   // A recorded answer ends the draft; a held pick can still be undone.
   if (draft && outcome && !held) setDraft("");
-  const confirmBlocked =
-    waiting &&
-    !actionOverride &&
-    request.goalAction === "confirm" &&
-    request.requiresStepUp &&
-    !isReleased("step_up", navigation.released);
+  const blocked =
+    waiting && !actionOverride && confirmBlocked(request, navigation);
   const changes = request.changes;
   const evidence = useRef<HTMLDivElement>(null);
   const resolved = currentReceipt ? (
@@ -339,17 +337,18 @@ export function RequestDetail({
   );
   const footer =
     (!declining || actionOverride || currentReceipt || outcome) &&
-    (error || actions || afterActions) ? (
+    (error || blocked || actions || afterActions) ? (
       <>
         {error && (
           <Notice tone="danger" role="alert">
             {error}
           </Notice>
         )}
-        {confirmBlocked && (
+        {blocked && (
           <CapabilityLine cause="unsupported" className={css.blocked}>
             {t(
-              isReleased("goal_check_forms", navigation.released)
+              isReleased("goal_check_forms", navigation.released) &&
+                routeIsVisible(navigation, "goal")
                 ? "web.requests.stepUp.claimedRecordPass"
                 : "web.requests.stepUp.claimedNotHere",
             )}

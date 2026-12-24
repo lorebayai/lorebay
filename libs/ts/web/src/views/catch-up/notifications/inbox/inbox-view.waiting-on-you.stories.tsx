@@ -752,18 +752,6 @@ function claimedGoal(
       phone,
       request: {
         asker: "Quill",
-        question: "Launch plan",
-        target: {
-          spaceId: "research",
-          section: "goals",
-          objectKey: "G-1",
-          title: "Launch plan",
-          href: routePath("goal", {
-            namespace: world.org.slug,
-            space: "research",
-            key: "G-1",
-          }),
-        },
         goalFact: undefined,
         achievement: undefined,
         achievementChecks: claimedChecks,
@@ -792,9 +780,17 @@ function claimedGoal(
         canvas.getByRole("textbox", { name: "What remains?" }),
         "Two commands have no page yet.",
       );
-      await expect(
+      await userEvent.click(
         canvas.getByRole("button", { name: "Keep goal open" }),
-      ).toBeEnabled();
+      );
+      await expect(
+        await canvas.findAllByText(
+          "You said not yet: “Two commands have no page yet.” · on the web",
+        ),
+      ).not.toHaveLength(0);
+      await expect(
+        canvas.queryByRole("button", { name: "Not yet…" }),
+      ).toBeNull();
     },
   };
 }

@@ -259,8 +259,13 @@ export function requestView(
       : row.target?.kind === "entry"
         ? "knowledge"
         : "tasks";
+  // Only a reader who may decide here is held to a step-up; "Not yet…" never is.
   const requiresStepUp =
-    focus?.canRead && row.decisions.some(requiresInboxHandoff);
+    focus?.canDecide &&
+    row.decisions.some(
+      (decision) =>
+        decision.operation !== "not_yet_goal" && requiresInboxHandoff(decision),
+    );
   const askingPerson = row.asker.kind === "person";
   const target: Target =
     !row.target && row.kind !== "proposal" && !isAgentJoin(row)

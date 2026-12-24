@@ -141,7 +141,7 @@ function goalDecision(claimed: boolean, worst: boolean, revised = false) {
         revised && check.key === "C-2"
           ? "Every published quote matches the signed interview notes"
           : check.text,
-        goal.asker,
+        goal.goalFact?.owner ?? world.me.name,
       ),
       state_line: `${check.by} · ${check.when}`,
       source: check.by,

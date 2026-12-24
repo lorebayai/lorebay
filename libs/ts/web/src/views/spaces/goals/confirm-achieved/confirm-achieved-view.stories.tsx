@@ -102,7 +102,7 @@ function GoalShortLink({
     checks: evidence.checks.map((finding) => {
       const row = {
         key: finding.key,
-        wording: quotedWords(finding.text, "Dana"),
+        wording: quotedWords(finding.text, world.me.name),
         state_line: `${finding.by} · ${finding.when}`,
         source: finding.by,
       };
