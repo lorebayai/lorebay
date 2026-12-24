@@ -230,18 +230,15 @@ async fn confirm_goal_is_only_for_its_owner() {
         let t = waiting(f).await;
         let owner = goal(f, &t).await.owner.name;
         let detail = format!("G-1 isn't confirmed. Only {owner} can confirm it.");
-        for caller in [&t.dana, &t.quill] {
-            assert_refused(
-                confirm(&t, caller, GoalConfirm::default()).await,
-                "access.role_not_allowed",
-                &detail,
-            );
+        let answer = format!("Only {owner} can answer it.");
+        for (caller, code) in [
+            (&t.dana, "access.role_not_allowed"),
+            (&t.quill, "caller.person_only"),
+        ] {
+            let refused = confirm(&t, caller, GoalConfirm::default()).await;
+            assert_refused(refused, code, &detail);
+            assert_refused(not_yet(&t, caller).await, code, &answer);
         }
-        assert_refused(
-            not_yet(&t, &t.dana).await,
-            "access.role_not_allowed",
-            &format!("Only {owner} can answer it."),
-        );
         let stranger = other_tenant(f).await;
         assert_refused(
             confirm(&t, &stranger, GoalConfirm::default()).await,

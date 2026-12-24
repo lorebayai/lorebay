@@ -336,7 +336,9 @@ impl SpaceAccessError {
             Self::AgentDisconnected { .. } => (self.code(), 403, "Agent membership refused", 3),
             Self::AgentJoinWaiting { .. } => (self.code(), 403, "Agent membership refused", 5),
             Self::Archived { .. } => (self.code(), 409, "Space archived", 1),
-            Self::GoalPersonRequired { .. } => (self.code(), 403, "Person required", 1),
+            Self::GoalDecisionPersonRequired(_) | Self::GoalPersonRequired { .. } => {
+                (self.code(), 403, "Person required", 1)
+            }
             Self::GoalDecisionOwnerRequired(_) | Self::GoalEditOwnerRequired { .. } => {
                 (self.code(), 403, "Role not allowed", 1)
             }

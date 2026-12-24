@@ -293,7 +293,11 @@ async fn require_decider(
     } else {
         format!("Only {owner} can answer it.")
     };
-    Err(SpaceAccessError::GoalDecisionOwnerRequired(detail))
+    Err(if caller.is_agent() {
+        SpaceAccessError::GoalDecisionPersonRequired(detail)
+    } else {
+        SpaceAccessError::GoalDecisionOwnerRequired(detail)
+    })
 }
 
 fn require_confirmable(row: &space_goal::Model) -> Result<(), GoalError> {
