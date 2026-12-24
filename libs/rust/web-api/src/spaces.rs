@@ -558,17 +558,16 @@ impl JoinPromptQuery {
 #[utoipa::path(get,path="/v1/namespaces/{namespace}/join-prompt",operation_id="get_account_join_prompt",params(JoinPromptQuery,("namespace"=String,Path,description="The namespace's slug or ID")),responses((status=200,body=AccountJoinPromptResponse),(status=403,description="caller.person_only",body=ProblemDocument),(status=422,description="validation.failed",body=ProblemDocument)))]
 pub(crate) async fn account_join_prompt<S: WebApiState>(
     State(state): State<S>,
-    ApiQuery(query): ApiQuery<JoinPromptQuery>,
     NamespaceCaller(caller): NamespaceCaller,
+    ApiQuery(query): ApiQuery<JoinPromptQuery>,
 ) -> Result<Json<AccountJoinPromptResponse>, ApiProblem> {
-    caller.person()?;
-    let live_tools = live_tools(&state, &caller).await?;
+    let live_tools = state.live_agent_tools(&caller.tenant_id, caller.person_id());
     Ok(Json(
         lorebay_core::get_account_join_prompt(
             state.library(),
             &caller,
             query.request(),
-            &live_tools,
+            live_tools,
         )
         .await?
         .into(),

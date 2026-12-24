@@ -25,21 +25,22 @@ pub struct AccountJoinPrompt {
     pub in_space: bool,
 }
 
-/// `live_tools` are the caller's, most recently used first.
+/// `live_tools` reads the caller's, most recently used first, and is awaited after the caller checks.
 pub async fn get_account_join_prompt(
     state: &LibraryState,
     caller: &Caller,
     request: JoinPromptRequest<'_>,
-    live_tools: &[String],
+    live_tools: impl Future<Output = anyhow::Result<Vec<String>>>,
 ) -> Result<AccountJoinPrompt, AgentMembershipError> {
     caller.person()?;
+    let (namespace, may_create, in_space) = read_person(state, caller).await?;
     if request
         .tool
         .is_some_and(|tool| !JOIN_PROMPT_TOOLS.contains(&tool))
     {
         return Err(AgentMembershipError::InvalidTool);
     }
-    let (namespace, may_create, in_space) = read_person(state, caller).await?;
+    let live_tools = live_tools.await?;
     let address = state.settings().mcp_address(&namespace.slug);
     let live = request
         .tool
@@ -116,10 +117,7 @@ async fn read_person(
                     .build()
                     .live_by_ids(spaces.iter().map(ToString::to_string).collect())
                     .await?;
-                let may_create = state
-                    .sponsor_can_create_spaces(transaction, caller)
-                    .await
-                    .map_err(anyhow::Error::from)?;
+                let may_create = state.sponsor_can_create_spaces(transaction, caller).await?;
                 let namespace = NamespaceIdentity::new(caller.tenant_kind, tenant);
                 Ok((namespace, may_create, !live.is_empty()))
             },
