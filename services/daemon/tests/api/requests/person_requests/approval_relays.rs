@@ -196,12 +196,8 @@ async fn approve_knowledge_records_nothing_when_relay_is_refused() {
     )
     .await;
     assert_eq!(error["code"], "request.relay_not_allowed");
-    assert!(
-        error["detail"]
-            .as_str()
-            .unwrap()
-            .contains("It changes a Rule, so alice approves it at")
-    );
+    let detail = error["detail"].as_str().unwrap();
+    assert!(detail.contains("Nobody can approve a Rule change") && !detail.contains("http"));
     assert_pending_approval(&server, &sam, &rule).await;
     let kit = authorize_for(&server, &sam, "Kit").await;
     let task = tasks::create(&server, &kit, "team", "Kit's proposal").await;

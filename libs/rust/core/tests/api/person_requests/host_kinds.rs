@@ -35,7 +35,7 @@ use super::super::helpers::{
     with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
-use super::questions::{backdate, change_result, request_events, settlement_job_with};
+use super::questions::{approval, backdate, change_result, request_events, settlement_job_with};
 use super::writes::{member, person};
 
 #[derive(Default)]
@@ -996,23 +996,26 @@ async fn names_decider(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let bob = person(fixture, "bob").await?;
     let (state, _) = registered_people(fixture, None);
-    for (to, code, words) in [
-        (&bob, "request.not_decider", "bob approves it at"),
-        (
-            &fixture.person,
-            "request.relay_not_allowed",
-            "Only alice can approve it",
-        ),
+    for (to, words) in [
+        (&bob, "Only bob can decide this"),
+        (&fixture.person, "Only alice can approve it"),
     ] {
         let id = ask_outside(&state, &fixture.agent, to).await?;
         let error = approve_outside(&state, &fixture.agent, &id)
             .await
             .unwrap_err();
-        assert_eq!(error.code(), code);
+        assert_eq!(error.code(), "request.relay_not_allowed");
         let error = error.to_string();
         assert!(error.contains(words), "{error}");
         assert!(error.contains(&format!("&request={id}.")), "{error}");
     }
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let asked = approval(fixture, &fixture.agent, &bob, None).await?;
+    let id = &asked.request.details.id;
+    let error = approve_outside(&state, &fixture.agent, id)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.not_decider");
     Ok(())
 }
 
@@ -1119,6 +1122,49 @@ async fn refuses_unapprovable(fixture: &Fixture) -> anyhow::Result<()> {
     let error = error.unwrap_err().downcast::<PersonRequestError>()?;
     assert_eq!(error.code(), "server.feature_unsupported");
     assert!(request_events(fixture).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn approval_refusals_link_only_to_shown_page_when_space_pages_are_off() {
+    with_postgres(async |fixture| links_shown_page(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| links_shown_page(fixture).await.unwrap()).await;
+}
+
+async fn links_shown_page(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let (state, _) = registered(fixture, RequestForm::Approval);
+    let request = input(&fixture.person, RequestForm::Approval);
+    let kind = ask(&state, &fixture.agent, request)
+        .await?
+        .request
+        .details
+        .id;
+    let asked = approval(fixture, &fixture.agent, &bob, None).await?;
+    for inbox in [true, false] {
+        let pages = DecisionPages::builder().space(false).inbox(inbox).build();
+        let gates = Gates {
+            decision_pages: pages,
+            ..Gates::default()
+        };
+        let (state, _) = registered_with(fixture, RequestForm::Approval, gates);
+        let others = approve_outside(&state, &fixture.agent, &asked.request.details.id).await;
+        let kept = state
+            .run_write(async |write| {
+                let input = RequestDecline::default();
+                decline_request(write, &fixture.agent, SPACE, &kind, input).await
+            })
+            .await;
+        for words in [
+            others.unwrap_err().to_string(),
+            kept.unwrap_err().to_string(),
+        ] {
+            assert_eq!(words.contains("/inbox?namespace="), inbox, "{words}");
+            assert_eq!(words.contains("http"), inbox, "{words}");
+        }
+    }
     Ok(())
 }
 

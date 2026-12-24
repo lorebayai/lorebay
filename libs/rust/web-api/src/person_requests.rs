@@ -27,7 +27,7 @@ use lorebay_core::{
     prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
     read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
     read_submitted_person_requests, read_task, record_pickup_if_needed,
-    record_request_opening_if_needed, reject_person_request, revise_person_request,
+    record_request_opening_if_needed, reject_person_request, revise_person_request, rule_words,
     submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery};
@@ -536,6 +536,8 @@ pub(crate) struct RevisedResponse {
     was_outdated: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    say: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -992,6 +994,7 @@ impl RevisedResponse {
     fn replayed(request: PersonRequest, proposal_id: String) -> Result<Self, ApiProblem> {
         Ok(Self {
             outcome: WriteOutcome::Done,
+            say: rule_words(&request).map(str::to_owned),
             request: request.try_into()?,
             proposal_id,
             was_outdated: None,
@@ -1005,6 +1008,7 @@ impl TryFrom<RevisedPersonRequest> for RevisedResponse {
     fn try_from(revised: RevisedPersonRequest) -> Result<Self, Self::Error> {
         Ok(Self {
             outcome: WriteOutcome::Done,
+            say: rule_words(&revised.person_request).map(str::to_owned),
             request: revised.person_request.try_into()?,
             removed: revised.removed,
             proposal_id: revised.proposal_id,

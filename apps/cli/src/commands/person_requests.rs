@@ -271,6 +271,9 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     for proposal in body["proposals"].as_array().into_iter().flatten() {
         values.extend(proposal_fields(proposal));
     }
+    if let Some(say) = body.get("say") {
+        values.push(Field::SingleLine("Note", display_value(say)));
+    }
     if let Some(was_outdated) = body.get("was_outdated") {
         values.push(Field::SingleLine(
             "Was outdated",

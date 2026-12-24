@@ -230,6 +230,21 @@ async fn knowledge_edit_and_request_change_fail_when_contributor_version_is_olde
 }
 
 #[tokio::test]
+async fn knowledge_rule_prints_that_nobody_can_approve_rule_change() {
+    let (server, space) = knowledge_context().await;
+    contributor(&server, &space).await;
+    let target = create_entry(&server, &space, "rule.md", "Rule", "Body").await;
+    let key = target["key"].as_str().unwrap();
+    let mut rule = vec!["knowledge", "rule", key, "--space", &space];
+    rule.extend(["--version", "1", "--rule", "true"]);
+    let output = server.run_as(SECOND_USERNAME, &rule).await;
+    assert_success(&output);
+    let printed = String::from_utf8_lossy(&output.stdout);
+    let note = "Note: Nobody can approve a Rule change";
+    assert!(printed.contains(note), "{printed}");
+}
+
+#[tokio::test]
 async fn person_request_list_filters_by_status() {
     let (mut server, space) = knowledge_context().await;
     setup_request_statuses(&server, &space).await;

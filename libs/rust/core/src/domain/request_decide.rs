@@ -1331,9 +1331,12 @@ async fn refuse_before_settle(
         open_request_spaces(write, row, entry, Some(caller)).await?;
         return Err(kind_refusal(row));
     }
+    // The asker of another person's server kind hears only the web rule, not that it isn't theirs.
+    let asks_another =
+        is_asking_agent(caller, row) && row.waits_on != stored_id(caller.person_id());
     if caller.is_agent()
         && (row.kind == "agent_join" || row.host_kind.is_some())
-        && !approves(row, operation)
+        && (asks_another || !approves(row, operation))
     {
         return Err(kept_for_web(write, caller, row).await?);
     }
@@ -1418,12 +1421,15 @@ async fn validate_decider(
             let act = relay_act(operation);
             let target = RelayTarget::Request(row);
             let words = refusal_words(write, caller, target, act).await?;
-            return Err(PersonRequestError::NotDecider(format!(
-                "{} It waits on {name}, so {name} {} at {}.",
-                words.prefix,
-                act.does(),
-                words.link
-            )));
+            let prefix = &words.prefix;
+            let detail = match &words.link {
+                Some(link) => format!(
+                    "{prefix} It waits on {name}, so {name} {} at {link}.",
+                    act.does()
+                ),
+                None => format!("{prefix} It waits on {name}."),
+            };
+            return Err(PersonRequestError::NotDecider(detail));
         }
         return Err(PersonRequestError::NotDecider(format!(
             "This request waits on {name}; {name} decides it from the request in Lorebay."

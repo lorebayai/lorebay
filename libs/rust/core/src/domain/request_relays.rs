@@ -134,8 +134,17 @@ pub(super) struct RelayContext {
 pub(super) struct RelayWords {
     pub prefix: String,
     pub person: String,
-    pub link: String,
+    /// Absent where this server shows no page for an Approval.
+    pub link: Option<String>,
     pub agent: String,
+}
+
+impl RelayWords {
+    /// " at " and the page, or nothing where there is none.
+    pub(super) fn at(&self) -> String {
+        let link = self.link.as_ref();
+        link.map_or_else(String::new, |link| format!(" at {link}"))
+    }
 }
 
 pub(super) async fn relay_context(
@@ -172,8 +181,11 @@ pub(super) async fn relay_gate(
         let words = refusal_words(write, caller, target, act).await?;
         let action = act.does();
         return Err(PersonRequestError::RelayNotAllowed(format!(
-            "{} {} posts in a shared channel, so {} {action} at {}.",
-            words.prefix, words.agent, words.person, words.link
+            "{} {} posts in a shared channel, so {} {action}{}.",
+            words.prefix,
+            words.agent,
+            words.person,
+            words.at()
         )));
     }
     Ok(Some(sign_in))
@@ -194,11 +206,17 @@ pub(super) async fn relay_words(
     cleaner.clean_optional(&mut quote, &location);
     let Some(mut quote) = quote.filter(|quote| !quote.trim().is_empty()) else {
         let words = refusal_words(write, caller, target, act).await?;
+        let at = words.at();
+        let or_at = if at.is_empty() {
+            at
+        } else {
+            format!(" or{at}")
+        };
         return Err(invalid(
             "quote",
             &format!(
-                "{} A relay needs {}'s own words, quoted, so {} answers in their own words or at {}.",
-                words.prefix, words.person, words.person, words.link
+                "{} A relay needs {}'s own words, quoted, so {} answers in their own words{or_at}.",
+                words.prefix, words.person, words.person
             ),
         ));
     };
@@ -261,18 +279,16 @@ async fn refusal_destination(
     write: &Write<'_>,
     caller: &Caller,
     target: RelayTarget<'_>,
-) -> Result<String, PersonRequestError> {
+) -> Result<Option<String>, PersonRequestError> {
     let base = &write.state().settings().web_base;
-    // Space pages can be off, so an Approval names the page where it is clicked.
+    // Space pages can be off, so an Approval names only the page where it can be clicked.
     if let RelayTarget::Request(row) = target
         && row.kind == "approval"
-        && row.host_kind.is_none()
-        && let Some(page) =
-            approval_page((write.transaction(), write.state()), &caller.tenant_id, row).await?
     {
-        return Ok(page);
+        let at = (write.transaction(), write.state());
+        return approval_page(at, &caller.tenant_id, row).await;
     }
-    match target {
+    let page = match target {
         RelayTarget::Result {
             task,
             request: None,
@@ -311,7 +327,8 @@ async fn refusal_destination(
             space_request_destination(write.transaction(), base, &caller.tenant_id, space, number)
                 .await
         }
-    }
+    };
+    page.map(Some)
 }
 
 struct RelayNames {
@@ -475,22 +492,16 @@ pub(super) async fn kept_from_relay(
     caller: &Caller,
     parent: &space_person_request::Model,
     entry: &space_knowledge::Model,
-    rule: bool,
 ) -> Result<PersonRequestError, PersonRequestError> {
     let target = RelayTarget::Entry(parent, entry);
     let words = refusal_words(write, caller, target, RelayAct::Approve).await?;
-    let detail = if rule {
-        format!(
-            "The change to {} isn't approved yet. It changes a Rule, so {} approves it at {}.",
-            entry.path, words.person, words.link
-        )
-    } else {
-        format!(
-            "{} {} raised it, so {} approves it at {} or through another of their agents.",
-            words.prefix, words.agent, words.person, words.link
-        )
-    };
-    Ok(PersonRequestError::RelayNotAllowed(detail))
+    Ok(PersonRequestError::RelayNotAllowed(format!(
+        "{} {} raised it, so {} approves it{} or through another of their agents.",
+        words.prefix,
+        words.agent,
+        words.person,
+        words.at()
+    )))
 }
 
 /// Refuses a relay on a request only the web decides.
@@ -506,10 +517,14 @@ pub(super) async fn kept_for_web(
     let person = waits_on
         .and_then(|id| names.get(&id))
         .map_or("its decider", String::as_str);
-    Ok(PersonRequestError::RelayNotAllowed(format!(
-        "{} Only {person} can decide this, at {}. Give {person} this link; a yes in chat doesn't count.",
-        words.prefix, words.link,
-    )))
+    let prefix = &words.prefix;
+    let detail = match &words.link {
+        Some(link) => format!(
+            "{prefix} Only {person} can decide this, at {link}. Give {person} this link; a yes in chat doesn't count."
+        ),
+        None => format!("{prefix} Only {person} can decide this; a yes in chat doesn't count."),
+    };
+    Ok(PersonRequestError::RelayNotAllowed(detail))
 }
 
 /// Refuses an approval that no browser click made, saying where its person clicks.

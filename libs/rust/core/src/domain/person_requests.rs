@@ -307,7 +307,11 @@ pub async fn read_submitted_person_requests(
                 }
                 None => None,
             };
-            project_submissions((handle, state), caller, &rows, selected, task.as_ref()).await
+            let mut read =
+                project_submissions((handle, state), caller, &rows, selected, task.as_ref())
+                    .await?;
+            read.iter_mut().for_each(append_rule_step_up_note);
+            Ok(read)
         })
         .await
 }
