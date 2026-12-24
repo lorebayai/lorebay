@@ -5,7 +5,7 @@ use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::task_access::{TaskAction, check_task, claim_state_error};
 use super::task_state::record_state_change;
-use super::tasks::{TaskError, TaskRead, TaskTarget, full_task};
+use super::tasks::{TaskError, TaskRead, TaskTarget, ToolMarks, full_task};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task;
 use crate::events::REQUEST_STALE;
@@ -57,7 +57,7 @@ pub async fn claim_task(
             != caller.holding_session();
     if unchanged {
         let result = full_task(
-            (write.state(), caller),
+            (write.state(), caller, ToolMarks::Fill),
             write.handle(),
             task,
             None,
@@ -78,6 +78,7 @@ pub async fn claim_task(
 }
 
 /// Renews the task's claim lease only when the calling session holds it, leaving other tasks and `quiet` untouched.
+/// The answer carries no tool marks.
 pub async fn renew_task_claim(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -96,7 +97,7 @@ pub async fn renew_task_claim(
         super::task_leases::renew_lease_only(write, caller, &mut task).await?;
     }
     let result = full_task(
-        (write.state(), caller),
+        (write.state(), caller, ToolMarks::Skip),
         write.handle(),
         task,
         None,
@@ -149,7 +150,7 @@ async fn save_hold(
     ]
     .into();
     let result = full_task(
-        (write.state(), caller),
+        (write.state(), caller, ToolMarks::Fill),
         write.handle(),
         task,
         None,

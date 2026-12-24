@@ -263,7 +263,7 @@ pub struct Checkpoint {
     pub agent: AgentIdentity,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<KnowledgeProposalVendor>,
+    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub headline: String,
     pub body: Option<String>,
     pub steps: Option<CheckpointSteps>,
@@ -299,15 +299,15 @@ pub struct Task {
     pub agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<KnowledgeProposalVendor>,
+    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub planner_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub planner_agent_vendor: Option<KnowledgeProposalVendor>,
+    pub planner_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub state_changed_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub state_changed_agent_vendor: Option<KnowledgeProposalVendor>,
+    pub state_changed_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub holder_id: Option<String>,
     pub key: String,
     pub task_id: Secret<String>,
@@ -705,11 +705,11 @@ pub struct TaskSummary {
     pub agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<KnowledgeProposalVendor>,
+    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub planner_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub planner_agent_vendor: Option<KnowledgeProposalVendor>,
+    pub planner_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub key: String,
     pub task_id: Secret<String>,
     pub title: String,
@@ -1038,7 +1038,7 @@ pub(super) async fn task_write_response(
     Ok(TaskWrite {
         // Boxed: inline, the read overflows a debug worker's stack under a write.
         read: Box::pin(full_task(
-            (write.state(), caller),
+            (write.state(), caller, ToolMarks::Fill),
             write.handle(),
             task,
             None,
@@ -1276,13 +1276,15 @@ pub async fn list_namespace_tasks(
                     row.id,
                 )
             });
-            let items = namespace_task_items(
+            let mut items = namespace_task_items(
                 handle,
                 (state, caller),
                 records,
                 (now, db_now, &state.settings().task_timers),
             )
             .await?;
+            let slots = summary_slots(items.iter_mut().map(|item| &mut item.summary));
+            add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
             Ok(Page { items, next_cursor })
         })
         .await
@@ -1872,21 +1874,15 @@ pub(super) fn named_task(
     Ok(result)
 }
 
-pub(super) async fn full_task(
-    (state, caller): (&LibraryState, &Caller),
-    handle: OperationHandle<'_>,
-    task: task::Model,
-    checkpoints: Option<Page<Checkpoint>>,
-    time: (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
-) -> Result<TaskRead, TaskError> {
-    let mut read = unmarked_task((state, caller), handle, task, checkpoints, time).await?;
-    let slots = read_slots(&mut read);
-    add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
-    Ok(read)
+/// `Skip` for an answer that shows no agent, or that fills its marks after adding to the read.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum ToolMarks {
+    Fill,
+    Skip,
 }
 
-async fn unmarked_task(
-    (state, caller): (&LibraryState, &Caller),
+pub(super) async fn full_task(
+    (state, caller, marks): (&LibraryState, &Caller, ToolMarks),
     handle: OperationHandle<'_>,
     task: task::Model,
     checkpoints: Option<Page<Checkpoint>>,
@@ -1948,8 +1944,22 @@ async fn unmarked_task(
     )
     .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
-    read.waiting_requests = waiting_request_records(holding, &names)?;
+    complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
     Ok(read)
+}
+
+async fn complete_read(
+    (state, caller, marks): (&LibraryState, &Caller, ToolMarks),
+    tx: &DatabaseTransaction,
+    read: &mut TaskRead,
+    (holding, names): (Vec<space_person_request::Model>, &HashMap<String, String>),
+) -> Result<(), TaskError> {
+    read.waiting_requests = waiting_request_records(holding, names)?;
+    if marks == ToolMarks::Fill {
+        let slots = read_slots(read);
+        add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
+    }
+    Ok(())
 }
 
 async fn populate_full_task_review(
@@ -2475,8 +2485,8 @@ async fn task_with(
         None => {}
     }
     let db_now = live_database_now(transaction).await?;
-    let mut read = unmarked_task(
-        (state, caller),
+    let mut read = full_task(
+        (state, caller, ToolMarks::Skip),
         handle,
         task,
         outline,
@@ -2621,7 +2631,7 @@ pub(super) async fn namespace_task_items(
     let episodes = task_episodes(handle.transaction(), &records).await?;
     let empty = HoldEpisodes::default();
     let mut blocked = blocked_flags((state, Some(caller)), handle.transaction(), &records).await?;
-    let mut items = records
+    records
         .into_iter()
         .map(|row| {
             let id = row.id;
@@ -2641,13 +2651,7 @@ pub(super) async fn namespace_task_items(
                 summary: TaskSummary::from(task),
             })
         })
-        .collect::<Result<Vec<_>, TaskError>>()?;
-    let slots = items
-        .iter_mut()
-        .flat_map(|item| summary_slots(&mut item.summary))
-        .collect();
-    add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
-    Ok(items)
+        .collect()
 }
 
 fn clean_checkpoint(

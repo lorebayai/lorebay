@@ -14,8 +14,8 @@ use super::{
 use crate::LibraryState;
 use crate::repository::RESULT_BATCH;
 
-/// An agent's ID beside the mark it fills.
-pub(super) type MarkSlot<'a> = (&'a str, &'a mut Option<KnowledgeProposalVendor>);
+/// An agent's ID beside the mark it fills. Records box it: a debug build copies a task through many frames.
+pub(super) type MarkSlot<'a> = (&'a str, &'a mut Option<Box<KnowledgeProposalVendor>>);
 
 pub(super) async fn add_agent_marks(
     state: &LibraryState,
@@ -37,19 +37,24 @@ pub(super) async fn add_agent_marks(
         marks.extend(state.agent_vendor_marks(tx, tenant, batch, now).await?);
     }
     for ((_, mark), id) in slots.into_iter().zip(ids) {
-        *mark = marks.get(&id).map(KnowledgeProposalVendor::from);
+        *mark = marks.get(&id).map(|found| Box::new(found.into()));
     }
     Ok(())
 }
 
-pub(super) fn summary_slots(task: &mut TaskSummary) -> impl Iterator<Item = MarkSlot<'_>> {
-    let holder = named_slot(&task.agent_id, &task.agent_name, &mut task.agent_vendor);
-    let planner = named_slot(
-        &task.planner_agent_id,
-        &task.planner_agent_name,
-        &mut task.planner_agent_vendor,
-    );
-    holder.into_iter().chain(planner)
+pub(super) fn summary_slots<'a>(
+    tasks: impl IntoIterator<Item = &'a mut TaskSummary>,
+) -> Vec<MarkSlot<'a>> {
+    let named = |task: &'a mut TaskSummary| {
+        let holder = named_slot(&task.agent_id, &task.agent_name, &mut task.agent_vendor);
+        let planner = named_slot(
+            &task.planner_agent_id,
+            &task.planner_agent_name,
+            &mut task.planner_agent_vendor,
+        );
+        holder.into_iter().chain(planner)
+    };
+    tasks.into_iter().flat_map(named).collect()
 }
 
 pub(super) fn checkpoint_slot(checkpoint: &mut Checkpoint) -> MarkSlot<'_> {
@@ -69,6 +74,16 @@ pub(super) fn read_slots(read: &mut TaskRead) -> Vec<MarkSlot<'_>> {
     let results = read.results.iter_mut().flat_map(|page| &mut page.items);
     slots.extend(results.flat_map(result_slots));
     slots
+}
+
+pub(super) fn verified_slots<'a>(
+    items: impl IntoIterator<Item = &'a mut VerifiedItem>,
+) -> impl Iterator<Item = MarkSlot<'a>> {
+    items
+        .into_iter()
+        .flat_map(|item| &mut item.outcomes)
+        .filter(|outcome| outcome.by.kind == VerifiedActorKind::Agent)
+        .map(|outcome| (outcome.by.id.as_str(), &mut outcome.by.vendor))
 }
 
 fn task_slots(task: &mut Task) -> impl Iterator<Item = MarkSlot<'_>> {
@@ -95,16 +110,6 @@ fn task_slots(task: &mut Task) -> impl Iterator<Item = MarkSlot<'_>> {
         .chain(links.filter_map(link_slot))
 }
 
-pub(super) fn verified_slots<'a>(
-    items: impl IntoIterator<Item = &'a mut VerifiedItem>,
-) -> impl Iterator<Item = MarkSlot<'a>> {
-    items
-        .into_iter()
-        .flat_map(|item| &mut item.outcomes)
-        .filter(|outcome| outcome.by.kind == VerifiedActorKind::Agent)
-        .map(|outcome| (outcome.by.id.as_str(), &mut outcome.by.vendor))
-}
-
 fn link_slot(link: &mut TaskLink) -> Option<MarkSlot<'_>> {
     named_slot(&link.agent_id, &link.agent_name, &mut link.agent_vendor)
 }
@@ -113,7 +118,7 @@ fn link_slot(link: &mut TaskLink) -> Option<MarkSlot<'_>> {
 fn named_slot<'a>(
     id: &'a Option<String>,
     name: &Option<String>,
-    mark: &'a mut Option<KnowledgeProposalVendor>,
+    mark: &'a mut Option<Box<KnowledgeProposalVendor>>,
 ) -> Option<MarkSlot<'a>> {
     id.as_deref()
         .filter(|_| name.is_some())

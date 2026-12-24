@@ -71,7 +71,7 @@ pub struct VerifiedActor {
     pub name: String,
     #[builder(default = None)]
     #[serde(skip)]
-    pub vendor: Option<KnowledgeProposalVendor>,
+    pub vendor: Option<Box<KnowledgeProposalVendor>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]

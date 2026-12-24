@@ -1427,7 +1427,7 @@ impl TryFrom<VerifiedOutcome> for VerifiedOutcomeResponse {
                 .kind(outcome.by.kind)
                 .id(outcome.by.id)
                 .name(outcome.by.name)
-                .vendor(outcome.by.vendor)
+                .vendor(outcome.by.vendor.map(|mark| *mark))
                 .build())
             .evidence(outcome.evidence)
             .note(outcome.note)
@@ -1953,14 +1953,14 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .person_id(task.person_id)
             .agent_id(task.agent_id)
             .agent_name(task.agent_name)
-            .agent_vendor(task.agent_vendor)
+            .agent_vendor(task.agent_vendor.map(|mark| *mark))
             .holder_id(task.holder_id)
             .holder(task.holder)
             .state_reason(task.state_reason)
             .planner(task.planner)
             .planner_agent_id(task.planner_agent_id)
             .planner_agent_name(task.planner_agent_name)
-            .planner_agent_vendor(task.planner_agent_vendor)
+            .planner_agent_vendor(task.planner_agent_vendor.map(|mark| *mark))
             .last_activity_at(api_time(task.last_activity_at)?)
             .latest_checkpoint(task.latest_checkpoint.map(TryInto::try_into).transpose()?)
             .build())
@@ -2079,7 +2079,7 @@ fn link_responses(links: Vec<TaskLink>) -> Vec<TaskLinkResponse> {
             title: link.title,
             state: link.state.into(),
             agent_name: link.agent_name,
-            agent_vendor: link.agent_vendor,
+            agent_vendor: link.agent_vendor.map(|mark| *mark),
         })
         .collect()
 }
@@ -2116,7 +2116,7 @@ impl TryFrom<TaskRead> for TaskResponse {
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_id(task.state_changed_agent_id.clone())
             .state_changed_agent_name(task.state_changed_agent_name.clone())
-            .state_changed_agent_vendor(task.state_changed_agent_vendor.clone())
+            .state_changed_agent_vendor(task.state_changed_agent_vendor.as_deref().cloned())
             .result(
                 task.result
                     .clone()
@@ -2194,7 +2194,7 @@ impl TryFrom<Checkpoint> for CheckpointResponse {
                     .name(checkpoint.agent.name)
                     .build(),
             )
-            .agent_vendor(checkpoint.agent_vendor)
+            .agent_vendor(checkpoint.agent_vendor.map(|mark| *mark))
             .headline(checkpoint.headline)
             .body(checkpoint.body)
             .steps(checkpoint.steps.map(Into::into))
@@ -2228,7 +2228,7 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
             .person(version.person)
             .agent_id(version.agent_id)
             .agent_name(version.agent_name)
-            .agent_vendor(version.agent_vendor)
+            .agent_vendor(version.agent_vendor.map(|mark| *mark))
             .created_at(api_time(version.created_at)?)
             .review(version.review)
             .review_words(version.review_words)

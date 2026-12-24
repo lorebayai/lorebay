@@ -49,7 +49,7 @@ pub struct TaskResultVersion {
     pub agent_name: String,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<KnowledgeProposalVendor>,
+    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
     pub created_at: i64,
 }
 

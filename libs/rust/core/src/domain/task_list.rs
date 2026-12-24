@@ -237,7 +237,7 @@ pub(super) async fn summaries(
             Ok(TaskSummary::from(task))
         })
         .collect::<Result<Vec<_>, TaskError>>()?;
-    let slots = tasks.iter_mut().flat_map(summary_slots).collect();
+    let slots = summary_slots(&mut tasks);
     add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
     Ok(tasks)
 }

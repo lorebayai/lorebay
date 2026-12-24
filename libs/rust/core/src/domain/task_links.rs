@@ -47,7 +47,7 @@ pub struct TaskLink {
     pub agent_id: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<KnowledgeProposalVendor>,
+    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
