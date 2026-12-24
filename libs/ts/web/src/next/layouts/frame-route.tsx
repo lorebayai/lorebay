@@ -77,6 +77,7 @@ import {
   AppRefreshScope,
   noteChange,
   refreshPage,
+  whenStayed,
 } from "../../shell/navigation";
 import {
   CountOfflineNotice,
@@ -483,6 +484,7 @@ export default function FrameRoute({
         }
         // A page that loads whole stays held, since a reload would cancel the load.
         if (opensAlone || !withinNamespace) {
+          whenStayed(letGo);
           window.location.assign(target.href);
           return;
         }
@@ -1046,7 +1048,7 @@ export default function FrameRoute({
       <AppNavigateScope.Provider value={navigate}>
         <AppRefreshScope.Provider value={refresh}>
           <StartMove value={startMove}>
-            <MoveHeld value={following > 0 || moving}>
+            <MoveHeld value={offline || following > 0 || moving}>
               <DropMovedNotice />
               {shell}
             </MoveHeld>
