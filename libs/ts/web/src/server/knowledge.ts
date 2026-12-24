@@ -252,6 +252,7 @@ export function projectEntry(
     body: entry.content ?? "",
     rule: entry.rule,
     proposed,
+    changeWaiting: entry.state === "change_waiting",
     removed,
     writtenBy,
     dailyReads: [],
