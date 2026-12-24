@@ -1198,6 +1198,7 @@ export function GoalProposal({
   showPreview?: boolean;
 }) {
   const locale = useLocale();
+  const t = useTranslations();
   const Title = headingTags[headingLevel];
   const Sub = headingTags[headingLevel === 2 ? 3 : 4];
   if (review.kind === "goal-terms") {
@@ -1288,7 +1289,6 @@ export function GoalProposal({
       </section>
     );
   }
-  const t = useTranslations();
   const { change } = review;
   const { agent, for: person, at } = change.proposed_by;
   return (

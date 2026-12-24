@@ -214,6 +214,7 @@ export function EmailPreview({
   base: string;
   navigation: RouteNavigation;
 }) {
+  const t = useTranslations();
   if (!example) {
     return (
       <IllustrativeEmailPreview
@@ -240,7 +241,6 @@ export function EmailPreview({
     mode === "request" &&
     !preferences.requestEmails &&
     preferences.digest.enabled;
-  const t = useTranslations();
   const agentLabel =
     agent.sponsor && agent.sponsor !== "you"
       ? agentNameForReader(t, agent.name, agent.sponsor, recipient)

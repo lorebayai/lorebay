@@ -15,8 +15,8 @@ use crate::writes::WriteKey;
 
 use super::records::{self, RecordKind};
 use super::{
-    AgentReader, Listing, content, display_field, display_value, knowledge_proposals,
-    knowledge_rules, list_page, next_page, read_page,
+    Listing, content, display_field, display_value, knowledge_proposals, knowledge_rules,
+    list_page, next_page, read_page,
 };
 
 pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
@@ -259,8 +259,7 @@ async fn versioned_request(
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
-    let reader = AgentReader::from_session(&space.session);
-    result.map(|body| entry_outcome(&reader, body))
+    result.map(entry_outcome)
 }
 
 async fn mark_rule(
@@ -330,7 +329,6 @@ async fn history(
         ])
         .build();
     let body = read_page(&space.session, &page, &listing).await?;
-    let reader = AgentReader::from_session(&space.session);
     let items = body["items"]
         .as_array()
         .ok_or_else(invalid_response)?
@@ -341,7 +339,7 @@ async fn history(
             listing
                 .fields
                 .iter()
-                .map(|field| version_field(&reader, item, field))
+                .map(|field| version_field(item, field))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -396,13 +394,12 @@ async fn request(
     let body = Http::new()?
         .authorized_input(&space.session, (method, &path), body, digest)
         .await?;
-    let reader = AgentReader::from_session(&space.session);
-    Ok(entry_outcome(&reader, body))
+    Ok(entry_outcome(body))
 }
 
-fn entry_outcome(reader: &AgentReader, body: Value) -> Outcome {
+fn entry_outcome(body: Value) -> Outcome {
     if body.get("requests").is_some() {
-        return super::person_requests::request_outcome(reader, body);
+        return super::person_requests::request_outcome(body);
     }
     // The API reports a removed entry as in force, so the text output says it from `kind`.
     let removed = body["kind"] == "deletion";
@@ -431,7 +428,7 @@ fn entry_outcome(reader: &AgentReader, body: Value) -> Outcome {
         let value = match field {
             "state" if removed => "Removed".to_owned(),
             "approved_by" if removed => remover(&body),
-            field => version_field(reader, &body, field),
+            field => version_field(&body, field),
         };
         // A version written directly has no approver, and a reversal no writer.
         if value.is_empty() && matches!(field, "written_by" | "approved_by") {
@@ -453,16 +450,14 @@ fn entry_outcome(reader: &AgentReader, body: Value) -> Outcome {
 }
 
 /// Reads a field of an entry or a History version, whose writer and approver sit in `provenance`.
-fn version_field(reader: &AgentReader, body: &Value, field: &str) -> String {
+fn version_field(body: &Value, field: &str) -> String {
     let provenance = &body["provenance"];
     match field {
         "written_by" => {
             let writer = &provenance["written_by"];
-            let person_id = writer["person"]["id"].as_str();
-            let person = display_value(&writer["person"]["name"]);
             match writer["agent"]["name"].as_str() {
-                Some(agent) => reader.name(agent, person_id, Some(&person)),
-                None => person,
+                Some(agent) => agent.to_owned(),
+                None => display_value(&writer["person"]["name"]),
             }
         }
         "approved_by" => {
@@ -503,8 +498,7 @@ async fn approve_proposal(
         let session = &space.session;
         return super::person_requests::hand_off_step_up(session, response, id, no_wait).await;
     }
-    let reader = AgentReader::from_session(&space.session);
-    Ok(super::person_requests::request_outcome(&reader, response))
+    Ok(super::person_requests::request_outcome(response))
 }
 
 async fn decline_proposal(

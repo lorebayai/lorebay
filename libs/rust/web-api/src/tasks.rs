@@ -2151,24 +2151,36 @@ fn knowledge_responses(links: Vec<TaskKnowledgeLink>) -> Vec<TaskKnowledgeRespon
         .collect()
 }
 
+fn waiting_responses(
+    requests: Vec<lorebay_core::TaskWaitingRequest>,
+) -> Vec<TaskWaitingRequestResponse> {
+    requests
+        .into_iter()
+        .map(TaskWaitingRequestResponse::from)
+        .collect()
+}
+
+fn task_outline_include(
+    outline: Option<lorebay_core::Page<lorebay_core::Checkpoint>>,
+    preview: Option<AgentCheckpointPreview>,
+) -> Result<Option<TaskOutlineIncludeResponse>, ApiProblem> {
+    let page = outline.map(api_page).transpose()?;
+    let preview = preview.map(TryInto::try_into).transpose()?;
+    Ok(page
+        .map(TaskOutlineIncludeResponse::Page)
+        .or(preview.map(TaskOutlineIncludeResponse::Preview)))
+}
+
 impl TryFrom<TaskRead> for TaskResponse {
     type Error = ApiProblem;
 
     fn try_from(read: TaskRead) -> Result<Self, Self::Error> {
         let task = read.task;
-        let flags = task.flags.clone();
         let mut summary = TaskSummary::from(task.clone());
-        summary.flags = flags;
-        let page = read.outline.map(api_page).transpose()?;
-        let preview = read.preview.map(TryInto::try_into).transpose()?;
+        summary.flags = task.flags.clone();
         Ok(Self::builder()
             .checkpoint_count(task.checkpoint_count)
-            .waiting_requests(
-                read.waiting_requests
-                    .into_iter()
-                    .map(TaskWaitingRequestResponse::from)
-                    .collect::<Vec<_>>(),
-            )
+            .waiting_requests(waiting_responses(read.waiting_requests))
             .space(TaskSpaceResponse::from(read.space))
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_id(task.state_changed_agent_id.clone())
@@ -2208,16 +2220,8 @@ impl TryFrom<TaskRead> for TaskResponse {
             .more_subtasks(task.more_subtasks)
             .knowledge(knowledge_responses(task.knowledge))
             .summary(SpaceTaskSummaryResponse::try_from(summary)?)
-            .files(
-                read.files
-                    .into_iter()
-                    .map(AgentFileResponse::try_from)
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-            .outline(
-                page.map(TaskOutlineIncludeResponse::Page)
-                    .or(preview.map(TaskOutlineIncludeResponse::Preview)),
-            )
+            .files(api_items(read.files)?)
+            .outline(task_outline_include(read.outline, read.preview)?)
             .results(read.results.map(api_page).transpose()?)
             .build())
     }

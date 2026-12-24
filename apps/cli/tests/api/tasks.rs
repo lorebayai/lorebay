@@ -1630,9 +1630,9 @@ async fn task_show_results_lists_every_version_newest_first() {
     let expected = items.iter().map(|item| {
         let version = item["version"].as_u64().unwrap();
         let mut text = format!(
-            "v{version} · {} · {} for {} · {}\nHeadline: Attempt {version}\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: Step {version}\nConfidence: None stated.",
+            "v{version} · {} · {} · {}\nHeadline: Attempt {version}\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: Step {version}\nConfidence: None stated.",
             item["review_words"].as_str().unwrap(), item["agent_name"].as_str().unwrap(),
-            item["person"].as_str().unwrap(), item["created_at"].as_str().unwrap());
+            item["created_at"].as_str().unwrap());
         if version == 1 {
             let verdict = &item["verdicts"][0];
             text.push_str(&format!("\nVerdicts: \n  {} ({}, {})",
@@ -1851,4 +1851,56 @@ async fn task_checkpoint_refuses_bad_steps_and_missing_headline() {
         let error = String::from_utf8_lossy(&refused.stderr);
         assert!(error.contains(named), "{error}");
     }
+}
+
+#[tokio::test]
+async fn task_show_results_names_another_persons_agent_for_cli_reader() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    let added = server
+        .run(&[
+            "member",
+            "add",
+            SECOND_USERNAME,
+            "--space",
+            &space,
+            "--role",
+            "contributor",
+        ])
+        .await;
+    assert_success(&added);
+    let agent = server.agent("Harbor").await;
+    let task = create_task(&server, &space, &agent, "Shared task").await;
+    finish_attempts(&server, &space, &task, &[&agent]).await;
+    let owner = server
+        .run(&["task", "show", "T-1", "--space", &space, "--results"])
+        .await;
+    assert_success(&owner);
+    let owner_text = String::from_utf8(owner.stdout).unwrap();
+    let owner_head = owner_text.lines().next().unwrap();
+    assert!(owner_head.contains(" · Harbor · "), "{owner_head}");
+    assert!(!owner_head.contains("'s Harbor"), "{owner_head}");
+    let sponsor = &server.username;
+    let other = server
+        .run_as(
+            SECOND_USERNAME,
+            &["task", "show", "T-1", "--space", &space, "--results"],
+        )
+        .await;
+    assert_success(&other);
+    let other_text = String::from_utf8(other.stdout).unwrap();
+    let other_head = other_text.lines().next().unwrap();
+    let qualified = format!("{sponsor}'s Harbor");
+    assert!(
+        other_head.contains(&format!(" · {qualified} · ")),
+        "{other_head}"
+    );
+    assert!(
+        !other_head.contains(&format!("{sponsor}'s {qualified}")),
+        "{other_head}"
+    );
+    assert!(
+        !other_head.contains(&format!(" for {sponsor}")),
+        "{other_head}"
+    );
 }

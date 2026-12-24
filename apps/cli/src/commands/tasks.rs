@@ -533,16 +533,10 @@ async fn result_versions(space: &Space, task: &str, page: Page) -> Result<Outcom
     let total = body["result_version"]
         .as_u64()
         .ok_or_else(http::invalid_response)?;
-    let reader = super::AgentReader::from_session(&space.session);
     let mut outcome = Outcome::list(
         items.clone(),
         ResultVersions::builder()
-            .versions(
-                items
-                    .iter()
-                    .map(|version| version_fields(&reader, version))
-                    .collect::<Vec<_>>(),
-            )
+            .versions(items.iter().map(version_fields).collect::<Vec<_>>())
             .build(),
     );
     outcome.delivery = output::extract_delivery(&body);
@@ -572,18 +566,12 @@ impl Render for ResultVersions {
     }
 }
 
-fn version_fields(reader: &super::AgentReader, version: &Value) -> (String, Fields) {
-    let agent = display_field(version, "agent_name");
-    let sponsor_id = version["agent_sponsor"]["id"].as_str();
-    let sponsor_name = version["agent_sponsor"]["name"]
-        .as_str()
-        .or_else(|| version["person"].as_str());
-    let who = reader.name(&agent, sponsor_id, sponsor_name);
+fn version_fields(version: &Value) -> (String, Fields) {
     let head = format!(
         "v{} · {} · {} · {}",
         display_field(version, "version"),
         display_field(version, "review_words"),
-        who,
+        display_field(version, "agent_name"),
         display_field(version, "created_at")
     );
     let mut fields = Vec::new();

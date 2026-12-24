@@ -1,7 +1,7 @@
 use crate::agent_shell;
 use crate::args::{Command, OutputMode};
 use crate::constants::FEATURE_UNSUPPORTED;
-use crate::credentials::{Credential, Session, Store};
+use crate::credentials::Store;
 use crate::device;
 use crate::error::{Failure, Result};
 use crate::http;
@@ -41,49 +41,6 @@ pub(super) use pages::{
     Listing, api_path, display_field, display_value, list_page, list_page_with_total, next_page,
     page_outcome, read_page, shown_of_total,
 };
-
-#[derive(Clone, Debug)]
-pub(super) struct AgentReader {
-    is_agent: bool,
-    person_id: Option<String>,
-}
-
-impl AgentReader {
-    pub(super) fn from_session(session: &Session) -> Self {
-        match &session.sign_in.credential {
-            Credential::Agent(_) => Self {
-                is_agent: true,
-                person_id: None,
-            },
-            Credential::Person(sign_in) => Self {
-                is_agent: false,
-                person_id: sign_in.person_id.clone(),
-            },
-        }
-    }
-
-    pub(super) fn name(
-        &self,
-        agent: &str,
-        sponsor_id: Option<&str>,
-        sponsor_name: Option<&str>,
-    ) -> String {
-        if self.is_agent {
-            return agent.to_owned();
-        }
-        let Some(person) = sponsor_name.filter(|name| !name.is_empty()) else {
-            return agent.to_owned();
-        };
-        if sponsor_id.is_some() && sponsor_id == self.person_id.as_deref() {
-            return agent.to_owned();
-        }
-        let prefix = format!("{person}'s ");
-        if agent.starts_with(&prefix) {
-            return agent.to_owned();
-        }
-        format!("{person}'s {agent}")
-    }
-}
 
 pub(crate) async fn run(
     command: Command,
@@ -152,36 +109,4 @@ pub(crate) fn unsupported(arguments: &[String]) -> Failure {
         FEATURE_UNSUPPORTED,
         format!("This Lorebay server doesn't support `{group}`."),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::AgentReader;
-
-    #[test]
-    fn agent_reader_names_agents_without_doubling() {
-        let sam = AgentReader {
-            is_agent: false,
-            person_id: Some("sam-id".into()),
-        };
-        assert_eq!(sam.name("Harbor", Some("sam-id"), Some("Sam")), "Harbor");
-        assert_eq!(
-            sam.name("Harbor", Some("dana-id"), Some("Dana")),
-            "Dana's Harbor"
-        );
-        assert_eq!(
-            sam.name("Dana's Harbor", Some("dana-id"), Some("Dana")),
-            "Dana's Harbor"
-        );
-        assert_eq!(sam.name("Harbor", None, Some("Dana")), "Dana's Harbor");
-        let agent = AgentReader {
-            is_agent: true,
-            person_id: None,
-        };
-        assert_eq!(agent.name("Harbor", Some("sam-id"), Some("Sam")), "Harbor");
-        assert_eq!(
-            agent.name("Dana's Harbor", Some("dana-id"), Some("Dana")),
-            "Dana's Harbor"
-        );
-    }
 }

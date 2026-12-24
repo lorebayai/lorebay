@@ -339,8 +339,7 @@ async fn propose_knowledge(
     let response = http
         .authorized_input(&space.session, (Method::POST, &url_path), Some(&body), None)
         .await?;
-    let reader = super::AgentReader::from_session(&space.session);
-    Ok(person_requests::request_outcome(&reader, response).with_human_footer(
+    Ok(person_requests::request_outcome(response).with_human_footer(
         "Your Personal context is unchanged. Use lorebay context set or delete to remove those lines."
             .to_owned(),
     ))

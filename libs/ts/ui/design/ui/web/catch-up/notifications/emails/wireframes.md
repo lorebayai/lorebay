@@ -56,7 +56,7 @@ password.
 │ ────────────────────────────────────────────────────────────────────── │
 │ Lorebay                                                                │
 │ Lark connected from a new tool                                         │
-│ Agent       Lark (Codex) for you                                       │
+│ Agent       Lark (Codex)                                               │
 │ Tool        Codex CLI · unverified                                     │
 │ Org         Acme                                                       │
 │ When        Nov 19, 14:07 Berlin time                                  │

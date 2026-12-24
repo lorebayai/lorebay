@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use super::people::people_names;
 use super::stored::stored_id;
-use crate::Caller;
 use crate::repository::MemberRepository;
+use crate::{ActorChannel, Caller};
 
 /// The person an agent acts for, carried on web answers so clients qualify names without guessing.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -77,12 +77,16 @@ pub(super) async fn agent_names_for(
         .collect())
 }
 
+pub(super) fn qualifies_for_caller(caller: &Caller) -> bool {
+    caller.is_agent() || caller.channel == Some(ActorChannel::Cli)
+}
+
 pub(super) async fn agent_names_for_caller(
     connection: &impl ConnectionTrait,
     spaces: &[Uuid],
     caller: &Caller,
 ) -> Result<HashMap<Uuid, String>, DbErr> {
-    if caller.is_agent() {
+    if qualifies_for_caller(caller) {
         agent_names_for(connection, &caller.tenant_id, spaces, caller.person_id()).await
     } else {
         agent_names(connection, spaces).await
