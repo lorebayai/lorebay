@@ -25,10 +25,10 @@ use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_jobs::ProcessRole;
 use lorebay_notifications::{
-    Action, DeliveryState, DigestFrequency, DigestSetting, EmailRule, Fields, HostKind, InboxQuery,
-    KindGroup, NotificationClass, NotificationType, NotifierAdapter, QuietDays, RenderContext,
-    RenderedText, TypeHandler, UpdateKind, list_deliveries, list_inbox, notification_instances,
-    set_digest_setting,
+    Action, DeliveryIntent, DeliveryState, DigestFrequency, DigestSetting, EmailRule, Fields,
+    HostKind, InboxQuery, KindGroup, NotificationClass, NotificationType, NotifierAdapter,
+    QuietDays, RenderContext, RenderedText, TypeHandler, UpdateKind, list_deliveries, list_inbox,
+    notification_instances, set_digest_setting,
 };
 use lorebay_server::{AppState, Server, ServerBuilder, ServerConfig};
 use lorebay_storage::{
@@ -446,27 +446,10 @@ async fn create_export_emails_download_link_to_person_who_started_it_on_web() ->
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     fixture.config.bases.web = Some("http://localhost:8080".parse()?);
-    let mut cfg = fixture.config.clone();
+    let mut cfg = export_config(&fixture, &stub)?;
     cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
-    cfg.identity.fresh_sign_in_for = Some("15m".into());
-    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
-    cfg.users_file = Some(users);
-    configure_security_email(&mut cfg, &stub)?;
-    cfg.notifier.transactional_from = Some("account@tx.example.com".into());
-    cfg.notifier.transactional_key = Some(Secret::from("tx-key".to_owned()));
     let (serving, internal, auth) = serve_auth(users_file_builder(cfg)).await?;
-    let alice = browser_session(internal, "alice").await;
-    give_address(&auth, "alice").await?;
-    let spaces = ("POST", "/v1/namespaces/team/spaces");
-    json_call(internal, spaces, &alice, json!({"name":"Cartography"}), 201).await;
-    let headers = format!(
-        "Content-Type: application/json\r\nIdempotency-Key: {}\r\n",
-        Uuid::now_v7()
-    );
-    let body = json!({"space":"cartography"}).to_string();
-    let exports = "/v1/namespaces/team/exports";
-    let create = ("POST", exports, Some(alice.as_str()), &*headers, &*body);
-    let started = mounted_body(&mounted_request(internal, create).await, 201);
+    let (_, started) = start_export(internal, &auth).await?;
 
     let mails = stub.wait_for_messages(1, BUDGET).await?;
 
@@ -483,6 +466,87 @@ async fn create_export_emails_download_link_to_person_who_started_it_on_web() ->
     let _ = serving.await;
     fixture.close().await;
     Ok(())
+}
+
+#[tokio::test]
+async fn create_export_sends_no_email_when_account_is_stopped() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.bases.web = Some("http://localhost:8080".parse()?);
+    let mut cfg = export_config(&fixture, &stub)?;
+    cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
+    let (serving, internal, auth) = serve_auth(users_file_builder(cfg)).await?;
+    let (account, _) = start_export(internal, &auth).await?;
+    let conn = auth.database.connection();
+    let sent = settled_export_mail(conn, account).await?;
+    assert_eq!(sent.state, DeliveryState::Sent);
+
+    let stop = Query::update()
+        .table(Alias::new("account"))
+        .value(Alias::new("stopped_at"), Utc::now().fixed_offset())
+        .and_where(Expr::col(Alias::new("id")).eq(account))
+        .to_owned();
+    // Due again, the same email is decided a second time.
+    let due = Query::update()
+        .table(Alias::new("notification_delivery"))
+        .value(Alias::new("state"), "pending")
+        .value(Alias::new("next_attempt_at"), Utc::now().fixed_offset())
+        .and_where(Expr::col(Alias::new("id")).eq(sent.id))
+        .to_owned();
+    auth.database
+        .write(async |tx| {
+            tx.execute(&stop).await?;
+            tx.execute(&due).await
+        })
+        .await?;
+    let decided = settled_export_mail(conn, account).await?;
+
+    assert_eq!(decided.state, DeliveryState::Skipped);
+    assert_eq!(decided.reason.as_deref(), Some("no_access"));
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+/// The export's email once the worker has decided it.
+async fn settled_export_mail(conn: &DatabaseConnection, account: Uuid) -> Result<DeliveryIntent> {
+    wait_for(|| async {
+        let mut mails = list_deliveries(conn, account).await?.into_iter();
+        let export = mails.find(|mail| mail.type_key == "exports.ready");
+        Ok(export.filter(|mail| mail.state != DeliveryState::Pending))
+    })
+    .await
+}
+
+/// A server with transactional mail whose users file holds alice.
+fn export_config(fixture: &Fixture, stub: &MailStub) -> Result<ServerConfig> {
+    let mut cfg = fixture.config.clone();
+    cfg.identity.fresh_sign_in_for = Some("15m".into());
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    cfg.users_file = Some(users);
+    configure_security_email(&mut cfg, stub)?;
+    cfg.notifier.transactional_from = Some("account@tx.example.com".into());
+    cfg.notifier.transactional_key = Some(Secret::from("tx-key".to_owned()));
+    Ok(cfg)
+}
+
+/// Alice, with her address known, starts an export of a new space, Cartography, as a page does.
+async fn start_export(internal: SocketAddr, auth: &AuthState) -> Result<(Uuid, Value)> {
+    let alice = browser_session(internal, "alice").await;
+    let account = give_address(auth, "alice").await?;
+    let spaces = ("POST", "/v1/namespaces/team/spaces");
+    json_call(internal, spaces, &alice, json!({"name":"Cartography"}), 201).await;
+    let headers = format!(
+        "Content-Type: application/json\r\nIdempotency-Key: {}\r\n",
+        Uuid::now_v7()
+    );
+    let body = json!({"space":"cartography"}).to_string();
+    let exports = "/v1/namespaces/team/exports";
+    let create = ("POST", exports, Some(alice.as_str()), &*headers, &*body);
+    let started = mounted_body(&mounted_request(internal, create).await, 201);
+    Ok((account, started))
 }
 
 #[tokio::test]

@@ -7,10 +7,11 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountEmailLookup as AuthEmailLookup, AccountEmailRead as AuthEmailRead,
-    AccountEmailState as AuthEmailState, account_email_states_in, account_languages_in,
-    account_time_zones_in, agent_names_in, deleting_accounts_in, notification_accounts_in,
-    notification_tenant_links_in, person_identities_in, personal_namespaces_in,
-    personal_tenants_in, previous_account_addresses_in, sign_in_names_in,
+    AccountEmailState as AuthEmailState, LiveAccountStatus, account_email_states_in,
+    account_languages_in, account_time_zones_in, agent_names_in, deleting_accounts_in,
+    notification_accounts_in, notification_tenant_links_in, person_identities_in,
+    personal_namespaces_in, personal_tenants_in, previous_account_addresses_in,
+    read_notification_account_in, sign_in_names_in,
 };
 use lorebay_core::{
     Caller, CallerPolicy, FactsReader, IdenticalQuestionAsk, NotificationObjectKind,
@@ -137,7 +138,10 @@ impl ServerNotificationDirectory {
         }
         let export = |c: &NotificationCandidate| c.refs.record.as_ref().map(|record| record.id);
         let mut names = HashMap::new();
-        if account_is_readable(tx, r).await?
+        // A stopped account can't sign in to download, though its email state reads as active.
+        let status = read_notification_account_in(tx, r.account_id).await?;
+        if matches!(status, LiveAccountStatus::Active { .. })
+            && account_is_readable(tx, r).await?
             && let Some(caller) = self.reader_caller(tx, r).await?
         {
             let ids: Vec<_> = candidates.iter().filter_map(export).collect();
