@@ -160,6 +160,22 @@ async fn assert_roles_after_restarts(server: Server, ids: &BTreeMap<String, Stri
         json!({"role": "member"}),
     )
     .await;
+    let status = reqwest::StatusCode::CONFLICT;
+    assert_problem(response, status, "server.configured_admin").await;
+    let directory = server.stop().await;
+    let server = Server::restart_with_users_configured(directory, &users, |config| {
+        name_admin(config, "user-24");
+    })
+    .await;
+    let admin = login(&server, "user-24").await;
+    let response = request(
+        &server,
+        &admin,
+        reqwest::Method::PATCH,
+        &namespace_path(&format!("/people/{}", ids["alice"])),
+        json!({"role": "member"}),
+    )
+    .await;
     assert_eq!(response.status().as_u16(), 200);
     assert_eq!(
         admin_ids(&server, &admin).await,

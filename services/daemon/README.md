@@ -20,8 +20,8 @@ lorebayd rotate-signing-key --config /path/to/lorebayd.json
 optional. Startup runs OSS (`lorebay_migration`) and Host (`lorebayd_migration`)
 migrations under one lock; earlier schemas refuse, and an empty database with
 the users file recreates accounts. Absent `server_setting` rows start with
-unlimited quotas, everyone as creator and admins as ownerless takers (persisted;
-no editor). `readiness` probes `/readyz` on `internal_listen_address` (0/1).
+unlimited quotas, everyone as creator and admins as ownerless takers (no API
+edits them). `readiness` probes `/readyz` on `internal_listen_address` (0/1).
 See [the deployment guide](../../deploy/README.md#usage) for hashing/users-file.
 
 Regenerate `lorebayd_users_file_account` from disposable Postgres 18:
@@ -55,7 +55,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `render_listen_address` | None | Required when roles include `work`; 0 selects a free port |
 | `listen_address` | `127.0.0.1:8080` | IP and port; 0 selects a free port |
 | `data_directory` | `data` | Nonempty directory for signing keys and local files |
-| `users_file`, `server_admins`, `resets` | Unset, `[]`, `[]` | When `users_file` is unset, the database keeps the accounts. Unless `org.bootstrap` is off, `server_admins` (JSON config only) must list at least one Server admin as `{"name", "username"}`, each in the users file where one is set, or start refuses. Each start joins or promotes them as org admins and demotes no one. On database accounts it makes missing accounts, refuses a username another account holds, and prints a setup link on stdout to each admin with no password and no live link. Each username in `resets` has that admin's password and sign-ins reset, once |
+| `users_file`, `server_admins`, `resets`, `reach` | Unset, `[]`, `[]`, `false` | When `users_file` is unset, the database keeps the accounts. Unless `org.bootstrap` is off, `server_admins` (JSON config only) must list at least one Server admin as `{"name", "username"}`, each in the users file where one is set, or start refuses. Each start joins or promotes them as org admins and demotes no one. On database accounts it makes missing accounts, refuses a username another account holds, and prints a setup link on stdout to each admin with no password and no live link. Each username in `resets` has that admin's password and sign-ins reset, once. Each start and role change gives every org admin, and no one else, `takes_ownerless` `first` and, while `reach` is on, `reach` into every space. An admin `server_admins` names can't be demoted or removed |
 | `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset serves no page, so agents' asks for approval are refused; native health and API/MCP win; Internal/Render never forward |
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; stock Docker/native nginx covers default bases only: custom API prefixes require updating the content upload location and the device per-caller map in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |

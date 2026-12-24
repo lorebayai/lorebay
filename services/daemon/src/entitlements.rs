@@ -1,15 +1,100 @@
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
+use lorebay_auth::org_person_account;
 use lorebay_core::StorageOrigin;
 use lorebay_core::{
-    Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject, Preview,
-    StoreAsk, Unlimited, WriteAsk, WriteOperation, WriteSubject, person_by_id,
+    Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject, OrgRole,
+    Preview, Refusal, RefusalKind, RoleChange, StoreAsk, Unlimited, WriteAsk, WriteOperation,
+    WriteSubject, person_by_id,
 };
-use sea_orm::{DatabaseExecutor, DatabaseTransaction};
+use lorebay_server::ServerAdmin;
+use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction};
 use uuid::Uuid;
 
-pub(crate) struct DaemonEntitlements(pub(crate) Unlimited);
+use crate::repository::users_file_account::UsersFileAccountRepository;
+
+/// `Unlimited`, which also keeps a configured Server admin in the org and in the role.
+pub(crate) struct DaemonEntitlements {
+    pub(crate) server_admins: Vec<ServerAdmin>,
+    pub(crate) unlimited: Unlimited,
+}
+
+impl DaemonEntitlements {
+    async fn configured_admin_refusal<C: ConnectionTrait>(
+        &self,
+        connection: &C,
+        ask: &WriteAsk<'_>,
+    ) -> Result<Option<Refusal>> {
+        let Some(account_id) = ended_account(connection, ask).await? else {
+            return Ok(None);
+        };
+        // By account, so a changed username keeps the protection.
+        let accounts = UsersFileAccountRepository::builder()
+            .connection(connection)
+            .build()
+            .all()
+            .await?;
+        Ok(self
+            .server_admins
+            .iter()
+            .find(|admin| accounts.get(&admin.username) == Some(&account_id))
+            .map(|admin| refusal(&admin.name, ask.operation)))
+    }
+}
+
+/// The account the write would delete, remove from the org or take the admin role from.
+async fn ended_account<C: ConnectionTrait>(
+    connection: &C,
+    ask: &WriteAsk<'_>,
+) -> Result<Option<Uuid>> {
+    let person_id = match ask.subject {
+        Some(WriteSubject::Account(id)) if ask.operation == WriteOperation::DeleteAccount => {
+            return Ok(Some(id));
+        }
+        Some(WriteSubject::Person(id)) if ask.operation == WriteOperation::RemovePerson => id,
+        Some(WriteSubject::PersonChange {
+            person_id,
+            role:
+                RoleChange::Changed {
+                    before: OrgRole::Admin,
+                    ..
+                },
+        }) if ask.operation == WriteOperation::ChangePerson => person_id,
+        Some(
+            WriteSubject::Account(_)
+            | WriteSubject::AddPerson(_)
+            | WriteSubject::Person(_)
+            | WriteSubject::PersonChange { .. }
+            | WriteSubject::SpaceRoleCap { .. }
+            | WriteSubject::SpaceVisibility(_)
+            | WriteSubject::Tenant(_),
+        )
+        | None => return Ok(None),
+    };
+    // An ID that isn't one names nobody, and Core answers for it.
+    let (Some(caller), Ok(person_id)) = (ask.caller, Uuid::parse_str(person_id)) else {
+        return Ok(None);
+    };
+    let tenant_id = Uuid::parse_str(&caller.tenant_id)?;
+    org_person_account(connection, tenant_id, person_id).await
+}
+
+fn refusal(name: &str, operation: WriteOperation) -> Refusal {
+    let end = if operation == WriteOperation::DeleteAccount {
+        ", then delete the account."
+    } else {
+        "."
+    };
+    let sentence = format!(
+        "{name} is named a Server admin in this server's configuration; take {name} out of it first{end}"
+    );
+    Refusal::builder()
+        .kind(RefusalKind::Conflict)
+        .code("server.configured_admin")
+        .sentence(sentence)
+        .build()
+}
 
 impl Entitlements for DaemonEntitlements {
     fn allow<'a>(
@@ -17,7 +102,12 @@ impl Entitlements for DaemonEntitlements {
         transaction: &'a DatabaseTransaction,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        self.0.allow(transaction, ask)
+        Box::pin(async move {
+            match self.configured_admin_refusal(transaction, ask).await? {
+                Some(refusal) => Ok(Allowance::Refused(refusal)),
+                None => self.unlimited.allow(transaction, ask).await,
+            }
+        })
     }
 
     fn audit_enabled<'a>(
@@ -26,11 +116,20 @@ impl Entitlements for DaemonEntitlements {
         tenant_id: Uuid,
         at: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<bool>> {
-        self.0.audit_enabled(connection, tenant_id, at)
+        self.unlimited.audit_enabled(connection, tenant_id, at)
     }
 
     fn capabilities(&self) -> EntitlementsCapabilities {
-        self.0.capabilities()
+        EntitlementsCapabilities {
+            operations: &[
+                WriteOperation::ChangePerson,
+                WriteOperation::CreateSpace,
+                WriteOperation::DeleteAccount,
+                WriteOperation::RemovePerson,
+                WriteOperation::RestoreSpace,
+            ],
+            ..self.unlimited.capabilities()
+        }
     }
 
     fn limits<'a>(
@@ -38,7 +137,7 @@ impl Entitlements for DaemonEntitlements {
         connection: &'a DatabaseExecutor<'a>,
         subject: LimitSubject<'a>,
     ) -> BoxFuture<'a, Result<Vec<Limit>>> {
-        self.0.limits(connection, subject)
+        self.unlimited.limits(connection, subject)
     }
 
     fn preview<'a>(
@@ -47,7 +146,11 @@ impl Entitlements for DaemonEntitlements {
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Preview>> {
         Box::pin(async move {
-            let mut preview = self.0.preview(connection, ask).await?;
+            let mut preview = self.unlimited.preview(connection, ask).await?;
+            preview.refusal = self
+                .configured_admin_refusal(connection, ask)
+                .await?
+                .or(preview.refusal);
             let person = match ask.subject {
                 Some(WriteSubject::Person(id)) => Some(id),
                 Some(
@@ -93,7 +196,7 @@ impl Entitlements for DaemonEntitlements {
         transaction: &'a DatabaseTransaction,
         store: &'a StoreAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        self.0.check_store(transaction, store)
+        self.unlimited.check_store(transaction, store)
     }
 
     fn settle_store<'a>(
@@ -103,7 +206,8 @@ impl Entitlements for DaemonEntitlements {
         size: Option<u64>,
         origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
-        self.0.settle_store(transaction, store_id, size, origin)
+        self.unlimited
+            .settle_store(transaction, store_id, size, origin)
     }
 
     fn free_bytes<'a>(
@@ -112,6 +216,6 @@ impl Entitlements for DaemonEntitlements {
         freed: &'a [FreedBytes],
         origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
-        self.0.free_bytes(transaction, freed, origin)
+        self.unlimited.free_bytes(transaction, freed, origin)
     }
 }

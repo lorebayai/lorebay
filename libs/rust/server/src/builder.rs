@@ -11,6 +11,7 @@ use std::time::Duration;
 use anyhow::{Context, Error, Result, anyhow};
 use axum::Router;
 use axum::extract::FromRef;
+use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountStore, AllowlistChange, AllowlistError, AuthState, ConfirmLinkEmail, DatabaseAccounts,
     Identity, OrgTenant, PeopleSource, SetupLinkUsedCallback, SignInMethod, SignUpPolicy,
@@ -102,6 +103,7 @@ pub struct ServerBuilder {
     jobs: Vec<Arc<dyn Job>>,
     initialize: Option<Initializer>,
     library_hook: Option<LibraryHook>,
+    accounts_hook: Option<AccountsHook>,
     mcp_tools: Vec<McpTool>,
     mcp_server_name: String,
     migrations: HostMigrations,
@@ -155,6 +157,7 @@ impl Server {
             jobs: Vec::new(),
             initialize: None,
             library_hook: None,
+            accounts_hook: None,
             mcp_tools: Vec::new(),
             mcp_server_name: DEFAULT_MCP_SERVER_NAME.to_owned(),
             migrations: HostMigrations::default(),
@@ -185,6 +188,16 @@ impl ServerBuilder {
         hook: impl FnOnce(&Arc<LibraryState>) -> Result<()> + Send + Sync + 'static,
     ) -> Self {
         self.library_hook = Some(Box::new(hook));
+        self
+    }
+
+    /// Runs host setup once the org, the users file's people and the Server admins are in place,
+    /// before either entry point serves requests. A returned error refuses startup.
+    pub fn on_accounts(
+        mut self,
+        hook: impl FnOnce(AuthState) -> BoxFuture<'static, Result<()>> + Send + Sync + 'static,
+    ) -> Self {
+        self.accounts_hook = Some(Box::new(hook));
         self
     }
 
@@ -921,8 +934,7 @@ impl ServerBuilder {
             notifier.capabilities().offers_email(EmailClass::Activity),
         ));
         let state = AppState::new(&self.parts, &self.config)?;
-        self.sync_users(&state).await?;
-        self.set_up_server_admins(&state).await?;
+        self.set_up_accounts(&state).await?;
         if let Some(initialize) = self.initialize.take() {
             initialize(&state)?;
         }
@@ -1050,6 +1062,15 @@ impl ServerBuilder {
         Ok(())
     }
 
+    async fn set_up_accounts(&mut self, state: &AppState) -> Result<()> {
+        self.sync_users(state).await?;
+        self.set_up_server_admins(state).await?;
+        if let Some(hook) = self.accounts_hook.take() {
+            hook(AuthState::from_ref(state)).await?;
+        }
+        Ok(())
+    }
+
     async fn sync_users(&mut self, state: &AppState) -> Result<()> {
         if self.config.users_file.is_some() {
             let auth = AuthState::from_ref(state);
@@ -1164,6 +1185,7 @@ impl ServerBuilder {
     }
 }
 
+type AccountsHook = Box<dyn FnOnce(AuthState) -> BoxFuture<'static, Result<()>> + Send + Sync>;
 type Initializer = Box<dyn FnOnce(&AppState) -> Result<()> + Send + Sync>;
 type LibraryHook = Box<dyn FnOnce(&Arc<LibraryState>) -> Result<()> + Send + Sync>;
 
