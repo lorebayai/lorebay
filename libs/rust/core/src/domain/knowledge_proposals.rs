@@ -23,6 +23,7 @@ use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::person_request_list::{proposal_decision, proposal_outdated};
 use super::request_decide::live_database_now;
+use super::short_links::request_short_link;
 use super::space_access::{READ_ROLES, SpaceRole, check_space};
 use super::stored::{require_stored_id, wire_time};
 use crate::entity::{
@@ -36,8 +37,8 @@ use crate::repository::{
     PublishedFolderEntryRow,
 };
 use crate::{
-    AgentVendorMark, CallTarget, Caller, LibraryState, Page, PageOptions, PersonRequestError,
-    RequestDecision, VENDORS, VendorStrength,
+    AgentVendorMark, CallTarget, Caller, LibrarySettings, LibraryState, Page, PageOptions,
+    PersonRequestError, RequestDecision, VENDORS, VendorStrength,
 };
 
 const FOLDER_CONTEXT_MAX_ENTRIES: usize = 60;
@@ -808,7 +809,7 @@ async fn hydrate_groups(
     let lookups = load_lookups((transaction, state), (tenant_id, space_id, now), &groups).await?;
     groups
         .into_iter()
-        .map(|group| build_group(group, role, &lookups))
+        .map(|group| build_group(group, role, (&lookups, state.settings())))
         .collect()
 }
 
@@ -939,11 +940,11 @@ fn group_folder_rows(
 fn build_group(
     group: PendingGroup,
     role: SpaceRole,
-    lookups: &HydrateLookups,
+    (lookups, settings): (&HydrateLookups, &LibrarySettings),
 ) -> Result<KnowledgeProposalGroup, PersonRequestError> {
     let mut reviews = Vec::with_capacity(group.rows.len());
     for row in &group.rows {
-        reviews.push(build_review(row, lookups)?);
+        reviews.push(build_review(row, lookups, settings)?);
     }
     let approvable = group.rows.iter().filter(|row| row.can_approve).count();
     let viewed_approvable = reviews
@@ -969,7 +970,7 @@ fn build_group(
             .unwrap_or_else(|| "Root".to_owned()),
     };
     let request = match group.kind {
-        KnowledgeProposalGroupKind::Batch => Some(request_link(first)?),
+        KnowledgeProposalGroupKind::Batch => Some(request_link(settings, first)?),
         KnowledgeProposalGroupKind::Folder => None,
     };
     let folder = match group.kind {
@@ -1020,14 +1021,17 @@ fn proposer_label(
         .ok_or_else(|| anyhow::anyhow!("Person name is missing").into())
 }
 
-fn request_link(meta: &OpenProposalMeta) -> Result<KnowledgeProposalLink, PersonRequestError> {
+fn request_link(
+    settings: &LibrarySettings,
+    meta: &OpenProposalMeta,
+) -> Result<KnowledgeProposalLink, PersonRequestError> {
     let number = meta
         .request_number
         .ok_or_else(|| anyhow::anyhow!("Proposal request number is missing"))?;
     Ok(KnowledgeProposalLink {
         id: meta.request_id.to_string(),
         key: format_key(KeyKind::Request, number),
-        short_link: None,
+        short_link: request_short_link(settings, &meta.request_link_token),
     })
 }
 
@@ -1081,6 +1085,7 @@ fn resolve_target<'a>(
 fn build_review(
     row: &ClassifiedRow,
     lookups: &HydrateLookups,
+    settings: &LibrarySettings,
 ) -> Result<KnowledgeProposalReview, PersonRequestError> {
     let child = lookups
         .proposals
@@ -1141,7 +1146,7 @@ fn build_review(
         proposed_by: build_proposer(child, lookups, reverses)?,
         decisions: build_decisions(child, &hash, rights, lookups.held, reverses),
     };
-    assemble_review(row, child, entry, parts)
+    assemble_review(row, child, entry, (parts, settings))
 }
 
 struct ReviewParts {
@@ -1159,12 +1164,12 @@ fn assemble_review(
     row: &ClassifiedRow,
     child: &proposal::Model,
     entry: &entry::Model,
-    parts: ReviewParts,
+    (parts, settings): (ReviewParts, &LibrarySettings),
 ) -> Result<KnowledgeProposalReview, PersonRequestError> {
     Ok(KnowledgeProposalReview {
         id: child.id.to_string(),
         title: parts.title,
-        request: request_link(&row.meta)?,
+        request: request_link(settings, &row.meta)?,
         entry: KnowledgeProposalEntryRef {
             id: entry.id.to_string(),
             key: format_key(KeyKind::Knowledge, entry.number),

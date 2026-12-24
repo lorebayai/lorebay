@@ -281,10 +281,12 @@ function project(
       const members = basedRouteHref(base, "space_members", scope);
       return allowedRouteHref(base, navigation, members, "space_members");
     }
+    // A request with a key opens its page: its short link only opens a notice.
+    const paged = record.kind === "request" && record.key;
     const short = allowedRouteHref(
       base,
       navigation,
-      record.short_link ?? undefined,
+      paged ? undefined : (record.short_link ?? undefined),
     );
     if (short) return short;
     const keyed = { ...scope, key: record.key ?? "" };

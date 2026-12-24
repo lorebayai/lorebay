@@ -145,6 +145,7 @@ async fn answer_lines(
                 .flat_map(|card| card["lines"].as_array().unwrap())
                 .flat_map(|line| once(line).chain(line["folded"].as_array().into_iter().flatten()))
                 .filter(|line| line["kind"] == "answer" && line["records"][0]["id"] == *request)
+                .inspect(|line| assert!(line["records"][0]["short_link"].is_string(), "{line}"))
                 .map(|line| line["text"].clone())
                 .collect();
             last_feed = feed;
@@ -334,7 +335,7 @@ async fn decline_knowledge_records_sams_decline_when_juno_relays_his_words() {
     assert_eq!(not_me["operation"], "not_me_request");
     assert_eq!(
         not_me["request"],
-        json!({"id":current["id"],"key":current["key"]})
+        json!({"id":current["id"],"key":current["key"],"short_link":current["short_link"]})
     );
     assert_eq!(not_me["mode"], "hold");
     assert!(uuid::Uuid::parse_str(not_me["decision"].as_str().unwrap()).is_ok());

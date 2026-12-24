@@ -13,9 +13,9 @@ Follow these playbook fragments:
   revocation and last-use updates) commits in its own bounded `Database`
   transaction with no operation record and does not pass through the Host
   transaction adapter. Browser session creation, device sign-in decisions
-  (recorded as `CreateCliSignIn`) and credential changes inside a library
-  operation stay in that operation's transaction and commit through
-  `LibraryState`.
+  (recorded as `CreateCliSignIn`), ending a CLI sign-in by its ID (recorded as
+  `DeleteCliSignIn`) and credential changes inside a library operation stay in
+  that operation's transaction and commit through `LibraryState`.
 - Expired-credential cleanup takes its owner lock (when applicable) inside
   a bounded `Database` transaction and commits each non-empty batch
   through `LibraryState::finish_write` and the Host transaction adapter,

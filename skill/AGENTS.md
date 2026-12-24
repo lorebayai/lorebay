@@ -16,20 +16,21 @@ Follow these playbook fragments:
   `../.claude-plugin/marketplace.json` for Claude Code and
   `../.agents/plugins/marketplace.json` for Codex each list only it, that its
   manifests `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` share
-  the same metadata and point `skills` at `["./lorebay", "./stop-reminder",
-  "./choose", "./clear-choice", "./status"]` (with `./lorebay` remaining the
-  agent practices skill, each command skill setting `disable-model-invocation:
-  true` with `agents/openai.yaml` `allow_implicit_invocation: false`, and all
-  `SKILL.md` files staying harness-neutral) and `hooks` at `./hooks/hooks.json`
-  with executable scripts, that neither manifest carries a
-  `version`, that Codex declares no `mcpServers` and Claude's `mcpServers` uses
-  only `${user_config.<key>}` placeholders declared in `userConfig`, and that
-  no file under `skill/`, `.claude-plugin/` or `.agents/` (outside
-  `skill/tests/`) embeds a server URL or MCP endpoint path. It also checks that
-  Antigravity's manifest `.antigravity-plugin/plugin.json` shares that
-  metadata, lists only `./lorebay` and has no `hooks`, `mcpServers`,
-  `userConfig` or `version`, and that every command in `hooks.json`, which
-  Antigravity reads, names an executable `./` file and ends in `antigravity`.
+  the same metadata and point `skills` at `["./lorebay",
+  "./skills/stop-reminder", "./skills/choose", "./skills/clear-choice",
+  "./skills/status"]` (with `./lorebay` remaining the agent practices skill,
+  each command skill setting `disable-model-invocation: true` with
+  `agents/openai.yaml` `allow_implicit_invocation: false`, and all `SKILL.md`
+  files staying harness-neutral) and `hooks` at `./hooks/hooks.json` with
+  executable scripts, that neither manifest carries a `version`, that Codex
+  declares no `mcpServers` and Claude's `mcpServers` uses only
+  `${user_config.<key>}` placeholders declared in `userConfig`, and that no
+  file under `skill/`, `.claude-plugin/` or `.agents/` (outside `skill/tests/`)
+  embeds a server URL or MCP endpoint path. It also checks that Antigravity's
+  manifest `.antigravity-plugin/plugin.json` shares that metadata and those
+  skills and has no `hooks`, `mcpServers`, `userConfig` or `version`, and that
+  every command in `hooks.json`, which Antigravity reads, names an executable
+  `./` file and ends in `antigravity`.
 - Plugin files stay out of `lorebay/`.
 - The skill's text uses no harness-specific syntax, such as a tool namespace
   or a skill mention, so one copy serves every harness. It names the tools by

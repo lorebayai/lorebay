@@ -807,6 +807,18 @@ pub async fn people_names<C: ConnectionTrait>(
         .collect())
 }
 
+/// The display name and username of each person in the tenant, without former members.
+pub async fn active_person_names<C: ConnectionTrait>(
+    connection: &C,
+    tenant: &str,
+) -> Result<Vec<(String, String)>, DbErr> {
+    PersonRepository::builder()
+        .connection(connection)
+        .build()
+        .active_names(tenant)
+        .await
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct PersonAddTarget<'a> {

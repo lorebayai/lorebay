@@ -9,8 +9,10 @@ use crate::helpers::CREDENTIALS_FILE;
 use crate::helpers::{
     Server, WAIT, add_namespace, agents_path, api, assert_ended_sign_in,
     assert_logout_unauthorized, assert_refresh_resource, assert_server_sign_in_ended,
-    assert_signed_out, assert_success, body, list_items, output_args,
+    assert_signed_out, assert_success, body, expected_device_name, list_items, output_args,
 };
+
+const SEEDED_DEVICE: &str = "Command line on an unnamed computer";
 
 #[tokio::test]
 async fn agent_list_fails_with_login_hint_when_not_logged_in() {
@@ -237,6 +239,86 @@ async fn logout_ends_cli_sign_in_and_removes_credentials() {
         String::from_utf8_lossy(&output.stderr).contains("sign-in was not ended on the server")
     );
     assert_signed_out(&server);
+}
+
+#[tokio::test]
+async fn logout_device_ends_another_cli_sign_in() {
+    assert_ne!(expected_device_name(), SEEDED_DEVICE);
+    let server = Server::signed_in().await;
+    let first = take_sign_in(&server);
+    server.seed_cli_sign_in(&server.username).await;
+    let second = take_sign_in(&server);
+    server.login().await;
+    server.agent("Kept agent").await;
+    let agents = list_items(&server.run(&["agent", "list", "--json"]).await);
+    let output = server
+        .run(&["logout", "--device", SEEDED_DEVICE, "--json"])
+        .await;
+    assert_success(&output);
+    let ended = body(&output);
+    assert_eq!(ended["outcome"], "done");
+    let sign_ins = ended["cli_sign_ins"].as_array().unwrap();
+    assert_eq!(sign_ins.len(), 2);
+    for sign_in in sign_ins {
+        assert_eq!(sign_in.as_object().unwrap().len(), 4);
+        assert_eq!(sign_in["device"], SEEDED_DEVICE);
+        for member in ["id", "created_at", "last_used_at"] {
+            assert!(sign_in[member].is_string(), "{member}: {sign_in}");
+        }
+    }
+    let after = server.run(&["agent", "list", "--json"]).await;
+    assert_success(&after);
+    assert_eq!(list_items(&after), agents);
+    for (saved, _) in [&first, &second] {
+        assert_server_sign_in_ended(&server, saved).await;
+    }
+    fs::write(server.home().join(CREDENTIALS_FILE), first.1).unwrap();
+    let output = server.run(&["agent", "list"]).await;
+    assert_eq!(output.status.code(), Some(3));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let ended = format!("{SEEDED_DEVICE} was signed out.");
+    assert!(stderr.contains(&ended), "{stderr}");
+}
+
+#[tokio::test]
+async fn logout_device_fails_when_no_other_device_has_the_name() {
+    let device = expected_device_name();
+    assert_ne!(device, SEEDED_DEVICE);
+    let server = Server::signed_in().await;
+    let other = take_sign_in(&server);
+    server.login().await;
+    for (name, exit, expected) in [
+        (
+            "old-laptop",
+            4,
+            format!("No other CLI sign-in named old-laptop in team. Yours there: {SEEDED_DEVICE}."),
+        ),
+        (
+            device.as_str(),
+            2,
+            format!("This device is {device}. Run lorebay logout to sign it out."),
+        ),
+    ] {
+        let output = server.run(&["logout", "--device", name]).await;
+        assert_eq!(output.status.code(), Some(exit));
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            format!("{expected}\n")
+        );
+    }
+    assert_success(&server.run(&["agent", "list"]).await);
+    fs::write(server.home().join(CREDENTIALS_FILE), other.1).unwrap();
+    assert_success(&server.run(&["agent", "list"]).await);
+}
+
+/// Moves the saved sign-in out of the way, so the next sign-in leaves it live on the server.
+#[expect(clippy::unwrap_used, reason = "The scenario owns its saved sign-in.")]
+fn take_sign_in(server: &Server) -> (Value, Vec<u8>) {
+    let saved = server.credentials();
+    let path = server.home().join(CREDENTIALS_FILE);
+    let file = fs::read(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    (saved, file)
 }
 
 #[tokio::test]

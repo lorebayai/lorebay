@@ -757,6 +757,11 @@ async fn assert_result_request_and_to_review_ordering(
     assert_eq!(finished["review_words"], "to review");
     assert_eq!(finished["review_request"]["kind"], "result");
     assert_eq!(finished["review_request"]["waits_on"]["name"], "bob");
+    let id = finished["review_request"]["id"].as_str().unwrap();
+    let own = namespace_path(&format!("/requests/{id}"));
+    let own = list_page(server, alice, &own, &[]).await;
+    assert!(own["short_link"].is_string());
+    assert_eq!(finished["review_request"]["short_link"], own["short_link"]);
 
     let t4 = create(server, harbor, SPACE, "Late review to carol").await;
     finish_done(

@@ -7,6 +7,7 @@ use super::request_ask::{
     approval_page, clean_text, inbox_with_request, invalid, space_request_destination,
     space_task_destination, unapprovable,
 };
+use super::short_links::request_short_link;
 use super::{CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination, people_names};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_knowledge, space_person_request, space_request_relay, space_task};
@@ -563,6 +564,10 @@ pub(super) async fn needs_click(
     let wait = StepUpWait::builder()
         .waiting_on(decider)
         .request_id(row.id.to_string())
+        .short_link(request_short_link(
+            write.state().settings(),
+            &row.link_token,
+        ))
         .detail(detail)
         .destination(page)
         .build();

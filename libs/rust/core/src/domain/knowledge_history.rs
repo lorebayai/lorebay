@@ -90,7 +90,7 @@ pub async fn list_knowledge_versions(
                     rows.iter().map(|row| row.applied_by.to_string()).collect(),
                 )
                 .await?;
-                let not_me = history_not_me(handle, caller, entry.id, &rows).await?;
+                let not_me = history_not_me((handle, state), caller, entry.id, &rows).await?;
                 Ok(Page {
                     items: named_versions(entry.id, rows, &names, audience, not_me)?,
                     next_cursor,
@@ -239,7 +239,7 @@ fn person_name(names: &HashMap<String, String>, person: &str) -> Result<String, 
 }
 
 async fn history_not_me(
-    handle: OperationHandle<'_>,
+    (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
     entry: Uuid,
     rows: &[KnowledgeVersionRow],
@@ -269,6 +269,7 @@ async fn history_not_me(
         super::stored::require_stored_id(&caller.tenant_id)?,
         reader,
         &targets,
+        state.settings(),
     )
     .await
     .map_err(|error| anyhow::anyhow!(error).into())

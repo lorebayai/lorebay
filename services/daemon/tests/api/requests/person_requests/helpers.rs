@@ -104,18 +104,13 @@ pub fn by_key(key: &str) -> String {
 }
 
 pub async fn submit(server: &Server, caller: &Value, request_body: Value) -> Value {
-    body(
-        request(
-            server,
-            caller,
-            Method::POST,
-            &submit_path(),
-            batch(request_body),
-        )
-        .await,
-        StatusCode::CREATED,
-    )
-    .await
+    submit_in(server, caller, "team", request_body).await
+}
+
+pub async fn submit_in(server: &Server, caller: &Value, space: &str, proposal: Value) -> Value {
+    let path = format!("{}/knowledge/propose", namespace_space_path(space));
+    let response = request(server, caller, Method::POST, &path, batch(proposal)).await;
+    body(response, StatusCode::CREATED).await
 }
 
 pub async fn read(server: &Server, caller: &Value, key: &str) -> Value {
