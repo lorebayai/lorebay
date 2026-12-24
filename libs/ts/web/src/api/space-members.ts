@@ -81,6 +81,8 @@ export const listMembers = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/members",
   input: scope.extend({
+    kind: z.literal("person").optional(),
+    q: z.string().optional(),
     limit: z.literal(100),
     cursor: z.string().optional(),
     former: z.boolean().optional(),

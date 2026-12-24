@@ -7,6 +7,15 @@ export function emptyResponse(status: number): Response {
   return new Response(null, { status, headers: privateHeaders });
 }
 
+/** Passes a busy Web API's answer on with its `Retry-After`; nothing for another failure. */
+export function busyResponse(error: unknown): Response | undefined {
+  if (!(error instanceof WebApiError)) return;
+  if (error.status !== 503 && error.status !== 429) return;
+  const headers = new Headers(privateHeaders);
+  if (error.retryAfter) headers.set("Retry-After", error.retryAfter);
+  return new Response(null, { status: error.status, headers });
+}
+
 export function readFailure(
   error: unknown,
   validationFields?: readonly string[],
