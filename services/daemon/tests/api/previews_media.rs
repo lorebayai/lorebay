@@ -46,7 +46,7 @@ async fn read_preview_media_serves_each_playing_format_from_its_bytes() {
     let others = [
         ("clip.webm", "video/webm"),
         ("sound.mp3", "audio/mpeg"),
-        ("sound.m4a", "audio/mp4"),
+        ("sound.M4A", "audio/mp4"),
         ("sound.wav", "audio/wav"),
     ];
     let mut files = Vec::new();
