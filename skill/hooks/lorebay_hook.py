@@ -2355,9 +2355,6 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
         paused = _paused_chat(payload)
         return _say_paused_once("UserPromptSubmit", *paused) if paused else 0
     harness, mcp_url, namespace, session_id = ctx
-    if harness == "antigravity":
-        # Connecting and joining mid-conversation starts no session, so only a turn can write the file.
-        _write_shell_pointer(harness, mcp_url, session_id)
     paths = state_paths(harness)
 
     sessions_doc = read_json(paths["sessions"])
@@ -2366,6 +2363,9 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     if not isinstance(session_rec, dict) or _normalize_url(session_rec.get("server")) != mcp_url:
         # agy runs SessionStart only for a new conversation.
         return handle_session_start(payload, at_prompt=True) if harness == "antigravity" else 0
+    if harness == "antigravity":
+        # Connecting and joining mid-conversation starts no session, so only a turn can write the file.
+        _write_shell_pointer(harness, mcp_url, session_id)
     awaiting = session_rec.get("awaiting_agent_prompt")
     if isinstance(awaiting, int) and not isinstance(awaiting, bool):
         def bump_prompt_count(doc: dict[str, Any]) -> dict[str, Any]:
