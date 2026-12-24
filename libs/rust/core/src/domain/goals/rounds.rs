@@ -370,10 +370,12 @@ async fn resolve_used_tasks(
                 })
                 .map(|task| task.id)
                 .ok_or_else(|| {
-                    invalid(
-                        format!("used.{idx}.task"),
-                        format!("{} isn't a planned task of {goal}.", item.task),
-                    )
+                    let detail = if item.task.trim().is_empty() {
+                        format!("Give a planned task of {goal}.")
+                    } else {
+                        format!("{} isn't a planned task of {goal}.", item.task)
+                    };
+                    invalid(format!("used.{idx}.task"), detail)
                 })
         })
         .collect()
