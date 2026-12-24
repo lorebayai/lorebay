@@ -649,8 +649,7 @@ pub async fn live_agent_tools(
     let ids = (require_stored_id(tenant)?, require_stored_id(person)?);
     let rows = live_sign_ins(database, ids, now, unused).await?;
     let mut tools = Vec::new();
-    for row in &rows {
-        let code = sign_in_tool(row);
+    for code in rows.iter().filter_map(sign_in_tool) {
         if !tools.iter().any(|tool| tool == code) {
             tools.push(code.to_owned());
         }
@@ -680,9 +679,9 @@ pub(super) async fn live_sign_ins(
     Ok(rows)
 }
 
-/// The tool a sign-in connected, as `get_join_prompt` names it.
-pub(super) fn sign_in_tool(row: &agent_sign_in::Model) -> &'static str {
-    coding_tool(row.tool_code.as_deref(), &row.tool_name)
+/// The tool a sign-in connected, as `get_join_prompt` names it; an unattended run connects none.
+pub(super) fn sign_in_tool(row: &agent_sign_in::Model) -> Option<&'static str> {
+    (!is_unattended_run(row)).then(|| coding_tool(row.tool_code.as_deref(), &row.tool_name))
 }
 
 /// The join-prompt tool behind a connection: by its declared code, else by the name it gives.

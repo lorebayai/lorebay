@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, auth_json, cli_sign_in, past_org_id, register_and_authorize_with,
-    response_json, token, token_sid, with_database,
+    response_json, timers_with_retention, token, token_sid, with_database,
 };
 use super::named_agents::{
     agent_org, connection_history, declared_connection, exchanged_run, join, seed_org_admin,
@@ -157,6 +157,38 @@ async fn join_space_suggests_plugin_beside_run_in_second_organization() -> Resul
         let tool = claude_code(&auth, &alice).await?;
         harness.clock.set(auth.clock.now() + Duration::from_secs(1));
         leave_run_alone(&elsewhere).await?;
+
+        let joined = join_team(&auth, &tool, &prompt).await?;
+
+        assert!(joined["plugin_suggestion"].is_object(), "{joined}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn join_space_suggests_plugin_after_earlier_run_in_second_organization() -> Result<()> {
+    with_database(async |db| {
+        let mut harness = AuthHarness::new(db).await?;
+        let mut config = harness.state.config.clone();
+        config.fresh_sign_in_for = Some("15m".into());
+        let store = harness.store.clone();
+        let retention = timers_with_retention(Duration::from_secs(3_600));
+        harness
+            .configure_with_timers(config, retention, store, Vec::new())
+            .await?;
+        let (first, other) = (past_org_id(1), past_org_id(2));
+        harness.create_org(first, "org-a").await?;
+        harness.create_org(other, "org-b").await?;
+        let (auth, _) = harness.apply_org(first, "org-a", &["alice"]).await?;
+        let (elsewhere, _) = harness.apply_org(other, "org-b", &["alice"]).await?;
+        leave_run_alone(&elsewhere).await?;
+        harness
+            .clock
+            .set(auth.clock.now() + Duration::from_secs(3_601));
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = claude_code(&auth, &alice).await?;
 
         let joined = join_team(&auth, &tool, &prompt).await?;
 
