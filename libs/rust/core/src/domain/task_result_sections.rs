@@ -15,6 +15,7 @@ use super::key::{KeyKind, format_key};
 use super::space_files::{FileVisibility, SpaceFileSummary, file_summary};
 use super::task_input::validate_one_line;
 use super::task_verified::{VerifiedItemInput, prepare_verified_items};
+use super::turned_down::TurnedDown;
 use super::{RESULT_HEADLINE_MAX_CHARACTERS, TaskError, TaskTextError, reject_nul};
 use crate::entity::{
     space_agent_file, space_agent_file_version, space_task, space_task_result,
@@ -868,6 +869,7 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
         .await?;
     let people = link_person_names(connection, tenant_id, &files).await?;
     let versions = FileVisibility::load(connection, &files).await?;
+    let turned_down = TurnedDown::load(connection, &files).await?;
     let owned_agents;
     let agents = if files
         .iter()
@@ -885,9 +887,12 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
             let number = task_number(task_numbers, file.task_id)?;
             let version = versions.version(file.id);
             note_file(*result_id, file.id, version.map(|row| row.id));
+            let id = file.id;
+            let mut summary = file_deliverable(version, file, number, agents, &people)?;
+            turned_down.mark(id, &mut summary.file);
             map.entry(*result_id)
                 .or_default()
-                .push(file_deliverable(version, file, number, agents, &people)?);
+                .push(ResultDeliverable::File(Box::new(summary)));
         }
     }
     Ok(map)
@@ -900,11 +905,11 @@ async fn load_done_deliverables<C: ConnectionTrait>(
     done: &[&space_task_result::Model],
     note_file: &mut impl FnMut(Uuid, Uuid, Option<Uuid>),
 ) -> Result<HashMap<Uuid, Vec<ResultDeliverable>>, TaskError> {
-    let result_tasks: HashMap<_, _> = done.iter().map(|row| (row.id, row.task_id)).collect();
+    let results: HashMap<_, _> = done.iter().map(|row| (row.id, *row)).collect();
     let rows = TaskResultDeliverableRepository::builder()
         .connection(connection)
         .build()
-        .for_results(&result_tasks.keys().copied().collect::<Vec<_>>())
+        .for_results(&results.keys().copied().collect::<Vec<_>>())
         .await?;
     let file_ids: BTreeSet<_> = rows.iter().filter_map(|row| row.file_id).collect();
     let files = AgentFileRepository::builder()
@@ -914,14 +919,8 @@ async fn load_done_deliverables<C: ConnectionTrait>(
         .await?;
     let people = link_person_names(connection, tenant_id, &files).await?;
     let versions = load_snapshot_versions(connection, &rows).await?;
-    let scopes = files
-        .iter()
-        .flat_map(|file| file_scopes(file.tenant_id, file))
-        .chain(versions.values().map(|row| Scope {
-            kind: ScopeKind::Version,
-            id: row.id,
-        }));
-    let covered = FileVisibility::load_covered(connection, scopes).await?;
+    let covered = snapshot_tombstones(connection, &files, versions.values()).await?;
+    let turned_down = TurnedDown::load(connection, &files).await?;
     let file_map: HashMap<_, _> = files.into_iter().map(|file| (file.id, file)).collect();
     let mut map = HashMap::<_, Vec<_>>::new();
     for row in rows {
@@ -931,10 +930,10 @@ async fn load_done_deliverables<C: ConnectionTrait>(
                 .get(&file_id)
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Missing deliverable file {file_id}"))?;
-            let task_id = result_tasks.get(&result_id).ok_or_else(|| {
+            let result = results.get(&result_id).ok_or_else(|| {
                 anyhow::anyhow!("Missing deliverable task for result {result_id}")
             })?;
-            let number = task_number(task_numbers, *task_id)?;
+            let number = task_number(task_numbers, result.task_id)?;
             let version = row
                 .file_version_number
                 .and_then(|number| versions.get(&(file_id, number)));
@@ -943,7 +942,9 @@ async fn load_done_deliverables<C: ConnectionTrait>(
                 covered_deliverable(&row, tombstone)?
             } else {
                 note_file(result_id, file.id, version.map(|row| row.id));
-                file_deliverable(version, file, number, agents, &people)?
+                let mut summary = file_deliverable(version, file, number, agents, &people)?;
+                turned_down.mark(file_id, &mut summary.file);
+                ResultDeliverable::File(Box::new(summary))
             }
         } else {
             tombstone_deliverable(row)?
@@ -983,11 +984,23 @@ fn file_deliverable(
     number: i64,
     agents: &HashMap<Uuid, String>,
     people: &HashMap<String, String>,
-) -> Result<ResultDeliverable, TaskError> {
-    file_summary(file, version, number, agents, people)
-        .map(Box::new)
-        .map(ResultDeliverable::File)
-        .map_err(deliverable_file_error)
+) -> Result<SpaceFileSummary, TaskError> {
+    file_summary(file, version, number, agents, people).map_err(deliverable_file_error)
+}
+
+async fn snapshot_tombstones<'a>(
+    connection: &impl ConnectionTrait,
+    files: &[space_agent_file::Model],
+    versions: impl Iterator<Item = &'a space_agent_file_version::Model>,
+) -> Result<HashMap<Scope, &'static str>, DbErr> {
+    let scopes = files
+        .iter()
+        .flat_map(|file| file_scopes(file.tenant_id, file))
+        .chain(versions.map(|row| Scope {
+            kind: ScopeKind::Version,
+            id: row.id,
+        }));
+    FileVisibility::load_covered(connection, scopes).await
 }
 
 fn covered_deliverable(

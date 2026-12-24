@@ -947,6 +947,7 @@ async fn assert_preview_grant_bearers(
 
 async fn assert_public_previews(base: Option<&str>, overrides: Value) {
     let previews_released = overrides["previews"] == true;
+    let rich_released = overrides["rich_previews"] == true;
     let fixture = Fixture::new().await;
     let sources = configuration_sources(&fixture, overrides);
     let mut config = ServerConfig::load(&sources).unwrap();
@@ -968,8 +969,10 @@ async fn assert_public_previews(base: Option<&str>, overrides: Value) {
         ("tab", "rich_previews"),
         ("tab/renewals", "rich_previews"),
     ] {
-        // The two routes that serve images are checked below.
-        if previews_released && matches!(suffix, "still/not-a-width" | "display") {
+        // The routes that serve images and media are checked below.
+        if previews_released && matches!(suffix, "still/not-a-width" | "display")
+            || rich_released && suffix == "media"
+        {
             continue;
         }
         let path = format!("{prefix}/previews/invalid-token/{suffix}");
@@ -977,7 +980,8 @@ async fn assert_public_previews(base: Option<&str>, overrides: Value) {
             mounted_request_at(public, authority, ("GET", &path, Some("bad"), "", "")).await;
         assert_preview_problem(&response, surface, None);
     }
-    assert_preview_http_ordering(public, authority, (prefix, previews_released)).await;
+    let released = (previews_released, rich_released);
+    assert_preview_http_ordering(public, authority, (prefix, released)).await;
     assert_render_source(
         [public, addresses.1, addresses.2.unwrap()],
         previews_released,
@@ -1014,7 +1018,7 @@ async fn assert_render_source([public, internal, render]: [SocketAddr; 3], relea
 async fn assert_preview_http_ordering(
     address: SocketAddr,
     authority: &str,
-    (prefix, released): (&str, bool),
+    (prefix, (previews_released, rich_released)): (&str, (bool, bool)),
 ) {
     let text = "Content-Type: text/plain\r\n";
     let ended = "This preview has ended. Open the file again in Lorebay.";
@@ -1030,7 +1034,11 @@ async fn assert_preview_http_ordering(
         ),
         ("GET", text, "x", 415, "This call doesn't take text/plain."),
     ] {
-        for suffix in ["still/240", "display"] {
+        for (suffix, released) in [
+            ("still/240", previews_released),
+            ("display", previews_released),
+            ("media", rich_released),
+        ] {
             let path = format!("{prefix}/previews/invalid-token/{suffix}");
             let call = (method, path.as_str(), Some("bad"), headers, body);
             let response = mounted_request_at(address, authority, call).await;
@@ -1052,11 +1060,11 @@ async fn assert_preview_http_ordering(
             assert!(!released || problem["detail"] == detail, "{response}");
         }
     }
-    let media = format!("{prefix}/previews/invalid-token/media");
-    let call = ("PATCH", media.as_str(), Some("bad"), text, "invalid JSON");
+    let live = format!("{prefix}/previews/invalid-token/live");
+    let call = ("PATCH", live.as_str(), Some("bad"), text, "invalid JSON");
     let response = mounted_request_at(address, authority, call).await;
     assert_preview_problem(&response, "rich_previews", None);
-    let response = mounted_request_at(address, authority, ("HEAD", &media, None, "", "")).await;
+    let response = mounted_request_at(address, authority, ("HEAD", &live, None, "", "")).await;
     assert!(response.starts_with("HTTP/1.1 501 "), "{response}");
     assert_eq!(response.split_once("\r\n\r\n").unwrap().1, "");
     let unknown = format!("{prefix}/previews/x");

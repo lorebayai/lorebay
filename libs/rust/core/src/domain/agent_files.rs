@@ -22,6 +22,7 @@ use super::space_state::{SpaceEntry, open_space};
 use super::stored::require_stored_id;
 use super::task_access::{TaskAccessError, TaskAction, check_task, check_task_party};
 use super::time::now_millis;
+use super::turned_down::TurnedDown;
 use super::{
     AgentFileLink, AgentFileSummary, AgentFileTextError, CallerError, LinkRole, NewAgentFile,
     TaskTarget,
@@ -108,6 +109,10 @@ pub enum AgentFileError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FileVersionState {
+    /// The work was canceled. Answered only; never stored.
+    Canceled,
+    /// The work was declined. Answered only; never stored.
+    Declined,
     Draft,
     Final,
     Superseded,
@@ -116,6 +121,8 @@ pub enum FileVersionState {
 impl FileVersionState {
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
+            Self::Canceled => "canceled",
+            Self::Declined => "declined",
             Self::Draft => "draft",
             Self::Final => "final",
             Self::Superseded => "superseded",
@@ -621,6 +628,21 @@ pub(super) async fn completed(
         task_id: task_id.into(),
         task_title,
     })
+}
+
+/// A repeat can come after the work was declined or canceled, which the first answer can't.
+pub(super) async fn replayed(
+    transaction: &DatabaseTransaction,
+    file: agent_file::Model,
+    stored: &version::Model,
+    task_id: String,
+    task_title: String,
+) -> Result<AgentFileCompleted, AgentFileError> {
+    let turned_down = TurnedDown::load(transaction, from_ref(&file)).await?;
+    let id = file.id;
+    let mut answer = completed(transaction, file, stored, task_id, task_title).await?;
+    turned_down.mark(id, &mut answer.agent_file);
+    Ok(answer)
 }
 
 pub(super) fn file_agent(agent: Option<Uuid>) -> Result<Uuid, DbErr> {

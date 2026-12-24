@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { vendor } from "./decision-review";
 import type { Endpoint } from "./endpoint";
+import { fileStateSchema } from "./files";
 import type { RequestWriteResult } from "./inbox-decisions";
 import { getPersonRequest, type PersonRequestDetail } from "./requests";
 
@@ -180,8 +181,6 @@ const resultLink = z.object({
   recorded_for_name: z.string(),
 });
 
-const fileVersionState = z.enum(["draft", "final", "superseded"]);
-
 const resultDeliverableFile = z.object({
   id: z.string(),
   key: z.string(),
@@ -196,7 +195,7 @@ const resultDeliverableFile = z.object({
   size: z.number().int().optional(),
   version: z.number().int().positive().optional(),
   hash: z.string().optional(),
-  state: fileVersionState.optional(),
+  state: fileStateSchema.optional(),
   scanned: z.boolean().optional(),
   link: resultLink.optional(),
   created_at: z.string(),
@@ -325,7 +324,7 @@ const storedTaskFile = z.object({
   scanned: z.boolean(),
   version: z.number().int().positive(),
   hash: z.string(),
-  state: fileVersionState,
+  state: fileStateSchema,
   created_at: z.string(),
   completed_at: z.string(),
 });

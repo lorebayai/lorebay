@@ -34,6 +34,7 @@ import type { HomeAgent, HomeChange } from "../../views/home/home-page/model";
 import { type HomeSource, changeKinds } from "../../widgets";
 import { agentRow } from "./agents-data";
 import { readFeed } from "./feed-data";
+import { resultState } from "./files-data";
 import { requestView } from "./inbox-projection";
 import { listUpdateActivity } from "../../views/catch-up/notifications/inbox/activity";
 
@@ -425,12 +426,6 @@ const covers: Record<string, ResultCard["cover"]> = {
   csv: "grid",
 };
 
-const reviews: Record<string, ResultCard["state"]> = {
-  accepted: "accepted",
-  changes_requested: "returned",
-  declined: "declined",
-};
-
 function resultCard(
   result: LatestResultAnswer,
   context: HomeContext,
@@ -448,9 +443,7 @@ function resultCard(
     spaceId: result.space.id,
     href: new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/")).href,
     cover: covers[file.kind] ?? "page",
-    state: result.to_review
-      ? "to-review"
-      : (reviews[result.review] ?? "delivered"),
+    state: resultState(result),
     ageMinutes: minutes,
     age: ageText(context.t, minutes),
     reviewer: result.waits_on_you,
