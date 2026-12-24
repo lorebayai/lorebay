@@ -21,6 +21,7 @@ hyper-util.workspace = true
 ipnet.workspace = true
 lorebay-config.workspace = true
 lorebay-database.workspace = true
+lorebay-messages.workspace = true
 lorebay-problem.workspace = true
 lorebay-types.workspace = true
 percent-encoding.workspace = true
@@ -41,6 +42,7 @@ uuid.workspace = true
 [dev-dependencies]
 lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-jobs.workspace = true
+lorebay-messages = { workspace = true, features = ["fixture-locale"] }
 lorebay-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tower = { workspace = true, features = ["util"] }

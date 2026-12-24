@@ -5,6 +5,7 @@ dependsOn:
   - "lorebay-config"
   - "lorebay-database"
   - "lorebay-jobs"
+  - "lorebay-messages"
   - "lorebay-problem"
   - "lorebay-testkit"
   - "lorebay-types"

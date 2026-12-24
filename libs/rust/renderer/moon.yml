@@ -5,6 +5,7 @@ dependsOn:
   - "lorebay-config"
   - "lorebay-database"
   - "lorebay-http"
+  - "lorebay-messages"
   - "lorebay-problem"
   - "lorebay-telemetry"
   - "lorebay-types"

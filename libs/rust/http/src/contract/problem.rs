@@ -1,13 +1,14 @@
-use std::future::ready;
+use std::mem;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::OriginalUri;
-use axum::middleware::map_response;
+use axum::extract::{OriginalUri, Request, State};
+use axum::middleware::{Next, from_fn_with_state, map_response};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
-use http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
-use http::{HeaderValue, Method, StatusCode};
+use http::header::{ACCEPT_LANGUAGE, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
+use http::{HeaderMap, HeaderValue, Method, StatusCode};
+use lorebay_messages::{Catalogs, Message, Value, message};
 use lorebay_problem::{
     ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ReservedProblemMember,
 };
@@ -16,6 +17,8 @@ use lorebay_types::{
     SESSION_FRESH_SIGN_IN_REQUIRED_CODE,
 };
 use typed_builder::TypedBuilder;
+
+use crate::{Config, RequestLanguage, messages};
 
 /// The caller did not present a valid credential.
 pub const AUTH_UNAUTHORIZED: ErrorCode = ErrorCode {
@@ -95,8 +98,9 @@ pub const CALLER_BROWSER_ONLY: ErrorCode = ErrorCode {
     exit_code: 1,
 };
 /// Detail for a browser-only refusal on the host's public address.
-pub fn browser_only_detail(host: &str) -> String {
-    format!("This runs only in a browser signed in to {host}.")
+pub fn browser_only_detail(host: &str) -> Message {
+    let host = Value::Text(host.to_owned());
+    message!(messages, "caller-browser-only", host = host)
 }
 
 /// The requested resource has no more specific not-found code.
@@ -146,12 +150,31 @@ pub const SERVER_TIMEOUT: ErrorCode = ErrorCode {
 #[derive(Debug)]
 pub struct ProblemResponse(Box<Problem>);
 
-/// Selects whether documents carry CLI exit codes and which host server errors name.
+/// Selects whether documents carry CLI exit codes, which host server errors name and the
+/// languages that word them.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ProblemSettings {
     pub exit_codes: ExitCodes,
     pub host: String,
+    #[builder(default = Arc::new(Catalogs::new(&[&lorebay_problem::MESSAGES, &crate::MESSAGES])))]
+    pub catalogs: Arc<Catalogs>,
+    /// The `Accept-Language` entries read from a request.
+    #[builder(default = Config::default().accept_language_entries)]
+    pub accept_language_entries: usize,
+}
+
+impl ProblemSettings {
+    fn language(&self, headers: &HeaderMap) -> RequestLanguage {
+        let accepted = headers
+            .get_all(ACCEPT_LANGUAGE)
+            .iter()
+            .filter_map(|value| value.to_str().ok());
+        let asked = self
+            .catalogs
+            .negotiate(accepted, self.accept_language_entries);
+        RequestLanguage::builder().asked(asked).build()
+    }
 }
 
 impl From<Problem> for ProblemResponse {
@@ -180,51 +203,81 @@ impl IntoResponse for ProblemResponse {
 pub fn malformed() -> Problem {
     Problem::builder()
         .code(VALIDATION_MALFORMED)
-        .detail("Lorebay couldn't read this call.")
+        .detail(message!(messages, "validation-malformed"))
         .build()
 }
 
 /// Names the path and method of a call the route does not accept.
 pub fn method_not_allowed(path: &str, method: &Method) -> Problem {
+    let path = Value::Text(path.to_owned());
+    let method = Value::Text(method.to_string());
     Problem::builder()
         .code(VALIDATION_METHOD_NOT_ALLOWED)
-        .detail(format!("{path} doesn't take {method}."))
+        .detail(message!(
+            messages,
+            "validation-method-not-allowed",
+            path = path,
+            method = method
+        ))
         .build()
 }
 
 /// Reports the largest body the route accepts, given its limit in bytes.
 pub fn payload_too_large(limit: usize) -> Problem {
-    let size = byte_size(limit);
+    let size = Value::Text(byte_size(limit));
     Problem::builder()
         .code(VALIDATION_PAYLOAD_TOO_LARGE)
-        .detail(format!(
-            "This is larger than {size}, the most this call takes."
+        .detail(message!(
+            messages,
+            "validation-payload-too-large",
+            size = size
         ))
         .build()
 }
 
 /// Names the content type the route does not accept.
 pub fn unsupported_media_type(content_type: &str) -> Problem {
-    Problem::builder()
-        .code(VALIDATION_UNSUPPORTED_MEDIA_TYPE)
-        .detail(format!("This call doesn't take {content_type}."))
-        .build()
+    let content_type = Value::Text(content_type.to_owned());
+    media_type_refusal(message!(
+        messages,
+        "validation-unsupported-media-type",
+        content_type = content_type
+    ))
+}
+
+/// Refuses a body sent without a `Content-Type`.
+pub fn missing_content_type() -> Problem {
+    media_type_refusal(message!(
+        messages,
+        "validation-unsupported-media-type-missing"
+    ))
+}
+
+/// Refuses a `Content-Type` that can't be named back.
+pub fn unnamed_content_type() -> Problem {
+    media_type_refusal(message!(
+        messages,
+        "validation-unsupported-media-type-unnamed"
+    ))
 }
 
 /// Describes a call that took too long to arrive.
 pub fn request_timeout() -> Problem {
     Problem::builder()
         .code(REQUEST_TIMEOUT)
-        .detail("The call took too long to arrive. Try again.")
+        .detail(message!(messages, "request-timeout"))
         .build()
 }
 
 /// Reports the open upload count and a one-second retry delay.
 pub fn too_many_uploads(count: usize) -> Problem {
+    let count = Value::Count(i64::try_from(count).unwrap_or(i64::MAX));
     Problem::builder()
         .code(REQUEST_TOO_MANY_UPLOADS)
-        .detail(format!(
-            "You have {count} uploads open. Try again once one ends."
+        .detail(message!(
+            messages,
+            "request-too-many-uploads",
+            count = count
         ))
         .retry_after(Some(SECOND))
         .build()
@@ -234,7 +287,7 @@ pub fn too_many_uploads(count: usize) -> Problem {
 pub fn validation_failed(errors: Vec<InvalidField>) -> Problem {
     let detail = match errors.as_slice() {
         [error] => error.detail.clone(),
-        _ => "Some values in this call aren't valid.".to_owned(),
+        _ => message!(messages, "validation-failed"),
     };
     Problem::builder()
         .code(VALIDATION_FAILED)
@@ -245,23 +298,31 @@ pub fn validation_failed(errors: Vec<InvalidField>) -> Problem {
 
 /// Describes a server failure whose rendered detail names the host.
 pub fn server_internal() -> Problem {
-    Problem::builder().code(SERVER_INTERNAL).detail("").build()
+    Problem::builder()
+        .code(SERVER_INTERNAL)
+        .detail(Message::default())
+        .build()
 }
 
 /// Names the feature this server does not serve.
 pub fn feature_unsupported(feature: &str) -> Problem {
+    let feature = Value::Text(feature.replace('_', "-"));
     Problem::builder()
         .code(SERVER_FEATURE_UNSUPPORTED)
-        .detail(format!(
-            "This Lorebay server doesn't support {}.",
-            feature.replace('_', "-")
+        .detail(message!(
+            messages,
+            "server-feature-unsupported",
+            feature = feature
         ))
         .build()
 }
 
 /// Describes a server timeout whose rendered detail names the host.
 pub fn server_timeout() -> Problem {
-    Problem::builder().code(SERVER_TIMEOUT).detail("").build()
+    Problem::builder()
+        .code(SERVER_TIMEOUT)
+        .detail(Message::default())
+        .build()
 }
 
 /// Renders every `ProblemResponse` a route of `router` answers as a problem document.
@@ -269,34 +330,42 @@ pub fn apply_problems<S: Clone + Send + Sync + 'static>(
     router: Router<S>,
     settings: ProblemSettings,
 ) -> Router<S> {
-    let settings = Arc::new(settings);
-    router.layer(map_response(move |response| {
-        ready(render_problem(response, &settings))
-    }))
+    router.layer(from_fn_with_state(Arc::new(settings), answer_problems))
 }
 
 /// Optional trusted departure notice prepended once at final problem rendering.
 #[derive(Clone, Debug)]
-pub struct ProblemNotice(pub String);
+pub struct ProblemNotice(pub Message);
 
 /// Prepends `notice` once to `problem.detail` at final rendering.
-pub fn prepend_problem_notice(problem: &mut Problem, notice: &str) {
-    if !notice.is_empty() && problem.detail != notice && !problem.detail.starts_with(notice) {
-        problem.detail = if problem.detail.is_empty() {
-            notice.to_owned()
-        } else {
-            format!("{notice} {}", problem.detail)
-        };
+pub fn prepend_problem_notice(problem: &mut Problem, notice: &Message) {
+    let words = notice.english();
+    let refused = problem.detail.english();
+    if words.is_empty() || refused.starts_with(&words) {
+        return;
     }
+    problem.detail = if refused.is_empty() {
+        notice.clone()
+    } else {
+        let notice = Value::Message(notice.clone());
+        let detail = Value::Message(mem::take(&mut problem.detail));
+        message!(
+            messages,
+            "notice-then-refusal",
+            notice = notice,
+            detail = detail
+        )
+    };
 }
 
 /// Populates the host-specific detail sentence on server-failure problems.
 pub fn fill_server_problem_detail(problem: &mut Problem, host: &str) {
     let code = problem.code.code;
+    let host = Value::Text(host.to_owned());
     if code == SERVER_INTERNAL.code {
-        problem.detail = format!("Something went wrong on {host}. Try again.");
+        problem.detail = message!(messages, "server-internal", host = host);
     } else if code == SERVER_TIMEOUT.code {
-        problem.detail = format!("{host} is busy. Try again in a moment.");
+        problem.detail = message!(messages, "server-timeout", host = host);
     }
 }
 
@@ -324,7 +393,48 @@ fn problem_status(code: ErrorCode) -> Option<StatusCode> {
         .filter(|status| status.is_client_error() || status.is_server_error())
 }
 
-fn render_problem(mut response: Response, settings: &ProblemSettings) -> Response {
+fn media_type_refusal(detail: Message) -> Problem {
+    Problem::builder()
+        .code(VALIDATION_UNSUPPORTED_MEDIA_TYPE)
+        .detail(detail)
+        .build()
+}
+
+async fn answer_problems(
+    State(settings): State<Arc<ProblemSettings>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    // An outer layer may have chosen the language already.
+    let language = request
+        .extensions()
+        .get::<RequestLanguage>()
+        .copied()
+        .unwrap_or_else(|| settings.language(request.headers()));
+    request.extensions_mut().insert(language);
+    render_problem(next.run(request).await, &settings, language)
+}
+
+fn log_refusal(problem: &Problem) {
+    let field_message_ids: Vec<&str> = problem
+        .errors
+        .iter()
+        .filter_map(|error| error.detail.id())
+        .collect();
+    tracing::info!(
+        code = problem.code.code,
+        message_id = problem.detail.id(),
+        ?field_message_ids,
+        detail = %problem.detail.english(),
+        "request refused"
+    );
+}
+
+fn render_problem(
+    mut response: Response,
+    settings: &ProblemSettings,
+    language: RequestLanguage,
+) -> Response {
     let Some(problem) = response.extensions_mut().remove::<Box<Problem>>() else {
         return response;
     };
@@ -342,13 +452,15 @@ fn render_problem(mut response: Response, settings: &ProblemSettings) -> Respons
         prepend_problem_notice(&mut problem, &notice);
     }
 
+    log_refusal(&problem);
+
+    let document = problem.document_in(exit_codes, &settings.catalogs, &language.locale());
     *response.status_mut() = status;
-    *response.body_mut() = Json(problem.document(exit_codes))
-        .into_response()
-        .into_body();
+    *response.body_mut() = Json(document).into_response().into_body();
     let headers = response.headers_mut();
     headers.remove(CONTENT_LENGTH);
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
+    language.apply(headers);
     if let Some(delay) = problem
         .retry_after
         .or((status == StatusCode::SERVICE_UNAVAILABLE).then_some(SECOND))

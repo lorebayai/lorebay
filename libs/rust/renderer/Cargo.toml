@@ -21,6 +21,7 @@ sidecar = [
     "dep:lopdf",
     "dep:lorebay-config",
     "dep:lorebay-http",
+    "dep:lorebay-messages",
     "dep:lorebay-problem",
     "dep:lorebay-telemetry",
     "dep:markup5ever_rcdom",
@@ -56,6 +57,7 @@ image = { workspace = true, features = ["jpeg", "png"] }
 lopdf = { workspace = true, optional = true }
 lorebay-config = { workspace = true, optional = true }
 lorebay-http = { workspace = true, optional = true }
+lorebay-messages = { workspace = true, optional = true }
 lorebay-problem = { workspace = true, optional = true }
 lorebay-telemetry = { workspace = true, optional = true }
 lorebay-types.workspace = true
@@ -78,6 +80,7 @@ zip = { workspace = true, optional = true, features = ["deflate-flate2-zlib-rs"]
 
 [dev-dependencies]
 cfb.workspace = true
+lorebay-messages = { workspace = true, features = ["fixture-locale"] }
 lorebay-renderer = { path = ".", features = ["sidecar"] }
 sha2.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
