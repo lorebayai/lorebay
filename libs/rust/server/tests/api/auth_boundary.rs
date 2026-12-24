@@ -523,7 +523,9 @@ async fn create_step_up_forwards_operation_record_to_host_adapter() {
             recording_library_with_settings(settings, &auth.database, records.clone()).await?;
         let submitted = seed_rule_proposal(&auth).await?;
         let session = sign_in_session(&auth).await?;
-        let bearer = session["access_token"].as_str().context("missing session")?;
+        let bearer = session["access_token"]
+            .as_str()
+            .context("missing session")?;
         records.lock().unwrap().clear();
         let payload = json!({
             "request": submitted.person_request.details.id,
