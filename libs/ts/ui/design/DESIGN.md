@@ -1404,7 +1404,12 @@ here.
   `setupCardLine` slot sits below the steps and counts as no step. Hide frees
   the Board cell immediately and offers Undo for ten seconds, including while
   the toast has focus. A newer Board message replaces the previous message and
-  its Undo.
+  its Undo. The setup card puts Hide at the right end of its header, draws no
+  progress bar and gives the next step on a phone a full-width button. Its Hide
+  shows as working until the server answers, and then the card goes at once.
+  On it, the closed disclosure is one row, naming its two steps at the row's
+  end on a computer. Its connect steps open over the page, in a dialog or on a
+  phone a sheet.
 - **Waiting on you.** Home's heading links the ready request count to
   the Inbox. The widget gives the first request, its asker and the
   decision. Its footer links the rest with a count and chevron together.
