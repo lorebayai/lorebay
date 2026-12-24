@@ -78,7 +78,7 @@ cargo run -p lorebay-cli -- logout
 ```
 Sign in per server/namespace (`--namespace`) via device code; `login` alone uses the last server or asks. A fresh sign-in opens the browser; signing in again on a device ends the sign-in it replaces. In Claude Code and Codex shells, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
-`member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`. `request approve`/`decline` decide Approvals or Knowledge proposals (`approve` opens browser for joins; `--no-wait` exits 5). `answer` uses `--proposal-id`.
+`member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`. `request approve` takes Knowledge proposals and joins (opening the browser for joins; `--no-wait` exits 5), while an Approval is approved only in the browser (exit 5 with its link); `decline` declines any of them. `answer` uses `--proposal-id`.
 Record targets take refs (`acme/team#T-1`) or URLs. Without `--space`, people act in the
 `space use` space and agents name keys in their session space; `request list` and `agent ok` cover the
 namespace, and request IDs need no space. `open` checks requests first.

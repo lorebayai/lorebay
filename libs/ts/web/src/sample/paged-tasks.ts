@@ -10,9 +10,34 @@ import {
   type TasksListAddress,
   type TasksListViewProps,
 } from "../views/spaces/tasks/tasks-list/tasks-list-view";
+import { peopleFind } from "../views/spaces/tasks/tasks-list/people-find";
 
 const pageSize = 20;
 const loadingMs = 120;
+
+function personField(
+  names: readonly string[],
+  chosen: readonly string[],
+): FilterField {
+  return {
+    id: "sponsor",
+    label: "For",
+    single: true,
+    options: chosen.map((value) => ({ value })),
+    find: peopleFind((query) => {
+      const words = query.toLowerCase().split(/\s+/u);
+      return Promise.resolve({
+        items: [...new Set(names)]
+          .filter((name) =>
+            words.every((word) => name.toLowerCase().includes(word)),
+          )
+          .sort((a, b) => a.localeCompare(b))
+          .map((value) => ({ value })),
+        hasMore: false,
+      });
+    }),
+  };
+}
 
 function field(
   id: string,
@@ -106,10 +131,9 @@ export function usePagedTasks(
         "Agent",
         tasks.map(({ agent }) => agent),
       ),
-      field(
-        "sponsor",
-        "For",
+      personField(
         tasks.map(({ sponsor }) => sponsor),
+        filters.sponsor ?? [],
       ),
     ],
   };

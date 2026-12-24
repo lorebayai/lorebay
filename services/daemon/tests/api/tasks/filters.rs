@@ -3,11 +3,12 @@ use serde_json::{Value, json};
 
 use crate::helpers::named_agent_id;
 use crate::helpers::{
-    Server, agent_path, assert_problem, authorize_for, done_result, list_page, list_response,
-    login, request, task_key,
+    DEVICE_A, Server, TEST_USERNAME, agent_path, api, assert_problem, authorize_for,
+    create_password_session_ok, done_result, list_page, list_response, login, request, task_key,
 };
 
 use super::helpers::{SPACE, create, read, setup, space_member, tasks_path};
+use crate::space_members::person_id;
 
 #[tokio::test]
 async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
@@ -17,15 +18,35 @@ async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
     let other = authorize_for(&server, &bob, "Bob agent").await;
     create(&server, &other, SPACE, "Historical task").await;
     create(&server, &agent, SPACE, "Alice task").await;
+    let bob_id = person_id(&server, &person, "bob").await;
     space_member(&server, &person, Method::DELETE, "").await;
     assert_keys(&server, &agent, &[("person", "bob")], &[1]).await;
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
     let person = server.tokens().await;
     assert_keys(&server, &person, &[("person", "bob")], &[1]).await;
+    let by_id = [("person", bob_id.as_str().unwrap())];
+    assert_keys(&server, &person, &by_id, &[1]).await;
     let page = list_page(&server, &person, &tasks_path(), &[("person", "bob")]).await;
     assert_eq!(page["items"][0]["person"], "bob");
+    assert_eq!(page["items"][0]["person_id"], bob_id);
     assert_eq!(page["items"][0]["agent_name"], "Bob agent");
+    let path = format!("{}/{}", tasks_path(), task_key(1));
+    let task = list_response(&path, &server, &person, &[]).await;
+    let text = task.text().await.unwrap();
+    assert_eq!(text.matches("\"person_id\"").count(), 1);
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let path = api(&format!("/namespaces/{TEST_USERNAME}"));
+    let personal = server
+        .internal(Method::GET, &path, "127.0.0.1")
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    let personal: Value = personal.json().await.unwrap();
+    // The caller's own person in another tenant.
+    let foreign = personal["person_id"].as_str().unwrap();
+    assert_keys(&server, &person, &[("person", foreign)], &[]).await;
     server.stop().await;
 }
 
