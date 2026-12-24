@@ -51,7 +51,7 @@ impl From<OrgRole> for NamespaceRole {
     path = "/v1/namespaces/{namespace}",
     operation_id = "get_namespace",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
     ),
     responses(
         (status = 200, body = NamespaceResponse),

@@ -68,7 +68,7 @@ pub(crate) struct PersonResponse {
     path = "/v1/namespaces/{namespace}/people/{person}",
     operation_id = "change_person",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("person" = String, Path, description = "The person's ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same change"),
     ),
@@ -141,7 +141,7 @@ pub(crate) struct RemovePersonRequest {
     path = "/v1/namespaces/{namespace}/people/{person}",
     operation_id = "remove_person",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("person" = String, Path, description = "The person's ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same removal"),
     ),

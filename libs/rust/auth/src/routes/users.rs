@@ -292,6 +292,12 @@ pub(crate) struct PersonListItem {
     /// the caller is an org admin or may add people to the named space.
     #[serde(skip_serializing_if = "Option::is_none")]
     space_role_cap: Option<Option<PersonRoleCap>>,
+    /// This and `takes_ownerless` are sent to an org's admins and their agents only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    reach: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    takes_ownerless: Option<Option<String>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -308,7 +314,7 @@ pub(crate) struct PeoplePage {
     path = "/v1/namespaces/{namespace}/people",
     operation_id = "list_people",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         PageQuery,
         PeopleListParams,
     ),
@@ -381,5 +387,7 @@ fn person_list_item(
         .agents(item.agents)
         .photo(None)
         .space_role_cap(caps.field(item.person.space_role_cap.map(PersonRoleCap::from)))
+        .reach(item.grants.as_ref().map(|grants| grants.reach))
+        .takes_ownerless(item.grants.map(|grants| grants.takes_ownerless))
         .build())
 }

@@ -29,6 +29,11 @@ async fn search_records_narrows_by_old_namespace_slug() {
 }
 
 #[tokio::test]
+async fn search_records_narrows_by_namespace_id() {
+    both(assert_namespace_id).await;
+}
+
+#[tokio::test]
 async fn search_records_finds_part_of_a_name_in_any_script() {
     both(assert_scripts).await;
 }
@@ -139,6 +144,16 @@ async fn assert_old_namespace_slug(fixture: &Fixture) {
         .unwrap();
     assert_eq!(
         found(fixture, &fixture.person, "team/team#T-1", None).await,
+        ["Task Refunds batch @team"]
+    );
+}
+
+async fn assert_namespace_id(fixture: &Fixture) {
+    fixture.space().await;
+    fixture.task("Refunds batch").await;
+    let narrowed = format!("{}/team#T-1", fixture.person.tenant_id);
+    assert_eq!(
+        found(fixture, &fixture.person, &narrowed, None).await,
         ["Task Refunds batch @team"]
     );
 }

@@ -351,7 +351,7 @@ impl From<Limit> for LimitResponse {
     path = "/v1/namespaces/{namespace}/spaces/{space}/files",
     operation_id = "list_space_files",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         PageQuery,
         FileFilters,
@@ -396,7 +396,7 @@ pub(crate) async fn list<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
     operation_id = "get_space_file",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("file" = String, Path, description = "The file's key, ID, or task key and file name in one encoded segment"),
         ("v" = Option<u64>, Query, description = "The version to read. Defaults to the latest version."),
@@ -442,7 +442,7 @@ pub(crate) async fn read<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/files/storage",
     operation_id = "get_file_storage",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
     ),
     responses(

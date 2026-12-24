@@ -24,8 +24,8 @@ use lorebay_core::{
     OperationWriteRecord, PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
     SetPersonalContextInput, SpaceAccessError, SpaceRole, StoreAsk, TenantError, TenantSlug,
     WriteAsk, WriteOperation, WriteScope, WriteSubject, add_space_member, create_space_as_owner,
-    get_goal, get_personal_context, list_space_members, person_by_id, read_space,
-    resolve_tenant_slug, set_goal, set_personal_context, tenants_by_id,
+    get_goal, get_personal_context, list_space_members, person_by_id, read_space, resolve_tenant,
+    set_goal, set_personal_context, tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_problem::ProblemMembers;
@@ -1533,7 +1533,7 @@ async fn assert_s1_post_deletion_api(
     setup: &S1Setup,
 ) -> Result<()> {
     let tx = harness.state.database.connection().begin().await?;
-    let gone = resolve_tenant_slug(&tx, "alice").await;
+    let gone = resolve_tenant(&tx, "alice").await;
     tx.commit().await?;
     assert!(matches!(gone, Err(TenantError::NotFound)));
     assert!(matches!(

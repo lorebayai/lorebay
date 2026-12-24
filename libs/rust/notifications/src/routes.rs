@@ -258,7 +258,7 @@ pub(crate) struct InboxListQueryParams {
 }
 
 #[utoipa::path(get, path = "/v1/namespaces/{namespace}/inbox", operation_id = "list_inbox",
-    params(("namespace" = String, Path), PageQuery, InboxListQueryParams),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), PageQuery, InboxListQueryParams),
     responses(
         (status = 200, description = "Inbox updates visible to the caller", body = InboxPageResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -325,7 +325,7 @@ pub(crate) async fn list(
 }
 
 #[utoipa::path(get, path = "/v1/namespaces/{namespace}/inbox/{update}", operation_id = "get_inbox_update",
-    params(("namespace" = String, Path), ("update" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("update" = String, Path)),
     responses(
         (status = 200, description = "One Inbox update with current record facts", body = InboxUpdateResponse),
         (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
@@ -364,7 +364,7 @@ pub(crate) async fn show(
 }
 
 #[utoipa::path(get, path = "/v1/namespaces/{namespace}/inbox/counts", operation_id = "get_inbox_counts",
-    params(("namespace" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")),
     extensions(("x-internal" = json!(true))),
     responses(
         (status = 200, description = "Unread updates visible to the caller, and the tasks New for you holds", body = CountsResponse),
@@ -407,7 +407,7 @@ pub(crate) async fn counts(
     post,
     path = "/v1/namespaces/{namespace}/inbox/mark-read",
     operation_id = "mark_inbox_read",
-    params(("namespace" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")),
     extensions(("x-internal" = json!(true))),
     request_body = MarkInboxReadRequest,
     responses(
