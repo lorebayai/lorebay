@@ -46,7 +46,11 @@ use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, browser_session, json_call, users_file_builder, write_users_file};
+use crate::auth_boundary::mounted_body;
+use crate::helpers::{
+    Fixture, browser_session, join_space_agent, json_call, mcp_tool_call, oauth_agent_connection,
+    users_file_builder, write_users_file,
+};
 use crate::listeners::{configure, serve};
 
 const POLL: Duration = Duration::from_millis(25);
@@ -180,6 +184,117 @@ async fn org_deleted_notice_keeps_its_names() -> Result<()> {
 }
 
 /// Creates the Cartography org with alice as its admin and bob as a member; returns alice in it.
+#[tokio::test]
+async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    configure_security_email(&mut fixture.config, &stub)?;
+    configure_digest_email(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
+    fixture.config.users_file = Some(users);
+    let (builder, received) = capture_auth(users_file_builder(fixture.config.clone()));
+    let (serving, (public, internal, _)) = serve(builder).await;
+    let (public, auth) = (public.context("no public listener")?, received.recv()?);
+    let alice = browser_session(internal, "alice").await;
+    let bob = browser_session(internal, "bob").await;
+    let path = "/v1/namespaces/team/people";
+    let people = json_call(internal, ("GET", path), &alice, Value::Null, 200).await;
+    let [alice_id, bob_id] = ["alice", "bob"].map(|name| {
+        let items = people["items"].as_array().into_iter().flatten();
+        let found = items.into_iter().find(|person| person["username"] == name);
+        found.map_or(Value::Null, |person| person["id"].clone())
+    });
+
+    let (agent, space) = agent_in_space((public, internal), &alice, "Team").await?;
+    let question = json!({"space_id":space,"to":alice_id,"question":"Which color?"});
+    tool(public, &agent, "ask_question", question).await?;
+    let work = json!({"space_id":space,"title":"Refunds batch 3"});
+    let task = tool(public, &agent, "start_task", work).await?["task_id"].clone();
+    let question = json!({
+        "space_id":space,"to":alice_id,"question":"Refund in full?","task_id":task,"wait":true
+    });
+    tool(public, &agent, "ask_question", question).await?;
+    let (other, private) = agent_in_space((public, internal), &bob, "Private").await?;
+    let question = json!({"space_id":private,"to":bob_id,"question":"Acquire Globex?"});
+    tool(public, &other, "ask_question", question).await?;
+    send_digests_to(&auth, "alice", fixture.config.timers.digest).await?;
+
+    let mail = wait_for(|| async {
+        let digest = stub.messages().into_iter().filter_map(|mail| mail.text);
+        Ok(digest
+            .into_iter()
+            .find(|text| text.contains("Waiting on you (2)")))
+    })
+    .await?;
+    let blocking =
+        mail.find("[Blocking] T-1 Refunds batch 3 · 1 min\nPlanner asks: \"Refund in full?\"");
+    let other = mail.find("Team · 1 min\nPlanner asks: \"Which color?\"");
+    ensure!(blocking.is_some() && blocking < other, "{mail}");
+    ensure!(
+        !mail.contains("Globex") && !mail.contains("Private"),
+        "{mail}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+fn configure_digest_email(cfg: &mut ServerConfig) {
+    cfg.notifier.activity_from = Some("activity@act.example.com".into());
+    cfg.notifier.activity_key = Some(Secret::from("act-key".to_owned()));
+    let unsubscribe = Secret::from("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc".to_owned());
+    cfg.notifications.unsubscribe_keys = BTreeMap::from([(1_u8, unsubscribe)]);
+    cfg.timers.digest = Duration::from_secs(1);
+}
+
+/// Has the person's own agent join a new space; returns its token and the space's ID.
+async fn agent_in_space(
+    (public, internal): (SocketAddr, SocketAddr),
+    person: &str,
+    name: &str,
+) -> Result<(String, String)> {
+    let spaces = "/v1/namespaces/team/spaces";
+    let created = json!({"name":name});
+    json_call(internal, ("POST", spaces), person, created, 201).await;
+    let path = format!("{spaces}/{}/join-prompt?tool=other", name.to_lowercase());
+    let prompt = json_call(internal, ("GET", &path), person, Value::Null, 200).await;
+    let agent = oauth_agent_connection((public, internal), person, &prompt, "Planner").await;
+    let code = prompt["join_code"].as_str().context("no join code")?;
+    let space = prompt["space"]["id"].as_str().context("no space")?;
+    join_space_agent(public, &agent, space, ("Planner", code, 200)).await;
+    Ok((agent, space.to_owned()))
+}
+
+async fn tool(public: SocketAddr, agent: &str, name: &str, arguments: Value) -> Result<Value> {
+    let response = mcp_tool_call(public, agent, name, arguments).await;
+    let result = mounted_body(&response, 200)["result"].clone();
+    ensure!(result["isError"] != true, "{result}");
+    Ok(result["structuredContent"].clone())
+}
+
+/// Gives the person an address and a digest that is due within a timer's length.
+async fn send_digests_to(auth: &AuthState, username: &str, timer: Duration) -> Result<()> {
+    let query = qeq("account", "id", "name", username);
+    let row = auth.database.connection().query_one(&query).await?;
+    let account: Uuid = col(&row.context("no account")?, 0)?;
+    let address = format!("{username}@example.com");
+    AccountInbound::new(auth.clone())
+        .change_account_email(account, &address, Utc::now())
+        .await?;
+    let setting = DigestSetting::builder()
+        .account_id(account)
+        .frequency(DigestFrequency::Daily)
+        .hour(8_u8)
+        .quiet_days(QuietDays::Send)
+        .zone(TimeZone::UTC)
+        .build();
+    set_digest_setting(&auth.database, &setting, auth.clock.as_ref(), timer).await?;
+    Ok(())
+}
+
 async fn second_org(auth: &AuthState, alice: &str, bob: &str) -> Result<Caller> {
     let slug = TenantSlug::try_from("cartography".to_owned())?;
     let creator = session_caller(auth, alice, "alice").await?;
