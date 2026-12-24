@@ -2,8 +2,9 @@ use lorebay_core::{
     Caller, DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState,
     KnowledgeProposalFilters, KnowledgeTarget, KnowledgeWriteOutcome, NewKnowledgeEntry,
     PageOptions, PersonRequestContent, PersonRequestSource, SpaceRole, TenantKind,
-    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry, delete_tenant,
-    list_knowledge_proposals, read_knowledge_entry, submit_person_request,
+    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
+    delete_knowledge_entry, delete_tenant, list_knowledge_proposals, read_knowledge_entry,
+    submit_person_request,
 };
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DbBackend, ExprTrait, Statement};
@@ -94,6 +95,39 @@ async fn assert_proposer_told_once(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .collect();
     assert_eq!(told, [(vec![Uuid::parse_str(&bob.person_id)?], Some(key))]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn change_knowledge_entry_tells_nobody_when_write_changes_nothing() {
+    with_postgres(async |fixture| assert_nobody_told(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_nobody_told(fixture).await.unwrap()).await;
+}
+
+async fn assert_nobody_told(fixture: &Fixture) -> anyhow::Result<()> {
+    let (bob, key) = waiting_change(fixture).await?;
+    let target = KnowledgeTarget::new(None, Some(key))?;
+    let target = VersionedKnowledgeTarget::new(target, 1)?;
+    let removal = target.clone();
+    fixture
+        .state
+        .run_write(async |write| delete_knowledge_entry(write, &bob, SPACE, removal).await)
+        .await?;
+    // Clearing a name that was never set changes nothing.
+    let same = KnowledgeChanges::new(None, DisplayNameChange::Clear, None, None, None)?;
+    fixture
+        .state
+        .run_write(async |write| {
+            change_knowledge_entry(write, &fixture.person, SPACE, target, same).await
+        })
+        .await?;
+    let edited = |event: &Event| event.kind == "knowledge.edited";
+    let events = wait_for_events(&fixture.database, 1, edited).await?;
+    assert!(
+        events
+            .iter()
+            .all(|event| event.kind != "knowledge.out_of_date")
+    );
     Ok(())
 }
 

@@ -87,33 +87,41 @@ pub(super) async fn rebase_open_proposals(
         if Some(proposal.id) == exclude {
             continue;
         }
-        // Only a proposal that fit until now is told, so each is told once.
-        let fit = written_against(&proposal, before)
-            .then_some((proposal.request_id, proposal.requested_by));
+        // Only the write that stops a proposal fitting tells its writer.
+        let stops_fitting =
+            written_against(&proposal, before) && !written_against(&proposal, &after);
+        let newly_lost = stops_fitting.then_some(LostProposal {
+            request_id: proposal.request_id,
+            writer_id: proposal.requested_by,
+        });
         if let Some(proposal) = rebased(proposal, before, &after) {
             // Each proposal has its own merged body and base.
             repository
                 .update(proposal.into_active_model().reset_all())
                 .await?;
         } else {
-            lost.extend(fit);
+            lost.extend(newly_lost);
         }
     }
     record_out_of_date(write, caller, operation, entry, &lost).await
 }
 
-/// `lost` holds each proposal's request and writer.
+struct LostProposal {
+    request_id: Uuid,
+    writer_id: Uuid,
+}
+
 async fn record_out_of_date(
     write: &mut Write<'_>,
     caller: &Caller,
     operation: WriteOperation,
     entry: &entry::Model,
-    lost: &[(Uuid, Uuid)],
+    lost: &[LostProposal],
 ) -> Result<(), KnowledgeError> {
     if lost.is_empty() {
         return Ok(());
     }
-    let ids = lost.iter().map(|(request, _)| *request).collect::<Vec<_>>();
+    let ids = lost.iter().map(|item| item.request_id).collect::<Vec<_>>();
     let reversals = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -123,7 +131,10 @@ async fn record_out_of_date(
         .filter(|parent| parent.reverses_decision.is_some())
         .map(|parent| parent.id)
         .collect::<BTreeSet<_>>();
-    for (_, writer) in lost.iter().filter(|(id, _)| !reversals.contains(id)) {
+    for item in lost
+        .iter()
+        .filter(|item| !reversals.contains(&item.request_id))
+    {
         // The notice is dropped without the entry's key.
         let record = RecordRef::builder()
             .kind("knowledge")
@@ -135,7 +146,8 @@ async fn record_out_of_date(
             .record(Some(record))
             .build();
         // Nobody is told of their own act.
-        let recipients = Some(writer).filter(|writer| writer.to_string() != caller.person_id());
+        let recipients =
+            Some(item.writer_id).filter(|writer| writer.to_string() != caller.person_id());
         let recipients = json!(recipients.into_iter().collect::<Vec<_>>());
         write.record_kind_metadata(
             operation,

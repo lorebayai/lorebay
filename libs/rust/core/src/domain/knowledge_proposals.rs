@@ -874,7 +874,11 @@ async fn load_lookups(
         .by_ids(&ids.proposals)
         .await?
         .into_iter()
-        .map(|model| (model.id, model))
+        .map(|mut model| {
+            // A due Not me lists its proposal as open before the settle stores that.
+            "pending".clone_into(&mut model.status);
+            (model.id, model)
+        })
         .collect();
     let entries: HashMap<Uuid, entry::Model> = knowledge_repo
         .by_ids(&ids.knowledge)
@@ -954,11 +958,13 @@ fn build_group(
     for row in &group.rows {
         reviews.push(build_review(row, lookups, settings)?);
     }
-    let approvable = group.rows.iter().filter(|row| row.can_approve).count();
+    let approvable = reviews
+        .iter()
+        .filter(|review| offers_approval(review))
+        .count();
     let viewed_approvable = reviews
         .iter()
-        .zip(&group.rows)
-        .filter(|(review, row)| row.can_approve && review.viewed)
+        .filter(|review| offers_approval(review) && review.viewed)
         .count();
     let first = &group.rows[0].meta;
     let title = match group.kind {
@@ -1126,7 +1132,10 @@ fn build_review(
         (child, entry),
         latest_version,
         resolved.after_body,
-        lookups.current_rule_chars,
+        (
+            lookups.current_rule_chars,
+            unfit_reversal(row, child, entry),
+        ),
     );
     let (change, delivered_whole) = build_change(
         (child, entry, resolved.dest_path, resolved.after_name),
@@ -1147,7 +1156,7 @@ fn build_review(
         placement,
         effects,
         change,
-        delivered_whole,
+        viewed: matches!(rights, ApprovalRights::Approvable { .. }) && delivered_whole,
         proposed_by: build_proposer(child, lookups, reverses)?,
         decisions: build_decisions(child, &hash, rights, lookups.held, reverses),
     };
@@ -1161,12 +1170,22 @@ fn approval_rights(
     entry: &entry::Model,
     rule_change: bool,
 ) -> ApprovalRights {
-    let unfit_reversal = row.meta.reverses_decision.is_some() && proposal_outdated(child, entry);
-    if row.can_approve && !unfit_reversal {
+    if row.can_approve && !unfit_reversal(row, child, entry) {
         ApprovalRights::Approvable { rule_change }
     } else {
         ApprovalRights::DeclineOnly
     }
+}
+
+fn unfit_reversal(row: &ClassifiedRow, child: &proposal::Model, entry: &entry::Model) -> bool {
+    row.meta.reverses_decision.is_some() && proposal_outdated(child, entry)
+}
+
+fn offers_approval(review: &KnowledgeProposalReview) -> bool {
+    review
+        .decisions
+        .iter()
+        .any(|decision| decision.operation == "approve_knowledge")
 }
 
 struct ReviewParts {
@@ -1176,7 +1195,7 @@ struct ReviewParts {
     placement: String,
     effects: Vec<String>,
     change: KnowledgeProposalChange,
-    delivered_whole: bool,
+    viewed: bool,
     proposed_by: KnowledgeProposalProposer,
     decisions: Vec<RequestDecision>,
 }
@@ -1203,7 +1222,7 @@ fn assemble_review(
         state: "open".to_owned(),
         out_of_date: row.meta.reverses_decision.is_none() && proposal_outdated(child, entry),
         rule_change: parts.rule_change,
-        viewed: row.can_approve && parts.delivered_whole,
+        viewed: parts.viewed,
         similar: None,
         before: parts.before,
         placement: parts.placement,
@@ -1376,7 +1395,7 @@ fn proposal_effects(
     (child, entry): (&proposal::Model, &entry::Model),
     latest_version: Option<&version::Model>,
     after_body: &str,
-    current_rule_chars: u64,
+    (current_rule_chars, unfit): (u64, bool),
 ) -> Vec<String> {
     let old_is_rule = entry.rule && entry.deleted_at.is_none() && entry.latest_version.is_some();
     let old_chars = if old_is_rule {
@@ -1401,8 +1420,8 @@ fn proposal_effects(
         let after_share = usage(0, after_chars).share;
         effects.push(rules_effect(before_share, after_share, new_is_rule));
     }
-    // The page offers no way to approve a Rule change, so it says why.
-    if super::knowledge_rules::is_rule_change(entry, child) {
+    // The page offers no way to approve a Rule change, so it says why; an unfit reversal only dismisses.
+    if !unfit && super::knowledge_rules::is_rule_change(entry, child) {
         effects.push(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned());
     }
     effects
