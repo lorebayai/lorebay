@@ -6761,9 +6761,18 @@ async fn run_in_second_space(auth: &AuthState, alice: &Value) -> Result<(Value, 
     join_agent_id(auth, &team, &tool, "Moss").await?;
     join_agent_id(auth, &annex, &tool, "Moss").await?;
 
+    exchanged_run(auth, ("org-a", &client), json!({"space": "annex"})).await
+}
+
+/// Adds a run to the org's agent Moss and exchanges its code; answers its tokens and ID.
+pub(super) async fn exchanged_run(
+    auth: &AuthState,
+    (org, client): (&str, &str),
+    body: Value,
+) -> Result<(Value, String)> {
     let browser = create_browser_session(auth, "alice").await?;
-    let add = (Method::POST, "/namespaces/org-a/agents/Moss/runs");
-    let body = json!({"space": "annex"});
+    let path = format!("/namespaces/{org}/agents/Moss/runs");
+    let add = (Method::POST, path.as_str());
     let added = auth_json(auth, add, body, Some(token(&browser)?), StatusCode::CREATED).await?;
     let body = json!({"grant_type": "urn:lorebay:params:oauth:grant-type:run-code",
         "client_id": client, "code": added["code"]});

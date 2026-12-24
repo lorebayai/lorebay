@@ -658,7 +658,7 @@ pub async fn live_agent_tools(
     Ok(tools)
 }
 
-/// The person's live sign-ins in the tenant, most recently used first.
+/// The person's live tool sign-ins in the tenant, most recently used first; a run connects no tool.
 pub(super) async fn live_sign_ins(
     database: &lorebay_database::Database,
     (tenant, person): (Uuid, Uuid),
@@ -674,7 +674,7 @@ pub(super) async fn live_sign_ins(
         .await?;
     rows.retain(|row| {
         let last_used = wire_time(row.last_used_at.unwrap_or(row.created_at));
-        now_ms.saturating_sub(last_used) < unused_ms
+        !is_unattended_run(row) && now_ms.saturating_sub(last_used) < unused_ms
     });
     rows.sort_by_key(|row| Reverse((row.last_used_at.unwrap_or(row.created_at), row.id)));
     Ok(rows)

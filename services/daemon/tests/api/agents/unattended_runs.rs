@@ -235,7 +235,7 @@ async fn agent_sign_in_lists_its_tool_and_vendor() {
 }
 
 #[tokio::test]
-async fn unattended_run_neither_raises_nor_hides_the_plugin_suggestion() {
+async fn unattended_run_is_no_connected_tool_and_leaves_the_plugin_suggestion() {
     let sponsor = sponsor().await;
     let run = add_run(&sponsor).await;
     exchanged(&sponsor.server, &sponsor.client, &run).await;
@@ -252,7 +252,7 @@ async fn unattended_run_neither_raises_nor_hides_the_plugin_suggestion() {
     let run_alone = list_page(&sponsor.server, &sponsor.alice, &join_prompt, &claude_code).await;
 
     assert!(used_last["plugin_request"].is_string(), "{used_last}");
-    assert_eq!(run_alone["connected_tool"], "claude-code", "{run_alone}");
+    assert_eq!(run_alone["connected_tool"], Value::Null, "{run_alone}");
     assert_eq!(run_alone["plugin_request"], Value::Null);
     sponsor.server.stop().await;
 }

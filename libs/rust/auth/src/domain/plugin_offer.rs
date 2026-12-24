@@ -18,7 +18,7 @@ use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 
 /// Whether the join prompt offers the plugin's request: the person's latest live Claude Code tool
-/// sign-in in the tenant, runs aside, still awaits the plugin.
+/// sign-in in the tenant still awaits the plugin.
 pub async fn plugin_suggested(
     database: &lorebay_database::Database,
     tenant: &str,
@@ -28,9 +28,7 @@ pub async fn plugin_suggested(
 ) -> anyhow::Result<bool> {
     let tenant = require_stored_id(tenant)?;
     let rows = live_sign_ins(database, (tenant, require_stored_id(person)?), now, unused).await?;
-    let latest = rows
-        .iter()
-        .find(|row| !is_unattended_run(row) && sign_in_tool(row) == PLUGIN_TOOL);
+    let latest = rows.iter().find(|row| sign_in_tool(row) == PLUGIN_TOOL);
     let Some(latest) = latest.filter(|row| awaits_plugin(row)) else {
         return Ok(false);
     };
@@ -62,14 +60,17 @@ pub(super) fn awaits_plugin(row: &agent_sign_in::Model) -> bool {
     !is_unattended_run(row) && sign_in_tool(row) == PLUGIN_TOOL && row.renewal_token_hash.is_none()
 }
 
-/// The plugin's hooks pause while Claude Code holds a live connection to a second organization.
+/// The plugin's hooks pause while Claude Code, runs aside, is connected to a second organization.
 pub(super) fn holds_second_organization(
     rows: &[agent_sign_in::Model],
     tenant: Uuid,
     now: i64,
 ) -> bool {
     rows.iter().any(|row| {
-        row.tenant_id != tenant && is_live_connection(row, now) && sign_in_tool(row) == PLUGIN_TOOL
+        row.tenant_id != tenant
+            && !is_unattended_run(row)
+            && is_live_connection(row, now)
+            && sign_in_tool(row) == PLUGIN_TOOL
     })
 }
 
