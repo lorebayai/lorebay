@@ -33,7 +33,6 @@ import { SampleAppFrame } from "./frame-search";
 import { stressNames } from "./people";
 import { requiredFixture } from "./required-fixture";
 import { names, overviewDay, widget } from "./space-overview-data";
-import { englishTranslator } from "./translator";
 
 export type SpaceDataStoryProps = {
   state?: "ready" | "loading" | "failed" | "viewer" | "archived";

@@ -1,4 +1,3 @@
-import { englishTranslator } from "./translator";
 import type { DecisionDetails } from "../views/spaces/requests/request";
 import { routePath } from "../routes";
 import { requiredFixture } from "./required-fixture";

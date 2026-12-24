@@ -1,4 +1,3 @@
-import { englishTranslator } from "./translator";
 import { routePath } from "../routes";
 import { requiredFixture } from "./required-fixture";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";

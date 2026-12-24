@@ -1,5 +1,4 @@
 import { getLocale, getTranslations } from "next-intl/server";
-import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
 import "server-only";
 

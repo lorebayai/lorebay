@@ -1,6 +1,6 @@
 "use client";
 
-import { useLocale, useTranslations } from "#translator";
+import { useLocale } from "#translator";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import { Tag } from "@lorebay/ui/tag";
@@ -199,7 +199,6 @@ export function FilesClient({
   readAt: number;
   timeZone: string;
 }) {
-  const t = useTranslations();
   const locale = useLocale();
   const format = useFormats();
   const router = useRouter();

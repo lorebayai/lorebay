@@ -1,6 +1,6 @@
 "use client";
 
-import { useLocale, useTranslations } from "#translator";
+import { useLocale } from "#translator";
 import type { FilterField, FilterOption } from "@lorebay/ui/filter-bar";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -200,7 +200,6 @@ export function TasksClient({
   canConnect: boolean;
   spaceBanner?: ReactNode;
 }) {
-  const t = useTranslations();
   const locale = useLocale();
   const router = useRouter();
   const refresh = useAppRefresh();

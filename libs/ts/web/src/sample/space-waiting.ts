@@ -1,4 +1,3 @@
-import { englishTranslator } from "./translator";
 import { routePath } from "../routes";
 import { world } from "@lorebay/ui/story-data";
 import { formats } from "@lorebay/ui/format";

@@ -1,4 +1,4 @@
-import { useLocale, useTranslations } from "#translator";
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   ChapterSpine,

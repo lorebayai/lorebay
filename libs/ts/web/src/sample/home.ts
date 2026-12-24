@@ -1,4 +1,3 @@
-import { englishTranslator } from "./translator";
 import { routePath } from "../routes";
 import type { HomeKnowledgeReview } from "../views/home/home-page/knowledge-focus";
 import type { HomeContributor } from "../views/home/home-page/model";

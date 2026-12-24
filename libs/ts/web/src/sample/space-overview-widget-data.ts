@@ -1,4 +1,3 @@
-import { englishTranslator } from "./translator";
 import { matchRoute, routePath } from "../routes";
 import type { FileRecords } from "../views/spaces/files/file-view/file-record";
 import { physicalFilePin } from "./story-pin-records";

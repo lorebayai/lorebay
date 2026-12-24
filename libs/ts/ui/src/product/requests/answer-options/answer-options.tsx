@@ -244,7 +244,7 @@ export function AnswerOptions({
     setState({
       kind: "recorded",
       pick,
-      time: clock(Date.now()),
+      time: clock(new Date()),
       animate: true,
     });
     setAnnouncement("");

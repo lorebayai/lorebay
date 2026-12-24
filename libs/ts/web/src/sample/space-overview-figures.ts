@@ -1,4 +1,3 @@
-import { englishTranslator } from "./translator";
 import { space, world } from "@lorebay/ui/story-data";
 import { formats } from "@lorebay/ui/format";
 import { countPeopleRequestVerbs } from "../views/spaces/requests/waiting-on-people/waiting-on-people-view";
