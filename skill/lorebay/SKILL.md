@@ -31,9 +31,9 @@ If a plugin hook already delivered the session-start context for this turn, use
 its current agent, namespace, space, `Lorebay session_id`, held tasks, waiting
 requests, Rules and map directly instead of calling `get_session_start` again.
 Otherwise, call `get_session_start` first and use its identity, binding, held
-tasks, waiting requests, Rules, map and supported work. Pass the `session_id`
-and `agent_id` it supplies on every later Lorebay call; without a `session_id`
-the connection is the session.
+tasks, waiting requests, Rules, map and supported work. Pass any `session_id`
+and `agent_id` the session-start context or `get_session_start` supplies on every
+Lorebay call; without a `session_id` the connection is the session.
 
 The plugin applies the most specific saved choice (a folder entry over a
 repository entry). If the connection carries several agents and session context

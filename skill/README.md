@@ -31,26 +31,23 @@ For Claude Code (removing any legacy user-scoped `lorebay` server first with
 claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#v0.1.4 --config mcp_url=<mcp>
 ```
 
-For Codex, set the keys below in `~/.codex/config.toml` (top-level keys above
-any `[table]`; merge into an existing `[sandbox_workspace_write]` rather than
-repeating it) so the plugin reads the sign-in and `writable_roots` lets
-`lorebay` save agent state (add `$LOREBAY_HOME/agents` if set). Next run the
-command (`codex mcp add` writes `[mcp_servers.lorebay]` and signs in, so no
-second sign-in is needed), add only `default_tools_approval_mode = "approve"`
-to that table for `codex exec`, and start `codex` once to trust the hooks
-(`codex exec` never asks; repeat after an upgrade):
-
-```toml
-sandbox_mode = "workspace-write"
-mcp_oauth_credentials_store = "file"
-[sandbox_workspace_write]
-network_access = true
-writable_roots = ["~/.lorebay/agents"]
-```
+For Codex, run the command below (`codex mcp add` writes `[mcp_servers.lorebay]`
+and signs in), then start `codex` once to trust the hooks; it skips new or
+changed hooks until you do.
 
 ```bash
 codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v0.1.4 && codex plugin add lorebay@lorebay && codex mcp add lorebay --url <mcp>
 ```
+
+Codex's own settings decide what else works:
+
+- The hooks read its sign-in from `$CODEX_HOME/.credentials.json` or the macOS
+  Keychain, not a Linux keyring: then there is no session context or arrivals,
+  claims aren't renewed and `lorebay` in its shells can't run as the agent.
+- By default its sandbox has no network access and writes only to the workspace,
+  so it asks before `lorebay` reaches the server or saves agent state in
+  `$LOREBAY_HOME/agents` (`~/.lorebay/agents`).
+- `codex exec` has nobody to ask: what needs approval doesn't run.
 
 Verify with `claude plugin details lorebay@lorebay` or `codex plugin list`.
 Update with `claude plugin marketplace update lorebay && claude plugin update
@@ -70,19 +67,22 @@ the repo entry unless overridden. Use `/lorebay:status`, `/lorebay:choose`,
 `/lorebay:clear-choice` (`$lorebay:…` in Codex; `--folder` for one folder);
 `choices.json` is editable.
 
-The plugin's hooks run one Python script, which also runs `git` and background
-claim renewals. No hook approves a tool call. Hooks read Lorebay's access token
-where the tool keeps its sign-ins (`.credentials.json` or the macOS Keychain)
-and call your server with it. `SessionStart` loads the session's context and
-hands the CLI in its shells the agent's sign-in to run as the agent (in Codex
-from the first prompt). `UserPromptSubmit` adds arrivals (`Arrived`) and answers
-the commands above. `PreToolUse` adds `session_id` and any bound `agent_id` to
-Lorebay calls, but not in Codex or in Claude Code's auto mode, where the skill
-has the agent pass them (an auto-mode script's call without them is refused with
-the values to pass). `PostToolUse` saves choices and renews held claims every 5
-minutes without blocking. `Stop` holds a working task with no checkpoint once
-every 30 minutes, unless unreachable (`/lorebay:stop-reminder [on|off]` per
-repo). `SessionStart` and Lorebay calls mint a renewal-only token beside
+In Claude Code and Codex the plugin's hooks run one Python script, which also
+runs `git` and background claim renewals; no hook approves a tool call. They
+read the tool's settings files and, to call your server, Lorebay's access token
+where it keeps its sign-ins (`.credentials.json` or the macOS Keychain).
+`SessionStart` (start, resume, clear, compact and fork) loads the session's
+context and hands the CLI in its shells the agent's sign-in to run as the agent
+(in Codex from the first prompt). `UserPromptSubmit` (every prompt) adds
+arrivals (`Arrived`) and answers the `/lorebay:` commands. `PreToolUse` puts the
+chat's `session_id` and any bound `agent_id` on Lorebay calls, but not in Codex
+or in Claude Code's auto mode, where the skill has the agent pass them.
+`PostToolUse` runs after every tool call: it saves choices, notes that held
+tasks need a checkpoint and renews claims every 5 minutes without blocking.
+`Stop` reads the session transcript and holds a working task with no checkpoint,
+once per task every 30 minutes, unless unreachable
+(`/lorebay:stop-reminder [on|off]`, per repo or folder outside Git).
+`SessionStart` and Lorebay calls mint a renewal-only token beside
 `choices.json`, so claims outlive the 15-minute token.
 
 `lorebay agent list` gives stable IDs; `agent disconnect <agent-id>` ends an
