@@ -1,6 +1,8 @@
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::Result;
+use axum::middleware::AddExtension;
 use axum::{Extension, Router};
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
@@ -9,6 +11,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
+use tower::Layer;
 
 /// Adds the peer `SocketAddr` extension and drains open connections when `stopped` changes.
 pub async fn serve(
@@ -29,7 +32,8 @@ pub async fn serve(
             result = listener.accept() => {
                 match result {
                     Ok((stream, peer)) => {
-                        let connection_router = router.clone().layer(Extension(peer));
+                        // Not `Router::layer`: an open connection should cost little memory.
+                        let connection_router = Extension(peer).layer(router.clone());
                         connections.spawn(serve_connection(stream, connection_router, stopped.clone()));
                     },
                     Err(error) => {
@@ -49,7 +53,11 @@ pub async fn serve(
     Ok(())
 }
 
-async fn serve_connection(stream: TcpStream, router: Router, mut stopped: watch::Receiver<bool>) {
+async fn serve_connection(
+    stream: TcpStream,
+    router: AddExtension<Router, SocketAddr>,
+    mut stopped: watch::Receiver<bool>,
+) {
     let connection = http1::Builder::new()
         .serve_connection(TokioIo::new(stream), TowerToHyperService::new(router));
     tokio::pin!(connection);
