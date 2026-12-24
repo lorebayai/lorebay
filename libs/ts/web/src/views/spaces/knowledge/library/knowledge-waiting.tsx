@@ -16,9 +16,10 @@ export function KnowledgeWaiting({
   onOpen: () => void;
 }) {
   const t = useTranslations();
-  const title =
+  const name =
     waiting.entry ??
     t("web.knowledge.proposedChanges", { count: waiting.count });
+  const title = <bdi>{name}</bdi>;
   const heading =
     waiting.group === "you"
       ? t("web.knowledge.waitingOnYou")
@@ -38,7 +39,7 @@ export function KnowledgeWaiting({
     </>
   );
   const action: WaitingAction = {
-    id: title,
+    id: name,
     heading,
     actor: waiting.actor && (
       <span aria-hidden="true">
