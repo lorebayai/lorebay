@@ -18,6 +18,7 @@ import {
   HiddenFields,
   openAuthEntry,
   refusalNotice,
+  refusedPassword,
   useEntryDraft,
   usePressedAction,
 } from "../auth/auth-forms";
@@ -42,6 +43,8 @@ function signInRefusal(
       return { kind: "allowlist" };
     case "sign_in.not_finished":
       return { kind: "unfinished" };
+    case "session.ended":
+      return { kind: "ended" };
     default:
       return callback && !code ? { kind: "unfinished" } : undefined;
   }
@@ -51,6 +54,7 @@ export function SignInClient({
   action,
   entry,
   methods,
+  emailOnly,
   providers,
   notice,
   botCheck,
@@ -64,6 +68,7 @@ export function SignInClient({
   ) => Promise<SignInResult>;
   entry: AccountEntry;
   methods: AccountMethods;
+  emailOnly: boolean;
   providers: readonly AccountProvider[];
   notice?: string;
   botCheck: BotCheckConfig | null;
@@ -158,6 +163,8 @@ export function SignInClient({
             resendSentence={result?.ok === false ? result.detail : undefined}
             notice={refusalNotice(result, outdated)}
             methods={methods}
+            emailOnly={emailOnly}
+            refused={refusedPassword(result)}
             providers={providers}
             controls={{ action: formAction, onSubmit }}
             providerForm={providerForm}
