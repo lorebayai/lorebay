@@ -1275,7 +1275,10 @@ here.
   scope has deliveries in those 30 days and no current cards. Result links
   show the file preview and facts, agent and age, review state and goal.
   Order by newest delivery, what waits on the reader first, or Space name.
-  Declined and canceled work is left out.
+  Declined and canceled work is left out. When the results are only part of
+  what was delivered, say "At least" that many to review and that many on the
+  reader, and never that nothing waits on them. With none to review among
+  them, leave the line out.
   The empty sheet shows a dashed Deck, Sheet and Link marked “Sample” beside
   “No results yet.”
 - **To review.** S shows up to three previews in a keyboard-scrollable
@@ -1323,7 +1326,8 @@ here.
   against today's pace. On phones, condense the total and stopped-report
   count into one line with the word-size bars below when space is tight.
 - **At work now.** Count distinct agents and show the row counts for
-  Waiting on people, Working, To review, and Failed or quiet. Order
+  Waiting on people, Working, To review, and Failed or quiet. When the
+  rows are only part of the live work, say "At least" that many agents. Order
   within each group by agent name, then age and record ID. By goal
   keeps that order for matching goals. Show up to three rows at S, five
   at M, eight at L, and one on phones. M and L add the sponsor's avatar

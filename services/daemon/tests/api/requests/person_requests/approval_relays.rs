@@ -905,9 +905,15 @@ async fn approve_request_takes_browser_click_and_decline_request_records_relay()
     let asked = call(&server, &harbor, "ask_approval", ask.clone()).await;
     let id = asked["id"].as_str().unwrap();
     let link = format!("/team/team/requests/{}", asked["key"].as_str().unwrap());
-    assert!(asked["say"].as_str().unwrap().contains(&link));
+    assert!(
+        asked["address"].as_str().unwrap().ends_with(&link),
+        "{asked}"
+    );
     let repeated = call(&server, &harbor, "ask_approval", ask).await;
-    assert!(repeated["say"].as_str().unwrap().contains(&link));
+    assert!(
+        !repeated["say"].as_str().unwrap().contains(&link),
+        "{repeated}"
+    );
     let path = format!("{}/approve", by_key(id));
     let quoted = json!({"quote":WORDS});
     let refused = assert_problem(

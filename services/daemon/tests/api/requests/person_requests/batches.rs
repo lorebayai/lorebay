@@ -274,9 +274,9 @@ async fn asking_agent_hears_new_waiter_in_next_unrelated_tool_response() {
             .contains("now waits on alice")
     );
     assert!(result["content"].as_array().unwrap().iter().any(|content| {
-        content["text"]
-            .as_str()
-            .is_some_and(|text| text.starts_with("Arrived\n") && text.contains("alice"))
+        content["text"].as_str().is_some_and(|text| {
+            text.starts_with("Arrived · tell your person") && text.contains("alice")
+        })
     }));
     let peer = authorize_for(&server, &owner, "Unrelated agent").await;
     let unrelated = call(
@@ -421,9 +421,9 @@ async fn assert_claim_moves_mcp_arrivals(
     assert_eq!(moved["isError"], false, "{moved}");
     assert_arrived_ids(&moved, &[&q_x["id"]]);
     assert!(moved["content"].as_array().unwrap().iter().any(|block| {
-        block["text"]
-            .as_str()
-            .is_some_and(|text| text.starts_with("Arrived\n") && text.contains("Answer X"))
+        block["text"].as_str().is_some_and(|text| {
+            text.starts_with("Arrived · tell your person") && text.contains("Answer X")
+        })
     }));
     assert_mcp_arrivals(server, agent, Some("sess-a"), &[]).await;
 

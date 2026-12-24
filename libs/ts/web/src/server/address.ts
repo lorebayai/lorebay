@@ -25,6 +25,11 @@ export async function readInboxDocumentRestriction(): Promise<
     return restriction;
 }
 
+/** Whether the router asks, not the browser loading a page: Next keeps this Fetch Metadata. */
+export function isPageRead(incoming: Headers): boolean {
+  return incoming.get("sec-fetch-dest") === "empty";
+}
+
 /** Returns the path and query set by the proxy for the current page. */
 export async function requestAddress(): Promise<string> {
   return (await headers()).get(addressHeader) ?? "/";

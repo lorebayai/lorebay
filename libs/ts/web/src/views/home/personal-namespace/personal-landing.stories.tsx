@@ -624,7 +624,7 @@ export const SetupMessageCopyRefused = toolCopy(
   "Setup message copy refused",
   /^Claude Code$/u,
   "Copy the message",
-  /claude plugin install lorebay/u,
+  /claude mcp add --transport http/u,
 );
 export const CodexMessageCopyRefused = toolCopy(
   "Codex message copy refused",

@@ -308,7 +308,7 @@ fn join_prompt_text(
 ) -> String {
     let web = state.settings().web_base.trim_end_matches('/');
     format!(
-        "Please join my Lorebay space {space_slug} in {namespace_slug}: call join_space of the Lorebay connection at {address} with code {code}. If it asks for a name, call it again with the name of the tool you run in, such as \"Claude Code\"; if you hear that it's taken, add a number. Keep what you learn there out of other organizations. If you have no such connection or no join_space tool, Lorebay isn't connected here for {namespace_slug}. Don't set it up yourself: tell me to open {web}/agents?namespace={namespace_slug} and connect this tool there."
+        "Please join my Lorebay space {space_slug} in {namespace_slug}: call join_space of the Lorebay connection at {address} with code {code}. If it asks for a name, call it again with the name of the tool you run in, such as \"Claude Code\". If Lorebay answers that the name is taken, do what its answer says; if it says the vendor does not match (another tool holds that name), ask me for a name. Keep what you learn there out of other organizations. If you have no such connection or no join_space tool, Lorebay isn't connected here for {namespace_slug}. Don't set it up yourself: tell me to open {web}/agents?namespace={namespace_slug} and connect this tool there."
     )
 }
 

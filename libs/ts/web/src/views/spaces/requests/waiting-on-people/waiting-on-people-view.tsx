@@ -107,6 +107,8 @@ export type PeoplePanelProps = {
   navigation: RouteNavigation;
   webBase?: string;
   spaceId?: string;
+  /** Stands for the list when it couldn't be read. */
+  failure?: ReactNode;
   view?: {
     group: string;
     filters: FilterSelections;
@@ -128,6 +130,7 @@ export function PeoplePanel({
   webBase,
   spaceId,
   view,
+  failure,
 }: PeoplePanelProps) {
   const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
@@ -282,6 +285,7 @@ export function PeoplePanel({
       <h2 className={css.peopleTitle} data-pane-heading tabIndex={-1}>
         {title}
       </h2>
+      {failure}
       {source.length > 0 && (
         <>
           <div className={css.peopleSummary} role="status">
@@ -321,7 +325,8 @@ export function PeoplePanel({
           </div>
         </>
       )}
-      {rows.length === 0 &&
+      {!failure &&
+        rows.length === 0 &&
         (source.length ? (
           <NoListMatches
             message="No requests match these filters."

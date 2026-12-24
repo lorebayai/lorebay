@@ -11,7 +11,7 @@ import {
 } from "../../server/page-routes";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { readFrameProjection } from "../../server/frame";
-import { visibleModeEntries } from "../../server/frame-counts";
+import { spaceModeEntries } from "../../server/frame-counts";
 import { pageNamespace } from "../../server/namespace";
 import { readSpace } from "../../server/space";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
@@ -30,24 +30,15 @@ export async function readSpacePage(scope: {
     host.restrictedTo ? readDiscovery() : undefined,
   ]);
   const locale = await getLocale();
-  const spaceEntries =
-    discovery &&
-    visibleModeEntries(
-      host.restrictedTo?.({
-        namespace,
-        capabilities: discovery.capabilities,
-        surfaces: released,
-        space: { id: space.id, slug: space.slug },
-        locale,
-      }),
-    );
   const navigation: RouteNavigation = {
     released,
     namespace: namespace.slug,
     permissions: namespace.permissions,
-    restrictedTo:
-      spaceEntries?.filter((id) => frame.restrictedTo?.includes(id) ?? true) ??
+    restrictedTo: spaceModeEntries(
+      discovery,
+      { namespace, space, released, locale },
       frame.restrictedTo,
+    ),
     spaces: [
       {
         id: space.id,
