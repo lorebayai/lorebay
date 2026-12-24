@@ -951,6 +951,7 @@ impl LibraryState {
             progress: WriteProgress::Empty,
             caller: None,
             caller_policy_asked: None,
+            setup_link_joiner: None,
             person_removal_allowed: None,
             tenant_deletion_allowed: None,
             task_operation: None,
@@ -1447,6 +1448,9 @@ pub struct Write<'a> {
     records: Vec<OperationWriteRecord>,
     caller: Option<Caller>,
     caller_policy_asked: Option<AskedCall>,
+    /// The person the caller policy approved to accept a setup link in this write.
+    // Boxed: every write future carries `Write`, and a second whole `Caller` overflows its stack.
+    setup_link_joiner: Option<Box<Caller>>,
     person_removal_allowed: Option<(Caller, String)>,
     tenant_deletion_allowed: Option<(Caller, String)>,
     task_operation: Option<WriteOperation>,
@@ -1668,8 +1672,13 @@ impl<'a> Write<'a> {
         caller: &Caller,
         origin: PersonAddVia,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        self.ask_policy(caller, WriteOperation::AddPerson, Some(origin))
-            .await
+        let asked = self
+            .ask_policy(caller, WriteOperation::AddPerson, Some(origin))
+            .await?;
+        self.setup_link_joiner = (asked.is_ok()
+            && matches!(origin, PersonAddVia::SetupLink { .. }))
+        .then(|| Box::new(caller.clone()));
+        Ok(asked)
     }
 
     async fn ask_policy(
@@ -2214,6 +2223,10 @@ impl<'a> Write<'a> {
         self.join_new_agent = false;
         self.current_operation = None;
         self.planned_space = None;
+        // A setup link's approval outlasts only the write's first operation.
+        if self.operations > 0 {
+            self.setup_link_joiner = None;
+        }
         let can_begin = !matches!(self.progress, WriteProgress::Pending);
         self.progress = WriteProgress::Pending;
         anyhow::ensure!(can_begin, "A write cannot start another library operation");
@@ -2242,6 +2255,29 @@ impl<'a> Write<'a> {
     ) -> InterfaceResult<Allowance> {
         self.begin_named_join(caller, space, (name, new_agent), JoinPass::Repeat)
             .await
+    }
+
+    /// Spends the setup link's approval, which serves one call.
+    pub(crate) fn take_setup_link_joiner(&mut self) -> InterfaceResult<Caller> {
+        self.setup_link_joiner
+            .take()
+            .map(|joiner| *joiner)
+            .context("A setup link's spaces need the caller policy's approval of that link")
+    }
+
+    /// Begins `AddMember` as the joiner, or turns the `AddPerson` that just added them into it.
+    pub(crate) fn begin_setup_link_spaces(&mut self, joiner: &Caller) -> InterfaceResult<()> {
+        if self.operations == 0 {
+            self.begin(Some(joiner))?;
+        } else {
+            anyhow::ensure!(
+                self.current_operation == Some(WriteOperation::AddPerson)
+                    && self.caller.as_ref() == Some(joiner),
+                "A setup link's spaces follow only the joiner's own `AddPerson`"
+            );
+        }
+        self.current_operation = Some(WriteOperation::AddMember);
+        Ok(())
     }
 
     /// Begins a hand-off cancellation with caller attribution and no policy or entitlement check.

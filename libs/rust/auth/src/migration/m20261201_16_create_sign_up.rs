@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    integer, text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
-    uuid_null,
+    integer, json_binary, text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null,
+    uuid, uuid_null,
 };
 
 use super::identifiers::{
@@ -108,6 +108,7 @@ fn setup_link() -> TableCreateStatement {
         .col(text_null(SetupLink::Email))
         .col(text_null(SetupLink::EmailKey))
         .col(uuid_null(SetupLink::IssuedBy))
+        .col(json_binary(SetupLink::Spaces).default("[]"))
         .col(text(SetupLink::CodeHash))
         .col(integer(SetupLink::Revision))
         .col(timestamp_with_time_zone(SetupLink::ExpiresAt))

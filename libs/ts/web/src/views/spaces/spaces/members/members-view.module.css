@@ -192,6 +192,10 @@
   }
 }
 
+.actionSlot {
+  display: contents;
+}
+
 .form {
   display: grid;
   gap: var(--space-sm);
