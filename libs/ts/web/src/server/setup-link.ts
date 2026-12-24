@@ -1,5 +1,6 @@
 import "server-only";
 
+import { formats } from "@lorebay/ui/format";
 import type { SetupLink } from "../api/accounts";
 import type { SetupLinkOffer } from "../views/account/accounts/setup-link/setup-link-view";
 
@@ -11,11 +12,10 @@ export function setupLinkOffer(
   return {
     organization: link.tenant.name,
     role: link.role,
-    expires: new Intl.DateTimeFormat([locale, "en"], {
+    expires: formats(locale, timeZone).dateTime(link.expires_at, {
       dateStyle: "medium",
       timeStyle: "short",
-      timeZone,
-    }).format(new Date(link.expires_at)),
+    }),
     spaces: link.spaces,
     openSpaces: link.open_spaces,
   };

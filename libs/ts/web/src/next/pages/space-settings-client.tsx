@@ -11,6 +11,7 @@ import {
 } from "@lorebay/ui/disclosure";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
+import { formats } from "@lorebay/ui/format";
 import { Notice } from "@lorebay/ui/notice";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -30,7 +31,6 @@ import { routePath } from "../../routes";
 import { withPageQuery } from "../../routes/web-address";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { filled } from "../../slots";
-import { noticeDate } from "../../tables/notice-change";
 import { joinTool } from "./join-tools";
 import { TextLines } from "../../views/agents/join-prompt/connect-steps";
 import {
@@ -103,6 +103,7 @@ export interface SpaceSettingsClientProps {
   readonly webBase: string;
   readonly personal: boolean;
   readonly timeZone: string;
+  readonly readAt: number;
   readonly spaceBanner?: ReactNode;
   readonly visibilityConfirmNotice?: ReactNode;
   readonly spaceAdvancedSettings?: ReactNode;
@@ -261,6 +262,7 @@ export function SpaceSettingsClient({
   webBase,
   personal,
   timeZone,
+  readAt,
   spaceBanner,
   visibilityConfirmNotice,
   spaceAdvancedSettings,
@@ -1258,7 +1260,10 @@ export function SpaceSettingsClient({
                         {" "}
                         ·{" "}
                         <time dateTime={space.archivedAt}>
-                          {noticeDate(locale, space.archivedAt, timeZone)}
+                          {formats(locale, timeZone).date(
+                            space.archivedAt,
+                            readAt,
+                          )}
                         </time>
                       </>
                     )}

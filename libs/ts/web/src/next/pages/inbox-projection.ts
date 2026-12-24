@@ -1,5 +1,6 @@
 import type { Translate } from "@lorebay/ui/messages";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
+import { formats } from "@lorebay/ui/format";
 import type { DecisionReview } from "../../api/decision-review";
 
 import {
@@ -28,7 +29,6 @@ import type {
   InboxRequestActions,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
 import {
-  ageText,
   spaceOnlyTarget,
   type Outcome,
   type Receipt,
@@ -217,6 +217,7 @@ function shownTitle(t: Translate, row: InboxRequest) {
 
 export function requestView(
   t: Translate,
+  locale: string,
   row: InboxRequest,
   scope: InboxScope,
   now: number,
@@ -286,7 +287,7 @@ export function requestView(
     askerHarness:
       row.asker.kind === "agent" ? row.asker.vendor?.name : undefined,
     assignedTo: row.waits_on?.name ?? "",
-    age: ageText(t, Math.floor(minutes)),
+    age: formats(locale).age(minutes),
     minutes,
     question,
     target,

@@ -1,6 +1,5 @@
 "use client";
 
-import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -119,7 +118,6 @@ export function TaskClient({
   focusedRequest?: FocusedRequestModel;
   clock: TaskClock;
 }) {
-  const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
@@ -334,7 +332,7 @@ export function TaskClient({
     reader,
     space,
     writable,
-    clock: { ...clock, t },
+    clock,
     checkpoints,
     result: shownResult,
     selectedRow,
