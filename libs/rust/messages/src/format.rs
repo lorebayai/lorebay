@@ -13,7 +13,7 @@ use jiff::tz::{Offset, TimeZone};
 use jiff::{Timestamp, ZonedDateTime};
 use jiff_icu::ConvertFrom as _;
 
-use crate::{Locale, Value, message, messages};
+use crate::{Locale, Marks, Value, message, messages};
 
 /// How a [`Value::Time`] reads. Each example is its English shape.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,19 +40,23 @@ pub enum TimeStyle {
 impl Value {
     /// The value's words alone in `locale`; `None` where it can't be formatted.
     pub fn render(&self, locale: &Locale) -> Option<String> {
-        let locale = *locale;
+        self.worded(*locale, Marks::Plain)
+    }
+
+    pub(crate) fn worded(&self, locale: Locale, marks: Marks) -> Option<String> {
         match self {
             Self::Count(count) => Some(count.to_string()),
-            Self::List(parts) => list(parts, locale),
-            Self::Message(message) => message.render(&locale),
+            Self::List(parts) => list(parts, locale, marks),
+            Self::Message(message) => message.as_value(locale, marks),
             Self::Number(number) => grouped(*number, locale),
             Self::Size(bytes) => size(*bytes, locale),
-            Self::Text(text) => Some(text.clone()),
+            Self::Text(text) => Some(marks.value(text)),
             Self::Time { at, zone, style } => time(*at, zone.as_ref(), *style, locale),
         }
     }
 }
 
+// Units, not limits: any other value would word a size wrongly.
 const KILOBYTE: u64 = 1_000;
 const MEGABYTE: u64 = 1_000_000;
 const MEBIBYTE: u64 = 1_048_576;
@@ -80,10 +84,10 @@ fn icu(locale: Locale) -> Option<Tag> {
     locale.as_str().parse().ok()
 }
 
-fn list(parts: &[Value], locale: Locale) -> Option<String> {
+fn list(parts: &[Value], locale: Locale, marks: Marks) -> Option<String> {
     let parts = parts
         .iter()
-        .map(|part| part.render(&locale))
+        .map(|part| part.worded(locale, marks))
         .collect::<Option<Vec<_>>>()?;
     if !by_hand(locale) {
         let preferences = (&icu(locale)?).into();
@@ -109,7 +113,7 @@ fn grouped(number: impl Display + Into<Decimal>, locale: Locale) -> Option<Strin
 /// `-1234567` as `-1,234,567`.
 fn thousands(number: &str) -> String {
     let digits = number.trim_start_matches('-');
-    let mut words = number.replace(digits, "");
+    let mut words = number[..number.len() - digits.len()].to_owned();
     for (index, digit) in digits.chars().enumerate() {
         if index != 0 && (digits.len() - index).is_multiple_of(3) {
             words.push(',');

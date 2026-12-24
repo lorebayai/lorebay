@@ -1,4 +1,4 @@
-use lorebay_messages::{Catalogs, Value, message};
+use lorebay_messages::{Catalogs, Locale, Value, message};
 
 mod words {
     use lorebay_messages::{Catalog, File};
@@ -7,7 +7,7 @@ mod words {
         File::new(
             "en",
             "words",
-            "broken = See { absent }.\ngreeting = Hello.\nunfinished = Only in English.\nuploads = { $owner } has { $count ->\n        [one] one upload\n       *[other] { $count } uploads\n    } open.\n",
+            "broken = See { absent }.\ngreeting = Hello.\nshared = { $owner } isn't <here> & { $kind ->\n        [org] an org\n       *[other] a space\n    } is.\nunfinished = Only in English.\nuploads = { $owner } has { $count ->\n        [one] one upload\n       *[other] { $count } uploads\n    } open.\n",
         ),
         File::new("qaa", "words", "greeting = [qaa] Hello.\n"),
     ];
@@ -48,4 +48,21 @@ fn message_gives_none_when_english_fails() {
     let fixture = catalogs.negotiate(["qaa"].into_iter(), 10).unwrap();
 
     assert_eq!(message!(words, "broken").render(&fixture), None);
+}
+
+#[test]
+fn html_escapes_words_and_isolates_values() {
+    let shared = message!(
+        words,
+        "shared",
+        owner = Value::Text("</bdi>&\"".to_owned()),
+        kind = Value::Text("org".to_owned())
+    );
+
+    let html = shared.render_html(&Locale::ENGLISH);
+
+    assert_eq!(
+        html.as_deref(),
+        Some("<bdi>&lt;/bdi&gt;&amp;&quot;</bdi> isn&#39;t &lt;here&gt; &amp; an org is.")
+    );
 }

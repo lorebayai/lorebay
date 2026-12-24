@@ -51,20 +51,17 @@ impl Message {
     /// The words in `locale`, in English where that language can't give them; `None`, with an
     /// error logged, where English can't either.
     pub fn render(&self, locale: &Locale) -> Option<String> {
-        match self.0.as_ref() {
-            Words::Verbatim(text) => Some(text.clone()),
-            Words::Catalog {
-                catalog,
-                id,
-                values,
-            } => {
-                let words = catalog.format(id, *locale, values);
-                if words.is_none() {
-                    tracing::error!(message_id = %id, "a message has no words, even in English");
-                }
-                words
-            }
-        }
+        self.worded(*locale, Marks::Plain)
+    }
+
+    /// `render` as HTML for mail: the words escaped, and each value from outside the catalogs in
+    /// `<bdi>`.
+    pub fn render_html(&self, locale: &Locale) -> Option<String> {
+        let words = match self.0.as_ref() {
+            Words::Verbatim(text) => unmarked(text),
+            Words::Catalog { .. } => self.worded(*locale, Marks::Isolate)?,
+        };
+        Some(html(&words))
     }
 
     /// The English words, empty where the catalog can't give them.
@@ -80,6 +77,14 @@ impl Message {
         self
     }
 
+    /// The words as another message's value, where words as they are are a name or an address.
+    pub(crate) fn as_value(&self, locale: Locale, marks: Marks) -> Option<String> {
+        match self.0.as_ref() {
+            Words::Verbatim(text) => Some(marks.value(text)),
+            Words::Catalog { .. } => self.worded(locale, marks),
+        }
+    }
+
     pub(crate) fn catalog(catalog: &'static Catalog, id: &'static str) -> Self {
         Self::words(Words::Catalog {
             catalog,
@@ -90,6 +95,23 @@ impl Message {
 
     fn words(words: Words) -> Self {
         Self(Box::new(words))
+    }
+
+    fn worded(&self, locale: Locale, marks: Marks) -> Option<String> {
+        match self.0.as_ref() {
+            Words::Verbatim(text) => Some(text.clone()),
+            Words::Catalog {
+                catalog,
+                id,
+                values,
+            } => {
+                let words = catalog.format(id, locale, values, marks);
+                if words.is_none() {
+                    tracing::error!(message_id = %id, "a message has no words, even in English");
+                }
+                words
+            }
+        }
     }
 }
 
@@ -146,6 +168,27 @@ impl From<&String> for Message {
     }
 }
 
+/// Whether words mark each value from outside the catalogs, for markup to isolate.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Marks {
+    Isolate,
+    Plain,
+}
+
+impl Marks {
+    /// A value from outside the catalogs.
+    pub(crate) fn value(self, text: &str) -> String {
+        match self {
+            Self::Isolate => format!("{OPEN}{}{CLOSE}", unmarked(text)),
+            Self::Plain => text.to_owned(),
+        }
+    }
+}
+
+// Private-use characters, taken out of every value so that none can forge a mark.
+const OPEN: char = '\u{E000}';
+const CLOSE: char = '\u{E001}';
+
 #[derive(Clone, Eq, PartialEq)]
 enum Words {
     Catalog {
@@ -154,4 +197,25 @@ enum Words {
         values: Vec<(Cow<'static, str>, Value)>,
     },
     Verbatim(String),
+}
+
+fn unmarked(text: &str) -> String {
+    text.replace([OPEN, CLOSE], "")
+}
+
+fn html(words: &str) -> String {
+    let mut html = String::with_capacity(words.len());
+    for character in words.chars() {
+        match character {
+            OPEN => html.push_str("<bdi>"),
+            CLOSE => html.push_str("</bdi>"),
+            '&' => html.push_str("&amp;"),
+            '<' => html.push_str("&lt;"),
+            '>' => html.push_str("&gt;"),
+            '"' => html.push_str("&quot;"),
+            '\'' => html.push_str("&#39;"),
+            other => html.push(other),
+        }
+    }
+    html
 }
