@@ -787,7 +787,7 @@ impl ServerBuilder {
             .parts
             .get::<ErasureRegistry>()
             .context("missing ErasureRegistry")?;
-        self.build_jobs(blobs, &erasure, root.clone(), (&bus, &directory))?;
+        self.build_jobs(blobs, &erasure, root.clone())?;
         let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
         let replay = self.parts.get::<Replay>().context("missing Replay")?;
         let revisions = Arc::new(database.clone());
@@ -877,6 +877,7 @@ impl ServerBuilder {
         let org_tenant = OrgTenant::default();
         self.parts.insert(org_tenant.clone());
         self.open_library(database).await?;
+        self.build_notification_jobs()?;
         let directory = self
             .parts
             .get::<Arc<dyn OrgDirectory>>()
@@ -947,7 +948,6 @@ impl ServerBuilder {
         blobs: &Arc<dyn BlobStore>,
         erasure: &ErasureRegistry,
         root: Root,
-        (bus, directory): (&Arc<dyn LiveBus>, &Arc<dyn RecipientDirectory>),
     ) -> Result<()> {
         let clock = self
             .parts
@@ -959,11 +959,24 @@ impl ServerBuilder {
             root,
             clock,
         ));
+        check_server_jobs(&self.jobs)
+    }
+
+    /// Waits for the library, which the digest reads its requests from.
+    fn build_notification_jobs(&mut self) -> Result<()> {
+        let bus = self
+            .parts
+            .get::<Arc<dyn LiveBus>>()
+            .context("missing LiveBus")?;
+        let directory = self
+            .parts
+            .get::<Arc<dyn RecipientDirectory>>()
+            .context("missing RecipientDirectory")?;
         self.jobs.extend(notification_jobs(
             &self.parts,
             &self.config,
-            bus,
-            directory,
+            &bus,
+            &directory,
         )?);
         check_server_jobs(&self.jobs)
     }

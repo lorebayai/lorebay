@@ -117,7 +117,9 @@ Stories in Storybook
 ## Connect your AI
 
 Where Home isn't released, a person with nothing to decide and no tool signed
-in gets the Connect your AI card in place of "Nothing is waiting on you". It
+in gets the Connect your AI card in place of "Nothing is waiting on you". Where
+Home is released, a person in no space gets it on
+[Home](../../../catch-up/catch-up/home/wireframes.md#in-no-space-yet). It
 shows with no filter set, nothing waiting and nothing resolved today, to
 someone who may write in a space or create one. Where the server shows a
 banner above the Inbox, such as an invitation, the banner shows and the card

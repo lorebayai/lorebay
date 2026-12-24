@@ -109,15 +109,26 @@ Stories in Storybook
 
 ## In no space yet
 
-Home offers the org's spaces when one is open to join. Otherwise it names an
-admin to ask, with the name leading to that person's page: "Ask Sam to add
-you to a space."
+A person who may create a space, with no invitation waiting and no tool
+signed in, gets the
+[Connect your AI card](../../../spaces/requests/waiting-on-you/wireframes.md#connect-your-ai)
+in place of the lines below, with the server's line under it, on their own
+Home or an org's. On a phone the card gives Home's address to open on the
+computer. With a tool signed in, Home shows the card's next step.
+
+Otherwise, in an org, Home offers the org's spaces when one is open to join, or
+names an admin to ask, with the name leading to that person's page: "Ask Sam
+to add you to a space."
 
 Stories in Storybook
 
 - No space yet · Browse
 - No space yet · Ask an owner
 - No space yet · Ask an owner with a long name
+- No space yet · Connect your AI
+- No space yet · Connect your AI on a phone
+- No space yet · Connect your AI to an organization
+- No space yet · Connect your AI to an organization on a phone
 
 ## Phone, Home
 
