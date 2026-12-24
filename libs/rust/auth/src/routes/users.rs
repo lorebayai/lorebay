@@ -321,7 +321,7 @@ pub(crate) struct PeoplePage {
     responses(
         (status = 200, body = PeoplePage),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended; agent_sign_in.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended; agent_sign_in.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "agent.disconnected; agent.no_space; caller.person_only; space.sponsor_removed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),

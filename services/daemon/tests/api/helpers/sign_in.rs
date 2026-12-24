@@ -16,7 +16,10 @@ use uuid::Uuid;
 
 use crate::accounts::device_sign_in::{codes, decide, exchange};
 
-use super::{NAMESPACE, Server, TEST_PASSWORD, TEST_USERNAME, agents_path, api, oauth};
+use super::{
+    NAMESPACE, NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, agents_path, api, invoke_at,
+    oauth,
+};
 
 pub const DEVICE_A: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
@@ -713,6 +716,55 @@ async fn browser_token(server: &Server, person_token: &str) -> String {
 pub async fn authorize_for(server: &Server, tokens: &Value, name: &str) -> Value {
     let client = server.register_client(name).await;
     authorize_for_client(server, &client, tokens).await.tokens
+}
+
+/// Makes `username`'s Personal space and joins an agent to it; `session` is that person's browser session.
+pub async fn connect_personal_agent(server: &Server, session: &Value, username: &str) -> Value {
+    let bearer = session["access_token"].as_str().unwrap();
+    let created = server
+        .internal(
+            Method::POST,
+            &format!("/v1/namespaces/{username}/spaces"),
+            "127.0.0.1",
+        )
+        .bearer_auth(bearer)
+        .json(&json!({"name":"Personal"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let prompt: Value = server
+        .internal(
+            Method::GET,
+            &format!("/v1/namespaces/{username}/spaces/personal/join-prompt?tool=other"),
+            "127.0.0.1",
+        )
+        .bearer_auth(bearer)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let client = server.register_client("Personal agent").await;
+    let resource = format!("{}/{username}", server.mcp_resource);
+    let code = server
+        .approve_code_for(&client, bearer, Some(&resource))
+        .await;
+    let response = server.exchange_code(&client, &code).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let agent: Value = response.json().await.unwrap();
+    let mcp = format!("/mcp/{username}");
+    let joined = invoke_at(
+        (server, &mcp),
+        &agent,
+        "join_space",
+        json!({"name":"Personal agent", "code":prompt["join_code"]}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(joined["isError"], false, "{joined}");
+    agent
 }
 
 pub const SECOND_LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));

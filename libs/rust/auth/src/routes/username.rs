@@ -4,6 +4,7 @@ use axum::response::{IntoResponse, Response};
 use lorebay_core::{AccountCall, ActorChannel, TenantSlug, WriteOperation};
 use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, RouteCall};
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -15,6 +16,7 @@ use crate::domain::named_agents::build_keyed_write;
 use crate::domain::profile::{ProfileChange, change_profile_keyed, read_profile};
 use crate::me::AccountRecord;
 use crate::me::profile::{profile_problem, username_input_problem};
+use crate::messages;
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, field_problem, internal_problem, read_json};
 
@@ -35,7 +37,7 @@ pub(crate) struct AcceptUsernameRequest {
     responses(
         (status = 200, body = AcceptUsernameResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "profile.username_fixed; tenant.slug_limit; tenant.slug_taken. tenant.slug_taken includes a suggestion.", body = ProblemDocument, content_type = "application/problem+json"),
@@ -59,7 +61,13 @@ pub(crate) async fn accept(
     let username = request
         .username
         .filter(|username| !username.is_empty())
-        .ok_or_else(|| field_problem("username", "required", "Give a username."))?;
+        .ok_or_else(|| {
+            field_problem(
+                "username",
+                "required",
+                message!(messages, "auth-validation-failed-username-required"),
+            )
+        })?;
     let slug = TenantSlug::try_from(username).map_err(username_input_problem)?;
     let problem = |error| profile_problem(error, &state, slug.as_str());
     let keyed = key

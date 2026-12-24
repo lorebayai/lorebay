@@ -25,7 +25,7 @@ use super::{SetupLinkAcceptance, SetupLinkError, SetupLinkUsed};
 use crate::domain::access::{AccessError, tenant_kind};
 use crate::domain::account::{OrgJoin, add_linked_person};
 use crate::domain::account_change::read_personal_slug;
-use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::account_deletion::refuse_inactive_account;
 use crate::domain::people_admin::{ClaimedWrite, PeopleError, begin_and_claim, rollback};
 use crate::domain::primary_key;
 use crate::domain::stored::require_stored_id;
@@ -457,10 +457,11 @@ async fn check_account_deletion(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
 ) -> Result<(), SetupLinkError> {
-    refuse_deleted_account(transaction, account_id)
+    refuse_inactive_account(transaction, account_id)
         .await
         .map_err(|error| match error {
             AccessError::AccountDeleted => SetupLinkError::AccountDeleted,
+            AccessError::AccountStopped => SetupLinkError::AccountStopped,
             error => SetupLinkError::Internal(error.into()),
         })
 }

@@ -154,7 +154,7 @@ pub(crate) struct MarkInboxReadResponse {
     operation_id = "get_notification_settings",
     responses(
         (status = 200, body = NotificationSettingsResponse),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
@@ -184,7 +184,7 @@ pub(crate) async fn get_notification_settings(
     responses(
         (status = 200, body = inline(PatchNotificationSettingsResult)),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "Host Entitlements refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -263,7 +263,7 @@ pub(crate) struct InboxListQueryParams {
     responses(
         (status = 200, description = "Inbox updates visible to the caller", body = InboxPageResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, caller.account_stopped, cli_sign_in.ended, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -329,7 +329,7 @@ pub(crate) async fn list(
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("update" = String, Path)),
     responses(
         (status = 200, description = "One Inbox update with current record facts", body = InboxUpdateResponse),
-        (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, caller.account_stopped, cli_sign_in.ended, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -369,7 +369,7 @@ pub(crate) async fn show(
     extensions(("x-internal" = json!(true))),
     responses(
         (status = 200, description = "Unread updates visible to the caller, and the tasks New for you holds", body = CountsResponse),
-        (status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, caller.account_stopped, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -414,7 +414,7 @@ pub(crate) async fn counts(
     responses(
         (status = 200, description = "Number of updates whose read state changed", body = WriteResult<MarkInboxReadResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, caller.account_stopped, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A caller policy limit refuses the write", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),

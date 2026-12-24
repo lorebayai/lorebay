@@ -1006,20 +1006,14 @@ async fn agent_token_binds_resource_tenant() {
     assert_bound_org(&server, &a, "team", &org_id).await;
     b = refresh_bound_agent(&server, &client_b, &b, &personal_id).await;
     assert_bound_personal(&server, &b, &personal_id).await;
-    assert_org_resource_after_rename(
-        server,
-        (&client_a, &a),
-        (&client_b, &b),
-        (&org_id, &personal_id),
-    )
-    .await;
+    assert_org_resource_after_rename(server, (&client_a, &a), (&client_b, &b), &org_id).await;
 }
 
 async fn assert_org_resource_after_rename(
     server: Server,
     (client_a, a): (&str, &Value),
     (client_b, b): (&str, &Value),
-    (org_id, personal_id): (&str, &str),
+    org_id: &str,
 ) {
     let directory = server.stop().await;
     let server = Server::restart_configured(directory, |config| {
@@ -1048,14 +1042,13 @@ async fn assert_org_resource_after_rename(
     )
     .await;
     assert_old_org_address(&server, &c, org_id).await;
-    assert_removed_alice_binding(server, (client_a, &refreshed), (client_b, b), personal_id).await;
+    assert_removed_alice_binding(server, (client_a, &refreshed), (client_b, b)).await;
 }
 
 async fn assert_removed_alice_binding(
     server: Server,
     agent_a: (&str, &Value),
     agent_b: (&str, &Value),
-    personal_id: &str,
 ) {
     let (client_a, a) = agent_a;
     let (client_b, b) = agent_b;
@@ -1086,9 +1079,27 @@ async fn assert_removed_alice_binding(
         failed_refresh.json::<Value>().await.unwrap()["error"],
         "invalid_grant"
     );
-    let b_after = refresh_bound_agent(&server, client_b, b, personal_id).await;
-    assert_personal_only(&server, b, personal_id, "acme").await;
-    assert_personal_only(&server, &b_after, personal_id, "acme").await;
+    assert_problem(
+        request(
+            &server,
+            b,
+            Method::GET,
+            &api(&format!("/namespaces/{TEST_USERNAME}")),
+            Value::Null,
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+        "caller.account_stopped",
+    )
+    .await;
+    let personal_refresh = server
+        .refresh_oauth(client_b, b["refresh_token"].as_str().unwrap())
+        .await;
+    assert_eq!(personal_refresh.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        personal_refresh.json::<Value>().await.unwrap()["error"],
+        "access_denied"
+    );
     server.stop().await;
 }
 

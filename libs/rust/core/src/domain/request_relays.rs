@@ -364,9 +364,10 @@ async fn relay_names(
             .map(|row| row.name.as_str())
             .ok_or_else(|| anyhow::anyhow!("Missing relay person name"))
     };
-    let mut agents = super::agent_names::agent_names(
+    let mut agents = super::agent_names::agent_names_for_caller(
         write.transaction(),
         &space.into_iter().collect::<Vec<_>>(),
+        caller,
     )
     .await?;
     // A request with no space has no member rows to name its asker, the only agent that reaches it.

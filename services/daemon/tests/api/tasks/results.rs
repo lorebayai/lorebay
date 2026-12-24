@@ -234,9 +234,13 @@ async fn read_task_results_checks_membership_and_history_queries() {
     .await;
     let web =
         list_page(&server, &bob, &path, &[("include_results", "true")]).await["results"].clone();
+    let mut expected = with_millis(web["items"].clone());
+    for item in expected.as_array_mut().unwrap() {
+        item["agent_name"] = json!("alice's Research agent");
+    }
     assert_eq!(
         (&task["results"]["items"], &task["results"]["next_cursor"]),
-        (&with_millis(web["items"].clone()), &web["next_cursor"])
+        (&expected, &web["next_cursor"])
     );
     check_history_queries(&server, &viewer).await;
     space_member(&server, &person, Method::DELETE, "").await;
@@ -1615,7 +1619,7 @@ async fn task_verdicts_and_next_attempt_web_api_flow() {
 }
 
 #[tokio::test]
-async fn task_verdicts_tell_sponsor_of_each_recorded_verdict() {
+async fn task_verdicts_tell_sponsor_of_others_verdicts_only() {
     let (server, alice, agent) = setup().await;
     let bob = login(&server, "bob").await;
     space_member(&server, &alice, Method::POST, "admin").await;
@@ -1698,10 +1702,6 @@ async fn assert_sponsor_updates(server: &Server, alice: &Value) -> String {
         json!([
             [decline, "T-2"],
             delivered("T-2"),
-            [
-                "alice accepted Research agent's result v2 on T-1 · alice's own agent's work · Team",
-                "T-1"
-            ],
             delivered("T-1"),
             [
                 "bob requested changes on Research agent's result v1 on T-1 · Team",

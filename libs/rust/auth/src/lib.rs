@@ -14,6 +14,7 @@ pub use messages::*;
 pub use domain::{
     access::{AgentCaller, PersonCaller, PersonSignIn},
     account_deletion::{AccountDeletionError, delete_account},
+    account_stop::{change_account_stop, org_person_account},
     agent_notices::event_kinds,
     agent_session_start::{
         check_session_start, get_session_start, get_space_session_start, join_space_as_caller,

@@ -70,6 +70,7 @@ async fn clean_owner(
         Ok(link) => link,
         Err(
             AccessError::AccountDeleted
+            | AccessError::AccountStopped
             | AccessError::Unauthorized
             | AccessError::Tenant(TenantError::NotFound),
         ) => return Ok(0),

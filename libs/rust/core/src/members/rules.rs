@@ -24,6 +24,7 @@ use crate::domain::{
     stored_joining_role, stored_visibility, tenant_space, valid_host_reason_code,
 };
 use crate::entity::{member, space, space_person};
+use crate::events::ALREADY_VIEWER;
 use crate::operation::object_refs;
 use crate::repository::{
     GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
@@ -802,7 +803,7 @@ fn stale_if_changed(error: SpaceMemberError) -> SpaceMemberError {
         SpaceMemberError::NotFound
         | SpaceMemberError::UserNotFound
         | SpaceMemberError::RemovedByLead { .. }
-        | SpaceMemberError::Caller(CallerError::AccountDeleted)
+        | SpaceMemberError::Caller(CallerError::AccountDeleted | CallerError::AccountStopped)
         | SpaceMemberError::Access(
             SpaceAccessError::NotFound
             | SpaceAccessError::Archived { .. }
@@ -922,6 +923,7 @@ pub async fn change_space_member_role_in(
         return Err(SpaceMemberError::ConfirmViewerPreview(Box::new(preview)));
     }
     let changed = (target.space_id, target.account_id);
+    let was_viewer = parse_role(&target.role)? == SpaceRole::Viewer;
     let mut model = target.into_active_model();
     roles.set_on(&mut model);
     model.updated_at = Set(stored_time(now_millis().map_err(anyhow::Error::from)?)?);
@@ -930,7 +932,8 @@ pub async fn change_space_member_role_in(
         .build()
         .update(model)
         .await?;
-    apply_role_effects(write, &caller.tenant_id, changed, roles.authorized()).await?;
+    let authorized = (roles.authorized(), was_viewer);
+    apply_role_effects(write, &caller.tenant_id, changed, authorized).await?;
     Ok(person_member(account, role, roles.through_reach()))
 }
 
@@ -938,7 +941,7 @@ async fn apply_role_effects(
     write: &mut Write<'_>,
     tenant: &str,
     (affected_space, changed_person): (Uuid, Uuid),
-    authorized: SpaceRole,
+    (authorized, was_viewer): (SpaceRole, bool),
 ) -> Result<(), SpaceMemberError> {
     let refs = object_refs("person", changed_person, Some(affected_space));
     if authorized != SpaceRole::Owner {
@@ -971,7 +974,9 @@ async fn apply_role_effects(
         ("role_changed", None),
     )
     .await?;
-    write.record(WriteOperation::ChangeMember, tenant, vec![refs]);
+    let metadata = was_viewer.then(|| (ALREADY_VIEWER.into(), json!(true)));
+    let metadata = metadata.into_iter().collect();
+    write.record_metadata(WriteOperation::ChangeMember, tenant, vec![refs], metadata);
     write.record_departure(&effects)?;
     Ok(())
 }

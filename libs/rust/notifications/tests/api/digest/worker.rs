@@ -7,7 +7,9 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
-use lorebay_core::{Event, LogHandler, Position, RecordRef, read_events};
+use lorebay_core::{
+    Actor, ActorChannel, ActorKind, Event, LogHandler, Position, RecordRef, read_events,
+};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, Delivery, DeliveryIntent,
@@ -167,6 +169,100 @@ fn assert_space_links(email: &RenderedEmail) {
     assert!(email.text.contains("a space you were in"));
     let all = "https://lorebay.example.com/team/inbox?namespace=acme&view=all";
     assert!(email.text.contains(&format!("Open your Inbox: {all}")));
+}
+
+#[tokio::test]
+async fn digest_names_every_space_reader_was_added_to_in_one_line() -> Result<()> {
+    let text = digest_of_additions([(24, "Ops", DANA), (25, "Design", DANA)]).await?;
+
+    assert!(
+        text.contains("You were added to Design and Ops by Dana"),
+        "{text}"
+    );
+    assert_eq!(text.matches("You were added to").count(), 1, "{text}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn digest_names_no_one_person_for_a_space_two_people_added_the_reader_to() -> Result<()> {
+    let text = digest_of_additions([(25, "Design", DANA), (25, "Design", ELI)]).await?;
+
+    assert!(text.contains("You were added to Design"), "{text}");
+    assert!(!text.contains("Design by"), "{text}");
+    Ok(())
+}
+
+const DANA: (u128, &str) = (99, "Dana");
+const ELI: (u128, &str) = (98, "Eli");
+
+/// The digest of one reader added twice, each by the space and the person given.
+async fn digest_of_additions(added: [(u128, &str, (u128, &str)); 2]) -> Result<String> {
+    let mut text = String::new();
+    with_database(async |db| {
+        let at = FLOOR.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(at));
+        let (directory, additions) = additions_events(at, added)?;
+        seed_directory(db, additions[0].tenant_id, &directory).await?;
+        queue_mail(db, core_types(), &directory, &clock, &additions).await?;
+        let timer = DEFAULT_DIGEST_TIMER;
+        seed_schedule(db, &clock, ACCOUNT, (8, "Europe/Berlin"), timer).await?;
+        clock.set(FIRST.parse()?);
+        run_digest(db, &directory, &clock, timer, (ACCOUNT, 1)).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let delivered = delivery_when(db, ACCOUNT, |row| {
+            row.type_key == DIGEST_TYPE_KEY && row.state != DeliveryState::Pending
+        })
+        .await;
+        jobs.stop().await;
+        delivered?;
+        let emails = notifier.emails();
+        text.clone_from(&emails.first().context("no digest")?.text);
+        Ok(())
+    })
+    .await?;
+    Ok(text)
+}
+
+fn additions_events(
+    at: DateTime<Utc>,
+    added: [(u128, &str, (u128, &str)); 2],
+) -> Result<(Directory, [Event; 2])> {
+    let (template, mut directory) = fan_out(1)?;
+    let tenant = template.tenant_id.context("missing tenant")?;
+    let person = template.recipients[0];
+    add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
+    directory
+        .digest_scopes
+        .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+    directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+    directory.slugs.insert(tenant, "acme".into());
+    let mut later = 0;
+    let additions = added.map(|(id, name, (actor, by))| {
+        let (space, actor) = (Uuid::from_u128(id), Uuid::from_u128(actor));
+        let mut event = inbox_event(&template, at + TimeDelta::seconds(later));
+        later += 1;
+        event.kind = "member.added".into();
+        event.actor = Some(
+            Actor::builder()
+                .kind(ActorKind::Person)
+                .person_id(actor)
+                .channel(ActorChannel::WebApi)
+                .build(),
+        );
+        event.refs.space_id = Some(space);
+        event.refs.record = Some(RecordRef::builder().id(person).kind("person").build());
+        let facts = NotificationFacts {
+            names: BTreeMap::from([(space, name.into()), (actor, by.into())]),
+            ..NotificationFacts::default()
+        };
+        directory
+            .current_digest
+            .insert((ACCOUNT, event.id), CurrentNotification::Ready(facts));
+        event
+    });
+    Ok((directory, additions))
 }
 
 async fn scoped_digest_inbox(
@@ -637,6 +733,50 @@ async fn digest_is_sent_when_mailed_news_can_no_longer_be_read() -> Result<()> {
         let (digest, _) = digest_after_mail(db, denied).await?;
 
         assert_eq!(digest.state, DeliveryState::Sent);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn digest_is_not_sent_when_its_only_news_is_erased() -> Result<()> {
+    with_database(async |db| {
+        let at = FLOOR.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(at));
+        let (template, mut directory) = fan_out(1)?;
+        let tenant = template.tenant_id.context("missing tenant")?;
+        let person = template.recipients[0];
+        add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
+        directory
+            .digest_scopes
+            .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+        directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+        let mut event = inbox_event(&template, at);
+        event.kind = "knowledge.declined".into();
+        event.refs.space_id = Some(Uuid::from_u128(30));
+        let proposal = RecordRef::builder().id(Uuid::from_u128(31)).kind("request");
+        event.refs.record = Some(proposal.key(Some("R-1".into())).build());
+        event
+            .metadata
+            .insert("decision".into(), Uuid::from_u128(32).to_string().into());
+        // No name for the decision: Core gives none for an erased proposal.
+        let facts = CurrentNotification::Ready(NotificationFacts::default());
+        directory.current_digest.insert((ACCOUNT, event.id), facts);
+        seed_directory(db, Some(tenant), &directory).await?;
+        queue_mail(db, core_types(), &directory, &clock, &[event]).await?;
+        seed_daily_digest(db, &clock).await?;
+        clock.set(FIRST.parse()?);
+        run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier, Some(keys()?))?;
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let digest = namespace_digest(db, tenant).await;
+        jobs.stop().await;
+        let digest = digest?;
+        assert_eq!(
+            (digest.state, digest.reason.as_deref()),
+            (DeliveryState::Skipped, Some("quiet_day"))
+        );
         Ok(())
     })
     .await

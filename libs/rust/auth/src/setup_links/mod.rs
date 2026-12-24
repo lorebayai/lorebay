@@ -3,9 +3,9 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use lorebay_core::{ActorChannel, CallerError, PersonError, SetupLinkSpaceOffer};
 use lorebay_http::{
-    CALLER_ACCOUNT_DELETED, IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED,
-    IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC, SERVER_INTERNAL,
-    VALIDATION_FAILED,
+    CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, IDEMPOTENCY_IN_PROGRESS,
+    IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC,
+    SERVER_INTERNAL, VALIDATION_FAILED,
 };
 use lorebay_types::Secret;
 use thiserror::Error;
@@ -92,6 +92,8 @@ pub struct SetupLinkGiven {
 pub enum SetupLinkError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", CallerError::AccountStopped)]
+    AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error("This link changed since you opened it. Check it again.")]
@@ -124,6 +126,7 @@ impl SetupLinkError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED.code,
+            Self::AccountStopped => CALLER_ACCOUNT_STOPPED.code,
             Self::Caller(error) => error.code(),
             Self::Changed => PERSON_SETUP_LINK_CHANGED.code,
             Self::Ended => SETUP_LINK_ENDED.code,

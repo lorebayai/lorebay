@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::agent_file_stores::file_scopes;
 use super::agent_files::link_person_names;
-use super::agent_names::agent_names;
+use super::agent_names::agent_names_for_reader;
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::space_files::{FileVisibility, SpaceFileSummary, file_summary};
@@ -27,7 +27,7 @@ use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, TaskResultDecisionRepository,
     TaskResultDeliverableRepository, TaskResultOpenNoteRepository,
 };
-use crate::{AgentFileError, TextSanitizer};
+use crate::{AgentFileError, Caller, TextSanitizer};
 
 pub const RESULT_SECTION_MAX_CHARACTERS: usize = 20_000;
 pub const PASSAGE_QUOTE_MAX_CHARACTERS: usize = 300;
@@ -616,7 +616,7 @@ pub(super) fn place_passages(
 
 pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
     connection: &C,
-    (tenant_id, space_id): (&str, Uuid),
+    (tenant_id, space_id, reader): (&str, Uuid, Option<&Caller>),
     (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
     results: &[space_task_result::Model],
     mut note_file: impl FnMut(Uuid, Uuid, Option<Uuid>),
@@ -627,7 +627,7 @@ pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
         .collect::<Vec<_>>();
     let mut map = load_draft_deliverables(
         connection,
-        (tenant_id, space_id),
+        (tenant_id, space_id, reader),
         (task_numbers, agents),
         &drafts,
         &mut note_file,
@@ -862,7 +862,7 @@ fn resolve_checkpoints<I, P>(
 
 async fn load_draft_deliverables<C: ConnectionTrait>(
     connection: &C,
-    (tenant_id, space_id): (&str, Uuid),
+    (tenant_id, space_id, reader): (&str, Uuid, Option<&Caller>),
     (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
     drafts: &[&space_task_result::Model],
     note_file: &mut impl FnMut(Uuid, Uuid, Option<Uuid>),
@@ -882,7 +882,7 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
         .filter_map(|row| row.agent_id)
         .any(|id| !agents.contains_key(&id))
     {
-        owned_agents = agent_names(connection, &[space_id]).await?;
+        owned_agents = agent_names_for_reader(connection, &[space_id], reader).await?;
         &owned_agents
     } else {
         agents

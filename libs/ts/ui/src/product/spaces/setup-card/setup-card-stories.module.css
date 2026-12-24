@@ -37,12 +37,6 @@
   font: var(--type-headline-lg);
 }
 
-.body > h1:focus,
-.empty:focus {
-  outline: var(--space-focus-ring) solid var(--color-primary);
-  outline-offset: var(--space-2xs);
-}
-
 .goals h2 {
   margin: 0;
 }

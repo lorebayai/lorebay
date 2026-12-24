@@ -958,8 +958,9 @@ here.
   ten seconds with an inline Undo before folding its row. A Goal suggestion
   uses the large text size, at least 16px and responsive to text enlargement.
 - **DatePicker.** Show a word or date above the deadline quick picks and a
-  Sunday-first month of monospace days. Ring today and fill the chosen day
-  with primary. Desktop commits on Enter, a quick pick, a day or No deadline.
+  month of monospace days that starts on the language's first weekday. Ring
+  today and fill the chosen day with primary. Desktop commits on Enter, a
+  quick pick, a day or No deadline.
   On a phone, use a staged sheet with the draft word above the quick picks,
   44px days and a full-width Done. For exports, put presets beside two months
   and show editable From and To fields above a continuous range band.
@@ -1404,7 +1405,12 @@ here.
   `setupCardLine` slot sits below the steps and counts as no step. Hide frees
   the Board cell immediately and offers Undo for ten seconds, including while
   the toast has focus. A newer Board message replaces the previous message and
-  its Undo.
+  its Undo. The setup card puts Hide at the right end of its header, draws no
+  progress bar and gives the next step on a phone a full-width button. Its Hide
+  shows as working until the server answers, and then the card goes at once.
+  On it, the closed disclosure is one row, naming its two steps at the row's
+  end on a computer. Its connect steps open over the page, in a dialog or on a
+  phone a sheet.
 - **Waiting on you.** Home's heading links the ready request count to
   the Inbox. The widget gives the first request, its asker and the
   decision. Its footer links the rest with a count and chevron together.
@@ -2687,7 +2693,6 @@ components:
   setup-card-marker-outline: {width: 1.5px}
   setup-card-small-icon: {size: 14px}
   setup-card-progress: {width: 220px}
-  setup-card-fade: {size: 200ms}
   setup-card-story: {width: 1160px}
   setup-card-phone: {width: 338px}
   feed-card-figure: {width: 300px}
@@ -3726,8 +3731,8 @@ layout, so they read as the same product.
 
 - Email uses the light color roles only and declares `color-scheme: light`.
   It stays legible when a client darkens it: no text but the logo's is set
-  in an image, and the logo sits on its own small plate in the light page
-  color, which a client that darkens the page leaves as it is.
+  in an image, and the logo has a transparent background with a thin edge in
+  the light page color, so it stands out on a darkened page.
 - The layout is one column, at most `dialog-max` wide, centered on `surface`.
   The content sits on `surface-raised` with an `outline-subtle` border,
   `lg` corners and `lg` padding. Layout uses tables and inline styles,

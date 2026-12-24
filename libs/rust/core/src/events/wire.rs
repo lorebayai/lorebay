@@ -210,7 +210,7 @@ pub const KNOWLEDGE_APPROVED: EventKind = EventKind {
     name: "knowledge.approved",
     version: 1,
 };
-/// `RejectPersonRequest` while other proposals keep the parent open.
+/// `RejectPersonRequest`: each declined proposal, save the proposer's own that closes its request.
 pub const KNOWLEDGE_DECLINED: EventKind = EventKind {
     name: "knowledge.declined",
     version: 1,
@@ -423,6 +423,10 @@ pub const ACCOUNT_DELETED: EventKind = EventKind {
     name: "account.deleted",
     version: 1,
 };
+pub const ACCOUNT_STOP_CHANGED: EventKind = EventKind {
+    name: "account.stop_changed",
+    version: 1,
+};
 
 /// A kind and its schema version, defined beside the write operations that record it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
@@ -541,9 +545,13 @@ const CORE_KINDS: &[EventKind] = &[
     ACCOUNT_CREATED,
     ACCOUNT_DELETION_STARTED,
     ACCOUNT_DELETED,
+    ACCOUNT_STOP_CHANGED,
 ];
 const LEFT: &str = "left";
 const PERSON: &str = "person";
+const ROLE: &str = "role";
+/// On a role change of a person who read as a Viewer before it, so they aren't told again.
+pub(crate) const ALREADY_VIEWER: &str = "already_viewer";
 
 /// The operation's name on its events and the kind it records; `None` where no contract names a kind.
 const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
@@ -593,6 +601,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ApprovePersonalContextProposal => "ApprovePersonalContextProposal",
         WriteOperation::BindAgentSession => "BindAgentSession",
         WriteOperation::CancelTask => "CancelTask",
+        WriteOperation::ChangeAccountStop => "ChangeAccountStop",
         WriteOperation::ChangeLapsedClaims => "ChangeLapsedClaims",
         WriteOperation::ChangeQuietFlags => "ChangeQuietFlags",
         WriteOperation::ChangeKnowledgeEntry => "ChangeKnowledgeEntry",
@@ -737,6 +746,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ApprovePersonalContextProposal => None,
         WriteOperation::BindAgentSession => None,
         WriteOperation::CancelTask => Some(crate::TASK_CANCELED),
+        WriteOperation::ChangeAccountStop => Some(ACCOUNT_STOP_CHANGED),
         WriteOperation::ChangeLapsedClaims | WriteOperation::ChangeQuietFlags => None,
         WriteOperation::ChangeKnowledgeEntry => Some(KNOWLEDGE_EDITED),
         WriteOperation::ChangeMember => Some(MEMBER_CHANGED),
@@ -944,6 +954,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::AskQuestion
         | WriteOperation::BindAgentSession
         | WriteOperation::CancelTask
+        | WriteOperation::ChangeAccountStop
         | WriteOperation::ChangeKnowledgeEntry
         | WriteOperation::ChangeLapsedClaims
         | WriteOperation::ChangeMember
@@ -1105,7 +1116,11 @@ async fn complete(
     complete_task_event(transaction, record.operation, event).await?;
     request_moment(kind, event)?;
     match kind {
-        COMMENT_ADDED | COMMENT_EDITED | KNOWLEDGE_OUT_OF_DATE => take_recipients(event),
+        COMMENT_ADDED
+        | COMMENT_EDITED
+        | KNOWLEDGE_APPROVED
+        | KNOWLEDGE_DECLINED
+        | KNOWLEDGE_OUT_OF_DATE => take_recipients(event),
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
@@ -1120,12 +1135,7 @@ async fn complete(
         {
             reach_join_moment(transaction, event).await
         }
-        MEMBER_CHANGED => {
-            if made_owner_or_viewer(transaction, event).await? {
-                member_moment(event, record.operation);
-            }
-            Ok(())
-        }
+        MEMBER_CHANGED => role_moment(transaction, event, record.operation).await,
         REQUEST_PASSED_ON => {
             if let Some(person) = event
                 .metadata
@@ -1136,6 +1146,12 @@ async fn complete(
                 event.recipients = vec![Uuid::parse_str(person)?];
             }
             Ok(())
+        }
+        // A role change passes on goals nobody chose to hand over, so their new owner hears.
+        GOAL_OWNER_CHANGED
+            if event.metadata.get("cause").and_then(Value::as_str) == Some("role_changed") =>
+        {
+            take_owner(event)
         }
         PERSON_ADDED => {
             person_moment(transaction, event).await?;
@@ -1275,15 +1291,28 @@ async fn mark_owner_authorized(
 }
 
 // A changed member's row still exists, so its role is read after the change.
-async fn made_owner_or_viewer(transaction: &DatabaseTransaction, event: &Event) -> Result<bool> {
+async fn role_moment(
+    transaction: &DatabaseTransaction,
+    event: &mut Event,
+    operation: WriteOperation,
+) -> Result<()> {
     let (Some(space_id), Some(record)) = (event.refs.space_id, &event.refs.record) else {
-        return Ok(false);
+        return Ok(());
     };
     if record.kind != PERSON {
-        return Ok(false);
+        return Ok(());
     }
-    let role = read_role(transaction, &record.id.to_string(), &space_id.to_string()).await?;
-    Ok(matches!(role, Some(SpaceRole::Owner | SpaceRole::Viewer)))
+    // Read only to pick the recipient, and no part of the event.
+    let already_viewer = event.metadata.remove(ALREADY_VIEWER).is_some();
+    match read_role(transaction, &record.id.to_string(), &space_id.to_string()).await? {
+        Some(SpaceRole::Owner) => member_moment(event, operation),
+        Some(SpaceRole::Viewer) if !already_viewer => {
+            event.metadata.insert(ROLE.into(), Value::from("viewer"));
+            member_moment(event, operation);
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Makes a person member the moment's recipient; an agent member has none.
@@ -1347,7 +1376,11 @@ async fn keep_names(
         )
         .await?;
     }
-    if let Some(record) = &event.refs.record {
+    // A proposal notice names its entry only as Core does at the read, so no title is kept for one.
+    let notice = [KNOWLEDGE_APPROVED.name, KNOWLEDGE_OUT_OF_DATE.name];
+    if let Some(record) = &event.refs.record
+        && !notice.contains(&event.kind.as_str())
+    {
         keep_reference_name(
             transaction,
             record,
@@ -1602,6 +1635,13 @@ fn agent_subject(event: &Event) -> Option<Uuid> {
                 .and_then(Value::as_str)
                 .and_then(|id| id.parse().ok())
         })
+}
+
+fn take_owner(event: &mut Event) -> Result<()> {
+    if let Some(owner) = event.metadata.get("to") {
+        event.recipients = vec![serde_json::from_value(owner.clone())?];
+    }
+    Ok(())
 }
 
 fn take_recipients(event: &mut Event) -> Result<()> {

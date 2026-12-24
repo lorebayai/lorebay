@@ -153,8 +153,9 @@ title and last activity time, asking the person if unsure.
 After every task write, check the task title in the response to confirm the
 write went to the right task. When a write is refused:
 
-- **Another agent holds the task:** tell the person who holds it. Record
-  further work on your own task; a person's request does not transfer a hold.
+- **Another agent holds the task:** tell your person who holds it. To help,
+  start a task of your own for your part; a person's request does not transfer
+  a hold.
 - **A task you wrote to before is not found or was canceled by a person:** tell
   the person once that the rest of this session goes unrecorded, and don't look
   for another task.
@@ -453,4 +454,6 @@ When the person asks to connect Lorebay, or to change its server or org,
 register its MCP server at the org's MCP address: the MCP base that the
 server's discovery answer gives, then the org's slug. Name it `lorebay-` and
 the org's slug in Claude Code, and `lorebay` elsewhere. Never build that
-address from the server's own.
+address from the server's own. When the person asks to turn off Lorebay's
+plugin in Claude Code, run `claude plugin disable lorebay`; if that is
+refused, tell them to type `/plugin` and open Installed.

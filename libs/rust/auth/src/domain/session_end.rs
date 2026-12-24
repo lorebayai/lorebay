@@ -10,7 +10,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account::account_scoped_record;
-use super::account_deletion::refuse_deleted_account;
+use super::account_deletion::refuse_inactive_account;
 use super::session::{SessionError, session_idle_cutoff};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
@@ -127,7 +127,7 @@ async fn prepare_end(
             .lock_for_no_key_update(input.account_id)
             .await?
             .ok_or(SessionError::NotFound)?;
-        refuse_deleted_account(transaction, input.account_id).await?;
+        refuse_inactive_account(transaction, input.account_id).await?;
         state
             .library
             .allow_account_write(transaction, input.account_id, operation)

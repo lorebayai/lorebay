@@ -4,7 +4,7 @@ use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
 use super::access::{AccessError, linked_person};
-use super::account_deletion::refuse_deleted_account;
+use super::account_deletion::refuse_inactive_account;
 use super::agents::is_live_connection;
 use super::named_agents::{NamedAgentError, live_agent_in_connection};
 use super::person_sign_in::cli_sign_in_is_live;
@@ -54,9 +54,9 @@ async fn live_account(
     let Some(account) = caller.account_id.as_deref().and_then(stored_id) else {
         return Ok(None);
     };
-    match refuse_deleted_account(transaction, account).await {
+    match refuse_inactive_account(transaction, account).await {
         Ok(()) => {}
-        Err(AccessError::AccountDeleted) => return Ok(None),
+        Err(AccessError::AccountDeleted | AccessError::AccountStopped) => return Ok(None),
         Err(error) => return Err(error),
     }
     let person = match linked_person(transaction, account, &caller.tenant_id).await {
