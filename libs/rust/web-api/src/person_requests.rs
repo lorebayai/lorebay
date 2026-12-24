@@ -492,6 +492,8 @@ impl From<StepUpWait> for WaitingApprovalResponse {
 pub(crate) struct SubmittedResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     say: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    address: Option<String>,
     #[serde(flatten)]
     request: PersonRequestResponse,
     proposal_ids: Vec<String>,
@@ -977,6 +979,7 @@ impl TryFrom<SubmittedPersonRequest> for SubmittedResponse {
     fn try_from(submitted: SubmittedPersonRequest) -> Result<Self, Self::Error> {
         Ok(Self {
             say: submitted.say,
+            address: submitted.address,
             request: submitted.person_request.try_into()?,
             removed: submitted.removed,
             proposal_ids: submitted.proposal_ids,

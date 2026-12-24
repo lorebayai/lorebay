@@ -22,10 +22,10 @@ export type MessageToolId = "claude-code" | "codex";
 export const messageWords = {
   "claude-code": {
     sentence:
-      "Copy this message into Claude Code. It installs Lorebay’s plugin and joins ",
+      "Copy this message into Claude Code. It connects Claude Code to Lorebay and joins ",
     steps: [
       "Paste it into Claude Code.",
-      "When it asks, answer “Yes, install it”.",
+      "When it asks, type /reload-plugins and then “go on”.",
       "Open the link it gives you, sign in and press Connect.",
     ],
     connected:
@@ -35,11 +35,11 @@ export const messageWords = {
   },
   codex: {
     sentence:
-      "Copy this message into Codex. It installs Lorebay’s plugin and joins ",
+      "Copy this message into Codex. It connects Codex to Lorebay and joins ",
     steps: [
-      "Paste it into Codex. When it asks, choose Yes.",
+      "Paste it into Codex.",
       "Sign in when your browser opens, and press Connect.",
-      "Start a new chat, paste the message again and choose Allow when it asks.",
+      "Start a new chat in Codex and paste the message again.",
     ],
     connected:
       "Codex is connected. Start a new chat in Codex and paste the message again.",

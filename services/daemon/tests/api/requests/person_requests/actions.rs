@@ -3,11 +3,11 @@ use serde_json::{Value, json};
 
 use super::helpers::{body, requests_path};
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, create_space, list_page, login, namespace_path,
-    request, two_people,
+    Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call, create_space,
+    list_page, login, namespace_path, request, two_people,
 };
 use crate::idempotency::{replay, send};
-use crate::tasks::helpers::{create as create_task, space_member};
+use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
 
 #[tokio::test]
 #[expect(
@@ -469,8 +469,12 @@ pub(super) async fn person_id(server: &Server, tokens: &Value, username: &str) -
     clippy::too_many_lines,
     reason = "one HTTP request journey includes its required refusals and readback"
 )]
-async fn request_waiting_words_follow_connected_agents_and_suppress_own_sponsor() {
-    let server = two_people().await;
+async fn request_waiting_words_without_inbox_follow_connected_agents() {
+    let server = Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| config["release"]["inbox"] = json!(false),
+    )
+    .await;
     let alice = server.tokens().await;
     create_space(&server, &alice, "Team").await;
     space_member(&server, &alice, Method::POST, "contributor").await;
@@ -639,6 +643,48 @@ async fn task_result_changes_stale_requests_through_http_reads() {
             .contains("T-1's result is at v2")
     );
     server.stop().await;
+}
+
+#[tokio::test]
+async fn ask_answers_say_request_is_in_inbox_and_who_can_answer_it() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    space_member(&server, &alice, Method::PATCH, "admin").await;
+    let bob = login(&server, "bob").await;
+    let asker = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &bob, "bob").await;
+    let question = json!({"to":to,"question":"Which region?"});
+    let question = ask_words(&server, &asker, "ask", question).await;
+    let approval = json!({"to":to,"action":"Deploy"});
+    let approval = ask_words(&server, &asker, "ask-approval", approval).await;
+    let task = create_task(&server, &asker, "team", "Ship").await;
+    let task_id = task["task_id"].as_str().unwrap();
+    let path = format!("{}/{task_id}/finish", tasks_path());
+    let done = json!({"state":"done","review":true,"reviewer":to,"result":{"headline":"Done"}});
+    let done = request(&server, &asker, Method::POST, &path, done).await;
+    let done = body(done, StatusCode::OK).await;
+
+    let space = format!("{}/team/team", server.public_url.trim_end_matches('/'));
+    for (answer, key, only) in [
+        (
+            &question,
+            &question["key"],
+            " Only bob's own words answer it.",
+        ),
+        (&approval, &approval["key"], " Only bob can decide it."),
+        (&done, &done["review_request"]["key"], ""),
+    ] {
+        let key = key.as_str().unwrap();
+        assert_eq!(
+            answer["say"],
+            format!(
+                "{key} is in bob's Inbox; you don't need to send anything.{only} Share its address only if your person asks."
+            )
+        );
+        assert_eq!(answer["address"], format!("{space}/requests/{key}"));
+    }
 }
 
 pub(super) async fn ask_words(

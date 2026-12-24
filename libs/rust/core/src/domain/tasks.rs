@@ -399,6 +399,8 @@ pub struct TaskWrite {
     pub read: TaskRead,
     pub removed: Vec<String>,
     pub say: Option<String>,
+    /// The review request's web address, given with `say`.
+    pub address: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -1025,6 +1027,7 @@ pub(super) async fn task_write_response(
         .await?,
         removed,
         say: None,
+        address: None,
     })
 }
 

@@ -613,17 +613,8 @@ pub async fn live_agent_tools(
             .as_deref()
             .filter(|code| lorebay_core::JOIN_PROMPT_TOOLS.contains(code))
             .map(str::to_owned)
-            // Claude Code adds its connection's name: "Claude Code (plugin:lorebay:lorebay)".
             .unwrap_or_else(|| {
-                match row
-                    .tool_name
-                    .split(" (")
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_ascii_lowercase()
-                    .as_str()
-                {
+                match tool_base_name(&row.tool_name).to_ascii_lowercase().as_str() {
                     "claude code" => "claude-code".into(),
                     "claude" => "claude-app".into(),
                     "codex" => "codex".into(),
@@ -1876,6 +1867,14 @@ pub(super) fn is_live_connection(row: &agent_sign_in::Model, now: i64) -> bool {
 
 pub(super) fn last_use(row: &agent_sign_in::Model) -> i64 {
     wire_time(row.last_used_at.unwrap_or(row.created_at))
+}
+
+/// A tool's name without one bracketed part at its end: Claude Code adds its connection's name there.
+pub(super) fn tool_base_name(name: &str) -> &str {
+    let name = name.trim();
+    name.strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .map_or(name, |(base, _)| base.trim_end())
 }
 
 fn is_unused_connection(row: &agent_sign_in::Model, time: ProjectionTime<'_>) -> bool {

@@ -102,6 +102,10 @@ pub struct AskApproval {
 pub struct AskedRequest {
     pub request: PersonRequest,
     pub say: Option<String>,
+    /// The request's web address, given with `say`.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inbox: Option<String>,
@@ -382,7 +386,7 @@ pub(super) async fn waiting_words(
     caller: &Caller,
     row: &space_person_request::Model,
     class: RequestWordClass,
-) -> Result<Option<String>, PersonRequestError> {
+) -> Result<Option<(String, String)>, PersonRequestError> {
     let (Some(space_id), Some(number)) = (row.space_id, row.number) else {
         return Ok(None);
     };
@@ -414,16 +418,24 @@ pub(super) async fn waiting_words(
         .person(person.name)
         .key(format_key(KeyKind::Request, number))
         .request_id(row.id.to_string())
-        .destination(destination)
+        .destination(destination.clone())
         .request_class(class)
         .has_chat(has_chat)
+        .inbox_released(
+            write
+                .state()
+                .settings()
+                .released
+                .contains(crate::INBOX_SURFACE),
+        )
+        .request_kind(row.kind.clone())
         .build();
     let say = write
         .state()
         .settings()
         .server_words
         .render(ServerWordPlace::RequestWaiting, &input);
-    Ok((!say.is_empty()).then_some(say))
+    Ok((!say.is_empty()).then_some((say, destination)))
 }
 
 async fn waiting_destination(
@@ -666,9 +678,11 @@ async fn persist_ask(
         );
     }
     request_event(write, caller, &row, operation, None).await?;
-    let (say, inbox) = match row.space_id {
+    let ((say, address), inbox) = match row.space_id {
         Some(_) => (
-            waiting_words(write, caller, &row, RequestWordClass::Urgent).await?,
+            waiting_words(write, caller, &row, RequestWordClass::Urgent)
+                .await?
+                .unzip(),
             None,
         ),
         None => {
@@ -678,7 +692,7 @@ async fn persist_ask(
                 .remove(&caller.tenant_id)
                 .ok_or(PersonRequestError::NotFound)?;
             let inbox = inbox_destination(&write.state().settings().web_base, &namespace.slug);
-            (None, Some(inbox_with_request(&inbox, row.id)))
+            ((None, None), Some(inbox_with_request(&inbox, row.id)))
         }
     };
     let request = person_request_result(
@@ -692,6 +706,7 @@ async fn persist_ask(
     Ok(AskedRequest {
         request,
         say,
+        address,
         inbox,
         removed: cleaner.into_removals(),
     })

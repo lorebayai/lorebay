@@ -56,6 +56,8 @@ pub(crate) struct ActionResponse {
     request: PersonRequestResponse,
     #[serde(skip_serializing_if = "Option::is_none")]
     say: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    address: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
@@ -556,7 +558,7 @@ impl Action {
         caller: &Caller,
         space: Option<&str>,
         request: &str,
-    ) -> Result<(PersonRequest, Option<String>, Vec<String>), ApproveExit> {
+    ) -> Result<(PersonRequest, AskWords, Vec<String>), ApproveExit> {
         let decided = match (self, space) {
             (Self::NotMe(input), Some(space)) => lorebay_core::not_me_request(
                 write,
@@ -573,14 +575,14 @@ impl Action {
                     .await
                     .map_err(ApiProblem::from)
                     .map_err(ApproveExit::Problem)?;
-                return Ok((result.request, result.say, result.removed));
+                return Ok((result.request, (result.say, result.address), result.removed));
             }
             (Self::AskApproval(input), Some(space)) => {
                 let result = lorebay_core::ask_approval(write, caller, space, input)
                     .await
                     .map_err(ApiProblem::from)
                     .map_err(ApproveExit::Problem)?;
-                return Ok((result.request, result.say, result.removed));
+                return Ok((result.request, (result.say, result.address), result.removed));
             }
             (Self::Answer(input), Some(space)) => {
                 answer_request(write, caller, space, request, input)
@@ -614,7 +616,7 @@ impl Action {
             }
         };
         let DecidedRequest { request, removed } = decided;
-        Ok((request, None, removed))
+        Ok((request, (None, None), removed))
     }
 }
 
@@ -637,8 +639,11 @@ async fn approve_outcome(
     }
 }
 
+/// An ask's sentence and the request's web address.
+type AskWords = (Option<String>, Option<String>);
+
 type ActionWriteResult =
-    Result<lorebay_core::Written<(PersonRequest, Option<String>, Vec<String>)>, ApproveExit>;
+    Result<lorebay_core::Written<(PersonRequest, AskWords, Vec<String>)>, ApproveExit>;
 
 async fn perform<S: WebApiState>(
     state: &S,
@@ -693,7 +698,7 @@ async fn finish_action<S: WebApiState>(
     status: StatusCode,
     written: ActionWriteResult,
 ) -> Result<Response, ApiProblem> {
-    let (request, say, removed) = match written {
+    let (request, (say, address), removed) = match written {
         Ok(Written::First(result)) => result,
         Ok(Written::Repeated(outcome)) => {
             let (request, _) = read_person_request_by_id(
@@ -702,7 +707,7 @@ async fn finish_action<S: WebApiState>(
                 &outcome.result_ids[0].to_string(),
             )
             .await?;
-            (request, None, Vec::new())
+            (request, (None, None), Vec::new())
         }
         Err(ApproveExit::Waiting(wait)) => {
             return Ok((
@@ -718,6 +723,7 @@ async fn finish_action<S: WebApiState>(
         Json(WriteResult::done(ActionResponse {
             request: request.try_into()?,
             say,
+            address,
             removed,
         })),
     )

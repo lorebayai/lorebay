@@ -61,6 +61,10 @@ pub struct SubmittedPersonRequest {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub say: Option<String>,
+    /// The request's web address, given with `say`.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
     #[serde(flatten)]
     pub person_request: PersonRequest,
     pub proposal_ids: Vec<String>,
@@ -512,9 +516,10 @@ async fn submit_batches(
     )
     .await?;
     for ((result, row), removed) in results.iter_mut().zip(&rows).zip(removals) {
-        result.say =
+        (result.say, result.address) =
             super::request_ask::waiting_words(write, caller, row, crate::RequestWordClass::Look)
-                .await?;
+                .await?
+                .unzip();
         append_rule_step_up_note(result);
         result.removed = removed;
     }
@@ -702,6 +707,7 @@ async fn project_submissions(
         let (decided_by, decided_at) = decided(row, &details, decider);
         SubmittedPersonRequest {
             say: None,
+            address: None,
             person_request: PersonRequest {
                 details: Box::new(details),
                 from_task_id: task.map(|task| encode_task_id(task.random_id).into()),

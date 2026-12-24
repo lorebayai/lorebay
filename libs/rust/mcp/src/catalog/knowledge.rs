@@ -99,7 +99,7 @@ pub(super) fn list_person_requests() -> (ToolName, Tool) {
 pub(super) fn get_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::GetPersonRequest,
-        "Read one request by request_id, including its assignee, assignment history and each proposal target, content, status, revision, hash, decisions and actors.",
+        "Read one request by request_id (Question, Approval, Knowledge proposal, or Result review), including who it asks (waits_on), status, resolution/answer, assignment history, and each proposal target, content, revision, hash, decisions and actors.",
         json!({"request_id":request_id()}),
         &["request_id"],
         true,
@@ -223,7 +223,7 @@ pub(super) fn not_me_request() -> (ToolName, Tool) {
 pub(super) fn answer_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AnswerRequest,
-        "Record your person's own answer to a Question in their name, with their exact words in quote, and the option those words choose. Never use your own judgment.",
+        "Record your person's own answer to a Question that asks them, in their name, with their exact words in quote, and either the option those words choose or text for a written answer. Only what they said in answer to this Question counts: never use their words about something else, or your own judgment.",
         json!({"request_id":request_id(), "option":{"type":"string"}, "text":{"type":"string"},
             "quote":{"type":"string"}, "version":{"type":"integer","minimum":1}}),
         &["request_id"],
@@ -234,7 +234,7 @@ pub(super) fn answer_request() -> (ToolName, Tool) {
 pub(super) fn approve_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::ApproveRequest,
-        "Record your person's own approval of an Approval request in their name, with their exact words in quote. Never use your own judgment.",
+        "Record your person's own approval of an Approval request that asks them, in their name, with their exact words in quote. Only what they said in answer to this request counts: never use their words about something else, or your own judgment.",
         json!({"request_id":request_id(), "quote":{"type":"string"},
             "version":{"type":"integer","minimum":1}}),
         &["request_id"],
@@ -245,7 +245,7 @@ pub(super) fn approve_request() -> (ToolName, Tool) {
 pub(super) fn decline_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::DeclineRequest,
-        "Record your person's own decline of an Approval request in their name, with their exact words in quote. Never use your own judgment.",
+        "Record your person's own decline of an Approval request that asks them, in their name, with their exact words in quote. Only what they said in answer to this request counts: never use their words about something else, or your own judgment.",
         json!({"request_id":request_id(), "reason":{"type":"string"}, "quote":{"type":"string"},
             "version":{"type":"integer","minimum":1}}),
         &["request_id"],

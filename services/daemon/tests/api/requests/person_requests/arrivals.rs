@@ -6,8 +6,9 @@ use super::helpers::{approve, body, creation, requests_path, submit};
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, assert_problem, authorize_for,
     authorize_for_client, authorize_for_client_with, call, call_error, confirm_agent_join,
-    create_password_session_ok, create_space, create_space_with_slug, invoke, join_agent_in_space,
-    login, named_agent_id, namespace_path, namespace_space_path, request, two_people,
+    create_password_session_ok, create_space, create_space_with_slug, exchange_client_with, invoke,
+    join_agent_in_space, list_page, login, named_agent_id, namespace_path, namespace_space_path,
+    request, two_people,
 };
 use crate::requests::person_requests::actions::person_id;
 use crate::tasks::helpers::{abandon, create as create_task, space_member, tasks_path};
@@ -479,6 +480,28 @@ async fn list_arrivals_gives_readable_request_not_shown_in_session_start() {
 }
 
 #[tokio::test]
+async fn join_space_continues_agent_when_same_tool_signs_in_again() {
+    let (server, owner, first) = fixture().await;
+    let question = ask_question(&server, &first, "sess-a", None, "alice").await;
+    answer_question(&server, &owner, &question).await;
+    let path = format!("{}/join-prompt?tool=other", namespace_space_path("team"));
+    let prompt = list_page(&server, &owner, &path, &[]).await;
+    let client = server.register_client("Arrival agent (lorebay-acme)").await;
+    let second = exchange_client_with(&server, &client, &owner, REDIRECT_URI, Some(false)).await;
+    let join = json!({"name":"Arrival agent","code":prompt["join_code"]});
+    let error = call_error(&server, &second, "join_space", join.clone()).await;
+    assert_eq!(error["code"], "agent.name_taken", "{error}");
+    let waiting = call(&server, &second, "join_space", join).await;
+    confirm_agent_join(&server, &owner, &waiting).await;
+    let args = json!({"request_id":question["id"],"session_id":"sess-b"});
+    let read = call(&server, &second, "get_request", args).await;
+    assert!(read.to_string().contains("Use north lane"), "{read}");
+    let agents = list_page(&server, &owner, &namespace_path("/agents"), &[]).await;
+    assert_eq!(agents["items"].as_array().unwrap().len(), 1, "{agents}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn list_arrivals_gives_shared_channel_generic_links() {
     let (server, owner, _) = fixture().await;
     let agent = connect_shared_agent(&server, &owner).await;
@@ -526,6 +549,24 @@ async fn list_arrivals_gives_shared_channel_generic_links() {
 }
 
 #[tokio::test]
+async fn get_session_start_answer_carries_arrived_news() {
+    let (server, owner, agent) = fixture().await;
+    let question = ask_question(&server, &agent, "sess-a", None, "alice").await;
+    answer_question(&server, &owner, &question).await;
+    let args = json!({"space_id":server.space_id(),"session_id":"sess-a"});
+    let start = invoke(&server, &agent, "get_session_start", args, NEWEST_VERSION).await;
+    assert!(
+        start["content"].as_array().unwrap().iter().any(|block| {
+            block["text"].as_str().is_some_and(|text| {
+                text.starts_with("Arrived · tell your person") && text.contains("answered")
+            })
+        }),
+        "{start}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn list_arrivals_skips_item_acknowledged_by_ordinary_call() {
     let (server, owner, agent) = fixture().await;
     list_arrivals_mcp(&server, &agent, "sess-a", None).await;
@@ -553,9 +594,9 @@ async fn list_arrivals_skips_item_acknowledged_by_ordinary_call() {
         2
     );
     assert!(ordinary["content"].as_array().unwrap().iter().any(|block| {
-        block["text"]
-            .as_str()
-            .is_some_and(|text| text.starts_with("Arrived\n") && text.contains("answered"))
+        block["text"].as_str().is_some_and(|text| {
+            text.starts_with("Arrived · tell your person") && text.contains("answered")
+        })
     }));
     for seen in [None, Some(seen.as_str())] {
         assert_eq!(

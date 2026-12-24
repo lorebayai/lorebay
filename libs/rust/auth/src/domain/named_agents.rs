@@ -33,6 +33,7 @@ use super::access::{
 };
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence, person_name};
 use super::agent_session_start::discover_agent_caller;
+use super::agents::tool_base_name;
 use super::authorization::{
     AuthorizationDecision, refuse_id_shaped_agent_name, validate_agent_name,
 };
@@ -73,8 +74,10 @@ pub enum NamedAgentError {
     #[error(transparent)]
     Membership(#[from] lorebay_core::AgentMembershipError),
     #[error(
-        "That name is already taken. Repeat the join with the same name to request sponsor consent."
+        "You already have {name} in {org}. To offer continuing as {name}, call join_space again with the same name (and a new idempotency_key, if you sent one). Give your person the confirmation link it answers and say in one sentence: \"You already have {name} in {org}, so I'll continue as {name}. Please confirm in your browser.\" Wait for their confirmation in the browser; never confirm for them. Join under another name only if your person asks for a second agent, named for what it's for; never add a number."
     )]
+    NameHeld { name: String, org: String },
+    #[error("That name is already taken. Choose another name.")]
     NameTaken,
     #[error("The agent or consent request was not found.")]
     NotFound,
@@ -1911,7 +1914,7 @@ struct JoinIntent {
 
 enum JoinAttempt {
     Answer(Box<NamedJoin>),
-    NameTaken,
+    NameHeld { name: String, org: String },
     Refused(lorebay_core::Refusal),
 }
 
@@ -1924,7 +1927,7 @@ impl JoinAttempt {
     fn into_result(self) -> Result<NamedJoin, NamedAgentError> {
         match self {
             Self::Answer(answer) => Ok(*answer),
-            Self::NameTaken => Err(NamedAgentError::NameTaken),
+            Self::NameHeld { name, org } => Err(NamedAgentError::NameHeld { name, org }),
             Self::Refused(refusal) => Err(CallerError::Refused(refusal).into()),
         }
     }
@@ -1980,7 +1983,7 @@ async fn run_join(
         }
         return Box::pin(replay_join(
             write.transaction(),
-            &state.library.settings().web_base,
+            (&state.library.settings().web_base, &input.name),
             &caller,
             recorded,
             now,
@@ -2186,7 +2189,7 @@ async fn record_join(
     answer: &JoinAttempt,
 ) -> Result<(), NamedAgentError> {
     let (status, result_ids) = match answer {
-        JoinAttempt::NameTaken => (409, Vec::new()),
+        JoinAttempt::NameHeld { .. } => (409, Vec::new()),
         JoinAttempt::Refused(_) => {
             return Err(anyhow::anyhow!("a policy refusal must release its join claim").into());
         }
@@ -2228,15 +2231,30 @@ async fn record_join(
     Ok(())
 }
 
+async fn name_held(
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+    name: &str,
+) -> Result<JoinAttempt, NamedAgentError> {
+    let tenant = lorebay_core::tenants_by_id(transaction, from_ref(&caller.tenant_id))
+        .await?
+        .remove(&caller.tenant_id)
+        .ok_or(NamedAgentError::NotFound)?;
+    Ok(JoinAttempt::NameHeld {
+        name: name.to_owned(),
+        org: namespace_name(caller.tenant_kind, tenant.name).name,
+    })
+}
+
 async fn replay_join(
     transaction: &DatabaseTransaction,
-    web_base: &str,
+    (web_base, name): (&str, &str),
     caller: &AgentCaller,
     recorded: RecordedOutcome,
     now: i64,
 ) -> Result<JoinAttempt, NamedAgentError> {
     match recorded.status {
-        409 => Ok(JoinAttempt::NameTaken),
+        409 => name_held(transaction, caller, name).await,
         202 if recorded.result_ids.len() == 2 => {
             replay_admission(transaction, web_base, caller, &recorded.result_ids).await
         }
@@ -2636,7 +2654,9 @@ pub(super) fn identity(agent: &agent::Model) -> AgentIdentity {
 fn same_vendor(agent: &agent::Model, connection: &agent_sign_in::Model) -> bool {
     match (&agent.vendor_code, &connection.vendor_code) {
         (Some(a), Some(b)) => a == b,
-        (None, None) => agent.vendor_name == connection.vendor_name,
+        (None, None) => {
+            tool_base_name(&agent.vendor_name) == tool_base_name(&connection.vendor_name)
+        }
         _ => false,
     }
 }
@@ -2778,7 +2798,9 @@ async fn continue_named_join(
         .build()
         .for_agents(named.tenant_id, &[named.id])
         .await?;
-    if named.refusal_code.is_some() && history.is_empty() {
+    // A bracketed part is ignored only to offer continuing: attaching with no click takes the exact name.
+    let exact = named.vendor_code.is_some() || named.vendor_name == connection.vendor_name;
+    if named.refusal_code.is_some() && history.is_empty() && exact {
         if carried.is_empty() {
             if !matches!(intent.allowance, Allowance::Refused(_)) {
                 write
@@ -2797,6 +2819,7 @@ async fn continue_named_join(
         .await;
     }
     if connection.last_refused_name.as_deref() != Some(intent.input.name.as_str()) {
+        let held = name_held(write.transaction(), caller, &intent.input.name).await?;
         let mut connection = connection.clone().into_active_model();
         connection.last_refused_name = Set(Some(intent.input.name));
         AgentSignInRepository::builder()
@@ -2805,7 +2828,7 @@ async fn continue_named_join(
             .update(connection)
             .await?;
         write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
-        return Ok(JoinAttempt::NameTaken);
+        return Ok(held);
     }
     Box::pin(hand_off(
         write,

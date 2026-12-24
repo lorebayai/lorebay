@@ -1,8 +1,8 @@
 use lorebay_core::{
     ApproveRequestOutcome, CallTarget, Caller, DecidedRequest, KnowledgeChanges, LibraryState,
-    PersonRequestRevision, PersonRequestSource, PersonRequestTarget, RequestAnswer,
-    RequestApproval, RequestDecline, SpaceIdentity, SubmittedPersonRequest, TargetKind, Write,
-    WriteOperation, answer_request_in_namespace, approve_request_in_namespace,
+    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
+    RequestAnswer, RequestApproval, RequestDecline, SpaceIdentity, SubmittedPersonRequest,
+    TargetKind, Write, WriteOperation, answer_request_in_namespace, approve_request_in_namespace,
     decline_request_in_namespace, list_knowledge, list_person_requests, read_knowledge_entry,
     read_knowledge_entry_by_id, read_person_request_after_withdrawal, read_person_request_by_id,
     read_person_request_by_proposal_id, read_task_by_id, revise_person_request_by_id,
@@ -53,6 +53,7 @@ pub(super) async fn ask(
             lorebay_core::AskedRequest {
                 request,
                 say: None,
+                address: None,
                 inbox: None,
                 removed: Vec::new(),
             }
@@ -62,6 +63,9 @@ pub(super) async fn ask(
     let mut body = value(WriteResult::done(asked.request))?;
     if let Some(say) = asked.say {
         body["say"] = json!(say);
+    }
+    if let Some(address) = asked.address {
+        body["address"] = json!(address);
     }
     if !asked.removed.is_empty() {
         body["removed"] = json!(asked.removed);
@@ -136,6 +140,7 @@ pub(super) async fn propose(
             (
                 SubmittedPersonRequest {
                     say: None,
+                    address: None,
                     removed: Vec::new(),
                     person_request: request,
                     task_title: Some(read.task.title),
@@ -173,7 +178,22 @@ pub(super) async fn person_request(
     let (mut request, space) =
         read_person_request_by_id(state, caller, &arguments.string("request_id")?).await?;
     lorebay_core::record_pickup_if_needed(state, caller, &mut request).await?;
-    request_result(request, space)
+    let details = &request.details;
+    let open_question =
+        details.kind == "question" && details.status == PersonRequestStatus::Pending;
+    let note = details
+        .waits_on
+        .as_ref()
+        .filter(|_| open_question)
+        .map(|asked| {
+            let name = &asked.name;
+            format!("This Question asks {name}; only {name}'s own words answer it.")
+        });
+    let mut body = value(request)?;
+    if let Some(note) = note {
+        body["note"] = json!(note);
+    }
+    request_result(body, space)
 }
 
 pub(super) async fn revise(
