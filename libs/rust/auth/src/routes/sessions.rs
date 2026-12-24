@@ -263,12 +263,8 @@ pub(crate) async fn create(
             let password = password_field(request.password.as_ref().map(Secret::expose))?;
             let request_link = parse_request_link(request.request_link.as_ref())?;
             if method != PASSWORD_METHOD {
-                return Err(field_problem(
-                    "method",
-                    "invalid",
-                    message!(messages, "auth-validation-failed-sign-in-method"),
-                )
-                .into());
+                let detail = message!(messages, "auth-validation-failed-sign-in-method");
+                return Err(field_problem("method", "invalid", detail).into());
             }
             if let Some(field) = unaccepted_password_member(&request) {
                 return Err(unaccepted_field(field));
