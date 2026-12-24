@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
+use lorebay_messages::Message;
 use lorebay_problem::ProblemMembers;
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{
@@ -174,7 +175,7 @@ pub enum LimitSubject<'a> {
 pub struct Preview {
     /// The host's own lines, in its own words.
     #[builder(default = Vec::new())]
-    pub lines: Vec<String>,
+    pub lines: Vec<Message>,
     /// The refusal the confirmed write would get.
     #[builder(default = None)]
     pub refusal: Option<Refusal>,
@@ -186,7 +187,7 @@ pub struct Preview {
 pub struct Refusal {
     pub kind: RefusalKind,
     pub code: &'static str,
-    pub sentence: String,
+    pub sentence: Message,
     #[builder(default = ProblemMembers::default())]
     pub members: ProblemMembers,
 }
@@ -499,6 +500,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ChangeSpaceLayout
         | WriteOperation::ChangeSpaceTemplate
         | WriteOperation::RestoreSpaceLayout
+        | WriteOperation::HideSetupCard
+        | WriteOperation::DismissSetupCard
         | WriteOperation::RemoveComment
         | WriteOperation::DeleteComment
         | WriteOperation::EditComment
@@ -595,7 +598,7 @@ async fn space_refusal<C: ConnectionTrait>(
             kind: RefusalKind::Rule,
             code: "access.role_not_allowed",
             sentence: "Only the people a Server admin names may create spaces on this server."
-                .to_owned(),
+                .into(),
             members: Default::default(),
         }));
     }
@@ -613,7 +616,7 @@ async fn space_refusal<C: ConnectionTrait>(
     Ok(Some(Refusal {
         kind: RefusalKind::Limit,
         code: "space.limit_reached",
-        sentence: space_limit_sentence(max),
+        sentence: space_limit_sentence(max).into(),
         members: Default::default(),
     }))
 }

@@ -9,7 +9,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{TenantError, TenantKind, TenantSlug, tenant_slug_availability};
 use lorebay_database::begin_read;
 use lorebay_http::{
-    ClientIp, check_idempotency_headers, feature_unsupported, malformed, validation_failed,
+    ClientIp, RequestLanguage, check_idempotency_headers, feature_unsupported, malformed,
+    validation_failed,
 };
 use lorebay_messages::Message;
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
@@ -106,6 +107,7 @@ enum EmailConfirmation {
 pub(crate) async fn create(
     State(state): State<AuthState>,
     Extension(ClientIp(address)): Extension<ClientIp>,
+    language: Option<Extension<RequestLanguage>>,
     request: Request,
 ) -> Result<Response, AuthProblem> {
     let headers = request.headers().clone();
@@ -134,6 +136,7 @@ pub(crate) async fn create(
         code_hash,
         password,
         device,
+        language_detected: language.and_then(|Extension(language)| language.asked),
     };
     let session = sign_up(&state, &signup)
         .await

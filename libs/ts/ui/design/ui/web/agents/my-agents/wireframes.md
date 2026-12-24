@@ -13,7 +13,8 @@ opened record. The header menu holds Disconnect all in Rowanfield.
 Opening Lark’s question keeps the task name on the row and shows the
 exact question with the Inbox answers below it. A preset answer stays
 held for 10 seconds with Undo. The disconnected group shows Briar and
-the action Bring Briar back.
+the action Bring Briar back, which opens
+[Copy the join prompt](../join-prompt/wireframes.md#copy-the-join-prompt).
 
 While a live Claude Code sign-in of yours hasn’t run the plugin, its
 agent’s row says “Suggested: add the plugin”. It opens the
@@ -88,6 +89,10 @@ Stories in Storybook
 
 ## My agents in an empty account
 
+A person in no space of an org that has one to join reads "Browse
+Rowanfield’s spaces" where the new space link would be, and never "Create
+your first space".
+
 A person in no space gets the
 [Connect your AI](../../spaces/requests/waiting-on-you/wireframes.md#connect-your-ai)
 card, with "or create a space yourself" under it, which opens the new space form. Where
@@ -110,6 +115,8 @@ Stories in Storybook
 - Empty account on a phone
 - Connect your AI
 - Connect your AI on a phone
+- A space to join
+- A space to join on a phone
 
 ## My agents on a phone
 

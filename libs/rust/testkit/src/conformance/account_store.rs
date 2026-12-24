@@ -730,7 +730,8 @@ macro_rules! __account_hosted_scenarios {
                 };
                 assert!(matches!(
                     set("short", IdempotencyKey::mint()).await,
-                    Err(AccountChangeError::PasswordRule { sentence }) if !sentence.is_empty()
+                    Err(AccountChangeError::PasswordRule { sentence })
+                        if !sentence.english().is_empty()
                 ));
                 assert_eq!(
                     set(TEST_PASSWORD, IdempotencyKey::mint()).await,

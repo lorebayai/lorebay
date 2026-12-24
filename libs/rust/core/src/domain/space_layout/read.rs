@@ -3,7 +3,9 @@ use std::slice::from_ref;
 use chrono::Utc;
 use lorebay_http::ApiTime;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};
+use uuid::Uuid;
 
+use super::setup_card;
 use super::templates::{self, BALANCED};
 use super::{OVERVIEW_PAGE, SpaceLayout, SpaceLayoutError, invalid, require_space_layouts};
 use crate::domain::comments::PersonRef;
@@ -36,7 +38,8 @@ pub async fn get_space_layout(
                 check_page(page)?;
                 check_live(tx, &found.space).await?;
                 let row = find(tx, &found.space).await?;
-                answer(tx, caller, row.as_ref()).await
+                let card = setup_card::offered(tx, &found).await?;
+                answer(tx, caller, row.as_ref(), card).await
             },
         )
         .await
@@ -76,11 +79,17 @@ pub(super) async fn find(
         .await?)
 }
 
+/// `card` is the space where the reader may have a Get started card.
 pub(super) async fn answer(
     tx: &DatabaseTransaction,
     caller: &Caller,
     row: Option<&layout::Model>,
+    card: Option<&space::Model>,
 ) -> Result<SpaceLayout, SpaceLayoutError> {
+    let setup_card = match card {
+        Some(space) => Some(setup_card::read(tx, caller, space).await?),
+        None => None,
+    };
     let Some(row) = row else {
         return Ok(SpaceLayout {
             page: OVERVIEW_PAGE.to_owned(),
@@ -90,7 +99,7 @@ pub(super) async fn answer(
             revision: 0,
             saved_by: None,
             saved_at: None,
-            setup_card: None,
+            setup_card,
         });
     };
     Ok(SpaceLayout {
@@ -98,24 +107,21 @@ pub(super) async fn answer(
         template: row.template.clone(),
         widgets: serde_json::from_value(row.widgets.clone()).map_err(anyhow::Error::from)?,
         revision: row.revision,
-        saved_by: Some(saver(tx, caller, row).await?),
+        saved_by: Some(person_ref(tx, caller, row.saved_by).await?),
         saved_at: Some(ApiTime(row.saved_at.with_timezone(&Utc))),
-        setup_card: None,
+        setup_card,
     })
 }
 
-pub(super) async fn saver(
+pub(super) async fn person_ref(
     tx: &DatabaseTransaction,
     caller: &Caller,
-    row: &layout::Model,
+    person: Uuid,
 ) -> Result<PersonRef, SpaceLayoutError> {
-    let id = row.saved_by.to_string();
+    let id = person.to_string();
     let name = people_names(tx, &caller.tenant_id, from_ref(&id))
         .await?
         .remove(&id)
-        .ok_or_else(|| anyhow::anyhow!("Missing layout author"))?;
-    Ok(PersonRef {
-        id: row.saved_by,
-        name,
-    })
+        .ok_or_else(|| anyhow::anyhow!("Missing layout person"))?;
+    Ok(PersonRef { id: person, name })
 }

@@ -142,7 +142,6 @@ impl Refusal {
             ("kind".into(), json!(kind)),
             ("code".into(), json!(self.code)),
             ("status".into(), json!(status)),
-            ("sentence".into(), json!(self.sentence)),
         ]);
         if !self.members.as_map().is_empty() {
             record.insert(
@@ -150,7 +149,8 @@ impl Refusal {
                 Value::Object(self.members.as_map().clone()),
             );
         }
-        PreviewItem::Record(record)
+        let words = BTreeMap::from([("sentence", self.sentence.clone())]);
+        PreviewItem::Worded { record, words }
     }
 }
 
@@ -323,6 +323,7 @@ impl SpaceLayoutError {
                 problem.members = members.try_into().ok()?;
                 problem
             }
+            Self::SuggestionsUnsupported => lorebay_http::feature_unsupported("suggestions"),
             Self::Unsupported => lorebay_http::feature_unsupported("overview"),
         })
     }
@@ -582,7 +583,7 @@ fn render_space_role_cap_preview(preview: &SpaceRoleCapPreview) -> Vec<PreviewIt
             })),
         ]))));
     }
-    items.extend(preview.lines.iter().map(preview_line));
+    items.extend(preview.lines.iter().cloned().map(PreviewItem::Line));
     if let Some(refusal) = &preview.refusal {
         items.push(refusal.preview_item());
     }

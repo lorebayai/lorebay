@@ -294,6 +294,19 @@ const variants: Partial<Record<string, Scene>> = {
   ...baseVariants,
   ...servedScenes,
 };
+variants.subtasks = scenes.working;
+variants["sub-task"] = {
+  ...scenes.planned,
+  facts: [
+    ...scenes.planned.facts,
+    {
+      id: "parent",
+      label: "Part of",
+      value: "T-47",
+      href: sampleTask("T-47"),
+    },
+  ],
+};
 variants.cancel = baseVariants["working-quiet"];
 variants["delivered-details"] = scenes.delivered;
 variants["delivered-tested"] = scenes.delivered;
@@ -556,8 +569,8 @@ const failedPreview: FailedContent = {
   next: "Make the preview from the deck, then check it against the plan sheet",
 };
 
-function sampleTask(key: string) {
-  return routePath("task", { namespace: "rowanfield", space: "ops", key });
+function sampleTask(key: string, space = "ops") {
+  return routePath("task", { namespace: "rowanfield", space, key });
 }
 
 function sampleEntry(path: string) {
@@ -736,6 +749,32 @@ export function taskSample(
 
 const lifecycleSamples: Partial<Record<string, TaskPageViewProps["content"]>> =
   {
+    subtasks: {
+      now: interviewEmails,
+      subtasks: {
+        items: [
+          {
+            label: "Draft replies for the dispatcher interviews",
+            href: sampleTask("T-72", "research"),
+            state: "Planned",
+          },
+          {
+            label: "Check every quote against the interview notes",
+            href: sampleTask("T-73", "research"),
+            agent: "Quill",
+            state: "Working",
+          },
+          {
+            label: "Collect the open questions for Miles",
+            href: sampleTask("T-74", "research"),
+            agent: "Scout",
+            state: "Done",
+          },
+        ],
+        more: "and 2 more",
+      },
+    },
+    "sub-task": { planned: plannedSuppliers },
     "working-sponsor": { now: interviewEmails },
     "quiet-other": { now: supportMacros, canceled: canceledMacros },
     "cancel-lead": { now: supportMacros, canceled: canceledMacros },

@@ -51,6 +51,7 @@ macro_rules! conformance_rate_limiter {
                     "a rejected fixed-window hit waits until the window ends"
                 );
                 clock.advance(window);
+                assert_eq!(store.check(KEY).await?, Decision::Allowed);
                 assert_hit(&*store, window, &limit, Decision::Allowed).await
             }
 

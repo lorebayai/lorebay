@@ -156,6 +156,10 @@
   --row-compact-figure: 4.5rem;
 }
 
+.subtasks {
+  padding-inline-start: var(--space-lg);
+}
+
 @media (width < 640px) {
   .foldActions > button {
     inline-size: 100%;

@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_http::IdempotencyKey;
+use lorebay_messages::Message;
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_types::{Secret, Unsupported};
 use thiserror::Error;
@@ -126,8 +127,8 @@ pub enum AccountChangeError {
     KeyReused,
     #[error("This account was not found.")]
     NotFound,
-    #[error("{sentence}")]
-    PasswordRule { sentence: String },
+    #[error("{}", .sentence.english())]
+    PasswordRule { sentence: Message },
     #[error("Choose a password you don't use here already.")]
     PasswordUnchanged,
     /// A definite store or platform failure.

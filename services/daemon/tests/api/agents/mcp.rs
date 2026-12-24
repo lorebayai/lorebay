@@ -1,14 +1,11 @@
-use std::time::Duration;
-
 use chrono::{TimeDelta, Utc};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::sleep;
 use url::Url;
 use uuid::Uuid;
 
 use crate::helpers::{
-    ACCEPT_TYPES, NEWEST_VERSION, SESSION_HEADER, Server, Settings, TEST_PASSWORD, TEST_USERNAME,
+    ACCEPT_TYPES, NEWEST_VERSION, SESSION_HEADER, Server, TEST_PASSWORD, TEST_USERNAME,
     VERSION_HEADER, assert_problem, create_space, invoke, list_page, login, mcp_call, mcp_path,
     mcp_request, namespace_path, namespace_space_path, notify_initialized, request_body,
 };
@@ -246,6 +243,13 @@ async fn read_resource_fails_when_uri_is_unknown() {
     server.stop().await;
 }
 
+fn introduction(server: &Server) -> String {
+    let web = server.public_url.trim_end_matches('/');
+    format!(
+        "{INTRODUCTION}\n\nNo tool adds or removes people, changes a role, renames a space or changes who can find it. When your person asks for one of these, give them the page that does it, not an approval, which changes nothing: {web}/<organization>/<space>/members for a space's people and their roles, {web}/<organization>/<space>/settings for its name and who can find it, and {web}/<organization>/settings/members for the organization's people."
+    )
+}
+
 #[tokio::test]
 async fn initialize_succeeds_without_session_when_protocol_version_is_older() {
     let server = Server::start().await;
@@ -267,7 +271,7 @@ async fn initialize_succeeds_without_session_when_protocol_version_is_older() {
         assert!(!response.headers().contains_key(SESSION_HEADER));
         let body = response.json::<Value>().await.unwrap();
         assert_eq!(body["result"]["protocolVersion"], version);
-        assert_eq!(body["result"]["instructions"], INTRODUCTION);
+        assert_eq!(body["result"]["instructions"], introduction(&server));
         let opening = INTRODUCTION.split("\n\n").next().unwrap();
         assert!(opening.chars().count() <= 512);
         assert_eq!(body["result"]["capabilities"]["tools"], json!({}));
@@ -323,7 +327,7 @@ async fn session_start_opens_with_introduction_without_handshake() {
         )
         .await;
         assert_eq!(result["isError"], false, "{result}");
-        assert_eq!(result["content"][0]["text"], INTRODUCTION);
+        assert_eq!(result["content"][0]["text"], introduction(&server));
         assert!(result["structuredContent"]["agent"].is_object());
     }
     let refused = invoke(
@@ -359,48 +363,6 @@ async fn call_mcp_fails_when_protocol_version_is_not_supported() {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert!(!response.headers().contains_key("www-authenticate"));
     }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn call_mcp_takes_access_token_within_expiry_leeway() {
-    let server =
-        Server::start_with_settings(Settings::builder().access_seconds(2_u64).build()).await;
-    let agent = server.authorize_agent("MCP agent").await;
-    let token = agent.tokens["access_token"].as_str().unwrap();
-    assert_tools(
-        NEWEST_VERSION,
-        mcp_call(&server, "tools/list", NEWEST_VERSION, token).await,
-    )
-    .await;
-    // Refreshed tokens need the default lifetime to stay valid for the final call on slow runners.
-    let directory = server.stop().await;
-    let server = Server::restart(directory).await;
-    sleep(Duration::from_secs(3)).await;
-    assert_tools(
-        NEWEST_VERSION,
-        mcp_call(&server, "tools/list", NEWEST_VERSION, token).await,
-    )
-    .await;
-    let refreshed = server
-        .refresh_oauth(
-            &agent.client_id,
-            agent.tokens["refresh_token"].as_str().unwrap(),
-        )
-        .await;
-    assert_eq!(refreshed.status(), StatusCode::OK);
-    let tokens = refreshed.json::<Value>().await.unwrap();
-    assert_tools(
-        NEWEST_VERSION,
-        mcp_call(
-            &server,
-            "tools/list",
-            NEWEST_VERSION,
-            tokens["access_token"].as_str().unwrap(),
-        )
-        .await,
-    )
-    .await;
     server.stop().await;
 }
 

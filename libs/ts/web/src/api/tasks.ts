@@ -380,6 +380,8 @@ const taskDetail = z.object({
   brief: z.string().nullable(),
   blocked_by: z.array(taskLink),
   blocks: z.array(taskLink),
+  subtasks: z.array(taskLink).optional(),
+  more_subtasks: z.string().optional(),
   knowledge: z.array(z.object({ path: z.string(), removed: z.boolean() })),
   files: z.array(taskFile),
   outline: taskOutlinePage.optional(),
