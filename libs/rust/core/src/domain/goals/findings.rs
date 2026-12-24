@@ -486,8 +486,7 @@ async fn recorded(
     let check = words::checks(&identities, &checks, &names, &board)?
         .pop()
         .ok_or(GoalError::NotFound)?;
-    let author = board.author(&finding, &names)?;
-    let reason = claim_reason((tx, state), &row, &finding, (&author, &names)).await?;
+    let reason = claim_reason((tx, state), &row, &finding, (&board, &names)).await?;
     Ok(RecordedFinding {
         finding: board.finding(&finding, &names)?,
         check,
@@ -500,9 +499,14 @@ async fn claim_reason(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     goal: &space_goal::Model,
     finding: &space_goal_finding::Model,
-    (author, names): (&str, &Names),
+    (board, names): (&Board, &Names),
 ) -> Result<Option<String>, GoalError> {
-    let Some(agent) = finding.agent_id.filter(|_| !finding.independent) else {
+    // Only an evidenced pass on a check an agent can set says why it is a claim.
+    let pass_claim = !finding.independent
+        && finding.verdict != FAILED
+        && has_evidence(finding)
+        && board.worded(finding)?.kind != "judgment";
+    let Some(agent) = finding.agent_id.filter(|_| pass_claim) else {
         return Ok(None);
     };
     // A verifier can't pursue, so a finding from before it joined was the pursuing agent's.
@@ -514,6 +518,7 @@ async fn claim_reason(
     if joined.is_none_or(|row| row.created_at > finding.created_at) {
         return Ok(None);
     }
+    let author = board.author(finding, names)?;
     let pursuits = GoalPursuitRepository::builder()
         .connection(tx)
         .build()
