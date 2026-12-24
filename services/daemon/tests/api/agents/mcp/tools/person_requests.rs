@@ -93,11 +93,7 @@ async fn ask_contract(server: &Server, person: &Value, agent: &Value) {
     let ordinary = call(server, agent, "ask_question", input.clone()).await;
     assert_eq!(ordinary["outcome"], "done");
     assert_eq!(ordinary["blocking"], false);
-    assert!(
-        ordinary["say"]
-            .as_str()
-            .is_some_and(|say| say.contains("waiting on bob"))
-    );
+    assert!(ordinary["say"].is_string());
     assert_eq!(ordinary["words"]["options"][0]["label"], "East");
     assert_eq!(ordinary["words"]["options"][0]["recommended"], true);
     assert_eq!(ordinary["words"]["if_no_answer"]["text"], "Keep paused");

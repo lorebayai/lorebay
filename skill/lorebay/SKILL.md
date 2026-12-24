@@ -70,18 +70,20 @@ The tools take IDs, not slugs: pass the `id` of the space's `list_spaces` row as
 
 ### 2. Create the task
 
-After the person's first ask, check whether it continues earlier work
-(practice 3), and start a task with `start_task` only if it doesn't. The title
-is one sentence naming what the person wants done, not how; change it with
-`change_task` when the scope changes. A subagent is not a separate session: it
-creates no task, and you write its work into checkpoints.
+Work is a job with a result someone may want later, not a quick question. Give
+each job its own task, never one about something else. When the person asks for a
+job, check whether it continues earlier work (practice 3), and start a task with
+`start_task` only if it doesn't. The title is one sentence naming what the person
+wants done, not how; change it with `change_task` when the scope changes. A
+subagent is not a separate session: it creates no task, and you write its work
+into checkpoints.
 
 `start_task` starts a parentless Working task under your lease. When the
 person asks to queue work for later or another agent, pass your held Working
 task's ID as `parent` to `create_task`. This plans a child in the same space.
 Never queue work for a person. A planned child is not yours until you claim it.
 
-Every session has a task, even one that only answers questions, except when:
+A job gets no task when:
 
 - practice 1 left you without a space;
 - you are a viewer's agent: check `role` from session start, `list_spaces` or

@@ -1469,6 +1469,7 @@ impl TryFrom<ReviewTaskResult> for ReviewTaskResponse {
             .review_reason(result.review_reason)
             .request(result.request.map(TryInto::try_into).transpose()?)
             .say(result.say)
+            .address(result.address)
             .build())
     }
 }
@@ -2598,6 +2599,7 @@ pub(crate) async fn change<S: WebApiState>(
             .await?,
             removed: Vec::new(),
             say: None,
+            address: None,
         },
     };
     Ok(Json(task.try_into()?))
@@ -2935,6 +2937,7 @@ pub(crate) async fn finish<S: WebApiState>(
             .await?,
             removed: Vec::new(),
             say: None,
+            address: None,
         },
     };
     Ok(Json(task.try_into()?))
@@ -3016,6 +3019,7 @@ pub(crate) async fn cancel<S: WebApiState>(
             .await?,
             removed: Vec::new(),
             say: None,
+            address: None,
         },
     };
     Ok(Json(task.try_into()?))
@@ -3914,6 +3918,9 @@ pub(crate) struct ReviewTaskResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     say: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    address: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -3925,6 +3932,9 @@ pub(crate) struct TaskWriteResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     say: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    address: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
@@ -3936,6 +3946,7 @@ impl TryFrom<TaskWrite> for TaskWriteResponse {
             outcome: WriteOutcome::Done,
             read: written.read.try_into()?,
             say: written.say,
+            address: written.address,
             removed: written.removed,
         })
     }

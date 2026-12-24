@@ -63,6 +63,7 @@ import {
 import { routeIsVisible } from "../../shell/route-navigation";
 import { requestNotice as noticeForRequest } from "../../tables/request-notice";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { MovedAddress } from "../layouts/moved-address";
 import { readCheckFile } from "./notice-files";
 import {
   inboxAddress,
@@ -87,6 +88,8 @@ export type Notice = Partial<
 /** What a read found, and whose space or Inbox the notice's one button opens. */
 type Found = Omit<Notice, "back"> & {
   within?: { namespace: string; space?: { slug: string; name: string } };
+  /** The space has moved from the address the open tab holds. */
+  moved?: boolean;
 };
 
 function fileNotice(
@@ -122,7 +125,7 @@ function relativePath(path: string): string {
   return relativeWebPath(host.bases.web, path);
 }
 
-/** Reads the space; an old slug or an ID redirects to the current slug, keeping the rest of the address. */
+/** Reads the space; a page load at its old slug or ID redirects, keeping the rest of the address. */
 async function currentSpace(
   match: RouteMatch,
   scope: Scope,
@@ -479,7 +482,8 @@ async function resolveNotice(
     namespace,
     read,
   );
-  return { within: { namespace, space: read }, ...found };
+  const moved = "moved" in read;
+  return { within: { namespace, space: read }, ...found, moved };
 }
 
 /** The notice's one button: the thing's space, else the Inbox, and never back to this notice. */
@@ -624,7 +628,7 @@ export default async function LinkNoticePage() {
     const namespace = frame === "shell" ? await pageNamespace() : undefined;
     const requestQuery =
       match.id === "namespace" ? parsed.searchParams.get("request") : null;
-    const found: Found =
+    const { moved = false, ...found }: Found =
       namespace && requestQuery
         ? await requestNotice(namespace.slug, undefined, requestQuery)
         : namespace && (match.id === "namespace" || match.id === "home")
@@ -635,7 +639,7 @@ export default async function LinkNoticePage() {
               access.kind === "open" && audience === "space_lead",
             );
     const notice = await finishNotice(found, full.pathname);
-    return { namespace, notice };
+    return { namespace, notice, moved };
   });
   if (page.kind === "failed" && settingsRouteScope(entry))
     return (
@@ -655,7 +659,7 @@ export default async function LinkNoticePage() {
         retryHref={full.href}
       />,
     );
-  const { namespace, notice } = page.value;
+  const { namespace, notice, moved } = page.value;
   // An address that names no thing is told apart by the title alone.
   const heading =
     settingsRouteScope(entry) && !notice.object
@@ -674,6 +678,7 @@ export default async function LinkNoticePage() {
         }
         settings={Boolean(settingsRouteScope(entry))}
       />
+      <MovedAddress moved={moved} />
     </>,
   );
 }

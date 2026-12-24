@@ -239,15 +239,28 @@ fn pack_session_start_tasks(items: Vec<NamespaceTaskSummary>, total: u64) -> Age
 fn task_line(item: &NamespaceTaskSummary) -> String {
     let summary = &item.summary;
     let status = task_status_words(summary);
-    match &summary.latest_checkpoint {
-        Some(checkpoint) => format!(
-            "{} · {} · {} · {status} · {}",
-            summary.key, summary.title, item.space.name, checkpoint.headline
-        ),
-        None => format!(
-            "{} · {} · {} · {status}",
-            summary.key, summary.title, item.space.name
-        ),
+    let mut line = format!(
+        "{} · {} · {} · {status}",
+        summary.key, summary.title, item.space.name
+    );
+    if let Some(checkpoint) = &summary.latest_checkpoint {
+        line.push_str(" · ");
+        line.push_str(&checkpoint.headline);
+    }
+    line.push_str(sent_back_ask(summary));
+    line
+}
+
+/// What an agent does about work that came back; it ends the line, apart from the checkpoint.
+fn sent_back_ask(summary: &TaskSummary) -> &'static str {
+    match summary.state {
+        TaskState::Done if summary.review == Some(TaskReviewState::Declined) => {
+            " — tell your person"
+        }
+        TaskState::Done => {
+            " — tell your person; read with get_task, and claim_task takes the next attempt if they want it"
+        }
+        _ => "",
     }
 }
 

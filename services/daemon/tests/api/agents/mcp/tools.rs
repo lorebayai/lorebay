@@ -750,16 +750,15 @@ async fn assert_multi_agent_selection(
     ] {
         assert!(selection.get(absent).is_none(), "{selection}");
     }
-    assert_eq!(
-        call_error(
-            server,
-            agent,
-            "start_task",
-            json!({"space_id":server.space_id(),"title":"Unselected identity"})
-        )
-        .await["code"],
-        "agent.not_named"
-    );
+    let unselected = call_error(
+        server,
+        agent,
+        "start_task",
+        json!({"space_id":server.space_id(),"title":"Unselected identity"}),
+    )
+    .await;
+    assert_eq!(unselected["code"], "agent.not_named");
+    assert!(unselected["detail"].as_str().unwrap().contains("agent_id"));
     let refused = call_error(
         server,
         agent,
@@ -2947,6 +2946,41 @@ fn assert_empty_space_b_context(result: &Value, space_b: &Value) {
     assert_eq!(context["rules"], json!([]));
     assert_eq!(context["map"]["items"], json!([]));
     assert_eq!(context["text"], instruction);
+}
+
+#[tokio::test]
+async fn join_space_says_which_ids_to_pass_when_session_id_is_missing() {
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    create_space(&server, &person, "Team").await;
+    let path = format!("{}/join-prompt?tool=other", namespace_space_path(SPACE));
+    let prompt = list_page(&server, &person, &path, &[]).await;
+    let client = server.register_client("Echo").await;
+    let agent = exchange_client_with(&server, &client, &person, REDIRECT_URI, Some(false)).await;
+    let join = json!({"name":"Echo","code":prompt["join_code"]});
+    let joined = call(&server, &agent, "join_space", join).await;
+    let words = joined["next_calls"].as_str().unwrap();
+    for id in [&joined["agent"]["id"], &joined["binding"]["connection"]] {
+        assert!(words.contains(id.as_str().unwrap()), "{words}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn start_task_says_which_ids_to_pass_when_session_id_is_missing() {
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    create_space(&server, &person, "Team").await;
+    let agent = authorize_for(&server, &person, "Echo").await;
+    let arguments = json!({"space_id":server.space_id(),"title":"Draft summary"});
+    let started = call(&server, &agent, "start_task", arguments).await;
+    let words = started["next_calls"].as_str().unwrap();
+    let id = named_agent_id(&server, &agent).await;
+    assert!(
+        words.contains(&id) && words.contains("session_id"),
+        "{words}"
+    );
+    server.stop().await;
 }
 
 #[tokio::test]

@@ -228,7 +228,7 @@ function decidedOn(item: InboxItem) {
   return [
     id,
     state,
-    space?.slug,
+    space?.id,
     target?.version,
     hold?.state,
     hold?.deadline,
