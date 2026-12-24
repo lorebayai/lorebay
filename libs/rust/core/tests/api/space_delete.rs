@@ -399,6 +399,7 @@ async fn assert_batched_steps(
 ) {
     let mut cursor: Option<String> = None;
     let mut seen = Vec::new();
+    let mut finished = false;
     for _ in 0..16 {
         let tx = db.begin().await.unwrap();
         let request = PurgeRequest {
@@ -415,14 +416,15 @@ async fn assert_batched_steps(
             seen.push(observe(db).await);
         }
         if step.done {
-            assert_eq!(seen, expected);
-            return;
+            finished = true;
+            break;
         }
         let next = step.last_key.unwrap();
         assert!(cursor.as_ref().is_none_or(|prev| prev < &next));
         cursor = Some(next);
     }
-    panic!("purge did not finish within 16 steps");
+    assert!(finished, "purge did not finish within 16 steps");
+    assert_eq!(seen, expected);
 }
 
 async fn count_table_rows(db: &sea_orm::DatabaseConnection, table: &str) -> usize {
