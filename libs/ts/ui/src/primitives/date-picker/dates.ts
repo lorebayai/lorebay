@@ -1,7 +1,6 @@
 import {
   addDays,
   dateParts,
-  formatDate,
   isoDate,
   monthNames,
   startOfMonth,
@@ -10,21 +9,17 @@ import {
 } from "@ui-sdk/core/date";
 
 import type { Translate } from "../../../messages";
+import { formats } from "../../format";
 
-export const dateLocale = "en-US";
-const months = monthNames(dateLocale);
+const months = monthNames("en-US");
 const weekdayPrefixes = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
-export function shortDate(date: ISODate, today: ISODate) {
-  return formatDate(date, dateLocale, {
-    month: "short",
-    day: "numeric",
-    year: date.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric",
-  });
+export function shortDate(locale: string, date: ISODate, today: ISODate) {
+  return formats(locale).date(date, today);
 }
 
-export function fullDate(date: ISODate) {
-  return formatDate(date, dateLocale, {
+export function fullDate(locale: string, date: ISODate) {
+  return formats(locale).dateTime(date, {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -44,19 +39,23 @@ export function deadlinePresets(today: ISODate) {
   ] as const;
 }
 
-export function deadlineWord(date: ISODate, today: ISODate) {
+export function deadlineWord(locale: string, date: ISODate, today: ISODate) {
   const preset = deadlinePresets(today)
     .slice(0, 3)
     .find(([, day]) => date === day);
-  const weekdayName = formatDate(date, dateLocale, { weekday: "short" });
-  return preset?.[0] ?? `${weekdayName}, ${shortDate(date, today)}`;
+  const weekdayName = formats(locale).dateTime(date, { weekday: "short" });
+  return preset?.[0] ?? `${weekdayName}, ${shortDate(locale, date, today)}`;
 }
 
-export function deadlineLabel(date: ISODate | null, today: ISODate) {
+export function deadlineLabel(
+  locale: string,
+  date: ISODate | null,
+  today: ISODate,
+) {
   if (!date) return "Add deadline";
   if (date === today) return "Due today";
   if (date === addDays(today, 1)) return "Due tomorrow";
-  return `Due ${shortDate(date, today)}`;
+  return `Due ${shortDate(locale, date, today)}`;
 }
 
 type ParsedDate =
@@ -198,13 +197,14 @@ export function rangePresets(t: Translate, today: ISODate) {
 
 export function rangeLabel(
   t: Translate,
+  locale: string,
   range: DateRangeValue,
   today: ISODate,
 ) {
   const preset = rangePresets(t, today).find(([key]) => key === range.preset);
   if (preset) return preset[1];
-  const end = shortDate(range.to, today);
+  const end = shortDate(locale, range.to, today);
   return range.from
-    ? `${shortDate(range.from, today)} – ${end}`
+    ? `${shortDate(locale, range.from, today)} – ${end}`
     : `Through ${end}`;
 }
