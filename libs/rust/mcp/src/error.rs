@@ -118,6 +118,28 @@ impl ToolError {
         Self::validation_field("cursor", "invalid", "Send a cursor this list returned.")
     }
 
+    pub fn missing_target(kind: lorebay_core::TargetKind) -> Self {
+        let detail = match kind {
+            lorebay_core::TargetKind::File => "This file doesn't exist or you don't have access.",
+            lorebay_core::TargetKind::Goal => "This goal doesn't exist or you don't have access.",
+            lorebay_core::TargetKind::KnowledgeEntry => {
+                "This knowledge entry doesn't exist or you don't have access."
+            }
+            lorebay_core::TargetKind::KnowledgeProposal => {
+                "This proposal doesn't exist or you don't have access."
+            }
+            lorebay_core::TargetKind::Request => {
+                "This request doesn't exist or you don't have access."
+            }
+            lorebay_core::TargetKind::Task => "This task doesn't exist or you don't have access.",
+        };
+        Self::operation(NOT_FOUND_GENERIC.code, detail.to_owned())
+    }
+
+    pub fn from_space_error(error: &SpaceAccessError) -> Self {
+        Self::from_space_access(error)
+    }
+
     pub fn validation_fields(errors: Vec<InvalidField>) -> Self {
         let problem = validation_failed(errors);
         Self {

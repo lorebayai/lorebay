@@ -70,7 +70,6 @@ async fn create_task_names_invalid_body_fields() {
         json!([
             {"field":"planned", "code":"invalid", "detail":"Unknown argument `planned`."},
             {"field":"unknown", "code":"invalid", "detail":"Unknown argument `unknown`."},
-            {"field":"space_id", "code":"required", "detail":"`space_id` is required."},
             {"field":"title", "code":"required", "detail":"`title` is required."}
         ])
     );
@@ -266,7 +265,6 @@ async fn start_task_reports_body_when_json_is_not_object() {
     assert_eq!(
         missing["result"]["structuredContent"]["errors"],
         json!([
-            {"field":"space_id", "code":"required", "detail":"`space_id` is required."},
             {"field":"title", "code":"required", "detail":"`title` is required."}
         ])
     );

@@ -20,9 +20,10 @@ pub(crate) fn keyed_write(
     tool: &Tool,
     key: IdempotencyKey,
     values: &JsonObject,
+    resolved_space: Option<&str>,
 ) -> Result<KeyedWrite, ToolError> {
     let (call, digest) = if is_secret_body_tool(tool.name.as_ref()) {
-        secret_body_call(caller, tool, values)?
+        secret_body_call(caller, tool, values, resolved_space)?
     } else {
         normal_call(caller, tool, values)?
     };
@@ -72,8 +73,10 @@ fn secret_body_call(
     caller: &Caller,
     tool: &Tool,
     values: &JsonObject,
+    resolved_space: Option<&str>,
 ) -> Result<(RouteCall, RequestDigest), ToolError> {
-    let mut object_ids = vec![parse_or_nil(values.get("space_id").and_then(Value::as_str))];
+    let space = resolved_space.or_else(|| values.get("space_id").and_then(Value::as_str));
+    let mut object_ids = vec![parse_or_nil(space)];
     if tool.name.as_ref() == "set_personal_context"
         && let Some(proposal_id) = values.get("proposal_id").and_then(Value::as_str)
     {

@@ -42,6 +42,8 @@ const UNKNOWN_FIELD_ELLIPSIS: &str = "...";
 pub(crate) struct Arguments {
     values: JsonObject,
     keyed: Option<KeyedWrite>,
+    #[builder(default = None)]
+    resolved_space: Option<String>,
 }
 
 impl Arguments {
@@ -72,13 +74,25 @@ impl Arguments {
         caller: &Caller,
         tool: &Tool,
         values: Option<JsonObject>,
+        resolved_space: Option<String>,
     ) -> Result<Self, ToolError> {
         let mut values = values.unwrap_or_default();
         let key = take_key(tool, &mut values)?;
         let keyed = key
-            .map(|key| keyed_write(caller, tool, key, &values))
+            .map(|key| keyed_write(caller, tool, key, &values, resolved_space.as_deref()))
             .transpose()?;
-        Ok(Self { values, keyed })
+        Ok(Self {
+            values,
+            keyed,
+            resolved_space,
+        })
+    }
+
+    pub fn space_id(&self) -> Result<String, ToolError> {
+        match &self.resolved_space {
+            Some(space) => Ok(space.clone()),
+            None => self.id("space_id"),
+        }
     }
 
     pub fn write_call<'a>(
@@ -1140,7 +1154,7 @@ pub(crate) fn task_id_only(value: String) -> String {
     }
 }
 
-fn canonical_uuid(value: &str) -> Option<Uuid> {
+pub(crate) fn canonical_uuid(value: &str) -> Option<Uuid> {
     Uuid::parse_str(value)
         .ok()
         .filter(|id| id.hyphenated().to_string() == value)

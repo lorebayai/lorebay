@@ -1457,3 +1457,66 @@ async fn store_verdict_file(server: &Server, agent: &Value, task_id: &str, conte
     )
     .await
 }
+
+#[tokio::test]
+async fn start_task_without_space_id_uses_sole_space() {
+    let (server, _, agent) = tasks::setup().await;
+    let started = call(
+        &server,
+        &agent,
+        "start_task",
+        json!({"title": "In sole space"}),
+    )
+    .await;
+    assert_eq!(started["space"]["id"], server.space_id());
+    assert_eq!(started["task_title"], "In sole space");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn start_task_without_space_id_refuses_multiple_spaces() {
+    let (server, person, agent) = tasks::setup().await;
+    let other = create_space(&server, &person, "Ops").await;
+    let other_slug = other["slug"].as_str().unwrap();
+    join_agent_in_space(&server, &person, &agent, other_slug, "Research agent").await;
+    let error = call_error(&server, &agent, "start_task", json!({"title": "Ambiguous"})).await;
+    assert_eq!(error["code"], "validation.failed");
+    assert_eq!(error["errors"][0]["field"], "space_id");
+    let detail = error["errors"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("Team") && detail.contains(&server.space_id()),
+        "{detail}"
+    );
+    assert!(
+        detail.contains("Ops") && detail.contains(other["id"].as_str().unwrap()),
+        "{detail}"
+    );
+    assert_eq!(
+        list_page(&server, &person, &tasks_path(), &[]).await["items"],
+        json!([])
+    );
+    let other_tasks = format!("{}/tasks", namespace_space_path(other_slug));
+    assert_eq!(
+        list_page(&server, &person, &other_tasks, &[]).await["items"],
+        json!([])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn create_task_without_space_id_uses_parent_space() {
+    let (server, person, agent) = tasks::setup().await;
+    let other = create_space(&server, &person, "Ops").await;
+    let other_slug = other["slug"].as_str().unwrap();
+    join_agent_in_space(&server, &person, &agent, other_slug, "Research agent").await;
+    let parent = tasks::create(&server, &agent, SPACE, "Parent work").await;
+    let child = call(
+        &server,
+        &agent,
+        "create_task",
+        json!({"parent": parent["task_id"], "title": "Child work"}),
+    )
+    .await;
+    assert_eq!(child["space"]["id"], server.space_id());
+    server.stop().await;
+}
