@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { TaskResultReview, TaskReviewActions } from "./task-result-review";
 export { ReviewEvidence } from "./task-result-review";
 import { Button } from "@lorebay/ui/button";
@@ -11,7 +12,7 @@ import { useState } from "react";
 import { ApprovalControls } from "./approval";
 import css from "./decision.module.css";
 import { Mark, Name, Named } from "./frame";
-import { isAskForReader, type Ask, type Scene } from "./model";
+import { isAskForReader, offerWords, type Ask, type Scene } from "./model";
 import { QuestionDetails } from "./request-details";
 import {
   ReadOnlyTaskRequestDetail,
@@ -286,6 +287,7 @@ function Receipt({ view }: { view: TaskView }) {
 
 /** The decision pinned under the work, where no column fits beside it. */
 export function Foot({ view }: { view: TaskView }) {
+  const t = useTranslations();
   const ask = view.decisionAsk;
   const readOnlyAsk =
     !ask &&
@@ -306,7 +308,9 @@ export function Foot({ view }: { view: TaskView }) {
         ask && (!view.answerRecord || view.undoable)
           ? ask.kind === "verdict" && !view.canAnswer
             ? (view.waitingOnReviewer ?? "Waiting for reviewer")
-            : "Waiting on you"
+            : ask.kind === "prompt"
+              ? offerWords(t, view.scene.kind)
+              : "Waiting on you"
           : readOnlyAsk
             ? forReader
               ? "Waiting on you"

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -201,6 +202,7 @@ function TaskPage({
   paymentCapture: DecisionCapture;
 }) {
   const view = useTask(props, paymentCapture);
+  const t = useTranslations();
   const reviewDockActive = showsReviewDock(view);
   const { phone, scene, setTight } = view;
   const serverMarkup = useServerMarkup();
@@ -349,7 +351,7 @@ function TaskPage({
   if (view.availability === "not-found" || view.availability === "no-access")
     return <MissingTask view={view} />;
   if (view.stepUp && view.approvalStepUp) return <ApprovalStepUp view={view} />;
-  const action = currentAction(view);
+  const action = currentAction(view, t);
   const receipt = view.historyRequest ? undefined : decisionReceipt(view);
   const readOnlyWaiting = !receipt ? readOnlyRequest(view) : undefined;
   const readOnlyPanelWaiting =

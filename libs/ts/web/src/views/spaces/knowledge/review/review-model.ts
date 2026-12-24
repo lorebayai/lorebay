@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import type { Entry, Folder, KnowledgeFolderOption } from "../library/model";
@@ -58,6 +59,8 @@ export interface ReviewChange {
   stepUp?: { href?: string };
   /** This server offers no way to approve the change. */
   unapprovable?: boolean;
+  /** Pending, and the reader gets no approve decision for it. */
+  noApproveDecision?: boolean;
 }
 
 export interface ReviewProposal {
@@ -89,6 +92,25 @@ export interface ReviewProposal {
   };
   /** Withdrawal details when the request or every proposal in it was withdrawn. */
   withdrawal?: ProposalWithdrawal;
+}
+
+/** Names what is left to decide: a batch's own title counts its decided changes too. */
+export function leftToDecide(
+  t: Translate,
+  proposal: ReviewProposal,
+  left: readonly ReviewChange[],
+  one: string,
+) {
+  const approvable = left.filter((change) => !change.noApproveDecision);
+  // A reader who can only decline still needs a count of what is open.
+  const counted = approvable.length ? approvable : left;
+  const batch = proposal.changes.length > 1;
+  if (batch && counted.length > 1)
+    return t("web.knowledge.proposedChanges", { count: counted.length });
+  return t("web.knowledge.changeTo", {
+    count: one,
+    title: (batch && counted[0]?.title) || proposal.title,
+  });
 }
 
 export function reversalApplies(

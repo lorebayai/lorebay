@@ -12,6 +12,7 @@ import {
 } from "../../primitives/dialog";
 import { IconButton } from "../../primitives/icon-button";
 import { Button } from "../../primitives/button";
+import { CopyButton } from "../../primitives/copy-button";
 import { Tile } from "../../primitives/tile";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { HarnessLogo } from "../agents/harness-logo";
@@ -160,7 +161,12 @@ export function WaitingExample({
             ) : (
               request.short
             ),
-          heading: settled ? "Answered" : undefined,
+          heading: settled
+            ? "Answered"
+            : copy
+              ? "Continue in chat"
+              : "Waiting on you",
+          offer: copy,
           settled,
           openLabel: settled
             ? "View decision"
@@ -174,6 +180,14 @@ export function WaitingExample({
           subtitle,
           actions: settled ? (
             <p role="status">Answered Dec 12</p>
+          ) : copy ? (
+            <CopyButton
+              variant="primary"
+              text={`Finish ${request.short}, then stop.`}
+              label={`Copy a prompt for ${name}`}
+              copiedLabel="Copied"
+              failureAnnouncement=""
+            />
           ) : (
             <>
               <Button

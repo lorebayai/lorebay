@@ -6,8 +6,9 @@ The Review screen's text wireframes, one state per heading. [Knowledge screens](
 ## Review view
 
 The space's open changes grouped by batch or folder. Waiting on you
-comes first, then You can also decide and From your agents. Other open
-changes appear as a count. Ages are in words, with a count bar on a
+comes first, then You can also decide and From your agents, which holds
+what the reader or their own agent proposed, for an owner or admin too.
+Other open changes appear as a count. Ages are in words, with a count bar on a
 phone. Opening a row puts its review in the pane.
 
 Stories in Storybook

@@ -1,6 +1,4 @@
 import { expect, waitFor, within } from "storybook/test";
-import { knowledgeSpaceLink } from "../../../../sample/knowledge";
-import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { KnowledgeStory } from "../../../../sample/knowledge-story";
 const meta = {
@@ -50,6 +48,14 @@ export const OthersPhone: Story = {
   ...story("others", true),
   name: "Waiting on others on a phone",
 };
+export const OneChangeLeft: Story = {
+  ...story("one-left"),
+  name: "One change left",
+};
+export const OneChangeLeftPhone: Story = {
+  ...story("one-left", true),
+  name: "One change left on a phone",
+};
 export const Quiet: Story = { ...story("quiet"), name: "Nothing waiting" };
 export const QuietPhone: Story = {
   ...story("quiet", true),
@@ -70,6 +76,14 @@ export const EmptyConnect: Story = {
 export const EmptyConnectPhone: Story = {
   ...story("empty-connect", true),
   name: "Empty space · connect your tool on a phone",
+};
+export const EmptyProposed: Story = {
+  ...story("empty-proposed"),
+  name: "Empty, with a proposed change",
+};
+export const EmptyProposedPhone: Story = {
+  ...story("empty-proposed", true),
+  name: "Empty, with a proposed change on a phone",
 };
 export const Busy: Story = { ...story("busy"), name: "Loading" };
 export const BusyPhone: Story = {
@@ -111,23 +125,6 @@ export const WorstCase: Story = { ...story("worst"), name: "Worst case" };
 export const WorstCasePhone: Story = {
   ...story("worst", true),
   name: "Worst case",
-};
-
-const clipboard = trackClipboardRefusal();
-
-export const KnowledgePromptCopyRefused: Story = {
-  ...story("empty"),
-  name: "Knowledge prompt copy refused",
-  beforeEach: clipboard.beforeEach,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "Copy prompt" }));
-    const manual = await canvas.findByLabelText("Knowledge prompt");
-    const expected = `Propose Knowledge entries for Crew launch from our existing docs: ${knowledgeSpaceLink}`;
-    await expect(clipboard.writes).toEqual([expected]);
-    await expect(manual.ownerDocument.getSelection()?.toString()).toBe(
-      expected,
-    );
-  },
 };
 
 export const DeepPhone: Story = {

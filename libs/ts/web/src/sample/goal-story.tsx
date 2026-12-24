@@ -754,6 +754,7 @@ function GoalRecordStory({
       : "Decline this proposal";
     waiting = {
       id: waitingForm,
+      heading: "Waiting on you",
       title,
       short: title,
       openLabel: "Review",
@@ -861,6 +862,7 @@ function GoalRecordStory({
       };
       waiting = {
         id: "confirmation",
+        heading: "Waiting on you",
         title: "You said not yet",
         short: "You said not yet",
         openLabel: "Check again",
@@ -899,6 +901,7 @@ function GoalRecordStory({
   } else if (currentState === "proposed") {
     waiting = {
       id: "proposal",
+      heading: "Waiting on you",
       title: "Make this a goal?",
       detail: "Outcome, checks and budget are below.",
       short: "Proposed goal",
@@ -976,6 +979,7 @@ function GoalRecordStory({
       : "Copy a prompt for your agent";
     waiting = {
       id: "prompt",
+      heading: "Waiting on you",
       title,
       short: title,
       openLabel: noTools ? "Connect tool" : promptLabel,
