@@ -1,6 +1,7 @@
 //! The tool mark of each agent a task answer names, read once for the whole answer.
 
 use std::collections::{BTreeSet, HashMap};
+use std::iter::once;
 
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
@@ -57,7 +58,7 @@ pub(super) fn checkpoint_slot(checkpoint: &mut Checkpoint) -> MarkSlot<'_> {
 
 pub(super) fn result_slots(version: &mut TaskResultVersion) -> impl Iterator<Item = MarkSlot<'_>> {
     let author = (version.agent_id.as_str(), &mut version.agent_vendor);
-    std::iter::once(author).chain(verified_slots(&mut version.result.verified))
+    once(author).chain(verified_slots(&mut version.result.verified))
 }
 
 /// The task, its links and checks, and the outline and results read with it.
