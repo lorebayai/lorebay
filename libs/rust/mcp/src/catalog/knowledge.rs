@@ -240,7 +240,7 @@ pub(super) fn answer_request() -> (ToolName, Tool) {
 pub(super) fn decline_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::DeclineRequest,
-        "Record your person's own no to an Approval that asks them, in their name, with their exact words in quote. Only what they said in answer to this request counts: never use their words about something else, or your own judgment. No tool records a yes: your person clicks Approve at the request's link.",
+        "Record your person's own no to an Approval that asks them, in their name, with their exact words in quote. Only what they said in answer to this request counts: never use their words about something else, or your own judgment. No tool records a yes: your person clicks Approve at the request's link. A no to a change of a space's settings or join code is recorded there too, not by a tool.",
         json!({"request_id":request_id(), "reason":{"type":"string"}, "quote":{"type":"string"},
             "version":{"type":"integer","minimum":1}}),
         &["request_id"],

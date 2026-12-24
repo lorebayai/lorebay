@@ -403,6 +403,7 @@ fn build_open_facts(
         space_id: row.space_id,
         relayable: matches!(row.kind.as_str(), "knowledge" | "question" | "approval")
             && row.host_kind.is_none()
+            && row.operation.is_none()
             && row.space_id.is_some(),
         asker_agent_id: row.requester_agent_id,
         asker_person_id: row.requested_by,

@@ -386,7 +386,8 @@ them the link from `say`. If they say yes in chat, thank them and give the link
 again; don't act, don't ask a second time, and don't try the CLI or the API.
 When they say they clicked, read it once with `get_request`, and act only if it
 reads approved. If they say no, record it with `decline_request` in their
-words. A Question or a review of your work is different: their words in chat
+words; a no to a space's settings or join code is theirs to record, at that
+link. A Question or a review of your work is different: their words in chat
 count, and you record them. Never ask permission for an action as a Question; a
 yes to one approves nothing.
 

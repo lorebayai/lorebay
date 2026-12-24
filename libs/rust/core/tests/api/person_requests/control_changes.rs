@@ -9,8 +9,8 @@ use lorebay_core::{
     EntitlementsCapabilities, Event, FreedBytes, LibraryState, Limit, LimitSubject, NewSpace,
     PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
     Preview, Refusal, RefusalKind, RemovalConfirmation, RequestApproval, RequestDecline,
-    SpaceChanges, SpaceError, SpaceInputError, SpaceRole, SpaceVisibility, StorageOrigin, StoreAsk,
-    TenantKind, WriteAsk, WriteOperation, WriteSubject, agent_join_code,
+    RequestNotificationRead, SpaceChanges, SpaceError, SpaceInputError, SpaceRole, SpaceVisibility,
+    StorageOrigin, StoreAsk, TenantKind, WriteAsk, WriteOperation, WriteSubject, agent_join_code,
     approve_request_in_namespace, archive_space, ask_approval, ask_control_operation,
     change_agent_member_role, change_space, create_space, decline_request, end_agent_work,
     list_arrivals, list_person_requests, read_person_request_by_id, read_space, remove_agent,
@@ -526,6 +526,28 @@ async fn resolves_held(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(open_requests(fixture).await?, [None]);
     assert_resolved(&approve(&fixture.state, &person, &id).await?);
     assert_eq!(space_changes(fixture, 1).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn control_approval_notice_offers_no_answer_in_chat() {
+    with_postgres(async |fixture| offers_no_chat(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| offers_no_chat(fixture).await.unwrap()).await;
+}
+
+async fn offers_no_chat(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let id = Uuid::parse_str(&ask_change(fixture, &fixture.agent, json!({"name": "Crew"})).await?)?;
+    let tenant = Uuid::parse_str(&fixture.person.tenant_id)?;
+    let person = Uuid::parse_str(fixture.person.person_id())?;
+    let base = "https://lorebay.example";
+    let read =
+        lorebay_core::request_notifications_in(&fixture.database, base, tenant, person, &[id])
+            .await?;
+    let Some(RequestNotificationRead::Open(facts)) = read.get(&id) else {
+        panic!("{read:?}");
+    };
+    assert!(!facts.relayable);
     Ok(())
 }
 
