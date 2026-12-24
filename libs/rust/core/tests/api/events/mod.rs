@@ -38,8 +38,8 @@ use uuid::Uuid;
 
 use self::harness::{
     CommitPause, CommitResult, Effect, EventsDatabase, KIND, Recorder, append,
-    await_committed_events, event, on_both_backends, register, run, run_job, start, start_at,
-    start_observed, start_observed_with, wait_effects,
+    await_committed_events, backlog_event, event, on_both_backends, register, run, run_job, start,
+    start_at, start_observed, start_observed_with, wait_effects,
 };
 
 use super::agent_file_stores::support::StoresRecorded;
@@ -1390,7 +1390,7 @@ async fn backlog_skip_resyncs_all_when_one_scope_exceeds_candidate_budget() {
         register(db, handler.clone()).await;
         let log = empty_log();
         let aged = now - TimeDelta::seconds(2);
-        let backlog: Vec<_> = (0..4_097).map(|_| event(KIND, aged)).collect();
+        let backlog: Vec<_> = (0..4_097).map(|_| backlog_event(KIND, aged)).collect();
         for batch in backlog.chunks(100) {
             append(&db.database, &log, batch).await.unwrap();
         }
@@ -1430,7 +1430,7 @@ async fn backlog_skip_resyncs_all_when_one_scope_exceeds_candidate_budget() {
 async fn backlog_skip_resyncs_scopes_from_unhandled_kinds_after_takeover() {
     on_both_backends(async |db| {
         let now = Utc::now();
-        let mut ignored = event("task.unhandled", now - TimeDelta::seconds(2));
+        let mut ignored = backlog_event("task.unhandled", now - TimeDelta::seconds(2));
         ignored.refs.space_id = Some(Uuid::now_v7());
         let scope = (ignored.tenant_id.unwrap(), ignored.refs.space_id);
         let pause = Arc::new(CommitPause::new(CommitResult::Fail));

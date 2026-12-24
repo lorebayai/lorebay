@@ -19,7 +19,7 @@ use lorebay_core::{
 };
 use lorebay_database::Database;
 use lorebay_live::{
-    DisplayRevisions, EndReason, Frame, Hub, InProcessLiveBus, LiveStream, LiveViewScope,
+    Config, DisplayRevisions, EndReason, Frame, Hub, InProcessLiveBus, LiveStream, LiveViewScope,
     PageScope, QUEUE_LIMIT, ScopeCheck, StreamPresence, StreamScopes,
 };
 use sea_orm::DatabaseTransaction;
@@ -30,7 +30,7 @@ use tokio::time::{Instant, advance, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::helpers::{AllowAll, WAIT, message, next_frame, sse_event, sse_frame};
+use super::helpers::{AllowAll, WAIT, assert_no_frame, message, next_frame, sse_event, sse_frame};
 
 #[tokio::test(start_paused = true)]
 async fn hub_recovers_missed_display_write_without_repeating_a_delivered_hint() -> Result<()> {
@@ -45,6 +45,7 @@ async fn hub_recovers_missed_display_write_without_repeating_a_delivered_hint() 
         EventWake::default(),
         stop.clone(),
         revisions.clone(),
+        &Config::default(),
     )
     .await?;
     let account = Uuid::now_v7();
@@ -53,10 +54,9 @@ async fn hub_recovers_missed_display_write_without_repeating_a_delivered_hint() 
         .initial_display_revision(8)
         .build();
     let mut existing = hub.open(scopes, Arc::new(AllowAll), expiry());
-    assert_eq!(
-        next_frame(&mut existing).await,
-        Frame::Resync(Some(vec![PageScope::Person]))
-    );
+    advance(Duration::from_secs(5)).await;
+    revisions.polled.notified().await;
+    assert_no_frame(&mut existing).await;
     revisions.value.store(9, Ordering::Release);
     let scope = Scope::Account {
         account_id: account,
@@ -87,10 +87,7 @@ async fn hub_recovers_missed_display_write_without_repeating_a_delivered_hint() 
         Frame::Resync(Some(vec![PageScope::Person]))
     );
     assert_timer(connected, Duration::from_secs(5));
-    assert_eq!(
-        next_frame(&mut fresh).await,
-        Frame::Resync(Some(vec![PageScope::Person]))
-    );
+    assert_no_frame(&mut fresh).await;
     assert_delayed_inbox(&bus, &mut existing, account).await?;
     stop.cancel();
     Ok(())
@@ -157,6 +154,89 @@ impl DisplayRevisions for TestRevisions {
         self.polled.notify_one();
         ready(Ok(accounts.iter().map(|&id| (id, revision)).collect())).boxed()
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn open_replays_hint_heard_since_page_was_read() -> Result<()> {
+    let bus = Arc::new(SignalBus::new());
+    let wake = EventWake::default();
+    let hub = Hub::start(bus.clone(), wake.clone(), CancellationToken::new()).await?;
+    let tenant = Uuid::now_v7();
+    let space = Uuid::now_v7();
+    advance(Duration::from_secs(10)).await;
+    let feed = hint(space_scope(tenant, space), "feed");
+    bus.send(LiveMessage::Hints(vec![feed]))?;
+    bus_barrier(bus.as_ref(), &wake).await?;
+    advance(Duration::from_secs(3)).await;
+
+    let scopes = StreamScopes::builder()
+        .account_id(Uuid::now_v7())
+        .tenant_id(tenant)
+        .space_id(space)
+        .read_age(Some(Duration::from_secs(4)))
+        .build();
+    let mut page = hub.open(scopes, Arc::new(AllowAll), expiry());
+
+    assert_eq!(
+        next_frame(&mut page).await,
+        Frame::Hints(vec![named(PageScope::Space, "feed")])
+    );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn open_sends_nothing_when_page_was_read_after_last_hint() -> Result<()> {
+    let bus = Arc::new(SignalBus::new());
+    let wake = EventWake::default();
+    let hub = Hub::start(bus.clone(), wake.clone(), CancellationToken::new()).await?;
+    let account = Uuid::now_v7();
+    advance(Duration::from_secs(10)).await;
+    let inbox = hint(
+        Scope::Account {
+            account_id: account,
+        },
+        "inbox",
+    );
+    bus.send(LiveMessage::Hints(vec![inbox]))?;
+    bus_barrier(bus.as_ref(), &wake).await?;
+    advance(Duration::from_secs(5)).await;
+
+    let scopes = StreamScopes::builder()
+        .account_id(account)
+        .initial_display_revision(3)
+        .read_age(Some(Duration::from_secs(1)))
+        .build();
+    let (check, mut calls) = check_calls();
+    let mut page = hub.open(scopes, check, expiry());
+    check_call(&mut calls).await?.answer(Ok(vec![true]))?;
+    yield_now().await;
+
+    assert!(page.next().now_or_never().is_none());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn open_resyncs_when_page_was_read_before_what_hub_remembers() -> Result<()> {
+    let bus = Arc::new(SignalBus::new());
+    let wake = EventWake::default();
+    let hub = Hub::start(bus.clone(), wake.clone(), CancellationToken::new()).await?;
+    let scopes = StreamScopes::builder()
+        .account_id(Uuid::now_v7())
+        .read_age(Some(Duration::from_secs(1)))
+        .build();
+    let resync = Frame::Resync(Some(vec![PageScope::Person]));
+
+    let mut before_start = hub.open(scopes.clone(), Arc::new(AllowAll), expiry());
+    assert_eq!(next_frame(&mut before_start).await, resync);
+
+    advance(Duration::from_secs(10)).await;
+    bus.send(LiveMessage::Resync(Resync::All))?;
+    bus_barrier(bus.as_ref(), &wake).await?;
+    // The read's age and the 2 s margin reach exactly back to the resync.
+    advance(Duration::from_secs(3)).await;
+    let mut at_resync = hub.open(scopes, Arc::new(AllowAll), expiry());
+    assert_eq!(next_frame(&mut at_resync).await, resync);
+    Ok(())
 }
 
 #[tokio::test(start_paused = true)]

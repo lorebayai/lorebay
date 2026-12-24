@@ -86,6 +86,8 @@ pub(crate) struct Queue {
     hints: VecDeque<PendingHint>,
     display_revision: i64,
     recovery_revision: i64,
+    // Where the poll starts: the replay covers what changed before the stream sampled it.
+    sampled_revision: i64,
     next_resync: Option<Instant>,
     overflowed: bool,
     presence_required: PresenceGenerations,
@@ -204,8 +206,9 @@ impl Queue {
     }
 
     pub(crate) fn recover_display_revision(&mut self, revision: i64) -> bool {
+        let covered = self.display_revision.max(self.recovery_revision);
         if self.end.is_some()
-            || revision <= self.display_revision.max(self.recovery_revision)
+            || revision <= covered.max(self.sampled_revision)
             || self.hints.iter().any(|hint| {
                 hint.display_revision
                     .is_some_and(|pending| pending >= revision)
@@ -339,7 +342,7 @@ impl Queue {
     }
 
     fn new(scopes: BTreeMap<PageScope, Scope>, display_revision: i64) -> Self {
-        let mut queue = Self {
+        Self {
             access: BTreeSet::new(),
             denied: BTreeSet::new(),
             end: None,
@@ -359,6 +362,7 @@ impl Queue {
             hints: VecDeque::new(),
             display_revision: 0,
             recovery_revision: 0,
+            sampled_revision: display_revision,
             next_resync: None,
             overflowed: false,
             presence_required: PresenceGenerations::default(),
@@ -367,10 +371,7 @@ impl Queue {
             resync: BTreeSet::new(),
             resync_ready: BTreeSet::new(),
             retry_at: None,
-        };
-        // The page can have read its state before the stream sampled this revision.
-        queue.recover_display_revision(display_revision);
-        queue
+        }
     }
 
     fn push_hint(&mut self, hint: &Hint, resync: bool, revision: Option<i64>) {

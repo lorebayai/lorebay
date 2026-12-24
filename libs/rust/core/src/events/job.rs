@@ -554,7 +554,7 @@ impl ConsumerRun<'_> {
     fn should_skip(&self, first: &Event) -> bool {
         self.handler.skip_after().is_some_and(|limit| {
             self.now()
-                .signed_duration_since(first.occurred_at)
+                .signed_duration_since(written_at(first))
                 .to_std()
                 .is_ok_and(|age| age > limit)
         })
@@ -771,4 +771,16 @@ fn log_handler(consumer: &dyn ChangeConsumer) -> Result<&dyn LogHandler, EventEr
 
 fn missing_fan_out(id: Uuid) -> EventError {
     DbErr::RecordNotFound(format!("pending fan-out event {id} is missing")).into()
+}
+
+/// A deadline's event records when the deadline passed; only its UUIDv7 ID says when it was written.
+fn written_at(event: &Event) -> DateTime<Utc> {
+    event
+        .id
+        .get_timestamp()
+        .and_then(|time| {
+            let (seconds, nanos) = time.to_unix();
+            DateTime::from_timestamp(i64::try_from(seconds).ok()?, nanos)
+        })
+        .unwrap_or(event.occurred_at)
 }
