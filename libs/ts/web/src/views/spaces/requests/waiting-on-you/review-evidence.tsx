@@ -758,18 +758,6 @@ export function KnowledgeProposal({
                 )}
               </p>
             )}
-            {tooLarge && !!proposal.previousBody && (
-              <EvidenceSection
-                {...section}
-                label="Version in force when proposed"
-              >
-                <MarkdownView
-                  markdown={proposal.previousBody}
-                  headingLevel={sub}
-                  variant="compact"
-                />
-              </EvidenceSection>
-            )}
             <section aria-label="Entry after approval" className={css.preview}>
               <Sub className={css.previewTitle}>Preview as approved</Sub>
               {entry ? (
@@ -831,6 +819,19 @@ export function KnowledgeProposal({
           ) : (
             <LargeText what="This text" {...entry.body.too_large} />
           ))}
+        {tooLarge && !!proposal.previousBody && (
+          <EvidenceSection
+            {...section}
+            label="Version in force when proposed"
+            defaultOpen
+          >
+            <MarkdownView
+              markdown={proposal.previousBody}
+              headingLevel={sub}
+              variant="compact"
+            />
+          </EvidenceSection>
+        )}
         {!!spacing.length && <TextLines lines={spacing} />}
         {before && body && (
           <DiffView

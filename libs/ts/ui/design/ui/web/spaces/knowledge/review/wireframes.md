@@ -51,8 +51,8 @@ similar entries, the full placement and the preview as approved. Where the
 page offers Approve all, it unlocks when the applicable changes are viewed.
 A Contributor's own party's changes offer Decline. A Rule change that can't
 be approved says so beside Decline. A Rule approval shows the whole
-difference of the revision at the step-up confirmation. Comments in the
-header opens the proposal's
+difference of the revision at the step-up confirmation. Comments, below a
+single change or a batch's rationale, opens the proposal's
 [Comments](../../../shell/comments/wireframes.md#comments-on-a-proposal).
 
 Stories in Storybook

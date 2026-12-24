@@ -1186,7 +1186,7 @@ export function FocusedReview({
       {notices}
       {outcome && <OutcomeLine outcome={outcome} />}
       {!single && rationale}
-      {commentsLauncher}
+      {(!single || pending.length === 0) && commentsLauncher}
     </header>
   );
   const textChanges = (change: Change) =>
@@ -1387,7 +1387,7 @@ export function FocusedReview({
           {secondLine(phoneChange)}
           {notices}
           {outcome && <OutcomeLine outcome={outcome} />}
-          {commentsLauncher}
+          {reviewComplete && commentsLauncher}
         </header>
         <ChangeEvidence
           context={context}
@@ -1403,6 +1403,7 @@ export function FocusedReview({
           links={links}
           onViewed={markViewed}
         />
+        {!reviewComplete && commentsLauncher}
         {!single && form && !commentsSheet && (
           <ReviewChangeActions change={phoneChange} {...actions} />
         )}
@@ -1436,10 +1437,7 @@ export function FocusedReview({
       <>
         {header}
         {commentsPanel ? (
-          <>
-            {single && rationale}
-            {commentsPanel}
-          </>
+          rationale
         ) : (
           <article>
             <ChangeEvidence
@@ -1459,6 +1457,8 @@ export function FocusedReview({
             />
           </article>
         )}
+        {pending.length > 0 && commentsLauncher}
+        {commentsPanel}
       </>,
       changeFoot(current),
     );

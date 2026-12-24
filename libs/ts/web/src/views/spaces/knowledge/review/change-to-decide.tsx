@@ -58,7 +58,9 @@ function Facts({
   return (
     <ul className={css.facts} role="list">
       {lines.map((line, index) => (
-        <li key={index}>{line}</li>
+        <li dir={typeof line === "string" ? "auto" : undefined} key={index}>
+          {line}
+        </li>
       ))}
     </ul>
   );

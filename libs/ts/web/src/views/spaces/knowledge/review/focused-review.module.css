@@ -139,11 +139,12 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   font-variant-numeric: tabular-nums;
+  text-wrap: balance;
 }
 
+/* A box would let the dot after it start a line. */
 .second .byline {
-  display: inline-flex;
-  vertical-align: middle;
+  display: contents;
   font: inherit;
 }
 
