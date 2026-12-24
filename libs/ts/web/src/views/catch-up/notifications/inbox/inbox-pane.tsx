@@ -1,5 +1,5 @@
 import { PhonePane } from "@lorebay/ui/request-pane";
-import type { ReactNode, RefObject } from "react";
+import { useLayoutEffect, type ReactNode, type RefObject } from "react";
 import css from "./inbox-view.module.css";
 
 export function InboxPane({
@@ -21,6 +21,13 @@ export function InboxPane({
   onClose: () => void;
   children: ReactNode;
 }) {
+  useLayoutEffect(() => {
+    // CSS can't tell where the pane starts: the frame and notices above it vary.
+    const pane = detail.current;
+    if (phone || !pane?.parentElement) return;
+    const top = pane.parentElement.getBoundingClientRect().top + window.scrollY;
+    pane.style.setProperty("--pane-start", `${String(top)}px`);
+  });
   if (!phone)
     return (
       <div ref={detail} className={css.pane}>
