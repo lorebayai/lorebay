@@ -8,6 +8,7 @@ use crate::helpers::{
 };
 
 use super::helpers::{SPACE, create, read, setup, space_member, tasks_path};
+use crate::space_members::person_id;
 
 #[tokio::test]
 async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
@@ -17,12 +18,15 @@ async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
     let other = authorize_for(&server, &bob, "Bob agent").await;
     create(&server, &other, SPACE, "Historical task").await;
     create(&server, &agent, SPACE, "Alice task").await;
+    let bob_id = person_id(&server, &person, "bob").await;
     space_member(&server, &person, Method::DELETE, "").await;
     assert_keys(&server, &agent, &[("person", "bob")], &[1]).await;
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
     let person = server.tokens().await;
     assert_keys(&server, &person, &[("person", "bob")], &[1]).await;
+    let by_id = [("person", bob_id.as_str().unwrap())];
+    assert_keys(&server, &person, &by_id, &[1]).await;
     let page = list_page(&server, &person, &tasks_path(), &[("person", "bob")]).await;
     assert_eq!(page["items"][0]["person"], "bob");
     assert_eq!(page["items"][0]["agent_name"], "Bob agent");

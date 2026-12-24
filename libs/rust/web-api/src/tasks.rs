@@ -516,6 +516,7 @@ pub(crate) struct NamespaceTaskPath {
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ListTasksQuery {
+    /// A person's ID or username.
     person: Option<String>,
     agent: Option<String>,
     /// A goal's key or ID, or `unfiled`.

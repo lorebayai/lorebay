@@ -27,7 +27,7 @@ use super::live::{can_read_live_task, readable_live_tasks};
 use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
-use super::people::{people_names, person_by_username};
+use super::people::{people_names, person_by_id, person_by_username};
 use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::space_access::{
     READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
@@ -55,7 +55,9 @@ use super::{
     TaskKeyword, TaskKnowledgeLink, TaskLink, TaskPassageError, TaskResult, TaskResultInput,
     TaskResultVersion, TaskState, TaskTextError, TaskTitle,
 };
-use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
+use crate::domain::stored::{
+    require_stored_id, stored_id, stored_time, valid_wire_time, wire_time,
+};
 use crate::entity::{
     space, space_agent_file as agent_file, space_checkpoint as checkpoint, space_goal,
     space_person_request, space_task as task, space_task_result, space_task_verdict,
@@ -2369,12 +2371,16 @@ pub(super) async fn filter_person_id(
     caller: &Caller,
     filters: &TaskFilters,
 ) -> Result<Option<Option<String>>, TaskError> {
-    let Some(name) = filters.person.as_deref() else {
+    let Some(named) = filters.person.as_deref() else {
         return Ok(Some(None));
     };
-    let person = person_by_username(handle.transaction(), &caller.tenant_id, name)
-        .await
-        .map_err(SpaceAccessError::from)?;
+    let (transaction, tenant) = (handle.transaction(), &caller.tenant_id);
+    let person = if stored_id(named).is_some() {
+        person_by_id(transaction, tenant, named).await
+    } else {
+        person_by_username(transaction, tenant, named).await
+    }
+    .map_err(SpaceAccessError::from)?;
     Ok(person.map(|person| Some(person.id)))
 }
 
