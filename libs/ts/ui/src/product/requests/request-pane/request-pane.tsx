@@ -80,6 +80,7 @@ export type PhonePaneProps = {
   headerStatus?: ReactNode;
   bodyRef?: Ref<HTMLDivElement>;
   initialFocus?: DialogContentProps["initialFocus"];
+  finalFocus?: DialogContentProps["finalFocus"];
 };
 
 export function PhonePane({
@@ -92,6 +93,7 @@ export function PhonePane({
   headerStatus,
   bodyRef,
   initialFocus = "content",
+  finalFocus,
 }: PhonePaneProps) {
   return (
     <Dialog
@@ -105,6 +107,7 @@ export function PhonePane({
       <DialogContent
         className={styles.phoneDecision}
         initialFocus={initialFocus}
+        finalFocus={finalFocus}
         data-request-phone-pane=""
       >
         <VisuallyHidden render={<DialogTitle />}>{title}</VisuallyHidden>

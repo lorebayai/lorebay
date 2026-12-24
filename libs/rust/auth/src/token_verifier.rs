@@ -24,7 +24,7 @@ use crate::repository::session::SessionRepository;
 pub trait TokenVerifier: Send + Sync {
     fn capabilities(&self) -> TokenVerifierCapabilities;
 
-    /// Returns `Ok(Some)` with the verified account, session, method, audiences and bound tenant for a live token, `Ok(None)` for any other token, or `Err` carrying `CallerError::AccountDeleted`, `CallerError::CliSignInEnded`, `CallerError::SessionEnded`, `TenantError`, or a dependency failure.
+    /// Returns `Ok(Some)` with the verified account, session, method, audiences and bound tenant for a live token, `Ok(None)` for any other token, or `Err` carrying `CallerError::AccountDeleted`, `CallerError::AgentSignInEnded`, `CallerError::AgentSponsorDeparted`, `CallerError::CliSignInEnded`, `CallerError::SessionEnded`, `TenantError`, or a dependency failure.
     fn verify<'a>(&'a self, bearer: &'a Secret<String>) -> BoxFuture<'a, Result<Option<Verified>>>;
 }
 

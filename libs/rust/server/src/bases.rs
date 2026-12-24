@@ -2,7 +2,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use axum::http::Uri;
 use axum::http::uri::Authority;
-use lorebay_config::SectionsError;
+use lorebay_config::{Checks, Group, SectionsError};
 use lorebay_types::{Bases, is_reserved};
 use url::{Host, Url};
 
@@ -11,52 +11,94 @@ use crate::discovery::DISCOVERY_PATH;
 use crate::refusals::overlapping;
 
 pub(crate) fn resolve(config: &BasesConfig) -> Result<Bases, SectionsError> {
-    let web = parse(config.web.as_deref().unwrap_or(DEFAULT_WEB), "web")?;
-    let origin = web.origin().ascii_serialization();
-    let api = parse(
-        config.api.as_deref().unwrap_or(&format!("{origin}/api")),
-        "api",
-    )?;
-    let mcp = parse(
-        config.mcp.as_deref().unwrap_or(&format!("{origin}/mcp")),
-        "mcp",
-    )?;
-    let previews = config
-        .previews
-        .as_deref()
-        .map(|value| parse(value, "previews"))
-        .transpose()?;
+    let mut checks = Checks::new(Vec::new());
+    let bases = check(config, &mut checks.root().group("bases"));
+    checks.finish()?;
+    bases.ok_or_else(|| SectionsError::Invalid {
+        key: "bases".into(),
+        reason: "invalid bases configuration".into(),
+    })
+}
+
+pub(crate) fn check(config: &BasesConfig, group: &mut Group<'_>) -> Option<Bases> {
+    let web = parse_field(config.web.as_deref().unwrap_or(DEFAULT_WEB), "web", group);
+    let api = match config.api.as_deref() {
+        Some(value) => parse_field(value, "api", group),
+        None => web.as_ref().and_then(|web| {
+            parse_field(
+                &format!("{}/api", web.origin().ascii_serialization()),
+                "api",
+                group,
+            )
+        }),
+    };
+    let mcp = match config.mcp.as_deref() {
+        Some(value) => parse_field(value, "mcp", group),
+        None => web.as_ref().and_then(|web| {
+            parse_field(
+                &format!("{}/mcp", web.origin().ascii_serialization()),
+                "mcp",
+                group,
+            )
+        }),
+    };
+    let previews = match config.previews.as_deref() {
+        Some(value) => parse_field(value, "previews", group).map(Some),
+        None => Some(None),
+    };
+    let (Some(web), Some(api), Some(mcp), Some(previews)) = (web, api, mcp, previews) else {
+        return None;
+    };
     let bases = [
         ("web", Some(&web)),
         ("api", Some(&api)),
         ("mcp", Some(&mcp)),
         ("previews", previews.as_ref()),
     ];
+    check_overlaps(&bases, group);
+    check_native_paths(&bases, &web, config.previews.is_none(), group);
+    Some(
+        Bases::builder()
+            .web(web)
+            .api(api)
+            .mcp(mcp)
+            .previews(previews)
+            .build(),
+    )
+}
+
+fn check_overlaps(bases: &[(&str, Option<&Url>)], group: &mut Group<'_>) {
+    let mut previews_refused = false;
     for (index, (first, left)) in bases.iter().enumerate() {
         let Some(left) = left else { continue };
         for (second, right) in &bases[index + 1..] {
             let Some(right) = right else { continue };
             if base_authority(left) == base_authority(right) && left.origin() != right.origin() {
-                return Err(invalid(
+                group.refuse(
                     first,
-                    &format!("origin cannot be distinguished from bases.{second} by its authority"),
-                ));
+                    format!("an origin distinguishable from bases.{second} by its authority"),
+                );
+            }
+            if *second == "previews" && left.origin() == right.origin() {
+                if !previews_refused {
+                    group.refuse(
+                        second,
+                        format!(
+                            "a domain of its own, or unset, because bases.{first} uses this origin"
+                        ),
+                    );
+                    previews_refused = true;
+                }
+                continue;
             }
             if left.origin() == right.origin()
                 && (contains(left.path(), right.path()) || contains(right.path(), left.path()))
                 && !(*first == "web" && left.path() == "/" && right.path() != "/")
             {
-                return Err(invalid(first, &format!("overlaps bases.{second}")));
+                group.refuse(first, format!("a path not overlapping bases.{second}"));
             }
         }
     }
-    check_native_paths(&bases, &web, config.previews.is_none())?;
-    Ok(Bases::builder()
-        .web(web)
-        .api(api)
-        .mcp(mcp)
-        .previews(previews)
-        .build())
 }
 
 /// Segment boundary comparison, including the root's descendants.
@@ -94,11 +136,22 @@ pub(crate) fn join(base: &Url, path: &str) -> String {
     format!("{}{path}", base.path().trim_end_matches('/'))
 }
 
+fn parse_field(value: &str, key: &str, group: &mut Group<'_>) -> Option<Url> {
+    match parse(value) {
+        Ok(url) => Some(url),
+        Err(reason) => {
+            group.refuse(key, reason);
+            None
+        }
+    }
+}
+
 fn check_native_paths(
     bases: &[(&str, Option<&Url>)],
     web: &Url,
     implicit_previews: bool,
-) -> Result<(), SectionsError> {
+    group: &mut Group<'_>,
+) {
     for (key, base) in bases {
         let Some(base) = base else { continue };
         let path = base.path().trim_end_matches('/');
@@ -107,13 +160,13 @@ fn check_native_paths(
                 .iter()
                 .any(|health| overlapping(path, health))
         {
-            return Err(invalid(key, "overlaps root health/readiness routes"));
+            group.refuse(key, "a path not overlapping root health/readiness routes");
         }
         if *key == "mcp" && path == DISCOVERY_PATH {
-            return Err(invalid(
+            group.refuse(
                 key,
-                &format!("overlaps origin discovery route {DISCOVERY_PATH}"),
-            ));
+                format!("a path not overlapping origin discovery route {DISCOVERY_PATH}"),
+            );
         }
         if *key == "web" || base.origin() != web.origin() {
             continue;
@@ -123,25 +176,22 @@ fn check_native_paths(
             .chain(implicit_previews.then_some("/previews"))
         {
             if overlapping(path, &join(web, native)) {
-                return Err(invalid(
+                group.refuse(
                     key,
-                    &format!("overlaps bases.web native route {}", join(web, native)),
-                ));
+                    format!(
+                        "a path not overlapping bases.web native route {}",
+                        join(web, native)
+                    ),
+                );
             }
         }
     }
-    Ok(())
 }
 
-fn parse(value: &str, key: &str) -> Result<Url, SectionsError> {
-    let refused = || {
-        invalid(
-            key,
-            "expected HTTPS or loopback HTTP without credentials, query, fragment, dot segments or encoded separators",
-        )
-    };
-    let mut url = Url::parse(value).map_err(|_| refused())?;
-    let uri = value.parse::<Uri>().map_err(|_| refused())?;
+fn parse(value: &str) -> Result<Url, &'static str> {
+    let refused = "HTTPS or loopback HTTP without credentials, query, fragment, dot segments or encoded separators";
+    let mut url = Url::parse(value).map_err(|_| refused)?;
+    let uri = value.parse::<Uri>().map_err(|_| refused)?;
     let raw_path = uri.path().to_ascii_lowercase();
     let loopback = url.host_str().is_some_and(|host| {
         host == "localhost"
@@ -169,7 +219,7 @@ fn parse(value: &str, key: &str) -> Result<Url, SectionsError> {
             .any(|segment| matches!(segment, "." | ".."))
         || value.contains('\\')
     {
-        return Err(refused());
+        return Err(refused);
     }
     if url.path() != "/"
         && let Some(first) = url
@@ -178,26 +228,23 @@ fn parse(value: &str, key: &str) -> Result<Url, SectionsError> {
             .and_then(|path| path.split('/').next())
         && !is_reserved(first)
     {
-        return Err(invalid(key, "first path segment must be reserved"));
+        return Err("a first path segment that is reserved");
     }
     if url
         .path()
         .split('/')
         .any(|segment| segment.starts_with([':', '*']) || segment.contains(['{', '}']))
     {
-        return Err(invalid(
-            key,
-            "base path segments must be literals without route syntax",
-        ));
+        return Err("literal base path segments without route syntax");
     }
-    check_characters(&url, key)?;
+    check_characters(&url)?;
     let path = format!("{}/", url.path().trim_end_matches('/'));
     url.set_path(&path);
     Ok(url)
 }
 
 // Addresses stand in commands people paste, so a host or path holds no shell character.
-fn check_characters(url: &Url, key: &str) -> Result<(), SectionsError> {
+fn check_characters(url: &Url) -> Result<(), &'static str> {
     let plain = |part: &str| {
         part.chars()
             .all(|c| c.is_ascii_alphanumeric() || "._~-/:[]".contains(c))
@@ -205,17 +252,7 @@ fn check_characters(url: &Url, key: &str) -> Result<(), SectionsError> {
     if url.host_str().is_some_and(plain) && plain(url.path()) {
         return Ok(());
     }
-    Err(invalid(
-        key,
-        "a host or path may hold only letters, digits and . _ ~ - / : [ ]",
-    ))
-}
-
-fn invalid(key: &str, reason: &str) -> SectionsError {
-    SectionsError::Invalid {
-        key: format!("bases.{key}"),
-        reason: reason.into(),
-    }
+    Err("a host or path holding only letters, digits and . _ ~ - / : [ ]")
 }
 
 const DEFAULT_WEB: &str = "http://127.0.0.1:8080";

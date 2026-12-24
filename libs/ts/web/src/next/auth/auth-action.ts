@@ -20,7 +20,8 @@ import type {
 import { call, WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
-import { gate } from "../../server/gate";
+import { gate, withEndedNotice } from "../../server/gate";
+import { forgetRecovery } from "../../server/held-recovery";
 import { safeNext } from "../../server/safe-next";
 import {
   cookieChange,
@@ -65,7 +66,7 @@ export type AuthForm<Value = undefined, Draft = undefined> = (
 export type AuthFlow =
   | { kind: "document"; href: string }
   | { kind: "email_sent" }
-  | { kind: "password_saved" };
+  | { kind: "password_saved"; continueHref: string };
 
 export function formText(form: FormData, name: string) {
   const values = form.getAll(name);
@@ -143,11 +144,11 @@ export async function signedInAddress(
   const target = returnAddress(next);
   // The second-step page can send the username page's own address round again.
   if (target.pathname === usernameAddress(next).pathname) return target;
-  const held = new Map(
-    (await cookies()).getAll().map(({ name, value }) => [name, value]),
-  );
+  // A reset sets its password first; saving it then asks for a missing username.
+  const reset = webAddress(host.bases, routePath("new_password"));
+  if (target.pathname === reset.pathname) return target;
+  const held = new Map(Object.entries(await readCookies()));
   for (const { name, value } of written) held.set(name, value);
-  // An expired cookie stays in the store with an empty value.
   const session = await host.session.read(
     Object.fromEntries([...held].filter(([, value]) => value !== "")),
   );
@@ -193,8 +194,10 @@ export async function authAccess(id: RouteId, signedIn = false) {
   const access = await gate(id);
   if (access.kind === "notice") return false;
   // `gate` answers no viewer for a refused sign-in, which the cookie still holds.
-  if (signedIn && !access.viewer)
-    redirect(signInAddress(await requestAddress()).href);
+  if (signedIn && !access.viewer) {
+    const signIn = signInAddress(await requestAddress());
+    redirect((await withEndedNotice(signIn)).href);
+  }
   return true;
 }
 
@@ -279,10 +282,14 @@ export async function endReplacedSession(
     // The new session already exists even if the old one could not be ended.
     ended = host.session.clear(snapshot);
   }
-  // The old session's recovery goes with it; a new recovery link's cookie is written over this.
+  // The old session's recovery and any held link go with it; a new link's cookies are written over this.
   return {
     ...ended,
-    cookies: [...ended.cookies, cookieChange(recoveryCookie, "", 0)],
+    cookies: [
+      ...ended.cookies,
+      cookieChange(recoveryCookie, "", 0),
+      ...forgetRecovery(snapshot),
+    ],
   };
 }
 
@@ -318,8 +325,12 @@ export async function resendConfirmationEmail(
 
 export async function readCookies(): Promise<SessionCookies> {
   const store = await cookies();
+  // A cookie expired earlier in the request stays in the store with an empty value.
   return Object.fromEntries(
-    store.getAll().map(({ name, value }) => [name, value]),
+    store
+      .getAll()
+      .filter(({ value }) => value !== "")
+      .map(({ name, value }) => [name, value]),
   );
 }
 
@@ -383,8 +394,13 @@ export async function localAuthAction(
       (await signedInAddress(options.signedInNext ?? answer.next)).href,
       RedirectType.replace,
     );
-  if (answer.kind === "password_saved")
-    return { ok: true, value: { kind: "password_saved" } };
+  if (answer.kind === "password_saved") {
+    const next = await signedInAddress(routePath("start"));
+    return {
+      ok: true,
+      value: { kind: "password_saved", continueHref: next.href },
+    };
+  }
   if (answer.page === "oidc" || answer.page === "hosted") {
     const href = documentAddress(answer.address);
     return href

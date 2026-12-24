@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
-/** Where a connected tool can post in spaces it joins. */
-export type PostingChoice = "only_to_you" | "team";
+/** Where a connected tool can post in spaces it joins; `declared_team` is the tool's own answer. */
+export type PostingChoice = "only_to_you" | "team" | "declared_team";
 
 /** The consent page an agent's authorization request opens. */
 export class ConsentPage {
@@ -26,11 +26,18 @@ export class ConsentPage {
       this.page.locator('input[type="radio"][name="posting"]'),
     ).toHaveCount(0);
     // "Only to you" is preselected, with the question folded behind one line.
+    const change = this.page.getByText("Change this.", { exact: true });
+    const shared = posting.getByRole("radio", {
+      name: "In a shared team channel",
+      exact: true,
+    });
     if (postingChoice === "team") {
-      await this.page.getByText("Change this.", { exact: true }).click();
-      await posting
-        .getByRole("radio", { name: "In a shared team channel", exact: true })
-        .check();
+      await change.click();
+      await shared.check();
+    }
+    if (postingChoice === "declared_team") {
+      await expect(shared).toBeChecked();
+      await expect(change).toHaveCount(0);
     }
     await connect.click();
   }

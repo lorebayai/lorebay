@@ -6,6 +6,7 @@ import {
   AccountAuthPanel,
   AccountLink,
   AccountPasswordField,
+  useRefusablePassword,
   AccountProviders,
   AccountTextField,
   NoticeLink,
@@ -31,6 +32,7 @@ export type SignInRefusal =
   | ProviderRefusal
   | { kind: "wrong-credentials"; login?: string }
   | { kind: "unconfirmed-email" }
+  | { kind: "ended" }
   | { kind: "locked"; retryTime: string };
 
 export function signInNotice(
@@ -41,6 +43,11 @@ export function signInNotice(
   resendSentence?: string,
 ): AccountNotice {
   switch (refusal.kind) {
+    case "ended":
+      return {
+        tone: "info",
+        message: "This browser's sign-in ended. Sign in again.",
+      };
     case "wrong-credentials": {
       const identifier = refusal.login?.includes("@") ? "email" : "username";
       return { message: `That ${identifier} and password don't match.` };
@@ -79,6 +86,10 @@ export type SignInViewProps = {
   entry?: AccountEntry;
   providers: readonly AccountProvider[];
   methods: AccountMethods;
+  /** The account store takes no username with a password. */
+  emailOnly?: boolean;
+  /** A new object for each answer that refused the password. */
+  refused?: object;
   initialDraft?: Partial<SignInDraft>;
   errors?: Partial<SignInDraft>;
   refusal?: SignInRefusal;
@@ -108,6 +119,8 @@ export function SignInView({
   entry,
   providers,
   methods,
+  emailOnly,
+  refused,
   initialDraft,
   errors,
   refusal,
@@ -133,12 +146,16 @@ export function SignInView({
 }: SignInViewProps) {
   const id = useId();
   const [login, setLogin] = useState(initialDraft?.login ?? entry?.email ?? "");
-  const [password, setPassword] = useState(initialDraft?.password ?? "");
+  const [password, setPassword] = useRefusablePassword(
+    initialDraft?.password ?? "",
+    refused,
+  );
   const [attemptedLogin, setAttemptedLogin] = useState(login);
   const currentEntry = {
     ...entry,
     email: login.includes("@") ? login : undefined,
   };
+  const takesUsername = methods.password && !emailOnly;
   const cannotSubmit = offline || busy !== undefined;
   const refusalNotice =
     refusal &&
@@ -189,7 +206,9 @@ export function SignInView({
         entry?.returnTo ? "Sign in to open this link" : "Sign in to Lorebay"
       }
       notice={refusalNotice ?? notice}
-      noticeBeforeProviders={!offline && refusal?.kind === "allowlist"}
+      noticeBeforeProviders={
+        !offline && (refusal?.kind === "allowlist" || refusal?.kind === "ended")
+      }
       errors={errors}
       offline={offline}
       busy={busy}
@@ -262,9 +281,9 @@ export function SignInView({
       }
     >
       <AccountTextField
-        label={methods.password ? "Username or email" : "Email"}
+        label={takesUsername ? "Username or email" : "Email"}
         name="login"
-        type={methods.password ? "text" : "email"}
+        type={takesUsername ? "text" : "email"}
         autoComplete="username"
         value={login}
         onChange={setLogin}

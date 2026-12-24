@@ -264,6 +264,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             .version(entry.version)
             .kind(entry.kind.map(Into::into))
             .state(match entry.state {
+                lorebay_core::KnowledgeEntryState::ChangeWaiting => "change_waiting",
                 lorebay_core::KnowledgeEntryState::Proposed => "proposed",
                 lorebay_core::KnowledgeEntryState::InForce => "in_force",
             })

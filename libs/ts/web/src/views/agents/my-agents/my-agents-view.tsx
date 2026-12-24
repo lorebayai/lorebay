@@ -122,7 +122,8 @@ type Empty = {
   createSpaceHref?: string;
   connectHref?: string;
   goalHref?: string;
-  sample?: AgentRecord;
+  /** Connecting their AI, for a person in no space. */
+  connect?: ReactNode;
 };
 export interface MyAgentsViewProps {
   frame: Omit<
@@ -287,7 +288,18 @@ function AgentSetup({
   setupLine?: ReactNode;
   setupCardLine?: ReactNode;
 }) {
-  const sampleHeading = useRef<HTMLHeadingElement>(null);
+  const section = useRef<HTMLElement>(null);
+  const createSpace = empty?.createSpaceHref && !offline && (
+    <Link
+      href={empty.createSpaceHref}
+      onClick={(event) => {
+        if (empty.createSpaceHref)
+          followRouteLink(event, empty.createSpaceHref, onNavigate);
+      }}
+    >
+      {join || empty.connect ? "or create it here" : "Create a space"}
+    </Link>
+  );
   const lined = filled(setupLine);
   if (!lined && viewerOnly && hasSpaces)
     return (
@@ -297,7 +309,12 @@ function AgentSetup({
       </Card>
     );
   return (
-    <section className={styles.setup} aria-label="Set up your agent">
+    <section
+      className={styles.setup}
+      aria-label="Set up your agent"
+      ref={section}
+      tabIndex={-1}
+    >
       {lined ? (
         setupLine
       ) : join &&
@@ -316,7 +333,7 @@ function AgentSetup({
             joinPrompt={join.target.prompt}
             connectHref={empty.connectHref}
             goalHref={empty.goalHref}
-            focusAfterExit={sampleHeading}
+            focusAfterExit={section}
             onConnect={join.onConnect}
             setupCardLine={setupCardLine}
           />
@@ -342,6 +359,11 @@ function AgentSetup({
             setupCardLine={setupCardLine}
           />
         </div>
+      ) : empty?.connect ? (
+        <>
+          {empty.connect}
+          {createSpace}
+        </>
       ) : (
         <Card className={styles.setupCard}>
           <h2>
@@ -361,37 +383,9 @@ function AgentSetup({
                 Set up with your agent
               </Button>
             )}
-            {empty?.createSpaceHref && !offline && (
-              <Link
-                href={empty.createSpaceHref}
-                onClick={(event) => {
-                  if (empty.createSpaceHref)
-                    followRouteLink(event, empty.createSpaceHref, onNavigate);
-                }}
-              >
-                {join ? "or create it here" : "Create a space"}
-              </Link>
-            )}
+            {createSpace}
           </div>
         </Card>
-      )}
-      {empty?.sample && (
-        <div className={styles.sampleSection}>
-          <h2
-            className={styles.sampleHeading}
-            tabIndex={-1}
-            ref={sampleHeading}
-          >
-            Sample
-          </h2>
-          <Card
-            className={[styles.rosterSheet, styles.sampleCard]
-              .filter(Boolean)
-              .join(" ")}
-          >
-            <RosterRow record={empty.sample} phone={phone} />
-          </Card>
-        </div>
       )}
     </section>
   );
@@ -1292,7 +1286,7 @@ export function MyAgentsView({
             phone={phone}
             empty={
               empty && {
-                sample: empty.sample,
+                connect: empty.connect,
                 createSpaceHref: allowedRouteHref(
                   webBase,
                   navigation,

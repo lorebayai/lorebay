@@ -7,7 +7,11 @@ import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { readDiscovery } from "../../server/discovery";
-import { getAcceptedViewer, isDeletedSignIn } from "../../server/gate";
+import {
+  getAcceptedViewer,
+  isDeletedSignIn,
+  withEndedNotice,
+} from "../../server/gate";
 import {
   lostNamespaceMove,
   readNamespaceResolution,
@@ -28,7 +32,9 @@ async function StartPage() {
     const SignedOutHome = host.signedOutHome;
     if (SignedOutHome === undefined || typeof SignedOutHome === "string")
       redirect(
-        SignedOutHome ?? webAddress(host.bases, routePath("sign_in")).href,
+        SignedOutHome ??
+          (await withEndedNotice(webAddress(host.bases, routePath("sign_in"))))
+            .href,
       );
     return <SignedOutHome />;
   }

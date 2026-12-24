@@ -1,6 +1,7 @@
 pub use catch_up::*;
 pub(crate) mod agent_approval_departure;
 mod catch_up;
+pub use account_join_prompt::*;
 pub use agent_departure::*;
 pub use agent_departure_notice::*;
 pub use agent_file_input::*;
@@ -40,6 +41,7 @@ pub use inbox_tasks::*;
 pub use join_prompt_connect::JOIN_PROMPT_TOOLS;
 pub(crate) use knowledge::display_name_or_derived;
 pub use knowledge::*;
+pub use knowledge_diff::*;
 mod knowledge_diff;
 pub use knowledge_error::*;
 pub use knowledge_history::*;
@@ -119,8 +121,8 @@ pub use space_rows_purge::{
 };
 pub(crate) use space_state::{ArchiveRule, archive_rule};
 pub use space_state::{SpaceEntry, open_space};
-pub(crate) use spaces::build_space;
 pub use spaces::*;
+pub(crate) use spaces::{build_space, created_join_waiting};
 pub use task_access::TaskAccessError;
 pub use task_endings::*;
 pub use task_filter::*;
@@ -364,6 +366,7 @@ mod tenants;
 mod time;
 mod waiting_requests;
 
+mod account_join_prompt;
 mod agent_members;
 mod join_prompt_connect;
 

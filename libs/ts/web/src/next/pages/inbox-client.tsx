@@ -69,6 +69,8 @@ import type {
   InboxItem,
   InboxPageData,
 } from "./inbox-data";
+import { ConnectAi } from "./connect-ai-client";
+import type { Connect } from "./connect-ai-data";
 import { GoalConfirmationView } from "../../views/spaces/requests/waiting-on-you/goal-confirmation-view";
 import {
   activityTime,
@@ -362,6 +364,8 @@ export function InboxClient({
   linked,
   actions,
   inboxBanner,
+  inboxEmpty,
+  connect,
   notificationGroups,
 }: {
   scope: InboxScope;
@@ -375,6 +379,9 @@ export function InboxClient({
   addressed?: string;
   linked?: InboxRequest;
   inboxBanner?: ReactNode;
+  /** The server's line under the Connect your AI card. */
+  inboxEmpty?: ReactNode;
+  connect?: Connect;
   notificationGroups: NotificationGroup | null;
   actions: {
     focusInbox: typeof focusInbox;
@@ -1599,6 +1606,14 @@ export function InboxClient({
           })
         : undefined,
   }));
+  // The offer to connect gives way to a request resolved today; what follows a connection stays.
+  const offer = connect?.state.kind === "card";
+  const dayOf = (at: number) =>
+    activityTime(locale, time, (time - at) / 60_000, displayTimeZone).day;
+  const resolvedToday = resolved.some(
+    ({ resolution }) =>
+      resolution && dayOf(Date.parse(resolution.resolved_at)) === dayOf(time),
+  );
   const resolvedRows = resolved.map((row) => {
     const actual = actualRow(row);
     outcomes[row.id] = resolutionOutcome(actual);
@@ -1923,6 +1938,20 @@ export function InboxClient({
         notificationGroups,
       )}
       inboxBanner={inboxBanner}
+      emptyCardIsOffer={offer}
+      emptyCard={
+        connect &&
+        !(offer && resolvedToday) && (
+          <ConnectAi
+            data={connect}
+            webBase={webBase}
+            released={frame.released}
+            phone={phone}
+            route="inbox"
+            line={inboxEmpty}
+          />
+        )
+      }
       order={query.order}
       selected={selectedView}
       status={
