@@ -12,8 +12,11 @@ use lorebay_core::{
 };
 use lorebay_http::KeyedWrite;
 use lorebay_problem::Problem;
-use lorebay_types::Parts;
-use lorebay_web_api::{GrantRequest, IssueItem, OpenedGrant, RenewItem, UploadSlots, WebApiState};
+use lorebay_types::{Bases, Parts};
+use lorebay_web_api::{
+    ClientHints, GrantRequest, IssueItem, LiveSettings, OpenedGrant, RenewItem, UploadSlots,
+    WebApiState,
+};
 use serde_json::Value;
 
 use crate::AppState;
@@ -31,10 +34,12 @@ pub(crate) struct WebApiParts {
     clock: Arc<dyn lorebay_types::Clock>,
     agent_timers: lorebay_auth::AgentSignInTimers,
     preview_grants: PreviewGrants,
+    pub(crate) live_settings: LiveSettings,
 }
 
 impl WebApiParts {
     pub(crate) fn new(parts: &Parts) -> Result<Self> {
+        let bases = parts.get::<Bases>().context("missing Bases")?;
         Ok(Self {
             database: parts
                 .get::<lorebay_database::Database>()
@@ -55,6 +60,7 @@ impl WebApiParts {
                 .get::<lorebay_auth::AgentSignInTimers>()
                 .context("missing AgentSignInTimers")?,
             preview_grants: PreviewGrants::new(parts)?,
+            live_settings: LiveSettings::from_bases(&bases)?,
         })
     }
 }
@@ -146,8 +152,13 @@ impl WebApiState for AppState {
         caller: &'a Caller,
         namespace: &'a str,
         items: &'a [GrantRequest],
+        client_hints: Option<&'a ClientHints>,
     ) -> BoxFuture<'a, Result<Vec<IssueItem>, PreviewError>> {
-        Box::pin(self.web_api.preview_grants.issue(caller, namespace, items))
+        Box::pin(
+            self.web_api
+                .preview_grants
+                .issue(caller, namespace, items, client_hints),
+        )
     }
 
     fn renew_preview_grants<'a>(

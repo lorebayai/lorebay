@@ -194,7 +194,7 @@ async function authorize(scope: InboxScope) {
       "This Inbox is unavailable.",
     );
   const namespace = await call(getNamespace, { namespace: scope.namespace });
-  if (namespace.id !== scope.namespaceId || namespace.slug !== scope.namespace)
+  if (namespace.id !== scope.namespaceId)
     throw new WebApiError(
       404,
       "not_found.generic",
@@ -513,7 +513,6 @@ async function prepareDecision(
       !row.space ||
       !request.space ||
       row.space.id !== request.space.id ||
-      row.space.slug !== request.space.slug ||
       !row.words ||
       !("proposals" in row.words) ||
       !row.words.proposals.some(({ id }) => id === bound.proposal)
@@ -846,18 +845,13 @@ async function prepareReversal(
       update.id !== source.update ||
       update.account ||
       (update.org && update.org.id !== scope.namespaceId) ||
-      (update.space?.id ?? null) !== (space?.id ?? null) ||
-      (update.space?.slug ?? null) !== (space?.slug ?? null)
+      (update.space?.id ?? null) !== (space?.id ?? null)
     )
       changed();
     candidates = [update.not_me];
   } else {
     const row = await readFocusedRequest(scope.namespace, source.request);
-    if (
-      (row.space?.id ?? null) !== (space?.id ?? null) ||
-      (row.space?.slug ?? null) !== (space?.slug ?? null)
-    )
-      changed();
+    if ((row.space?.id ?? null) !== (space?.id ?? null)) changed();
     candidates = [
       row.resolution?.not_me,
       row.acknowledged?.not_me,

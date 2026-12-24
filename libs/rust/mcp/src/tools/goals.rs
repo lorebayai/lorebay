@@ -1,6 +1,6 @@
 use lorebay_core::{
     CallTarget, Caller, Goal, GoalError, GoalQuery, LibraryState, NewFinding, PursuitTarget,
-    TargetKind, Write, WriteOperation, get_goal_by_id, list_goals, list_namespace_goals,
+    TargetKind, Write, WriteOperation, get_goal_by_id, join_goal, list_goals, list_namespace_goals,
     pursue_goal, read_finding, release_goal,
 };
 use lorebay_http::WriteResult;
@@ -44,6 +44,18 @@ pub(super) async fn pursue(
     let operation = WriteOperation::PursueGoal;
     write_goal(state, caller, (args, operation), async |write, target| {
         pursue_goal(write, caller, target).await
+    })
+    .await
+}
+
+pub(super) async fn join(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let operation = WriteOperation::JoinGoal;
+    write_goal(state, caller, (args, operation), async |write, target| {
+        join_goal(write, caller, target).await
     })
     .await
 }

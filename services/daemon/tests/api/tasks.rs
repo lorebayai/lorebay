@@ -16,7 +16,7 @@ use api_helpers::named_agent_id;
 use api_helpers::{
     Server, TEST_PASSWORD, assert_invalid_cursor_times, assert_problem, authorize_for,
     call as call_tool, create_space, list_page, list_response, login, millis, namespace_path,
-    namespace_space_path, request, task_key, walk,
+    namespace_space_path, request, task_key, walk, without_marks,
 };
 
 use helpers::*;
@@ -645,7 +645,8 @@ async fn read_task_returns_outline_page_when_requested() {
         .chain(outline_objects(&tail))
         .map(|row| row["record"].clone())
         .collect::<Vec<_>>();
-    assert_eq!(records, checkpoints);
+    let history = checkpoints.into_iter().map(without_marks);
+    assert_eq!(records, history.collect::<Vec<_>>());
     assert_outline_caller_binding(&server, &person, &viewer, &outline, since).await;
     server.stop().await;
 }

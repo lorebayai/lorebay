@@ -52,15 +52,19 @@ const refusals: Partial<Record<string, typeof dead>> = {
   },
 };
 
-/** Opens a confirmed recovery link's session and keeps its reference. */
-async function confirmRecovery() {
-  // What the account store answers the link's code with.
+/** What the account store answers a confirmed link's code with. */
+function linkTokens() {
   const subject = Buffer.from(JSON.stringify({ sub: "viewer" }));
-  const tokens = {
+  return {
     accessToken: `e30.${subject.toString("base64url")}.signature`,
     refreshToken: "refresh",
     expiresAt: Date.now() + 3_600_000,
   };
+}
+
+/** Opens a confirmed recovery link's session and keeps its reference. */
+async function confirmRecovery() {
+  const tokens = linkTokens();
   const linkEnd = new Date(Date.now() + 600_000).toISOString();
   // This is the token's first request, and nothing later extends the end it sends.
   const proof = await call(
@@ -117,6 +121,15 @@ export const hostedAccountAuth: WebAuth = {
       };
     if (form.step !== "confirm_link") return { kind: "refused", ...dead };
     if (form.code === "reset") return confirmRecovery();
+    if (form.code === "joined")
+      return {
+        kind: "signed_in",
+        changes: {
+          cookies: encodeSessionCookies(linkTokens()) ?? [],
+          headers: {},
+        },
+        next: "/",
+      };
     if (form.code === "throws")
       // A thrown API problem, which the page must not read as an answer.
       throw new WebApiError(500, "sign_in.failed", "problem");
@@ -138,6 +151,9 @@ export const hostedAccountAuth: WebAuth = {
   },
   async signIn(form) {
     await record("signIn", { form });
+    // The fixture's person is confirmed; every other address is not yet.
+    if (form.method === "password" && form.login === "person@example.com")
+      return ossAuth.signIn(form);
     if (form.botCheck === "refused")
       return {
         kind: "refused",

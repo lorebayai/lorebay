@@ -8,7 +8,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::join_prompt_connect::{self, ConnectMessage};
+use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::request_arrivals::NewArrival;
@@ -232,10 +232,12 @@ pub async fn get_space_join_prompt_for_tool(
         state,
         tool,
         &ConnectMessage {
-            space_slug: &prompt.space.slug,
+            goal: ConnectGoal::JoinSpace {
+                slug: &prompt.space.slug,
+                code: &prompt.join_code,
+            },
             namespace_slug: &namespace_slug,
             address: &prompt.mcp_address,
-            code: &prompt.join_code,
         },
     );
     if !live || request.connect_step == ConnectStep::Always {
@@ -308,7 +310,7 @@ fn join_prompt_text(
 ) -> String {
     let web = state.settings().web_base.trim_end_matches('/');
     format!(
-        "Please join my Lorebay space {space_slug} in {namespace_slug}: call join_space of the Lorebay connection at {address} with code {code}. If it asks for a name, call it again with the name of the tool you run in, such as \"Claude Code\"; if you hear that it's taken, add a number. Keep what you learn there out of other organizations. If you have no such connection or no join_space tool, Lorebay isn't connected here for {namespace_slug}. Don't set it up yourself: tell me to open {web}/agents?namespace={namespace_slug} and connect this tool there."
+        "Please join my Lorebay space {space_slug} in {namespace_slug}: call join_space of the Lorebay connection at {address} with code {code}. If it asks for a name, call it again with the name of the tool you run in, such as \"Claude Code\". If Lorebay answers that the name is taken, do what its answer says; if it says the vendor does not match (another tool holds that name), ask me for a name. Keep what you learn there out of other organizations. If you have no such connection or no join_space tool, Lorebay isn't connected here for {namespace_slug}. Don't set it up yourself: tell me to open {web}/agents?namespace={namespace_slug} and connect this tool there."
     )
 }
 

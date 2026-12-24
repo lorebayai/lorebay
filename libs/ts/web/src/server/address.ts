@@ -7,6 +7,8 @@ import { safeNext } from "./safe-next";
 
 export const addressHeader = "x-lorebay-address";
 export const namespaceHeader = "x-lorebay-namespace";
+/** Set by the proxy on the request whose sign-in the account store would no longer renew. */
+export const signInEndedHeader = "x-lorebay-sign-in-ended";
 export const inboxDocumentHeader = "x-lorebay-inbox-document";
 export const languageHeader = "x-lorebay-language";
 
@@ -23,6 +25,11 @@ export async function readInboxDocumentRestriction(): Promise<
     restriction === "unavailable"
   )
     return restriction;
+}
+
+/** Whether the router asks, not the browser loading a page: Next keeps this Fetch Metadata. */
+export function isPageRead(incoming: Headers): boolean {
+  return incoming.get("sec-fetch-dest") === "empty";
 }
 
 /** Returns the path and query set by the proxy for the current page. */

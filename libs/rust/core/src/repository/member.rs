@@ -461,6 +461,22 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    /// The spaces the person themselves is in, their agents' memberships aside.
+    pub async fn space_ids_of_person(
+        &self,
+        tenant: Uuid,
+        account: Uuid,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let rows = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::AccountId.eq(account))
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("active"))
+            .all(self.connection)
+            .await?;
+        Ok(rows.into_iter().map(|row| row.space_id).collect())
+    }
+
     pub async fn agents_in_spaces(&self, spaces: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if spaces.is_empty() {
             return Ok(Vec::new());

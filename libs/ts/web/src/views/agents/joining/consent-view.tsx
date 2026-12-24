@@ -72,7 +72,7 @@ export type ConsentRequest =
       kind: "add-tool";
       person: string;
       agent: ConsentAgent;
-      connectedTool: string;
+      connectedTool?: string;
       asked?: string;
     }
   | {
@@ -506,6 +506,12 @@ function Prompt({
   form,
 }: ConsentPrompt) {
   const connect = request.kind === "connect";
+  const already =
+    request.kind === "add-agent"
+      ? words.alreadyHere(request.connectedAgent)
+      : request.kind === "add-tool" &&
+        request.connectedTool &&
+        words.alreadyOn(request.connectedTool);
   const destination = posting?.value ?? "private";
   const nativeForm =
     form?.native && posting?.kind === "choose" ? form.id : undefined;
@@ -599,11 +605,9 @@ function Prompt({
           {refusal}
         </Notice>
       )}
-      {request.kind !== "connect" && (
+      {request.kind !== "connect" && already && (
         <FocusedPageLead variant="aside">
-          {request.kind === "add-tool"
-            ? words.alreadyOn(request.connectedTool)
-            : words.alreadyHere(request.connectedAgent)}
+          {already}
           {request.asked && words.asked(request.asked)}
         </FocusedPageLead>
       )}

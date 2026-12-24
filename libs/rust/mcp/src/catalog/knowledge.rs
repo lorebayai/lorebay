@@ -61,7 +61,7 @@ pub(super) fn list_knowledge() -> (ToolName, Tool) {
 pub(super) fn get_knowledge() -> (ToolName, Tool) {
     tool(
         ToolName::GetKnowledge,
-        "Read the latest version of one Knowledge entry, including its content and summary. Provide entry_id, or space_id with path. Deleted entries are not found.",
+        "Read the latest version of one Knowledge entry, including its content and summary. Provide entry_id, or space_id with path. state says change_waiting while a change waits for review. Deleted entries are not found.",
         json!({"entry_id":entry_id(), "space_id":space_id(), "path":path()}),
         &[],
         true,
@@ -105,7 +105,7 @@ pub(super) fn list_person_requests() -> (ToolName, Tool) {
 pub(super) fn get_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::GetPersonRequest,
-        "Read one request by request_id, including its assignee, assignment history and each proposal target, content, status, revision, hash, decisions and actors. For a waiting Approval, say holds the link where its person approves it.",
+        "Read one request by request_id (Question, Approval, Knowledge proposal, or Result review), including who it asks (waits_on), status, resolution/answer, assignment history, and each proposal target, content, revision, hash, decisions and actors. For a waiting Approval, say holds the link where its person approves it.",
         json!({"request_id":request_id()}),
         &["request_id"],
         true,
@@ -229,7 +229,7 @@ pub(super) fn not_me_request() -> (ToolName, Tool) {
 pub(super) fn answer_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AnswerRequest,
-        "Record your person's own answer to a Question in their name, with their exact words in quote, and the option those words choose. Never use your own judgment.",
+        "Record your person's own answer to a Question that asks them, in their name, with their exact words in quote, and either the option those words choose or text for a written answer. Only what they said in answer to this Question counts: never use their words about something else, or your own judgment.",
         json!({"request_id":request_id(), "option":{"type":"string"}, "text":{"type":"string"},
             "quote":{"type":"string"}, "version":{"type":"integer","minimum":1}}),
         &["request_id"],
@@ -240,7 +240,7 @@ pub(super) fn answer_request() -> (ToolName, Tool) {
 pub(super) fn decline_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::DeclineRequest,
-        "Record your person's own no to an Approval in their name, with their exact words in quote. Never use your own judgment. No tool records a yes: your person clicks Approve at the request's link.",
+        "Record your person's own no to an Approval that asks them, in their name, with their exact words in quote. Only what they said in answer to this request counts: never use their words about something else, or your own judgment. No tool records a yes: your person clicks Approve at the request's link.",
         json!({"request_id":request_id(), "reason":{"type":"string"}, "quote":{"type":"string"},
             "version":{"type":"integer","minimum":1}}),
         &["request_id"],

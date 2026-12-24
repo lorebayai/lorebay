@@ -5,6 +5,7 @@ import { signInAction } from "../actions/sign-in";
 import {
   challengeDelivery,
   documentBotCheck,
+  emailSignInOnly,
   entryMethods,
   recoveryOffered,
   releasedEntryAddress,
@@ -39,6 +40,7 @@ const Page = withAuthPageRetry(async function SignInPage() {
       action={signInAction.bind(null, next, fresh)}
       entry={{ returnTo: next }}
       methods={methods}
+      emailOnly={emailSignInOnly(discovery)}
       providers={providers}
       notice={singleQuery(url.searchParams, "notice")}
       botCheck={botCheck}

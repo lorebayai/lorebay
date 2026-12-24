@@ -1,5 +1,8 @@
+use std::collections::HashMap;
+use std::io::{self, IsTerminal};
+
 use reqwest::Method;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::addressing::{self, Space};
 use crate::args::{AgentCommand, OutputMode, Page};
@@ -9,6 +12,7 @@ use crate::error::Result;
 use crate::http::Http;
 use crate::output::{self, Field, Fields, Outcome};
 
+use super::spaces::space_name;
 use super::{Listing, api_path, display_field, display_value, list_page, list_page_with_total};
 
 pub(super) async fn run(command: AgentCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
@@ -184,7 +188,7 @@ async fn decline(store: &Store, agent: &str, space: Option<&str>) -> Result<Outc
             Some(&json!({"space": space.reference()})),
         )
         .await?;
-    Ok(changed_output(body))
+    Ok(changed_output(&space.session, body).await)
 }
 
 async fn disconnect(
@@ -239,17 +243,21 @@ async fn control(
         let preview = http
             .authorized(session, method.clone(), path, Some(&request))
             .await?;
-        output::confirm("Confirm agent control", &control_description(&preview))?;
+        let names = space_names(session, &preview).await;
+        if io::stdin().is_terminal() {
+            output::hint_multiline(&control_description(&preview, &names))?;
+        }
+        output::confirm("Confirm", "agent control")?;
     }
     request["confirm"] = json!(true);
     let body = http
         .authorized(session, method, path, Some(&request))
         .await?;
-    Ok(changed_output(body))
+    Ok(changed_output(session, body).await)
 }
 
-fn changed_output(body: Value) -> Outcome {
-    let text = control_description(&body);
+async fn changed_output(session: &Session, body: Value) -> Outcome {
+    let text = control_description(&body, &space_names(session, &body).await);
     Outcome::new(
         body,
         Fields::builder()
@@ -258,7 +266,32 @@ fn changed_output(body: Value) -> Outcome {
     )
 }
 
-fn control_description(body: &Value) -> String {
+/// The name of each space the effects list; one that can't be read keeps its ID.
+async fn space_names(session: &Session, body: &Value) -> HashMap<String, String> {
+    let mut names = HashMap::new();
+    let ids = body["effects"]
+        .as_object()
+        .into_iter()
+        .flat_map(Map::values)
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|item| item["space_id"].as_str());
+    for id in ids {
+        if names.contains_key(id) {
+            continue;
+        }
+        let space = Space::builder()
+            .session(session.clone())
+            .slug(id)
+            .id(id.to_owned())
+            .build();
+        names.insert(id.to_owned(), space_name(&space).await);
+    }
+    names
+}
+
+/// Names are other people's text, so no value here may start a line.
+fn control_description(body: &Value, space_names: &HashMap<String, String>) -> String {
     let agents = body["agents"]
         .as_array()
         .cloned()
@@ -268,21 +301,21 @@ fn control_description(body: &Value) -> String {
         .map(|agent| {
             format!(
                 "{} ({})",
-                agent["name"].as_str().unwrap_or_default(),
-                agent["id"].as_str().unwrap_or_default()
+                output::safe(agent["name"].as_str().unwrap_or_default()),
+                output::safe(agent["id"].as_str().unwrap_or_default())
             )
         })
         .collect::<Vec<_>>()
         .join(", ");
     let mut description = format!("Agents: {names}");
     if let Some(outcome) = body["outcome"].as_str() {
-        description.push_str(&format!("\nOutcome: {outcome}"));
+        description.push_str(&format!("\nOutcome: {}", output::safe(outcome)));
     }
     if let Some(state) = body["agent"]["state"].as_str() {
-        description.push_str(&format!("\nState: {state}"));
+        description.push_str(&format!("\nState: {}", output::safe(state)));
     }
     if let Some(effects) = body.get("effects").filter(|value| value.is_object()) {
-        append_effects(&mut description, effects);
+        append_effects(&mut description, effects, space_names);
     }
     if let Some(connections) = body["connections"].as_array() {
         description.push_str(&format!(
@@ -290,6 +323,7 @@ fn control_description(body: &Value) -> String {
             connections
                 .iter()
                 .filter_map(Value::as_str)
+                .map(output::safe)
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
@@ -382,7 +416,11 @@ fn connection_lines(value: &Value) -> String {
         .join("\n\n")
 }
 
-fn append_effects(description: &mut String, effects: &Value) {
+fn append_effects(
+    description: &mut String,
+    effects: &Value,
+    space_names: &HashMap<String, String>,
+) {
     for (label, count, keys) in [
         ("Goals released", "released_goals", "released_goal_keys"),
         ("Tasks canceled", "working_tasks", "canceled_task_keys"),
@@ -397,7 +435,9 @@ fn append_effects(description: &mut String, effects: &Value) {
         if let Some(keys) = effects[keys].as_array() {
             for key in keys {
                 if let (Some(space), Some(key)) = (key["space_id"].as_str(), key["key"].as_str()) {
-                    description.push_str(&format!("\n  {key} (space {space})"));
+                    let name = space_names.get(space).map_or(space, String::as_str);
+                    let (key, name) = (output::safe(key), output::safe(name));
+                    description.push_str(&format!("\n  {key} in {name}"));
                 }
             }
         }

@@ -36,6 +36,7 @@ use crate::STALE_PLAN_RERUNS;
 use crate::caller_policy::{space_of_target, target_space_row, visible_target_space};
 use crate::domain::agent_departure_notice::take_departure;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
+use crate::domain::created_join_waiting;
 use crate::domain::live_database_now;
 use crate::domain::stored::require_stored_id;
 use crate::domain::validate_agent_session_key;
@@ -1838,7 +1839,12 @@ impl<'a> Write<'a> {
         Ok(Ok(()))
     }
 
-    /// Starts a space-creation write on behalf of an already verified named agent.
+    /// Names the agent a create began for, once it exists, so what the write records is its.
+    pub(crate) fn act_as(&mut self, caller: &Caller) {
+        self.caller = Some(caller.clone());
+    }
+
+    /// Starts a space-creation write for an agent, or for a person whose agent is still to be named.
     pub(crate) async fn begin_space_for_agent(
         &mut self,
         caller: &Caller,
@@ -2316,8 +2322,9 @@ impl<'a> Write<'a> {
         {
             Allowance::Allowed => Ok(()),
             Allowance::Refused(refusal) => Err(CallerError::Refused(refusal).into()),
-            Allowance::Hold(held) => Err(SpaceAccessError::AgentJoinWaiting {
-                detail: format!("Nothing was created. {}", held.line),
+            // The create opens no request, so the Host's line, which names a wait, would mislead.
+            Allowance::Hold(_) => Err(SpaceAccessError::AgentJoinWaiting {
+                detail: created_join_waiting(self.transaction(), caller).await?,
             }
             .into()),
         }
@@ -3067,6 +3074,7 @@ pub enum WriteOperation {
     EndAbandonedStores,
     FinishTask,
     HideHomeSuggestion,
+    JoinGoal,
     JoinSpace,
     JoinSpaceAsOwner,
     LinkFile,

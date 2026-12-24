@@ -1,6 +1,6 @@
 ---
 name: lorebay
-description: How to record your work for the person in Lorebay. Use in every session in which Lorebay's MCP server is registered in the harness (as `lorebay` or by Lorebay's plugin), reachable or not, whatever the first ask, even when the person never names Lorebay.
+description: How to record your work for the person in Lorebay. Use in every session in which Lorebay's MCP server is registered in the harness (as `lorebay`, or as `lorebay-` and an org's slug), reachable or not, whatever the first ask, even when the person never names Lorebay.
 ---
 
 # Lorebay
@@ -40,13 +40,15 @@ repository entry). If the connection carries several agents and session context
 leaves the agent open, ask the person which one this chat is before writing,
 and pass their choice as `agent_id`.
 
-If the connection has no agent, get the person's space join prompt and agent
-name. Call `join_space` with that name and the prompt's current `code`. A
-`short_link` needs the sponsor's confirmation in their browser. A pending
-admission needs every listed person's OK; report that status and keep work
-local until admitted. Retry an expired consent link through a new join. A
-space code stays current until rotated. Use the same stable agent ID after a
-rename or a new confirmed connection.
+If the connection has no agent and the person asks for a space, call
+`create_space` with `agent_name`, without asking them for an agent name. To
+join a space instead, get its join prompt and your agent name from the
+person, and call `join_space` with that name and the prompt's current
+`code`. A `short_link` needs the sponsor's confirmation in their browser. A
+pending admission needs every listed person's OK; report that status and
+keep work local until admitted. Retry an expired consent link through a new
+join. A space code stays current until rotated. Use the same stable agent ID
+after a rename or a new confirmed connection.
 
 ### 1. Choose the space
 
@@ -59,27 +61,29 @@ changes or clears a saved choice with the plugin's own command.
   `list_spaces`, suggest one by `name` and About line (`about`), and use it
   only after the person confirms. If nobody can confirm, don't guess: make no
   further write to Lorebay in this session, and say why in the output.
-- **No space:** make no further write to Lorebay in this session unless the
-  person asks to create one with `create_space`; tell the person so and relay
-  the session-start `next_step`.
+- **No space:** relay the session-start `next_step`, and make no further write
+  to Lorebay until the person has you make a space with `create_space` or join
+  one.
 
 The tools take IDs, not slugs: pass the `id` of the space's `list_spaces` row as
 `space_id`.
 
 ### 2. Create the task
 
-After the person's first ask, check whether it continues earlier work
-(practice 3), and start a task with `start_task` only if it doesn't. The title
-is one sentence naming what the person wants done, not how; change it with
-`change_task` when the scope changes. A subagent is not a separate session: it
-creates no task, and you write its work into checkpoints.
+Work is a job with a result someone may want later, not a quick question. Give
+each job its own task, never one about something else. When the person asks for a
+job, check whether it continues earlier work (practice 3), and start a task with
+`start_task` only if it doesn't. The title is one sentence naming what the person
+wants done, not how; change it with `change_task` when the scope changes. A
+subagent is not a separate session: it creates no task, and you write its work
+into checkpoints.
 
 `start_task` starts a parentless Working task under your lease. When the
 person asks to queue work for later or another agent, pass your held Working
 task's ID as `parent` to `create_task`. This plans a child in the same space.
 Never queue work for a person. A planned child is not yours until you claim it.
 
-Every session has a task, even one that only answers questions, except when:
+A job gets no task when:
 
 - practice 1 left you without a space;
 - you are a viewer's agent: check `role` from session start, `list_spaces` or
@@ -417,6 +421,7 @@ practice 5, from plan to result, then end the task.
 ## Connecting to a server
 
 When the person asks to connect Lorebay, or to change its server or org,
-register the MCP server `lorebay` at the org's MCP address: the MCP base that
-the server's discovery answer gives, then the org's slug. Never build that
+register its MCP server at the org's MCP address: the MCP base that the
+server's discovery answer gives, then the org's slug. Name it `lorebay-` and
+the org's slug in Claude Code, and `lorebay` elsewhere. Never build that
 address from the server's own.

@@ -62,6 +62,16 @@ export function standingVerdict(
     );
 }
 
+/** The agent that has the task, or else the one that planned it. */
+export function latestAgent(task: TaskDetail) {
+  return task.agent_name === null
+    ? {
+        name: task.planner_agent_name,
+        harness: task.planner_agent_vendor?.name,
+      }
+    : { name: task.agent_name, harness: task.agent_vendor?.name };
+}
+
 export function returnedSponsorAsk(
   task: TaskDetail,
   standing: TaskVerdictResponse | undefined,
@@ -77,7 +87,7 @@ export function returnedSponsorAsk(
     !isSponsor
   )
     return undefined;
-  const agent = task.agent_name ?? task.planner_agent_name;
+  const { name: agent, harness } = latestAgent(task);
   const target = taskHref ? `${task.key}: ${taskHref}` : task.key;
   const tagKey = task.return_tag ?? standing?.tag;
   const tag = tagKey ? RETURN_TAG_LABELS[tagKey] : undefined;
@@ -95,6 +105,7 @@ export function returnedSponsorAsk(
     id: "returned-prompt",
     kind: "prompt",
     who: standing?.by.name ?? agent ?? task.person,
+    harness: standing ? undefined : harness,
     verb: "returned",
     age: age(standing?.at ?? task.state_changed_at, clock),
     title: agent ? `Continue with ${agent}` : "Take the next attempt",
@@ -156,6 +167,7 @@ export interface CompletedReviewProjection {
   attempt: number;
   version: number;
   maker: string;
+  makerHarness?: string;
   result: TaskResult | null;
   status: Pick<
     Scene,
@@ -261,9 +273,9 @@ export function projectCompletedReview(
 ): CompletedReviewProjection {
   const version = selected ? selected.version : task.result_version;
   const attempt = selected ? selected.version : task.attempt;
-  const maker = selected
-    ? selected.agent_name
-    : (task.agent_name ?? task.planner_agent_name ?? task.person);
+  const latest = latestAgent(task);
+  const maker = selected ? selected.agent_name : (latest.name ?? task.person);
+  const makerHarness = selected ? selected.agent_vendor?.name : latest.harness;
   const result = selected ? selected.result : task.result;
   const review = selected ? selected.review : task.review;
   const reviewWords = selected ? selected.review_words : task.review_words;
@@ -287,6 +299,7 @@ export function projectCompletedReview(
       attempt,
       version,
       maker,
+      makerHarness,
       result,
       standing,
       verdictReason: reviewReason,
@@ -314,6 +327,7 @@ export function projectCompletedReview(
       attempt,
       version,
       maker,
+      makerHarness,
       result,
       standing,
       verdictReason: reviewReason,
@@ -351,6 +365,7 @@ export function projectCompletedReview(
       attempt,
       version,
       maker,
+      makerHarness,
       result,
       standing,
       verdictReason: reviewReason,
@@ -388,6 +403,7 @@ export function projectCompletedReview(
       attempt,
       version,
       maker,
+      makerHarness,
       result,
       ...authority,
       canAnswer: authority.canDecideResult && waitsOnYou,
@@ -404,6 +420,7 @@ export function projectCompletedReview(
         kind: "verdict",
         version,
         who: maker,
+        harness: makerHarness,
         verb: "asks",
         age: waitAge,
         title: askText,
@@ -429,6 +446,7 @@ export function projectCompletedReview(
       attempt,
       version,
       maker,
+      makerHarness,
       result,
       ...authority,
       canAnswer: false,
@@ -454,6 +472,7 @@ export function projectCompletedReview(
     attempt,
     version,
     maker,
+    makerHarness,
     result,
     ...authority,
     canAnswer: false,

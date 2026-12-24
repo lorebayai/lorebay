@@ -75,7 +75,7 @@ impl ToolError {
                 detail: error.detail.clone().into_boxed_str(),
                 errors: error.errors.clone().into_boxed_slice(),
                 removed: Box::default(),
-                suggestion: None,
+                suggestion: error.suggestion.clone().map(String::into_boxed_str),
                 notice: error.notice.clone().map(String::into_boxed_str),
                 reason: error.reason.clone().map(String::into_boxed_str),
                 context: Box::new(ToolErrorContext { preview: None }),

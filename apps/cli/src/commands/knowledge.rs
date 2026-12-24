@@ -375,6 +375,8 @@ fn entry_outcome(body: Value) -> Outcome {
     if body.get("requests").is_some() {
         return super::person_requests::request_outcome(body);
     }
+    // The API reports a removed entry as in force, so the text output says it from `kind`.
+    let removed = body["kind"] == "deletion";
     let values: Vec<_> = [
         ("Path", "path"),
         ("Name", "name"),
@@ -389,8 +391,18 @@ fn entry_outcome(body: Value) -> Outcome {
         ("Applied at", "applied_at"),
     ]
     .into_iter()
+    .filter(|(_, field)| !removed || *field != "rule")
     .map(|(label, field)| {
-        let value = display_field(&body, field);
+        let label = match field {
+            "applied_by" if removed => "Removed by",
+            "applied_at" if removed => "Removed at",
+            _ => label,
+        };
+        let value = if removed && field == "state" {
+            "Removed".to_owned()
+        } else {
+            display_field(&body, field)
+        };
         if field == "content" {
             Field::Multiline(label, value)
         } else {

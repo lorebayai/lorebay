@@ -5,8 +5,8 @@ use super::key::{KeyKind, format_key};
 use super::person_request_apply::{StepUpWait, waiting_person_name};
 use super::person_requests::is_asking_agent;
 use super::request_ask::{
-    approval_page, clean_text, inbox_with_request, invalid, space_request_destination,
-    space_task_destination, unapprovable,
+    approval_page, browser_click_words, clean_text, inbox_with_request, invalid,
+    space_request_destination, space_task_destination, unapprovable,
 };
 use super::short_links::request_short_link;
 use super::{CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination, people_names};
@@ -559,13 +559,7 @@ pub(super) async fn needs_click(
         return Ok(PersonRequestError::RelayNotAllowed(detail));
     }
     let detail = match &page {
-        Some(link) => {
-            let named = row.number.map_or_else(
-                || "this request".to_owned(),
-                |number| format_key(KeyKind::Request, number),
-            );
-            format!("Only a click in your browser approves {named}: {link}. Nothing was approved.")
-        }
+        Some(link) => format!("{} Nothing was approved.", browser_click_words(row, link)),
         None => unapprovable(row),
     };
     let wait = StepUpWait::builder()

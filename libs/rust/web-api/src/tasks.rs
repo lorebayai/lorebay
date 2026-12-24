@@ -8,25 +8,25 @@ use axum::{Json, Router};
 use lorebay_core::{
     AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, Caller, CancelTaskInput,
     Checkpoint, CheckpointAdded, CheckpointSteps, ConfidenceLevel, CreatedTask, DecisionInput,
-    DecisionItem, DeclineTaskInput, HistoryPageInput, LatestCheckpoint, NamespaceTaskSummary,
-    NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
-    PageArgument, PageOptions, ParentTask, RequestRelay, ResultConfidence, ResultDeliverable,
-    ResultDeliverableTombstone, ResultSection, ReturnTaskInput, ReviewTaskInput, ReviewTaskResult,
-    ReviewerRef, SpaceIdentity, TargetKind, TaskCancelCode, TaskCancelReason, TaskCancellation,
-    TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding, TaskFailure, TaskFailureInput,
-    TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGoal, TaskGroup, TaskGroupPage,
-    TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude, TaskIncludeRequest, TaskKeyword,
-    TaskKnowledgeLink, TaskLink, TaskNote, TaskOutlineInput, TaskRead, TaskReason, TaskResult,
-    TaskResultDraft, TaskResultInput, TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState,
-    TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome,
-    TaskVerdictPerson, TaskWrite, TombstoneDeliverableRole, VerifiedActorKind,
-    VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState, VerifiedOutcome,
-    VerifyTaskInput, VerifyTaskResult, accept_task, add_checkpoint, cancel_task, change_task,
-    claim_task, create_task, decline_task, decode_task_id, encode_task_id, finish_task,
-    list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
-    read_task, read_task_by_id, read_task_history, read_task_outline, read_task_verdict,
-    read_verified_item, record_task_opening_if_needed, return_task as core_return_task,
-    review_task, verify_task,
+    DecisionItem, DeclineTaskInput, HistoryPageInput, KnowledgeProposalVendor, LatestCheckpoint,
+    NamespaceTaskSummary, NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote,
+    OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask, RequestRelay,
+    ResultConfidence, ResultDeliverable, ResultDeliverableTombstone, ResultSection,
+    ReturnTaskInput, ReviewTaskInput, ReviewTaskResult, ReviewerRef, SpaceIdentity, TargetKind,
+    TaskCancelCode, TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason,
+    TaskEnding, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput,
+    TaskFlag, TaskGoal, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory,
+    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskNote,
+    TaskOutlineInput, TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput,
+    TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary, TaskTarget,
+    TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson, TaskWrite,
+    TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
+    VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
+    accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
+    decode_task_id, encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
+    read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
+    read_task_outline, read_task_verdict, read_verified_item, record_task_opening_if_needed,
+    return_task as core_return_task, review_task, verify_task,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -111,6 +111,9 @@ pub(crate) struct TaskLinkResponse {
     /// The holder's name, or else the planner's.
     #[schema(required = true)]
     agent_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_vendor: Option<KnowledgeProposalVendor>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -754,6 +757,9 @@ pub(crate) struct VerifiedActorResponse {
     kind: ApiVerifiedActorKind,
     id: String,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    vendor: Option<KnowledgeProposalVendor>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -929,6 +935,9 @@ pub(crate) struct TaskSummaryResponse {
     #[schema(required = true)]
     agent_id: Option<String>,
     agent_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_vendor: Option<KnowledgeProposalVendor>,
     #[schema(required = true)]
     holder_id: Option<String>,
     holder: Option<String>,
@@ -939,6 +948,9 @@ pub(crate) struct TaskSummaryResponse {
     #[schema(required = true)]
     planner_agent_id: Option<String>,
     planner_agent_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    planner_agent_vendor: Option<KnowledgeProposalVendor>,
     last_activity_at: ApiTime,
     #[schema(required = true)]
     latest_checkpoint: Option<LatestCheckpointResponse>,
@@ -1010,6 +1022,9 @@ pub(crate) struct TaskResponse {
     #[schema(required = true)]
     state_changed_agent_id: Option<String>,
     state_changed_agent_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    state_changed_agent_vendor: Option<KnowledgeProposalVendor>,
     #[schema(required = true)]
     result: Option<TaskResultResponse>,
     result_version: i64,
@@ -1083,6 +1098,9 @@ pub(crate) struct CheckpointResponse {
     id: String,
     at: ApiTime,
     agent: AgentIdentityResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_vendor: Option<KnowledgeProposalVendor>,
     headline: String,
     #[schema(required = true)]
     body: Option<String>,
@@ -1112,6 +1130,9 @@ pub(crate) struct TaskResultVersionResponse {
     person: String,
     agent_id: String,
     agent_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_vendor: Option<KnowledgeProposalVendor>,
     created_at: ApiTime,
     review: ApiTaskReviewState,
     review_words: String,
@@ -1406,6 +1427,7 @@ impl TryFrom<VerifiedOutcome> for VerifiedOutcomeResponse {
                 .kind(outcome.by.kind)
                 .id(outcome.by.id)
                 .name(outcome.by.name)
+                .vendor(outcome.by.vendor.map(|mark| *mark))
                 .build())
             .evidence(outcome.evidence)
             .note(outcome.note)
@@ -1469,6 +1491,7 @@ impl TryFrom<ReviewTaskResult> for ReviewTaskResponse {
             .review_reason(result.review_reason)
             .request(result.request.map(TryInto::try_into).transpose()?)
             .say(result.say)
+            .address(result.address)
             .build())
     }
 }
@@ -1931,12 +1954,14 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .person_id(task.person_id)
             .agent_id(task.agent_id)
             .agent_name(task.agent_name)
+            .agent_vendor(task.agent_vendor.map(|mark| *mark))
             .holder_id(task.holder_id)
             .holder(task.holder)
             .state_reason(task.state_reason)
             .planner(task.planner)
             .planner_agent_id(task.planner_agent_id)
             .planner_agent_name(task.planner_agent_name)
+            .planner_agent_vendor(task.planner_agent_vendor.map(|mark| *mark))
             .last_activity_at(api_time(task.last_activity_at)?)
             .latest_checkpoint(task.latest_checkpoint.map(TryInto::try_into).transpose()?)
             .build())
@@ -2058,6 +2083,7 @@ fn link_responses(links: Vec<TaskLink>) -> Vec<TaskLinkResponse> {
             title: link.title,
             state: link.state.into(),
             agent_name: link.agent_name,
+            agent_vendor: link.agent_vendor.map(|mark| *mark),
         })
         .collect()
 }
@@ -2094,6 +2120,7 @@ impl TryFrom<TaskRead> for TaskResponse {
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_id(task.state_changed_agent_id.clone())
             .state_changed_agent_name(task.state_changed_agent_name.clone())
+            .state_changed_agent_vendor(task.state_changed_agent_vendor.as_deref().cloned())
             .result(
                 task.result
                     .clone()
@@ -2171,6 +2198,7 @@ impl TryFrom<Checkpoint> for CheckpointResponse {
                     .name(checkpoint.agent.name)
                     .build(),
             )
+            .agent_vendor(checkpoint.agent_vendor.map(|mark| *mark))
             .headline(checkpoint.headline)
             .body(checkpoint.body)
             .steps(checkpoint.steps.map(Into::into))
@@ -2204,6 +2232,7 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
             .person(version.person)
             .agent_id(version.agent_id)
             .agent_name(version.agent_name)
+            .agent_vendor(version.agent_vendor.map(|mark| *mark))
             .created_at(api_time(version.created_at)?)
             .review(version.review)
             .review_words(version.review_words)
@@ -2598,6 +2627,7 @@ pub(crate) async fn change<S: WebApiState>(
             .await?,
             removed: Vec::new(),
             say: None,
+            address: None,
         },
     };
     Ok(Json(task.try_into()?))
@@ -2935,6 +2965,7 @@ pub(crate) async fn finish<S: WebApiState>(
             .await?,
             removed: Vec::new(),
             say: None,
+            address: None,
         },
     };
     Ok(Json(task.try_into()?))
@@ -3016,6 +3047,7 @@ pub(crate) async fn cancel<S: WebApiState>(
             .await?,
             removed: Vec::new(),
             say: None,
+            address: None,
         },
     };
     Ok(Json(task.try_into()?))
@@ -3914,6 +3946,9 @@ pub(crate) struct ReviewTaskResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     say: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    address: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -3925,6 +3960,9 @@ pub(crate) struct TaskWriteResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     say: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    address: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
@@ -3936,6 +3974,7 @@ impl TryFrom<TaskWrite> for TaskWriteResponse {
             outcome: WriteOutcome::Done,
             read: written.read.try_into()?,
             say: written.say,
+            address: written.address,
             removed: written.removed,
         })
     }

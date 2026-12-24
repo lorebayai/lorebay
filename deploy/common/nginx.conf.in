@@ -20,6 +20,7 @@ map $uri $lorebay_logged_uri {
     "~^/previews/[^/]+/pages/[^/]+/strip$" "/previews/{token}/pages/{n}/strip";
     "~^/previews/[^/]+/sprite$" "/previews/{token}/sprite";
     "~^/previews/[^/]+/media$" "/previews/{token}/media";
+    "~^/previews/[^/]+/live$" "/previews/{token}/live";
     "~^/previews/" unmatched;
 }
 log_format lorebay_redacted '$remote_addr - $remote_user [$time_local] "$request_method $lorebay_logged_uri $server_protocol" '

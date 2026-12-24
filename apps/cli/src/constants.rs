@@ -17,6 +17,7 @@ pub(crate) const HIDDEN_EVENTS_HEADER: &str = "Lorebay-Hidden-Events";
 pub(crate) const HIDDEN_PRIVATE_SPACES_HEADER: &str = "Lorebay-Hidden-Private-Spaces";
 pub(crate) const CLAUDE_SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
 pub(crate) const CLIENT_ID_FIELD: &str = "client_id";
+pub(crate) const CLI_ALREADY_MEMBER: &str = "cli.already_member";
 pub(crate) const CLI_BROWSER_STEP: &str = "cli.browser_step";
 pub(crate) const CLI_CANCELLED: &str = "cli.cancelled";
 pub(crate) const CLI_CONNECTION: &str = "cli.connection";

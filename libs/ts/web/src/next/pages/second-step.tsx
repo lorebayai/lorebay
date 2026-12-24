@@ -5,7 +5,7 @@ import { getLocale } from "next-intl/server";
 
 import { WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
-import { gate } from "../../server/gate";
+import { gate, withEndedNotice } from "../../server/gate";
 import {
   answeredWithBackupCodes,
   secondStepAction,
@@ -34,7 +34,8 @@ const Page = withAuthPageRetry(async function SecondStepPage() {
   const { path, url } = await authRequest();
   const supplied = singleQuery(url.searchParams, "next");
   const next = supplied === returnPath(supplied) ? supplied : undefined;
-  if (!access.viewer) redirect(signInAddress(next ?? path).href);
+  if (!access.viewer)
+    redirect((await withEndedNotice(signInAddress(next ?? path))).href);
   if (!(await readDiscovery()).capabilities.account.includes("second_step"))
     notFound();
   const step = await host.auth.resumeSecondStep();
