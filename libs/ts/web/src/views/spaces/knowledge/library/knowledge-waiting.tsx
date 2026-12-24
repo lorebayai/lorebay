@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Dock } from "@lorebay/ui/dock";
 import { Agent } from "@lorebay/ui/space-list";
@@ -14,12 +15,32 @@ export function KnowledgeWaiting({
   phone: boolean;
   onOpen: () => void;
 }) {
-  const title = waiting.title;
-  const subtitle = `Waiting on you · ${waiting.age}`;
+  const t = useTranslations();
+  const title =
+    waiting.entry ??
+    t("web.knowledge.proposedChanges", { count: waiting.count });
+  const heading =
+    waiting.group === "you"
+      ? t("web.knowledge.waitingOnYou")
+      : t("web.knowledge.alsoDecide");
+  const subtitle = (
+    <>
+      {waiting.waitsOn && (
+        <>
+          {t.rich("web.knowledge.waitingOnOther", {
+            name: waiting.waitsOn,
+            person: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+          {" · "}
+        </>
+      )}
+      {heading} · {waiting.age}
+    </>
+  );
   const action: WaitingAction = {
-    id: waiting.title,
-    heading: "Waiting on you",
-    actor: (
+    id: title,
+    heading,
+    actor: waiting.actor && (
       <span aria-hidden="true">
         <Agent name={waiting.actor} harness={waiting.harness} />
       </span>
@@ -31,7 +52,7 @@ export function KnowledgeWaiting({
     openLabel: "Review",
     actions: (
       <Button
-        variant="primary"
+        variant={waiting.group === "you" ? "primary" : "secondary"}
         size={phone ? "touch" : "lg"}
         data-opens-decision=""
         onClick={onOpen}

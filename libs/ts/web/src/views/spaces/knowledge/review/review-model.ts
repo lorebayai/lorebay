@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import type { Entry, Folder, KnowledgeFolderOption } from "../library/model";
@@ -87,6 +88,22 @@ export interface ReviewProposal {
   };
   /** Withdrawal details when the request or every proposal in it was withdrawn. */
   withdrawal?: ProposalWithdrawal;
+}
+
+/** Names what is left to decide: a batch's own title counts its decided changes too. */
+export function leftToDecide(
+  t: Translate,
+  proposal: ReviewProposal,
+  left: readonly ReviewChange[],
+  one: string,
+) {
+  const batch = proposal.changes.length > 1;
+  if (batch && left.length > 1)
+    return t("web.knowledge.proposedChanges", { count: left.length });
+  return t("web.knowledge.changeTo", {
+    count: one,
+    title: (batch && left[0]?.title) || proposal.title,
+  });
 }
 
 export function reversalApplies(

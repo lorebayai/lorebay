@@ -1133,7 +1133,6 @@ export function knowledgeSample(state: string) {
     !empty &&
     ![
       "quiet",
-      "others",
       "empty",
       "viewer",
       "readonly",
@@ -1560,15 +1559,13 @@ export function reviewFixture(state: string) {
   const onlyOthers = state === "others";
   const also = state === "can-also-decide";
   const available = proposals
-    .filter(
-      ({ id }) =>
-        (!contributor || id !== "R-15") && (!onlyOthers || id === "R-38"),
-    )
+    .filter(({ id }) => !contributor || id !== "R-15")
     .map((proposal) => {
       if (contributor && proposal.group === "agents") {
         return { ...proposal, condition: "own-party" as const };
       }
-      return also && proposal.id === "R-34"
+      return (also && proposal.id === "R-34") ||
+        (onlyOthers && proposal.group === "you")
         ? { ...proposal, group: "also" as const }
         : proposal;
     });
