@@ -267,13 +267,15 @@ pub(super) async fn lead_space(
     let found = lead(write, caller, space).await?;
     // The tenant lock holds off every erasure of the space, and opening it reads those made.
     let space_row = open_space(write, found.space.id, SpaceEntry::Target(found.role)).await?;
+    // From here the locked space's ID: its address can move to another space while this waits.
+    let space = space_row.id.to_string();
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .share_space(&space_row.id.to_string())
+        .share_space(&space)
         .await?;
     // A role that changed while this waited for the members' rows counts.
-    let current = lead(write, caller, space).await?;
+    let current = lead(write, caller, &space).await?;
     write.check_planned_space(current.space.id)?;
     Ok(current.space)
 }

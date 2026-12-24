@@ -81,6 +81,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ChangeSpaceTemplate
         | WriteOperation::RestoreSpaceLayout
         | WriteOperation::HideSetupCard
+        | WriteOperation::DismissSetupCard
         | WriteOperation::RemoveComment
         | WriteOperation::DeleteComment
         | WriteOperation::EditComment

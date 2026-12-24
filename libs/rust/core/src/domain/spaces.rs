@@ -1433,6 +1433,7 @@ async fn authorize_repeat_target(
             operation,
             WriteOperation::ChangeSpaceLayout
                 | WriteOperation::ChangeSpaceTemplate
+                | WriteOperation::DismissSetupCard
                 | WriteOperation::RestoreSpaceLayout
         ) {
             super::space_layout::require_lead(&authorized)?;
@@ -1925,8 +1926,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
         DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
-        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, EditComment,
-        EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace,
+        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
+        EditComment, EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace,
         JoinSpaceAsOwner, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
         MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest,
         ProposePersonalContext, PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery,
@@ -1986,7 +1987,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
         | ChangeHomePins | ChangeHomeTemplate | CreateHomeLayout | HideHomeSuggestion
         | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout
-        | HideSetupCard => {
+        | HideSetupCard | DismissSetupCard => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }

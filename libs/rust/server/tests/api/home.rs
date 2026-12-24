@@ -290,10 +290,17 @@ async fn hide_setup_card_returns_role_not_allowed_when_demoted_lead_repeats_a_di
     let role = json!({"role":"contributor"});
     let changed = send(&server, Method::PATCH, &demoted, &tenants.alice, role).await?;
     anyhow::ensure!(changed.status().is_success(), "{}", changed.text().await?);
+    let undo = json!({"for_everyone":true,"hidden":false});
+    let undone = send(&server, Method::POST, &path, &tenants.alice, undo).await?;
+    body(undone, StatusCode::OK).await?;
 
     let repeated = body(hide(&key, dismiss).await?, StatusCode::FORBIDDEN).await?;
 
     assert_eq!(repeated["code"], "access.role_not_allowed");
+    let layout = format!("{space}/layout?page=overview");
+    let read = send(&server, Method::GET, &layout, &tenants.alice, json!({})).await?;
+    let read = body(read, StatusCode::OK).await?;
+    assert_eq!(read["setup_card"]["dismissed"], Value::Null);
     let own = Uuid::now_v7().to_string();
     body(hide(&own, json!({})).await?, StatusCode::OK).await?;
     server.finish().await

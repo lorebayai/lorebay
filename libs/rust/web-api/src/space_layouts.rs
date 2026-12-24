@@ -4,10 +4,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    CallTarget, Caller, LayoutSave, LibraryState, SetupCardAnswer, SetupCardChange,
-    SpaceAccessError, SpaceLayout, SpaceRole, Write, WriteCall, WriteOperation, Written,
-    change_space_layout, change_space_template, get_space_layout, hide_setup_card,
-    require_suggestions, restore_space_layout, write_once,
+    CallTarget, Caller, LayoutSave, SetupCardAnswer, SetupCardChange, SpaceLayout, Write,
+    WriteCall, WriteOperation, Written, change_space_layout, change_space_template,
+    get_space_layout, hide_setup_card, require_suggestions, restore_space_layout, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome, WriteResult, idempotency_layer};
 use lorebay_messages::{Message, message};
@@ -18,7 +17,7 @@ use serde_json::Value;
 use utoipa::ToSchema;
 
 use crate::extract::{ApiJson, ApiPath, ApiQuery, LayoutCaller};
-use crate::idempotency::{keyed_write, resolve_write_space, resolve_write_space_with_role};
+use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::problems::ApiProblem;
 use crate::{ApiCaller, WebApiState, messages};
 
@@ -232,10 +231,14 @@ pub(crate) async fn hide<S: WebApiState>(
 ) -> Result<Response, ApiProblem> {
     let shape = message!(messages, "setup-card-hide-body");
     let change: SetupCardChange = body(&state, request, shape).await?;
-    if change.for_everyone {
-        require_dismissal(state.library(), &caller, &path.space).await?;
-    }
-    let call = (WriteOperation::HideSetupCard, "POST", HIDE_SETUP_CARD);
+    let operation = if change.for_everyone {
+        // Before any space is read, so an unreleased Dismiss says nothing about one.
+        require_suggestions(state.library())?;
+        WriteOperation::DismissSetupCard
+    } else {
+        WriteOperation::HideSetupCard
+    };
+    let call = (operation, "POST", HIDE_SETUP_CARD);
     mutate(
         &state,
         &caller,
@@ -244,21 +247,6 @@ pub(crate) async fn hide<S: WebApiState>(
         async |write, at| Ok(hide_setup_card(write, &caller, at, change).await?),
     )
     .await
-}
-
-/// Refuses a Dismiss before its key is read, so that a repeat answers no one demoted since.
-async fn require_dismissal(
-    library: &LibraryState,
-    caller: &Caller,
-    space: &str,
-) -> Result<(), ApiProblem> {
-    require_suggestions(library)?;
-    let operation = WriteOperation::HideSetupCard;
-    let found = resolve_write_space_with_role(library, caller, space, operation).await?;
-    if !matches!(found.role, SpaceRole::Owner | SpaceRole::Admin) {
-        return Err(SpaceAccessError::LayoutRoleRequired { space: found.name }.into());
-    }
-    Ok(())
 }
 
 /// A field of the wrong shape answers `validation.failed`, not the 400 of a malformed body.

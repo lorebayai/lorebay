@@ -121,7 +121,7 @@ async fn dismiss(
 ) -> Result<Option<SetupCard>, SpaceLayoutError> {
     require_space_layouts(write.state(), caller)?;
     require_suggestions(write.state())?;
-    let space = lead_space(write, caller, at, WriteOperation::HideSetupCard).await?;
+    let space = lead_space(write, caller, at, WriteOperation::DismissSetupCard).await?;
     let tx = write.transaction();
     let scopes = [
         scope(ScopeKind::Tenant, space.tenant_id),
@@ -244,14 +244,16 @@ async fn reader(
     let access = OperationAccess::Read(write.handle());
     let found = check_space(access, caller, space, READ_ROLES).await?;
     let space_row = open_space(write, found.space.id, SpaceEntry::Target(found.role)).await?;
+    // From here the locked space's ID: its address can move to another space while this waits.
+    let space = space_row.id.to_string();
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .share_space(&space_row.id.to_string())
+        .share_space(&space)
         .await?;
     // A role that changed while this waited for the members' rows counts.
     let access = OperationAccess::Read(write.handle());
-    let current = check_space(access, caller, space, READ_ROLES).await?;
+    let current = check_space(access, caller, &space, READ_ROLES).await?;
     write.check_planned_space(current.space.id)?;
     Ok((account, current))
 }

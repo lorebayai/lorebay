@@ -3059,6 +3059,7 @@ pub enum WriteOperation {
     DisconnectAgent,
     DisconnectSignIn,
     DismissKnowledge,
+    DismissSetupCard,
     DropGoal,
     EditComment,
     EndAbandonedStores,
