@@ -16,6 +16,7 @@ import { operationVerb } from "./inbox-projection";
 import {
   age,
   projectTested,
+  requester,
   taskAgent,
   taskFile,
   type TaskClock,
@@ -215,14 +216,6 @@ interface Named {
 function liveAgent(task: TaskSummary): Named {
   const { name, harness } = taskAgent(task);
   return name ? { name, harness } : { name: task.person };
-}
-
-export function requester(
-  { asker, requester_agent_name: name }: OutlineRequest,
-  agent: Named,
-): Named {
-  if (asker?.kind === "person") return { name: asker.name ?? "Former member" };
-  return name ? { name, harness: asker?.vendor?.name } : agent;
 }
 
 function record(

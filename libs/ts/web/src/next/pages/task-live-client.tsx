@@ -33,7 +33,6 @@ import {
   isReview,
   liveTask,
   namedAgents,
-  requester,
   projectLiveScene,
   requestWording,
   waitingItem,
@@ -42,6 +41,7 @@ import { LiveRequest } from "./task-live-request";
 import {
   canActInSpace,
   projectTask,
+  requester,
   waitingHoldEntry,
   type TaskClock,
   type TaskSpaceAccess,
