@@ -11,7 +11,7 @@ publish.workspace = true
 [features]
 # Offers the fixture language `qaa` to tests, whatever a Host's list says.
 fixture-locale = []
-# Lets a crate that isn't converted pass a string where a message is wanted.
+# TODO(#1413): remove. Lets a crate that isn't converted pass a string where a message is wanted.
 untranslated = []
 
 [dependencies]

@@ -108,6 +108,7 @@ impl PartialEq<String> for Message {
     }
 }
 
+// TODO(#1413): remove these conversions with the `untranslated` feature.
 #[cfg(feature = "untranslated")]
 impl From<String> for Message {
     fn from(text: String) -> Self {
