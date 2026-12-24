@@ -12,7 +12,7 @@ use crate::idempotency;
 use crate::tasks::helpers::create as create_task;
 
 use super::helpers::{
-    batch, body, by_key, creation, entry, knowledge_path, proposal_path, revise, seed, setup,
+    batch, body, by_key, creation, entry, knowledge_path, proposal_path, read, revise, seed, setup,
     submit, submit_path, with_task,
 };
 
@@ -52,7 +52,7 @@ fn assert_create_proposal_fields(group: &Value, review: &Value, agent_id: &str) 
     assert_eq!(group["title"], "1 Knowledge change from Harbor");
     assert_eq!(group["viewed_count"], "1 of 1 viewed");
     assert_eq!(group["request"]["key"], request_key(1));
-    assert_eq!(group["request"]["short_link"], Value::Null);
+    assert!(group["request"]["short_link"].is_string());
     assert_eq!(review["title"], "Deploy");
     assert_eq!(review["entry"]["key"], knowledge_key(2));
     assert_eq!(review["entry"]["path"], "guides/deploy.md");
@@ -129,6 +129,8 @@ async fn list_knowledge_proposals_returns_create_review() {
     let group = &page["items"][0];
     let review = &group["proposals"][0];
     assert_create_proposal_fields(group, review, &agent_id);
+    let own = read(&server, &owner, &request_key(1)).await;
+    assert_eq!(group["request"]["short_link"], own["short_link"]);
     assert_expired_sign_in_keeps_vendor_name(&server, &owner).await;
 }
 

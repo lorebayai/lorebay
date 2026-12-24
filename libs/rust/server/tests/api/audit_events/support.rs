@@ -651,6 +651,7 @@ fn push_fact_host_events(
                     .kind("task")
                     .id(erased_target_id)
                     .key(Some("T-999".into()))
+                    .token(Some("tok-erased".into()))
                     .build(),
             ),
         },

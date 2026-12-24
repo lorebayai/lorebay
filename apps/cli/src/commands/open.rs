@@ -121,7 +121,11 @@ async fn open_short(store: &Store, raw: &str, short: &ShortLink, api: &str) -> R
     };
     let link = read_short(store, short, kind, api).await?;
     if link["space"].is_null() {
-        return Err(unsupported(&[kind.to_owned()]));
+        if kind != "request" {
+            return Err(unsupported(&[kind.to_owned()]));
+        }
+        let id = link["id"].as_str().ok_or_else(Failure::not_found)?;
+        return person_requests::show_request(store, None, id).await;
     }
     let mut address = canonical_address(store, &link, api)?;
     if kind == "space" {
@@ -175,15 +179,17 @@ fn later_version(outcome: Outcome, latest: Option<i64>, requested: i64) -> Outco
 async fn request_and_target(space: &Space, key: &str) -> Result<Outcome> {
     let request = person_requests::show(space, key).await?;
     let target = &request.body["target"];
-    let Some(id) = target["id"]
-        .as_str()
-        .filter(|_| target["kind"] == "entry")
-        .map(str::to_owned)
-    else {
-        return Ok(request);
+    let read = match (
+        target["kind"].as_str(),
+        target["id"].as_str(),
+        target["key"].as_str(),
+    ) {
+        (Some("entry"), Some(id), _) => knowledge::read(space, id, None).await,
+        (Some("task"), _, Some(key)) => tasks::read(space, key).await,
+        _ => return Ok(request),
     };
-    match knowledge::read(space, &id, None).await {
-        Ok(entry) => Ok(request.followed_by(entry)),
+    match read {
+        Ok(target) => Ok(request.followed_by(target)),
         Err(failure) if failure.exit_code() == NOT_FOUND_EXIT => Ok(request),
         Err(failure) => Err(failure),
     }

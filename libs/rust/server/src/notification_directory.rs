@@ -36,6 +36,7 @@ use uuid::Uuid;
 pub(crate) struct ServerNotificationDirectory {
     database: Database,
     web_base: Url,
+    short_links_released: bool,
     policy: Arc<dyn CallerPolicy>,
 }
 
@@ -48,10 +49,15 @@ impl Debug for ServerNotificationDirectory {
 }
 
 impl ServerNotificationDirectory {
-    pub(crate) fn new(database: Database, web_base: Url, policy: Arc<dyn CallerPolicy>) -> Self {
+    pub(crate) fn new(
+        database: Database,
+        (web_base, short_links_released): (Url, bool),
+        policy: Arc<dyn CallerPolicy>,
+    ) -> Self {
         Self {
             database,
             web_base,
+            short_links_released,
             policy,
         }
     }
@@ -83,7 +89,7 @@ impl ServerNotificationDirectory {
                 tx,
                 &caller,
                 self.policy.as_ref(),
-                &self.web_base,
+                (&self.web_base, self.short_links_released),
                 &candidates,
             )
             .await?;

@@ -22,6 +22,7 @@ use super::person_request_list::{
 };
 use super::request_decide::{HoldAction, host_target, settle_held_voids};
 use super::request_routing::{lock_request_space, next_leads};
+use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAction, check_task, resolve_task};
@@ -391,7 +392,7 @@ pub(super) fn is_asking_agent(caller: &Caller, row: &person_request::Model) -> b
         .is_some_and(|agent| row.requester_agent_id == Some(agent))
 }
 
-async fn read_request_in_tenant(
+pub(super) async fn read_request_in_tenant(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
     request_id: &str,
@@ -779,9 +780,11 @@ async fn submission_parents(
         )
         .await?
         {
+            // Each parent takes its own token, so they are reserved one at a time.
+            let link_token = reserve_link_token(write.transaction(), LinkKind::Request).await?;
             parents.push(new_parent(
                 (&caller.tenant_id, caller.person_id(), caller.agent_id()),
-                space,
+                (space, link_token),
                 task_id,
                 lead,
                 write.now_millis()?,
@@ -981,7 +984,7 @@ async fn submission_space(
 
 pub(super) fn new_parent(
     (tenant, person, agent): (&str, &str, Option<Uuid>),
-    space: &str,
+    (space, link_token): (&str, String),
     task: Option<Uuid>,
     lead: Option<Uuid>,
     now: i64,
@@ -991,6 +994,7 @@ pub(super) fn new_parent(
         tenant_id: require_stored_id(tenant)?,
         space_id: Some(require_stored_id(space)?),
         number: Some(0),
+        link_token,
         requested_by: require_stored_id(person)?,
         requester_agent_id: agent,
         reverses_decision: None,
