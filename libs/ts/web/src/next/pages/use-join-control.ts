@@ -22,6 +22,7 @@ export type InitialJoin = {
   prompt: string;
   mcpAddress: string;
   connectedTool: string | null;
+  pluginRequest: string | null;
 };
 
 export type ConnectCheck = {
@@ -127,6 +128,10 @@ export function useJoinControl({
     initialJoin?.connectedTool ? [initialJoin.connectedTool] : [],
   );
   const connectedTool = liveTools[0] ?? null;
+  const [pluginRequest, setPluginRequest] = useState(
+    initialJoin?.pluginRequest ?? null,
+  );
+  const [pluginDismissed, setPluginDismissed] = useState(false);
   const [server, setServer] = useState(() =>
     initialServer(initialJoin?.mcpAddress),
   );
@@ -176,6 +181,7 @@ export function useJoinControl({
           : seedSpaceId,
       );
       setLiveTools(seedConnected ? [seedConnected] : []);
+      setPluginRequest(initialJoin.pluginRequest);
     }
   }
 
@@ -232,6 +238,7 @@ export function useJoinControl({
       connect_message: entry?.message ?? null,
       connect_step: entry?.step ?? null,
       connected_tool: connectedTool,
+      plugin_request: pluginRequest,
     };
   }
 
@@ -278,6 +285,8 @@ export function useJoinControl({
         const others = current.filter((entry) => entry !== tool);
         return answer.connected_tool === tool ? [tool, ...others] : others;
       });
+      // Another tool's answer says nothing about the plugin in Claude Code.
+      if (tool === "claude-code") setPluginRequest(answer.plugin_request);
     },
     [],
   );
@@ -458,6 +467,15 @@ export function useJoinControl({
           connectedTool: connectedTool
             ? joinToolLabel(connectedTool)
             : undefined,
+          plugin:
+            pluginRequest && !pluginDismissed
+              ? {
+                  request: pluginRequest,
+                  onDismiss: () => {
+                    setPluginDismissed(true);
+                  },
+                }
+              : undefined,
           onTargetChange,
           onConnect: () => {
             open("connect");

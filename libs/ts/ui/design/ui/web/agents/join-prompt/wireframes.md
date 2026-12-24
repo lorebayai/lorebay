@@ -17,6 +17,16 @@ Without a connected tool it opens as [Connect a tool](#connect-a-tool) does.
 The Space field starts on the space the person joined last and shows plain
 text for a person in one space.
 
+While Claude Code is connected and Lorebay hasn't heard from its plugin, a
+block under the prompt reads "Suggested: add the plugin. Claude Code hears
+what's new with every message and is reminded to keep your tasks up to
+date.", with Copy the request and Not now. Under them, always shown: "It's a
+small program on your computer that runs during your chats, with each message
+and each tool Claude Code uses. It uses Lorebay's sign-in and doesn't send
+your messages to Lorebay. Turn it off under /plugin, Installed." Not now
+closes the block until the page loads again. The block also follows "Claude
+Code is connected" when a wait ends. No other tool gets it.
+
 Stories in Storybook
 
 - Copy the join prompt
@@ -25,6 +35,10 @@ Stories in Storybook
 - Copy the join prompt, no connected tool on a phone
 - Connected, message shown
 - Connected, message shown on a phone
+- Plugin suggested
+- Plugin suggested on a phone
+- Plugin suggested after connecting
+- Plugin request copy refused
 - Join prompt copy refused
 
 ## Connect a tool

@@ -54,6 +54,7 @@ export const joinPromptAnswer = z.object({
   connect_message: z.string().nullable(),
   connect_step: z.string().nullable(),
   connected_tool: z.string().nullable(),
+  plugin_request: z.string().nullable(),
 });
 
 export type JoinPromptAnswer = z.infer<typeof joinPromptAnswer>;

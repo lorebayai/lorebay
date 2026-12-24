@@ -15,6 +15,11 @@ exact question with the Inbox answers below it. A preset answer stays
 held for 10 seconds with Undo. The disconnected group shows Briar and
 the action Bring Briar back.
 
+While a live Claude Code sign-in of yours hasn’t run the plugin, its
+agent’s row says “Suggested: add the plugin”. It opens the
+[join control’s block](../join-prompt/wireframes.md#copy-the-join-prompt),
+with “Added it already? Start a new chat.”
+
 An opened record gives each of your live sign-ins “· Receives Personal
 context” or “· No Personal context” after when it was used. It also gives
 each live sign-in the note “If where the tool posts changes, disconnect
@@ -42,6 +47,8 @@ Stories in Storybook
 - Waiting on you
 - Answered with Undo
 - Recently disconnected
+- Plugin suggested
+- Plugin suggested on a phone
 
 ## Agents in other tenants
 

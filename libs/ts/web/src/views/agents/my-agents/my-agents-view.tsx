@@ -88,6 +88,7 @@ import {
 import {
   JoinCard,
   JoinFlow,
+  PluginHint,
   type JoinCardProps,
   type JoinFlowProps,
 } from "../join-prompt/join-view";
@@ -951,6 +952,15 @@ export function MyAgentsView({
             <div className={styles.failedRecovery}>
               <p>{record.refusal}</p>
               {agentRefusalEnd?.[record.id]}
+            </div>
+          )}
+          {record.pluginRequest && (
+            <div className={styles.pluginHint}>
+              <PluginHint
+                request={record.pluginRequest}
+                phone={phone}
+                offline={offline}
+              />
             </div>
           )}
           {((!phone && current) || (undo && (!phone || !current))) &&

@@ -81,6 +81,7 @@ import {
   sampleAgent,
   stopPrompt,
   namespaceTarget,
+  pluginRequest,
   tern,
 } from "./people";
 
@@ -132,6 +133,13 @@ const historyItem = (record: AgentRecord): History => ({
   ...record,
   historyLine: "by you · Nov\u00a025",
 });
+
+/** States that are another state with the plugin suggested on it. */
+const pluginStates: Readonly<Record<string, string>> = {
+  "plugin-join": "join-prompt",
+  "plugin-connected": "connected",
+  "plugin-row": "list",
+};
 
 function startingSelection(
   mode: string,
@@ -408,7 +416,7 @@ function acceptedAgentSubject(
 }
 
 export function PeopleAgentsStory({
-  mode,
+  mode: named,
 
   phone: forcePhone = false,
   linked,
@@ -419,6 +427,9 @@ export function PeopleAgentsStory({
   widgets,
   paged,
 }: StoryProps) {
+  const mode = pluginStates[named] ?? named;
+  const suggestsPlugin = mode !== named;
+  const [pluginDismissed, setPluginDismissed] = useState(false);
   const webBase = useContext(FrameWebBase);
   const routedFrame = useRoutedSpaceFrame();
   const storySession = useSpaceStorySession();
@@ -430,7 +441,11 @@ export function PeopleAgentsStory({
   const answerStore =
     requestSession && linked ? storySession : standaloneAnswers;
   const phone = useStoryPhone(forcePhone);
-  const initial = rosterSample(mode).map((record) => {
+  const initial = rosterSample(mode).map((sample) => {
+    const record =
+      suggestsPlugin && sample.id === moss.id
+        ? { ...sample, pluginRequest }
+        : sample;
     const refusal = refusals?.[record.id];
     return refusal ? { ...record, refusal } : record;
   });
@@ -1110,6 +1125,17 @@ export function PeopleAgentsStory({
               connectedTool: joinConnected
                 ? tools.find(({ id }) => id === connectedToolId)?.label
                 : undefined,
+              plugin:
+                suggestsPlugin &&
+                !pluginDismissed &&
+                connectedToolId === "claude-code"
+                  ? {
+                      request: pluginRequest,
+                      onDismiss: () => {
+                        setPluginDismissed(true);
+                      },
+                    }
+                  : undefined,
               onTargetChange: setSpaceId,
               onConnect: () => {
                 openJoin("connect");
