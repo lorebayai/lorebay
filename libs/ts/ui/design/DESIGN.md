@@ -1839,6 +1839,7 @@ here.
   A field that holds one value replaces it on the next choice, and its sheet
   section shows the values as wrapping chips. When the server doesn't count
   matches, values show no number and the sheet's button reads Apply filters.
+  A field with many values finds them by typing.
 - **SearchField.** List search puts the removable scope inside the field.
   A slash focuses the search in its active context, and the clear action
   replaces the slash hint as soon as the field has a value. Search across

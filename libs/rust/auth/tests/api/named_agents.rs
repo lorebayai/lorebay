@@ -2262,9 +2262,13 @@ async fn approve_host_request(
     caller: &Caller,
     request_id: &str,
 ) -> Result<DecidedRequest> {
+    let browser = Caller {
+        channel: Some(ActorChannel::Web),
+        ..caller.clone()
+    };
     let ApproveRequestOutcome::Done(decided) = library
         .run_write(async |write| {
-            approve_request_in_namespace(write, caller, request_id, RequestApproval::default())
+            approve_request_in_namespace(write, &browser, request_id, RequestApproval::default())
                 .await
         })
         .await?

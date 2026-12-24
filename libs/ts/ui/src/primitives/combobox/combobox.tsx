@@ -14,6 +14,7 @@ import {
   ComboboxItemIndicator as UiComboboxItemIndicator,
   ComboboxLabel as UiComboboxLabel,
   ComboboxList as UiComboboxList,
+  ComboboxStatus,
   ComboboxTrigger as UiComboboxTrigger,
   ComboboxValue,
   createComboboxController,
@@ -43,7 +44,7 @@ import { partClassName } from "../../styles/part-class-name";
 import { Button } from "../button";
 import styles from "./combobox.module.css";
 
-export { ComboboxValue, createComboboxController };
+export { ComboboxStatus, ComboboxValue, createComboboxController };
 
 export type ComboboxProps<
   T = string,

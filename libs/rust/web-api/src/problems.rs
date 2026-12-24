@@ -670,8 +670,11 @@ impl From<PersonRequestError> for ApiProblem {
             PersonRequestError::VersionChanged(_) => {
                 Self::new(REQUEST_VERSION_CHANGED, error.to_string())
             }
-            PersonRequestError::BrowserOnly => {
+            PersonRequestError::BrowserOnly | PersonRequestError::NeedsClick(_) => {
                 Self::new(lorebay_http::CALLER_BROWSER_ONLY, error.to_string())
+            }
+            PersonRequestError::NoApprovalPage(_) => {
+                Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, error.to_string())
             }
             PersonRequestError::Access(error) => error.into(),
             PersonRequestError::StalePlan => Self(server_timeout().into(), true),

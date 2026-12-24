@@ -11,6 +11,9 @@ beside the group headings, unless the address holds one, and a Canceled line
 with its count ends it. While every task waiting on people waits on the
 reader, the group reads Waiting on you.
 
+The For filter searches the space's people by name, and two people with one
+name also show their usernames.
+
 On a phone, the Tasks title takes its own row. When view choices are
 available, they fill the next row in equal segments. The selected choice is
 raised.

@@ -8,7 +8,7 @@ use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
 use lorebay_storage::PurgeClass;
-use lorebay_types::{CursorBinding, Secret, SortKey, sha256_hex};
+use lorebay_types::{CursorBinding, Reference, Secret, SortKey, is_id_shaped, sha256_hex};
 use sea_orm::entity::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::ser::SerializeMap;
@@ -27,7 +27,7 @@ use super::live::{can_read_live_task, readable_live_tasks};
 use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
-use super::people::{people_names, person_by_username};
+use super::people::{people_names, person_by_id, person_by_username};
 use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::space_access::{
     READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
@@ -711,6 +711,7 @@ pub struct TaskSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_request: Option<TaskWaitingRequest>,
     pub person: String,
+    pub person_id: String,
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
@@ -747,6 +748,7 @@ impl From<Task> for TaskSummary {
             review_request: task.review_request,
             waiting_request: task.waiting_request,
             person: task.person,
+            person_id: task.person_id,
             agent_id: task.agent_id.map(|id| id.to_string()),
             holder_id: task.holder_id,
             holder: task.holder,
@@ -786,6 +788,7 @@ impl Serialize for NamespaceTaskSummary {
             row.serialize_entry("waiting_request", waiting_request)?;
         }
         row.serialize_entry("person", &task.person)?;
+        row.serialize_entry("person_id", &task.person_id)?;
         row.serialize_entry("agent_id", &task.agent_id)?;
         row.serialize_entry("holder", &task.holder)?;
         row.serialize_entry("state_reason", &task.state_reason)?;
@@ -2374,12 +2377,17 @@ pub(super) async fn filter_person_id(
     caller: &Caller,
     filters: &TaskFilters,
 ) -> Result<Option<Option<String>>, TaskError> {
-    let Some(name) = filters.person.as_deref() else {
+    let Some(named) = filters.person.as_deref() else {
         return Ok(Some(None));
     };
-    let person = person_by_username(handle.transaction(), &caller.tenant_id, name)
-        .await
-        .map_err(SpaceAccessError::from)?;
+    let (transaction, tenant) = (handle.transaction(), &caller.tenant_id);
+    let person = match Reference::parse(named) {
+        Reference::Id(_) => person_by_id(transaction, tenant, named).await,
+        // Another UUID form names nothing, so it is never tried as a username.
+        Reference::Name(name) if is_id_shaped(name) => return Ok(None),
+        Reference::Name(name) => person_by_username(transaction, tenant, name).await,
+    }
+    .map_err(SpaceAccessError::from)?;
     Ok(person.map(|person| Some(person.id)))
 }
 
