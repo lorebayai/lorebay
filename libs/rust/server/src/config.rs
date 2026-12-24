@@ -6,7 +6,7 @@ use lorebay_auth::normalized_address;
 use lorebay_config::{
     Checks, Group, Loaded, SectionSources, SectionsError, comma_list, load_sections,
 };
-use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantInputError, TenantSlug};
+use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantSlug};
 use lorebay_database::{Backend, DatabaseOptions};
 use lorebay_jobs::{LeaseBackend, ProcessRole};
 use lorebay_live::{LiveBusBackend, Replay};
@@ -272,10 +272,13 @@ impl ServerConfig {
         }
         match &self.org.name {
             Some(name) if name.trim().is_empty() => {
-                group.refuse("name", TenantInputError::EmptyName);
+                group.refuse("name", "a nonempty organization name");
             }
             Some(name) if name.chars().count() > TENANT_NAME_MAX_CHARS => {
-                group.refuse("name", TenantInputError::NameTooLong);
+                group.refuse(
+                    "name",
+                    format!("at most {TENANT_NAME_MAX_CHARS} characters"),
+                );
             }
             _ => {}
         }
