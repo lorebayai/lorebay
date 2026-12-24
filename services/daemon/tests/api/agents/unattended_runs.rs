@@ -189,7 +189,7 @@ async fn run_code_is_refused_for_another_resource_or_vendor_and_stays_good() {
     let sponsor = sponsor().await;
     let server = &sponsor.server;
     let run = add_run(&sponsor).await;
-    let elsewhere = format!("{}/nowhere", server.mcp_resource);
+    let elsewhere = format!("{}/alice", server.mcp_resource);
     let response = server
         .token_request(&[
             ("grant_type", RUN_CODE_GRANT),
