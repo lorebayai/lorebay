@@ -30,15 +30,7 @@ import {
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
 import type { FileRecord } from "./files-model";
-import {
-  Disc,
-  Name,
-  Named,
-  Pips,
-  TaskLink,
-  TaskNavigation,
-  Who,
-} from "./frame";
+import { Disc, Name, Pips, TaskLink, TaskNavigation, Who } from "./frame";
 import {
   isUnrequestedDelivery,
   type Tested,
@@ -322,7 +314,7 @@ function testedMeta(item: Tested): ReactNode {
   const words = item.stateLine ?? fallback;
   return (
     <span title={item.when}>
-      <Who name={item.who} words={<Named>{words}</Named>} />
+      <Who name={item.who} words={words} />
     </span>
   );
 }
@@ -439,7 +431,7 @@ function OutcomeEntry({
         name={outcome.by.name}
         words={
           <>
-            <Name name={outcome.by.name} />
+            <Name name={outcome.by.name} harness={outcome.by.harness} />
             <span className={css.outcomeMeta}>
               {" "}
               · {outcomeVerdictLabel(outcome)}
@@ -484,6 +476,7 @@ function Evidence({
     item.claimedOutcome !== undefined && item.claimedOutcome !== "not_run";
   const claimActor =
     item.claimedBy ?? (!outcomes?.length ? item.who : undefined);
+  const claimHarness = item.claimedBy ? item.claimHarness : item.harness;
   const showStandaloneClaim = hasClaim && Boolean(claimActor);
   const showLegacyMeta = !hasClaim && !outcomes?.length;
   const evidenceNode = file ? (
@@ -518,7 +511,7 @@ function Evidence({
             words={
               item.when ? (
                 <>
-                  <Name name={item.who} />
+                  <Name name={item.who} harness={item.harness} />
                   {` · ${item.when}`}
                 </>
               ) : undefined
@@ -535,7 +528,7 @@ function Evidence({
                 name={claimActor}
                 words={
                   <>
-                    <Name name={claimActor} />
+                    <Name name={claimActor} harness={claimHarness} />
                     <span className={css.outcomeMeta}>
                       {" "}
                       ·{" "}

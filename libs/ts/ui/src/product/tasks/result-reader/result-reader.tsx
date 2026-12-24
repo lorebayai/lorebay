@@ -55,7 +55,6 @@ export interface ResultReaderProps {
   footer?: ReactNode;
   warning?: (fileId: string) => ReactNode;
   renderAuthor?: (author: string) => ReactNode;
-  renderName?: (label: string) => ReactNode;
   documents: readonly Doc[];
   reading?: ReviewReading;
   /** Draws the Changes and Whole file switch above the text. */
@@ -117,10 +116,8 @@ export function PassageNotes({
   number,
   tools,
   renderAuthor,
-  renderName = (label) => label,
 }: {
   renderAuthor?: ResultReaderProps["renderAuthor"];
-  renderName?: ResultReaderProps["renderName"];
   notes: readonly ReadingNote[];
   version: number;
   number?: number;
@@ -146,13 +143,11 @@ export function PassageNotes({
               label &&
               (shortLabel ? (
                 <>
-                  <span className={css.fullLabel}>{renderName(label)}</span>
-                  <span className={css.shortLabel}>
-                    {renderName(shortLabel)}
-                  </span>
+                  <span className={css.fullLabel}>{label}</span>
+                  <span className={css.shortLabel}>{shortLabel}</span>
                 </>
               ) : (
-                renderName(label)
+                label
               ))
             }
             date={date}
@@ -180,7 +175,6 @@ export function ResultReader({
   footer,
   warning,
   renderAuthor,
-  renderName,
   documents,
   reading,
   modeControl = true,
@@ -370,7 +364,6 @@ export function ResultReader({
                 return (
                   <PassageNotes
                     renderAuthor={renderAuthor}
-                    renderName={renderName}
                     notes={place.notes}
                     version={version}
                     number={numberOf(block.id)}

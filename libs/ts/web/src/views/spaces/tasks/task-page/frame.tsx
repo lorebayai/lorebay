@@ -21,7 +21,6 @@ import {
 } from "lucide-react";
 import {
   createContext,
-  Fragment,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -51,7 +50,7 @@ export function Mark({
 }) {
   const actor = useTaskActor(name);
   const initial = Array.from(actor?.initials ?? name)[0] ?? "";
-  return actor?.agent || actor?.harness ? (
+  return actor?.agent ? (
     <Tile
       size={size}
       letter={initial}
@@ -65,8 +64,15 @@ export function Mark({
   );
 }
 
-export function Name({ name, label = name }: { name: string; label?: string }) {
-  const harness = useTaskActor(name)?.harness;
+export function Name({
+  name,
+  label = name,
+  harness,
+}: {
+  name: string;
+  label?: string;
+  harness?: string;
+}) {
   if (!harness) return <>{label}</>;
   const lastSpace = label.lastIndexOf(" ");
   return (
@@ -91,31 +97,8 @@ export function StepsLine({
 }) {
   return (
     <p>
-      <Name name={agent} />
-      ’s steps · {done} of {total}
+      {agent}’s steps · {done} of {total}
     </p>
-  );
-}
-
-export function Named({ children }: { children: string }) {
-  const actors = useContext(TaskActors);
-  const names = Object.keys(actors).filter((name) => actors[name]?.harness);
-  if (!names.length) return <>{children}</>;
-  const matches = names
-    .sort((a, b) => b.length - a.length)
-    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("|");
-  const words = children.split(
-    new RegExp(`(?<![\\p{L}\\p{N}])(${matches})(?![\\p{L}\\p{N}’'])`, "gu"),
-  );
-  return (
-    <>
-      {words.map((part, index) => (
-        <Fragment key={index}>
-          {index % 2 ? <Name name={part} /> : part}
-        </Fragment>
-      ))}
-    </>
   );
 }
 
@@ -127,15 +110,17 @@ export function Who({
   name,
   words,
   size,
+  harness,
 }: {
   name: string;
+  harness?: string;
   words?: ReactNode;
   size?: "xs" | "sm" | "md";
 }) {
   return (
     <span className={css.who}>
       <Mark name={name} size={size} />
-      <span>{words ?? <Name name={name} />}</span>
+      <span>{words ?? <Name name={name} harness={harness} />}</span>
     </span>
   );
 }
@@ -221,12 +206,9 @@ export function TaskStatus({
               data-clamped={(long && !open) || undefined}
             >
               {scene.statusBy ? (
-                <Who
-                  name={scene.statusBy}
-                  words={verdict ?? <Named>{scene.why}</Named>}
-                />
+                <Who name={scene.statusBy} words={verdict ?? scene.why} />
               ) : (
-                <Named>{scene.why}</Named>
+                scene.why
               )}
             </span>
             {long && (

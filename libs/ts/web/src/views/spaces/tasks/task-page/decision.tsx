@@ -11,7 +11,7 @@ import { Check } from "lucide-react";
 import { useState } from "react";
 import { ApprovalControls } from "./approval";
 import css from "./decision.module.css";
-import { Mark, Name, Named } from "./frame";
+import { Mark, Name } from "./frame";
 import { isAskForReader, offerWords, type Ask, type Scene } from "./model";
 import { QuestionDetails } from "./request-details";
 import {
@@ -112,7 +112,7 @@ export function Verdict({
             )}
           {mode === "changes" && version > 0 && (
             <p className={css.line}>
-              Returning version {version} to <Name name={scene.agent} />.
+              Returning version {version} to {scene.agent}.
             </p>
           )}
           {mode === "decline" && version > 0 && (
@@ -183,7 +183,7 @@ export function Verdict({
                   ? `Accepting version ${String(version)}`
                   : "Accepting this result"}
                 {standalone ? " tells " : " closes this review and tells "}
-                <Name name={scene.agent} />.
+                {scene.agent}.
               </p>
             ))}
         </>
@@ -236,9 +236,7 @@ function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
       ) : (
         shown && <p className={css.prompt}>{prompt.text}</p>
       )}
-      <p className={css.line}>
-        <Named>{prompt.hint}</Named>
-      </p>
+      <p className={css.line}>{prompt.hint}</p>
     </>
   );
 }
@@ -268,7 +266,7 @@ function Receipt({ view }: { view: TaskView }) {
     <div className={css.receipt}>
       <Icon icon={Check} />
       <span role="status" tabIndex={-1} data-decision-receipt="">
-        <Named>{view.receipt}</Named>
+        {view.receipt}
       </span>
       {view.undoable && (
         <Button
@@ -361,7 +359,11 @@ export function Foot({ view }: { view: TaskView }) {
                     <Link href={shownAsk.from.href}>{shownAsk.from.title}</Link>
                   ) : (
                     <>
-                      <Name name={shownAsk.who} label={shownAsk.name} />{" "}
+                      <Name
+                        name={shownAsk.who}
+                        label={shownAsk.name}
+                        harness={shownAsk.harness}
+                      />{" "}
                       {shownAsk.verb}
                     </>
                   )}

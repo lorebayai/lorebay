@@ -159,6 +159,7 @@ export const taskCheckpoint = z.object({
   id: z.string(),
   at: z.string(),
   agent: z.object({ id: z.string(), name: z.string() }),
+  agent_vendor: vendor.optional(),
   headline: z.string(),
   body: z.string().nullable(),
   steps: z.object({ done: z.number().int(), of: z.number().int() }).nullable(),
@@ -224,6 +225,7 @@ export const verifiedOutcome = z.object({
     kind: z.enum(["agent", "person"]),
     id: z.string(),
     name: z.string(),
+    vendor: vendor.optional(),
   }),
   evidence: z.string().nullable(),
   note: z.string().nullable(),
@@ -300,6 +302,7 @@ export const taskResultVersion = z.object({
   person: z.string(),
   agent_id: z.string(),
   agent_name: z.string(),
+  agent_vendor: vendor.optional(),
   created_at: z.string(),
   review: z.enum(taskReviewStates),
   review_words: z.string(),
@@ -347,6 +350,7 @@ const taskLink = z.object({
   title: z.string(),
   state: z.enum(taskStates),
   agent_name: z.string().nullable(),
+  agent_vendor: vendor.optional(),
 });
 
 const taskDetail = z.object({
@@ -362,6 +366,7 @@ const taskDetail = z.object({
   state_changed_by: z.string().nullable(),
   state_changed_agent_id: z.string().nullable(),
   state_changed_agent_name: z.string().nullable(),
+  state_changed_agent_vendor: vendor.optional(),
   result: taskResult.nullable(),
   result_version: z.number().int(),
   verdicts: z.array(taskVerdict),

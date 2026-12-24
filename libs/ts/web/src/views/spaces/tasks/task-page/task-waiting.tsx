@@ -284,7 +284,7 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
   return {
     id: ask.id,
     actor: compactOtherParty ? (
-      <RecordWaitingMark name={ask.who} />
+      <RecordWaitingMark name={ask.who} harness={ask.harness} />
     ) : (
       <Mark name={ask.who} size="md" />
     ),
@@ -293,7 +293,7 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
         {compactOtherParty ? (
           (ask.name ?? ask.who)
         ) : (
-          <Name name={ask.who} label={ask.name} />
+          <Name name={ask.who} label={ask.name} harness={ask.harness} />
         )}{" "}
         {ask.verb}
         {!unavailableReason && (ask.requestKey || age) && (
@@ -329,11 +329,17 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
   };
 }
 
-function RecordWaitingMark({ name }: { name: string }) {
+function RecordWaitingMark({
+  name,
+  harness,
+}: {
+  name: string;
+  harness?: string;
+}) {
   const actor = useTaskActor(name);
-  return actor?.harness ? (
+  return harness ? (
     <span aria-hidden="true">
-      <Agent name={name} harness={actor.harness} tint={actor.tint} />
+      <Agent name={name} harness={harness} tint={actor?.tint} />
     </span>
   ) : (
     <Mark name={name} size="md" />
@@ -389,7 +395,7 @@ export function currentAction(
   return {
     id: ask.id,
     actor: view.embedded ? (
-      <RecordWaitingMark name={ask.who} />
+      <RecordWaitingMark name={ask.who} harness={ask.harness} />
     ) : (
       <Mark name={ask.who} size="md" />
     ),
@@ -398,7 +404,7 @@ export function currentAction(
         {view.embedded ? (
           (ask.name ?? ask.who)
         ) : (
-          <Name name={ask.who} label={ask.name} />
+          <Name name={ask.who} label={ask.name} harness={ask.harness} />
         )}{" "}
         {ask.verb}
         <small className={css.actionOrigin}>
@@ -478,7 +484,8 @@ function reviewBarAction(view: TaskView): WaitingAction | undefined {
     short: ask.title,
     subtitle: (
       <>
-        <Name name={ask.who} label={ask.name} /> {ask.verb}
+        <Name name={ask.who} label={ask.name} harness={ask.harness} />{" "}
+        {ask.verb}
         {ask.age ? (
           <>
             {" "}
