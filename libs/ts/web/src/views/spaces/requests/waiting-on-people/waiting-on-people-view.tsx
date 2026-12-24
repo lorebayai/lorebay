@@ -78,13 +78,14 @@ export function peopleRequestHref(
         )
       : undefined;
   }
-  if (!isReleased("focused_view", navigation.released)) return;
   const id = request.targetRequestId ?? request.id;
   const focused = allowedRouteHref(base, navigation, projectedHref, "request", {
     spaceId,
     params: { key: id },
   });
-  if (focused) return focused;
+  // The request's own page is there without the focused view; a target's is not.
+  if (focused || !isReleased("focused_view", navigation.released))
+    return focused;
   const href = requestTargetHref(base, navigation, {
     ...target,
     href: projectedHref ?? target.href,
