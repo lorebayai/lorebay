@@ -21,6 +21,7 @@ use uuid::Uuid;
 use super::access::{
     AccessError, AgentTenantLock, PersonCaller, active_linked_person, lock_agent_graph,
 };
+use super::account_deletion::refuse_inactive_account;
 use super::agents::{
     AgentError, is_live_connection, resolve_agent_target, sign_in_tool, tool_vendor,
 };
@@ -141,8 +142,12 @@ async fn write_run(
         .begin_operation(caller, WriteOperation::AddRun, CallTarget::None)
         .await?
         .map_err(NamedAgentError::from)?;
+    let account = require_stored_id(&person.account_id).map_err(NamedAgentError::from)?;
     let claimed = match claim {
         Claim::Recorded(outcome) => {
+            refuse_inactive_account(write.transaction(), account)
+                .await
+                .map_err(NamedAgentError::from)?;
             write.finish_without_record();
             return Ok((replayed_run(write.transaction(), &outcome).await?, None));
         }
@@ -151,7 +156,6 @@ async fn write_run(
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let source = run_source(write.transaction(), person, (run.agent, now)).await?;
     let space = run_space(write.transaction(), caller, &source.agent, run.space).await?;
-    let account = require_stored_id(&person.account_id).map_err(NamedAgentError::from)?;
     check_sign_in_cap(state, write.transaction(), (account, &person.tenant_id)).await?;
     require_fresh(state, write.transaction(), (caller, keyed), &source.agent).await?;
     let reservation = charge_sign_in_start(state, write.transaction(), &person.account_id)

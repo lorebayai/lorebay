@@ -2,6 +2,7 @@ import "server-only";
 
 import { getJoinPrompt, type JoinPromptAnswer } from "../api/space-settings";
 import { call, WebApiError } from "./caller";
+import { endSessionOnRefusal } from "./session";
 
 /** Reads a space's join prompt, falling back when the lead has no live sign-in. */
 export async function readJoinPrompt(
@@ -26,5 +27,28 @@ export async function readJoinPrompt(
       return { ...fallback, connect_step: null };
     }
     throw error;
+  }
+}
+
+/** What the join steps start from, or nothing when the read fails. */
+export async function readInitialJoin(
+  address: string,
+  namespace: string,
+  spaceId: string,
+) {
+  try {
+    const answer = await readJoinPrompt(namespace, spaceId);
+    if (answer.space.id !== spaceId) return undefined;
+    return {
+      spaceId,
+      prompt: answer.prompt,
+      mcpAddress: answer.mcp_address,
+      connectedTool: answer.connected_tool,
+      pluginRequest: answer.plugin_request,
+    };
+  } catch (error) {
+    endSessionOnRefusal(error, address);
+    console.error(error);
+    return undefined;
   }
 }

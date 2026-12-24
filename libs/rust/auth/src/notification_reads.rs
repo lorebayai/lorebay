@@ -78,6 +78,7 @@ pub enum LiveAccountStatus {
     Active { time_zone: String },
     Deleting,
     Gone,
+    Stopped,
 }
 
 /// Locks a single account `FOR NO KEY UPDATE` and checks whether deletion has started.
@@ -476,6 +477,9 @@ async fn live_account_status(
         .is_some();
     if deleting {
         return Ok(LiveAccountStatus::Deleting);
+    }
+    if account.stopped_at.is_some() {
+        return Ok(LiveAccountStatus::Stopped);
     }
     Ok(LiveAccountStatus::Active {
         time_zone: account.time_zone,

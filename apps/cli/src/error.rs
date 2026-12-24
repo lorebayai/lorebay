@@ -1,7 +1,9 @@
 use std::io;
 use std::result::Result as StdResult;
 
-use lorebay_types::{CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE};
+use lorebay_types::{
+    CALLER_ACCOUNT_DELETED_CODE, CALLER_ACCOUNT_STOPPED_CODE, CLI_SIGN_IN_ENDED_CODE,
+};
 use serde_json::{Value, json};
 use thiserror::Error;
 
@@ -163,6 +165,10 @@ impl Failure {
             self.body()[CODE].as_str(),
             Some(CLI_SIGN_IN_ENDED_CODE | CALLER_ACCOUNT_DELETED_CODE)
         )
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.body()[CODE].as_str() == Some(CALLER_ACCOUNT_STOPPED_CODE)
     }
 
     pub fn require_login(self) -> Self {

@@ -1908,15 +1908,9 @@ async fn run_remove_person_and_end_sessions(
         })
         .await?;
         let end_sessions = tokio::spawn(end_sessions);
-        wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
-            w.iter().all(|q| q.contains("person_sign_in"))
-        })
-        .await?;
+        wait_for_account_and_sign_in_waiters(auth.database.connection()).await?;
         held_high.commit().await?;
-        wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
-            w.iter().all(|q| q.contains("person_sign_in"))
-        })
-        .await?;
+        wait_for_account_and_sign_in_waiters(auth.database.connection()).await?;
         held_low.commit().await?;
         let remove_res = remove.await??;
         assert!(
@@ -1938,6 +1932,17 @@ async fn run_remove_person_and_end_sessions(
         end_res?;
     }
     Ok(())
+}
+
+async fn wait_for_account_and_sign_in_waiters(
+    connection: &sea_orm::DatabaseConnection,
+) -> Result<()> {
+    wait_for_database_lock_waiters(connection, 2, |w| {
+        w.iter().any(|q| q.contains("person_sign_in"))
+            && w.iter()
+                .any(|q| q.contains("\"account\"") && q.contains("FOR NO KEY UPDATE"))
+    })
+    .await
 }
 
 async fn run_cleanup_and_end_sessions(

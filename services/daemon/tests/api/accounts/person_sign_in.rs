@@ -512,10 +512,12 @@ async fn log_in_fails_when_account_was_removed_from_users_file() {
     let people = list(&server, &survivor, &namespace_path("/people")).await;
     assert_eq!(people.as_array().unwrap().len(), 1);
     assert_eq!(people[0]["username"], "survivor");
-    refresh_session_ok(
-        &server,
-        session["refresh_token"].as_str().unwrap(),
-        session["session"]["id"].as_str().unwrap(),
+    assert_problem(
+        server
+            .refresh(session["refresh_token"].as_str().unwrap())
+            .await,
+        StatusCode::UNAUTHORIZED,
+        "caller.account_stopped",
     )
     .await;
     server.stop().await;

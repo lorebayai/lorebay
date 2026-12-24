@@ -847,7 +847,7 @@ fn single_value_problem(field: &str) -> ProblemResponse {
     responses(
         (status = 200, body = AgentListPage),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1491,7 +1491,7 @@ pub(crate) struct ArrivalsQuery {
     ),
     responses(
         (status=200,body=ArrivalsList),
-        (status=401,description="auth.unauthorized; agent_sign_in.ended; caller.account_deleted",body=ProblemDocument,content_type="application/problem+json"),
+        (status=401,description="auth.unauthorized; agent_sign_in.ended; caller.account_deleted; caller.account_stopped",body=ProblemDocument,content_type="application/problem+json"),
         (status=403,description="agent.declined; agent.disconnected; task.agent_only; space.sponsor_removed",body=ProblemDocument,content_type="application/problem+json"),
         (status=404,description="not_found.generic",body=ProblemDocument,content_type="application/problem+json"),
         (status=422,description="validation.failed",body=ProblemDocument,content_type="application/problem+json")
@@ -1594,7 +1594,7 @@ pub(crate) struct GetAgentQuery {
     responses(
         (status = 200, body = AgentDetail),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; agent.disconnected; agent.no_space; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1647,7 +1647,7 @@ pub(crate) async fn read(
     responses(
         (status = 200, body = AgentPromptResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "agent.disconnected; agent.no_space; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1778,7 +1778,7 @@ pub(crate) async fn read_sign_in(
     responses(
         (status = 200, body = RenewalTokenResponse, headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; caller.account_stopped", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 403, description = "task.agent_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1830,7 +1830,7 @@ pub(crate) async fn mint_renewal_token(
     responses(
         (status = 200, body = ClaimRenewalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; caller.account_stopped", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 403, description = "access.role_not_allowed; agent.declined; agent.disconnected; space.sponsor_removed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic; agent.not_found", body = ProblemDocument, content_type = "application/problem+json"),

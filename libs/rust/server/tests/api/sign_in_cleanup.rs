@@ -6,7 +6,8 @@ use axum::http::{Method, StatusCode};
 use jsonwebtoken::dangerous::insecure_decode_claims;
 use lorebay_audit::{AuditQuery, list_audit_entries};
 use lorebay_auth::{
-    AuthState, OrgTenant, UsersFileAccounts, delete_account, remove_expired_credentials,
+    AuthState, OrgTenant, UsersFileAccounts, change_account_stop, delete_account,
+    remove_expired_credentials,
 };
 use lorebay_core::{
     NewSpace, NewTenant, TenantDetails, TenantKind, TenantSlug, WriteScope, create_space_as_owner,
@@ -514,6 +515,45 @@ async fn run_exchanged_after_waiting_outlives_the_next_cleanup() -> Result<()> {
         let request = (Method::POST, "/oauth/token", body, None);
         let refreshed = credential_request(&auth, request).await?;
         assert_eq!(refreshed.status(), StatusCode::OK);
+        Ok(())
+    })
+    .await?;
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn lapsed_run_code_waits_while_account_is_stopped() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    fixture.config.identity.fresh_sign_in_for = Some("15m".into());
+    with_auth(&fixture, async |auth, _| {
+        let bearer = log_in(&auth).await?;
+        let account: Uuid = insecure_decode_claims::<Value>(&bearer)?["sub"]
+            .as_str()
+            .context("sub")?
+            .parse()?;
+        join_claude_tool(&auth, &bearer, "Moss").await?;
+        let browser = browser_for(&auth, &bearer).await?;
+        let run = team_post(
+            &auth,
+            &browser,
+            "/namespaces/team/agents/Moss/runs",
+            json!({}),
+        )
+        .await?;
+        let id = Uuid::parse_str(run["sign_in"]["id"].as_str().context("run id")?)?;
+        let lapses = ("agent_sign_in", "run_code_expires_at");
+        set_table_time(&auth, lapses, id, epoch_time()?).await?;
+
+        auth.library
+            .run_write(async |write| change_account_stop(write, account, true).await)
+            .await?;
+        assert_eq!(run_cleanup(&auth).await?.agent_sign_ins, 0);
+
+        auth.library
+            .run_write(async |write| change_account_stop(write, account, false).await)
+            .await?;
+        assert_eq!(run_cleanup(&auth).await?.agent_sign_ins, 1);
         Ok(())
     })
     .await?;

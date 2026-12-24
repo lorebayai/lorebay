@@ -11,7 +11,7 @@ use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 
 use super::access::{AgentCaller, ended_sign_in_error};
-use super::account_deletion::refuse_deleted_account;
+use super::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use super::agents::is_unattended_run;
 use super::caller::VerifiedCaller;
 use super::named_agents::{
@@ -250,10 +250,15 @@ async fn connection_caller(
     // A concurrent tenant purge can make ending and departure reads disagree across snapshots.
     let transaction = lorebay_database::begin_read(state.database.connection()).await?;
     let (row, agent_caller) = discover_agent_caller_in(&transaction, caller).await?;
-    if row.ended_at.is_some() {
-        refuse_deleted_account(&transaction, row.account_id)
+    refuse_deleted_account(&transaction, row.account_id)
+        .await
+        .map_err(NamedAgentError::from)?;
+    if !matches!(row.end_reason.as_deref(), Some("removed" | "left")) {
+        refuse_inactive_account(&transaction, row.account_id)
             .await
             .map_err(NamedAgentError::from)?;
+    }
+    if row.ended_at.is_some() {
         let classified = ended_sign_in_error(
             &transaction,
             &row,

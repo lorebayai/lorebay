@@ -1,14 +1,22 @@
 import { host } from "@host";
 import { getLocale } from "next-intl/server";
 
-import { getSpaceLayout } from "../../api/layouts";
+import { getSpaceLayout, type SpaceLayoutAnswer } from "../../api/layouts";
+import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readDiscovery } from "../../server/discovery";
 import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
+import { readInitialJoin } from "../../server/join-prompt";
 import { slotContext } from "../../slots";
 import type { OverviewClientProps } from "./overview-client";
 import type { readSpacePage } from "./space-page";
 import { calendarDayInZone } from "./files-data";
+
+/** Whether the card may be drawn, so that only then its join prompt is read. */
+function cardDue({ setup_card: card }: SpaceLayoutAnswer) {
+  return Boolean(card && !card.hidden && !card.dismissed && !card.agent?.here);
+}
 
 /** What the Overview draws before any of its sources answers. */
 export async function readOverview(
@@ -24,8 +32,17 @@ export async function readOverview(
   ]);
   const archived = space.state === "archived";
   const asOf = Date.now();
+  const due = cardDue(layout);
+  const context = slotContext(discovery, namespace, space, locale);
   return {
     namespaceId: namespace.id,
+    namespaceName: namespace.name,
+    personalNamespace: namespace.kind === "personal",
+    connectCheck: getConfig().connect,
+    initialJoin: due
+      ? await readInitialJoin(await requestAddress(), namespace.id, space.id)
+      : undefined,
+    setupCardLine: host.slots.setupCardLine?.(context),
     navigation: {
       namespace: namespace.slug,
       released: [...navigation.released],
@@ -54,8 +71,6 @@ export async function readOverview(
         : undefined,
     today: calendarDayInZone(new Date(asOf).toISOString(), timeZone),
     asOf,
-    spaceBanner: host.slots.spaceBanner?.(
-      slotContext(discovery, namespace, space, locale),
-    ),
+    spaceBanner: host.slots.spaceBanner?.(context),
   };
 }

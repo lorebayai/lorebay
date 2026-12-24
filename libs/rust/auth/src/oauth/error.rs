@@ -4,7 +4,7 @@ use std::error::Error as StdError;
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use lorebay_core::TenantError;
+use lorebay_core::{CallerError, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{ProblemResponse, SERVER_TIMEOUT, server_timeout};
 use sea_orm::DbErr;
@@ -23,6 +23,8 @@ use crate::rate_limit::RateLimitError;
 pub(super) enum OAuthError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", CallerError::AccountStopped)]
+    AccountStopped,
     #[error("device sign-in request failed")]
     Device(&'static str, &'static str),
     #[error("device request rate limit exceeded")]
@@ -69,6 +71,9 @@ impl From<DeviceError> for OAuthError {
             DeviceError::AccountDeleted | DeviceError::Login(LoginError::AccountDeleted) => {
                 Self::AccountDeleted
             }
+            DeviceError::AccountStopped | DeviceError::Login(LoginError::AccountStopped) => {
+                Self::AccountStopped
+            }
             DeviceError::Tenant(error) | DeviceError::Login(LoginError::Tenant(error)) => {
                 error.into()
             }
@@ -108,6 +113,7 @@ impl From<TokenError> for OAuthError {
     fn from(error: TokenError) -> Self {
         match error {
             TokenError::AccountDeleted => Self::AccountDeleted,
+            TokenError::AccountStopped => Self::AccountStopped,
             TokenError::Tenant(error) => error.into(),
             TokenError::Device(error) => error.into(),
             TokenError::InvalidGrant => Self::InvalidGrant,
@@ -182,6 +188,7 @@ impl OAuthError {
             Self::TooManySignIns(detail) | Self::WrongVendor(detail) => {
                 Cow::Borrowed(detail.as_str())
             }
+            Self::AccountStopped => Cow::Owned(CallerError::AccountStopped.to_string()),
             _ => Cow::Borrowed(description),
         };
         (status, code, description)
@@ -194,6 +201,8 @@ impl OAuthError {
                 "invalid_grant",
                 "This account was deleted.",
             ),
+            // `details` words it from Core's catalog, as every stopped refusal is.
+            Self::AccountStopped => (StatusCode::BAD_REQUEST, "access_denied", ""),
             Self::DeviceRateLimited(_) => device_rate_limit_details(),
             Self::Device(code, description) => (StatusCode::BAD_REQUEST, code, description),
             Self::InvalidDeviceRequest(status) => (

@@ -52,6 +52,7 @@ pub(crate) struct AddRunResponse {
     request_body = AddRunRequest,
     responses(
         (status = 201, body = AddRunResponse),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "agent_sign_in.too_many", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; session.fresh_sign_in_required", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),

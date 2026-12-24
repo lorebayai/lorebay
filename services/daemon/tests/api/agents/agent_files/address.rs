@@ -9,8 +9,9 @@ use uuid::Uuid;
 
 use super::helpers::{complete, register, registration};
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, confirm_agent_join, held_upload, list_page, login,
-    namespace_path, namespace_space_path, request,
+    DEVICE_A, Server, assert_problem, authorize_for, call, confirm_agent_join,
+    connect_personal_agent, create_password_session_for, held_upload, list_page, login,
+    namespace_path, namespace_space_path, request, two_people_with_personal_spaces,
 };
 use crate::tasks::helpers::{SPACE, create, setup, space_member, tasks_path};
 
@@ -131,6 +132,20 @@ async fn upload_file_content_returns_unauthorized_when_person_was_removed_from_s
 }
 
 #[tokio::test]
+async fn upload_file_content_returns_unauthorized_when_account_is_stopped() {
+    let server = two_people_with_personal_spaces().await;
+    let address = personal_upload_address(&server, "bob").await;
+    // The restart's users file holds only alice, so bob is removed and his account stops.
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["release"]["personal_spaces"] = json!(true);
+    })
+    .await;
+    assert_refused(part(&server, &address).await).await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn upload_file_content_returns_unauthorized_when_task_is_held_by_another_agent() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Handed over").await;
@@ -229,6 +244,25 @@ async fn upload_file_content_returns_unauthorized_when_namespace_is_another() {
         .replace("/namespaces/team/", "/namespaces/alice/");
     assert_refused(part(&server, &outside).await).await;
     server.stop().await;
+}
+
+/// The upload address of a file `username`'s own agent started in their Personal space.
+async fn personal_upload_address(server: &Server, username: &str) -> String {
+    let session = create_password_session_for(server, username, DEVICE_A).await;
+    let agent = connect_personal_agent(server, &session, username).await;
+    let tasks = format!("/v1/namespaces/{username}/spaces/personal/tasks");
+    let title = json!({"title":"Own upload"});
+    let task = request(server, &agent, Method::POST, &tasks, title).await;
+    assert_eq!(task.status(), StatusCode::CREATED);
+    let task: Value = task.json().await.unwrap();
+    let upload = format!("{tasks}/{}/upload", task["task_id"].as_str().unwrap());
+    let body = json!({"name":"report.txt", "description":"The report", "size":4});
+    let store = request(server, &agent, Method::POST, &upload, body).await;
+    assert_eq!(store.status(), StatusCode::CREATED);
+    store.json::<Value>().await.unwrap()["upload"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 /// Finishes `task` and has its person return it, so that it can be claimed again.

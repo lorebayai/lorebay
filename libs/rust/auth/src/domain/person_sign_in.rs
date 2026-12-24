@@ -15,9 +15,9 @@ use uuid::Uuid;
 use anyhow::{Context, anyhow};
 use lorebay_config::SectionsError;
 use lorebay_core::{
-    CallTarget, Caller, CliSignInEndReason, OrgRole, Person, RecordRef, Refs, SpaceError,
-    TenantError, TenantKind, Write, WriteOperation, authorize_repeat, format_cli_sign_in_ended,
-    require_live_tenant,
+    CallTarget, Caller, CallerError, CliSignInEndReason, OrgRole, Person, RecordRef, Refs,
+    SpaceError, TenantError, TenantKind, Write, WriteOperation, authorize_repeat,
+    format_cli_sign_in_ended, require_live_tenant,
 };
 use lorebay_database::{Database, DatabaseTimeout, WriteError, begin_read, rolled_back_code};
 use lorebay_http::{RateLimitStore, address_key};
@@ -37,9 +37,10 @@ use url::Url;
 
 use super::access::{
     AccessError, PersonCaller, PersonSignIn, account_has_active_person, active_linked_person,
-    linked_caller_person, linked_person, lock_account_link, save_use, tenant_kind,
+    linked_caller_person, linked_person, lock_account_link, lock_account_link_deletion_only,
+    save_use, tenant_kind,
 };
-use super::account_deletion::refuse_deleted_account;
+use super::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use super::agents::{holds_current_refresh, is_unattended_run};
 use super::authorization::CLI_CLIENT_ID;
 use super::client_document::ClientDocumentReads;
@@ -86,6 +87,8 @@ pub(super) type PasswordAge = (Uuid, Option<DateTimeWithTimeZone>);
 pub(crate) enum LoginError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", CallerError::AccountStopped)]
+    AccountStopped,
     #[error("{sentence}")]
     AgentSignInEnded { reason: String, sentence: String },
     #[error("{0}")]
@@ -120,6 +123,7 @@ impl From<AccessError> for LoginError {
                 Self::AgentSignInEnded { reason, sentence }
             }
             AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
             AccessError::Database(error) => Self::Database(error),
             AccessError::Internal(error) => Self::Internal(error),
             AccessError::Tenant(error) => Self::Tenant(error),
@@ -1070,7 +1074,7 @@ async fn log_out_session(
         Some(keyed) => match claim_write(&transaction, keyed).await? {
             Claim::Fresh(run) => Some(run),
             Claim::Recorded(_) => {
-                refuse_deleted_account(&transaction, account_id).await?;
+                refuse_inactive_account(&transaction, account_id).await?;
                 transaction.rollback().await?;
                 return Ok(());
             }
@@ -1086,7 +1090,7 @@ async fn log_out_session(
     {
         return Err(LoginError::Unauthorized);
     }
-    refuse_deleted_account(&transaction, account_id).await?;
+    refuse_inactive_account(&transaction, account_id).await?;
     if !end_browser_session(&transaction, session_id, now, SIGNED_OUT_REASON).await? {
         return Err(LoginError::Unauthorized);
     }
@@ -1209,7 +1213,7 @@ async fn repeated_cli_sign_in_delete(
     (account_id, tenant_id, sign_in_id): (Uuid, Uuid, Uuid),
 ) -> Result<Model, LoginError> {
     let read = begin_read(state.database.connection()).await?;
-    refuse_deleted_account(&read, account_id).await?;
+    refuse_inactive_account(&read, account_id).await?;
     require_live_tenant(&read, &caller.tenant_id).await?;
     linked_person(&read, account_id, &caller.tenant_id)
         .await?
@@ -1327,6 +1331,9 @@ async fn verify_live_cli_sign_in(
         .filter(|row| row.account_id == account_id && row.tenant_id == tenant_id)
         .ok_or(LoginError::Unauthorized)?;
     refuse_deleted_account(&transaction, sign_in.account_id).await?;
+    if !matches!(sign_in.end_reason.as_deref(), Some("removed")) {
+        refuse_inactive_account(&transaction, sign_in.account_id).await?;
+    }
     if sign_in.ended_at.is_some() {
         let reason = stored_end_reason(&sign_in)?;
         return Err(ended_cli_login_error(&sign_in.device_name, reason, issuer));
@@ -1343,7 +1350,7 @@ async fn verify_live_cli_sign_in(
             ));
         }
         let reopened = database.connection().begin().await?;
-        refuse_deleted_account(&reopened, renewed.account_id).await?;
+        refuse_inactive_account(&reopened, renewed.account_id).await?;
         let (person, kind, org_role) = finish_verified_caller(&reopened, &renewed).await?;
         reopened.commit().await?;
         return Ok((renewed, renewed_now, person, kind, org_role));
@@ -1616,7 +1623,7 @@ async fn lock_discovered_owner(
             {
                 return Err(LoginError::Unauthorized);
             }
-            refuse_deleted_account(tx, account_id).await?;
+            refuse_inactive_account(tx, account_id).await?;
             SessionRepository::builder()
                 .connection(tx)
                 .build()
@@ -1631,13 +1638,16 @@ async fn lock_discovered_owner(
             tenant_id,
         } => {
             lock_tenant_member_link(context, (account_id, tenant_id)).await?;
-            PersonSignInRepository::builder()
+            let row = PersonSignInRepository::builder()
                 .connection(tx)
                 .build()
                 .lock_for_no_key_update(id)
                 .await?
-                .map(LockedOwner::PersonSignIn)
-                .ok_or(LoginError::Unauthorized)
+                .ok_or(LoginError::Unauthorized)?;
+            if !matches!(row.end_reason.as_deref(), Some("removed")) {
+                refuse_inactive_account(tx, row.account_id).await?;
+            }
+            Ok(LockedOwner::PersonSignIn(row))
         }
         DiscoveredOwner::AgentSignIn {
             id,
@@ -1645,13 +1655,16 @@ async fn lock_discovered_owner(
             tenant_id,
         } => {
             lock_tenant_member_link(context, (account_id, tenant_id)).await?;
-            AgentSignInRepository::builder()
+            let row = AgentSignInRepository::builder()
                 .connection(tx)
                 .build()
                 .lock_for_update(id)
                 .await?
-                .map(|row| LockedOwner::AgentSignIn(Box::new(row)))
-                .ok_or(LoginError::Unauthorized)
+                .ok_or(LoginError::Unauthorized)?;
+            if !matches!(row.end_reason.as_deref(), Some("removed" | "left")) {
+                refuse_inactive_account(tx, row.account_id).await?;
+            }
+            Ok(LockedOwner::AgentSignIn(Box::new(row)))
         }
     }
 }
@@ -1660,7 +1673,9 @@ async fn lock_tenant_member_link(
     context: &RefreshContext<'_>,
     (account_id, tenant_id): (Uuid, Uuid),
 ) -> Result<(), LoginError> {
-    match lock_account_link(context.transaction, account_id, &tenant_id.to_string()).await {
+    match lock_account_link_deletion_only(context.transaction, account_id, &tenant_id.to_string())
+        .await
+    {
         Ok(_) => Ok(()),
         Err(AccessError::Tenant(TenantError::NotFound)) => {
             let (found_account, found_tenant) = missing_tenant_sign_in_account(context).await?;

@@ -6,11 +6,15 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+use crate::accounts::account_stop::{agent_tokens_in, cli_login_in};
+use crate::accounts::database_accounts::{
+    join_ren, restart_on_database_accounts_with, sign_in_ren,
+};
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
     authorize_for_client, call, call_error, create_password_session_for,
-    create_password_session_ok, create_space, list_page, login, namespace_path,
-    namespace_space_path, request,
+    create_password_session_ok, create_space, join_agent_in_namespace, list_page, login,
+    namespace_path, namespace_space_path, request,
 };
 use crate::idempotency::send;
 use crate::requests::inbox::get_inbox;
@@ -460,4 +464,213 @@ async fn unattended_run_is_no_chat_when_asking_its_sponsor() {
     );
     assert_eq!(asked["say"], expected);
     server.stop().await;
+}
+
+struct StoppedRunFixture {
+    server: Server,
+    alice: Value,
+    ren_id: String,
+    browser: Value,
+    client: String,
+}
+
+impl StoppedRunFixture {
+    async fn start() -> Self {
+        let server = Server::start().await;
+        let alice = server.tokens().await;
+        let directory = server.stop().await;
+        let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |config| {
+            config["release"]["personal_spaces"] = json!(true);
+            config["identity"]["fresh_sign_in_for"] = json!("15m");
+        })
+        .await;
+        let (browser, ren_id) = join_ren(&server).await;
+        create_space(&server, &alice, "Team").await;
+        let member = json!({"person": ren_id, "role": "contributor"});
+        let added = request(
+            &server,
+            &alice,
+            Method::POST,
+            &namespace_space_path("team/members"),
+            member,
+        )
+        .await;
+        assert_eq!(added.status(), StatusCode::CREATED);
+        let personal = server
+            .internal(Method::POST, "/v1/namespaces/ren/spaces", "127.0.0.1")
+            .bearer_auth(browser["access_token"].as_str().unwrap())
+            .json(&json!({"name": "Personal"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(personal.status(), StatusCode::CREATED);
+        let client = register_tool(&server, "Juno", "claude-code").await;
+        let team_tok = agent_tokens_in(&server, &client, &browser, "team").await;
+        join_agent_in_namespace(&server, &browser, &team_tok, ("team", "team"), "Juno").await;
+        let personal_tok = agent_tokens_in(&server, &client, &browser, "ren").await;
+        let target = ("ren", "personal");
+        join_agent_in_namespace(&server, &browser, &personal_tok, target, "Juno").await;
+        Self {
+            server,
+            alice,
+            ren_id,
+            browser,
+            client,
+        }
+    }
+
+    async fn post_run(&self, namespace: &str, token: &Value) -> Response {
+        let path = format!("/v1/namespaces/{namespace}/agents/Juno/runs");
+        let call = (Method::POST, path.as_str(), Uuid::now_v7().to_string());
+        send(&self.server, token, (call.0, call.1, &call.2), json!({})).await
+    }
+
+    async fn add_run(&self, namespace: &str) -> Value {
+        let response = self.post_run(namespace, &self.browser).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        response.json().await.unwrap()
+    }
+
+    async fn remove_ren(&self) {
+        let path = namespace_path(&format!("/people/{}", self.ren_id));
+        let body = json!({"confirm": true});
+        let removed = request(&self.server, &self.alice, Method::DELETE, &path, body).await;
+        assert_eq!(removed.status(), StatusCode::OK);
+    }
+
+    async fn restore_ren(&self) {
+        let path = namespace_path("/people");
+        let body = json!({"name": "Ren"});
+        let restored = request(&self.server, &self.alice, Method::POST, &path, body).await;
+        assert_eq!(restored.status(), StatusCode::CREATED);
+    }
+}
+
+#[tokio::test]
+async fn unattended_run_code_stops_with_account_and_returns() {
+    let fixture = StoppedRunFixture::start().await;
+    let team_run = fixture.add_run("team").await;
+    let personal_run = fixture.add_run("ren").await;
+    fixture.remove_ren().await;
+
+    let team_stopped = exchange(&fixture.server, &fixture.client, &team_run).await;
+    assert_oauth_error(team_stopped, "invalid_grant").await;
+    let personal_stopped = exchange(&fixture.server, &fixture.client, &personal_run).await;
+    assert_oauth_error(personal_stopped, "access_denied").await;
+
+    fixture.restore_ren().await;
+    let team_after = exchange(&fixture.server, &fixture.client, &team_run).await;
+    assert_oauth_error(team_after, "invalid_grant").await;
+    exchanged(&fixture.server, &fixture.client, &personal_run).await;
+    fixture.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_run_credential_stops_with_account_and_returns() {
+    let fixture = StoppedRunFixture::start().await;
+    let (server, client) = (&fixture.server, &fixture.client);
+    let team_run = fixture.add_run("team").await;
+    let personal_run = fixture.add_run("ren").await;
+    let team_tok = exchanged(server, client, &team_run).await;
+    let personal_tok = exchanged(server, client, &personal_run).await;
+    let team_cred = team_tok["refresh_token"].as_str().unwrap();
+    let personal_cred = personal_tok["refresh_token"].as_str().unwrap();
+    fixture.remove_ren().await;
+
+    assert_oauth_error(
+        server.refresh_oauth(client, team_cred).await,
+        "invalid_grant",
+    )
+    .await;
+    let team_call = request(
+        server,
+        &team_tok,
+        Method::GET,
+        &namespace_path("/spaces"),
+        Value::Null,
+    )
+    .await;
+    assert_problem(team_call, StatusCode::UNAUTHORIZED, "agent_sign_in.ended").await;
+    assert_oauth_error(
+        server.refresh_oauth(client, personal_cred).await,
+        "access_denied",
+    )
+    .await;
+    let ren_call = request(
+        server,
+        &personal_tok,
+        Method::GET,
+        "/v1/namespaces/ren/spaces",
+        Value::Null,
+    )
+    .await;
+    assert_problem(ren_call, StatusCode::UNAUTHORIZED, "caller.account_stopped").await;
+
+    fixture.restore_ren().await;
+    assert_oauth_error(
+        server.refresh_oauth(client, team_cred).await,
+        "invalid_grant",
+    )
+    .await;
+    let team_after = request(
+        server,
+        &team_tok,
+        Method::GET,
+        &namespace_path("/spaces"),
+        Value::Null,
+    )
+    .await;
+    assert_problem(team_after, StatusCode::UNAUTHORIZED, "agent_sign_in.ended").await;
+    let refreshed = server.refresh_oauth(client, personal_cred).await;
+    assert_eq!(refreshed.status(), StatusCode::OK);
+    assert_eq!(
+        refreshed.json::<Value>().await.unwrap()["refresh_token"],
+        personal_cred
+    );
+    let ren_after = request(
+        server,
+        &personal_tok,
+        Method::GET,
+        "/v1/namespaces/ren/spaces",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(ren_after.status(), StatusCode::OK);
+    fixture.server.stop().await;
+}
+
+#[tokio::test]
+async fn add_run_stops_with_account_and_returns() {
+    let fixture = StoppedRunFixture::start().await;
+    let (server, browser) = (&fixture.server, &fixture.browser);
+    let team_cli = cli_login_in(server, browser, "team").await;
+    let personal_cli = cli_login_in(server, browser, "ren").await;
+    fixture.remove_ren().await;
+
+    let browser_stopped = fixture.post_run("ren", browser).await;
+    assert_problem(
+        browser_stopped,
+        StatusCode::UNAUTHORIZED,
+        "caller.account_stopped",
+    )
+    .await;
+    let cli_stopped = fixture.post_run("ren", &personal_cli).await;
+    assert_problem(
+        cli_stopped,
+        StatusCode::UNAUTHORIZED,
+        "caller.account_stopped",
+    )
+    .await;
+    let team_stopped = fixture.post_run("team", &team_cli).await;
+    assert_problem(team_stopped, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
+
+    fixture.restore_ren().await;
+    let signed_in = sign_in_ren(server).await;
+    assert_eq!(signed_in.status(), StatusCode::CREATED);
+    let fresh_browser: Value = signed_in.json().await.unwrap();
+    let restored_add = fixture.post_run("ren", &fresh_browser).await;
+    assert_eq!(restored_add.status(), StatusCode::CREATED);
+    let team_after = fixture.post_run("team", &team_cli).await;
+    assert_problem(team_after, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
+    fixture.server.stop().await;
 }

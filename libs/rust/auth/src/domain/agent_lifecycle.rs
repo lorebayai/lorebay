@@ -105,6 +105,7 @@ async fn remove_lapsed_owner(
         Ok(_) => {}
         Err(
             AccessError::AccountDeleted
+            | AccessError::AccountStopped
             | AccessError::Unauthorized
             | AccessError::Tenant(TenantError::NotFound),
         ) => return Ok(0),
@@ -151,6 +152,7 @@ async fn clean_owner(
         Ok(link) => link,
         Err(
             AccessError::AccountDeleted
+            | AccessError::AccountStopped
             | AccessError::Unauthorized
             | AccessError::Tenant(TenantError::NotFound),
         ) => return Ok(0),

@@ -112,7 +112,7 @@ impl AuthorizationRequest {
     params(AuthorizationRequest),
     responses(
         (status = 200, body = SignInRequestResponse),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only; sign_in.wrong_account", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic, including malformed or unresolvable authorization parameters", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "sign_in.app_refused, with its cause and the document's host", body = ProblemDocument, content_type = "application/problem+json"),
@@ -156,7 +156,7 @@ pub(crate) async fn get_sign_in_request(
         (status = 200, description = "Sign-in canceled", body = SignInDecisionResponse),
         (status = 201, description = "Sign-in authorized", body = SignInDecisionResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "agent_sign_in.too_many; a refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only; sign_in.wrong_account; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
