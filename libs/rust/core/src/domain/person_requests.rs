@@ -315,9 +315,8 @@ pub async fn read_submitted_person_requests(
             let mut read =
                 project_submissions((handle, state), caller, &rows, selected, task.as_ref())
                     .await?;
-            let step_up = super::step_ups::step_up_served(state.settings());
             for item in &mut read {
-                append_rule_step_up_note(item, step_up);
+                append_rule_step_up_note(item, state.settings());
             }
             Ok(read)
         })
@@ -535,13 +534,13 @@ async fn submit_batches(
         task,
     )
     .await?;
-    let step_up = super::step_ups::step_up_served(write.state().settings());
+    let settings = write.state().settings();
     for ((result, row), removed) in results.iter_mut().zip(&rows).zip(removals) {
         (result.say, result.address) =
             super::request_ask::waiting_words(write, caller, row, crate::RequestWordClass::Look)
                 .await?
                 .unzip();
-        append_rule_step_up_note(result, step_up);
+        append_rule_step_up_note(result, settings);
         result.removed = removed;
     }
     Ok(results)
@@ -568,18 +567,8 @@ async fn pass_reopened_rule_parents(
     Ok(())
 }
 
-fn append_rule_step_up_note(submitted: &mut SubmittedPersonRequest, step_up: bool) {
-    if step_up {
-        return;
-    }
-    let waiting = submitted
-        .person_request
-        .details
-        .proposals
-        .iter()
-        .any(|proposal| proposal.status == PersonRequestStatus::Pending && proposal.rule_change);
-    let Some(note) = waiting.then_some(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL)
-    else {
+fn append_rule_step_up_note(submitted: &mut SubmittedPersonRequest, settings: &LibrarySettings) {
+    let Some(note) = rule_words(settings, &submitted.person_request) else {
         return;
     };
     match &mut submitted.say {

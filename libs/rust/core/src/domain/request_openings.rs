@@ -81,7 +81,7 @@ pub async fn record_task_opening_if_needed(
 }
 
 // A side write never fails the read it follows, and by then its space may be shut or gone.
-fn ends_quietly(error: &SpaceAccessError) -> bool {
+pub(super) fn ends_quietly(error: &SpaceAccessError) -> bool {
     matches!(
         error,
         SpaceAccessError::Archived { .. }

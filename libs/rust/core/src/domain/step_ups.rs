@@ -12,11 +12,10 @@ use super::person_request_input::validate_proposal_hash;
 use super::person_request_list::DecisionBound;
 use super::person_requests::{PersonRequest, read_request_in_tenant};
 use super::request_decide::{ReaderWrite, live_database_now, lock_for_reader, open_request_spaces};
+use super::request_openings::ends_quietly;
 use super::space_access::{READ_ROLES, check_space};
 use super::stored::{require_stored_id, stored_id};
-use super::{
-    PersonRequestError, PersonRequestStatus, RequestDecision, SpaceAccessError, TenantError,
-};
+use super::{PersonRequestError, PersonRequestStatus, RequestDecision};
 use crate::entity::{space_request_opener, space_step_up};
 use crate::operation::object_refs;
 use crate::repository::PersonRequestRepository;
@@ -388,14 +387,4 @@ fn browser_session_id(caller: &Caller) -> Result<Uuid, PersonRequestError> {
         .as_deref()
         .and_then(stored_id)
         .ok_or(PersonRequestError::BrowserOnly)
-}
-
-fn ends_quietly(error: &SpaceAccessError) -> bool {
-    matches!(
-        error,
-        SpaceAccessError::Archived { .. }
-            | SpaceAccessError::Held { .. }
-            | SpaceAccessError::NotFound
-            | SpaceAccessError::Tenant(TenantError::NotFound)
-    )
 }

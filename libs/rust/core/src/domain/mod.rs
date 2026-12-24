@@ -123,8 +123,8 @@ pub use space_rows_purge::{
 };
 pub(crate) use space_state::{ArchiveRule, archive_rule};
 pub use space_state::{SpaceEntry, open_space};
-pub(crate) use spaces::{build_space, created_join_waiting};
 pub use spaces::*;
+pub(crate) use spaces::{build_space, created_join_waiting};
 pub use step_ups::*;
 pub use task_access::TaskAccessError;
 pub use task_endings::*;
