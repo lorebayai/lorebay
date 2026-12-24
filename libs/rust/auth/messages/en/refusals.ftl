@@ -1,1 +1,51 @@
 # The refusals lorebay-auth words.
+
+agent-sign-in-too-many =
+    { $limit ->
+        [one] You can have up to { $limit } connected tool in { $namespace } · set by this server. Disconnect a connected tool or agent to connect another.
+       *[other] You can have up to { $limit } connected tools in { $namespace } · set by this server. Disconnect a connected tool or agent to connect another.
+    }
+    .title = Too many connected tools
+agent-sign-in-too-many-connects =
+    { $limit ->
+        [one] You've started { $limit } tool connection this hour. Try again at { $retry_at }.
+       *[other] You've started { $limit } tool connections this hour. Try again at { $retry_at }.
+    }
+    .title = Too many tool connection starts
+auth-auth-unauthorized = Sign in to continue.
+auth-not-found-generic = It doesn't exist or you don't have access.
+auth-validation-failed-authorization-parameter = Invalid authorization parameter.
+auth-validation-failed-empty = Must not be empty.
+auth-validation-failed-field-not-accepted = `{ $field }` is not accepted.
+auth-validation-failed-name-length = A name has 1 to { $max } characters.
+auth-validation-failed-resource = The resource must name a namespace MCP address.
+auth-validation-failed-string = Send a string.
+auth-validation-failed-time-zone = Give an IANA time zone.
+bot-check-failed = We couldn't finish the security check. Your details are kept.
+    .title = Security check failed
+password-unchanged = Choose a password you don't use here already.
+    .title = Password unchanged
+profile-email-unavailable = That address can't be used. Try another one.
+    .title = Email unavailable
+profile-username-fixed = Usernames can't be changed on this server.
+    .title = Username fixed
+session-provider-sign-in-required = Sign in with your identity provider before changing this.
+    .title = Provider sign-in required
+setup-link-ended =
+    .title = Setup link ended
+sign-in-app-refused =
+    .title = App can't connect
+sign-in-failed = That username and password don't match.
+    .title = Sign-in failed
+sign-in-locked = Too many tries. Try again at { $retry_at }.
+    .title = Too many tries
+sign-in-too-many-app-checks = Lorebay has checked too many apps just now. Try again at { $retry_at }.
+    .title = Too many app checks
+sign-out-only-browser = This is the only browser signed in.
+    .title = Only browser signed in
+sign-up-not-allowed = Sign-up on this server is open only to people its admins let in.
+    .title = Sign-up not allowed
+sign-up-provider-email-unverified = Your sign-in provider didn't share a verified email address, so sign up with your email instead.
+    .title = Provider email unverified
+step-up-password-mismatch = That password doesn't match. Nothing was recorded.
+    .title = Password mismatch

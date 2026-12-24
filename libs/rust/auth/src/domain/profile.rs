@@ -177,7 +177,7 @@ pub(crate) async fn read_profile(
     })
 }
 
-const MAX_NAME_CHARS: usize = 100;
+pub(crate) const MAX_NAME_CHARS: usize = 100;
 
 async fn write_profile_change(
     state: &AuthState,

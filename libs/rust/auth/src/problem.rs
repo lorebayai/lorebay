@@ -18,7 +18,7 @@ use lorebay_http::{
     missing_content_type, payload_too_large, prepend_problem_notice, server_internal,
     server_timeout, unsupported_media_type, validation_failed,
 };
-use lorebay_messages::Message;
+use lorebay_messages::{Message, TimeStyle, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemMembers};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -34,8 +34,9 @@ use crate::domain::device_sign_in::DeviceError;
 use crate::domain::email_change::EmailChangeError;
 use crate::domain::password_change::PasswordChangeError;
 use crate::domain::person_sign_in::LoginError;
+use crate::domain::profile::MAX_NAME_CHARS;
 use crate::domain::session::SessionError;
-use crate::{AuthState, InboundError};
+use crate::{AuthState, InboundError, messages};
 
 /// Problem response rendered by the converted auth routes and caller extractor.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -48,7 +49,7 @@ impl AuthProblem {
     pub(crate) fn only_browser() -> Self {
         Problem::builder()
             .code(SIGN_OUT_ONLY_BROWSER)
-            .detail("This is the only browser signed in.")
+            .detail(message!(messages, "sign-out-only-browser"))
             .build()
             .into()
     }
@@ -70,7 +71,7 @@ impl AuthProblem {
     pub(crate) fn unauthorized() -> Self {
         Problem::builder()
             .code(AUTH_UNAUTHORIZED)
-            .detail("Sign in to continue.")
+            .detail(message!(messages, "auth-auth-unauthorized"))
             .build()
             .into()
     }
@@ -78,23 +79,20 @@ impl AuthProblem {
     pub(crate) fn too_many_sign_ins(limit: u32, namespace: &str) -> Self {
         Problem::builder()
             .code(AGENT_SIGN_IN_TOO_MANY)
-            .detail(too_many_sign_ins_sentence(limit, namespace))
+            .detail(too_many_sign_ins_message(limit, namespace))
             .build()
             .into()
     }
 
     pub(crate) fn too_many_connects(limit: u32, retry_after: Duration, retry_at: ApiTime) -> Self {
         let formatted_retry_at = retry_at.0.to_rfc3339_opts(SecondsFormat::Millis, true);
-        let connections = if limit == 1 {
-            "1 tool connection".to_owned()
-        } else {
-            format!("{limit} tool connections")
-        };
         Problem::builder()
             .code(AGENT_SIGN_IN_TOO_MANY_CONNECTS)
-            .detail(format!(
-                "You've started {connections} this hour. \
-                 Try again at {formatted_retry_at}."
+            .detail(message!(
+                messages,
+                "agent-sign-in-too-many-connects",
+                limit = MessageValue::Count(i64::from(limit)),
+                retry_at = stamp(retry_at)
             ))
             .retry_after(Some(retry_after))
             .retry_at(Some(formatted_retry_at.into_boxed_str()))
@@ -122,8 +120,10 @@ impl AuthProblem {
         let formatted_retry_at = retry_at.0.to_rfc3339_opts(SecondsFormat::Millis, true);
         Problem::builder()
             .code(SIGN_IN_TOO_MANY_APP_CHECKS)
-            .detail(format!(
-                "Lorebay has checked too many apps just now. Try again at {formatted_retry_at}."
+            .detail(message!(
+                messages,
+                "sign-in-too-many-app-checks",
+                retry_at = stamp(retry_at)
             ))
             .retry_after(Some(retry_after))
             .retry_at(Some(formatted_retry_at.into_boxed_str()))
@@ -143,7 +143,7 @@ impl AuthProblem {
     pub(crate) fn sign_in_failed() -> Self {
         Problem::builder()
             .code(SIGN_IN_FAILED)
-            .detail("That username and password don't match.")
+            .detail(message!(messages, "sign-in-failed"))
             .build()
             .into()
     }
@@ -152,8 +152,10 @@ impl AuthProblem {
         let formatted_retry_at = retry_at.0.to_rfc3339_opts(SecondsFormat::Millis, true);
         Problem::builder()
             .code(SIGN_IN_LOCKED)
-            .detail(format!(
-                "Too many tries. Try again at {formatted_retry_at}."
+            .detail(message!(
+                messages,
+                "sign-in-locked",
+                retry_at = stamp(retry_at)
             ))
             .retry_after(Some(retry_after))
             .retry_at(Some(formatted_retry_at.into_boxed_str()))
@@ -162,10 +164,15 @@ impl AuthProblem {
     }
 
     pub(crate) fn slug_taken(detail: impl Into<Message>, suggestion: String) -> Self {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the suggestion is a username or slug, not a sentence"
+        )]
+        let suggestion = Message::verbatim(suggestion);
         Problem::builder()
             .code(TENANT_SLUG_TAKEN)
             .detail(detail)
-            .suggestion(Some(suggestion.into()))
+            .suggestion(Some(suggestion))
             .build()
             .into()
     }
@@ -189,7 +196,7 @@ pub(crate) const BOT_CHECK_FAILED: ErrorCode = ErrorCode {
 pub(crate) fn bot_check_failed() -> AuthProblem {
     Problem::builder()
         .code(BOT_CHECK_FAILED)
-        .detail("We couldn't finish the security check. Your details are kept.")
+        .detail(message!(messages, "bot-check-failed"))
         .build()
         .into()
 }
@@ -347,12 +354,9 @@ impl From<LoginError> for AuthProblem {
                 .detail(error.to_string())
                 .build()
                 .into(),
-            LoginError::InvalidTarget => field_problem(
-                "resource",
-                "invalid_target",
-                "The resource must name a namespace MCP address.",
-            )
-            .into(),
+            LoginError::InvalidTarget => {
+                field_problem("resource", "invalid_target", invalid_target_message()).into()
+            }
             LoginError::SessionEnded => Problem::builder()
                 .code(SESSION_ENDED)
                 .detail(error.to_string())
@@ -373,12 +377,9 @@ impl From<DeviceError> for AuthProblem {
             DeviceError::Caller(error) => error.into(),
             DeviceError::Tenant(error) => error.into(),
             DeviceError::Login(error) => error.into(),
-            DeviceError::InvalidTarget => field_problem(
-                "resource",
-                "invalid_target",
-                "The resource must name a namespace MCP address.",
-            )
-            .into(),
+            DeviceError::InvalidTarget => {
+                field_problem("resource", "invalid_target", invalid_target_message()).into()
+            }
             DeviceError::InvalidUserCode | DeviceError::NamespaceNotFound => {
                 not_found_problem().into()
             }
@@ -412,9 +413,12 @@ impl From<AuthorizationError> for AuthProblem {
                 field_problem("agent_name", "too_long", error.to_string()).into()
             }
             AuthorizationError::Idempotency(error) => idempotency_problem(error),
-            AuthorizationError::InvalidParameter(field) => {
-                field_problem(field, "invalid", "Invalid authorization parameter.").into()
-            }
+            AuthorizationError::InvalidParameter(field) => field_problem(
+                field,
+                "invalid",
+                message!(messages, "auth-validation-failed-authorization-parameter"),
+            )
+            .into(),
             AuthorizationError::NotFound => not_found_problem().into(),
             AuthorizationError::WrongAccount(_) => Problem::builder()
                 .code(SIGN_IN_WRONG_ACCOUNT)
@@ -427,12 +431,9 @@ impl From<AuthorizationError> for AuthProblem {
             AuthorizationError::PostsRequired => {
                 field_problem("posts", "required", error.to_string()).into()
             }
-            AuthorizationError::InvalidTarget => field_problem(
-                "resource",
-                "invalid_target",
-                "The resource must name a namespace MCP address.",
-            )
-            .into(),
+            AuthorizationError::InvalidTarget => {
+                field_problem("resource", "invalid_target", invalid_target_message()).into()
+            }
             AuthorizationError::TooManyConnects {
                 limit,
                 retry_after,
@@ -540,7 +541,7 @@ pub(crate) fn field_problem(
 
 pub(crate) fn require_non_empty(field: &str, value: &str) -> Result<(), AuthProblem> {
     if value.is_empty() {
-        return Err(field_problem(field, "required", "Must not be empty.").into());
+        return Err(field_problem(field, "required", empty_field_message()).into());
     }
     Ok(())
 }
@@ -578,7 +579,7 @@ pub(crate) async fn read_json<T: DeserializeOwned>(
 pub(crate) fn not_found_problem() -> Problem {
     Problem::builder()
         .code(NOT_FOUND_GENERIC)
-        .detail("It doesn't exist or you don't have access.")
+        .detail(message!(messages, "auth-not-found-generic"))
         .build()
 }
 
@@ -654,17 +655,14 @@ pub(crate) fn refused(refusal: Refusal) -> ProblemResponse {
 pub(crate) fn sign_up_not_allowed() -> Problem {
     Problem::builder()
         .code(SIGN_UP_NOT_ALLOWED)
-        .detail("Sign-up on this server is open only to people its admins let in.")
+        .detail(sign_up_not_allowed_message())
         .build()
 }
 
 pub(crate) fn sign_up_provider_email_unverified() -> Problem {
     Problem::builder()
         .code(SIGN_UP_PROVIDER_EMAIL_UNVERIFIED)
-        .detail(
-            "Your sign-in provider didn't share a verified email address, \
-             so sign up with your email instead.",
-        )
+        .detail(sign_up_provider_email_unverified_message())
         .build()
 }
 
@@ -679,16 +677,69 @@ pub(crate) fn idempotency_problem(error: IdempotencyError) -> AuthProblem {
     Problem::builder().code(code).detail(detail).build().into()
 }
 
-pub(crate) fn too_many_sign_ins_sentence(limit: u32, namespace: &str) -> String {
-    let tools = if limit == 1 {
-        "1 connected tool".to_owned()
-    } else {
-        format!("{limit} connected tools")
-    };
-    format!(
-        "You can have up to {tools} in {namespace} · set by this server. \
-         Disconnect a connected tool or agent to connect another."
+pub(crate) fn too_many_sign_ins_message(limit: u32, namespace: &str) -> Message {
+    message!(
+        messages,
+        "agent-sign-in-too-many",
+        limit = MessageValue::Count(i64::from(limit)),
+        namespace = MessageValue::Text(namespace.to_owned())
     )
+}
+
+pub(crate) fn too_many_sign_ins_sentence(limit: u32, namespace: &str) -> String {
+    too_many_sign_ins_message(limit, namespace).english()
+}
+
+pub(crate) fn email_unavailable_message() -> Message {
+    message!(messages, "profile-email-unavailable")
+}
+
+pub(crate) fn empty_field_message() -> Message {
+    message!(messages, "auth-validation-failed-empty")
+}
+
+pub(crate) fn field_not_accepted_message(field: &str) -> Message {
+    message!(
+        messages,
+        "auth-validation-failed-field-not-accepted",
+        field = MessageValue::Text(field.to_owned())
+    )
+}
+
+pub(crate) fn name_length_message() -> Message {
+    message!(
+        messages,
+        "auth-validation-failed-name-length",
+        max = MessageValue::Count(i64::try_from(MAX_NAME_CHARS).unwrap_or(i64::MAX))
+    )
+}
+
+pub(crate) fn sign_up_not_allowed_message() -> Message {
+    message!(messages, "sign-up-not-allowed")
+}
+
+pub(crate) fn sign_up_provider_email_unverified_message() -> Message {
+    message!(messages, "sign-up-provider-email-unverified")
+}
+
+pub(crate) fn string_field_message() -> Message {
+    message!(messages, "auth-validation-failed-string")
+}
+
+pub(crate) fn time_zone_message() -> Message {
+    message!(messages, "auth-validation-failed-time-zone")
+}
+
+fn invalid_target_message() -> Message {
+    message!(messages, "auth-validation-failed-resource")
+}
+
+fn stamp(at: ApiTime) -> MessageValue {
+    MessageValue::Time {
+        at: at.0,
+        zone: None,
+        style: TimeStyle::Stamp,
+    }
 }
 
 pub(crate) const ACCESS_ROLE_NOT_ALLOWED: ErrorCode = ErrorCode {
