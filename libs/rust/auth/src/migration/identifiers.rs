@@ -148,6 +148,8 @@ pub(super) enum Account {
     HostedChangeClaimExpiresAt,
     HostedChangeClaimId,
     Id,
+    Language,
+    LanguageDetected,
     Name,
     NamespaceTenantId,
     PhotoObjectId,

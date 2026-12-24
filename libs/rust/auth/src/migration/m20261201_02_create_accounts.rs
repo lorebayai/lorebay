@@ -335,6 +335,8 @@ fn account() -> TableCreateStatement {
         ))
         .col(timestamp_with_time_zone_null(Account::UsernameConfirmedAt))
         .col(text(Account::TimeZone))
+        .col(text_null(Account::Language))
+        .col(text_null(Account::LanguageDetected))
         .col(uuid_null(Account::PhotoObjectId))
         .col(boolean(Account::SignedInBefore))
         .col(timestamp_with_time_zone_null(Account::SignedOutBefore))

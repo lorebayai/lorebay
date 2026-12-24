@@ -11,6 +11,7 @@ use lorebay_core::{
     tenant_slug_availability,
 };
 use lorebay_database::Database;
+use lorebay_messages::Locale;
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, TransactionTrait};
 use typed_builder::TypedBuilder;
@@ -150,6 +151,8 @@ impl UsersFileAccounts {
 pub(crate) struct NewAccountRow {
     pub(crate) name: String,
     pub(crate) time_zone: String,
+    #[builder(default = None)]
+    pub(crate) language_detected: Option<Locale>,
     #[builder(default = None)]
     pub(crate) email: Option<String>,
     #[builder(default = None)]
@@ -435,6 +438,10 @@ async fn insert_account(
                 hosted_change_claim_expires_at: None,
                 username_confirmed_at: row.username_confirmed.then_some(now),
                 time_zone: row.time_zone,
+                language: None,
+                language_detected: row
+                    .language_detected
+                    .map(|locale| locale.as_str().to_owned()),
                 photo_object_id: None,
                 signed_in_before: false,
                 signed_out_before: None,
