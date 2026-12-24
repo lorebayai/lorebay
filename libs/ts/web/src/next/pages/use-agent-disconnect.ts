@@ -3,7 +3,10 @@
 import { useCallback, useRef, useState } from "react";
 
 import type { AgentEffects, AgentSignIn, ListedAgent } from "../../api/agents";
-import { newIdempotencyKey } from "../../shell/action-result";
+import {
+  newIdempotencyKey,
+  type ActionResult,
+} from "../../shell/action-result";
 import {
   DisconnectBlocked,
   type DisconnectSelection,
@@ -16,6 +19,8 @@ import type {
 import {
   disconnectAgentAction,
   disconnectSignInAction,
+  removeAgentFromSpaceAction,
+  type DisconnectActionValue,
   type DisconnectTaskDetail,
 } from "../actions/agents";
 import { registryDisconnection, taskTitleKey } from "./agents-data";
@@ -153,24 +158,43 @@ export function useAgentDisconnect({
   }, []);
 
   const openOne = useCallback(
-    async (target: { id: string; name: string }) => {
+    async (target: {
+      id: string;
+      name: string;
+      /** Removes the agent from this space alone. */
+      space?: { id: string; name: string };
+    }) => {
       if (busy.current) return;
       busy.current = true;
-      try {
-        const preview = await networkResult(() =>
-          disconnectAgentAction({
-            namespace: namespaceSlug,
-            agent: target.id,
-            confirm: false,
-            idempotencyKey: newIdempotencyKey(),
-          }),
+      const { space } = target;
+      const previewFailed = space
+        ? `Couldn’t preview removing ${target.name}.`
+        : `Couldn’t preview disconnect for ${target.name}.`;
+      const failed = space
+        ? "Couldn’t remove. Try again."
+        : "Couldn’t disconnect. Try again.";
+      const send = (confirm: boolean, idempotencyKey: string) => {
+        const input = {
+          namespace: namespaceSlug,
+          agent: target.id,
+          confirm,
+          idempotencyKey,
+        };
+        type Answer = Pick<
+          DisconnectActionValue,
+          "outcome" | "effects" | "taskDetails"
+        >;
+        return networkResult<ActionResult<Answer>>(() =>
+          space
+            ? removeAgentFromSpaceAction({ ...input, space: space.id })
+            : disconnectAgentAction(input),
         );
+      };
+      try {
+        const preview = await send(false, newIdempotencyKey());
         if (!preview.ok || preview.value.outcome !== "preview") {
           onReceipt(
-            preview.ok
-              ? `Couldn’t preview disconnect for ${target.name}.`
-              : (preview.detail ??
-                  `Couldn’t preview disconnect for ${target.name}.`),
+            preview.ok ? previewFailed : (preview.detail ?? previewFailed),
           );
           return;
         }
@@ -185,11 +209,18 @@ export function useAgentDisconnect({
         const { work, firstWorking } = finalizeWork(summary);
         const stopPrompt = firstWorking
           ? `Finish “${firstWorking.title}” in ${firstWorking.spaceName}, then stop.`
-          : `Finish the work you are on in ${namespaceName}, then stop.`;
+          : `Finish the work you are on in ${space?.name ?? namespaceName}, then stop.`;
         let confirmKey = newIdempotencyKey();
         setSelection({
           subject: {
-            kind: "agent",
+            ...(space
+              ? {
+                  kind: "space" as const,
+                  spaceId: space.id,
+                  space: space.name,
+                  remaining: ["Other spaces and sign-ins stay connected."],
+                }
+              : { kind: "agent" as const }),
             namespaceId,
             namespace: namespaceName,
             agentId: target.id,
@@ -199,30 +230,25 @@ export function useAgentDisconnect({
           },
           onClose: close,
           onConfirm: async () => {
-            const confirmed = await networkResult(() =>
-              disconnectAgentAction({
-                namespace: namespaceSlug,
-                agent: target.id,
-                confirm: true,
-                idempotencyKey: confirmKey,
-              }),
-            );
+            const confirmed = await send(true, confirmKey);
             if (!confirmed.ok || confirmed.value.outcome !== "done") {
               if (confirmed.ok || confirmed.code !== "unavailable") {
                 confirmKey = newIdempotencyKey();
               }
               throw new Error(
-                confirmed.ok
-                  ? "Couldn’t disconnect. Try again."
-                  : (confirmed.detail ?? "Couldn’t disconnect. Try again."),
+                confirmed.ok ? failed : (confirmed.detail ?? failed),
               );
             }
             await reloadRoster().catch(() => undefined);
-            onReceipt(`${target.name} disconnected.`);
+            onReceipt(
+              space
+                ? `${target.name} removed from ${space.name}.`
+                : `${target.name} disconnected.`,
+            );
           },
         });
       } catch {
-        onReceipt(`Couldn’t preview disconnect for ${target.name}.`);
+        onReceipt(previewFailed);
       } finally {
         busy.current = false;
       }

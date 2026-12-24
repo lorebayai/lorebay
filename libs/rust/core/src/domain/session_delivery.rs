@@ -34,8 +34,8 @@ use crate::caller_policy::target_space_row;
 use crate::entity::{member, space, space_agent_delivery, space_person};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
-    DeliveryKey, MemberRepository, PersonRepository, SpaceAgentDeliveryRepository, SpaceRepository,
-    delivery_active_update, pair_columns,
+    DeliveryKey, GoalRepository, MemberRepository, PersonRepository, SpaceAgentDeliveryRepository,
+    SpaceRepository, delivery_active_update, pair_columns,
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, DeliveryAgentCheck, IneligibleReason,
@@ -247,8 +247,38 @@ pub async fn deliver_join_session(
 ) -> Result<Option<SessionDelivery>, DeliveryError> {
     match deliver_session(state, caller, target, request).await {
         Err(error) if error.is_caller_refusal() => Ok(None),
+        Ok(Some(SessionDelivery::Start(mut start))) => {
+            ask_for_first_goal(state, &mut start).await?;
+            Ok(Some(SessionDelivery::Start(start)))
+        }
         result => result,
     }
+}
+
+async fn ask_for_first_goal(
+    state: &LibraryState,
+    start: &mut SessionStart,
+) -> Result<(), DeliveryError> {
+    let space = parse_id(&start.space_id)?;
+    let has_goals = state
+        .run_server_read(async |handle| {
+            let goals = GoalRepository::builder()
+                .connection(handle.transaction())
+                .build();
+            Ok::<_, DeliveryError>(goals.any_in_space(space).await?)
+        })
+        .await?;
+    if has_goals {
+        return Ok(());
+    }
+    let ask = format!("No goals yet. Ask {} what to work on.", start.sponsor.name);
+    let text = start.text.expose();
+    let text = match text.split_once("\n\n") {
+        Some((opening, rest)) => format!("{opening} {ask}\n\n{rest}"),
+        None => format!("{text} {ask}"),
+    };
+    start.text = Secret::from(text);
+    Ok(())
 }
 
 /// Delivers authorized session start or space-switch Part 5 after the main call completes.
@@ -346,6 +376,25 @@ fn tagged_session_key(session: Option<&str>, sign_in_id: &str) -> String {
         Some(plugin) => format!("p:{plugin}"),
         None => format!("s:{sign_in_id}"),
     }
+}
+
+/// Says who the agent is and what waits, for an agent that has no plugin to say it.
+fn session_opening(
+    (agent, person, space): (&str, &str, &str),
+    waiting: &AgentWaiting,
+    rules: usize,
+) -> String {
+    let waiting = match waiting.elsewhere + waiting.more + waiting.items.len() as u64 {
+        0 => format!("Nothing is waiting on {person}."),
+        1 => format!("1 request is waiting on {person}."),
+        count => format!("{count} requests are waiting on {person}."),
+    };
+    let rules = match rules {
+        0 => String::new(),
+        1 => " Rules: 1 entry.".to_owned(),
+        count => format!(" Rules: {count} entries."),
+    };
+    format!("You are {agent}, {person}'s agent in {space}. {waiting}{rules}")
 }
 
 fn parse_id(raw: &str) -> Result<Uuid, DeliveryError> {
@@ -869,13 +918,17 @@ async fn assemble_session_start_in(
             .unwrap_or_else(|| sign_in.to_owned()),
         agent: agent.id.clone(),
     };
-    let tail = part5.text.expose();
-    let text = match (part2.text.is_empty(), tail.is_empty()) {
-        (true, true) => String::new(),
-        (false, true) => part2.text,
-        (true, false) => tail.to_owned(),
-        (false, false) => format!("{}\n\n{tail}", part2.text),
-    };
+    let opening = session_opening(
+        (&agent.name, &sponsor.name, &part5.space.name),
+        &waiting,
+        part5.rules.len(),
+    );
+    let text = [&opening, &part2.text, part5.text.expose()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n\n");
     Ok(SessionStart {
         agent: agent.clone(),
         namespace: session_namespace(handle.transaction(), caller).await?,

@@ -22,11 +22,12 @@ use lorebay_config::{Checks, DiagnosticLevel, SectionsError};
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, DecisionPages, Entitlements, EventLog,
     EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE, LibraryState, LiveBus,
-    RequestKinds, WidgetKindEntry, WidgetKinds, comment_purge_functions, default_entitlements,
-    export_location_owners, export_purge_functions, file_location_owners, file_purge_functions,
-    home_purge_functions, log_jobs, moment_fact_purge_functions, personal_context_purge_function,
-    pin_purge_functions, record_deletion_purge_functions, register_positions,
-    render_job_location_owners, render_job_purge_functions, space_layout_purge_functions,
+    RequestKinds, ServerWordPlace, ServerWords, WidgetKindEntry, WidgetKinds,
+    comment_purge_functions, default_entitlements, export_location_owners, export_purge_functions,
+    file_location_owners, file_purge_functions, home_purge_functions, log_jobs,
+    moment_fact_purge_functions, personal_context_purge_function, pin_purge_functions,
+    record_deletion_purge_functions, register_positions, render_job_location_owners,
+    render_job_purge_functions, space_layout_purge_functions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -79,7 +80,7 @@ use crate::refusals::{
 use crate::release_gates::released;
 use crate::router::Routers;
 use crate::{
-    AllowlistAction, AppState, HostRoute, MigrationRefusal, OrgDirectory, OssMigrator,
+    AllowlistAction, AppState, HostRoute, MigrationRefusal, OrgDirectory, OssMigrator, ServerAdmin,
     ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
 };
 use crate::{discovery, server_setting};
@@ -128,7 +129,7 @@ impl Server {
         parts.insert(default_org_directory(&config.org));
         parts.insert(default_rate_limit_store(&config.http));
         parts.insert(default_sign_up_policy(&config.identity));
-        parts.insert(lorebay_core::ServerWords::default());
+        parts.insert(default_server_words(&config.server_admins));
         parts.insert(default_sign_in_methods(&config.identity));
         parts.insert(if config.users_file.is_some() {
             PeopleSource::UsersFile
@@ -232,7 +233,7 @@ impl ServerBuilder {
     }
 
     /// Replaces Core's words at the host's named agent instruction places.
-    pub fn server_words(mut self, words: lorebay_core::ServerWords) -> Self {
+    pub fn server_words(mut self, words: ServerWords) -> Self {
         self.parts.insert(words);
         self
     }
@@ -1116,7 +1117,7 @@ impl ServerBuilder {
         settings.exports_at_once = self.config.core.exports_at_once;
         settings.server_words = self
             .parts
-            .get::<lorebay_core::ServerWords>()
+            .get::<ServerWords>()
             .context("missing ServerWords")?;
         if let Some(released) = self.parts.get::<lorebay_types::Released>() {
             settings.released = released.clone();
@@ -1141,6 +1142,22 @@ fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
         .space(web && released.contains(Surface("space_pages")))
         .inbox(web && released.contains(INBOX_SURFACE))
         .build()
+}
+
+/// Names the Server admins, who add a departed person back.
+fn default_server_words(admins: &[ServerAdmin]) -> ServerWords {
+    if admins.is_empty() {
+        return ServerWords::default();
+    }
+    let names = admins
+        .iter()
+        .map(|admin| admin.name.as_str())
+        .collect::<Vec<_>>()
+        .join(" or ");
+    ServerWords::default().entry(ServerWordPlace::DepartedSponsorBringBack, move |input| {
+        let person = &input.sponsor;
+        Some(format!("a Server admin, {names}, can add {person} back."))
+    })
 }
 
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {

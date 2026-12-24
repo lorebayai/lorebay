@@ -319,6 +319,8 @@ export function rosterRows(
     locale: string;
     timeZone: string;
     clock: number;
+    /** By waiting agent: where the reader gives it their OK. */
+    okHrefs?: ReadonlyMap<string, string>;
   },
 ): RosterPerson[] {
   const { reader, role, organization, locale, timeZone, clock } = options;
@@ -366,8 +368,8 @@ export function rosterRows(
       role: viewRole(sponsorRole),
       ...(reason ? { capReason: reason } : {}),
       joined: noticeDate(locale, item.joined_at, timeZone, clock),
-      agents: item.agents.map((agent) =>
-        projectAgent(
+      agents: item.agents.map((agent) => ({
+        ...projectAgent(
           locale,
           agent,
           sponsorRole,
@@ -375,7 +377,8 @@ export function rosterRows(
           clock,
           mayChangeAgents,
         ),
-      ),
+        okHref: options.okHrefs?.get(agent.agent.id),
+      })),
       ...(formerAgents?.length ? { formerAgents } : {}),
       ...pickerRoles(
         item,

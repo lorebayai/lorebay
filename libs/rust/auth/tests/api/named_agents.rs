@@ -2985,7 +2985,9 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
             json!({"name":"Rotated rename","code":prompt.join_code,"rename_of":first["agent"]["id"]}),Some(token(&tool)?)).await?, StatusCode::CONFLICT).await?;
         assert_eq!(rename["code"], "space.join_code_invalid");
         assert_eq!(rename["exit_code"], 1);
-        assert!(rename["detail"].as_str().context("recovery")?.contains("Copy the join prompt again"));
+        let refused = rename["detail"].as_str().context("recovery")?;
+        assert!(refused.starts_with("This tool is connected to "));
+        assert!(refused.contains("copy the join prompt again"));
 
         let bad = join(
             &auth,

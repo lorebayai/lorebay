@@ -2,7 +2,10 @@ import { host } from "@host";
 import { getLocale } from "next-intl/server";
 
 import type { Person } from "../../api/people";
+import { listSpaceRequests } from "../../api/space-members";
+import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
+import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
@@ -13,6 +16,7 @@ import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
+import { inboxAddress } from "./notice-namespace";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
 import { SpaceMembersClient } from "./space-members-client";
@@ -30,6 +34,30 @@ import {
 } from "./space-page";
 
 type Params = { namespace: string; space: string };
+
+/** The Inbox address of each waiting agent's join request. */
+async function readOkRequests(
+  scope: Params,
+  address: string,
+): Promise<ReadonlyMap<string, string>> {
+  try {
+    const { items } = await call(listSpaceRequests, {
+      ...scope,
+      status: "pending",
+      limit: 100,
+    });
+    return new Map(
+      items.flatMap(({ id, kind, requester_agent_id: agent }) =>
+        kind === "agent_join" && agent
+          ? [[agent, inboxAddress(scope.namespace, id).href] as const]
+          : [],
+      ),
+    );
+  } catch (error) {
+    endSessionOnRefusal(error, address);
+    return new Map();
+  }
+}
 
 async function readSpaceMembers(
   scope: Params,
@@ -66,9 +94,20 @@ async function readSpaceMembers(
       : Promise.resolve([] as Person[]),
   ]);
 
+  // Leads give a waiting agent its OK, in the Inbox.
+  const okHrefs =
+    (page.space.role === "owner" || page.space.role === "admin") &&
+    isReleased("inbox", new Set(discovery.surfaces)) &&
+    current.some(({ agents }) =>
+      agents.some(({ state }) => state === "pending"),
+    )
+      ? await readOkRequests(spaceScope, address)
+      : undefined;
+
   return {
     kind: "ready",
     ...page,
+    okHrefs,
     current,
     former,
     timeZone,
@@ -121,6 +160,7 @@ async function SpaceMembersPage({
     query,
     availableRoles,
     clock,
+    okHrefs,
   } = result.value;
 
   const locale = await getLocale();
@@ -131,6 +171,7 @@ async function SpaceMembersPage({
     organization: namespace.name,
     timeZone,
     clock,
+    okHrefs,
   });
   const ctx = slotContext(
     discovery,

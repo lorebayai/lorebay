@@ -16,6 +16,10 @@ with the rest behind ⓘ. Copy a prompt's menu ends with a collapsed
 run", which first asks "For which space?" when the agent works in
 several, from the prompt menu.
 
+For the sponsor and for a space’s leads, that space’s ⋯ holds “Remove from
+this space…”, which opens
+[its confirmation](../disconnect/wireframes.md#disconnect-an-agent).
+
 For the sponsor, a live Claude Code sign-in that hasn't run the plugin says
 "Suggested: add the plugin", which opens the
 [same block as My agents](../my-agents/wireframes.md#my-agents-1).
@@ -40,6 +44,17 @@ opens
 
 Copy a prompt for Lark, opened, with Advanced closed and then opened. A
 chat app's agent has no Advanced line.
+
+## Recently disconnected
+
+Stories: Recently disconnected, Recently disconnected on a phone.
+
+The header says who disconnected the agent and when, and nothing else says
+it again. The sponsor gets one Reconnect, which opens
+[Copy the join prompt](../join-prompt/wireframes.md#copy-the-join-prompt)
+for a space they can write in. The Work card, spaces and sign-ins are left
+out, and the vendor line is the vendor’s name, with “unverified” while the
+mark isn’t verified.
 
 ## The agent view on a phone
 

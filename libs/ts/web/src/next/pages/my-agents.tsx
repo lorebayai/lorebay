@@ -2,6 +2,7 @@ import { host } from "@host";
 import { getLocale, getTranslations } from "next-intl/server";
 
 import { listAgents, type AgentListPage } from "../../api/agents";
+import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { getConfig } from "../../server/config";
 import { call, WebApiError } from "../../server/caller";
@@ -10,6 +11,7 @@ import {
   readAllSpaces,
   readFrameProjection,
   readFrameTimeZone,
+  readSpaceDirectory,
 } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace, readNamespaces } from "../../server/namespace";
@@ -137,6 +139,12 @@ async function readMyAgents(
     typeof search.namespace === "string" && search.namespace.trim()
       ? search.namespace.trim()
       : undefined;
+  // A space they may join comes before one of their own.
+  const openSpaces =
+    memberSpaces.length === 0 &&
+    namespace.kind !== "personal" &&
+    isReleased("namespace_page", projection.frame.released) &&
+    (await readSpaceDirectory(namespace.slug)).length > 0;
   // Only a person in no space is offered it here; the rest have the setup card.
   const connect =
     memberSpaces.length === 0 && initialPage.items.length === 0
@@ -166,6 +174,7 @@ async function readMyAgents(
     memberSpaces,
     initialJoin,
     connect,
+    openSpaces,
     openConnect:
       initialJoin !== undefined && initialJoin.spaceId === search.connect,
     otherNamespaces: siblingCounts,
@@ -210,6 +219,7 @@ async function MyAgentsPage({
     memberSpaces,
     initialJoin,
     connect,
+    openSpaces,
     openConnect,
     otherNamespaces,
   } = result.value;
@@ -252,6 +262,7 @@ async function MyAgentsPage({
         initialJoin={initialJoin}
         connect={connect}
         openConnect={openConnect}
+        openSpaces={openSpaces}
         otherNamespaces={otherNamespaces}
         permissions={[...namespace.permissions]}
         myAgentsBand={host.slots.myAgentsBand?.(ctx)}

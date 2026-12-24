@@ -32,7 +32,10 @@ import { routePath } from "../../routes";
 import { FrameWebBase } from "../../shell/app-frame";
 import { copyText } from "../../shell/copy-text";
 import { FrameContext } from "../../shell/frame-context";
-import { basedRouteHref } from "../../shell/route-navigation";
+import {
+  basedRouteHref,
+  connectToolAddress,
+} from "../../shell/route-navigation";
 import { useAppRefresh } from "../../shell/navigation";
 import { AgentView } from "../../views/agents/agent-view/agent-view";
 import { AgentPromptCopy } from "../../views/agents/join-prompt/join-view";
@@ -104,6 +107,8 @@ export default function AgentClient({
   preservedNamespace,
   detail,
   facts,
+  managedSpaceIds,
+  rejoinSpaceId,
   nowMs,
   timeZone,
   backHref: initialBackHref,
@@ -116,6 +121,8 @@ export default function AgentClient({
   preservedNamespace?: string;
   detail: AgentDetail;
   facts: AgentPageFacts;
+  managedSpaceIds: readonly string[];
+  rejoinSpaceId?: string;
   nowMs: number;
   timeZone: string | null;
   backHref?: string;
@@ -391,8 +398,20 @@ export default function AgentClient({
   });
 
   const canAct = mapped.isSponsor && detail.disconnected === null;
+  const agentsHref = basedRouteHref(webBase, "my_agents");
   const record = {
     ...mapped.record,
+    onReturn:
+      mapped.isSponsor &&
+      detail.disconnected !== null &&
+      rejoinSpaceId &&
+      agentsHref
+        ? () => {
+            window.location.assign(
+              connectToolAddress(agentsHref, namespace.slug, rejoinSpaceId),
+            );
+          }
+        : undefined,
     prompts: canAct
       ? [
           {
@@ -441,6 +460,17 @@ export default function AgentClient({
           void openOne({ id: detail.id, name: detail.name });
         }
       : undefined,
+    spaces: mapped.record.spaces.map((space) =>
+      detail.disconnected === null &&
+      (mapped.isSponsor || managedSpaceIds.includes(space.id))
+        ? {
+            ...space,
+            onRemove: () => {
+              void openOne({ id: detail.id, name: detail.name, space });
+            },
+          }
+        : space,
+    ),
     signIns: mapped.record.signIns.map((entry) => {
       const source = detail.sign_ins.find((signIn) => signIn.id === entry.id);
       if (!source || !canAct) return entry;

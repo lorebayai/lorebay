@@ -2571,6 +2571,14 @@ async fn join_space_for_sponsor(
     {
         return Err(error);
     }
+    // Another organization's code reads as unknown, so the refusal names this one.
+    if let Err(lorebay_core::AgentMembershipError::InvalidCode) = result {
+        let org = org_name(transaction, agent).await?;
+        return Err(NamedAgentError::Departure {
+            sentence: format!("This tool is connected to {org} only."),
+            source: Box::new(lorebay_core::AgentMembershipError::InvalidCode.into()),
+        });
+    }
     Ok(result?)
 }
 
@@ -2722,14 +2730,21 @@ async fn name_held(
     caller: &AgentCaller,
     name: &str,
 ) -> Result<JoinAttempt, NamedAgentError> {
+    Ok(JoinAttempt::NameHeld {
+        name: name.to_owned(),
+        org: org_name(transaction, caller).await?,
+    })
+}
+
+async fn org_name(
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+) -> Result<String, NamedAgentError> {
     let tenant = lorebay_core::tenants_by_id(transaction, from_ref(&caller.tenant_id))
         .await?
         .remove(&caller.tenant_id)
         .ok_or(NamedAgentError::NotFound)?;
-    Ok(JoinAttempt::NameHeld {
-        name: name.to_owned(),
-        org: namespace_name(caller.tenant_kind, tenant.name).name,
-    })
+    Ok(namespace_name(caller.tenant_kind, tenant.name).name)
 }
 
 async fn replay_join(

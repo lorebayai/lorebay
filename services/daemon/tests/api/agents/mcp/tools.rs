@@ -578,6 +578,9 @@ async fn call_create_task_returns_task_id_and_key() {
     .await;
     assert_eq!(joined["outcome"], "done");
     assert_eq!(joined["join"], "joined");
+    let opening = joined["text"].as_str().unwrap();
+    assert!(opening.starts_with("You are Research agent, "));
+    assert!(opening.contains("No goals yet. Ask "));
     let rejoined = call(
         &server,
         &agent,
