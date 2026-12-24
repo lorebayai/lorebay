@@ -1,27 +1,70 @@
 import "server-only";
 
 import { host } from "@host";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { getLocale } from "next-intl/server";
 
 import type { Surface } from "../api/discovery";
+import { listNamespaces } from "../api/namespaces";
 import type { NavMode } from "../host";
 import { isReleased } from "../capabilities";
-import { pageRoute, type PageRouteEntry } from "../routes";
+import { isRouteId, pageRoute, type PageRouteEntry } from "../routes";
 import { modeRedirect } from "../routes/page-navigation";
 import type { ConfirmationKind } from "./auth";
-import { requestAddress } from "./address";
-import { WebApiError } from "./caller";
+import { requestAddress, returnAddress } from "./address";
+import { call, WebApiError } from "./caller";
 import { readDiscovery, readReleasedSurfaces } from "./discovery";
 import { personalFrameMode } from "./frame-counts";
 import { pageNamespace, type PageNamespace } from "./namespace";
-import { getViewer, requireViewer, type Viewer } from "./session";
+import {
+  acceptsSignIn,
+  endSessionOnRefusal,
+  getViewer,
+  refusesSignIn,
+  requireViewer,
+  type Viewer,
+} from "./session";
 import { readPageRoutes, redirectWithPageQuery } from "./page-routes";
 
 export type GateAnswer =
   | { kind: "open"; viewer: Viewer | null }
   | { kind: "notice"; address: string; viewer: Viewer };
+
+// Other shared public pages handle a refusal themselves, each with the page it has for it.
+const checkedPages: ReadonlySet<string> = new Set([
+  "sign_up",
+  "setup_link",
+  "auth_confirm",
+]);
+
+// One item is enough to learn whether the server takes the token, on any release of the web.
+const readSignIn = cache(() => call(listNamespaces, { limit: 1 }));
+
+/** The viewer, or null where the cookie holds no sign-in or one the server refuses. */
+export const getAcceptedViewer = cache(async (): Promise<Viewer | null> => {
+  const viewer = await getViewer();
+  return viewer && (await acceptsSignIn(readSignIn)) ? viewer : null;
+});
+
+/** Whether the server refuses the cookie's sign-in because its account is deleted. */
+export async function isDeletedSignIn(): Promise<boolean> {
+  if (!(await getViewer())) return false;
+  return readSignIn().then(
+    () => false,
+    (error: unknown) =>
+      error instanceof WebApiError && error.code === "caller.account_deleted",
+  );
+}
+
+// Only a refusal redirects: an outage is left to the page's own reads and their failed states.
+async function requireAcceptedViewer(address: string): Promise<Viewer> {
+  const viewer = await requireViewer(address);
+  await readSignIn().catch((error: unknown) => {
+    if (refusesSignIn(error)) endSessionOnRefusal(error, address);
+  });
+  return viewer;
+}
 
 /** Applies release, audience and navigation rules before the page reads its data. */
 export const gate = cache(async (id: string): Promise<GateAnswer> => {
@@ -55,7 +98,7 @@ export const readInboxAccess = cache(async () => {
     requestAddress(),
     readReleasedSurfaces(),
   ]);
-  const viewer = await requireViewer(address);
+  const viewer = await requireAcceptedViewer(address);
   if (!isReleased("inbox", released))
     return { kind: "notice", address, viewer } as const;
   const namespace = await pageNamespace();
@@ -90,14 +133,19 @@ async function gateRoute(
 ): Promise<GateAnswer> {
   const address = await requestAddress();
   if (surface !== undefined && !(await readReleasedSurfaces()).has(surface)) {
-    return { kind: "notice", address, viewer: await requireViewer(address) };
+    const viewer = await requireAcceptedViewer(address);
+    return { kind: "notice", address, viewer };
   }
 
   const publicAudience = audience === "any" || audience === "signed_out";
+  const checked = !isRouteId(id) || checkedPages.has(id);
   const viewer = publicAudience
-    ? await getViewer()
-    : await requireViewer(address);
-  if (audience === "signed_out" && viewer) notFound();
+    ? await (checked ? getAcceptedViewer() : getViewer())
+    : await requireAcceptedViewer(address);
+  if (audience === "signed_out" && viewer) {
+    const { searchParams } = new URL(address, host.bases.web);
+    redirect(returnAddress(host.bases, searchParams.get("next")).href);
+  }
   let namespace: PageNamespace | undefined;
   if (audience === "space_lead" || typeof audience === "object") {
     namespace = await pageNamespace();
