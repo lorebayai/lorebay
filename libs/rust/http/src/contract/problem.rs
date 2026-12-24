@@ -425,7 +425,6 @@ fn log_refusal(problem: &Problem) {
         code = problem.code.code,
         message_id = problem.detail.id(),
         ?field_message_ids,
-        detail = %problem.detail.english(),
         "request refused"
     );
 }
