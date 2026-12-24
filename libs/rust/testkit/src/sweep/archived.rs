@@ -69,6 +69,8 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
     ("ChangeSpaceLayout", "PATCH", "/layout"),
     ("ChangeSpaceTemplate", "PATCH", "/template"),
     ("RestoreSpaceLayout", "POST", "/layout/restore"),
+    ("HideSetupCard", "POST", "/setup-card/hide"),
+    ("DismissSetupCard", "POST", "/setup-card/hide"),
     ("AddComment", "POST", "/knowledge/{entry}/comments"),
     (
         "EditComment",
@@ -486,6 +488,7 @@ pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target
         "ChangeSpaceLayout" => json!({"revision":0,"widgets":[]}),
         "ChangeSpaceTemplate" => json!({"template":"balanced","revision":0}),
         "RestoreSpaceLayout" => json!({"page":"overview","revision":0}),
+        "DismissSetupCard" => json!({"for_everyone":true}),
         "ApprovePersonRequest" => json!({"hash":target.request["proposals"][0]["hash"]}),
         "RejectPersonRequest" => {
             json!({"hash":target.request["proposals"][0]["hash"],"reason":"not_needed"})
@@ -852,6 +855,8 @@ macro_rules! __archived_write_cases {
             ChangeSpaceLayout => Refused(Case("archived_ChangeSpaceLayout")); held,
             ChangeSpaceTemplate => Refused(Case("archived_ChangeSpaceTemplate")); held,
             RestoreSpaceLayout => Refused(Case("archived_RestoreSpaceLayout")); held,
+            HideSetupCard => Refused(Case("archived_HideSetupCard")); held,
+            DismissSetupCard => Refused(Case("archived_DismissSetupCard")); held,
             DeleteSpace => Allowed(Library("delete_space_deletes_archived_space_and_answers_generic_after")),
             RestoreSpace => Allowed(Case("archived_RestoreSpace")),
             ReturnTask => Refused(Case("archived_return_task")),

@@ -133,6 +133,7 @@ use crate::{
     space_layouts::change,
     space_layouts::template,
     space_layouts::restore,
+    space_layouts::hide,
     exports::create,
     exports::by_scope,
     exports::by_id,

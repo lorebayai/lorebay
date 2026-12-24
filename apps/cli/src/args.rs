@@ -692,6 +692,11 @@ pub(crate) enum KnowledgeCommand {
         proposal: String,
         #[arg(long, help = "Proposal hash you read")]
         hash: String,
+        #[arg(
+            long,
+            help = "Print the destination and exit without waiting for a browser OK"
+        )]
+        no_wait: bool,
     },
     /// Decline a Knowledge proposal.
     Decline {

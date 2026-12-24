@@ -24,7 +24,6 @@ use tokio::runtime::Builder;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout};
-use typed_builder::TypedBuilder;
 use url::Url;
 
 use super::database::daemon_sqlite;
@@ -41,13 +40,6 @@ pub use start::{TestIssuer, link_org, start};
 /// Asks for approval need a web process. Nothing listens here, so a forwarded page answers 500.
 const WEB_PROCESS_URL: &str = "http://127.0.0.1:9";
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct Settings {
-    #[builder(default = 900)]
-    pub access_seconds: u64,
-}
-
 pub struct Server {
     pub client: Client,
     pub address: SocketAddr,
@@ -59,12 +51,6 @@ pub struct Server {
     space_id: OnceLock<String>,
     task: ServerTask,
     pub directory: Directory,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self::builder().build()
-    }
 }
 
 impl Server {
@@ -173,13 +159,6 @@ impl Server {
         configure: impl FnOnce(&mut Value),
     ) -> Self {
         Self::start_with(directory, users, configure, None).await
-    }
-
-    pub async fn start_with_settings(settings: Settings) -> Self {
-        Self::configured(|config| {
-            config["identity"]["access_token_lifetime_seconds"] = json!(settings.access_seconds);
-        })
-        .await
     }
 
     pub async fn start_with_nondefault_hash() -> Self {

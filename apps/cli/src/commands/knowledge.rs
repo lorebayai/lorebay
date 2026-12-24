@@ -6,7 +6,7 @@ use crate::addressing::Space;
 use crate::args::{
     ContentOptions, DeclineReason, KnowledgeCommand as Command, KnowledgeEdits, Page,
 };
-use crate::constants::{CLI_USAGE, KNOWLEDGE_GROUP};
+use crate::constants::{CLI_USAGE, DESTINATION, KNOWLEDGE_GROUP};
 use crate::credentials::{Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
@@ -24,7 +24,8 @@ pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
             space,
             proposal,
             hash,
-        } => approve_proposal(store, (space, proposal), hash).await,
+            no_wait,
+        } => approve_proposal(store, (space, proposal), (hash, no_wait)).await,
         Command::Decline {
             space,
             proposal,
@@ -464,12 +465,21 @@ fn remover(body: &Value) -> String {
 async fn approve_proposal(
     store: &Store,
     (supplied, proposal): (Option<String>, String),
-    hash: String,
+    (hash, no_wait): (String, bool),
 ) -> Result<Outcome> {
     let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP)?;
-    decide_proposal(&space, &key, "approve", json!({"hash":hash}))
+    let path = space.path(&["knowledge", "proposals", &key, "approve"])?;
+    let body = json!({"hash":hash});
+    let response = Http::new()?
+        .authorized(&space.session, Method::POST, &path, Some(&body))
         .await
-        .map_err(super::person_requests::outdated_guidance)
+        .map_err(super::person_requests::outdated_guidance)?;
+    if response[DESTINATION].is_string() {
+        let id = Uuid::parse_str(&key).map_err(|_| invalid_response())?;
+        let session = &space.session;
+        return super::person_requests::hand_off_step_up(session, response, id, no_wait).await;
+    }
+    Ok(super::person_requests::request_outcome(response))
 }
 
 async fn decline_proposal(
