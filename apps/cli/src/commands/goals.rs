@@ -541,7 +541,8 @@ async fn confirm_bound(
             let revision = preview[0]["revision"]
                 .as_i64()
                 .ok_or_else(invalid_response)?;
-            confirm_or_preview("Confirm", goal, preview, yes, mode)?;
+            let key = current["key"].as_str().unwrap_or(goal);
+            confirm_or_preview("Confirm", key, preview, yes, mode)?;
             let observed = WriteTarget::builder().id(id).version(Some(revision));
             write.bind_target(store, observed.build()).await?
         }
