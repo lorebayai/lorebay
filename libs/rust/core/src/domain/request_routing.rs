@@ -18,6 +18,7 @@ use crate::repository::{
 use crate::{Caller, CallerError, LibraryState, Refs, TenantError, Write, WriteOperation};
 
 use super::id::primary_key;
+use super::knowledge::SpaceWriteLock;
 use super::request_arrivals::NewArrival;
 use super::request_decide::{
     HoldAction, effectively_pending_ids, settle_held_voids, settle_or_take_back_hold,
@@ -39,15 +40,29 @@ pub(super) async fn lock_request_space(
     space: &str,
     allowed: &[SpaceRole],
 ) -> Result<AuthorizedSpace, PersonRequestError> {
+    lock_request_space_with_lock(write, caller, space, allowed, SpaceWriteLock::Share).await
+}
+
+pub(super) async fn lock_request_space_with_lock(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    allowed: &[SpaceRole],
+    lock: SpaceWriteLock,
+) -> Result<AuthorizedSpace, PersonRequestError> {
     lock_tenant_for_write(write.transaction(), &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
     let (observed, _) = tenant_space(write.transaction(), caller, space).await?;
-    MemberRepository::builder()
+    let members = MemberRepository::builder()
         .connection(write.transaction())
-        .build()
-        .share_space(&observed.id.to_string())
-        .await?;
+        .build();
+    match lock {
+        SpaceWriteLock::Exclusive => members.lock_space(&observed.id.to_string()).await?,
+        SpaceWriteLock::Share | SpaceWriteLock::SharePins => {
+            members.share_space(&observed.id.to_string()).await?;
+        }
+    }
     check_space_membership(
         write.access(),
         caller,

@@ -2,16 +2,17 @@ use lorebay_http::WriteOutcome;
 use std::collections::BTreeMap;
 
 use axum::extract::{Request, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::DateTime;
 use lorebay_core::{
-    AgentIdentity, AgentWaitingRequestsPage, ApprovePersonRequestOutcome, CallTarget, Caller,
-    LibraryState, RequestDecision, RequestHold, RequestReceipts, RequestResolution, RequestWords,
-    SpaceError, StepUpWait, WriteCall, WriteOperation, Written, approval_words,
-    list_agent_waiting_requests, write_once,
+    ActorChannel, AgentIdentity, AgentWaitingRequestsPage, ApprovePersonRequestOutcome, CallTarget,
+    Caller, LibrarySettings, LibraryState, RequestDecision, RequestHold, RequestReceipts,
+    RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait, WriteCall,
+    WriteOperation, Written, approval_words, list_agent_waiting_requests, read_request_step_up,
+    record_step_up_opener, write_once,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -46,7 +47,7 @@ use crate::knowledge::{
     KNOWLEDGE_BODY_MAX_BYTES, method_refusal, present_nullable_string, present_string,
 };
 use crate::pagination::{api_page, page_options};
-use crate::problems::ApiProblem;
+use crate::problems::{ApiProblem, REQUEST_RELAY_NOT_ALLOWED};
 use crate::spaces::SpacePath;
 use crate::tasks::TaskSpaceResponse;
 use crate::times::{api_time, optional_time};
@@ -479,6 +480,9 @@ pub(crate) struct PersonRequestResponse {
 pub(crate) struct ReadRequestResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     say: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step_up: Option<RequestStepUp>,
     #[serde(flatten)]
     request: PersonRequestResponse,
 }
@@ -1036,24 +1040,28 @@ impl TryFrom<SubmittedPersonRequest> for SubmittedResponse {
     }
 }
 impl RevisedResponse {
-    fn replayed(request: PersonRequest, proposal_id: String) -> Result<Self, ApiProblem> {
+    fn replayed(
+        settings: &LibrarySettings,
+        request: PersonRequest,
+        proposal_id: String,
+    ) -> Result<Self, ApiProblem> {
         Ok(Self {
             outcome: WriteOutcome::Done,
-            say: rule_words(&request).map(str::to_owned),
+            say: rule_words(settings, &request).map(str::to_owned),
             request: request.try_into()?,
             proposal_id,
             was_outdated: None,
             removed: Vec::new(),
         })
     }
-}
 
-impl TryFrom<RevisedPersonRequest> for RevisedResponse {
-    type Error = ApiProblem;
-    fn try_from(revised: RevisedPersonRequest) -> Result<Self, Self::Error> {
+    fn from_revised(
+        settings: &LibrarySettings,
+        revised: RevisedPersonRequest,
+    ) -> Result<Self, ApiProblem> {
         Ok(Self {
             outcome: WriteOutcome::Done,
-            say: rule_words(&revised.person_request).map(str::to_owned),
+            say: rule_words(settings, &revised.person_request).map(str::to_owned),
             request: revised.person_request.try_into()?,
             removed: revised.removed,
             proposal_id: revised.proposal_id,
@@ -1277,8 +1285,13 @@ async fn read_answer(
     request: PersonRequest,
 ) -> Result<Json<ReadRequestResponse>, ApiProblem> {
     let say = approval_words(state, caller, &request).await?;
+    let step_up = read_request_step_up(state, caller, &request).await?;
     let request = request.try_into()?;
-    Ok(Json(ReadRequestResponse { say, request }))
+    Ok(Json(ReadRequestResponse {
+        say,
+        step_up,
+        request,
+    }))
 }
 
 #[utoipa::path(
@@ -1495,12 +1508,14 @@ pub(crate) async fn revise<S: WebApiState>(
     })
     .await?
     {
-        Written::First(revised) => revised.try_into()?,
+        Written::First(revised) => {
+            RevisedResponse::from_revised(state.library().settings(), revised)?
+        }
         Written::Repeated(outcome) => {
             let id = outcome.result_ids[0].to_string();
             let (request, _) =
                 read_person_request_by_proposal_id(state.library(), &caller, &id).await?;
-            RevisedResponse::replayed(request, id)?
+            RevisedResponse::replayed(state.library().settings(), request, id)?
         }
     };
     Ok((StatusCode::CREATED, Json(response)))
@@ -1564,8 +1579,7 @@ pub(crate) async fn approve<S: WebApiState>(
         call,
         async |write| match approve_person_request(write, &caller, &space, &path.proposal, input)
             .await
-            .map_err(ApiProblem::from)
-            .map_err(ApproveExit::Problem)?
+            .map_err(ProposalApproveExit::from)?
         {
             ApprovePersonRequestOutcome::Done { request, removed } => Ok((
                 PersonRequestWrite {
@@ -1576,12 +1590,12 @@ pub(crate) async fn approve<S: WebApiState>(
                     status: 200_u16,
                     result_ids: vec![
                         Uuid::parse_str(&path.proposal)
-                            .map_err(|_| ApproveExit::Problem(ApiProblem::not_found()))?,
+                            .map_err(|_| ProposalApproveExit::Problem(ApiProblem::not_found()))?,
                     ],
                     erasure_entry_id: None,
                 },
             )),
-            ApprovePersonRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
+            ApprovePersonRequestOutcome::Waiting(wait) => Err(ProposalApproveExit::Waiting(wait)),
         },
     )
     .await;
@@ -1618,7 +1632,7 @@ fn keyed_approve(
 async fn finish_approve<S: WebApiState>(
     state: &S,
     caller: &lorebay_core::Caller,
-    written: Result<Written<PersonRequestWrite>, ApproveExit>,
+    written: Result<Written<PersonRequestWrite>, ProposalApproveExit>,
 ) -> Result<Response, ApiProblem> {
     let response: DeclinedRequestResponse = match written {
         Ok(Written::First(request)) => request.try_into()?,
@@ -1635,14 +1649,28 @@ async fn finish_approve<S: WebApiState>(
             }
             .try_into()?
         }
-        Err(ApproveExit::Waiting(wait)) => {
+        Err(ProposalApproveExit::Waiting(wait)) => {
+            if caller.channel == Some(ActorChannel::Cli)
+                && wait.destination.is_some()
+                && let Ok(request_id) = Uuid::parse_str(&wait.request_id)
+            {
+                record_step_up_opener(state.library(), caller, request_id, None).await?;
+            }
             return Ok((
                 StatusCode::ACCEPTED,
                 Json(WaitingApprovalResponse::from(wait)),
             )
                 .into_response());
         }
-        Err(ApproveExit::Problem(problem)) => return Err(problem),
+        Err(ProposalApproveExit::RuleRelay {
+            request_id,
+            tool_name,
+            problem,
+        }) => {
+            record_step_up_opener(state.library(), caller, request_id, Some(&tool_name)).await?;
+            return Err(problem);
+        }
+        Err(ProposalApproveExit::Problem(problem)) => return Err(problem),
     };
     Ok((StatusCode::OK, Json(response)).into_response())
 }
@@ -1650,6 +1678,51 @@ async fn finish_approve<S: WebApiState>(
 pub(crate) enum ApproveExit {
     Problem(ApiProblem),
     Waiting(StepUpWait),
+}
+
+enum ProposalApproveExit {
+    Problem(ApiProblem),
+    RuleRelay {
+        request_id: Uuid,
+        tool_name: String,
+        problem: ApiProblem,
+    },
+    Waiting(StepUpWait),
+}
+
+impl From<PersonRequestError> for ProposalApproveExit {
+    fn from(error: PersonRequestError) -> Self {
+        match error {
+            PersonRequestError::RuleStepUpRelay {
+                request_id,
+                tool_name,
+                detail,
+            } => Self::RuleRelay {
+                request_id,
+                tool_name,
+                problem: ApiProblem::new(REQUEST_RELAY_NOT_ALLOWED, detail),
+            },
+            other => Self::Problem(other.into()),
+        }
+    }
+}
+
+impl From<IdempotencyError> for ProposalApproveExit {
+    fn from(error: IdempotencyError) -> Self {
+        Self::Problem(error.into())
+    }
+}
+
+impl From<SpaceError> for ProposalApproveExit {
+    fn from(error: SpaceError) -> Self {
+        Self::Problem(error.into())
+    }
+}
+
+impl From<anyhow::Error> for ProposalApproveExit {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Problem(error.into())
+    }
 }
 
 impl From<IdempotencyError> for ApproveExit {
@@ -1702,10 +1775,12 @@ pub(crate) async fn decline<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<ProposalPath>,
-    key: Option<IdempotencyKey>,
+    (headers, key): (HeaderMap, Option<IdempotencyKey>),
     ApiJson(request): ApiJson<RejectRequest>,
 ) -> Result<Json<DeclinedRequestResponse>, ApiProblem> {
-    let rejection = request.rejection()?;
+    let mut rejection = request.rejection()?;
+    rejection.from_step_up_page =
+        caller.channel == Some(ActorChannel::Web) && is_step_up_channel(&headers);
     let space = if key.is_some() {
         let space = read_space(state.library(), &caller, &path.space).await?;
         space.id
@@ -2001,6 +2076,15 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
     record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
     read_answer(state.library(), &caller, request).await
+}
+
+fn is_step_up_channel(headers: &HeaderMap) -> bool {
+    let mut values = headers.get_all("Lorebay-Channel").iter();
+    values
+        .next()
+        .filter(|_| values.next().is_none())
+        .and_then(|value| value.to_str().ok())
+        == Some("step-up")
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw", operation_id = "withdraw_request",

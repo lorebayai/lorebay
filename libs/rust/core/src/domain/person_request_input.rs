@@ -4,6 +4,8 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
+use uuid::Uuid;
+
 use super::{KnowledgeProposal, KnowledgeTarget, StepUpWait};
 
 use super::{
@@ -16,6 +18,8 @@ use super::knowledge_input::validate_rationale;
 use crate::{Caller, TextSanitizer};
 
 pub const PERSON_REQUEST_REASON_MAX_CHARACTERS: usize = 2000;
+// Matches the space_step_up_proposal_hash_check database ceiling.
+pub const PROPOSAL_HASH_MAX_CHARACTERS: usize = 256;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -184,6 +188,7 @@ impl TryFrom<&str> for DeclineReason {
 #[derive(Clone, Debug)]
 pub struct PersonRequestRejection {
     pub quote: Option<String>,
+    pub from_step_up_page: bool,
     pub(super) hash: String,
     pub(super) reason: Option<DeclineReason>,
     pub(super) duplicate_of: Option<KnowledgeTarget>,
@@ -210,6 +215,7 @@ impl PersonRequestRejection {
         }
         Ok(Self {
             quote: None,
+            from_step_up_page: false,
             hash,
             reason,
             duplicate_of,
@@ -218,8 +224,11 @@ impl PersonRequestRejection {
     }
 }
 
-pub(super) fn validate_proposal_hash(hash: &str) -> Result<(), PersonRequestError> {
-    if hash.trim().is_empty() || hash.contains('\0') {
+pub fn validate_proposal_hash(hash: &str) -> Result<(), PersonRequestError> {
+    if hash.trim().is_empty()
+        || hash.contains('\0')
+        || hash.chars().count() > PROPOSAL_HASH_MAX_CHARACTERS
+    {
         return Err(PersonRequestError::InvalidHash);
     }
     Ok(())
@@ -307,6 +316,12 @@ pub enum PersonRequestError {
     ProposalStale,
     #[error("{0}")]
     RelayNotAllowed(String),
+    #[error("{detail}")]
+    RuleStepUpRelay {
+        request_id: Uuid,
+        tool_name: String,
+        detail: String,
+    },
     /// A control operation's own refusal, at the ask or at the approval.
     #[error(transparent)]
     Space(#[from] SpaceError),
@@ -338,7 +353,7 @@ impl PersonRequestError {
             Self::BrowserOnly | Self::NeedsClick(_) => "caller.browser_only",
             Self::NoApprovalPage(_) => "server.feature_unsupported",
             Self::NotDecider(_) => "request.not_decider",
-            Self::RelayNotAllowed(_) => "request.relay_not_allowed",
+            Self::RelayNotAllowed(_) | Self::RuleStepUpRelay { .. } => "request.relay_not_allowed",
             Self::TooManyCharacters { .. } | Self::Validation { .. } => "validation.failed",
             Self::VersionChanged(_) => "request.version_changed",
             Self::InvalidProposal => "validation.failed",

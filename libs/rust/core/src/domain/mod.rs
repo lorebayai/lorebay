@@ -104,6 +104,7 @@ pub use session_delivery::*;
 mod storage_totals;
 pub use storage_totals::*;
 mod short_links;
+mod step_ups;
 mod storage_events;
 pub use short_links::*;
 pub use space_access::{
@@ -126,6 +127,7 @@ pub(crate) use space_state::{ArchiveRule, archive_rule};
 pub use space_state::{SpaceEntry, open_space};
 pub use spaces::*;
 pub(crate) use spaces::{build_space, created_join_waiting};
+pub use step_ups::*;
 pub use task_access::TaskAccessError;
 pub use task_endings::*;
 pub use task_filter::*;
