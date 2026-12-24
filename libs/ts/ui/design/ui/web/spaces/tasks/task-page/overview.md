@@ -9,6 +9,7 @@ Its states, in [the wireframes](wireframes.md):
 - [Task page, planned](wireframes.md#task-page-planned)
 - [Not in force](wireframes.md#not-in-force)
 - [Task page, working](wireframes.md#task-page-working)
+- [Sub-tasks](wireframes.md#sub-tasks)
 - [Task page, waiting on a person](wireframes.md#task-page-waiting-on-a-person)
 - [Task page, a result waiting for review](wireframes.md#task-page-a-result-waiting-for-review)
 - [Check a Verified item](wireframes.md#check-a-verified-item)

@@ -221,6 +221,7 @@
 }
 
 .steps,
+.subtasks,
 .taskRefs {
   display: grid;
   gap: var(--space-xs);
@@ -228,6 +229,7 @@
 }
 
 .steps p,
+.subtasks > p,
 .taskRefs > p {
   margin: 0;
   font: var(--type-label-button);
@@ -506,6 +508,20 @@
   background: var(--color-surface-raised);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sheet);
+}
+
+.subtasks {
+  margin-block-start: var(--space-xl);
+}
+
+.subtasks > small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.noAgent {
+  flex: none;
+  inline-size: var(--space-control-md);
 }
 
 .path [data-here] > span {
