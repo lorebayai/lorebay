@@ -200,6 +200,7 @@ export type OverviewBody =
         LatestResultsProps,
         | "results"
         | "historicalArrivals"
+        | "arrivals"
         | "today"
         | "readerId"
         | "spaceId"
@@ -399,13 +400,19 @@ export function scopeOverviewWidget(
           subject,
           held,
           hasReceipt: !!held,
-          others: body.others.map((other) => ({
-            ...other,
-            href:
-              other.request?.target.spaceId === spaceId
-                ? peopleRequestHref(base, navigation, other.request, other.href)
-                : undefined,
-          })),
+          others: body.others.map((other) => {
+            const { request } = other;
+            if (request?.target.spaceId !== spaceId)
+              return { ...other, href: undefined };
+            // A step-up link decides, so a reader who can't write gets the request's own page.
+            const opened = canWrite
+              ? request
+              : { ...request, requiresStepUp: false, stepUpHref: undefined };
+            return {
+              ...other,
+              href: peopleRequestHref(base, navigation, opened, other.href),
+            };
+          }),
           reviewHref,
           reviewRequest:
             reviewRequest?.target.spaceId === spaceId
@@ -674,8 +681,8 @@ function resultsState(
 
 function PersonFace({ name }: { name: string }) {
   return (
-    <span className={css.actor} role="img" aria-label={name}>
-      <Avatar size="sm" aria-hidden="true">
+    <span className={css.actor} aria-hidden="true">
+      <Avatar size="sm">
         <AvatarFallback>{name[0]}</AvatarFallback>
       </Avatar>
     </span>
@@ -798,9 +805,13 @@ function WaitingOnPeople({
     openQuestion,
   } = data;
   const isReader = ({ who, whoId }: Waiting["others"][number]) =>
-    readerId === undefined ? who === reader : whoId === readerId;
-  const actorOf = (askerId: string | undefined, asker: string) =>
-    (askerId === undefined ? undefined : actors[askerId]) ?? actors[asker];
+    readerId === undefined && whoId === undefined
+      ? who === reader
+      : readerId !== undefined && whoId === readerId;
+  const actorOf = (askerId: string | undefined, asker: string) => {
+    if (askerId !== undefined) return actors[askerId];
+    return readerId === undefined ? actors[asker] : undefined;
+  };
   const people = new Map<string, { who: string; count: number }>();
   for (const other of others) {
     if (isReader(other)) continue;
@@ -856,7 +867,7 @@ function WaitingOnPeople({
                 .slice(0, ownCount > 0 ? 4 : 5)
                 .map(([key, { who, count }]) => (
                   <span key={key} className={css.actor}>
-                    <PersonFace name={who} /> {count} on {who}
+                    <PersonFace name={who} /> {count} on <bdi>{who}</bdi>
                   </span>
                 ))}
             </>
@@ -939,7 +950,8 @@ function WaitingOnPeople({
       )}
       {!phone &&
         size !== "S" &&
-        visible.map(({ id, agent, q, who, age, request, href }) => {
+        visible.map((other) => {
+          const { id, agent, q, who, age, request, href } = other;
           const row = (
             <>
               <span className={css.actor}>
@@ -947,9 +959,9 @@ function WaitingOnPeople({
                   actor={actorOf(request?.askerId, agent)}
                   name={agent}
                 />{" "}
-                {q} · for {who}
+                <bdi>{q}</bdi> · for <bdi>{isReader(other) ? "you" : who}</bdi>
               </span>
-              <span>
+              <span className={css.waitingAge}>
                 <bdi>{age}</bdi>
               </span>
             </>
@@ -1225,7 +1237,7 @@ export function OverviewWidgetFrame({
     : widget.retry
       ? { kind: "failed" as const, onRetry: widget.retry }
       : widget.loading
-        ? { kind: "loading" as const, shape: "rows" as const }
+        ? { kind: "loading" as const }
         : undefined;
   if (data.type === "live")
     return (
@@ -1321,11 +1333,14 @@ export function OverviewWidgetFrame({
       icon={widget.icon}
       onTitleOpen={title}
       state={
-        pending ?? (widget.empty ? { kind: "empty", content: body } : undefined)
+        pending?.kind === "loading"
+          ? { ...pending, shape: "rows" }
+          : (pending ??
+            (widget.empty ? { kind: "empty", content: body } : undefined))
       }
       menu={preview ? undefined : menu}
       seeAll={
-        !preview && data.type === "rows" && data.seeAll
+        !preview && data.type === "rows" && data.rows.length && data.seeAll
           ? { ...data.seeAll, label: t("web.spaces.overview.seeAllInFeed") }
           : undefined
       }

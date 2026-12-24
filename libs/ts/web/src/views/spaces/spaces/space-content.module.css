@@ -44,7 +44,7 @@
   background: var(--color-surface-hover);
 }
 
-.waitingRow > :last-child {
+.waitingAge {
   margin-inline-start: auto;
 }
 

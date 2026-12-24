@@ -158,8 +158,8 @@ export function PeoplePanel({
   const filters = view?.filters ?? localFilters;
   const setGroupBy = view?.onGroup ?? setLocalGroup;
   const setFilters = view?.onFilters ?? setLocalFilters;
-  // Only an agent's request has an `askerId`, so where records have them a record without one is a person's.
-  const agentsById = source.some(({ request }) => request.askerId);
+  const byId =
+    readerId !== undefined || source.some(({ request }) => request.askerId);
   const fields = [
     ...(isSpace
       ? hasGoals
@@ -182,12 +182,11 @@ export function PeoplePanel({
     {
       id: "agent",
       label: "Agent",
-      read: ({ request: { asker, askerId } }: PeopleRequest) =>
-        askerId
-          ? { value: askerId, label: asker }
-          : agentsById
-            ? undefined
-            : named(asker),
+      read: ({ request: { asker, askerId, person } }: PeopleRequest) => {
+        if (person) return;
+        if (askerId) return { value: askerId, label: asker };
+        return byId ? undefined : named(asker);
+      },
     },
     {
       id: "kind",
@@ -229,7 +228,9 @@ export function PeoplePanel({
   );
   const oldest = rows[0]?.request.age;
   const isReader = ({ person, personId }: PeopleRequest) =>
-    readerId === undefined ? person === "You" : personId === readerId;
+    readerId === undefined && personId === undefined
+      ? person === "You"
+      : readerId !== undefined && personId === readerId;
   const yours: PeopleRequest[] = [];
   const groups = new Map<string, { name: string; items: PeopleRequest[] }>();
   for (const row of rows) {
@@ -396,13 +397,18 @@ export function PeoplePanel({
                 if (!destination)
                   return (
                     <div className={css.readOnlyRow} key={key}>
-                      <KindMark actor={actor} kind={request.kind} />
+                      <KindMark
+                        actor={actor}
+                        kind={request.kind}
+                        className={css.readOnlyMark}
+                      />
                       <div className={css.readOnlyCopy}>
-                        <span className={css.summary}>
-                          {request.kind} · <bdi>{request.age}</bdi>
+                        <span className={css.readOnlyMeta}>
+                          {request.kind}
+                          <bdi>{request.age}</bdi>
                         </span>
                         <strong dir="auto">{isolateValues(words)}</strong>
-                        <span className={css.summary}>{detail}</span>
+                        <span>{detail}</span>
                       </div>
                     </div>
                   );

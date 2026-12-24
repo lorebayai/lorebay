@@ -327,9 +327,9 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const questionActions = useQuestionAcceptance();
   const { navigation, namespace, spaceId, spaceSlug, webBase: base } = props;
   const params = { namespace, space: spaceSlug };
-  const lead = navigation.spaces?.some(
-    ({ id, lead }) => id === spaceId && lead,
-  );
+  const lead = props.spaceRole
+    ? props.spaceRole === "owner" || props.spaceRole === "admin"
+    : navigation.spaces?.some(({ id, lead }) => id === spaceId && lead);
   const canWrite =
     !props.notice &&
     (props.spaceRole
