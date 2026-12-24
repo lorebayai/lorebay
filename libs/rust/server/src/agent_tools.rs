@@ -205,15 +205,21 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
     let args: CreateArguments = serde_json::from_value(value).map_err(invalid_input)?;
     let input = create_space_input(&args)
         .map_err(|error| create_failure(state, lorebay_core::SpaceError::from(error).into()))?;
+    // A create naming no agent is the sign-in's one agent's, and so is its key.
+    let caller = if args.agent_name.is_none() && caller.agent.is_none() {
+        lorebay_auth::sole_carried_caller(state, &caller)
+            .await
+            .map_err(|error| create_failure(state, error))?
+    } else {
+        caller
+    };
     let keyed = create_keyed(state, &caller, &args)?;
     let session = args.session_id.as_deref();
-    let created = if names_agent(&args, &caller) {
-        let named = (args.agent_name.as_deref(), session);
-        create_named_space(state, caller, named, input, keyed).await
-    } else {
-        create_agent_space(state, &caller, input, keyed, session)
+    let created = match args.agent_name.as_deref() {
+        Some(name) => create_named_space(state, caller, (name, session), input, keyed).await,
+        None => create_agent_space(state, &caller, input, keyed, session)
             .await
-            .map(|(space, session_start)| (space, session_start, None))
+            .map(|(space, session_start)| (space, session_start, None)),
     };
     let (space, session_start, notice) = created.map_err(|error| create_failure(state, error))?;
     let namespace = &session_start.namespace.identity;
@@ -229,11 +235,6 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
         answer["notice"] = json!(notice);
     }
     Ok(answer)
-}
-
-/// A sign-in with no agent is named or refused, and so takes the create that names one.
-fn names_agent(args: &CreateArguments, caller: &Caller) -> bool {
-    args.agent_name.is_some() || caller.agent.is_none()
 }
 
 fn create_keyed(
@@ -258,8 +259,7 @@ fn create_keyed(
         .tenant_id(Some(Uuid::parse_str(&caller.tenant_id)?))
         .build();
     let now = state.clock.now();
-    // A sign-in with no agent keeps its key too: it may carry one by the time the write locks it.
-    let keyed = if names_agent(args, caller) {
+    let keyed = if args.agent_name.is_some() {
         named_space_key(caller, &digest, key, call, now)
     } else {
         create_space_key(caller, &digest, key, call, now)
@@ -272,7 +272,7 @@ fn create_keyed(
 async fn create_named_space(
     state: &AuthState,
     caller: Caller,
-    (agent_name, session): (Option<&str>, Option<&str>),
+    (agent_name, session): (&str, Option<&str>),
     input: NewSpace,
     keyed: Option<KeyedWrite>,
 ) -> Result<(CreatedAgentSpace, SessionStart, Option<String>), NamedAgentError> {

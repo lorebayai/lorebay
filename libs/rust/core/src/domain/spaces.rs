@@ -1708,6 +1708,10 @@ fn validate_chars(
     Ok(())
 }
 
+/// An agent's create that has passed the Entitlements and locked its person.
+#[derive(Clone, Debug)]
+pub struct BegunAgentSpace(NewSpace);
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct CreatedAgentSpace {
@@ -1799,17 +1803,46 @@ async fn refusal_names(
 pub async fn create_space_for_agent_in(
     write: &mut Write<'_>,
     caller: &Caller,
-    mut input: NewSpace,
+    input: NewSpace,
     new_agent: bool,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     caller.agent()?;
+    let begun = begin_agent_space(write, caller, input).await?;
+    create_begun_agent_space(write, caller, begun, new_agent).await
+}
+
+/// The first half of [`create_space_for_agent_in`], for an agent still to be named.
+///
+/// Asks the Entitlements and locks the caller's person, so call it before any row that refers to them.
+pub async fn begin_agent_space(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    mut input: NewSpace,
+) -> Result<BegunAgentSpace, SpaceError> {
     check_personal_release(write.state().settings(), caller.tenant_kind)?;
-    let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
-    check_agent_name(&agent.name)?;
     input.visibility = input.resolved_visibility(caller.tenant_kind)?;
     write
         .begin_space_for_agent(caller, input.visibility)
         .await?;
+    PersonRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_active_by_id(&caller.tenant_id, caller.person_id())
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    Ok(BegunAgentSpace(input))
+}
+
+/// Finishes what [`begin_agent_space`] started in this write, as the agent `caller` carries.
+pub async fn create_begun_agent_space(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    BegunAgentSpace(input): BegunAgentSpace,
+    new_agent: bool,
+) -> Result<CreatedAgentSpace, SpaceError> {
+    let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
+    check_agent_name(&agent.name)?;
+    write.act_as(caller);
     let space_id = primary_key();
     let target = TargetSpace {
         id: space_id.to_string(),

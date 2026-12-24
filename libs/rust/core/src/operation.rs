@@ -1839,7 +1839,12 @@ impl<'a> Write<'a> {
         Ok(Ok(()))
     }
 
-    /// Starts a space-creation write on behalf of an already verified named agent.
+    /// Names the agent a create began for, once it exists, so what the write records is its.
+    pub(crate) fn act_as(&mut self, caller: &Caller) {
+        self.caller = Some(caller.clone());
+    }
+
+    /// Starts a space-creation write for an agent, or for a person whose agent is still to be named.
     pub(crate) async fn begin_space_for_agent(
         &mut self,
         caller: &Caller,

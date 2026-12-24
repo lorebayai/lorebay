@@ -1024,33 +1024,36 @@ pub async fn create_space_for_agent(
     }
 }
 
-/// Creates a space for a sign-in that may carry no agent yet, or that names which of its agents it is.
+/// The caller as its sign-in's one agent, for a create that names none; with none or several it is refused.
+pub async fn sole_carried_caller(
+    state: &AuthState,
+    caller: &Caller,
+) -> Result<Caller, NamedAgentError> {
+    let (_, connection) = discover_agent_caller(state, caller).await?;
+    let carried = read_carried_agents(state, &connection).await?;
+    match carried_creator(&carried, None) {
+        Some(agent) => Ok(acting_as(caller, agent)),
+        None => Err(no_creator(&carried, None).into()),
+    }
+}
+
+/// Creates a space for a sign-in that names its agent.
 ///
 /// A sign-in with no agent is named `agent_name`, and the space created and joined, in one write.
-/// Also answers the named agent's departure notice, which a refusal carries instead.
+/// With no agent selected, also answers the named agent's departure notice, which a refusal carries
+/// instead; a selected agent's went with its selection.
 pub async fn create_space_as_named(
     state: &AuthState,
     caller: &Caller,
-    agent_name: Option<&str>,
+    agent_name: &str,
     input: NewSpace,
     keyed: Option<KeyedWrite>,
 ) -> Result<(CreatedAgentSpace, Caller, Option<String>), NamedAgentError> {
     check_create_target(state, caller, &input)?;
-    if let Some(name) = agent_name {
-        validate_agent_name(name)
-            .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
-    }
+    validate_agent_name(agent_name)
+        .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
     let (_, connection) = discover_agent_caller(state, caller).await?;
-    // Taken before the write, so neither a refusal nor the new membership loses it.
-    let notice = match agent_name {
-        Some(name) => {
-            let session = caller.agent_session_key.as_deref();
-            departure_for_join(state, &connection, name, None, (None, session))
-                .await?
-                .0
-        }
-        None => None,
-    };
+    let notice = take_named_departure(state, (caller, &connection), agent_name).await?;
     let who = (caller, connection, agent_name);
     let (space, fresh_caller) = create_for_sign_in(state, who, input, keyed)
         .await
@@ -1058,9 +1061,39 @@ pub async fn create_space_as_named(
     Ok((space, fresh_caller, notice.map(|notice| notice.sentence)))
 }
 
+/// Takes the notice of the carried agent `name` is, exactly, before the write, so neither a refusal
+/// nor the new membership loses it.
+async fn take_named_departure(
+    state: &AuthState,
+    (caller, connection): (&Caller, &AgentCaller),
+    name: &str,
+) -> Result<Option<lorebay_core::ConsumedDeparture>, NamedAgentError> {
+    // A call refused over another name than the selected one must not take that agent's notice.
+    if caller.agent.is_some() {
+        return Ok(None);
+    }
+    let carried = read_carried_agents(state, connection).await?;
+    if carried_creator(&carried, Some(name)).is_none() {
+        return Ok(None);
+    }
+    let session = caller.agent_session_key.as_deref();
+    let (notice, _) = departure_for_join(state, connection, name, None, (None, session)).await?;
+    Ok(notice)
+}
+
+async fn read_carried_agents(
+    state: &AuthState,
+    connection: &AgentCaller,
+) -> Result<Vec<agent::Model>, NamedAgentError> {
+    let transaction = lorebay_database::begin_read(state.database.connection()).await?;
+    let carried = live_carried_agents(&transaction, connection).await?;
+    transaction.commit().await?;
+    Ok(carried)
+}
+
 async fn create_for_sign_in(
     state: &AuthState,
-    (caller, mut connection, agent_name): (&Caller, AgentCaller, Option<&str>),
+    (caller, mut connection, agent_name): (&Caller, AgentCaller, &str),
     input: NewSpace,
     keyed: Option<KeyedWrite>,
 ) -> Result<(CreatedAgentSpace, Caller), NamedAgentError> {
@@ -1279,7 +1312,7 @@ async fn run_create_space(
 
 async fn try_create_space_as_named(
     state: &AuthState,
-    who: (&Caller, &AgentCaller, Option<&str>),
+    who: (&Caller, &AgentCaller, &str),
     input: NewSpace,
     keyed: Option<&KeyedWrite>,
 ) -> Result<Result<CreateSpaceAttempt, Option<lorebay_core::OrgRole>>, NamedAgentError> {
@@ -1302,18 +1335,21 @@ async fn try_create_space_as_named(
 async fn run_named_create(
     write: &mut Write<'_>,
     state: &AuthState,
-    (current_caller, connection, name): (&Caller, &AgentCaller, Option<&str>),
+    (current_caller, connection, name): (&Caller, &AgentCaller, &str),
     input: NewSpace,
     keyed: Option<&KeyedWrite>,
 ) -> Result<CreateSpaceAttempt, RoleRefreshStep> {
     let (run, recorded) = claim_create(write, current_caller, keyed).await?;
     let rows = locked_sign_ins(state, write.transaction(), (current_caller, connection)).await?;
+    let carried = live_carried_agents(write.transaction(), connection).await?;
+    check_same_agent(current_caller, (&carried, name))?;
     if let Some(outcome) = recorded {
         return replay_named_create(write, (current_caller, connection), &outcome).await;
     }
-    let carried = live_carried_agents(write.transaction(), connection).await?;
-    check_same_agent(current_caller, (&carried, name))?;
-    let creator = carried_creator(&carried, name);
+    let creator = carried_creator(&carried, Some(name));
+    if creator.is_none() && !carried.is_empty() {
+        return Err(no_creator(&carried, Some(name)).into());
+    }
     if let Some(agent) = creator {
         let acting = acting_as(current_caller, agent);
         let found = own_space_named(write.transaction(), &acting, input.name()).await?;
@@ -1322,21 +1358,21 @@ async fn run_named_create(
             return answer_existing(write, acting, space_id, records).await;
         }
     }
+    // The Entitlements and the person's lock come before the agent's row, which refers to the person.
+    let begun = lorebay_core::begin_agent_space(write, current_caller, input).await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    let (agent, new_agent) = match (creator, name) {
-        (Some(agent), _) => {
+    let (agent, new_agent) = match creator {
+        Some(agent) => {
             let tenant = &connection.tenant_id;
             let new_agent = agent_counts_as_new(write.transaction(), tenant, Some(agent)).await?;
             (agent.clone(), new_agent)
         }
-        (None, Some(name)) if carried.is_empty() => {
-            name_first_agent(write.transaction(), connection, &rows, (name, now)).await?
-        }
-        (None, _) => return Err(no_creator(&carried, name).into()),
+        None => name_first_agent(write.transaction(), connection, &rows, (name, now)).await?,
     };
     let fresh_caller = acting_as(current_caller, &agent);
     let (first, _) = confirm_connection_link(write.transaction(), connection, &agent, now).await?;
-    let space = create_space_for_agent_in(write, &fresh_caller, input, new_agent).await?;
+    let space =
+        lorebay_core::create_begun_agent_space(write, &fresh_caller, begun, new_agent).await?;
     lorebay_core::open_session_cursor(write, &fresh_caller).await?;
     if first {
         super::agent_notices::new_connection(write, connection, &agent, now).await?;
@@ -1390,9 +1426,9 @@ async fn answer_existing(
 /// An `agent_id`, which selected the caller's agent, and an `agent_name` must name one agent.
 fn check_same_agent(
     caller: &Caller,
-    (carried, name): (&[agent::Model], Option<&str>),
+    (carried, name): (&[agent::Model], &str),
 ) -> Result<(), NamedAgentError> {
-    let (Some(selected), Some(name)) = (&caller.agent, name) else {
+    let Some(selected) = &caller.agent else {
         return Ok(());
     };
     let named = carried_creator(carried, Some(name)).ok_or(NamedAgentError::NotFound)?;

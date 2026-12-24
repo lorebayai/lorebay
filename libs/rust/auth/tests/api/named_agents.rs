@@ -1444,7 +1444,7 @@ async fn create_space_refuses_existing_space_when_agent_join_is_refused() -> Res
 }
 
 #[tokio::test]
-async fn create_space_as_named_answers_departure_notice_of_removed_agent() -> Result<()> {
+async fn create_space_as_named_answers_departure_notice_after_refusing_other_case() -> Result<()> {
     with_database(async |db| {
         let (_, auth, parts) = agent_org(db, &["alice"]).await?;
         let alice = cli_sign_in(&auth, "alice").await?;
@@ -1458,6 +1458,10 @@ async fn create_space_as_named_answers_departure_notice_of_removed_agent() -> Re
         lorebay_core::remove_agent(&auth.library, &owner, &space, named.agent()?, true).await?;
         let unnamed = verified(&auth, token(&tool)?).await?.library_caller();
         let input = NewSpace::new("Second".into(), None)?;
+        let other = input.clone();
+        let refused =
+            lorebay_auth::create_space_as_named(&auth, &unnamed, "helper", other, None).await;
+        assert!(refused.is_err());
         let (_, _, notice) = create_named(&auth, &unnamed, input, None).await?;
         assert!(notice.is_some());
         Ok(())
@@ -1507,11 +1511,18 @@ async fn create_space_as_named_refuses_name_of_another_agent_than_selected() -> 
         let status = StatusCode::ACCEPTED;
         let waiting = join_new_agent(&auth, token(&tool)?, target, "Beta", status).await?;
         let browser = create_browser_session(&auth, "alice").await?;
-        confirm(&auth, token(&browser)?, &waiting, "connect").await?;
+        let confirmed = confirm(&auth, token(&browser)?, &waiting, "connect").await?;
+        let beta = confirmed["join"]["agent"]["id"].as_str().context("beta")?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        lorebay_core::remove_agent(&auth.library, &owner, &prompt.space.id, beta, true).await?;
         let input = NewSpace::new("Campaign".into(), None)?;
-        let refused =
-            lorebay_auth::create_space_as_named(&auth, &alpha, Some("Beta"), input, None).await;
+        let other = input.clone();
+        let refused = lorebay_auth::create_space_as_named(&auth, &alpha, "Beta", other, None).await;
         assert!(matches!(refused, Err(NamedAgentError::AgentsDisagree)));
+        let unnamed = verified(&auth, token(&tool)?).await?.library_caller();
+        let (_, _, notice) =
+            lorebay_auth::create_space_as_named(&auth, &unnamed, "Beta", input, None).await?;
+        assert!(notice.is_some());
         Ok(())
     })
     .await
@@ -1526,7 +1537,7 @@ async fn create_space_as_named_refuses_persons_name_as_join_does() -> Result<()>
         let unnamed = verified(&auth, token(&tool)?).await?.library_caller();
         let input = NewSpace::new("Campaign".into(), None)?;
         let refused =
-            lorebay_auth::create_space_as_named(&auth, &unnamed, Some("alice"), input, None).await;
+            lorebay_auth::create_space_as_named(&auth, &unnamed, "alice", input, None).await;
         assert!(matches!(refused, Err(NamedAgentError::InvalidName(_))));
         Ok(())
     })
@@ -1540,7 +1551,7 @@ async fn create_named(
     input: NewSpace,
     keyed: Option<lorebay_http::KeyedWrite>,
 ) -> Result<(CreatedAgentSpace, Caller, Option<String>), NamedAgentError> {
-    lorebay_auth::create_space_as_named(auth, caller, Some("Helper"), input, keyed).await
+    lorebay_auth::create_space_as_named(auth, caller, "Helper", input, keyed).await
 }
 
 #[tokio::test]
