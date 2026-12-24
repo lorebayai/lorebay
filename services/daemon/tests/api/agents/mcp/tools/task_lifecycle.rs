@@ -1484,7 +1484,7 @@ async fn start_task_without_space_id_refuses_multiple_spaces() {
     assert_eq!(error["errors"][0]["field"], "space_id");
     let detail = error["errors"][0]["detail"].as_str().unwrap();
     assert!(
-        detail.contains("Team") && detail.contains(&server.space_id()),
+        detail.contains("Team") && detail.contains(server.space_id()),
         "{detail}"
     );
     assert!(
@@ -1518,5 +1518,102 @@ async fn create_task_without_space_id_uses_parent_space() {
     )
     .await;
     assert_eq!(child["space"]["id"], server.space_id());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn start_task_same_key_with_space_sent_then_omitted_gives_one_task() {
+    let (server, person, agent) = tasks::setup().await;
+    let key = "019b0000-0000-7000-8000-000000000111";
+    let first = call(
+        &server,
+        &agent,
+        "start_task",
+        json!({"space_id": server.space_id(), "title": "Once only", "idempotency_key": key}),
+    )
+    .await;
+    let second = call(
+        &server,
+        &agent,
+        "start_task",
+        json!({"title": "Once only", "idempotency_key": key}),
+    )
+    .await;
+    assert_eq!(second["task_id"], first["task_id"]);
+    let other = create_space(&server, &person, "Ops").await;
+    let other_slug = other["slug"].as_str().unwrap();
+    join_agent_in_space(&server, &person, &agent, other_slug, "Research agent").await;
+    let third = call(
+        &server,
+        &agent,
+        "start_task",
+        json!({"title": "Once only", "idempotency_key": key}),
+    )
+    .await;
+    assert_eq!(third["task_id"], first["task_id"]);
+    let team_tasks = list_page(&server, &person, &tasks_path(), &[]).await;
+    assert_eq!(team_tasks["items"].as_array().unwrap().len(), 1);
+    let other_tasks = format!("{}/tasks", namespace_space_path(other_slug));
+    assert_eq!(
+        list_page(&server, &person, &other_tasks, &[]).await["items"],
+        json!([])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn start_task_without_space_id_refuses_active_and_pending_spaces() {
+    let (server, person, agent) = tasks::setup().await;
+    let created = request(
+        &server,
+        &person,
+        Method::POST,
+        &namespace_path("/spaces"),
+        json!({"name": "Finance", "visibility": "private", "agent_ok": true}),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let finance: Value = created.json().await.unwrap();
+    let finance_slug = finance["slug"].as_str().unwrap();
+    let finance_id = finance["id"].as_str().unwrap();
+    let prompt = list_page(
+        &server,
+        &person,
+        &format!(
+            "{}/join-prompt?tool=other",
+            namespace_space_path(finance_slug)
+        ),
+        &[],
+    )
+    .await;
+    let joined = call(
+        &server,
+        &agent,
+        "join_space",
+        json!({"name": "Research agent", "code": prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(joined["join"], "pending");
+    let error = call_error(&server, &agent, "start_task", json!({"title": "Sensitive"})).await;
+    assert_eq!(error["code"], "validation.failed");
+    assert_eq!(error["errors"][0]["field"], "space_id");
+    let detail = error["errors"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("Team") && detail.contains(server.space_id()),
+        "{detail}"
+    );
+    assert!(
+        detail.contains("Finance") && detail.contains(finance_id) && detail.contains("waiting"),
+        "{detail}"
+    );
+    assert_eq!(
+        list_page(&server, &person, &tasks_path(), &[]).await["items"],
+        json!([])
+    );
+    let finance_tasks = format!("{}/tasks", namespace_space_path(finance_slug));
+    assert_eq!(
+        list_page(&server, &person, &finance_tasks, &[]).await["items"],
+        json!([])
+    );
     server.stop().await;
 }

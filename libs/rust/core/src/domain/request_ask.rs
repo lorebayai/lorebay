@@ -762,6 +762,8 @@ async fn opening(
     Ok((row, task))
 }
 
+const MAX_LISTED_PEOPLE: usize = 10;
+
 async fn resolve_recipient(
     transaction: &DatabaseTransaction,
     caller: &Caller,
@@ -786,8 +788,7 @@ async fn resolve_recipient(
     if let Some(id) = candidate.filter(|id| eligible.contains(id)) {
         return Ok(id);
     }
-    let detail =
-        eligible_people_detail(transaction, &caller.tenant_id, &eligible, to.is_none()).await?;
+    let detail = eligible_people_detail(transaction, &caller.tenant_id, &eligible).await?;
     Err(invalid("to", &detail))
 }
 
@@ -795,23 +796,34 @@ async fn eligible_people_detail(
     transaction: &DatabaseTransaction,
     tenant_id: &str,
     eligible: &[Uuid],
-    defaulted: bool,
 ) -> Result<String, PersonRequestError> {
+    const PREFIX: &str = "Ask an active Owner, Admin, or Contributor in this space.";
     if eligible.is_empty() {
-        return Ok("Ask an active Owner, Admin, or Contributor in this space.".to_owned());
+        return Ok(PREFIX.to_owned());
     }
     let ids: Vec<String> = eligible.iter().map(ToString::to_string).collect();
-    let mut names: Vec<String> = people_names(transaction, tenant_id, &ids)
-        .await?
-        .into_values()
+    let names = people_names(transaction, tenant_id, &ids).await?;
+    let mut entries: Vec<(String, String)> = ids
+        .into_iter()
+        .filter_map(|id| names.get(&id).cloned().map(|name| (name, id)))
         .collect();
-    names.sort_unstable();
-    let prefix = if defaulted {
-        "Your person can't be asked in this space."
-    } else {
-        "Ask an active Owner, Admin, or Contributor in this space."
-    };
-    Ok(format!("{prefix} Eligible people: {}.", names.join(", ")))
+    if entries.is_empty() {
+        return Ok(PREFIX.to_owned());
+    }
+    entries.sort_unstable();
+    let total = entries.len();
+    let mut formatted: Vec<String> = entries
+        .into_iter()
+        .take(MAX_LISTED_PEOPLE)
+        .map(|(name, id)| format!("{name} ({id})"))
+        .collect();
+    if total > MAX_LISTED_PEOPLE {
+        formatted.push(format!("and {} more", total - MAX_LISTED_PEOPLE));
+    }
+    Ok(format!(
+        "{PREFIX} Eligible people: {}.",
+        formatted.join(", ")
+    ))
 }
 
 /// Takes the space's next request number and a new request's link token.

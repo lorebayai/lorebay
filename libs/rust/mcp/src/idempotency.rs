@@ -14,7 +14,7 @@ use crate::error::ToolError;
 
 pub(crate) const KEY_ARGUMENT: &str = "idempotency_key";
 
-/// The claim of one checked call; an argument left out equals its default or null.
+/// The claim of one checked call; resolved defaults replace absent `space_id` and ask `to`.
 pub(crate) fn keyed_write(
     caller: &Caller,
     tool: &Tool,
@@ -25,7 +25,7 @@ pub(crate) fn keyed_write(
     let (call, digest) = if is_secret_body_tool(tool.name.as_ref()) {
         secret_body_call(caller, tool, values, resolved_space)?
     } else {
-        normal_call(caller, tool, values)?
+        normal_call(caller, tool, values, resolved_space)?
     };
     let agent = caller.agent().map_err(TaskError::from)?;
     Ok(KeyedWrite::builder()
@@ -41,16 +41,31 @@ fn normal_call(
     caller: &Caller,
     tool: &Tool,
     values: &JsonObject,
+    resolved_space: Option<&str>,
 ) -> Result<(RouteCall, RequestDigest), ToolError> {
     let properties = &tool.input_schema["properties"];
-    let request: BTreeMap<_, _> = values
+    let mut request: BTreeMap<&str, &Value> = values
         .iter()
         .filter(|(name, value)| {
             !matches!(name.as_str(), "agent_id" | "session_id")
                 && !value.is_null()
                 && properties[name.as_str()].get("default") != Some(*value)
         })
+        .map(|(name, value)| (name.as_str(), value))
         .collect();
+    let space_value = resolved_space.map(|space| Value::String(space.to_owned()));
+    if let Some(space) = space_value.as_ref()
+        && !request.contains_key("space_id")
+    {
+        request.insert("space_id", space);
+    }
+    let person_value = (matches!(tool.name.as_ref(), "ask_question" | "ask_approval")
+        && caller.is_agent()
+        && !request.contains_key("to"))
+    .then(|| Value::String(caller.person_id().to_owned()));
+    if let Some(person) = person_value.as_ref() {
+        request.insert("to", person);
+    }
     let call = RouteCall::builder()
         .method(CALL_METHOD)
         .route(tool.name.as_ref())

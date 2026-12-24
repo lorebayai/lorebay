@@ -988,6 +988,14 @@ async fn ask_to_viewer_names_eligible_people() {
         .iter()
         .find(|item| item["username"] == "bob")
         .unwrap()["id"];
+    let alice_id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["username"] == "alice")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
     let error = call_error(
         &server,
         &agent,
@@ -999,7 +1007,7 @@ async fn ask_to_viewer_names_eligible_people() {
     assert_eq!(error["errors"][0]["field"], "to");
     let detail = error["errors"][0]["detail"].as_str().unwrap();
     assert!(
-        detail.contains("alice") && !detail.contains("bob"),
+        detail.contains(&format!("alice ({alice_id})")) && !detail.contains("bob"),
         "{detail}"
     );
     server.stop().await;

@@ -66,7 +66,8 @@ pub(crate) struct ActionResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct QuestionBody {
-    to: String,
+    #[schema(nullable = false)]
+    to: Option<String>,
     question: String,
     #[schema(nullable = false)]
     options: Option<Vec<AskQuestionOption>>,
@@ -81,7 +82,8 @@ struct QuestionBody {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ApprovalBody {
-    to: String,
+    #[schema(nullable = false)]
+    to: Option<String>,
     action: String,
     #[schema(nullable = false)]
     values: Option<Vec<ApprovalValue>>,

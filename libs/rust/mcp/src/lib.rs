@@ -26,8 +26,9 @@ use url::Url;
 use lorebay_core::{
     AgentSpace, ArrivalItem, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
     DeliveryRequest, FileStreams, INLINE_STORE_LIMIT, LibraryState, SessionDelivery,
-    deliver_ordinary_arrivals, deliver_session, resolve_agent_space,
+    deliver_ordinary_arrivals, deliver_session, find_matching_repeat, resolve_agent_space,
 };
+use lorebay_http::IdempotencyKey;
 use lorebay_problem::InvalidField;
 use lorebay_types::Released;
 
@@ -460,24 +461,53 @@ impl McpServer {
         caller: &Caller,
         arguments: Option<&JsonObject>,
     ) -> Result<Option<String>, ToolError> {
-        let Some(target) = catalog::space_target(tool, arguments)? else {
+        let Some((operation, target)) = catalog::space_target(tool, arguments)? else {
             return Ok(None);
         };
-        let resolved = resolve_agent_space(&self.state, caller, None, target.as_ref())
+        let resolved = resolve_agent_space(&self.state, caller, operation, target.as_ref())
             .await
             .map_err(|error| ToolError::from_space_error(&error))?;
         match resolved {
             AgentSpace::Found(space) => Ok(Some(space)),
-            AgentSpace::MissingTarget => match target {
-                catalog::OwnedCallTarget::Object(kind, _) => Err(ToolError::missing_target(kind)),
-                _ => Err(ToolError::validation_field(
-                    "space_id",
-                    "required",
-                    "`space_id` is required.",
-                )),
-            },
-            AgentSpace::Ambiguous(choices) => Err(ambiguous_space_error(&choices)),
+            AgentSpace::MissingTarget(kind) => Err(ToolError::missing_target(kind)),
+            AgentSpace::Ambiguous(choices) => {
+                if let Some(space) = self
+                    .find_repeat_space((tool, caller), arguments, &choices)
+                    .await?
+                {
+                    return Ok(Some(space));
+                }
+                Err(ambiguous_space_error(&choices))
+            }
         }
+    }
+
+    async fn find_repeat_space(
+        &self,
+        (tool, caller): (&RegisteredTool, &Caller),
+        arguments: Option<&JsonObject>,
+        choices: &[lorebay_core::AgentSpaceChoice],
+    ) -> Result<Option<String>, ToolError> {
+        let Some(arguments) = arguments else {
+            return Ok(None);
+        };
+        let Some(key) = arguments
+            .get(idempotency::KEY_ARGUMENT)
+            .and_then(Value::as_str)
+            .and_then(IdempotencyKey::parse_any)
+        else {
+            return Ok(None);
+        };
+        let mut values = arguments.clone();
+        values.remove(idempotency::KEY_ARGUMENT);
+        let candidates: Vec<_> = choices
+            .iter()
+            .map(|choice| {
+                idempotency::keyed_write(caller, &tool.definition, key, &values, Some(&choice.id))
+            })
+            .collect::<Result<_, _>>()?;
+        let matched = find_matching_repeat::<ToolError>(&self.state, &candidates).await?;
+        Ok(matched.map(|index| choices[index].id.clone()))
     }
 
     async fn check_created_namespace(
@@ -596,13 +626,19 @@ fn ambiguous_space_error(choices: &[lorebay_core::AgentSpaceChoice]) -> ToolErro
     }
     let list = choices
         .iter()
-        .map(|space| format!("{} ({})", space.name, space.id))
+        .map(|space| {
+            if space.waiting {
+                format!("{} ({}, waiting)", space.name, space.id)
+            } else {
+                format!("{} ({})", space.name, space.id)
+            }
+        })
         .collect::<Vec<_>>()
         .join(", ");
     ToolError::validation_field(
         "space_id",
         "required",
-        &format!("Pass space_id. You work in more than one space: {list}."),
+        &format!("Pass space_id. You have more than one space: {list}."),
     )
 }
 

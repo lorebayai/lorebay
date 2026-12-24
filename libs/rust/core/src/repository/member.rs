@@ -897,27 +897,28 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         finish_membership_page(self.connection, query, request).await
     }
 
-    pub async fn active_agent_spaces(
+    pub async fn agent_spaces(
         &self,
         tenant_id: &str,
         person_id: &str,
         agent_id: &str,
-    ) -> Result<Vec<(Uuid, String)>, DbErr> {
+    ) -> Result<Vec<(Uuid, String, String)>, DbErr> {
         Entity::find()
             .select_only()
             .column(space::Column::Id)
             .column(space::Column::Name)
+            .column(Column::State)
             .join(JoinType::InnerJoin, Relation::Space.def())
             .filter(space::Column::TenantId.eq(stored_id(tenant_id)))
             .filter(space::Column::State.eq("active"))
             .filter(Column::AccountId.eq(stored_id(person_id)))
             .filter(Column::AgentId.eq(stored_id(agent_id)))
-            .filter(Column::State.eq("active"))
+            .filter(Column::State.is_in(["active", "pending"]))
             .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(person_id, None)))
             .filter(addressable_space((Entity, Column::SpaceId)))
             .order_by_asc(space::Column::Name)
             .order_by_asc(space::Column::Id)
-            .into_tuple::<(Uuid, String)>()
+            .into_tuple::<(Uuid, String, String)>()
             .all(self.connection)
             .await
     }

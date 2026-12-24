@@ -32,10 +32,17 @@ impl Arguments {
             return Ok(Some(entry_id));
         }
         if !self.contains("path") {
+            if self.contains("space_id") {
+                return Err(ToolError::validation_field(
+                    "path",
+                    "required",
+                    "`path` is required.",
+                ));
+            }
             return Err(ToolError::validation_field(
                 "entry_id",
                 "required",
-                "Provide `entry_id`, or `path` (with `space_id` if you work in more than one space).",
+                "Provide `entry_id`, or `path` (with `space_id` if you have more than one space).",
             ));
         }
         Ok(None)

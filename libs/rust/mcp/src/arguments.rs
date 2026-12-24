@@ -704,27 +704,10 @@ impl Arguments {
         &self,
         allow_unfiled: bool,
     ) -> Result<Option<String>, ToolError> {
-        let Some(value) = self.values.get("goal_id") else {
-            return Ok(None);
-        };
-        let Some(raw) = value.as_str() else {
-            return Err(ToolError::validation_field(
-                "goal_id",
-                "invalid",
-                "`goal_id` takes a goal's ID from list_goals or get_goal.",
-            ));
-        };
-        if allow_unfiled && raw == "unfiled" {
-            return Ok(Some(raw.to_owned()));
-        }
-        if canonical_uuid(raw).is_none() {
-            return Err(ToolError::validation_field(
-                "goal_id",
-                "invalid",
-                "`goal_id` takes a goal's ID from list_goals or get_goal.",
-            ));
-        }
-        Ok(Some(raw.to_owned()))
+        self.values
+            .get("goal_id")
+            .map(|value| parse_goal_id(value, allow_unfiled))
+            .transpose()
     }
 
     fn contains(&self, name: &str) -> bool {
@@ -1291,6 +1274,27 @@ fn parse_confidence(value: &Value) -> Result<ResultConfidence, ToolError> {
         .level(level)
         .reason(reason)
         .build())
+}
+
+pub(crate) fn parse_goal_id(value: &Value, allow_unfiled: bool) -> Result<String, ToolError> {
+    let Some(raw) = value.as_str() else {
+        return Err(ToolError::validation_field(
+            "goal_id",
+            "invalid",
+            "`goal_id` takes a goal's ID from list_goals or get_goal.",
+        ));
+    };
+    if allow_unfiled && raw == "unfiled" {
+        return Ok(raw.to_owned());
+    }
+    if canonical_uuid(raw).is_none() {
+        return Err(ToolError::validation_field(
+            "goal_id",
+            "invalid",
+            "`goal_id` takes a goal's ID from list_goals or get_goal.",
+        ));
+    }
+    Ok(raw.to_owned())
 }
 
 fn optional_field(object: &JsonObject, key: &str) -> Option<String> {

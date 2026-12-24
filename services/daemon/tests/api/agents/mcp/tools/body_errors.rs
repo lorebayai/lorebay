@@ -13,10 +13,6 @@ const MALFORMED: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "validation.malf
 const FAILED: (StatusCode, &str) = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one scenario covers every invalid task creation body"
-)]
 async fn create_task_names_invalid_body_fields() {
     let (server, person, agent) = setup().await;
     let target = ("start_task", Method::POST, tasks_path());

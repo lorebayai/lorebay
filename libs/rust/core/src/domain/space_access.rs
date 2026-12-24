@@ -18,7 +18,7 @@ use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, OrgRole, TargetKind,
     Tenant, TenantError, TenantKind, TenantSlug, namespace_name, person_by_id, read_role,
-    require_agent_space, require_live_tenant, resolve_tenant, tenants_by_id,
+    require_live_tenant, resolve_tenant, tenants_by_id,
 };
 
 #[derive(Debug, Error)]
@@ -288,66 +288,62 @@ async fn wrong_namespace_error(
 pub struct AgentSpaceChoice {
     pub id: String,
     pub name: String,
+    pub waiting: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AgentSpace {
     Ambiguous(Vec<AgentSpaceChoice>),
     Found(String),
-    MissingTarget,
+    MissingTarget(TargetKind),
 }
 
-/// Chooses the space an agent call names directly, through its target, or as its sole active space.
+/// Chooses the space an agent call targets, or its sole active or waiting space.
 pub async fn resolve_agent_space(
     state: &LibraryState,
     caller: &Caller,
-    explicit_space: Option<&str>,
+    operation: CallOperation,
     target: CallTarget<'_>,
 ) -> Result<AgentSpace, SpaceAccessError> {
-    if let Some(space) = explicit_space {
-        return Ok(AgentSpace::Found(space.to_owned()));
-    }
-    let resolved = state
-        .run_server_read(async |handle| {
+    state
+        .run_read(caller, operation, target, async |handle| {
             let transaction = handle.transaction();
-            if target != CallTarget::None {
-                return Ok::<_, SpaceAccessError>(
-                    match target_space_for_agent(transaction, caller, target).await? {
-                        Some(id) => Some(AgentSpace::Found(id)),
-                        None => Some(AgentSpace::MissingTarget),
-                    },
-                );
+            match target {
+                CallTarget::Object(kind, _) => {
+                    return Ok(
+                        match target_space_for_agent(transaction, caller, target).await? {
+                            Some(id) => AgentSpace::Found(id),
+                            None => AgentSpace::MissingTarget(kind),
+                        },
+                    );
+                }
+                CallTarget::Space(space) | CallTarget::AgentJoin { space, .. } => {
+                    return Ok(AgentSpace::Found(space.to_owned()));
+                }
+                CallTarget::ShortLink(_) => return Ok(AgentSpace::Ambiguous(Vec::new())),
+                CallTarget::None => {}
             }
             let agent = caller.agent()?;
             let spaces = MemberRepository::builder()
                 .connection(transaction)
                 .build()
-                .active_agent_spaces(&caller.tenant_id, caller.person_id(), agent)
+                .agent_spaces(&caller.tenant_id, caller.person_id(), agent)
                 .await?;
             Ok(match spaces.as_slice() {
-                [] => None,
-                [(id, _)] => Some(AgentSpace::Found(id.to_string())),
-                many => Some(AgentSpace::Ambiguous(
+                [] => AgentSpace::Ambiguous(Vec::new()),
+                [(id, _, _)] => AgentSpace::Found(id.to_string()),
+                many => AgentSpace::Ambiguous(
                     many.iter()
-                        .map(|(id, name)| AgentSpaceChoice {
+                        .map(|(id, name, state)| AgentSpaceChoice {
                             id: id.to_string(),
                             name: name.clone(),
+                            waiting: state == "pending",
                         })
                         .collect(),
-                )),
+                ),
             })
         })
-        .await?;
-    if let Some(resolved) = resolved {
-        return Ok(resolved);
-    }
-    if let Err(error) = require_agent_space(state, caller, CallTarget::None)
         .await
-        .map_err(SpaceAccessError::Internal)?
-    {
-        return Err(error.into());
-    }
-    Ok(AgentSpace::Ambiguous(Vec::new()))
 }
 
 async fn target_space_for_agent(
@@ -375,11 +371,24 @@ async fn target_space_for_agent(
         }
         other => target_space_row(transaction, caller, other).await?,
     };
-    Ok(
-        visible_target_space(transaction, caller, target, space.as_ref())
+    let Some(visible) = visible_target_space(transaction, caller, target, space.as_ref()).await?
+    else {
+        return Ok(None);
+    };
+    if let Some(agent) = caller.agent_id()
+        && let Some(space_id) = stored_id(&visible.id)
+    {
+        let member = MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_agent(space_id, agent)
             .await?
-            .map(|space| space.id),
-    )
+            .filter(|row| row.account_id.to_string() == caller.person_id());
+        if member.is_none() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(visible.id))
 }
 
 pub async fn resolve_space(
