@@ -98,7 +98,8 @@ export function AskSponsor({
               ? undefined
               : {
                   id: "ask-to-retry",
-                  heading: t("web.tasks.retry"),
+                  // Only names the dock; the offered retry's dock is already "Retry".
+                  heading: label,
                   title: label,
                   actor: <Mark name={view.scene.agent} size="md" />,
                   short:
@@ -113,7 +114,9 @@ export function AskSponsor({
           }
         />
       ) : retry ? (
-        <WaitingNotice heading={t("web.tasks.retry")}>{action}</WaitingNotice>
+        <WaitingNotice heading={t("web.tasks.retry")} label={label}>
+          {action}
+        </WaitingNotice>
       ) : (
         action
       )}
