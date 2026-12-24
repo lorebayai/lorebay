@@ -2716,6 +2716,19 @@ impl<'a> Write<'a> {
         }
     }
 
+    /// Records the start at the export row's own `started_at`, by which its build finds it.
+    pub(crate) fn record_export_created(
+        &mut self,
+        tenant: &str,
+        started_at: DateTime<Utc>,
+        (refs, metadata): (Vec<Refs>, BTreeMap<String, serde_json::Value>),
+    ) {
+        self.record_metadata(WriteOperation::CreateExport, tenant, refs, metadata);
+        if let Some(record) = self.records.last_mut() {
+            record.occurred_at = Some(started_at);
+        }
+    }
+
     pub(crate) fn record_reminder_due(
         &mut self,
         tenant: &str,

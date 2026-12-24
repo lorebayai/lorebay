@@ -11,8 +11,9 @@ use http::{Extensions, HeaderMap};
 use lorebay_core::{
     ActorChannel, AllowAll, Caller, CallerResolver, EXPORT_READY, Event, Export, ExportError,
     ExportRead, ExportScope, ExportState, FileStreams, FreshAsk, KnowledgeWriteOutcome,
-    LibraryState, NewKnowledgeEntry, OrgRole, create_export_in, create_knowledge_entry,
-    export_location_owners, export_purge_functions, get_export, savable_exports_in,
+    LibraryState, NewKnowledgeEntry, OrgRole, SpaceRole, create_export_in, create_knowledge_entry,
+    export_location_owners, export_purge_functions, get_export, read_export_content,
+    savable_exports_in,
 };
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall};
 use lorebay_jobs::Job;
@@ -34,8 +35,9 @@ use uuid::Uuid;
 use super::agent_file_stores::support::{LostPart, StoreFixture, listing};
 use super::agent_file_stores::{run_jobs, run_jobs_with, uploaded_as};
 use super::helpers::{
-    Gates, Pause, Records, SPACE, TIMEOUT, browser, space_uuid, uid, wait_for_events,
-    with_blob_stores, with_postgres_blob_store,
+    Gates, Pause, Records, RefuseRead, SPACE, TIMEOUT, TestCallerResolver, browser,
+    change_space_member_role, org_member, space_uuid, uid, wait_for_events, with_blob_stores,
+    with_postgres_blob_store,
 };
 use super::isolation::other_tenant;
 
@@ -566,6 +568,102 @@ async fn savable_exports_leaves_out_export_for_caller_of_another_org() {
     .await;
 }
 
+#[tokio::test]
+async fn build_exports_tells_nobody_when_export_created_event_is_missing() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let starter = browser(&store.fixture.person);
+        let export = start_export(&state, &starter, ExportScope::Space(SPACE)).await;
+        let created = Expr::col(Alias::new("kind")).eq("export.created");
+        let mut delete = Query::delete();
+        delete.from_table(Alias::new("event")).and_where(created);
+        store.fixture.database.execute(&delete).await.unwrap();
+
+        let build = run_jobs(store, &state, vec![core_job("core.build_exports")]).await;
+        wait_ready(&state, &starter, export.id).await;
+        build.stop().await;
+        let told = recipients(store, export.id).await;
+        assert!(told.is_empty(), "{told:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn read_export_content_gives_nothing_to_starter_who_lost_permission() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let admin = Caller {
+            org_role: Some(OrgRole::Admin),
+            ..store.fixture.person.clone()
+        };
+        let export = build_export(store, &state, &admin, ExportScope::Namespace).await;
+        let id = export.id.to_string();
+        let served = read_export_content(&state, &store.streams, &admin, &id, None).await;
+        assert!(served.is_ok());
+
+        let member = Caller {
+            org_role: Some(OrgRole::Member),
+            ..admin
+        };
+        let refused = read_export_content(&state, &store.streams, &member, &id, None).await;
+        assert!(matches!(refused, Err(ExportError::NotFound)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn savable_exports_leaves_out_export_when_host_refuses_its_download() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        let refusing = RefuseRead {
+            operation: "get_export_content",
+            space_id: None,
+        };
+        let tx = store.fixture.database.begin().await.unwrap();
+        let found = savable_exports_in(&tx, &refusing, person, &[export.id]).await;
+        assert!(found.unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn savable_exports_leaves_out_expired_export() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        let past = Expr::val((Utc::now() - TimeDelta::hours(1)).fixed_offset());
+        update_export(&store.fixture.database, export.id, "expires_at", past).await;
+        assert!(!savable(store, person, export.id).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn savable_exports_leaves_out_export_when_starter_is_no_longer_space_owner() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = &store.fixture.person;
+        let resolver = TestCallerResolver::default();
+        let (starter, _) = org_member(&state, &resolver, owner, "starter", &[SPACE]).await;
+        let role = |role| change_space_member_role(&state, owner, SPACE, "starter", role);
+        role(SpaceRole::Owner).await.unwrap();
+        let export = build_export(store, &state, &starter, ExportScope::Space(SPACE)).await;
+        assert!(savable(store, &starter, export.id).await);
+
+        role(SpaceRole::Contributor).await.unwrap();
+        assert!(!savable(store, &starter, export.id).await);
+    })
+    .await;
+}
+
 /// Builds the caller's space export and returns whom its ready event tells.
 async fn ready_recipients(
     store: &StoreFixture,
@@ -573,9 +671,13 @@ async fn ready_recipients(
     caller: &Caller,
 ) -> Vec<Uuid> {
     let export = build_export(store, state, caller, ExportScope::Space(SPACE)).await;
+    recipients(store, export.id).await
+}
+
+async fn recipients(store: &StoreFixture, id: Uuid) -> Vec<Uuid> {
     let ready = |event: &Event| {
         let record = event.refs.record.as_ref();
-        event.kind == EXPORT_READY.name && record.is_some_and(|record| record.id == export.id)
+        event.kind == EXPORT_READY.name && record.is_some_and(|record| record.id == id)
     };
     let events = wait_for_events(&store.fixture.database, 1, ready)
         .await

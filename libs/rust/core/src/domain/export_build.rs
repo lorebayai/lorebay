@@ -68,8 +68,6 @@ const BATCH: u64 = 100;
 const INDEX_BATCH: usize = 200;
 const RETRY_DELAY: Duration = Duration::from_secs(60);
 const EXPIRY_INTERVAL: Duration = Duration::from_secs(3600);
-// Correctness between servers: the database stamps an export's start, a server's clock its event.
-const CLOCK_SKEW: TimeDelta = TimeDelta::hours(1);
 
 /// Builds export ZIPs and schedules expired bytes for deletion.
 pub struct BuildExportsJob;
@@ -236,6 +234,8 @@ struct Source {
     namespace: String,
     spaces: Vec<(Uuid, String, String)>,
     total: i64,
+    /// Whom to mail once the export is ready.
+    recipient: Option<Uuid>,
 }
 
 async fn build_export(
@@ -250,6 +250,7 @@ async fn build_export(
     let Some(source) = source else { return Ok(()) };
     let attempt = BuildAttempt {
         row,
+        recipient: source.recipient,
         location: Location::new(
             &streams.root,
             &tenant_scope(row),
@@ -309,6 +310,7 @@ struct BuildAttempt<'a> {
     row: &'a export::Model,
     location: Location,
     chain: ScopeChain,
+    recipient: Option<Uuid>,
 }
 
 impl BuildAttempt<'_> {
@@ -493,6 +495,7 @@ async fn export_source(handle: OperationHandle<'_>, row: &export::Model) -> Resu
         namespace: tenant.slug,
         spaces,
         total: total.try_into()?,
+        recipient: ready_recipient(tx, row).await?,
     }))
 }
 
@@ -566,7 +569,7 @@ async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: 
             take_bytes(tx, &attempt.location).await?,
             "Export upload is no longer reserved"
         );
-        record_ready(write, &row, now + READY_LIFETIME).await?;
+        record_ready(write, &row, attempt.recipient, now + READY_LIFETIME);
     } else {
         revoke_blocked(write, &row, now.fixed_offset()).await?;
     }
@@ -609,12 +612,12 @@ fn record(write: &mut Write<'_>, row: &export::Model) {
     );
 }
 
-async fn record_ready(
+fn record_ready(
     write: &mut Write<'_>,
     row: &export::Model,
+    recipient: Option<Uuid>,
     expires_at: DateTime<Utc>,
-) -> Result<()> {
-    let from_cli = started_from_cli(write.transaction(), row).await?;
+) {
     write.record_kind_metadata(
         WriteOperation::AddExportContents,
         EXPORT_READY,
@@ -623,21 +626,16 @@ async fn record_ready(
             vec![object_refs("export", row.id, row.space_id)],
             BTreeMap::from([
                 ("expires_at".into(), json!(expires_at)),
-                (
-                    "recipients".into(),
-                    json!((!from_cli).then_some(row.started_by).as_slice()),
-                ),
+                ("recipients".into(), json!(recipient.as_slice())),
             ]),
         ),
     );
-    Ok(())
 }
 
-/// The export's row doesn't say where it was started; its `export.created` event does.
-async fn started_from_cli(tx: &DatabaseTransaction, row: &export::Model) -> Result<bool> {
-    let around = (row.started_at - CLOCK_SKEW, row.started_at + CLOCK_SKEW);
+/// The starter, unless the CLI started the export: only its `export.created` event says.
+async fn ready_recipient(tx: &DatabaseTransaction, row: &export::Model) -> Result<Option<Uuid>> {
     let events = event::Entity::find()
-        .filter(event::Column::OccurredAt.between(around.0, around.1))
+        .filter(event::Column::OccurredAt.eq(row.started_at))
         .filter(event::Column::TenantId.eq(row.tenant_id))
         .filter(event::Column::Kind.eq(EXPORT_CREATED.name))
         .all(tx)
@@ -646,10 +644,12 @@ async fn started_from_cli(tx: &DatabaseTransaction, row: &export::Model) -> Resu
         let refs: Refs = serde_json::from_value(event.refs)?;
         if refs.record.is_some_and(|record| record.id == row.id) {
             let actor: Option<Actor> = event.actor.map(serde_json::from_value).transpose()?;
-            return Ok(actor.is_some_and(|actor| actor.channel == ActorChannel::Cli));
+            let from_cli = actor.is_some_and(|actor| actor.channel == ActorChannel::Cli);
+            return Ok((!from_cli).then_some(row.started_by));
         }
     }
-    Ok(false)
+    tracing::warn!(export_id = %row.id, "no export.created event, so no email is sent");
+    Ok(None)
 }
 
 #[derive(Default, Clone)]

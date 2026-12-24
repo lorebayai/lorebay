@@ -19,10 +19,11 @@ use crate::entity::export::{ActiveModel, Model};
 use crate::operation::object_refs;
 use crate::repository::{ExportRepository, PersonRepository, TenantRepository, export_read_guard};
 use crate::{
-    AgentFileContent, AgentFileError, ByteRange, CallTarget, Caller, CallerError, CallerPolicy,
-    FileStreams, FreshAction, FreshAsk, FreshNeed, LibraryState, OperationAccess, OperationHandle,
-    Refusal, RefusalKind, SpaceAccessError, SpaceRole, TenantError, TenantKind, Write,
-    WriteOperation, WriteSubject, lock_tenant_for_write, namespace_name,
+    AgentFileContent, AgentFileError, Allowance, ByteRange, CallContext, CallOperation, CallTarget,
+    Caller, CallerError, CallerPolicy, FileStreams, FreshAction, FreshAsk, FreshNeed, LibraryState,
+    OperationAccess, OperationHandle, Refusal, RefusalKind, SpaceAccessError, SpaceRole,
+    TenantError, TenantKind, Write, WriteOperation, WriteSubject, lock_tenant_for_write,
+    namespace_name,
 };
 
 pub(super) const RUNNING_LIFETIME: TimeDelta = TimeDelta::days(2);
@@ -262,11 +263,13 @@ async fn insert_export(
         });
     }
     let answer = access.answer(row, false);
-    write.record_metadata(
-        WriteOperation::CreateExport,
+    write.record_export_created(
         &caller.tenant_id,
-        vec![object_refs("export", answer.id, space)],
-        BTreeMap::from([("scope".into(), json!(answer.scope))]),
+        now,
+        (
+            vec![object_refs("export", answer.id, space)],
+            BTreeMap::from([("scope".into(), json!(answer.scope))]),
+        ),
     );
     Ok(answer)
 }
@@ -484,16 +487,32 @@ pub async fn savable_exports_in(
     caller: &Caller,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, String>, ExportError> {
+    let mut savable = HashMap::new();
+    let download = CallContext {
+        caller,
+        operation: CallOperation::Read(GET_EXPORT_CONTENT),
+        target: CallTarget::None,
+        space: None,
+        person_add: None,
+        new_agent: false,
+        host_kind: None,
+    };
+    if ids.is_empty()
+        || caller.person().is_err()
+        || policy.allow(tx, &download).await? != Allowance::Allowed
+    {
+        return Ok(savable);
+    }
     let handle = OperationHandle::Read(tx);
     let repository = ExportRepository::builder().connection(tx).build();
     let now = database_now(tx).await?;
-    let mut savable = HashMap::new();
     // Each export has its own scope to check, and the mails sent together hold few.
     for &id in ids {
         let read = ExportRead::Id(&id.to_string());
         match own_export(policy, handle, caller, read, now).await {
             Ok((row, access)) => {
-                if row.ready_at.is_some() && !repository.is_voided(&row).await? {
+                let stored = row.ready_at.is_some() && row.storage_key.is_some();
+                if stored && !repository.is_voided(&row).await? {
                     savable.insert(id, access.name);
                 }
             }

@@ -52,15 +52,12 @@ impl TypeHandler for Ready {
             fields.uuid(TENANT_ID)?,
             &format!("/web/exports/{export}"),
             "Download the export",
-        );
+        )?;
         Some(
             RenderedText::builder()
                 .subject(format!("Your export of {name} is ready"))
                 .lines(vec![format!("Lorebay keeps it until {until}.")])
-                .action(Some(Action::button_or(
-                    link,
-                    "Open Lorebay to download it.",
-                )))
+                .action(Action::button(Some(link)))
                 .build(),
         )
     }
