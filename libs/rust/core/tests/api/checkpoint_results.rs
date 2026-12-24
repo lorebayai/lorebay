@@ -217,8 +217,25 @@ fn assert_snapshot_b(snap_b: &CheckpointResult, first_id: &str, second: &Checkpo
         deliverable_links(&snap_b.result.deliverables),
         vec!["https://example.com/one", "https://example.com/two"]
     );
-    let decisions: Vec<_> = snap_b
-        .result
+    assert_snapshot_b_sections(&snap_b.result, first_id, second_id);
+    assert_eq!(snap_b.result.next.as_deref(), Some("Next B"));
+    assert_eq!(
+        snap_b.result.confidence,
+        Some(ResultConfidence {
+            level: ConfidenceLevel::High,
+            reason: "Ready".to_owned(),
+        })
+    );
+    assert!(snap_b.result.empty_sections.is_empty());
+    assert_eq!(
+        snap_b.added,
+        second.checkpoint.result.as_ref().unwrap().added
+    );
+    assert_eq!(snap_b.notes_since, 0);
+}
+
+fn assert_snapshot_b_sections(result: &lorebay_core::TaskResult, first_id: &str, second_id: &str) {
+    let decisions: Vec<_> = result
         .decisions
         .iter()
         .map(|d| (d.choice.as_str(), d.checkpoint.as_deref()))
@@ -230,8 +247,7 @@ fn assert_snapshot_b(snap_b: &CheckpointResult, first_id: &str, second: &Checkpo
             ("Decision B", Some(second_id))
         ]
     );
-    let verified: Vec<_> = snap_b
-        .result
+    let verified: Vec<_> = result
         .verified
         .iter()
         .map(|v| {
@@ -255,27 +271,12 @@ fn assert_snapshot_b(snap_b: &CheckpointResult, first_id: &str, second: &Checkpo
             ),
         ]
     );
-    let open: Vec<_> = snap_b
-        .result
+    let open: Vec<_> = result
         .open
         .iter()
         .map(|o| (o.kind, o.text.as_str(), o.checkpoint.as_deref()))
         .collect();
     assert_eq!(open, vec![(OpenNoteKind::Note, "Open B", Some(second_id))]);
-    assert_eq!(snap_b.result.next.as_deref(), Some("Next B"));
-    assert_eq!(
-        snap_b.result.confidence,
-        Some(ResultConfidence {
-            level: ConfidenceLevel::High,
-            reason: "Ready".to_owned(),
-        })
-    );
-    assert!(snap_b.result.empty_sections.is_empty());
-    assert_eq!(
-        snap_b.added,
-        second.checkpoint.result.as_ref().unwrap().added
-    );
-    assert_eq!(snap_b.notes_since, 0);
 }
 
 async fn assert_draft_and_outline(fixture: &Fixture, task: &CreatedTask) {
