@@ -325,16 +325,18 @@ async fn file_history(
     names: &HashMap<Uuid, String>,
 ) -> Result<(Vec<FileVersion>, Option<Box<KnowledgeProposalVendor>>), AgentFileError> {
     // A link has no versions.
-    let rows = match file.latest_version {
-        Some(latest) => {
-            AgentFileVersionRepository::builder()
-                .connection(tx)
-                .build()
-                .history(file.id, latest)
-                .await?
-        }
-        None => Vec::new(),
+    let Some(latest) = file.latest_version else {
+        let marks = state
+            .agent_vendor_marks(tx, file.tenant_id, &[shown], state.read_time())
+            .await?;
+        let mark = marks.get(&shown).map(|found| Box::new(found.into()));
+        return Ok((Vec::new(), mark));
     };
+    let rows = AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .history(file.id, latest)
+        .await?;
     let versions = history_tombstones(tx, file, &rows).await?;
     let live = versions
         .iter()
