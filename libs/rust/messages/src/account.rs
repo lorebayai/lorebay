@@ -67,5 +67,9 @@ mod tests {
 
             assert_eq!(catalogs.pick(&account), picked, "{account:?} {default}");
         }
+
+        let mut narrowed = Catalogs::new(&[]).with_default("qaa");
+        narrowed.offered = vec![Locale::ENGLISH];
+        assert_eq!(narrowed.pick(&AccountLanguage::default()), Locale::ENGLISH);
     }
 }

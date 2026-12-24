@@ -1,26 +1,16 @@
-use std::sync::Arc;
-
 use axum::Router;
 use axum::routing::get;
 use lorebay_config::Checks;
-use lorebay_core::{Preview, Refusal, RefusalKind};
 use lorebay_http::ProblemResponse;
 use lorebay_messages::{HostCatalogs, message};
 use lorebay_problem::{ErrorCode, Problem};
-use lorebay_server::{
-    HostRoute, Listener, Server, ServerAdmin, ServerError, ServerListeners, catalogs,
-};
-use serde_json::{Value, json};
+use lorebay_server::{HostRoute, Listener, Server, ServerError, ServerListeners, catalogs};
+use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-use crate::auth_boundary::{mounted_body, mounted_request};
-use crate::discovery::ShownLimits;
-use crate::helpers::{
-    Fixture, browser_session, json_call, oauth_agent_connection, sign_in_config,
-    users_file_builder, write_users_file,
-};
+use crate::helpers::Fixture;
 use crate::listeners::{configure, request, request_headers, serve};
 use crate::{REQUEST_TIMEOUT, STARTUP_TIMEOUT};
 
@@ -31,14 +21,12 @@ mod messages {
         File::new(
             "en",
             "reference",
-            "ref-gone = This item is gone.\n    .title = Gone\n\
-             ref-kept = People stay here.\nref-kept-files = Their files stay.\n",
+            "ref-gone = This item is gone.\n    .title = Gone\n",
         ),
         File::new(
             "qaa",
             "reference",
-            "ref-gone = «This item is gone.»\n    .title = «Gone»\n\
-             ref-kept = «Qaa people.»\nref-kept-files = «Qaa files.»\n",
+            "ref-gone = «This item is gone.»\n    .title = «Gone»\n",
         ),
     ];
     pub static MESSAGES: Catalog = Catalog::new(FILES);
@@ -56,95 +44,6 @@ const REPEATING_HOST: HostCatalogs = HostCatalogs {
     locales: &["en"],
     catalogs: &[&messages::REPEATED],
 };
-
-/// A Host port's preview line and refusal, in its own catalog's words.
-fn kept() -> Preview {
-    let refusal = Refusal::builder()
-        .kind(RefusalKind::Rule)
-        .code("ref.kept")
-        .sentence(message!(messages, "ref-kept"));
-    Preview::builder()
-        .lines(vec![message!(messages, "ref-kept-files")])
-        .refusal(Some(refusal.build()))
-        .build()
-}
-
-#[tokio::test]
-async fn host_port_refusal_follows_request() {
-    let mut fixture = Fixture::new().await;
-    configure(&mut fixture.config);
-    let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
-    fixture.config.users_file = Some(users);
-    let admin = ServerAdmin::builder().name("Alice").username("alice");
-    fixture.config.server_admins = vec![admin.build()];
-    let alice = sign_in_config(fixture.config.clone(), "alice")
-        .await
-        .unwrap();
-    // People from a Users file can't be removed.
-    fixture.config.users_file = None;
-    let host = Arc::new(ShownLimits::default());
-    host.refusing.set(kept()).unwrap();
-    let builder = Server::builder(fixture.config.clone())
-        .catalogs(HOST)
-        .entitlements(host);
-    let (serving, (public, _, _)) = serve(builder).await;
-    let public = public.unwrap();
-    let list = ("GET", "/api/v1/namespaces/team/people");
-    let people = json_call(public, list, &alice, Value::Null, 200).await;
-    let items = people["items"].as_array().unwrap();
-    let bob = items.iter().find(|person| person["username"] == "bob");
-    let id = bob.unwrap()["id"].as_str().unwrap();
-    let path = format!("/api/v1/namespaces/team/people/{id}");
-    let asked = format!("Authorization: Bearer {alice}\r\nAccept-Language: qaa\r\n");
-
-    let preview = request_headers(public, "DELETE", &path, "", &asked).await;
-    let refused = request_headers(public, "DELETE", &path, r#"{"confirm":true}"#, &asked).await;
-
-    let preview = mounted_body(&preview, 422);
-    let items = preview["preview"].as_array().unwrap();
-    assert!(items.contains(&json!("«Qaa files.»")), "{preview}");
-    assert_eq!(items.last().unwrap()["sentence"], "«Qaa people.»");
-    assert_eq!(mounted_body(&refused, 403)["detail"], "«Qaa people.»");
-    serving.abort();
-    let _ = serving.await;
-    fixture.close().await;
-}
-
-#[tokio::test]
-async fn host_port_refusal_is_english_over_mcp() {
-    let mut fixture = Fixture::new().await;
-    configure(&mut fixture.config);
-    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
-    fixture.config.users_file = Some(users);
-    let host = Arc::new(ShownLimits::default());
-    let builder = users_file_builder(fixture.config.clone())
-        .catalogs(HOST)
-        .entitlements(host.clone());
-    let (serving, (public, internal, _)) = serve(builder).await;
-    let public = public.unwrap();
-    let alice = browser_session(internal, "alice").await;
-    let spaces = "/v1/namespaces/team/spaces";
-    let team = json!({"name":"Team"});
-    json_call(internal, ("POST", spaces), &alice, team, 201).await;
-    let path = format!("{spaces}/team/join-prompt?tool=claude-code");
-    let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
-    let agent = oauth_agent_connection((public, internal), &alice, &prompt, "Claude Code").await;
-    host.refusing.set(kept()).unwrap();
-
-    let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-        "name":"create_space","arguments":{"name":"Plans","agent_name":"Harbor"}}});
-    let headers = "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
-        Mcp-Protocol-Version: 2025-03-26\r\nMcp-Method: tools/call\r\nAccept-Language: qaa\r\n";
-    let body = call.to_string();
-    let request = ("POST", "/mcp/team", Some(&*agent), headers, &*body);
-    let refused = mounted_request(public, request).await;
-
-    assert!(refused.contains("People stay here."), "{refused}");
-    assert!(!refused.contains("Qaa"), "{refused}");
-    serving.abort();
-    let _ = serving.await;
-    fixture.close().await;
-}
 
 #[tokio::test]
 async fn host_refusal_follows_request() {

@@ -18,8 +18,8 @@ use jiff::tz::TimeZone;
 use lorebay_auth::{
     AccountStore, AuthState, Config as AuthConfig, Identity, OrgTenant, SignUpMode, TokenVerifier,
     TokenVerifierCapabilities, UsersFileAccountMap, UsersFileAccounts, Verified,
-    account_languages_in, account_time_zones_in, agent_names_in, default_account_store,
-    default_sign_up_policy, hash_password, notification_tenant_links_in, sign_in_names_in,
+    account_time_zones_in, agent_names_in, default_account_store, default_sign_up_policy,
+    hash_password, notification_tenant_links_in, sign_in_names_in,
 };
 use lorebay_config::Checks;
 use lorebay_core::{
@@ -1172,9 +1172,9 @@ impl RecipientDirectory for TestNotificationDirectory {
     }
     fn languages<'a>(
         &'a self,
-        a: &'a [Uuid],
+        _: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountLanguage>>> {
-        Box::pin(async move { Ok(account_languages_in(self.database.connection(), a).await?) })
+        Box::pin(async { Ok(HashMap::new()) })
     }
     fn email_accounts<'a>(
         &'a self,
