@@ -35,7 +35,7 @@ fn tool_name(tool: &str) -> &str {
     }
 }
 
-/// Claude Code keeps one connection per organization; Codex keeps only `lorebay`.
+/// Claude Code keeps one connection per organization; Codex and Antigravity keep only `lorebay`.
 fn claude_code_connection(namespace_slug: &str) -> String {
     format!("lorebay-{namespace_slug}")
 }
