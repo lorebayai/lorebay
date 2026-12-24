@@ -13,6 +13,7 @@ use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
+use super::task_marks::{add_agent_marks, result_slots};
 use super::task_result_sections::{
     ConfidenceLevel, PreparedResultSections, ResultConfidence, insert_decisions, insert_open_notes,
     load_decisions_for_results, load_deliverables_for_results, load_open_notes_for_results,
@@ -23,7 +24,7 @@ use super::task_review::{TaskReviewState, unreviewed_to_review_words};
 use super::task_verdicts::{TaskVerdict, VerdictResultMeta, build_verdicts_by_result};
 use super::task_verified::{insert_verified_items, load_verified_for_results};
 use super::tasks::task_in_space;
-use super::{Page, PageOptions, TaskError, TaskResult};
+use super::{KnowledgeProposalVendor, Page, PageOptions, TaskError, TaskResult};
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space_person_request, space_task, space_task_result};
 use crate::repository::{
@@ -46,6 +47,9 @@ pub struct TaskResultVersion {
     pub person: String,
     pub agent_id: String,
     pub agent_name: String,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub agent_vendor: Option<KnowledgeProposalVendor>,
     pub created_at: i64,
 }
 
@@ -63,7 +67,10 @@ pub async fn read_task_results(
             CallTarget::Space(space),
             async |handle| {
                 let task = task_in_space(handle, caller, space, key).await?;
-                result_page(handle, (state, caller), &task, options).await
+                let mut page = result_page(handle, (state, caller), &task, options).await?;
+                let slots = page.items.iter_mut().flat_map(result_slots).collect();
+                add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
+                Ok(page)
             },
         )
         .await
@@ -543,6 +550,7 @@ pub(super) fn result_version(
         person,
         agent_id: row.agent_id.to_string(),
         agent_name: agent_name(context.agents, row.agent_id)?,
+        agent_vendor: None,
         created_at: wire_time(row.created_at),
     })
 }
