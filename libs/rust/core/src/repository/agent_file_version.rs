@@ -412,6 +412,25 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         Ok(())
     }
 
+    /// Expires the agent's open stores, so they take no more bytes and the cleanup ends them.
+    pub async fn expire_agent_stores(
+        &self,
+        tenant: Uuid,
+        agent: Uuid,
+        at: DateTime<FixedOffset>,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::ExpiresAt, Expr::value(at))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::AgentId.eq(agent))
+            .filter(Column::CompletedAt.is_null())
+            .filter(Column::RefusedAt.is_null())
+            .filter(Column::ExpiresAt.gt(at))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn expired_store(
         &self,
         before: DateTime<FixedOffset>,

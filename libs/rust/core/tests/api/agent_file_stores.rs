@@ -495,7 +495,7 @@ async fn abandoned_stores_end_and_release_their_reservation() {
         put(store, &task, &first, 0, vec![1; 5 * MIB])
             .await
             .unwrap();
-        super::helpers::wait_until_after(first.expires_at - 24 * 3600 * 1000 + 5).await;
+        super::helpers::wait_until_after(first.expires_at - 3600 * 1000 + 5).await;
         let second = start(store, &state, &task, 100).await.unwrap();
         let (other_agent, live) = other_tenant_store(store, &state).await;
         let clock = Arc::new(FixedClock(

@@ -116,6 +116,7 @@ export const spaceRequestSummary = z.object({
   agent_join: z
     .object({
       state: z.string(),
+      waiting_on: z.array(z.string()),
     })
     .optional(),
 });
