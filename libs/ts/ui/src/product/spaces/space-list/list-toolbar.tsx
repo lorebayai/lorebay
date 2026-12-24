@@ -8,7 +8,11 @@ import { RadioGroup, RadioOption } from "../../../primitives/radio-group";
 import { SearchField } from "../../../primitives/search-field";
 import {
   FilterBar,
+  FindNote,
+  useFind,
   type FilterField,
+  type FilterFind,
+  type FilterOption,
   type FilterSelections,
 } from "../../../patterns/filter-bar";
 import {
@@ -27,6 +31,9 @@ type ListSelection = {
   grouping?: string;
 };
 type ApplySelection = (value: ListSelection) => void;
+
+// More rows of one field would push the filters below it out of the sheet's reach.
+const PHONE_FOUND_LIMIT = 10;
 
 export function ListToolbar({
   phone,
@@ -273,34 +280,35 @@ function PhoneToolbar({
                   </fieldset>
                 )}
                 {children && <div data-drawer-no-drag="">{children}</div>}
-                {fields.map((field) => (
-                  <fieldset className={css.filterField} key={field.id}>
-                    <legend>{field.label}</legend>
-                    {field.options.map(
-                      ({ value, label: name = value, count }) => {
-                        const checked =
-                          draft[field.id]?.includes(value) ?? false;
-                        return (
-                          <label className={css.filterOption} key={value}>
-                            <Checkbox
-                              checked={checked}
-                              disabled={!checked && count === 0}
-                              onCheckedChange={(next) => {
-                                toggle(field, value, next === true);
-                              }}
-                            >
-                              <CheckboxIndicator />
-                            </Checkbox>
-                            <span>{name}</span>
-                            {count !== undefined && (
-                              <span className={css.count}>{count}</span>
-                            )}
-                          </label>
-                        );
-                      },
-                    )}
-                  </fieldset>
-                ))}
+                {fields.map((field) => {
+                  const row = (option: FilterOption) => (
+                    <OptionRow
+                      key={option.value}
+                      option={option}
+                      checked={draft[field.id]?.includes(option.value) ?? false}
+                      onCheckedChange={(checked) => {
+                        toggle(field, option.value, checked);
+                      }}
+                    />
+                  );
+                  return (
+                    <fieldset className={css.filterField} key={field.id}>
+                      <legend>{field.label}</legend>
+                      {field.find ? (
+                        <FoundOptions
+                          find={field.find}
+                          chosen={field.options.filter(({ value }) =>
+                            filters[field.id]?.includes(value),
+                          )}
+                          selected={draft[field.id] ?? []}
+                          row={row}
+                        />
+                      ) : (
+                        field.options.map(row)
+                      )}
+                    </fieldset>
+                  );
+                })}
               </div>
             }
           >
@@ -340,5 +348,107 @@ function PhoneToolbar({
         </PhoneSheet>
       )}
     </div>
+  );
+}
+
+function OptionRow({
+  option: { value, label = value, detail, count },
+  checked,
+  onCheckedChange,
+}: {
+  option: FilterOption;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className={css.filterOption}>
+      <Checkbox
+        checked={checked}
+        disabled={!checked && count === 0}
+        onCheckedChange={(next) => {
+          onCheckedChange(next === true);
+        }}
+      >
+        <CheckboxIndicator />
+      </Checkbox>
+      <span>
+        {label}
+        {detail && <span className={css.optionDetail}> {detail}</span>}
+      </span>
+      {count !== undefined && <span className={css.count}>{count}</span>}
+    </label>
+  );
+}
+
+/** A searching field's rows; it mounts with the sheet, so each opening loads. */
+function FoundOptions({
+  find,
+  chosen,
+  selected,
+  row,
+}: {
+  find: FilterFind;
+  /** The applied options, which lead until something is typed. */
+  chosen: readonly FilterOption[];
+  selected: readonly string[];
+  row: (option: FilterOption) => ReactNode;
+}) {
+  const found = useFind(find, true);
+  const [seen, setSeen] = useState<readonly FilterOption[]>([]);
+  const failed = found.status === "error";
+  const items = failed ? [] : found.items;
+  const unlisted = (option: FilterOption, list: readonly FilterOption[]) =>
+    !list.some(({ value }) => value === option.value);
+  // A selection stays in sight after a new search stops listing it.
+  const fresh = items.filter(
+    (option) => selected.includes(option.value) && unlisted(option, seen),
+  );
+  if (fresh.length) setSeen([...seen, ...fresh]);
+  const leading =
+    !failed && found.query.trim()
+      ? []
+      : [
+          ...chosen,
+          ...seen.filter(
+            (option) =>
+              selected.includes(option.value) &&
+              unlisted(option, chosen) &&
+              unlisted(option, items),
+          ),
+        ];
+  const rest = items.filter((item) => unlisted(item, leading));
+  const drawn = rest.filter(
+    ({ value }, index) => index < PHONE_FOUND_LIMIT || selected.includes(value),
+  );
+  return (
+    <>
+      <SearchField
+        label={find.label}
+        placeholder={find.label}
+        value={found.typed}
+        onValueChange={(next) => {
+          found.type(next);
+        }}
+      />
+      {[...leading, ...drawn].map(row)}
+      <FindNote
+        find={find}
+        found={{
+          ...found,
+          hasMore: found.hasMore || drawn.length < rest.length,
+        }}
+      />
+      {failed && (
+        <Button
+          size="touch"
+          variant="ghost"
+          onClick={() => {
+            found.reload();
+          }}
+        >
+          Try again
+        </Button>
+      )}
+    </>
   );
 }
