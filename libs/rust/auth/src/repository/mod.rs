@@ -1,11 +1,19 @@
 use sea_orm::sea_query::{Expr, ExprTrait, Iden, IntoCondition, Query, SimpleExpr};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder,
-    QuerySelect, TryGetable,
+    ColumnTrait, ConnectionTrait, DbErr, DeriveIden, EntityTrait, IntoActiveModel, QueryFilter,
+    QueryOrder, QuerySelect, TryGetable,
 };
 use uuid::Uuid;
 
 use crate::entity::refresh_token_history as history_entity;
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceTenant {
+    DeletedAt,
+    Id,
+    Slug,
+    Table,
+}
 
 pub(crate) mod account;
 pub(crate) mod account_change;

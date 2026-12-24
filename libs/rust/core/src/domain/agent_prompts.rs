@@ -150,7 +150,7 @@ where
     E: From<AgentListError> + From<CallerError> + From<anyhow::Error>,
 {
     let now_ms = state.now_millis().map_err(AgentListError::from)?;
-    let claim_lease = state.settings().task_timers.claim_lease;
+    let claim_lease = state.settings().core.task_timers.claim_lease;
     handle
         .check_live_tenant(&caller.tenant_id)
         .await

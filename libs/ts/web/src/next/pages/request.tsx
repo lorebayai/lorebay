@@ -168,4 +168,7 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
   );
 }
 
-export default withAreas(["agents", "files", "goals", "requests"], RequestPage);
+export default withAreas(
+  ["agents", "files", "goals", "knowledge", "requests"],
+  RequestPage,
+);

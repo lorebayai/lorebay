@@ -119,8 +119,8 @@ struct Served {
 impl Served {
     async fn start(store: &Arc<StepStore>) -> Self {
         let store = Arc::clone(store);
-        let (fixture, serving, internal, auth) = start(move |builder, config| {
-            *store.inner.lock().unwrap() = Some(default_account_store(&config.identity));
+        let (fixture, serving, internal, auth) = start(move |builder, _| {
+            *store.inner.lock().unwrap() = Some(default_account_store());
             builder.account_store(store).routes(vec![
                 probe("/v1/ordinary", None, false),
                 probe("/v1/closed", Some(Surface("unreleased")), false),

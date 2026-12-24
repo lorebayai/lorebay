@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::addressing::{Space, resolve_sign_in};
 use crate::args::{
-    GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalReference, GoalSet, OutputMode,
-    Page,
+    GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalReference, GoalRound, GoalSet,
+    OutputMode, Page,
 };
 use crate::constants::{CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, VALIDATION_FAILED};
 use crate::credentials::{Store, WriteTarget};
@@ -20,7 +20,7 @@ use crate::writes::WriteKey;
 
 use super::records::{self, RecordKind};
 use super::space_members;
-use super::{Listing, api_path, display_value, page_outcome, read_page, spaces};
+use super::{Listing, api_path, content, display_value, page_outcome, read_page, spaces};
 
 pub(super) async fn run(
     command: GoalCommand,
@@ -62,6 +62,7 @@ pub(super) async fn run(
                 .await?;
             Ok(terms_outcome(body, None))
         }
+        GoalCommand::Round(options) => round(store, options).await,
         GoalCommand::List {
             space,
             filters,
@@ -521,6 +522,36 @@ async fn check(store: &Store, options: GoalCheck) -> Result<Outcome> {
         .authorized(&space.session, Method::POST, &path, Some(&request))
         .await?;
     let lines = vec![display_value(&body["say"])];
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
+async fn round(store: &Store, options: GoalRound) -> Result<Outcome> {
+    let mut request = match options.body_file {
+        Some(path) => {
+            let text = content::read_source(&path)?;
+            serde_json::from_str::<serde_json::Map<String, Value>>(&text)
+                .map_err(|_| usage("Give the round body as a JSON object."))?
+        }
+        None => serde_json::Map::new(),
+    };
+    request.insert("headline".to_owned(), json!(options.headline));
+    let (space, goal) = goal_named(store, &options.target).await?;
+    let path = space.path(&[GOALS, &goal, "rounds"])?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &path,
+            Some(&Value::Object(request)),
+        )
+        .await?;
+    let mut lines = vec![format!("Round {}", display_value(&body["number"]))];
+    for item in body["findings"].as_array().into_iter().flatten() {
+        lines.push(display_value(&item["say"]));
+    }
     Ok(Outcome::new(
         body,
         GoalLines::builder().lines(lines).build(),
@@ -1009,6 +1040,13 @@ fn goal_lines(body: &Value) -> Vec<String> {
         lines.push(health_line(fired));
     }
     lines.extend(pursuit_line(body));
+    if !body["doing_now"].is_null() {
+        lines.push(format!(
+            "Doing now: {} ({})",
+            display_value(&body["doing_now"]["headline"]),
+            display_value(&body["doing_now"]["age"])
+        ));
+    }
     lines.extend(verifier_lines(body));
     if !body["passed_on"].is_null() {
         lines.push(display_value(&body["passed_on"]["words"]));

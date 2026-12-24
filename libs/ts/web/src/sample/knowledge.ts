@@ -1256,6 +1256,7 @@ const move: ReviewProposal = {
       entryId: "press-contacts",
       before: "Launch / Press contacts",
       after: "Support / Press contacts",
+      textUnchanged: true,
       placement: "Moves from Launch to Support, after Phone support hours.",
       effects: ["Links to the old location redirect."],
     },
@@ -1277,6 +1278,8 @@ const newEntry: ReviewProposal = {
       entryId: "partner-pricing",
       name: "Partner pricing",
       summary: "Who approves Crew discounts for partners.",
+      destinationFolder: "Pricing",
+      path: "pricing/partner-pricing",
       before: "",
       after:
         "Send discounts for Crew partners to the pricing lead before quoting a rate.",
@@ -1321,8 +1324,11 @@ const rename: ReviewProposal = {
       kind: "rename",
       title: "Rename Discounts",
       entryId: "discounts",
+      name: "Crew discounts",
+      nameBefore: "Discounts",
       before: "Discounts",
       after: "Crew discounts",
+      textUnchanged: true,
       placement: "Stays in Pricing.",
       effects: ["Links to the old location redirect."],
     },
@@ -1358,13 +1364,32 @@ const stale: ReviewProposal = {
   })),
 };
 
+// Long enough that the end of the new text starts below the window.
+const userRules = (users: number) =>
+  [
+    "A trial holds {n} users for 30 days.",
+    "An invoice covers {n} users each month.",
+    "Adding a user past {n} asks an owner first.",
+    "A guest counts toward the {n} users.",
+    "Support quotes {n} users in every reply.",
+    "The pricing page lists {n} users under Crew.",
+    "A refund keeps {n} users until the period ends.",
+    "The welcome email names the {n} users.",
+    "A downgrade warns a team above {n} users.",
+    "An export lists all {n} users by name.",
+  ]
+    .map((rule) => `## ${rule.replace("{n} ", "")}\n\n${rule}`)
+    .join("\n\n")
+    .replaceAll("{n}", String(users));
+
 const revised: ReviewProposal = {
   ...crew,
   condition: "revised",
   changes: crew.changes.map((change, index) => ({
     ...change,
     ...(index === 0 && {
-      after: "Crew includes up to 25 named users.",
+      before: userRules(10),
+      after: userRules(25),
       effects: ["The pricing FAQ will show 25 named users."],
     }),
   })),
@@ -1386,7 +1411,12 @@ const decided: ReviewProposal = {
   },
 };
 
-const seatsChange = { ...crew.changes[0], id: "r55-users" };
+const seatsChange = {
+  ...crew.changes[0],
+  id: "r55-users",
+  path: "pricing/crew-plan-limits",
+  writtenFor: 4,
+};
 const users: ReviewProposal = {
   ...crew,
   id: "R-55",

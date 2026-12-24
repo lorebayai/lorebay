@@ -5842,10 +5842,7 @@ async fn sweep_auth_retention(
             .roles(vec![lorebay_jobs::ProcessRole::Work])
             .parts(harness.parts.clone())
             .build(),
-        jobs(
-            lorebay_auth::retention_rules(&auth.config, window),
-            harness.clock.clone(),
-        ),
+        jobs(lorebay_auth::retention_rules(window), harness.clock.clone()),
     )
     .await?;
     let mut widened = auth.clone();
@@ -5979,7 +5976,7 @@ async fn verify_long_sign_in_sweeps_thirty_day_browser_session(
     let ninety_days = Duration::from_secs(90 * 86_400);
     let (harness, auth) =
         setup_retention_org_with_window(db, past_org_id(2), "org-b", ninety_days).await?;
-    let rules = lorebay_auth::retention_rules(&auth.config, ninety_days);
+    let rules = lorebay_auth::retention_rules(ninety_days);
     let session_rule = rules
         .iter()
         .find(|rule| rule.table == "session" && rule.age_column == "ended_at")
@@ -6726,7 +6723,7 @@ async fn run_session_starts_in_its_space() -> Result<()> {
     with_database(async |db| {
         let mut harness = AuthHarness::new(db).await?;
         let mut config = harness.state.config.clone();
-        config.fresh_sign_in_for = Duration::from_secs(900);
+        config.fresh_sign_in_for = Some("15m".into());
         let store = harness.store.clone();
         harness.configure(config, store, Vec::new()).await?;
         let org = past_org_id(1);

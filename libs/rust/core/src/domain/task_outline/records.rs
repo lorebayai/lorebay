@@ -126,7 +126,7 @@ impl OutlineRead<'_> {
         audience: Option<RequestAudience>,
     ) -> Result<(TaskSummary, Vec<TaskSummary>), TaskError> {
         let tx = self.handle.transaction();
-        let timers = &self.state.settings().task_timers;
+        let timers = &self.state.settings().core.task_timers;
         let mut ids = self.visible_children(records).await?;
         ids.push(self.task.id);
         let snapshot = TaskSnapshot::for_tasks(tx, &ids, db_now, timers.claim_lease).await?;

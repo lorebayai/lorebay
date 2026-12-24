@@ -144,7 +144,7 @@ async fn join_space_suggests_plugin_beside_run_in_second_organization() -> Resul
     with_database(async |db| {
         let mut harness = AuthHarness::new(db).await?;
         let mut config = harness.state.config.clone();
-        config.fresh_sign_in_for = Duration::from_secs(900);
+        config.fresh_sign_in_for = Some("15m".into());
         let store = harness.store.clone();
         harness.configure(config, store, Vec::new()).await?;
         let (first, other) = (past_org_id(1), past_org_id(2));

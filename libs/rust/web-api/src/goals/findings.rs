@@ -12,7 +12,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::GOAL_BODY_LIMIT;
+use super::{GOAL_BODY_LIMIT, keyed_goal_path};
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
@@ -140,28 +140,19 @@ async fn keyed_path<S: WebApiState>(
     caller: &Caller,
     path: CheckPath,
 ) -> Result<(CheckPath, Vec<Uuid>), ApiProblem> {
-    let space = lorebay_core::read_space(state.library(), caller, &path.space)
-        .await?
-        .id;
-    let goal = lorebay_core::get_goal(state.library(), caller, &space, &path.goal, None)
-        .await?
-        .goal;
+    let (goal_path, mut ids) = keyed_goal_path(state, caller, &path.space, &path.goal).await?;
     // A removed check keeps its key and ID, so a repeat still answers.
     let check = match Uuid::parse_str(&path.check) {
         Ok(check) => check,
         Err(_) => {
-            let goal = goal.id.to_string();
-            lorebay_core::goal_check_id(state.library(), caller, &goal, &path.check).await?
+            lorebay_core::goal_check_id(state.library(), caller, &goal_path.goal, &path.check)
+                .await?
         }
     };
-    let ids = vec![
-        Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
-        goal.id,
-        check,
-    ];
+    ids.push(check);
     let path = CheckPath {
-        space,
-        goal: goal.id.to_string(),
+        space: goal_path.space,
+        goal: goal_path.goal,
         check: check.to_string(),
     };
     Ok((path, ids))

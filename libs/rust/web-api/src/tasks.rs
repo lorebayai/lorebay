@@ -6,11 +6,11 @@ use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, Caller, CancelTaskInput,
-    Checkpoint, CheckpointAdded, CheckpointSteps, ConfidenceLevel, CreatedTask, DecisionInput,
-    DecisionItem, DeclineTaskInput, HistoryPageInput, KnowledgeProposalVendor, LatestCheckpoint,
-    NamespaceTaskSummary, NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote,
-    OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask, RequestRelay,
+    AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, AgentIdentity, Caller,
+    CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointSteps, ConfidenceLevel, CreatedTask,
+    DecisionInput, DecisionItem, DeclineTaskInput, HistoryPageInput, KnowledgeProposalVendor,
+    LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, NewTask, NotePassage, NotePassageInput,
+    OpenNote, OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask, RequestRelay,
     ResultConfidence, ResultDeliverable, ResultDeliverableTombstone, ResultSection,
     ReturnTaskInput, ReviewTaskInput, ReviewTaskResult, ReviewerRef, SpaceIdentity, TargetKind,
     TaskCancelCode, TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason,
@@ -1030,6 +1030,8 @@ pub(crate) struct TaskResponse {
     result_version: i64,
     verdicts: Vec<TaskVerdictResponse>,
     #[schema(required = true)]
+    used_by: Option<AgentIdentityResponse>,
+    #[schema(required = true)]
     return_reason: Option<String>,
     #[schema(required = true)]
     return_tag: Option<ApiTaskReturnTag>,
@@ -1137,6 +1139,8 @@ pub(crate) struct TaskResultVersionResponse {
     review: ApiTaskReviewState,
     review_words: String,
     review_revision: i64,
+    #[schema(required = true)]
+    used_by: Option<AgentIdentityResponse>,
     verdicts: Vec<TaskVerdictResponse>,
 }
 
@@ -2129,6 +2133,7 @@ impl TryFrom<TaskRead> for TaskResponse {
             )
             .result_version(task.result_version)
             .verdicts(api_items(task.verdicts)?)
+            .used_by(task.used_by.map(agent_identity))
             .return_reason(task.return_reason)
             .return_tag(task.return_tag.map(Into::into))
             .failure(task.failure.clone().map(TaskFailureResponse::from))
@@ -2237,9 +2242,17 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
             .review(version.review)
             .review_words(version.review_words)
             .review_revision(version.review_revision)
+            .used_by(version.used_by.map(agent_identity))
             .verdicts(api_items(version.verdicts)?)
             .build())
     }
+}
+
+fn agent_identity(agent: AgentIdentity) -> AgentIdentityResponse {
+    AgentIdentityResponse::builder()
+        .id(agent.id)
+        .name(agent.name)
+        .build()
 }
 
 impl TryFrom<AgentFile> for AgentFileResponse {

@@ -111,7 +111,7 @@ export function deriveFolderName(segment: string): string {
 }
 
 export function folderPathLabel(
-  root: Folder,
+  root: Folder | undefined,
   segments: readonly string[],
 ): string {
   const names: string[] = [];
