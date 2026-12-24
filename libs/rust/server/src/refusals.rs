@@ -191,6 +191,7 @@ const CORE_PROBLEM_CATEGORIES: &[&str] = &[
     "figures",
     "home",
     "knowledge",
+    "layout",
     "member",
     "not_found",
     "notifications",

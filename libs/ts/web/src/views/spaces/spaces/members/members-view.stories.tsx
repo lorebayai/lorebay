@@ -93,6 +93,17 @@ export const AddPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const AddReadOnly: Story = {
+  name: "Add people, someone read-only",
+  args: { state: "add-read-only" },
+};
+
+export const AddReadOnlyPhone: Story = {
+  name: "Add people, someone read-only on a phone",
+  args: { state: "add-read-only", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const NotInOrg: Story = {
   name: "Not In Org",
   args: { state: "not-in-org" },

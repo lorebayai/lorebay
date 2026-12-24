@@ -2090,7 +2090,7 @@ macro_rules! __identity_account_support {
                             DateTime::<Utc>::from_timestamp_millis(person.created_at)
                                 .context("invalid person created_at")?,
                         ))?;
-                        Ok::<_, anyhow::Error>(json!({
+                        let mut item = json!({
                             "id": person.id,
                             "username": person.username,
                             "name": person.name,
@@ -2100,7 +2100,11 @@ macro_rules! __identity_account_support {
                             "left": null,
                             "agents": 0,
                             "photo": null,
-                        }))
+                        });
+                        if role == "admin" {
+                            item["space_role_cap"] = Value::Null;
+                        }
+                        Ok::<_, anyhow::Error>(item)
                     })
                     .collect::<Result<Vec<_>>>()?;
                 assert_eq!(

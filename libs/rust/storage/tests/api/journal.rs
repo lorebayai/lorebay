@@ -104,6 +104,35 @@ async fn erasure_is_journaled_before_it_answers() {
 }
 
 #[tokio::test]
+async fn journal_writes_entries_behind_failing_ones() {
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
+    let service = journal_service().await;
+    let store = ObservedStore::new(compliance_store(&service).await, None);
+    let first = fixture.erase(scope(), PurgeClass::Hour).await.entry_id;
+    let second = fixture.erase(scope(), PurgeClass::Hour).await.entry_id;
+    let third = fixture.erase(scope(), PurgeClass::Hour).await.entry_id;
+    store
+        .failing_entries
+        .lock()
+        .unwrap()
+        .extend([first, second]);
+    let runner = fixture
+        .start(vec![Arc::new(fixture.job(store.clone()))])
+        .await;
+    until(async || journaled(&fixture.db.database, third).await).await;
+    assert!(!journaled(&fixture.db.database, first).await);
+    assert!(!journaled(&fixture.db.database, second).await);
+    store.failing_entries.lock().unwrap().clear();
+    until(async || {
+        journaled(&fixture.db.database, first).await
+            && journaled(&fixture.db.database, second).await
+    })
+    .await;
+    runner.stop().await;
+    fixture.db.close().await;
+}
+
+#[tokio::test]
 async fn journal_reapply_restores_a_lost_erasure() {
     let fixture = Fixture::new(ScopeKind::Version, None).await;
     let service = journal_service().await;

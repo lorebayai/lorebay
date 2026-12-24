@@ -15,6 +15,7 @@ use super::space_problem;
 use crate::{
     AuthState,
     problem::{AuthProblem, internal_problem, not_found_problem},
+    routes::users::PersonRoleCap,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -34,7 +35,7 @@ pub(super) struct PersonJoinResponse {
     name: String,
     role: &'static str,
     #[schema(required = true)]
-    space_role_cap: Option<JoinRoleCap>,
+    space_role_cap: Option<PersonRoleCap>,
     through_reach: bool,
 }
 
@@ -58,10 +59,7 @@ impl From<SpaceMember> for PersonJoinResponse {
             username: member.username,
             name: member.name,
             role: member.role.as_str(),
-            space_role_cap: member.space_role_cap.map(|cap| JoinRoleCap {
-                role: cap.role.as_str(),
-                set_by: cap.set_by,
-            }),
+            space_role_cap: member.space_role_cap.map(PersonRoleCap::from),
             through_reach: member.through_reach,
         }
     }
@@ -122,13 +120,6 @@ pub(super) async fn join_person(
         }
     };
     Ok(member.into())
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct JoinRoleCap {
-    role: &'static str,
-    set_by: String,
 }
 
 fn join_key(

@@ -62,6 +62,7 @@ pub struct ObservedStore {
     pub swept: Notify,
     pub gate: Option<Arc<Gate>>,
     pub journal_failing: AtomicBool,
+    pub failing_entries: Mutex<HashSet<Uuid>>,
 }
 
 #[derive(DeriveIden)]
@@ -389,6 +390,7 @@ impl ObservedStore {
             deletes: Mutex::new(Vec::new()),
             swept: Notify::new(),
             journal_failing: AtomicBool::new(false),
+            failing_entries: Mutex::new(HashSet::new()),
         })
     }
 }
@@ -405,7 +407,14 @@ impl BlobStore for ObservedStore {
         name: &'a str,
         entry: Bytes,
     ) -> BoxFuture<'a, Result<(), StorageError>> {
-        if self.journal_failing.load(Ordering::SeqCst) {
+        // A journal entry's name ends with its ID.
+        let entry_fails = self
+            .failing_entries
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|id| name.ends_with(&id.to_string()));
+        if entry_fails || self.journal_failing.load(Ordering::SeqCst) {
             return async { Err(StorageError::Other(anyhow::anyhow!("journal unavailable"))) }
                 .boxed();
         }

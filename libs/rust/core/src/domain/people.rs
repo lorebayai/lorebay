@@ -15,12 +15,12 @@ use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::space_person;
-use crate::members::depart_memberships;
+use crate::members::{depart_memberships, may_add_people_to};
 use crate::operation::object_refs;
 use crate::repository::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 use crate::{
-    CallTarget, Caller, CallerError, LibraryState, OrgRole, PersonAddOffer, PersonAddVia,
-    TenantKind, Write, WriteOperation, WriteSubject,
+    CallTarget, Caller, CallerError, LibraryState, OperationHandle, OrgRole, PersonAddOffer,
+    PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject,
 };
 
 use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
@@ -185,6 +185,9 @@ pub struct PeopleListOptions {
     pub person_ids: Option<BTreeSet<Uuid>>,
     #[builder(default = PeopleSort::Name)]
     pub sort: PeopleSort,
+    /// A space, by ID or slug: a caller who may add people to it gets the directory's caps.
+    #[builder(default = None)]
+    pub space: Option<String>,
     pub page: PageOptions,
 }
 
@@ -236,12 +239,27 @@ pub struct ListedDirectoryPerson {
     pub agents: u64,
 }
 
+/// Whether a directory page carries people's Space-role caps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SpaceRoleCaps {
+    Hidden,
+    Shown,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ListedDirectoryPage {
     pub items: Vec<ListedDirectoryPerson>,
     pub total: u64,
     pub next_cursor: Option<String>,
+    pub space_role_caps: SpaceRoleCaps,
+}
+
+impl SpaceRoleCaps {
+    /// A cap as an answer carries it: `None` leaves the field out.
+    pub fn field<T>(self, cap: Option<T>) -> Option<Option<T>> {
+        (self == Self::Shown).then_some(cap)
+    }
 }
 
 impl RoleChange {
@@ -499,6 +517,7 @@ fn person_update_error(error: DbErr) -> PersonError {
 }
 
 /// Lists people in the caller's tenant using `role_source` (projecting `person_id` and `role`, at most one row per person).
+/// Returns each Space-role cap as stored and ignores `PeopleListOptions::space`.
 pub async fn list_people(
     state: &LibraryState,
     caller: &Caller,
@@ -513,7 +532,7 @@ pub async fn list_people(
         .await
 }
 
-/// Lists tenant people with Host-provided roles and live sponsored-agent counts in one read transaction.
+/// Lists tenant people with Host-provided roles and live agent counts; hidden caps come back empty.
 pub async fn list_directory_people(
     state: &LibraryState,
     caller: &Caller,
@@ -523,6 +542,9 @@ pub async fn list_directory_people(
     state
         .run_read(caller, "list_people", CallTarget::None, async |handle| {
             let tenant_id = require_stored_id(&caller.tenant_id)?;
+            let space = prepared.options.space.clone();
+            let space_role_caps =
+                visible_space_role_caps(state, handle, caller, space.as_deref()).await?;
             let page = run_people_page(
                 handle.transaction(),
                 caller,
@@ -542,7 +564,10 @@ pub async fn list_directory_people(
                 .items
                 .into_iter()
                 .zip(sponsor_ids)
-                .map(|(item, id)| {
+                .map(|(mut item, id)| {
+                    if space_role_caps == SpaceRoleCaps::Hidden {
+                        item.person.space_role_cap = None;
+                    }
                     ListedDirectoryPerson::builder()
                         .person(item.person)
                         .role(item.role)
@@ -554,9 +579,36 @@ pub async fn list_directory_people(
                 .items(items)
                 .total(page.total)
                 .next_cursor(page.next_cursor)
+                .space_role_caps(space_role_caps)
                 .build())
         })
         .await
+}
+
+/// Org admins and their agents see every cap; anyone else only through a space they may add to.
+async fn visible_space_role_caps(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: Option<&str>,
+) -> Result<SpaceRoleCaps, PersonError> {
+    if caller.tenant_kind == TenantKind::Personal {
+        return Ok(SpaceRoleCaps::Hidden);
+    }
+    if caller.org_role == Some(OrgRole::Admin) {
+        return Ok(SpaceRoleCaps::Shown);
+    }
+    let Some(space) = space else {
+        return Ok(SpaceRoleCaps::Hidden);
+    };
+    let may_add = may_add_people_to(state, handle, caller, space)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(if may_add {
+        SpaceRoleCaps::Shown
+    } else {
+        SpaceRoleCaps::Hidden
+    })
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

@@ -499,9 +499,13 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {
         ),
     ] {
         let schema = &schemas[name];
+        let optional = matches!(
+            name,
+            "AgentCheckpointPreviewResponse" | "CheckpointAddedResponse"
+        );
         assert_eq!(
             schema["properties"].as_object().unwrap().len(),
-            fields.len() + usize::from(name == "CheckpointAddedResponse")
+            fields.len() + usize::from(optional)
         );
         for field in fields {
             assert!(

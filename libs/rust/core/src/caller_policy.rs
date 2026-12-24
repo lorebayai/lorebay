@@ -297,6 +297,9 @@ impl Entitlements for AllowAll {
             | WriteOperation::SetGoal
             | WriteOperation::MovePin
             | WriteOperation::RemovePin
+            | WriteOperation::ChangeSpaceLayout
+            | WriteOperation::ChangeSpaceTemplate
+            | WriteOperation::RestoreSpaceLayout
             | WriteOperation::RemoveComment
             | WriteOperation::DeleteComment
             | WriteOperation::EditComment

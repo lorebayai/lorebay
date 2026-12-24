@@ -63,6 +63,9 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
     ("SetGoal", "POST", "/goals"),
     ("MovePin", "POST", "/pins/{record}/move"),
     ("RemovePin", "DELETE", "/pins/{record}"),
+    ("ChangeSpaceLayout", "PATCH", "/layout"),
+    ("ChangeSpaceTemplate", "PATCH", "/template"),
+    ("RestoreSpaceLayout", "POST", "/layout/restore"),
     ("AddComment", "POST", "/knowledge/{entry}/comments"),
     (
         "EditComment",
@@ -472,6 +475,9 @@ pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target
         "AddFinding" => super::routes::finding_body(),
         "AddPin" => json!({"target":target.entry["key"]}),
         "MovePin" => json!({"place":1}),
+        "ChangeSpaceLayout" => json!({"revision":0,"widgets":[]}),
+        "ChangeSpaceTemplate" => json!({"template":"balanced","revision":0}),
+        "RestoreSpaceLayout" => json!({"page":"overview","revision":0}),
         "ApprovePersonRequest" => json!({"hash":target.request["proposals"][0]["hash"]}),
         "RejectPersonRequest" => {
             json!({"hash":target.request["proposals"][0]["hash"],"reason":"not_needed"})
@@ -828,6 +834,9 @@ macro_rules! __archived_write_cases {
             RemoveMember => Refused(Case("archived_RemoveMember")); held,
             RemovePerson => Unscoped("operates outside a single space"),
             RemovePin => Refused(Case("archived_RemovePin")); held,
+            ChangeSpaceLayout => Refused(Case("archived_ChangeSpaceLayout")); held,
+            ChangeSpaceTemplate => Refused(Case("archived_ChangeSpaceTemplate")); held,
+            RestoreSpaceLayout => Refused(Case("archived_RestoreSpaceLayout")); held,
             DeleteSpace => Allowed(Library("delete_space_deletes_archived_space_and_answers_generic_after")),
             RestoreSpace => Allowed(Case("archived_RestoreSpace")),
             ReturnTask => Refused(Case("archived_return_task")),

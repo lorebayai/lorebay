@@ -43,12 +43,15 @@ pub struct TaskHistory {
 }
 
 /// A task's newest checkpoints, newest first, and how many it left out.
-/// `items` is empty when the newest alone is larger than the limit.
+/// The newest is always there; `body_cut` says so when its body is cut to fit.
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentCheckpointPreview {
     pub items: Vec<Checkpoint>,
     pub omitted: u64,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_cut: Option<String>,
 }
 
 impl HistoryPageInput {
@@ -91,6 +94,7 @@ pub async fn read_task_history(
 
 const PREVIEW_CHUNK: u64 = 25;
 const PREVIEW_FRAME: &str = r#"{"items":[],"omitted":}"#;
+const CUT_MEMBER: &str = r#","body_cut":"""#;
 
 async fn history_page(
     transaction: &DatabaseTransaction,
@@ -123,6 +127,7 @@ pub(super) async fn checkpoint_preview(
     let mut preview = AgentCheckpointPreview {
         items: Vec::new(),
         omitted: u64::try_from(task.checkpoint_count).map_err(anyhow::Error::from)?,
+        body_cut: None,
     };
     let mut used = PREVIEW_FRAME.len();
     let mut before = None;
@@ -131,16 +136,60 @@ pub(super) async fn checkpoint_preview(
         let Some(last) = rows.last() else { break };
         before = Some((last.created_at, last.id));
         for row in rows {
-            let checkpoint = named_checkpoint(&names, row)?;
+            let mut checkpoint = named_checkpoint(&names, row)?;
             let comma = usize::from(!preview.items.is_empty());
             let omitted = preview.omitted.saturating_sub(1);
-            used += comma + size(&checkpoint)?;
-            if used + omitted.to_string().len() > CHECKPOINT_PREVIEW_MAX_CHARACTERS {
-                return Ok(preview);
+            let digits = omitted.to_string().len();
+            let mut taken = comma + size(&checkpoint)?;
+            if used + taken + digits > CHECKPOINT_PREVIEW_MAX_CHARACTERS {
+                if !preview.items.is_empty() {
+                    return Ok(preview);
+                }
+                let room = CHECKPOINT_PREVIEW_MAX_CHARACTERS - used - digits;
+                let Some((line, cut_size)) = cut_body(&mut checkpoint, room, size)? else {
+                    return Ok(preview);
+                };
+                preview.body_cut = Some(line);
+                taken = cut_size;
             }
+            used += taken;
             preview.items.push(checkpoint);
             preview.omitted = omitted;
         }
     }
     Ok(preview)
+}
+
+/// Cuts the body to its longest start that fits in `room` beside the line that says so.
+/// Returns that line and the characters both take, or none when no cut can fit.
+fn cut_body(
+    checkpoint: &mut Checkpoint,
+    room: usize,
+    size: CheckpointSize,
+) -> anyhow::Result<Option<(String, usize)>> {
+    let Some(body) = checkpoint.body.take() else {
+        return Ok(None);
+    };
+    let total = body.chars().count();
+    let mut cut_to = |kept: usize| -> anyhow::Result<(String, usize)> {
+        checkpoint.body = Some(body.chars().take(kept).collect());
+        let line = format!(
+            "The newest checkpoint's body is cut to its first {kept} of {total} characters. \
+             Read it whole with get_task_history, where it comes last."
+        );
+        let taken = size(checkpoint)? + CUT_MEMBER.len() + line.len();
+        Ok((line, taken))
+    };
+    // A character takes one to six places in JSON, so the cut is searched for, not counted.
+    let (mut fits, mut too_long) = (0, total);
+    while too_long - fits > 1 {
+        let middle = fits.midpoint(too_long);
+        if cut_to(middle)?.1 > room {
+            too_long = middle;
+        } else {
+            fits = middle;
+        }
+    }
+    let cut = cut_to(fits)?;
+    Ok((cut.1 <= room).then_some(cut))
 }

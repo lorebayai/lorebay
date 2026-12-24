@@ -5,15 +5,16 @@ use lorebay_core::{
     NewAgentFileLink, NewSpace, NewTask, ResultDeliverable, ReviewerRef, SpaceVisibility,
     TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle,
     accept_task, archive_space, create_space, create_task, finish_task, link_agent_file,
-    list_latest_results, read_done_lately, set_goal,
+    list_latest_results, read_done_lately, read_space, set_goal,
 };
 use lorebay_storage::{Scope, ScopeKind};
 
 use super::goals::input as goal_input;
 use super::helpers::{
-    Fixture, Gates, RefuseRead, TestCallerResolver, finish_registration, org_member, page,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, finish_registration, org_member, page,
     register, with_postgres, with_sqlite,
 };
+use super::isolation::other_tenant;
 use super::pins::{space_id, tombstone};
 
 const MINE: (DoneLatelyGoals, Option<&str>) = (DoneLatelyGoals::Mine, None);
@@ -40,10 +41,14 @@ async fn list_latest_results_returns_latest_results_from_readable_spaces() {
         let (bob, _) =
             org_member(&fixture.state, &resolver, &fixture.person, "bob", &["team"]).await;
 
-        let owned = list_latest_results(&fixture.state, &fixture.person, page())
+        let owned = list_latest_results(&fixture.state, &fixture.person, named(None, None), page())
             .await
             .unwrap();
-        let joined = list_latest_results(&fixture.state, &bob, page())
+        let joined = list_latest_results(&fixture.state, &bob, named(None, None), page())
+            .await
+            .unwrap();
+        let ops = named(Some("ops"), None);
+        let ops = list_latest_results(&fixture.state, &fixture.person, ops, page())
             .await
             .unwrap();
 
@@ -56,6 +61,28 @@ async fn list_latest_results_returns_latest_results_from_readable_spaces() {
         let waiting: Vec<_> = owned.items.iter().map(|item| item.waits_on_you).collect();
         assert_eq!(waiting, [false, true]);
         assert!(joined.items[0].to_review && !joined.items[0].waits_on_you);
+        assert_eq!(ops.items.len(), 1);
+        assert_eq!(ops.items[0].task.title, "Payroll");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn list_latest_results_returns_not_found_for_space_of_another_organization() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let other = other_tenant(fixture).await;
+        let theirs = read_space(&fixture.state, &other, SPACE).await.unwrap().id;
+
+        let results = list_latest_results(
+            &fixture.state,
+            &fixture.person,
+            named(None, Some(&theirs)),
+            page(),
+        )
+        .await;
+
+        assert_eq!(results.unwrap_err().code(), "space.not_found");
     })
     .await;
 }
@@ -104,7 +131,8 @@ async fn list_latest_results_and_get_figure_refuse_an_agent() {
     databases(async |fixture| {
         fixture.space().await;
 
-        let results = list_latest_results(&fixture.state, &fixture.agent, page()).await;
+        let results =
+            list_latest_results(&fixture.state, &fixture.agent, named(None, None), page()).await;
         let figure =
             read_done_lately(&fixture.state, &fixture.agent, named(None, None), MINE).await;
 
@@ -128,7 +156,7 @@ async fn list_latest_results_leaves_out_a_private_space_the_person_is_not_in() {
         let (bob, _) =
             org_member(&fixture.state, &resolver, &fixture.person, "bob", &["team"]).await;
 
-        let results = list_latest_results(&fixture.state, &bob, page())
+        let results = list_latest_results(&fixture.state, &bob, named(None, None), page())
             .await
             .unwrap();
         let own = read_done_lately(&fixture.state, &bob, named(None, None), MINE)
@@ -227,9 +255,10 @@ async fn list_latest_results_leaves_out_a_result_whose_file_or_link_is_erased() 
         finish_registration(fixture, &report, store).await;
         finish(fixture, &fixture.agent, report.task_id.expose(), None).await;
         let space = space_id(fixture).await;
-        let before = list_latest_results(&fixture.state, &fixture.person, page())
-            .await
-            .unwrap();
+        let before =
+            list_latest_results(&fixture.state, &fixture.person, named(None, None), page())
+                .await
+                .unwrap();
 
         for item in &before.items {
             let ResultDeliverable::File(file) = &item.files[0] else {
@@ -241,7 +270,7 @@ async fn list_latest_results_leaves_out_a_result_whose_file_or_link_is_erased() 
             };
             tombstone(fixture, space, scope).await;
         }
-        let after = list_latest_results(&fixture.state, &fixture.person, page())
+        let after = list_latest_results(&fixture.state, &fixture.person, named(None, None), page())
             .await
             .unwrap();
 

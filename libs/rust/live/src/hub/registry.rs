@@ -1,31 +1,47 @@
 use std::collections::{BTreeSet, HashMap};
 use std::hash::Hash;
 use std::sync::Arc;
+use std::time::Duration;
 
 use lorebay_core::{Hint, LiveMessage, Presence, Resync, Scope};
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use super::heard::Heard;
 use super::presence::Viewers;
 use crate::stream::{Mailbox, Queue};
 
-#[derive(Default)]
 pub(crate) struct Registry {
     by_scope: HashMap<Scope, BTreeSet<Uuid>>,
     by_view: HashMap<Uuid, BTreeSet<Uuid>>,
+    heard: Heard,
     streams: HashMap<Uuid, Registered>,
     pub(super) viewers: Viewers,
 }
 
 impl Registry {
+    pub(super) fn new(heard: Heard) -> Self {
+        Self {
+            by_scope: HashMap::new(),
+            by_view: HashMap::new(),
+            heard,
+            streams: HashMap::new(),
+            viewers: Viewers::default(),
+        }
+    }
+
     pub(super) fn dispatch(&mut self, message: LiveMessage) -> Vec<Arc<Mailbox>> {
         match message {
             LiveMessage::Hints(hints) => {
+                self.heard.hints(&hints, Instant::now());
                 let receivers = self.matching(hints.iter().map(|hint| hint.scope));
                 self.hint(receivers, &hints)
             }
             LiveMessage::Presence(presence) => self.hear(presence),
-            LiveMessage::Resync(resync) => self.resync(&resync),
+            LiveMessage::Resync(resync) => {
+                self.heard.resync(&resync, Instant::now());
+                self.resync(&resync)
+            }
             LiveMessage::Wake => Vec::new(),
         }
     }
@@ -50,7 +66,15 @@ impl Registry {
         }
     }
 
-    pub(super) fn register(&mut self, id: Uuid, stream: Registered) {
+    pub(super) fn register(&mut self, id: Uuid, stream: Registered, read_age: Option<Duration>) {
+        // One lock covers this and `dispatch`, so nothing falls between the replay and delivery.
+        if let Some(age) = read_age {
+            let missed = self.heard.since(&stream.scopes, age, Instant::now());
+            stream.mailbox.edit(|queue| match missed {
+                Some(hints) => queue.hints(&hints),
+                None => queue.resync(&Resync::All),
+            });
+        }
         for scope in &stream.scopes {
             self.by_scope.entry(*scope).or_default().insert(id);
         }

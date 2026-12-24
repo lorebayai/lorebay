@@ -5,10 +5,7 @@ import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { readAllSpaces } from "../../server/frame";
-import {
-  personalFrameMode,
-  visibleModeEntries,
-} from "../../server/frame-counts";
+import { modeShows } from "../../server/frame-counts";
 import { readAllPeople } from "../../server/people-data";
 import { getViewer } from "../../server/session";
 import { requestLocale } from "../../server/request-locale";
@@ -56,13 +53,8 @@ export async function GET(request: Request): Promise<Response> {
     if (!isReleased(requiredSurface, new Set(discovery.surfaces)))
       return emptyResponse(404);
     const record = await call(getNamespace, { namespace: namespace.data });
-    const mode = personalFrameMode(
-      discovery,
-      { ...record, permissions: new Set(record.permissions) },
-      (await requestLocale(request.headers)) ?? "en",
-    );
-    const visible = visibleModeEntries(mode);
-    if (visible && !visible.includes(requiredSurface))
+    const locale = await requestLocale(request.headers);
+    if (!modeShows(discovery, record, locale, requiredSurface))
       return emptyResponse(404);
     if (registryScope && record.kind === "personal") return emptyResponse(404);
     if (registryScope && !record.permissions.includes("manage_agents"))

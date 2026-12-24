@@ -10,14 +10,16 @@ use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use self::heard::Heard;
 use self::presence::Announcements;
 use self::registry::{Registered, Registry};
 use self::worker::{Worker, wait_until};
 use crate::DisplayRevisions;
 use crate::revisions::poll;
 use crate::stream::{Mailbox, SWITCHER_LIMIT};
-use crate::{EndReason, LiveStream, PageScope, ScopeCheck, StreamPresence, StreamScopes};
+use crate::{Config, EndReason, LiveStream, PageScope, ScopeCheck, StreamPresence, StreamScopes};
 
+mod heard;
 mod presence;
 pub(crate) mod registry;
 mod worker;
@@ -36,6 +38,15 @@ impl Hub {
         wake: EventWake,
         stop: CancellationToken,
     ) -> Result<Self> {
+        Self::subscribe(bus, wake, stop, &Config::default()).await
+    }
+
+    async fn subscribe(
+        bus: Arc<dyn LiveBus>,
+        wake: EventWake,
+        stop: CancellationToken,
+        config: &Config,
+    ) -> Result<Self> {
         let messages = tokio::select! {
             biased;
             () = stop.cancelled() => bail!("live Hub startup cancelled before the bus subscription was ready"),
@@ -43,7 +54,7 @@ impl Hub {
         };
         let state = Arc::new(State {
             bus,
-            registry: Mutex::default(),
+            registry: Mutex::new(Registry::new(Heard::new(config, Instant::now()))),
             stop: stop.child_token(),
         });
         tokio::spawn(listen(
@@ -56,13 +67,16 @@ impl Hub {
     }
 
     /// Starts a hub that checks its streams' account revisions every five seconds.
+    /// Refuses the replay settings `Config::validate` refuses.
     pub async fn start_with_revisions(
         bus: Arc<dyn LiveBus>,
         wake: EventWake,
         stop: CancellationToken,
         revisions: Arc<dyn DisplayRevisions>,
+        config: &Config,
     ) -> Result<Self> {
-        let hub = Self::start(bus, wake, stop).await?;
+        config.validate()?;
+        let hub = Self::subscribe(bus, wake, stop, config).await?;
         tokio::spawn(poll(
             Arc::downgrade(&hub.state),
             hub.state.stop.clone(),
@@ -93,6 +107,7 @@ impl Hub {
                     mailbox: mailbox.clone(),
                     account: scopes.account_id,
                 },
+                scopes.read_age,
             )
         });
         let lifetime = Lifetime {

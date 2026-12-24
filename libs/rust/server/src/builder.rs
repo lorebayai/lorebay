@@ -26,7 +26,7 @@ use lorebay_core::{
     export_location_owners, export_purge_functions, file_location_owners, file_purge_functions,
     home_purge_functions, log_jobs, moment_fact_purge_functions, personal_context_purge_function,
     pin_purge_functions, record_deletion_purge_functions, register_positions,
-    render_job_location_owners, render_job_purge_functions,
+    render_job_location_owners, render_job_purge_functions, space_layout_purge_functions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -702,6 +702,7 @@ impl ServerBuilder {
                 comment_purge_functions(),
                 pin_purge_functions(),
                 home_purge_functions(),
+                space_layout_purge_functions(),
                 render_job_purge_functions(),
                 preview_grant_purge_functions(),
                 file_purge_functions(entitlements.clone(), events),
@@ -771,8 +772,9 @@ impl ServerBuilder {
             .context("missing ErasureRegistry")?;
         self.build_jobs(blobs, &erasure, root.clone(), (&bus, &directory))?;
         let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
+        let revisions = Arc::new(database.clone());
         self.parts.insert(
-            Hub::start_with_revisions(bus, wake, hub_stop.clone(), Arc::new(database.clone()))
+            Hub::start_with_revisions(bus, wake, hub_stop.clone(), revisions, &self.config.live)
                 .await?,
         );
         Ok(erasure)
@@ -1069,6 +1071,7 @@ impl ServerBuilder {
         settings.check_findings_shown = self.config.core.check_findings_shown;
         settings.agent_activity_saved_every = self.config.core.agent_activity_saved_every;
         settings.kept_slugs_max = self.config.core.kept_slugs_max;
+        settings.exports_at_once = self.config.core.exports_at_once;
         settings.server_words = self
             .parts
             .get::<lorebay_core::ServerWords>()
