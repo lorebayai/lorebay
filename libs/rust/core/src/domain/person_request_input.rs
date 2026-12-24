@@ -385,7 +385,7 @@ impl PersonRequestError {
         match self {
             Self::Access(error) => error.message(),
             Self::AmbiguousKey => {
-                message!(messages, "core-request-invalid-query-ambiguous-request")
+                message!(messages, "request-invalid-query-ambiguous-request")
             }
             Self::BrowserOnly => message!(messages, "core-caller-browser-only-request-pick"),
             Self::Caller(error) => error.message(),

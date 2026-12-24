@@ -117,7 +117,7 @@ impl SpaceError {
                 message!(messages, "core-server-feature-unsupported-personal-spaces")
             }
             Self::Input(error) => error.message(),
-            Self::InvalidCursor => message!(messages, "core-request-invalid-cursor"),
+            Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidPageSize(error) => error.message(),
             Self::NotArchived => message!(messages, "space-not-archived"),
             Self::SlugTaken { slug, suggestion } => message!(

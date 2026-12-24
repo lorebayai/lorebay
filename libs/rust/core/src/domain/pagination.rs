@@ -34,7 +34,7 @@ impl PageSizeError {
 
     /// The field refusal's words.
     pub fn message(&self) -> Message {
-        message!(messages, "core-request-invalid-page-size")
+        message!(messages, "request-invalid-query-invalid-page-size")
     }
 }
 

@@ -403,13 +403,7 @@ impl From<lorebay_core::ExportError> for ApiProblem {
 
 impl From<SpaceError> for ApiProblem {
     fn from(error: SpaceError) -> Self {
-        let detail = match &error {
-            SpaceError::ArchiveConfirm(_)
-            | SpaceError::DeleteConfirm(_)
-            | SpaceError::NotArchived
-            | SpaceError::SlugTaken { .. } => error.message(),
-            _ => Message::default(),
-        };
+        let detail = error.message();
         match error {
             SpaceError::Access(error) => error.into(),
             SpaceError::ArchiveConfirm(preview) => {
@@ -444,12 +438,19 @@ impl From<SpaceError> for ApiProblem {
             SpaceError::Input(error) => error.into(),
             SpaceError::InvalidCursor => invalid_cursor().into(),
             SpaceError::InvalidPageSize(_) => invalid_limit().into(),
-            SpaceError::SlugTaken { ref suggestion, .. } => Problem::builder()
-                .code(SPACE_SLUG_TAKEN)
-                .detail(detail)
-                .suggestion(Some(suggestion.clone().into()))
-                .build()
-                .into(),
+            SpaceError::SlugTaken { ref suggestion, .. } => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the suggestion is a space slug, not a sentence"
+                )]
+                let suggestion = Message::verbatim(suggestion.clone());
+                Problem::builder()
+                    .code(SPACE_SLUG_TAKEN)
+                    .detail(detail)
+                    .suggestion(Some(suggestion))
+                    .build()
+                    .into()
+            }
             SpaceError::FeatureUnsupported => {
                 lorebay_http::feature_unsupported("personal_spaces").into()
             }

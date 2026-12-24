@@ -126,6 +126,8 @@ impl SpaceAccessError {
             Self::Tenant(error) => error.message(),
             Self::AgentJoinWaiting { .. }
             | Self::CommentRemovalRoleRequired { .. }
+            | Self::GoalDecisionOwnerRequired(_)
+            | Self::GoalDecisionPersonRequired(_)
             | Self::GoalEditOwnerRequired { .. }
             | Self::GoalOwnerRequired
             | Self::GoalPersonRequired { .. }

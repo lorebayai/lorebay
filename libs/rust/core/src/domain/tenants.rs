@@ -36,28 +36,32 @@ use super::tenant_input::{TENANT_SLUG_MAX_BYTES, TenantDetails, TenantInputError
 use super::time::now_millis;
 
 #[derive(Debug, Error)]
+#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum TenantError {
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("{}", self.message().english())]
     IdTaken,
     #[error(transparent)]
     Input(#[from] TenantInputError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("{}", self.message().english())]
     NotFound,
-    #[error("{}", self.message().english())]
-    PersonalNamespace { name: String },
-    #[error("{}", self.message().english())]
-    PersonalNamespaceDeletion { name: String },
-    #[error("{}", self.message().english())]
-    SlugLimit { max: NonZeroU32, name: String },
-    #[error("{}", self.message().english())]
-    SlugTaken { suggestion: String },
+    PersonalNamespace {
+        name: String,
+    },
+    PersonalNamespaceDeletion {
+        name: String,
+    },
+    SlugLimit {
+        max: NonZeroU32,
+        name: String,
+    },
+    SlugTaken {
+        suggestion: String,
+    },
 }
 
 impl TenantError {
