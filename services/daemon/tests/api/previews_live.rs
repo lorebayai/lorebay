@@ -363,7 +363,7 @@ async fn assert_live_response(
             assert_eq!(body.as_ref(), SVG_BYTES, "{name}");
         }
         (false, _) => {
-            assert_eq!(headers["content-type"], "image/png", "{name}");
+            assert_eq!(headers["content-type"], "image/jpeg", "{name}");
             assert!(image::load_from_memory(&body).is_ok(), "{name}");
         }
     }
