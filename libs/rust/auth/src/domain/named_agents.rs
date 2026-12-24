@@ -37,6 +37,7 @@ use super::agent_session_start::discover_agent_caller;
 use super::agents::tool_base_name;
 use super::authorization::{AuthorizationDecision, validate_agent_name};
 use super::caller::VerifiedCaller;
+use super::plugin_offer;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
 use crate::AuthState;
@@ -300,6 +301,9 @@ pub struct NamedJoin {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugin_suggestion: Option<lorebay_core::PluginSuggestion>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -541,6 +545,7 @@ pub async fn join_space(
         new_agent,
         session: session.clone(),
     };
+    let suggestion_due = plugin_offer::suggestion_due(state, caller).await?;
     let (mut answer, org_role) = join_with_code(state, caller, (input, inferred), keyed)
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
@@ -554,6 +559,7 @@ pub async fn join_space(
     attach_join_part5(state, caller, org_role, session.as_deref(), &mut answer)
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
+    answer.plugin_suggestion = plugin_offer::suggestion_for(state, &answer, suggestion_due);
     answer.notice = join_notice(&mut answer, notice);
     Ok(answer)
 }

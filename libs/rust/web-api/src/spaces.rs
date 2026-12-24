@@ -9,8 +9,8 @@ use lorebay_core::{
     write_once,
 };
 use lorebay_core::{
-    ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NewSpace, OpenSpace, Space,
-    SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview, SpaceRole, SpaceRoleCap,
+    ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NewSpace, OpenSpace, PLUGIN_TOOL,
+    Space, SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview, SpaceRole, SpaceRoleCap,
     SpaceView, SpaceVisibility, TaskKeyword, change_space, create_space_as_owner_in,
     get_space_with_reach, join_space_as_owner_in, list_spaces_filtered, read_space,
     resolve_reach_space,
@@ -464,6 +464,8 @@ pub(crate) struct JoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
+    /// The request a person copies into Claude Code, while Lorebay suggests the plugin there.
+    plugin_request: Option<String>,
 }
 
 impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
@@ -476,6 +478,7 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
             connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
             connected_tool: prompt.connected_tool,
+            plugin_request: None,
         }
     }
 }
@@ -503,24 +506,32 @@ pub(crate) async fn join_prompt<S: WebApiState>(
         .live_agent_tools(&caller.tenant_id, caller.person_id())
         .await
         .map_err(|error| ApiProblem::internal(error.as_ref()))?;
-    Ok(Json(
-        lorebay_core::get_space_join_prompt_for_tool(
-            state.library(),
-            &caller,
-            &path.space,
-            JoinPromptRequest::builder()
-                .tool(query.tool.as_deref())
-                .connect_step(if query.connect_step {
-                    ConnectStep::Always
-                } else {
-                    ConnectStep::UnlessLive
-                })
-                .build(),
-            &live_tools,
-        )
-        .await?
-        .into(),
-    ))
+    let mut prompt: JoinPromptResponse = lorebay_core::get_space_join_prompt_for_tool(
+        state.library(),
+        &caller,
+        &path.space,
+        JoinPromptRequest::builder()
+            .tool(query.tool.as_deref())
+            .connect_step(if query.connect_step {
+                ConnectStep::Always
+            } else {
+                ConnectStep::UnlessLive
+            })
+            .build(),
+        &live_tools,
+    )
+    .await?
+    .into();
+    if prompt.connected_tool.as_deref() == Some(PLUGIN_TOOL)
+        && state
+            .plugin_suggested(&caller.tenant_id, caller.person_id())
+            .await
+            .map_err(|error| ApiProblem::internal(error.as_ref()))?
+    {
+        let source_ref = &state.library().settings().source_ref;
+        prompt.plugin_request = Some(lorebay_core::plugin_request(source_ref));
+    }
+    Ok(Json(prompt))
 }
 
 #[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path)),responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=WriteResult<JoinPromptResponse>)))]

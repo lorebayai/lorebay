@@ -10,7 +10,7 @@ pub const JOIN_PROMPT_TOOLS: [&str; 7] = [
     "other",
 ];
 
-const PLUGIN_REPOSITORY: &str = "https://github.com/lorebayai/lorebay";
+pub(super) const PLUGIN_REPOSITORY: &str = "https://github.com/lorebayai/lorebay";
 
 /// Everything a pasted message holds is a slug, an address or a code: other people's free text
 /// could tell the agent what to do.

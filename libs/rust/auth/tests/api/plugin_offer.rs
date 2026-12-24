@@ -1,0 +1,153 @@
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use axum::http::{Method, StatusCode};
+use lorebay_auth::AuthState;
+use lorebay_core::SpaceJoinPrompt;
+use serde_json::{Value, json};
+
+use super::helpers::{
+    AuthHarness, auth_json, cli_sign_in, past_org_id, token, token_sid, with_database,
+};
+use super::named_agents::{
+    agent_org, connection_history, declared_connection, join, seed_org_admin, team_prompt,
+};
+use super::tokens::token_caller;
+
+#[tokio::test]
+async fn join_space_suggests_plugin_when_claude_code_first_joins() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = claude_code(&auth, &alice).await?;
+
+        let joined = join_team(&auth, &tool, &prompt).await?;
+
+        let source_ref = &auth.library.settings().source_ref;
+        assert_eq!(
+            joined["plugin_suggestion"]["command"],
+            format!(
+                "claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#{source_ref}"
+            )
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn join_space_suggests_no_plugin_when_claude_code_was_connected_before() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        claude_code(&auth, &alice).await?;
+        harness.clock.set(auth.clock.now() + Duration::from_secs(1));
+        let second = claude_code(&auth, &alice).await?;
+
+        let joined = join_team(&auth, &second, &prompt).await?;
+
+        assert_eq!(joined.get("plugin_suggestion"), None);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn join_space_suggests_no_plugin_beside_second_organization() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let (first, other) = (past_org_id(1), past_org_id(2));
+        harness.create_org(first, "org-a").await?;
+        harness.create_org(other, "org-b").await?;
+        let (auth, _) = harness.apply_org(first, "org-a", &["alice"]).await?;
+        let (elsewhere, _) = harness.apply_org(other, "org-b", &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = claude_code(&auth, &alice).await?;
+        harness.clock.set(auth.clock.now() + Duration::from_secs(1));
+        claude_code(&elsewhere, &cli_sign_in(&elsewhere, "alice").await?).await?;
+
+        let joined = join_team(&auth, &tool, &prompt).await?;
+
+        assert_eq!(joined.get("plugin_suggestion"), None);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn get_sign_in_holds_plugin_request_for_sponsor_alone() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let manager = token_caller(&auth, token(&alice)?, "org-a").await?;
+        seed_org_admin(&harness, &manager.person_id).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = claude_code(&auth, &bob).await?;
+        join_team(&auth, &tool, &prompt).await?;
+        let sid = token_sid(&tool)?;
+
+        let own = connection_history(&auth, &bob, sid).await?;
+        let managers = connection_history(&auth, &alice, sid).await?;
+
+        assert!(own["plugin_request"].is_string());
+        assert_eq!(managers.get("plugin_request"), None);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn plugin_request_is_withdrawn_once_plugin_asks_to_renew_claims() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = claude_code(&auth, &alice).await?;
+        join_team(&auth, &tool, &prompt).await?;
+        assert!(join_prompt_suggests(&auth, &alice).await?);
+
+        auth_json(
+            &auth,
+            (
+                Method::POST,
+                "/namespaces/org-a/sign-ins/current/renewal-token",
+            ),
+            json!({}),
+            Some(token(&tool)?),
+            StatusCode::OK,
+        )
+        .await?;
+
+        let sign_in = connection_history(&auth, &alice, token_sid(&tool)?).await?;
+        assert_eq!(sign_in.get("plugin_request"), None);
+        assert!(!join_prompt_suggests(&auth, &alice).await?);
+        Ok(())
+    })
+    .await
+}
+
+async fn claude_code(auth: &AuthState, person: &Value) -> Result<Value> {
+    declared_connection(auth, token(person)?, "Claude Code", "claude-code").await
+}
+
+async fn join_team(auth: &AuthState, tool: &Value, prompt: &SpaceJoinPrompt) -> Result<Value> {
+    let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+    join(auth, token(tool)?, target, "Alpha", StatusCode::OK).await
+}
+
+async fn join_prompt_suggests(auth: &AuthState, person: &Value) -> Result<bool> {
+    let caller = token_caller(auth, token(person)?, "org-a").await?;
+    lorebay_auth::plugin_suggested(
+        &auth.database,
+        &caller.tenant_id,
+        caller.person_id.as_str(),
+        auth.clock.now(),
+        auth.agent_timers.unused,
+    )
+    .await
+    .context("join prompt check")
+}

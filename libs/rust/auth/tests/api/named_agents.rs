@@ -1234,7 +1234,10 @@ async fn store_agent_name(harness: &AuthHarness, agent: &str, name: &str) -> Res
     Ok(())
 }
 
-async fn agent_org(db: &TestDatabase, people: &[&str]) -> Result<(AuthHarness, AuthState, Parts)> {
+pub(super) async fn agent_org(
+    db: &TestDatabase,
+    people: &[&str],
+) -> Result<(AuthHarness, AuthState, Parts)> {
     let harness = AuthHarness::new(db).await?;
     let org = past_org_id(1);
     harness.create_org(org, "org-a").await?;
@@ -1242,7 +1245,7 @@ async fn agent_org(db: &TestDatabase, people: &[&str]) -> Result<(AuthHarness, A
     Ok((harness, auth, parts))
 }
 
-async fn team_prompt(auth: &AuthState, person: &Value) -> Result<SpaceJoinPrompt> {
+pub(super) async fn team_prompt(auth: &AuthState, person: &Value) -> Result<SpaceJoinPrompt> {
     let owner = token_caller(auth, token(person)?, "org-a").await?;
     let team =
         create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
@@ -4177,7 +4180,7 @@ async fn vendor_continuations(
     Ok(())
 }
 
-async fn declared_connection(
+pub(super) async fn declared_connection(
     auth: &lorebay_auth::AuthState,
     bearer: &str,
     name: &str,

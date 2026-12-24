@@ -100,6 +100,20 @@ impl WebApiState for AppState {
         })
     }
 
+    fn plugin_suggested<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        person_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(lorebay_auth::plugin_suggested(
+            &self.web_api.database,
+            tenant_id,
+            person_id,
+            self.web_api.clock.now(),
+            self.web_api.agent_timers.unused,
+        ))
+    }
+
     fn create_space_as_agent<'a>(
         &'a self,
         caller: &'a Caller,
