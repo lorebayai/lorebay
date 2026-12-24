@@ -218,14 +218,14 @@ async function readMembers(context: OverviewContext) {
 async function readResults(context: OverviewContext) {
   const { namespace, space, webBase } = context;
   const timeZone = await readFrameTimeZone();
-  const { items } = await call(listNamespaceResults, {
+  const { items, next_cursor } = await call(listNamespaceResults, {
     namespace,
     view: "results",
     space_id: space.id,
     // For me first orders only what this read returns.
     limit: 100,
   });
-  return items.flatMap((result): LatestResult | never[] => {
+  const rows = items.flatMap((result): LatestResult | never[] => {
     const [file] = result.files;
     if (!file) return [];
     const delivered = age(context, result.delivered_at);
@@ -266,6 +266,7 @@ async function readResults(context: OverviewContext) {
       deliveredOn: calendarDayInZone(result.delivered_at, timeZone),
     };
   });
+  return { rows, complete: !next_cursor };
 }
 
 async function readSeen({

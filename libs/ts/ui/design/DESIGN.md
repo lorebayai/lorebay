@@ -1275,7 +1275,9 @@ here.
   scope has deliveries in those 30 days and no current cards. Result links
   show the file preview and facts, agent and age, review state and goal.
   Order by newest delivery, what waits on the reader first, or Space name.
-  Declined and canceled work is left out.
+  Declined and canceled work is left out. When the results are only part of
+  what was delivered, say "At least" that many to review and that many on the
+  reader, and never that nothing waits on them.
   The empty sheet shows a dashed Deck, Sheet and Link marked “Sample” beside
   “No results yet.”
 - **To review.** S shows up to three previews in a keyboard-scrollable

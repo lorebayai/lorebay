@@ -322,7 +322,8 @@ export function OverviewClient(props: OverviewClientProps) {
       content: {
         type: "results",
         data: {
-          results: answers.results ?? [],
+          results: answers.results?.rows ?? [],
+          atLeast: answers.results && !answers.results.complete,
           today,
           arrivals: false,
           readerId: viewer.id,

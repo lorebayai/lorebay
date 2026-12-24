@@ -202,6 +202,7 @@ export type OverviewBody =
         | "historicalArrivals"
         | "arrivals"
         | "today"
+        | "atLeast"
         | "readerId"
         | "spaceId"
         | "state"

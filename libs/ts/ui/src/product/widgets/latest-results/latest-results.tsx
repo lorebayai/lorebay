@@ -122,6 +122,8 @@ export type LatestResultsProps = Omit<
   historicalArrivals?: readonly LatestResultsHistoricalArrival[];
   /** Local calendar date as YYYY-MM-DD in the reporting time zone. */
   today: string;
+  /** `results` is only part of what was delivered, so its counts are lower bounds. */
+  atLeast?: boolean;
   readerId: string;
   /** Omit for Home. Space context always stays within this space. */
   spaceId?: string;
@@ -291,6 +293,14 @@ export function Arrivals({ points }: { points: readonly BarSeriesPoint[] }) {
   );
 }
 
+function waitingOnYou(count: number, atLeast?: boolean) {
+  // What a partial list leaves out may still wait on the reader.
+  if (count === 0) return atLeast ? null : "Nothing waits on you.";
+  const word = countWords[count] ?? number.format(count);
+  const some = atLeast ? `At least ${word.toLowerCase()}` : word;
+  return `${some} wait${count === 1 ? "s" : ""} on you.`;
+}
+
 export function LatestResultsSample() {
   return (
     <span className={styles.sample}>
@@ -309,6 +319,7 @@ export function LatestResults({
   delivered = results,
   historicalArrivals = [],
   today,
+  atLeast,
   readerId,
   spaceId,
   scopeIds,
@@ -493,12 +504,9 @@ export function LatestResults({
       {ready && variant !== "cover-shelf" && (
         <>
           <p className={styles.lead} dir="auto">
+            {atLeast && "At least "}
             {number.format(reviewCount)} to review.{" "}
-            <span>
-              {myCount === 0
-                ? "Nothing waits on you."
-                : `${countWords[myCount] ?? number.format(myCount)} wait${myCount === 1 ? "s" : ""} on you.`}
-            </span>
+            <span>{waitingOnYou(myCount, atLeast)}</span>
           </p>
           <div className={isLarge ? styles.large : undefined}>
             {hasCards && (
