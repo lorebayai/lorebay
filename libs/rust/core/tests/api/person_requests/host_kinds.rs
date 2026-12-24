@@ -996,13 +996,23 @@ async fn names_decider(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let bob = person(fixture, "bob").await?;
     let (state, _) = registered_people(fixture, None);
-    let id = ask_outside(&state, &fixture.agent, &bob).await?;
-    let error = approve_outside(&state, &fixture.agent, &id)
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("Only bob can approve it"), "{error}");
-    assert!(error.contains(&format!("&request={id}.")), "{error}");
+    for (to, code, words) in [
+        (&bob, "request.not_decider", "bob approves it at"),
+        (
+            &fixture.person,
+            "request.relay_not_allowed",
+            "Only alice can approve it",
+        ),
+    ] {
+        let id = ask_outside(&state, &fixture.agent, to).await?;
+        let error = approve_outside(&state, &fixture.agent, &id)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), code);
+        let error = error.to_string();
+        assert!(error.contains(words), "{error}");
+        assert!(error.contains(&format!("&request={id}.")), "{error}");
+    }
     Ok(())
 }
 

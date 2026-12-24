@@ -1224,8 +1224,7 @@ async fn decide(
     };
     let hold = Box::pin(settle_or_take_back(write, &mut row, now, action)).await?;
     Box::pin(super::task_leases::reconcile_request(write, &row)).await?;
-    // No agent approves, whoever the request waits on, so the click test below answers each one.
-    if row.status == "pending" && !(caller.is_agent() && approves(&row, operation)) {
+    if row.status == "pending" {
         validate_decider(write, caller, &row, operation).await?;
     }
     open_request_spaces(write, &row, entry, Some(caller)).await?;
@@ -1266,6 +1265,9 @@ async fn decision_words(
     row: &space_person_request::Model,
     (operation, input): (WriteOperation, &mut RequestAnswer),
 ) -> Result<(Option<RelayContext>, Vec<String>), PersonRequestError> {
+    if operation == WriteOperation::AnswerRequest && row.kind == "approval" {
+        return Err(answered_approval(write, caller, row).await?);
+    }
     let quote = input.quote.take();
     // An agent's approve gets this far only for a closed request, which `check_state` answers.
     let relay = if caller.is_agent() && approves(row, operation) {
@@ -1274,9 +1276,6 @@ async fn decision_words(
         let act = (quote, relay_act(operation));
         relay_context(write, caller, RelayTarget::Request(row), act).await?
     };
-    if operation == WriteOperation::AnswerRequest && row.kind == "approval" {
-        return Err(answered_approval(write, caller, row).await?);
-    }
     let mut cleaner = TextSanitizer::new();
     clean_decision(row, operation, input, &mut cleaner)?;
     let mut removed = cleaner.into_removals();

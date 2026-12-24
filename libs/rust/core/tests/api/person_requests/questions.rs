@@ -1799,6 +1799,24 @@ pub(super) async fn hold_question(
     .await
 }
 
+#[tokio::test]
+async fn answer_request_says_where_approval_is_approved_when_agent_sends_no_quote() {
+    with_postgres(async |fixture| answers_approval(fixture).await).await;
+    with_sqlite(async |fixture, _| answers_approval(fixture).await).await;
+}
+
+async fn answers_approval(fixture: &Fixture) {
+    fixture.space().await;
+    let asked = approval(fixture, &fixture.agent, &fixture.person, None).await;
+    let id = asked.unwrap().request.details.id;
+    let sent = json!({"text":"Yes"});
+    let error = answer(fixture, &fixture.agent, &id, sent)
+        .await
+        .unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("This is an Approval"), "{error}");
+}
+
 pub(super) async fn approval(
     fixture: &Fixture,
     asker: &Caller,
