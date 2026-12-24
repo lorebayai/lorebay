@@ -139,11 +139,22 @@ function taskFilters(
 ): FilterField[] {
   const agents = new Map<string, string>();
   const reader = readerId ? { id: readerId } : undefined;
-  for (const { agent_id, agent_name, agent_sponsor, person_id, person: owner } of rows) {
+  for (const {
+    agent_id,
+    agent_name,
+    agent_sponsor,
+    person_id,
+    person: owner,
+  } of rows) {
     if (agent_id && agent_name) {
       agents.set(
         agent_id,
-        agentNameForReader(t, agent_name, agent_sponsor ?? { id: person_id, name: owner }, reader),
+        agentNameForReader(
+          t,
+          agent_name,
+          agent_sponsor ?? { id: person_id, name: owner },
+          reader,
+        ),
       );
     }
   }

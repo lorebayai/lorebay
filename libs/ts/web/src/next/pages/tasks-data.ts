@@ -162,7 +162,12 @@ function rowAgent(
     : (summary.planner_agent_sponsor ??
       (summary.planner ? { name: summary.planner } : undefined));
   const agent = bare
-    ? agentNameForReader(t, bare, sponsor, readerId ? { id: readerId } : undefined)
+    ? agentNameForReader(
+        t,
+        bare,
+        sponsor,
+        readerId ? { id: readerId } : undefined,
+      )
     : summary.person;
   return {
     agent,

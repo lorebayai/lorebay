@@ -1264,17 +1264,15 @@ export function projectTask(
         ]
       : []),
     ...(bareAgent ? [[agent, bareAgent] as [string, string]] : []),
-    ...checkpoints.map(
-      (checkpoint): [string, string] => [
-        agentNameForReader(
-          clock.t,
-          checkpoint.agent.name,
-          checkpoint.agent_sponsor,
-          reader ? { id: reader } : undefined,
-        ),
+    ...checkpoints.map((checkpoint): [string, string] => [
+      agentNameForReader(
+        clock.t,
         checkpoint.agent.name,
-      ],
-    ),
+        checkpoint.agent_sponsor,
+        reader ? { id: reader } : undefined,
+      ),
+      checkpoint.agent.name,
+    ]),
     ...subtaskAgents(task, clock.t, reader),
   ];
   const actors: Record<string, TaskActor> = Object.fromEntries(

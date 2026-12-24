@@ -66,11 +66,7 @@ export function standingVerdict(
 }
 
 /** The agent that has the task, or else the one that planned it. */
-export function latestAgent(
-  task: TaskSummary,
-  t?: Translate,
-  reader?: string,
-) {
+export function latestAgent(task: TaskSummary, t?: Translate, reader?: string) {
   const isHolder = task.agent_name !== null;
   const raw = isHolder ? task.agent_name : task.planner_agent_name;
   const sponsor = isHolder

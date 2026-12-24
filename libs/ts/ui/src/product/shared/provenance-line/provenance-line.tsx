@@ -28,13 +28,7 @@ export type ProvenanceLineProps = Omit<PartProps<"span">, "children"> & {
   segments: readonly ProvenanceSegment[];
 };
 
-function Segment({
-  segment,
-  t,
-}: {
-  segment: ProvenanceSegment;
-  t: Translate;
-}) {
+function Segment({ segment, t }: { segment: ProvenanceSegment; t: Translate }) {
   switch (segment.kind) {
     case "agent": {
       const keepYou = segment.forName === "you";
