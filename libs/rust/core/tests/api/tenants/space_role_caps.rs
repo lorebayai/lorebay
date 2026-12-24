@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use lorebay_core::{
-    AgentIdentity, Caller, CreatedTask, NewSpace, OrgRole, PageOptions, PeopleListOptions,
+    AgentIdentity, Caller, CreatedTask, Event, NewSpace, OrgRole, PageOptions, PeopleListOptions,
     PersonDetails, Position, RemovalConfirmation, SpaceChanges, SpaceMemberFilters,
     SpaceMemberKind, SpaceRole, SpaceRoleCapError, SpaceRoleCapInput, SpaceRoleCapResult,
     SpaceRoleCaps, TaskState, TenantKind, add_person, add_space_member, archive_space,
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
-use super::super::helpers::{Gates, RefuseRead};
+use super::super::helpers::{Gates, RefuseRead, change_space_member_role, wait_for_events};
 use super::super::isolation::other_tenant;
 use super::{Fixture, SPACE, page, with_postgres, with_sqlite};
 
@@ -23,6 +23,12 @@ use super::{Fixture, SPACE, page, with_postgres, with_sqlite};
 async fn change_space_role_cap_lowers_authorization_and_lifting_restores_it() {
     with_postgres(async |fixture| lowers_and_restores(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| lowers_and_restores(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn change_space_member_role_tells_a_capped_viewer_nothing_new() {
+    with_postgres(async |fixture| capped_viewer_told_once(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| capped_viewer_told_once(fixture).await.unwrap()).await;
 }
 
 #[tokio::test]
@@ -582,6 +588,31 @@ async fn space_with_admin(fixture: &Fixture) -> anyhow::Result<Caller> {
         person_id,
         ..fixture.person.clone()
     })
+}
+
+async fn capped_viewer_told_once(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = member(fixture, "bob", "Bob Lange", SpaceRole::Contributor).await?;
+    set_cap_on(fixture, &bob, Some(SpaceRole::Viewer), true).await?;
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Admin,
+    )
+    .await?;
+
+    let changed = |event: &Event| event.kind == "member.changed";
+    let events = wait_for_events(&fixture.database, 2, changed).await?;
+    let told: Vec<_> = events
+        .iter()
+        .filter(|event| changed(event))
+        .map(|event| event.recipients.clone())
+        .collect();
+
+    assert_eq!(told, [vec![Uuid::parse_str(&bob)?], Vec::new()]);
+    Ok(())
 }
 
 /// Adds a person to the org and the space, and returns their ID.

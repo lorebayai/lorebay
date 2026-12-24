@@ -10,6 +10,9 @@
     "contributor": "Contributor",
     "viewer": "Viewer"
   },
+  "getStarted": {
+    "dismissFailed": "Couldn't dismiss Get started. Try again."
+  },
   "overview": {
     "seeAllInFeed": "See all in Feed"
   },

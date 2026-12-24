@@ -12,7 +12,7 @@ use lorebay_core::{
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::core_types;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind};
-use serde_json::{Value, json};
+use serde_json::json;
 use uuid::Uuid;
 
 use super::erasure::{erasure, tombstone};
@@ -32,21 +32,35 @@ async fn list_inbox_new_work_holds_finished_task_until_its_results_are_marked_re
         deliver_to_alice(db, &harness, 2).await?;
         let (_, listed) = harness.get_uri(NEW_WORK, "password:alice").await?;
         let (_, counted) = harness.get("team", "password:alice").await?;
-        let (_, all) = harness
-            .get_uri("/namespaces/team/inbox", "password:alice")
-            .await?;
-
         let task = json!({"task": ready});
         let (status, marked) = harness.mark_read("team", "password:alice", &task).await?;
 
         assert_eq!(listed["total"], 1, "{listed}");
         assert_eq!(listed["items"][0]["record_id"], ready);
         assert_eq!(listed["items"][0]["record_title"], "Ship it", "{listed}");
-        assert_eq!(all["items"][0]["record_title"], Value::Null, "{all}");
         assert_eq!(counted["new_work"], 1, "{counted}");
         assert_eq!((status, &marked["marked"]), (StatusCode::OK, &json!(1)));
         let (_, after) = harness.get_uri(NEW_WORK, "password:alice").await?;
         assert_eq!(after["total"], 0, "{after}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn list_inbox_names_task_of_update_outside_new_work() -> Result<()> {
+    with_database(async |db| {
+        let harness = InboxHarness::new(db).await?;
+        harness.space("alice").await?;
+        let review = ReviewerRef::Id(harness.person.to_string());
+        finished_task(&harness, "alice", Some(review)).await?;
+        deliver_to_alice(db, &harness, 1).await?;
+
+        let (_, all) = harness
+            .get_uri("/namespaces/team/inbox", "password:alice")
+            .await?;
+
+        assert_eq!(all["items"][0]["record_title"], "Ship it", "{all}");
         Ok(())
     })
     .await
