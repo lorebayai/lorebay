@@ -3,9 +3,7 @@
 Lorebay's plugin and agent skill (`lorebay/`) teach coding agents to record
 work, files, evidence, reviews and proposals in a Lorebay space. It targets
 Claude Code 2.1.347 or Codex 0.177.4 (or newer), and
-[Antigravity](../docs/antigravity.md), with Python 3.11+ on `PATH`. In Claude
-Code and Codex its hooks are `SessionStart`, `UserPromptSubmit` (arrivals,
-commands), `PreToolUse`, `PostToolUse` (renewal, choices) and `Stop`.
+[Antigravity](../docs/antigravity.md), with Python 3.11+ on `PATH`.
 
 ## Usage
 
@@ -70,26 +68,28 @@ server live in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
 `$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit
 the repo entry unless overridden. Use `/lorebay:status`, `/lorebay:choose`,
 `/lorebay:clear-choice` (`$lorebay:…` in Codex; `--folder` for one folder);
-`choices.json` is editable. `UserPromptSubmit` adds unread session arrivals
-(`Arrived`). `PreToolUse` adds `session_id` (and bound `agent_id` when unset)
-to Lorebay tool calls (in Claude Code's auto mode a script's call is denied
-with the values to pass, except sign-in tools); `PostToolUse` renews held task
-leases every 5 minutes without blocking. `Stop` holds uncheckpointed working
-tasks once per task every 30 minutes (passes if unreachable); toggle per repo
-with `/lorebay:stop-reminder [on|off]` (`$lorebay:…` in Codex). `SessionStart`
-and Lorebay tool calls mint a renewal-only token in
-`${CLAUDE_PLUGIN_DATA}/renewal.json` (fallback
-`$CLAUDE_CONFIG_DIR/lorebay-renewal.json`) or `$CODEX_HOME/lorebay-renewal.json`
-so claims renew past the 15-minute token.
+`choices.json` is editable.
+
+The plugin's hooks run one Python script, which also runs `git` and background
+claim renewals. No hook approves a tool call. Hooks read Lorebay's access token
+where the tool keeps its sign-ins (`.credentials.json` or the macOS Keychain)
+and call your server with it. `SessionStart` loads the session's context and
+hands the CLI in its shells the agent's sign-in to run as the agent (in Codex
+from the first prompt). `UserPromptSubmit` adds arrivals (`Arrived`) and answers
+the commands above. `PreToolUse` adds `session_id` and any bound `agent_id` to
+Lorebay calls, but not in Codex or in Claude Code's auto mode, where the skill
+has the agent pass them (an auto-mode script's call without them is refused with
+the values to pass). `PostToolUse` saves choices and renews held claims every 5
+minutes without blocking. `Stop` holds a working task with no checkpoint once
+every 30 minutes, unless unreachable (`/lorebay:stop-reminder [on|off]` per
+repo). `SessionStart` and Lorebay calls mint a renewal-only token beside
+`choices.json`, so claims outlive the 15-minute token.
 
 `lorebay agent list` gives stable IDs; `agent disconnect <agent-id>` ends an
 agent and `agent disconnect-sign-in <sign-in-id>` ends a connection. When
 disconnected or unauthorized, reconnect via Claude Code's MCP menu or
 `codex mcp login lorebay` and complete consent. After a new connection, the
 agent calls `join_space` again and its sponsor adds the tool.
-
-In Claude Code and Codex shells, `SessionStart` hands the CLI the agent's
-sign-in so it runs as the agent (in Codex from the first prompt).
 
 ## Configuration
 
