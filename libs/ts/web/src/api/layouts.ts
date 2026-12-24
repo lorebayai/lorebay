@@ -43,7 +43,7 @@ export const changeSpaceLayout = endpoint({
       }),
     ),
   }),
-  answer: z.object({ result: layout }),
+  answer: layout.extend({ outcome: z.literal("done") }),
   surface: "overview",
   caller: "web_session",
 });

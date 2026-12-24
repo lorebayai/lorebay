@@ -73,10 +73,9 @@ export async function saveLayoutAction(
   const answer = await actionAnswer<Saved>(async () => {
     await ensureReleased("overview");
     try {
-      const { result } = await call(changeSpaceLayout, save, {
-        idempotencyKey,
-      });
-      return { layout: result };
+      return {
+        layout: await call(changeSpaceLayout, save, { idempotencyKey }),
+      };
     } catch (error) {
       if (!(error instanceof WebApiError) || error.code !== "layout.changed")
         throw error;
