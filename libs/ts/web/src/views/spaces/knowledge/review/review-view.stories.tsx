@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { userEvent, waitFor, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { KnowledgeStory } from "../../../../sample/knowledge-story";
 
 const meta = {
@@ -209,6 +209,16 @@ export const ReviewStalePhone: Story = {
 export const ReviewRevised: Story = {
   ...story("review-revised"),
   name: "Review · changed since opened",
+  async play({ canvasElement }) {
+    const page = inPage(canvasElement);
+    const approve = await page.findByRole("button", { name: "Approve" });
+    // Time for the watch on the text's ends to report what is on screen.
+    await new Promise((done) => setTimeout(done, 300));
+    await expect(approve).toBeDisabled();
+    const details = await page.findByRole("button", { name: "Details" });
+    details.scrollIntoView({ block: "center" });
+    await waitFor(() => expect(approve).toBeEnabled());
+  },
 };
 export const ReviewRevisedPhone: Story = {
   ...story("review-revised", true),

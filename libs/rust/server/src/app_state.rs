@@ -53,7 +53,7 @@ impl AppState {
             catalogs: parts
                 .get::<Arc<Catalogs>>()
                 .context("missing message catalogs")?,
-            accept_language_entries: config.http.accept_language_entries,
+            accept_language_entries: config.http.accept_language_entries(),
         })
     }
 

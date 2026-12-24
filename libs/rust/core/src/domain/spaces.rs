@@ -1943,6 +1943,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | WriteOperation::DropGoal
         | WriteOperation::ReopenGoal => Ok(RepeatAccess::GoalOwner),
         WriteOperation::AddFinding
+        | WriteOperation::AddRound
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::JoinGoal
         | PursueGoal

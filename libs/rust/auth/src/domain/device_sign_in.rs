@@ -192,9 +192,9 @@ pub(crate) async fn request_device_code(
             tenant_id: Set(None),
             created_at: Set(stored_time(now)?),
             expires_at: Set(stored_time(
-                now + state.config.device_request_lifetime_seconds as i64 * MILLIS_PER_SECOND,
+                now + state.settings.device_request_lifetime.as_secs() as i64 * MILLIS_PER_SECOND,
             )?),
-            poll_interval_seconds: Set(state.config.device_poll_interval_seconds as i64),
+            poll_interval_seconds: Set(state.settings.device_poll_interval.as_secs() as i64),
             fresh_challenge: Set(None),
             ..Default::default()
         },

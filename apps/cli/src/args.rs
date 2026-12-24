@@ -5,13 +5,14 @@ use lorebay_types::parse_file_version;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-pub(crate) const JOIN_PROMPT_TOOLS: [&str; 7] = [
+pub(crate) const JOIN_PROMPT_TOOLS: [&str; 8] = [
     "claude-app",
     "claude-code",
     "codex",
     "cursor",
     "copilot-cli",
     "gemini-cli",
+    "antigravity",
     "other",
 ];
 
@@ -204,6 +205,8 @@ pub(crate) enum GoalCommand {
     },
     /// Reopen a dropped or achieved goal.
     Reopen(GoalReference),
+    /// Record one pursuit round on a goal.
+    Round(GoalRound),
     /// Set a goal with its checks and deadline.
     Set(GoalSet),
     /// Read a goal at its current or selected terms version.
@@ -274,6 +277,21 @@ pub(crate) struct GoalChange {
     pub evidence: Vec<String>,
     #[arg(long, help = "Check key or ID to remove; repeat for more checks")]
     pub remove: Vec<String>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalRound {
+    #[command(flatten)]
+    pub target: GoalReference,
+    #[arg(long, help = "One-line summary of what this round did")]
+    pub headline: String,
+    #[arg(
+        long,
+        value_name = "PATH|-",
+        help = "JSON file with decisions, found, findings and used, or - for stdin"
+    )]
+    pub body_file: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]
@@ -1332,6 +1350,20 @@ pub(crate) enum NamespaceCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum PersonCommand {
+    /// Add a person to the org.
+    Add {
+        #[arg(help = "The person's name")]
+        name: String,
+        #[arg(
+            long,
+            value_name = "ID",
+            conflicts_with = "username",
+            help = "The person's ID or username"
+        )]
+        id: Option<String>,
+        #[arg(long, help = "Username for a new account")]
+        username: Option<String>,
+    },
     /// Change a person's name or org role.
     #[command(group(ArgGroup::new("person_changes").required(true).multiple(true).args(["name", "role"])))]
     Change {

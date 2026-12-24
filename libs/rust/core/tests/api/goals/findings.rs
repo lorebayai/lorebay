@@ -20,7 +20,7 @@ const EVIDENCE: &str = "https://ci.example.com/runs/4821";
 /// A space where Quill works for Sam, beside Dana and Ana.
 pub(super) struct Team {
     pub(super) state: LibraryState,
-    clock: Arc<StepClock>,
+    pub(super) clock: Arc<StepClock>,
     pub(super) ana: Caller,
     pub(super) dana: Caller,
     pub(super) quill: Caller,
