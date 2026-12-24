@@ -1,13 +1,20 @@
 use std::time::Duration;
 
 use axum::Router;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use http::StatusCode;
-use http::header::{CONTENT_TYPE, RETRY_AFTER};
+use http::header::{ACCEPT_LANGUAGE, CONTENT_LANGUAGE, CONTENT_TYPE, RETRY_AFTER, VARY};
+use http::{HeaderValue, StatusCode};
 use lorebay_http::{
-    ProblemResponse, ProblemSettings, apply_problems, malformed, payload_too_large, server_timeout,
-    too_many_uploads,
+    AUTH_UNAUTHORIZED, CALLER_ACCOUNT_DELETED, CALLER_BROWSER_ONLY, CLI_SIGN_IN_ENDED,
+    IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, MESSAGES,
+    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, ProblemSettings, REQUEST_TIMEOUT,
+    REQUEST_TOO_MANY_UPLOADS, SERVER_FEATURE_UNSUPPORTED, SERVER_INTERNAL, SERVER_TIMEOUT,
+    SESSION_ENDED, SESSION_FRESH_SIGN_IN_REQUIRED, VALIDATION_FAILED, VALIDATION_MALFORMED,
+    VALIDATION_METHOD_NOT_ALLOWED, VALIDATION_PAYLOAD_TOO_LARGE, VALIDATION_UNSUPPORTED_MEDIA_TYPE,
+    apply_problems, invalid_limit, malformed, payload_too_large, server_timeout, too_many_uploads,
 };
+use lorebay_messages::{Catalogs, Locale, Message};
 use lorebay_problem::{ErrorCode, ExitCodes, Problem};
 use serde_json::json;
 
@@ -114,7 +121,7 @@ async fn problem_rewrites_server_detail_when_code_metadata_differs() {
                 ProblemResponse::from(
                     Problem::builder()
                         .code(code)
-                        .detail("The handler's private detail")
+                        .detail(Message::verbatim("The handler's private detail"))
                         .build(),
                 )
             }),
@@ -225,6 +232,97 @@ async fn problem_displays_upload_limit_in_readable_units() {
                 "exit_code": 2
             })
         );
+    }
+}
+
+#[tokio::test]
+async fn refusal_follows_accept_language() {
+    let router = render(Router::new().route("/limit", get(|| async { invalid_limit() })));
+    let mut asked = request("/limit");
+    asked
+        .headers_mut()
+        .insert(ACCEPT_LANGUAGE, HeaderValue::from_static("qaa"));
+
+    let (_, headers, body) = call(router, asked).await;
+
+    assert_eq!(headers[CONTENT_LANGUAGE], "qaa");
+    assert_eq!(headers[VARY], "Accept-Language");
+    assert_eq!(body["title"], "[qaa] Validation failed");
+    assert_eq!(body["detail"], "[qaa] Send a limit from 1 to 100.");
+    assert_eq!(
+        body["errors"][0]["detail"],
+        "[qaa] Send a limit from 1 to 100."
+    );
+}
+
+#[tokio::test]
+async fn refusal_without_header_is_english() {
+    let router = render(Router::new().route("/limit", get(|| async { invalid_limit() })));
+
+    let (_, headers, body) = call(router, request("/limit")).await;
+
+    assert_eq!(headers[CONTENT_LANGUAGE], "en");
+    assert_eq!(headers[VARY], "Accept-Language");
+    assert_eq!(body["title"], "Validation failed");
+    assert_eq!(body["detail"], "Send a limit from 1 to 100.");
+}
+
+#[tokio::test]
+async fn notice_joins_refusal_once() {
+    for detail in [
+        "Sign in to continue.",
+        "You left Team. Sign in to continue.",
+    ] {
+        let router = render(Router::new().route(
+            "/noticed",
+            get(move || async move { noticed("You left Team.", detail) }),
+        ));
+
+        let (_, _, body) = call(router, request("/noticed")).await;
+
+        assert_eq!(body["detail"], "You left Team. Sign in to continue.");
+    }
+}
+
+fn noticed(notice: &str, detail: &str) -> Response {
+    let problem = Problem::builder()
+        .code(AUTH_UNAUTHORIZED)
+        .detail(Message::verbatim(detail))
+        .build();
+    let mut response = ProblemResponse::from(problem).into_response();
+    let notice = ProblemNotice(Message::verbatim(notice));
+    response.extensions_mut().insert(notice);
+    response
+}
+
+#[test]
+fn code_titles_match_catalog() {
+    let catalogs = Catalogs::new(&[&lorebay_problem::MESSAGES, &MESSAGES]);
+    for code in [
+        AUTH_UNAUTHORIZED,
+        CALLER_ACCOUNT_DELETED,
+        CALLER_BROWSER_ONLY,
+        CLI_SIGN_IN_ENDED,
+        IDEMPOTENCY_IN_PROGRESS,
+        IDEMPOTENCY_KEY_EXPIRED,
+        IDEMPOTENCY_KEY_REUSED,
+        NOT_FOUND_GENERIC,
+        REQUEST_TIMEOUT,
+        REQUEST_TOO_MANY_UPLOADS,
+        SERVER_FEATURE_UNSUPPORTED,
+        SERVER_INTERNAL,
+        SERVER_TIMEOUT,
+        SESSION_ENDED,
+        SESSION_FRESH_SIGN_IN_REQUIRED,
+        VALIDATION_FAILED,
+        VALIDATION_MALFORMED,
+        VALIDATION_METHOD_NOT_ALLOWED,
+        VALIDATION_PAYLOAD_TOO_LARGE,
+        VALIDATION_UNSUPPORTED_MEDIA_TYPE,
+    ] {
+        let id = code.code.replace(['.', '_'], "-");
+        let title = catalogs.title(&id, &Locale::ENGLISH);
+        assert_eq!(title.as_deref(), Some(code.title), "{id}");
     }
 }
 

@@ -32,6 +32,7 @@ lorebay-config.workspace = true
 lorebay-database.workspace = true
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true
+lorebay-messages = { workspace = true, features = ["untranslated"] }
 lorebay-problem.workspace = true
 lorebay-renderer.workspace = true
 lorebay-storage.workspace = true

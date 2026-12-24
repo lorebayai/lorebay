@@ -11,8 +11,9 @@ of Crew launch, the space she joined last, worst health first.
 Its heading opens the space's Goals list. While the setup card is
 incomplete, [Get started](../../../spaces/spaces/get-started/wireframes.md#get-started-1)
 sits above it. While a request waits, Waiting on you takes first place.
-In a Personal namespace with no space, the `homeEmpty` place sits below
-what Home shows there, where a server may add its own content.
+In a Personal namespace with no space and no Connect your AI card, the
+`homeEmpty` place sits below what Home shows there, where a server may add
+its own content.
 
 Story: Home, a first visit.
 
@@ -109,8 +110,7 @@ Stories in Storybook
 
 ## In no space yet
 
-A person who may create a space, with no invitation waiting and no tool
-signed in, gets the
+A person who may create a space, with no tool signed in, gets the
 [Connect your AI card](../../../spaces/requests/waiting-on-you/wireframes.md#connect-your-ai)
 in place of the lines below, with the server's line under it, on their own
 Home or an org's. On a phone the card gives Home's address to open on the
@@ -129,6 +129,23 @@ Stories in Storybook
 - No space yet · Connect your AI on a phone
 - No space yet · Connect your AI to an organization
 - No space yet · Connect your AI to an organization on a phone
+
+## Invitation waiting
+
+Where the server shows a banner, such as a waiting invitation, Home draws it
+above its content, in its `inboxBanner` place. The Connect your AI card or its
+next step stays below it, with its main button secondary, and Create a space or
+Browse is secondary too. In the person's own namespace with no space and no
+card, the server's own content may follow below, in its `homeEmpty` place.
+
+Stories in Storybook
+
+- Invitation waiting
+- Invitation waiting on a phone
+- No space yet · Invitation waiting
+- No space yet · Invitation waiting on a phone
+- No space yet · Codex connected, invitation waiting
+- No space yet · Codex connected, invitation waiting on a phone
 
 ## Phone, Home
 
