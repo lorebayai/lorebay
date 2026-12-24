@@ -194,6 +194,7 @@ export const lorebayd: Target = {
     "surface.inbox",
     "surface.files_page",
     "surface.space_settings",
+    "surface.achievement_requests",
     "sign_in_methods.password",
     "sign_in_methods.device_code",
     "account.password",

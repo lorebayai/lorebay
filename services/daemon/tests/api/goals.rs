@@ -6,7 +6,7 @@ use crate::helpers::{
     Server, assert_problem, call, call_error, create_space, list_page, login, request,
 };
 use crate::idempotency::send;
-use crate::tasks::helpers::{setup, space_member};
+use crate::tasks::helpers::{setup, setup_on, space_member};
 
 const GOALS: &str = "/v1/namespaces/team/spaces/team/goals";
 
@@ -398,8 +398,28 @@ async fn reopen_and_read(server: &Server, person: &Value, agent: &Value, path: &
 }
 
 #[tokio::test]
-async fn owner_confirms_goal_over_web_api() {
+async fn passed_checks_open_no_achievement_request_by_default() {
     let (server, person, agent) = setup().await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    request(&server, &person, Method::POST, &findings, pass)
+        .await
+        .error_for_status()
+        .unwrap();
+    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(goal["terms"]["checks"][0]["state"], "passed");
+    assert_eq!(goal["confirmation"], Value::Null);
+    assert_eq!(goal["waiting"], json!([]));
+    let requests = "/v1/namespaces/team/requests";
+    let waiting = list_page(&server, &person, requests, &[("view", "waiting")]).await;
+    assert_eq!(waiting["items"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn owner_confirms_goal_over_web_api() {
+    let released =
+        Server::configured(|config| config["release"]["achievement_requests"] = json!(true));
+    let (server, person, agent) = setup_on(released.await).await;
     let (findings, pass) = claim_pass(&server, &person, &agent).await;
     let path = format!("{GOALS}/G-1/confirm");
     let claimed = Uuid::now_v7().to_string();

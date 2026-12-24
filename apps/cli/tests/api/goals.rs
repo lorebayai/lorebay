@@ -523,7 +523,9 @@ async fn goal_change_gate_drop_and_reopen_from_the_terminal() {
 
 #[tokio::test]
 async fn goal_confirm_and_not_yet_from_the_terminal() {
-    let (server, space) = knowledge_context().await;
+    let released = json!({"release":{"achievement_requests":true}});
+    let server = Server::signed_in_with(released).await;
+    let space = create(&server, "Team").await;
     assert_success(&set(&server, &space, &["--check", "Ready"]).await);
     let first = pass_and_read_request(&server, &space).await;
     let refused = goal_command(&server, &space, "confirm", &[]).await;

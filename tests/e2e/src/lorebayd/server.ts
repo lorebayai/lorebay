@@ -335,6 +335,8 @@ function serverConfig(
     web_process_url: `http://${options.at.webProcess}`,
     bases: { web: options.at.web },
     org,
+    // Off by default; the goal confirmation journey needs it.
+    release: { achievement_requests: true },
     audit: true,
     telemetry: { log_format: "json" },
     timers: Object.fromEntries(
