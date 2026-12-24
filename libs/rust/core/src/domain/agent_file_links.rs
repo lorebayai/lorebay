@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::agent_file_stores::unknown_file;
 use super::agent_files::{agent_file_refs, link_person_names, record_file_work};
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::{agent_name, agent_names_for_caller};
 use super::key::{KeyKind, format_key};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::stored::{require_stored_id, stored_time};
@@ -268,7 +268,7 @@ pub async fn link_agent_file(
     );
     build_link_outcome(
         write.transaction(),
-        &caller.tenant_id,
+        caller,
         row,
         LinkOutcomeContext {
             task_title,
@@ -316,7 +316,7 @@ pub async fn read_linked_agent_file(
                 let id = row.id;
                 let mut outcome = build_link_outcome(
                     handle.transaction(),
-                    &caller.tenant_id,
+                    caller,
                     row,
                     LinkOutcomeContext {
                         task_title: task.title,
@@ -544,13 +544,13 @@ async fn next_or_existing_number(
 
 async fn build_link_outcome(
     transaction: &DatabaseTransaction,
-    tenant_id: &str,
+    caller: &Caller,
     row: agent_file::Model,
     context: LinkOutcomeContext,
 ) -> Result<AgentFileLinkOutcome, AgentFileError> {
-    let names = agent_names(transaction, &[row.space_id]).await?;
+    let names = agent_names_for_caller(transaction, &[row.space_id], caller).await?;
     let agent = agent_name(&names, super::agent_files::file_agent(row.agent_id)?)?;
-    let people = link_person_names(transaction, tenant_id, from_ref(&row)).await?;
+    let people = link_person_names(transaction, &caller.tenant_id, from_ref(&row)).await?;
     let omitted = omitted_fields(&row);
     let version_prompt = row.link_version.is_none().then_some(VERSION_PROMPT);
     let file = AgentFile::from_row(row, None, agent, &people)?;

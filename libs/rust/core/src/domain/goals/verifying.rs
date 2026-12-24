@@ -66,8 +66,7 @@ pub(super) async fn verifies(
 
 /// The goal's verifying agents that can still write in its space.
 pub(super) async fn verifiers(
-    (tx, state): (&DatabaseTransaction, &LibraryState),
-    tenant: &str,
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     goal: &space_goal::Model,
 ) -> Result<Vec<GoalVerifier>, GoalError> {
     let mut rows = GoalVerifierRepository::builder()
@@ -79,8 +78,9 @@ pub(super) async fn verifiers(
         return Ok(Vec::new());
     }
     retain_writers(tx, goal.space_id, &mut rows).await?;
+    let tenant = &caller.tenant_id;
     let agents: Vec<_> = rows.iter().map(|row| row.agent_id).collect();
-    let agents = named_agents((tx, state), tenant, &[goal.space_id], &agents).await?;
+    let agents = named_agents((tx, state), tenant, &[goal.space_id], &agents, Some(caller)).await?;
     let sponsors: Vec<_> = rows.iter().map(|row| row.sponsor_person_id).collect();
     let sponsors: Vec<_> = unique_uuids(&sponsors)
         .iter()
