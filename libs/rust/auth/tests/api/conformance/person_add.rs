@@ -358,12 +358,7 @@ async fn add_person_adds_new_person_when_username_is_free() -> Result<()> {
         )
         .await?;
         assert_eq!(first["outcome"], "done");
-        assert_eq!(first["message"], "Lee Park is in Acme.");
-        assert_eq!(first["message_code"], "person.joined");
-        assert_eq!(
-            first["message_values"],
-            json!({"name": "Lee Park", "org": "Acme"})
-        );
+        assert_person_message(&first, "person.joined", ("Lee Park", "Acme"));
         assert_eq!(first["person"]["role"], "member");
         assert_eq!(first["person"]["username"], "lee");
         assert!(first.get("setup_link").is_none());
@@ -596,15 +591,21 @@ async fn add_person_changes_nothing_when_person_is_in() -> Result<()> {
         .await?;
         assert_eq!(response["person"]["id"], bob_person_id);
         assert_eq!(response["person"]["role"], "admin");
-        assert_eq!(response["message"], "bob is already in Acme.");
-        assert_eq!(response["message_code"], "person.already_in");
-        assert_eq!(
-            response["message_values"],
-            json!({"name": "bob", "org": "Acme"})
-        );
+        assert_person_message(&response, "person.already_in", ("bob", "Acme"));
         Ok(())
     })
     .await
+}
+
+fn assert_person_message(body: &Value, code: &str, (name, org): (&str, &str)) {
+    let verb = if code == "person.joined" {
+        "is in"
+    } else {
+        "is already in"
+    };
+    assert_eq!(body["message"], format!("{name} {verb} {org}."));
+    assert_eq!(body["message_code"], code);
+    assert_eq!(body["message_values"], json!({"name": name, "org": org}));
 }
 
 #[tokio::test]
