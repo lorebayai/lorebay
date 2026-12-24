@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::AuthState;
 use crate::caller::SignedInAccount;
-use crate::domain::access::{linked_person, person_in_tenant, tenant_kind};
+use crate::domain::access::{linked_person, person_in_tenant, reads_only, tenant_kind};
 use crate::domain::authorization::{
     self, AuthorizationDecision, AuthorizationError, AuthorizationInput, AuthorizationTarget,
     CLI_CLIENT_ID, SignInRequestDetails,
@@ -148,7 +148,7 @@ pub(crate) async fn get_sign_in_request(
     path = "/v1/namespaces/{namespace}/sign-ins",
     operation_id = "create_sign_in",
     description = "The resource, when given, must resolve to the namespace in the path.",
-    params(("namespace" = String, Path, description = "The namespace's slug")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")),
     request_body = SignInDecisionRequest,
     responses(
         (status = 200, description = "Sign-in canceled", body = SignInDecisionResponse),
@@ -377,7 +377,7 @@ struct SignInRequestResponse {
     tenant: Option<NamespaceIdentity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    namespaces: Option<Vec<NamespaceIdentity>>,
+    namespaces: Option<Vec<SignInNamespaceResponse>>,
     read_only: bool,
     posts: bool,
     #[schema(required = true)]
@@ -428,13 +428,35 @@ struct PersonResponse {
     name: String,
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SignInNamespaceResponse {
+    #[serde(flatten)]
+    namespace: NamespaceIdentity,
+    read_only: bool,
+}
+
 impl From<SignInRequestDetails> for SignInRequestResponse {
     fn from(details: SignInRequestDetails) -> Self {
         let posts = details.authorization.posts;
         let data_terms = details.authorization.vendor.data_terms;
+        // Without a named org, each entry of `namespaces` answers for itself.
+        let read_only =
+            matches!(details.target, AuthorizationTarget::Tenant(_)) && reads_only(&details.person);
         let (tenant, namespaces) = match details.target {
             AuthorizationTarget::Tenant(tenant) => (Some(tenant), None),
-            AuthorizationTarget::Namespaces(namespaces) => (None, Some(namespaces)),
+            AuthorizationTarget::Namespaces(namespaces) => (
+                None,
+                Some(
+                    namespaces
+                        .into_iter()
+                        .map(|(namespace, read_only)| SignInNamespaceResponse {
+                            namespace,
+                            read_only,
+                        })
+                        .collect(),
+                ),
+            ),
         };
         Self::builder()
             .kind("first_sign_in")
@@ -458,7 +480,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
             )
             .tenant(tenant)
             .namespaces(namespaces)
-            .read_only(false)
+            .read_only(read_only)
             .posts(posts.unwrap_or(false))
             .posts_set_by(posts.map(|_| "tool"))
             .data_terms(data_terms)
@@ -619,13 +641,13 @@ fn hand_off_details(
             },
             document_host: None,
         },
+        read_only: reads_only(&person),
         person: PersonResponse {
             id: person.id,
             name: person.name,
         },
         tenant: Some(tenant),
         namespaces: None,
-        read_only: false,
         posts: sign_in.posts,
         posts_set_by: match sign_in.posts_source.as_deref() {
             Some("tool") => Some("tool"),
@@ -646,7 +668,7 @@ fn hand_off_details(
     get,
     path = "/v1/namespaces/{namespace}/links/{token}",
     operation_id = "get_link",
-    params(("namespace" = String, Path), ("token" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("token" = String, Path)),
     responses(
         (status = 200, body = Object),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),

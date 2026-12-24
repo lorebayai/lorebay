@@ -57,20 +57,32 @@ pub(crate) struct AuditNamedId {
     pub name: Option<String>,
 }
 
+/// A person in the audit log; `former` is present only once they have left or been removed.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AuditPerson {
+    pub id: String,
+    #[schema(required = true)]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub former: Option<bool>,
+}
+
 /// Who performed the audited action.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum AuditActor {
     Agent {
         agent: AuditNamedId,
-        sponsor: AuditNamedId,
+        sponsor: AuditPerson,
     },
     Lorebay,
     Person {
-        person: AuditNamedId,
+        person: AuditPerson,
     },
     Token {
-        person: AuditNamedId,
+        person: AuditPerson,
         token: AuditNamedId,
     },
 }
@@ -85,6 +97,10 @@ pub(crate) struct AuditTarget {
     pub key: Option<String>,
     #[schema(required = true)]
     pub name: Option<String>,
+    /// Present only for a `person` target who has left or been removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub former: Option<bool>,
     #[schema(required = true)]
     pub short_link: Option<String>,
 }
@@ -349,6 +365,9 @@ fn present_target(
         id: public_id,
         key,
         name,
+        former: (kind == "person")
+            .then(|| former_mark(id, core_names))
+            .flatten(),
         short_link,
     })
 }
@@ -397,8 +416,8 @@ fn named_person(
     id: Uuid,
     core_names: &AuditNames,
     facts: Option<&BTreeMap<Uuid, String>>,
-) -> AuditNamedId {
-    AuditNamedId {
+) -> AuditPerson {
+    AuditPerson {
         id: id.to_string(),
         name: (!core_names.erased.contains(&id))
             .then(|| {
@@ -409,7 +428,12 @@ fn named_person(
                     .or_else(|| fact_name(facts, id))
             })
             .flatten(),
+        former: former_mark(id, core_names),
     }
+}
+
+fn former_mark(id: Uuid, core_names: &AuditNames) -> Option<bool> {
+    core_names.former.contains(&id).then_some(true)
 }
 
 fn named_agent(

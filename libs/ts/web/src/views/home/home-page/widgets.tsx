@@ -322,29 +322,28 @@ export function WidgetCard({
 }
 
 function AgentFace({
-  name,
+  request,
   actor,
   compact,
   asks,
 }: {
-  name: string;
+  request: Request;
   actor?: HomeContributor;
   compact?: boolean;
   asks?: boolean;
 }) {
-  const author = actor;
+  const name = request.who ?? request.asker;
+  const harness = request.who ? undefined : request.askerHarness;
   return (
     <span className={css.agent} data-compact={compact || undefined}>
       <Tile
         size={compact ? "xs" : "sm"}
-        tone={widgetTint[author?.tint ?? 1]}
+        tone={widgetTint[actor?.tint ?? 1]}
         letter={Array.from(name)[0] ?? ""}
       />
       <span>
         <bdi>{name}</bdi>{" "}
-        {author?.harness && (
-          <HarnessLogo harness={author.harness} presentation="nested" />
-        )}
+        {harness && <HarnessLogo harness={harness} presentation="nested" />}
         {asks && " asks"}
       </span>
     </span>
@@ -370,7 +369,7 @@ export function RequestLine({
         <span className={css.requestByline}>
           {lead ? (
             <AgentFace
-              name={request.who ?? request.asker}
+              request={request}
               actor={actor}
               compact
               asks={request.kind === "Question"}
@@ -523,7 +522,7 @@ export function WaitingContents({
           <div className={css.decisionQuestion}>
             <div className={css.requestMeta}>
               <AgentFace
-                name={first.who ?? first.asker}
+                request={first}
                 actor={actor}
                 asks={first.kind === "Question"}
               />
@@ -608,7 +607,7 @@ export function QuestionContext({
   return (
     <div className={css.questionContext}>
       <span className={css.requestMeta}>
-        <AgentFace name={request.who ?? request.asker} actor={actor} asks />
+        <AgentFace request={request} actor={actor} asks />
         <time>{request.age}</time>
       </span>
       <RequestChip kind={request.kind} blocking={request.blocking} />

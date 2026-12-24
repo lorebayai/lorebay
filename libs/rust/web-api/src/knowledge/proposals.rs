@@ -263,7 +263,7 @@ pub(crate) struct KnowledgeProposalsResponse {
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
     operation_id = "list_knowledge_proposals",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         KnowledgeProposalsQuery,
         PageQuery,

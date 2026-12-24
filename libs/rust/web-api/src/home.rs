@@ -62,7 +62,7 @@ pub(crate) struct HidePath {
 #[utoipa::path(
     get, path = "/v1/namespaces/{namespace}/home/layout", operation_id = "get_home_layout",
     extensions(("x-internal" = json!(true))),
-    params(("namespace" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")),
     responses(
         (status = 200, body = Home),
         (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
@@ -83,7 +83,7 @@ pub(crate) async fn read<S: WebApiState>(
 #[utoipa::path(
     post, path = "/v1/namespaces/{namespace}/home/layout", operation_id = "create_home_layout",
     extensions(("x-internal" = json!(true))),
-    params(("namespace" = String, Path), ("Idempotency-Key" = Option<String>, Header)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("Idempotency-Key" = Option<String>, Header)),
     responses(
         (status = 200, body = WriteResult<Home>),
         (status = 201, body = WriteResult<Home>),
@@ -120,7 +120,7 @@ pub(crate) async fn create<S: WebApiState>(
 #[utoipa::path(
     patch, path = "/v1/namespaces/{namespace}/home/layout", operation_id = "change_home_layout",
     extensions(("x-internal" = json!(true))),
-    params(("namespace" = String, Path), ("Idempotency-Key" = Option<String>, Header)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("Idempotency-Key" = Option<String>, Header)),
     request_body = LayoutChange,
     responses(
         (status = 200, body = WriteResult<Home>),
@@ -157,7 +157,7 @@ pub(crate) async fn change<S: WebApiState>(
 #[utoipa::path(
     patch, path = "/v1/namespaces/{namespace}/home/template", operation_id = "change_home_template",
     extensions(("x-internal" = json!(true))),
-    params(("namespace" = String, Path), ("Idempotency-Key" = Option<String>, Header)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("Idempotency-Key" = Option<String>, Header)),
     request_body = TemplateBody,
     responses(
         (status = 200, body = WriteResult<Home>),
@@ -187,7 +187,7 @@ pub(crate) async fn template<S: WebApiState>(
 #[utoipa::path(
     post, path = "/v1/namespaces/{namespace}/home/layout/restore", operation_id = "restore_home_layout",
     extensions(("x-internal" = json!(true))),
-    params(("namespace" = String, Path), ("Idempotency-Key" = Option<String>, Header)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("Idempotency-Key" = Option<String>, Header)),
     responses(
         (status = 200, body = WriteResult<Home>),
         (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
@@ -218,7 +218,7 @@ pub(crate) async fn restore<S: WebApiState>(
 #[utoipa::path(
     patch, path = "/v1/namespaces/{namespace}/home/pins", operation_id = "change_home_pins",
     extensions(("x-internal" = json!(true))),
-    params(("namespace" = String, Path), ("Idempotency-Key" = Option<String>, Header)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("Idempotency-Key" = Option<String>, Header)),
     request_body = PinChange,
     responses(
         (status = 200, body = WriteResult<Home>),
@@ -249,7 +249,7 @@ pub(crate) async fn pins<S: WebApiState>(
 #[utoipa::path(
     post, path = "/v1/namespaces/{namespace}/home/opens", operation_id = "add_home_open",
     extensions(("x-internal" = json!(true))),
-    params(("namespace" = String, Path), ("Idempotency-Key" = Option<String>, Header)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("Idempotency-Key" = Option<String>, Header)),
     request_body = OpenBody,
     responses(
         (status = 200, body = OutcomeResponse),
@@ -281,7 +281,7 @@ pub(crate) async fn open<S: WebApiState>(
     operation_id = "hide_home_suggestion",
     extensions(("x-internal" = json!(true))),
     params(
-        ("namespace" = String, Path), ("suggestion" = String, Path),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"), ("suggestion" = String, Path),
         ("Idempotency-Key" = Option<String>, Header),
     ),
     responses(

@@ -8,7 +8,7 @@ use crate::helpers::{
     create_task, list_items, next_command, run_list_hint,
 };
 
-const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,actor_person_name,actor_agent_id,actor_agent_name,actor_token_id,actor_token_name,target_kind,target_id,target_key,target_name,target_short_link,space_id,space_slug,space_name\r\n";
+const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,actor_person_name,actor_person_former,actor_agent_id,actor_agent_name,actor_token_id,actor_token_name,target_kind,target_id,target_key,target_name,target_former,target_short_link,space_id,space_slug,space_name\r\n";
 
 #[tokio::test]
 async fn audit_list_reads_filters_exports_and_refuses() {
@@ -35,6 +35,35 @@ async fn audit_list_reads_filters_exports_and_refuses() {
     assert_audit_filters(&server).await;
     assert_audit_csv(&server, &first).await;
     assert_audit_refusals(&server).await;
+}
+
+#[tokio::test]
+async fn audit_list_marks_former_member() {
+    let mut server = Server::signed_in_with(json!({"audit": true})).await;
+    server.remove_second_user().await;
+    let list = ["audit", "list", "--kind", "person.removed"];
+    let deadline = Instant::now() + WAIT;
+    let removed = loop {
+        let output = server.run(&[list.as_slice(), &["--json"]].concat()).await;
+        assert_success(&output);
+        let item = list_items(&output).remove(0);
+        if item.get("event_id").is_some() {
+            break item;
+        }
+        assert!(Instant::now() < deadline, "Missing removal: {output:?}");
+        sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(removed["target"]["former"], true);
+    let text = server.run(&list).await;
+    assert_success(&text);
+    let former = format!("{SECOND_USERNAME}, former member");
+    assert!(String::from_utf8_lossy(&text.stdout).contains(&former));
+    let csv = server.run(&[list.as_slice(), &["--csv"]].concat()).await;
+    assert_success(&csv);
+    let csv = String::from_utf8(csv.stdout).unwrap();
+    let row: Vec<&str> = csv.lines().nth(1).unwrap().split(',').collect();
+    assert_eq!(row[6], "", "{csv}");
+    assert_eq!(row[15], "true", "{csv}");
 }
 
 #[expect(

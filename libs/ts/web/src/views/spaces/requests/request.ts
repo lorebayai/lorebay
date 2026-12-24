@@ -38,16 +38,6 @@ export function shownTarget(target: Target): Target | undefined {
   return target.spaceOnly ? undefined : target;
 }
 
-export function requestByline(
-  request: Pick<Request, "asker" | "who" | "target">,
-): string {
-  return request.target.spaceOnly
-    ? request.target.title
-    : [request.who ?? request.asker, request.target.title]
-        .filter(Boolean)
-        .join(" · ");
-}
-
 export function ageText(t: Translate, minutes: number) {
   if (minutes >= 1440)
     return t("web.requests.age.days", {
@@ -103,6 +93,9 @@ export type Request = {
   submittedVersion?: number;
   kind: RequestKind;
   asker: string;
+  /** The asking agent's ID; `asker` is only its name. */
+  askerId?: string;
+  askerHarness?: string;
   age: string;
   minutes: number;
   question: string;

@@ -17,13 +17,15 @@ import {
 } from "../auth/auth-forms";
 import { useAuthSubmission } from "../auth/use-auth-submission";
 
-type Namespace = Omit<OrgOption, "letter"> & { initial: string };
+type Namespace = Omit<OrgOption, "letter"> & {
+  initial: string;
+  readOnly: boolean;
+};
 
 export function ConsentClient({
   request,
   tool,
   namespaces,
-  readOnly,
   declaredPosting,
   myAgents,
   action,
@@ -32,7 +34,6 @@ export function ConsentClient({
   request: ConsentRequest;
   tool: ConsentTool;
   namespaces: readonly Namespace[];
-  readOnly: boolean;
   declaredPosting?: ConsentPostDestination;
   myAgents: boolean;
   switchAccount: (form: FormData) => Promise<void>;
@@ -109,7 +110,7 @@ export function ConsentClient({
       request={request}
       org={org}
       namespacePick={namespaces.length > 1 ? choices : undefined}
-      readOnly={readOnly}
+      readOnly={org?.readOnly}
       myAgents={myAgents}
       posting={
         declaredPosting

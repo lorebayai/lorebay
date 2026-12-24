@@ -40,7 +40,7 @@ use lorebay_core::{
     Person, PersonalContextAccess, PersonalContextJournal, RecordRef, Refs, RequestKinds,
     SHORT_LINKS_SURFACE, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation,
     WriteRecord, WriteScope, change_space_member_role_in, create_tenant, delete_tenant,
-    people_in_tenant, personal_context_purge_function, resolve_tenant_slug, tenants_by_id,
+    people_in_tenant, personal_context_purge_function, resolve_tenant, tenants_by_id,
 };
 use lorebay_core::{SpaceMember, SpaceMemberError, SpaceRole};
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
@@ -1055,7 +1055,7 @@ impl AuthHarness {
 
     pub async fn personal_tenant(&self, username: &str) -> Result<Tenant> {
         let transaction = self.state.database.connection().begin().await?;
-        let tenant = resolve_tenant_slug(&transaction, username).await?;
+        let tenant = resolve_tenant(&transaction, username).await?;
         transaction.commit().await?;
         Ok(tenant)
     }

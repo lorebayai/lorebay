@@ -6,14 +6,14 @@ use lorebay_core::{
     ActorChannel, Caller, CallerError, Person, PersonAddOffer, PersonAddVia, PersonDetails,
     PersonError, Preview, SetupLinkSpace, TenantError, TenantKind, Write, WriteAsk, WriteOperation,
     WriteOutcome, WriteSubject, add_setup_link_spaces_in, lock_tenant_for_person_change,
-    person_by_id, resolve_tenant_slug,
+    person_by_id, resolve_tenant,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
     FreshRun, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest,
     RouteCall,
 };
-use lorebay_types::{Secret, sha256_hex};
+use lorebay_types::{Reference, Secret, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -197,12 +197,17 @@ async fn read_context(
     acceptance: &Acceptance,
 ) -> Result<AcceptanceContext, SetupLinkError> {
     let transaction = begin_read(state.database.connection()).await?;
-    let tenant = resolve_tenant_slug(&transaction, namespace)
+    let tenant = resolve_tenant(&transaction, namespace)
         .await
         .map_err(tenant_error)?;
+    let tenant_id = require_stored_id(&tenant.id)?;
+    // By ID, a namespace answers an outsider as a missing one does.
+    if matches!(Reference::parse(namespace), Reference::Id(_)) {
+        check_named_by_id(state, &transaction, (account_id, tenant_id), acceptance).await?;
+    }
     let request = SetupLinkAcceptance::builder()
         .account_id(account_id)
-        .tenant_id(require_stored_id(&tenant.id)?)
+        .tenant_id(tenant_id)
         .link(acceptance.link)
         .revision(acceptance.revision)
         .code(acceptance.code.clone())
@@ -211,6 +216,49 @@ async fn read_context(
     let context = read_context_in(state, &transaction, &request).await?;
     transaction.commit().await?;
     Ok(context)
+}
+
+/// Passes a current person of the namespace, or a caller with proof of a live link they send.
+async fn check_named_by_id(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    (account_id, tenant_id): (Uuid, Uuid),
+    acceptance: &Acceptance,
+) -> Result<(), SetupLinkError> {
+    if let Some(own) = account_link(transaction, account_id, tenant_id).await?
+        && person_by_id(
+            transaction,
+            &tenant_id.to_string(),
+            &own.person_id.to_string(),
+        )
+        .await
+        .map_err(tenant_error)?
+        .is_some_and(|person| person.removed_at.is_none())
+    {
+        return Ok(());
+    }
+    let link = SetupLinkRepository {
+        connection: transaction,
+    }
+    .by_id(acceptance.link)
+    .await?
+    .filter(|link| link.tenant_id == tenant_id)
+    .ok_or(SetupLinkError::NotFound)?;
+    let account = AccountRepository {
+        connection: transaction,
+    }
+    .by_id(account_id)
+    .await?
+    .ok_or(SetupLinkError::NotFound)?;
+    let proof = (acceptance.code.as_ref(), ProofAccess::Read);
+    let confirm = acceptance_proof(transaction, state, &link, proof, &account).await?;
+    let now = DateTime::<Utc>::from(state.clock.now());
+    match check_offer(&link, acceptance.revision, confirm.as_ref(), now) {
+        // An older revision of a live link goes on to answer that the link changed.
+        Err(SetupLinkError::Changed) => Ok(()),
+        Err(SetupLinkError::Ended) => Err(SetupLinkError::NotFound),
+        checked => checked,
+    }
 }
 
 pub(super) async fn read_context_in(

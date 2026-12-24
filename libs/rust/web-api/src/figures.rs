@@ -121,7 +121,7 @@ pub fn figure_routes<S: WebApiState>() -> Router<S> {
     path = "/v1/namespaces/{namespace}/figures/{figure}",
     operation_id = "get_figure",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("figure" = String, Path, description = "The figure's name; `done-lately` is served"),
         FigureQuery,
     ),

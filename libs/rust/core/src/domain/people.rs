@@ -237,6 +237,9 @@ pub struct ListedDirectoryPerson {
     pub person: Person,
     pub role: Option<String>,
     pub agents: u64,
+    /// Present only for an org admin or their agent.
+    #[builder(default = None)]
+    pub grants: Option<super::PersonGrants>,
 }
 
 /// Whether a directory page carries people's Space-role caps.
@@ -573,6 +576,7 @@ pub async fn list_directory_people(
                         item.person.space_role_cap = None;
                     }
                     ListedDirectoryPerson::builder()
+                        .grants(visible_grants(caller, &item.person))
                         .person(item.person)
                         .role(item.role)
                         .agents(counts.get(&id).copied().unwrap_or(0))
@@ -698,6 +702,12 @@ async fn run_people_page(
         .total(page.total)
         .next_cursor(next_cursor)
         .build())
+}
+
+fn visible_grants(caller: &Caller, person: &Person) -> Option<super::PersonGrants> {
+    let org_admin =
+        caller.tenant_kind == TenantKind::Org && caller.org_role == Some(OrgRole::Admin);
+    org_admin.then(|| person.grants.clone())
 }
 
 fn people_cursor_binding(

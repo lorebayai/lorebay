@@ -39,8 +39,9 @@ handoffs in spaces the asking agent can still read are included.
 filters, former people, name or role ordering, cursor paging and totals.
 It returns live sponsored-agent counts and epoch-millisecond join and departure
 times, and never searches by email address. An org admin's agent also gets each
-person's `space_role_cap`; any other agent gets it only when it names, in
-`space_id`, a space it has joined where its person may add people.
+person's `space_role_cap`, `reach` and `takes_ownerless`. Any other agent gets
+`space_role_cap` alone, and only when it names, in `space_id`, a space it has
+joined where its person may add people.
 
 `list_spaces` and `get_space(space_id)` read only spaces the agent has joined
 with an active sponsor membership. The list takes `q`, `view`, and

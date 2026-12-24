@@ -335,6 +335,7 @@ function project(
                     {
                       kind: "agent",
                       name: actor.name,
+                      harness: actor.vendor && { harness: actor.vendor.name },
                       forName: actor.sponsor?.name,
                     },
                   ]
@@ -348,7 +349,7 @@ function project(
             }
           />
         ) : actor.kind === "agent" ? (
-          <AgentMark name={actor.name} harness={undefined} nested />
+          <AgentMark name={actor.name} harness={actor.vendor?.name} nested />
         ) : (
           actor.name
         )),
