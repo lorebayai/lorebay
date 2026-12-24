@@ -217,15 +217,11 @@ async function childFrame(page: Page): Promise<Frame> {
 
 async function installTopViolationWatcher(page: Page): Promise<void> {
   await page.addInitScript(() => {
+    if (window !== window.top) return;
     const w = window as unknown as { __topViolations?: string[] };
     w.__topViolations = [];
     document.addEventListener("securitypolicyviolation", (event) => {
-      if (
-        event.target === document ||
-        event.target === document.documentElement
-      ) {
-        w.__topViolations?.push(event.violatedDirective);
-      }
+      w.__topViolations?.push(event.violatedDirective);
     });
   });
 }
@@ -423,6 +419,12 @@ test.describe("preview tab seal in real browsers", () => {
             ),
           )
           .toBe("1");
+        // The click's requests have had the whole reload to arrive.
+        expect({
+          http: catchers.httpHits.size,
+          tcp: catchers.tcpCount,
+          udp: catchers.udpCount,
+        }).toEqual({ http: 0, tcp: 0, udp: 0 });
       } finally {
         await chrome.close();
       }
