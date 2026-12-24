@@ -20,7 +20,11 @@ pub fn tasks_path() -> String {
 }
 
 pub async fn setup() -> (Server, Value, Value) {
-    let server = two_people().await;
+    setup_on(two_people().await).await
+}
+
+/// The same team, space and agent on a server started another way.
+pub async fn setup_on(server: Server) -> (Server, Value, Value) {
     let person = server.tokens().await;
     create_space(&server, &person, "Team").await;
     let agent = authorize_for(&server, &person, "Research agent").await;

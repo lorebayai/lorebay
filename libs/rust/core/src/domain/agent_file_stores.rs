@@ -45,6 +45,7 @@ use super::task_access::{TaskAccessError, TaskAction, check_file_report, check_t
 use super::tenants::lock_live_job_tenant;
 use super::time::now_millis;
 use super::turned_down::TurnedDown;
+use super::upload_address::upload_key;
 use crate::entity::{space_agent_file as file, space_agent_file_version as version, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{
@@ -58,9 +59,6 @@ use crate::{
     PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, StorageOrigin, TargetKind, TaskTarget,
     UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write,
 };
-
-// A multipart write must finish before the one-day lifecycle and local orphan cleanup.
-pub(crate) const STORE_LIFETIME: Duration = Duration::from_secs(24 * 3600);
 
 // Until publication, version erasure relies on the prepared text's bytes row.
 const PREPARED_TEXT_LIFETIME: Duration = Duration::from_secs(30 * 60);
@@ -298,7 +296,7 @@ pub async fn start_agent_file_store(
         ObjectKind::Versions,
         Uuid::now_v7(),
     )?;
-    let expires = SystemTime::now() + STORE_LIFETIME;
+    let expires = SystemTime::now() + write.state().settings().core.upload_store_lifetime;
     let multipart = Multipart::new()?;
     let store = version::ActiveModel {
         id: Set(id),
@@ -319,7 +317,7 @@ pub async fn start_agent_file_store(
         write.handle(),
         caller,
         (&parent, &row),
-        &write.state().settings().authorization_server,
+        write.state(),
         task_title,
     )
     .await?;
@@ -376,18 +374,22 @@ pub async fn read_started_agent_file(
                     return Err(ended_store_error(&row, caller));
                 }
                 part_open(&row, received(&row)?)?;
-                let store = store_answer(
-                    handle,
-                    caller,
-                    (&parent, &row),
-                    &state.settings().authorization_server,
-                    task.title,
-                )
-                .await?;
+                let store =
+                    store_answer(handle, caller, (&parent, &row), state, task.title).await?;
                 Ok(StartedAgentFile::Open(store))
             },
         )
         .await
+}
+
+/// The size `store` declared, for a report that brings no count of its own.
+pub async fn read_agent_file_store_size(
+    state: &LibraryState,
+    caller: &Caller,
+    store: &str,
+) -> Result<u64, AgentFileError> {
+    let (_, _, row) = read_store(state, caller, None, store).await?;
+    stored_declared_size(&row)
 }
 
 /// Sends one aligned part; a retry after an unfinished attempt must carry the same bytes.
@@ -978,10 +980,19 @@ async fn store_answer(
     handle: OperationHandle<'_>,
     caller: &Caller,
     (parent, row): (&file::Model, &version::Model),
-    base: &str,
+    state: &LibraryState,
     task_title: String,
 ) -> Result<AgentFileStore, AgentFileError> {
     let id = row.id;
+    let base = &state.settings().authorization_server;
+    let address = content_address(handle, caller, parent, base, "upload").await?;
+    // An agent's tool keeps its token from it, so the address itself lets the bytes be sent.
+    let key = caller
+        .agent_sign_in_id
+        .as_deref()
+        .and_then(stored_id)
+        .map(|sign_in| format!("&key={}", upload_key(state, id, sign_in)))
+        .unwrap_or_default();
     Ok(AgentFileStore {
         removed: Vec::new(),
         id: id.to_string(),
@@ -989,10 +1000,7 @@ async fn store_answer(
         version: None,
         key: format_key(KeyKind::File, parent.number),
         space_id: row.space_id.to_string(),
-        upload: format!(
-            "{}?store={id}",
-            content_address(handle, caller, parent, base, "upload").await?
-        ),
+        upload: format!("{address}?store={id}{key}"),
         declared_size: stored_declared_size(row)?,
         received: received(row)?,
         expires_at: stored_expires_at(row)?,
@@ -1772,6 +1780,41 @@ async fn read_store(
         .await
 }
 
+/// Refuses what a part's own write refuses, and a store whose task is no longer its agent's to report.
+pub(super) async fn check_part_admission(
+    state: &LibraryState,
+    caller: &Caller,
+    at: &FileAt<'_>,
+    store: &str,
+) -> Result<(), AgentFileError> {
+    state
+        .run_retrying_write(async |write| {
+            let (task, _) = begin_part(write, caller, at, store).await?;
+            check_file_report((write.state(), write.handle()), &task, caller).await?;
+            write.finish_without_record();
+            Ok(())
+        })
+        .await
+}
+
+/// Begins a part's write with every check of who may send it to this store.
+async fn begin_part(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    at: &FileAt<'_>,
+    store: &str,
+) -> Result<(space_task::Model, version::Model), AgentFileError> {
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::CompleteAgentFile,
+            store_target(Some(at), store),
+        )
+        .await??;
+    let (task, _, row) = checked_store(write.access(), caller, Some(at), store, false).await?;
+    Ok((task, row))
+}
+
 async fn checked_store(
     access: OperationAccess<'_>,
     caller: &Caller,
@@ -2062,15 +2105,7 @@ async fn commit_part(
     receipt: Part,
 ) -> Result<StoreProgress, AgentFileError> {
     let number = receipt.number;
-    write
-        .begin_operation(
-            caller,
-            WriteOperation::CompleteAgentFile,
-            store_target(Some(&part.at), part.store),
-        )
-        .await??;
-    let (_, _, row) =
-        checked_store(write.access(), caller, Some(&part.at), part.store, false).await?;
+    let (_, row) = begin_part(write, caller, &part.at, part.store).await?;
     if !part_open(&row, part.offset)? {
         write.finish_without_record();
         return Ok(StoreProgress {
@@ -2117,15 +2152,7 @@ async fn claim_part(
     sealed: &SealedPart,
     ours: Option<&Upload>,
 ) -> Result<(Claim, bool), AgentFileError> {
-    write
-        .begin_operation(
-            caller,
-            WriteOperation::CompleteAgentFile,
-            store_target(Some(&part.at), part.store),
-        )
-        .await??;
-    let (_, _, row) =
-        checked_store(write.access(), caller, Some(&part.at), part.store, false).await?;
+    let (_, row) = begin_part(write, caller, &part.at, part.store).await?;
     write.finish_without_record();
     if !part_open(&row, part.offset)? {
         return Ok((Claim::Progress(received(&row)?), false));
