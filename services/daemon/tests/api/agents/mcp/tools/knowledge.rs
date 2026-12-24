@@ -152,9 +152,18 @@ async fn call_get_knowledge_returns_latest_version_by_name_or_id() {
     )
     .await;
     assert_eq!(second, with_millis(latest.clone()));
+    assert_eq!(
+        call_error(
+            &server,
+            &agent,
+            "get_knowledge",
+            json!({"space_id":server.space_id()}),
+        )
+        .await["errors"][0]["field"],
+        "path"
+    );
     for arguments in [
         json!({"space_id":server.space_id(), "path":"Team/Guide", "entry_id":latest["id"]}),
-        json!({"space_id":server.space_id()}),
         json!({"space_id":server.space_id(), "path":false}),
         json!({"entry_id":latest["id"], "unknown":"refused"}),
         json!({"space_id":server.space_id(), "path":"x".repeat(201)}),
