@@ -92,6 +92,7 @@ SESSION_START_NO_ANSWER_LINE = (
     "Lorebay could not be reached or refused the request, so your Rules, tasks and waiting requests are "
     "missing. Tell your person, work on, and call get_session_start over MCP to try again."
 )
+PAUSED_LINE = "Lorebay's plugin is paused in this chat, because more than one organization is connected."
 CONTROL_RUN_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 # Embeddings, overrides and isolates can reverse the text that follows them.
 TEXT_DIRECTION_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
@@ -99,7 +100,6 @@ TEXT_DIRECTION_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
 UNCLEANED_PATHS = frozenset({("rules", "content"), ("personal_context", "text"), ("map", "text")})
 # The server's escaping of Personal context, for the characters `json.dumps` leaves as they are.
 PERSONAL_CONTEXT_ESCAPE_RE = re.compile(r"[\x7f-\x9f\u2028-\u202e\u2066-\u2069<>`]")
-LOREBAY_TOOL_RE = re.compile(r"^mcp__.*lorebay__.*$")
 STOP_REMINDER_CMD_RE = re.compile(r"^\s*[/$]lorebay:stop-reminder(?:\s+(.*?))?\s*$", re.IGNORECASE)
 CHOOSE_CMD_RE = re.compile(r"^\s*[/$]lorebay:choose(?:\s+(.*?))?\s*$", re.IGNORECASE)
 CLEAR_CHOICE_CMD_RE = re.compile(r"^\s*[/$]lorebay:clear-choice(?:\s+(.*?))?\s*$", re.IGNORECASE)
@@ -269,24 +269,17 @@ def codex_home() -> Path:
     return Path(raw) if raw else Path.home() / ".codex"
 
 
-def _read_claude_mcp_url() -> str | None:
-    env_url = _normalize_url(os.environ.get("CLAUDE_PLUGIN_OPTION_MCP_URL"))
-    if env_url:
-        return env_url
-    settings = read_json(claude_config_dir() / "settings.json")
-    configs = settings.get("pluginConfigs")
-    if not isinstance(configs, dict):
-        return None
-    entry = configs.get("lorebay@lorebay")
-    if not isinstance(entry, dict):
-        for key, value in configs.items():
-            if isinstance(key, str) and key.startswith("lorebay@") and isinstance(value, dict):
-                entry = value
-                break
-    if not isinstance(entry, dict):
-        return None
-    options = entry.get("options")
-    return _normalize_url(options.get("mcp_url")) if isinstance(options, dict) else None
+def _claude_connections() -> dict[str, list[str]]:
+    """The names of the user's `lorebay-…` connections by address; a project's entries don't count."""
+    folder = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    # Claude Code keeps this file beside `~/.claude`, not in it, unless CLAUDE_CONFIG_DIR names a folder.
+    servers = read_json((Path(folder) if folder else Path.home()) / ".claude.json").get("mcpServers")
+    found: dict[str, list[str]] = {}
+    for name, entry in servers.items() if isinstance(servers, dict) else ():
+        url = _normalize_url(entry.get("url")) if isinstance(entry, dict) else None
+        if name.startswith("lorebay-") and url and is_allowed_url(url) and extract_namespace(url):
+            found.setdefault(url, []).append(name)
+    return found
 
 
 def _read_codex_config() -> dict[str, Any]:
@@ -335,8 +328,6 @@ def _is_antigravity_hook() -> bool:
 def detect_harness() -> str | None:
     if _is_antigravity_hook():
         return "antigravity" if _antigravity_plugin_data() else None
-    if os.environ.get("CLAUDE_PLUGIN_OPTION_MCP_URL", "").strip():
-        return "claude"
     codex_dir = codex_home().expanduser().resolve()
     claude_dir = claude_config_dir().expanduser().resolve()
     candidates = [
@@ -359,7 +350,7 @@ def detect_harness() -> str | None:
         return "claude"
     if os.environ.get("CLAUDE_PLUGIN_DATA", "").strip():
         return "claude"
-    if _read_claude_mcp_url():
+    if _claude_connections():
         return "claude"
     if _read_codex_mcp_url():
         return "codex"
@@ -390,10 +381,27 @@ def _read_antigravity_mcp_url() -> str | None:
     return _normalize_url(lorebay.get("serverUrl") or lorebay.get("url"))
 
 
+def read_connections(harness: str) -> dict[str, list[str]]:
+    """Connection names by address; two addresses are two organizations."""
+    if harness == "claude":
+        return _claude_connections()
+    url = _read_antigravity_mcp_url() if harness == "antigravity" else _read_codex_mcp_url()
+    return {url: ["lorebay"]} if url else {}
+
+
+def read_connection(harness: str) -> tuple[str, list[str]] | None:
+    """The one organization the hooks act for: none without a connection, or with several."""
+    connections = read_connections(harness)
+    return next(iter(connections.items())) if len(connections) == 1 else None
+
+
 def read_mcp_url(harness: str) -> str | None:
-    if harness == "antigravity":
-        return _read_antigravity_mcp_url()
-    return _read_claude_mcp_url() if harness == "claude" else _read_codex_mcp_url()
+    connection = read_connection(harness)
+    return connection[0] if connection else None
+
+
+def _is_tool_of(tool_name: str, names: list[str]) -> bool:
+    return any(tool_name.startswith(f"mcp__{name}__") for name in names)
 
 
 def _extract_token_from_entry(entry: dict[str, Any]) -> str | None:
@@ -417,7 +425,7 @@ def _entry_matches_server(entry: dict[str, Any], mcp_url: str) -> bool:
     return False
 
 
-def _find_token_in_store(data: dict[str, Any], harness: str, mcp_url: str) -> str | None:
+def _find_token_in_store(data: dict[str, Any], harness: str, mcp_url: str, names: list[str]) -> str | None:
     if harness == "claude":
         oauth = data.get("mcpOAuth")
         if not isinstance(oauth, dict):
@@ -425,8 +433,9 @@ def _find_token_in_store(data: dict[str, Any], harness: str, mcp_url: str) -> st
         entries = oauth.values()
     else:
         entries = data.values()
+    name_field = "serverName" if harness == "claude" else "server_name"
     for entry in entries:
-        if isinstance(entry, dict) and _entry_matches_server(entry, mcp_url):
+        if isinstance(entry, dict) and entry.get(name_field) in names and _entry_matches_server(entry, mcp_url):
             token = _extract_token_from_entry(entry)
             if token:
                 return token
@@ -501,9 +510,14 @@ def _read_antigravity_token(mcp_url: str) -> str | None:
 def read_access_token(harness: str, mcp_url: str) -> str | None:
     if harness == "antigravity":
         return _read_antigravity_token(mcp_url)
+    # Only the one organization's sign-in: a second one stops running shells too.
+    connection = read_connection(harness)
+    if not connection or connection[0] != mcp_url:
+        return None
+    names = connection[1]
     cred_path = (claude_config_dir() if harness == "claude" else codex_home()) / ".credentials.json"
     if cred_path.is_file():
-        token = _find_token_in_store(read_json(cred_path), harness, mcp_url)
+        token = _find_token_in_store(read_json(cred_path), harness, mcp_url, names)
         if token:
             return token
     if sys.platform != "darwin":
@@ -521,7 +535,7 @@ def read_access_token(harness: str, mcp_url: str) -> str | None:
             return None
         service = "Codex MCP Credentials"
     store = _read_mac_keychain_json(service)
-    return _find_token_in_store(store, harness, mcp_url) if store else None
+    return _find_token_in_store(store, harness, mcp_url, names) if store else None
 
 
 def build_ssl_context() -> ssl.SSLContext:
@@ -1429,15 +1443,56 @@ def _emit_no_answer(session_id: str) -> int:
     return _emit_hook_context("SessionStart", f"Lorebay session_id: {session_id}\n{SESSION_START_NO_ANSWER_LINE}")
 
 
-def handle_session_start(payload: dict[str, Any]) -> int:
-    ctx = _session_hook_context(payload)
-    if ctx is None:
+def _paused_chat(payload: dict[str, Any]) -> tuple[str, str] | None:
+    harness = detect_harness()
+    session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
+    if not harness or not session_id or len(read_connections(harness)) < 2:
+        return None
+    return harness, session_id
+
+
+def _say_paused_once(event_name: str, harness: str, session_id: str) -> int:
+    first: list[bool] = []
+
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        first.clear()
+        sessions = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        entry = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else {}
+        if entry.get("paused_said"):
+            return doc
+        first.append(True)
+        sessions[session_id] = {**entry, "paused_said": True, "updated_at": time.time()}
+        return _sessions_doc(doc, sessions)
+
+    update_json_file(state_paths(harness)["sessions"], mutate)
+    if not first:
         return 0
-    harness, mcp_url, namespace, session_id = ctx
+    return _emit_hook_context(event_name, f'Tell your person once, in one sentence: "{PAUSED_LINE}"')
+
+
+def _no_server_line(harness: str) -> str:
+    return PAUSED_LINE if len(read_connections(harness)) > 1 else "No valid Lorebay MCP server is configured."
+
+
+def _write_shell_pointer(harness: str, mcp_url: str, session_id: str) -> None:
     if harness == "claude":
         _write_agent_shell_pointer(mcp_url, session_id)
     elif harness == "codex":
         _write_codex_agent_shell_pointer(mcp_url, session_id)
+
+
+def handle_session_start(payload: dict[str, Any]) -> int:
+    ctx = _session_hook_context(payload)
+    if ctx is None:
+        harness = detect_harness()
+        session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
+        if harness and session_id:
+            # An empty server makes `lorebay` refuse; with no pointer it would run on the person's own sign-in.
+            _write_shell_pointer(harness, "", session_id)
+        paused = _paused_chat(payload)
+        return _say_paused_once("SessionStart", *paused) if paused else 0
+    harness, mcp_url, namespace, session_id = ctx
+    _write_shell_pointer(harness, mcp_url, session_id)
     # A conversation with no folder keeps its choice to itself: choices.json is neither read nor written.
     no_folder = payload.get("no_folder") is True
     raw_cwd = payload.get("cwd")
@@ -1914,7 +1969,7 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
     mcp_url = read_mcp_url(harness)
     namespace = extract_namespace(mcp_url) if (mcp_url and is_allowed_url(mcp_url)) else None
     if not mcp_url or not namespace:
-        return _emit_command_result("choose", "No valid Lorebay MCP server is configured.")
+        return _emit_command_result("choose", _no_server_line(harness))
 
     raw_cwd = payload.get("cwd")
     real_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
@@ -2075,7 +2130,7 @@ def _handle_clear_choice_command(payload: dict[str, Any], raw_args: str | None) 
 
     mcp_url = read_mcp_url(harness)
     if not mcp_url or not is_allowed_url(mcp_url):
-        return _emit_command_result("clear-choice", "No valid Lorebay MCP server is configured.")
+        return _emit_command_result("clear-choice", _no_server_line(harness))
 
     raw_cwd = payload.get("cwd")
     real_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
@@ -2200,7 +2255,7 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
     mcp_url = read_mcp_url(harness)
     namespace = extract_namespace(mcp_url) if (mcp_url and is_allowed_url(mcp_url)) else None
     if not mcp_url or not namespace:
-        return _emit_command_result("status", "No valid Lorebay MCP server is configured.")
+        return _emit_command_result("status", _no_server_line(harness))
 
     paths = state_paths(harness)
     sessions_doc = read_json(paths["sessions"])
@@ -2271,11 +2326,10 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
                 return 0
             raw_cwd = payload.get("cwd")
             cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd()
+            if len(read_connections(harness)) > 1:
+                return _emit_command_result("stop-reminder", PAUSED_LINE)
             line = _set_stop_reminder(state_paths(harness), cwd, stop_match.group(1), harness)
-            return _emit_hook_context(
-                "UserPromptSubmit",
-                f"Lorebay stop-reminder: {line}\nRepeat that single line verbatim and make no tool calls.",
-            )
+            return _emit_command_result("stop-reminder", line)
         choose_match = CHOOSE_CMD_RE.match(prompt)
         if choose_match:
             return _handle_choose_command(payload, choose_match.group(1))
@@ -2288,7 +2342,8 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
 
     ctx = _session_hook_context(payload)
     if ctx is None:
-        return 0
+        paused = _paused_chat(payload)
+        return _say_paused_once("UserPromptSubmit", *paused) if paused else 0
     harness, mcp_url, namespace, session_id = ctx
     paths = state_paths(harness)
 
@@ -3328,7 +3383,8 @@ def handle_mint_renewal_token(harness: str, mcp_url: str) -> int:
     if not namespace:
         return 0
     paths = state_paths(harness)
-    if _circuit_open(paths["circuit"], mcp_url):
+    # A worker acts only for the one connected organization, whatever was connected when a hook started it.
+    if read_mcp_url(harness) != mcp_url or _circuit_open(paths["circuit"], mcp_url):
         _clear_mint_in_flight(paths["renewal"], mcp_url)
         return 0
     access_token = read_access_token(harness, mcp_url)
@@ -3380,7 +3436,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
         _finish_renewal(paths["sessions"], session_id, mcp_url)
         return 0
 
-    if _circuit_open(paths["circuit"], mcp_url):
+    if read_mcp_url(harness) != mcp_url or _circuit_open(paths["circuit"], mcp_url):
         _finish_renewal(paths["sessions"], session_id, mcp_url)
         return 0
 
@@ -3413,6 +3469,12 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                 task_items = task_items[idx:] + task_items[:idx]
                 break
 
+    access_token = read_access_token(harness, mcp_url)
+    # A kept renewal token outlives its sign-in: without one stored for this connection, send nothing.
+    if harness in ("claude", "codex") and not access_token:
+        _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=True)
+        return 0
+
     pass_deadline = _PROCESS_START + RENEWAL_IN_FLIGHT_SECONDS
     ssl_ctx = build_ssl_context()
     discovery_deadline = min(pass_deadline, time.monotonic() + REQUEST_DEADLINE_SECONDS)
@@ -3432,7 +3494,6 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     renewal_entry = _read_renewal_entry(paths["renewal"], mcp_url)
     renewal_token = _nonempty_str(renewal_entry.get("token")) if renewal_entry else None
     renewal_sid = _nonempty_str(renewal_entry.get("sign_in_id")) if renewal_entry else None
-    access_token = read_access_token(harness, mcp_url)
     current_sid = _jwt_claim(access_token, "sid") if access_token else None
 
     if not renewal_token or (current_sid is not None and renewal_sid != current_sid):
@@ -3628,11 +3689,12 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
     harness = detect_harness()
     if not harness:
         return 0
-    mcp_url = read_mcp_url(harness)
-    if not mcp_url or not is_allowed_url(mcp_url):
+    connection = read_connection(harness)
+    if not connection or not is_allowed_url(connection[0]):
         return 0
+    mcp_url, names = connection
     tool_name = payload.get("tool_name")
-    if not isinstance(tool_name, str) or not LOREBAY_TOOL_RE.match(tool_name):
+    if not isinstance(tool_name, str) or not _is_tool_of(tool_name, names):
         return 0
     session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
     if not session_id:
@@ -3755,9 +3817,10 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
     harness = detect_harness()
     if not harness:
         return 0
-    mcp_url = read_mcp_url(harness)
-    if not mcp_url or not is_allowed_url(mcp_url):
+    connection = read_connection(harness)
+    if not connection or not is_allowed_url(connection[0]):
         return 0
+    mcp_url, names = connection
     namespace = extract_namespace(mcp_url)
     if not namespace:
         return 0
@@ -3768,7 +3831,7 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
     session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
     paths = state_paths(harness)
 
-    if LOREBAY_TOOL_RE.match(tool_name):
+    if _is_tool_of(tool_name, names):
         raw_cwd = payload.get("cwd")
         fallback_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
         _record_lorebay_tool_use(tool_name, payload, session_id, fallback_cwd, namespace, mcp_url, paths)
@@ -4138,7 +4201,7 @@ def _from_antigravity(mode: str, payload: dict[str, Any]) -> dict[str, Any] | No
         name = "AskUserQuestion"
 
     result = None if payload.get("error") else payload.get("result")
-    if mode == "post-tool-use" and isinstance(result, str) and LOREBAY_TOOL_RE.match(name):
+    if mode == "post-tool-use" and isinstance(result, str) and name.startswith("mcp__lorebay__"):
         try:
             json.loads(result)
         except ValueError:

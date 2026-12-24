@@ -9,9 +9,9 @@ use lorebay_core::{
     write_once,
 };
 use lorebay_core::{
-    ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NewSpace, OpenSpace, Space,
-    SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview, SpaceRole, SpaceRoleCap,
-    SpaceView, SpaceVisibility, TaskKeyword, change_space, create_space_as_owner_in,
+    ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NamespaceIdentity, NewSpace,
+    OpenSpace, Space, SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview, SpaceRole,
+    SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space, create_space_as_owner_in,
     get_space_with_reach, join_space_as_owner_in, list_spaces_filtered, read_space,
     resolve_reach_space,
 };
@@ -198,6 +198,10 @@ pub(crate) struct CreatedSpaceResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(ignore)]
     session_start: Option<Value>,
+    /// On an agent's answer: the person already had this space, so nothing was created.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    existing: Option<bool>,
 }
 
 type CreateAnswer = (StatusCode, Json<WriteResult<CreatedSpaceResponse>>);
@@ -400,16 +404,22 @@ impl TryFrom<CreateSpaceRequest> for NewSpace {
             request.agent_ok.flatten().unwrap_or(false),
             agent_role(request.agent_role.flatten().as_deref())?.unwrap_or(SpaceRole::Contributor),
         )?;
-        let visibility = request
-            .visibility
-            .as_deref()
-            .map(SpaceVisibility::try_from)
-            .transpose()?;
-        Ok(match visibility {
-            Some(visibility) => input.with_visibility(visibility),
-            None => input,
-        })
+        with_visibility(input, request.visibility.as_deref())
     }
+}
+
+/// An agent's create: a name that sets no slug is not refused.
+fn agent_input(request: CreateSpaceRequest) -> Result<NewSpace, ApiProblem> {
+    let input = NewSpace::for_agent(request.name, request.slug)?;
+    with_visibility(input, request.visibility.as_deref())
+}
+
+fn with_visibility(input: NewSpace, visibility: Option<&str>) -> Result<NewSpace, ApiProblem> {
+    let visibility = visibility.map(SpaceVisibility::try_from).transpose()?;
+    Ok(match visibility {
+        Some(visibility) => input.with_visibility(visibility),
+        None => input,
+    })
 }
 
 impl TryFrom<ChangeSpaceRequest> for SpaceChanges {
@@ -499,28 +509,86 @@ pub(crate) async fn join_prompt<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
 ) -> Result<Json<JoinPromptResponse>, ApiProblem> {
     caller.person()?;
-    let live_tools = state
-        .live_agent_tools(&caller.tenant_id, caller.person_id())
-        .await
-        .map_err(|error| ApiProblem::internal(error.as_ref()))?;
+    let live_tools = live_tools(&state, &caller).await?;
     Ok(Json(
         lorebay_core::get_space_join_prompt_for_tool(
             state.library(),
             &caller,
             &path.space,
-            JoinPromptRequest::builder()
-                .tool(query.tool.as_deref())
-                .connect_step(if query.connect_step {
-                    ConnectStep::Always
-                } else {
-                    ConnectStep::UnlessLive
-                })
-                .build(),
+            query.request(),
             &live_tools,
         )
         .await?
         .into(),
     ))
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AccountJoinPromptResponse {
+    namespace: NamespaceIdentity,
+    mcp_address: String,
+    /// The prompt for a connected tool to make the first space; null for someone who may not.
+    prompt: Option<String>,
+    /// The same as a message for Claude Code, Codex or Antigravity; null for every other tool.
+    connect_message: Option<String>,
+    connect_step: Option<String>,
+    connected_tool: Option<String>,
+    /// Whether the person is in any space of the namespace.
+    in_space: bool,
+}
+
+impl From<lorebay_core::AccountJoinPrompt> for AccountJoinPromptResponse {
+    fn from(prompt: lorebay_core::AccountJoinPrompt) -> Self {
+        Self {
+            namespace: prompt.namespace,
+            mcp_address: prompt.mcp_address,
+            prompt: prompt.prompt,
+            connect_message: prompt.connect_message,
+            connect_step: prompt.connect_step,
+            connected_tool: prompt.connected_tool,
+            in_space: prompt.in_space,
+        }
+    }
+}
+
+impl JoinPromptQuery {
+    fn request(&self) -> JoinPromptRequest<'_> {
+        JoinPromptRequest::builder()
+            .tool(self.tool.as_deref())
+            .connect_step(if self.connect_step {
+                ConnectStep::Always
+            } else {
+                ConnectStep::UnlessLive
+            })
+            .build()
+    }
+}
+
+#[utoipa::path(get,path="/v1/namespaces/{namespace}/join-prompt",operation_id="get_account_join_prompt",params(JoinPromptQuery,("namespace"=String,Path,description="The namespace's slug or ID")),responses((status=200,body=AccountJoinPromptResponse),(status=403,description="caller.person_only",body=ProblemDocument),(status=422,description="validation.failed",body=ProblemDocument)))]
+pub(crate) async fn account_join_prompt<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiQuery(query): ApiQuery<JoinPromptQuery>,
+) -> Result<Json<AccountJoinPromptResponse>, ApiProblem> {
+    let live_tools = state.live_agent_tools(&caller.tenant_id, caller.person_id());
+    Ok(Json(
+        lorebay_core::get_account_join_prompt(
+            state.library(),
+            &caller,
+            query.request(),
+            live_tools,
+        )
+        .await?
+        .into(),
+    ))
+}
+
+async fn live_tools<S: WebApiState>(state: &S, caller: &Caller) -> Result<Vec<String>, ApiProblem> {
+    state
+        .live_agent_tools(&caller.tenant_id, caller.person_id())
+        .await
+        .map_err(|error| ApiProblem::internal(error.as_ref()))
 }
 
 #[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path)),responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=WriteResult<JoinPromptResponse>)))]
@@ -637,7 +705,7 @@ pub(crate) async fn create<S: WebApiState>(
             read_space(state.library(), &caller, &outcome.result_ids[0].to_string()).await?
         }
     };
-    created(space, None, None)
+    created(space, (None, None), None)
 }
 
 async fn create_as_agent<S: WebApiState>(
@@ -664,25 +732,26 @@ async fn create_as_agent<S: WebApiState>(
         return Err(validation_failed(refused).into());
     }
     let (created_space, session_start) = state
-        .create_space_as_agent(caller, request.try_into()?, keyed)
+        .create_space_as_agent(caller, agent_input(request)?, keyed)
         .await
         .map_err(|problem| ApiProblem::from(*problem))?;
     created(
         created_space.space,
-        Some(created_space.address),
+        (Some(created_space.address), Some(created_space.existing)),
         Some(session_start),
     )
 }
 
 fn created(
     space: Space,
-    address: Option<String>,
+    (address, existing): (Option<String>, Option<bool>),
     session_start: Option<Value>,
 ) -> Result<CreateAnswer, ApiProblem> {
     let response = CreatedSpaceResponse::builder()
         .space(SpaceResponse::try_from(space)?)
         .address(address)
         .session_start(session_start)
+        .existing(existing)
         .build();
     Ok((StatusCode::CREATED, Json(WriteResult::done(response))))
 }
@@ -1131,6 +1200,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         .route(
             "/namespaces/{namespace}/spaces/{space}/join-as-owner",
             post(join_as_owner::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/join-prompt",
+            get(account_join_prompt::<S>),
         )
         .route(
             "/namespaces/{namespace}/spaces/{space}/join-prompt",

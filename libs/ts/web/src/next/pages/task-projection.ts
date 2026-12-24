@@ -31,6 +31,7 @@ import {
 } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import {
+  latestAgent,
   mergeEarlierVerdicts,
   projectCompletedReview,
   RETURN_TAG_LABELS,
@@ -86,14 +87,22 @@ export function canCancelTask(
 }
 
 /** A returned plan keeps the agent that let it go, which may act for someone else. */
-function agentName(task: TaskDetail) {
-  return task.state === "planned"
-    ? (task.planner_agent_name ?? task.agent_name)
-    : (task.agent_name ?? task.planner_agent_name);
+function taskAgent(task: TaskDetail) {
+  return task.state === "planned" && task.planner_agent_name !== null
+    ? {
+        name: task.planner_agent_name,
+        harness: task.planner_agent_vendor?.name,
+      }
+    : latestAgent(task);
 }
 
 function stateActor(task: TaskDetail) {
-  return task.state_changed_agent_name ?? task.state_changed_by;
+  return task.state_changed_agent_name === null
+    ? { name: task.state_changed_by, harness: undefined }
+    : {
+        name: task.state_changed_agent_name,
+        harness: task.state_changed_agent_vendor?.name,
+      };
 }
 
 export function age(at: string, { t, now }: TaskReading) {
@@ -179,11 +188,11 @@ function taskFacts(
   requestHref?: (key: string) => string | undefined,
   primaryRequestId?: string,
 ): Fact[] {
-  const agent = agentName(task);
+  const { name: agent, harness } = taskAgent(task);
   const extraWaits = extraWaitingRequests(task, primaryRequestId);
   return [
     ...(agent
-      ? [{ id: "agent", label: "Agent", value: agent, who: agent }]
+      ? [{ id: "agent", label: "Agent", value: agent, who: agent, harness }]
       : []),
     ...extraWaits.map((request) =>
       waitFact(request, reader, clock, requestHref?.(request.key)),
@@ -387,6 +396,7 @@ function taskChapter(
     when: `${noticeDate(locale, checkpoint.at, timeZone, now)}, ${clock}`,
     dateTime: checkpoint.at,
     author: checkpoint.agent.name,
+    harness: checkpoint.agent_vendor?.name,
     body: checkpoint.body ?? undefined,
     steps: checkpoint.steps ?? undefined,
   };
@@ -396,12 +406,13 @@ function taskChapter(
 function latestCheckpoint(
   { latest_checkpoint: latest }: TaskDetail,
   checkpoints: readonly TaskCheckpoint[],
-): Pick<NowContent, "headline" | "headlineBy" | "steps"> {
+): Pick<NowContent, "headline" | "headlineBy" | "headlineByHarness" | "steps"> {
   if (!latest) return {};
   const loaded = checkpoints.find(({ at }) => at === latest.at);
   return {
     headline: latest.headline,
     headlineBy: loaded?.agent.name ?? null,
+    headlineByHarness: loaded?.agent_vendor?.name,
     steps: loaded?.steps
       ? { current: loaded.steps.done, total: loaded.steps.of }
       : undefined,
@@ -519,6 +530,7 @@ function plannedContent(task: TaskDetail, hrefs: TaskLinkHrefs | undefined) {
       label: link.title,
       href: hrefs?.task(link.key) ?? "",
       agent: link.agent_name ?? "Agent",
+      harness: link.agent_vendor?.name,
       state: stylesFor[link.state].word,
     }));
   return {
@@ -539,6 +551,7 @@ function taskContent(
   checkpoints: readonly TaskCheckpoint[],
   { result, hrefs }: { result?: string; hrefs?: TaskLinkHrefs },
 ): TaskPageViewProps["content"] {
+  const actor = stateActor(task);
   switch (task.state) {
     case "planned":
       return { planned: plannedContent(task, hrefs) };
@@ -562,7 +575,8 @@ function taskContent(
       return {
         failed: {
           failure: task.failure?.reason ?? task.state_reason ?? undefined,
-          failureBy: task.failure?.source === "rule" ? null : stateActor(task),
+          failureBy: task.failure?.source === "rule" ? null : actor.name,
+          failureByHarness: actor.harness,
           tried: task.failure?.tried ?? undefined,
           needs: task.failure?.needs ?? undefined,
           next: task.failure?.next ?? undefined,
@@ -572,7 +586,8 @@ function taskContent(
     case "canceled":
       return {
         canceled: {
-          actor: stateActor(task),
+          actor: actor.name,
+          actorHarness: actor.harness,
           // An agent's cancel keeps its words apart; its state reason is the server's phrase.
           why: task.cancel_reason?.words ?? task.state_reason ?? undefined,
           sideEffect: task.side_effects ?? undefined,
@@ -604,7 +619,18 @@ function waitingAsk(
   if (!waitingItem) return undefined;
   const isReader = Boolean(reader && request.waits_on?.id === reader);
   const { words } = request;
-  const who = request.requester_agent_name ?? agentName(task) ?? task.person;
+  const requester =
+    request.requester_agent_name === null
+      ? taskAgent(task)
+      : {
+          name: request.requester_agent_name,
+          harness:
+            request.asker?.kind === "agent"
+              ? request.asker.vendor?.name
+              : undefined,
+        };
+  const who = requester.name ?? task.person;
+  const { harness } = requester;
   const askedAge = age(waitingItem.asked_at, clock);
   const answerer = request.waits_on?.name ?? undefined;
   const requestLink =
@@ -627,6 +653,7 @@ function waitingAsk(
       forReader: isReader,
       canDecide: isReader && version !== undefined,
       who,
+      harness,
       verb: "asked",
       age: askedAge,
       ...requestLink,
@@ -652,6 +679,7 @@ function waitingAsk(
       forReader: isReader,
       canDecide: isReader && version !== undefined,
       who,
+      harness,
       verb: "asked for approval",
       age: askedAge,
       ...requestLink,
@@ -682,7 +710,7 @@ function failedRetryAsk(
   taskHref?: string,
 ): Ask | undefined {
   if (task.state !== "failed" || !isSponsor) return undefined;
-  const agent = agentName(task);
+  const { name: agent, harness } = taskAgent(task);
   const target = taskHref ? `${task.key}: ${taskHref}` : task.key;
   const nextStep = task.failure?.next?.trim();
   const needs = task.failure?.needs?.trim();
@@ -699,6 +727,7 @@ function failedRetryAsk(
     id: "retry",
     kind: "prompt",
     who: agent ?? task.person,
+    harness,
     verb: "stopped",
     age: age(task.ended_at ?? task.state_changed_at, clock),
     title: agent
@@ -863,6 +892,7 @@ export function projectTask(
         label: "Agent",
         value: review.maker,
         who: review.maker,
+        harness: review.makerHarness,
       },
       ...(!selectedRow && task.review_request
         ? [waitFact(task.review_request, reader, clock)]
@@ -877,6 +907,7 @@ export function projectTask(
       viewer: isSponsor ? task.person : "",
       sponsor: task.person,
       agent: review.maker,
+      harness: review.makerHarness,
       status:
         review.status.word === "Accepted"
           ? "accepted"
@@ -937,7 +968,12 @@ export function projectTask(
       },
       files: resultFiles,
       tested: completedResult
-        ? projectTested(completedResult.verified, review.maker, clock)
+        ? projectTested(
+            completedResult.verified,
+            review.maker,
+            clock,
+            review.makerHarness,
+          )
         : [],
       verifiedCount: completedResult?.verified_count,
       confidence: completedResult?.confidence
@@ -962,7 +998,8 @@ export function projectTask(
     };
   }
 
-  const agent = agentName(task) ?? task.person;
+  const { name, harness } = taskAgent(task);
+  const agent = name ?? task.person;
   const ask =
     waitingAsk(task, reader, clock, waitingRequest, requestHref) ??
     failedRetryAsk(task, isSponsor, clock, taskHref);
@@ -976,6 +1013,7 @@ export function projectTask(
     viewer: isSponsor ? task.person : "",
     sponsor: task.person,
     agent,
+    harness,
     status: task.state,
     ...taskStatus(task, reader, clock, waitingRequest?.id),
     facts: taskFacts(task, reader, clock, requestHref, waitingRequest?.id),
@@ -1198,6 +1236,7 @@ export function projectTested(
   verified: TaskResult["verified"],
   fallbackAgent: string,
   clock: TaskClock,
+  fallbackHarness?: string,
 ): Tested[] {
   return verified.map((item) => {
     const outcome = decidingOutcome(item);
@@ -1216,16 +1255,18 @@ export function projectTested(
       stateLine: item.state_line,
       claimedOutcome: item.outcome,
       claimedBy: item.outcome === "not_run" ? undefined : fallbackAgent,
+      claimHarness: fallbackHarness,
       evidence: item.evidence ?? undefined,
       who:
         outcome?.by.name ??
         (item.state === "not_run" ? undefined : fallbackAgent),
+      harness: outcome ? outcome.by.vendor?.name : fallbackHarness,
       words: outcome?.note ?? undefined,
       when: outcome?.at ? day(outcome.at, clock) : undefined,
       outcomes: item.outcomes.map((entry) => ({
         id: entry.id,
         pass: entry.pass,
-        by: entry.by,
+        by: { ...entry.by, harness: entry.by.vendor?.name },
         at: day(entry.at, clock),
         evidence: entry.evidence ?? undefined,
         note: entry.note ?? undefined,

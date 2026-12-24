@@ -1615,6 +1615,7 @@ impl WebApiState for TestWebApiState {
         _caller: &'a Caller,
         _namespace: &'a str,
         _items: &'a [GrantRequest],
+        _client_hints: Option<&'a lorebay_web_api::ClientHints>,
     ) -> BoxFuture<'a, Result<Vec<IssueItem>, PreviewError>> {
         Box::pin(ready(Err(anyhow::anyhow!(
             "preview grants unused in writes test"

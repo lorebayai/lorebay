@@ -6,7 +6,7 @@ import { createSignIn, getSignInRequest } from "../../api/accounts";
 import { isReleased } from "../../capabilities";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
-import { gate } from "../../server/gate";
+import { gate, withEndedNotice } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { namespaceName } from "../../shell/namespace-name";
 import {
@@ -117,7 +117,8 @@ async function consentPageContent({ token }: { token?: string }) {
       : { request: "authorize", ...request },
   );
   if (!args.success) return <ConsentView state="lapsed" />;
-  if (!access.viewer) redirect(signInAddress(path).href);
+  if (!access.viewer)
+    redirect((await withEndedNotice(signInAddress(path))).href);
   const switchAccount = signOutAction.bind(null, path);
 
   let record;

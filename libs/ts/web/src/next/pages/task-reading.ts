@@ -184,10 +184,12 @@ export function projectReading({
   result,
   texts,
   agent,
+  harness,
 }: {
   result: TaskResult;
   texts: ReadonlyMap<string, string>;
   agent: string;
+  harness?: string;
 }): {
   documents: Doc[];
   reading?: ReviewReading;
@@ -261,6 +263,7 @@ export function projectReading({
     const key = `${passage.file.id}\u0000${block.id}`;
     const readingNote: ReadingNote = {
       author: agent,
+      harness,
       label: `${agent} asks`,
       quote: passage.quote,
       quotePre: file.pre,

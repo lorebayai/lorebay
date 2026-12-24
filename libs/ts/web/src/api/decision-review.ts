@@ -131,7 +131,18 @@ export const knowledgeProposalReview = requestKnowledgeReview
     rule_change: z.boolean(),
     viewed: z.boolean(),
     similar: lines.optional(),
-    change: knowledgeChange.extend({ folder: lines }),
+    before: z
+      .object({
+        name: z.string(),
+        path: z.string(),
+        summary: z.string(),
+        rule: z.boolean(),
+      })
+      .nullable(),
+    change: knowledgeChange.extend({
+      folder: lines,
+      text_changed: z.boolean(),
+    }),
   })
   .refine(
     ({ written_for, out_of_date, similar }) =>

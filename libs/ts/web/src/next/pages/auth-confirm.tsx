@@ -5,6 +5,7 @@ import { readAccountDiscovery } from "../../server/discovery";
 import { gateConfirmation } from "../../server/gate";
 import { emailInput } from "../../views/account/accounts/sign-up/account-validation";
 import { confirmAuthAction } from "../actions/auth-confirm";
+import { recoveryLinkAction } from "../actions/new-password";
 import {
   emailSignUpOffered,
   entryAddress,
@@ -21,6 +22,7 @@ import {
 } from "../auth/auth-page";
 import { withAreas } from "../messages";
 import { AuthConfirmClient, InvalidAuthLink } from "./auth-confirm-client";
+import { NewPasswordClient } from "./new-password-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
@@ -39,6 +41,21 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
   const forgotPassword = recoveryOffered(discovery)
     ? releasedEntryAddress("forgot_password", released)
     : undefined;
+  // A hosted reset is one form, and saving it uses the link.
+  if (
+    kind.data === "recovery" &&
+    discovery.capabilities.flow_modes.recovery === "hosted"
+  )
+    return (
+      <NewPasswordClient
+        action={recoveryLinkAction.bind(null, code.data)}
+        passwordRule={host.passwordRule?.sentence}
+        recovery={{
+          forgotPasswordHref: entryAddress("forgot_password"),
+          newerEmail: true,
+        }}
+      />
+    );
   if (!hostedSignUpLink(kind.data, discovery))
     return (
       <AuthConfirmClient

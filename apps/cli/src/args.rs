@@ -844,7 +844,7 @@ pub(crate) enum MemberCommand {
     Add {
         #[arg(long, help = "Space to add the person to")]
         space: Option<String>,
-        #[arg(help = "Username of the person to add")]
+        #[arg(help = "Username or ID of the person to add")]
         username: String,
         #[arg(
             long,
@@ -1188,6 +1188,11 @@ pub(crate) enum SpaceCommand {
     Create {
         #[arg(help = "Space name, such as \"Annual plans\"")]
         name: String,
+        #[arg(
+            long,
+            help = "Slug for the space's address. Defaults to one made from the name"
+        )]
+        slug: Option<String>,
         #[arg(long, help = "Require a space lead to approve new agents")]
         agent_ok: Option<bool>,
         #[arg(long, value_enum, help = "Default role for joining agents")]
@@ -1454,6 +1459,8 @@ pub(crate) enum TaskCommand {
         #[arg(long, help = "Confirm cancellation without prompting")]
         yes: bool,
     },
+    /// Save a checkpoint on a task you hold, as its agent.
+    Checkpoint(CheckpointOptions),
     /// Decline a finished task's result version.
     Decline {
         #[arg(long, help = "Space containing the task")]
@@ -1621,6 +1628,12 @@ impl TaskReturnTag {
     }
 }
 
+fn parse_steps(raw: &str) -> Result<(i64, i64), String> {
+    raw.split_once('/')
+        .and_then(|(done, of)| Some((done.parse().ok()?, of.parse().ok()?)))
+        .ok_or_else(|| "Steps must be done/of, such as 3/7.".to_owned())
+}
+
 fn parse_result_version(raw: &str) -> Result<i64, String> {
     let digits = raw.strip_prefix(['v', 'V']).unwrap_or(raw);
     let version = digits
@@ -1640,6 +1653,27 @@ pub(crate) enum TaskState {
     Planned,
     Waiting,
     Working,
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct CheckpointOptions {
+    #[arg(long, help = "Space containing the task")]
+    pub space: Option<String>,
+    #[arg(help = "Task key, ID, text reference, address or short link")]
+    pub task: String,
+    #[arg(long, help = "One line on where the work stands")]
+    pub headline: String,
+    #[arg(long, conflicts_with = "body_file", help = "The checkpoint's text")]
+    pub body: Option<String>,
+    #[arg(
+        long,
+        value_name = "PATH|-",
+        help = "Read the text from a file or stdin"
+    )]
+    pub body_file: Option<PathBuf>,
+    #[arg(long, value_name = "DONE/OF", value_parser = parse_steps, help = "Such as 3/7")]
+    pub steps: Option<(i64, i64)>,
 }
 
 #[derive(Clone, Debug, Parser, TypedBuilder)]

@@ -154,7 +154,7 @@ async fn get_file_preview_reads_failed_when_over_limit_or_without_preview() {
     let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let big = large_image(&server, &agent, &task).await;
+    let big = large_image(&server, &agent, &task, "big.png").await;
     let response = preview(&server, &browser, big["file"]["id"].as_str().unwrap(), "1").await;
     assert_eq!(response.status(), StatusCode::OK);
     let body: Value = response.json().await.unwrap();
@@ -653,13 +653,13 @@ pub(crate) async fn ready_state(server: &Server, browser: &Value, file: &str) ->
     .unwrap()
 }
 
-pub(crate) async fn large_image(server: &Server, agent: &Value, task: &Value) -> Value {
+pub(crate) async fn large_image(server: &Server, agent: &Value, task: &Value, name: &str) -> Value {
     let response = registration(
         server,
         agent,
         SPACE,
         task["task_id"].as_str().unwrap(),
-        json!({"name":"big.png","size":52_000_000,"description":"Large image"}),
+        json!({"name":name,"size":52_000_000,"description":"Large image"}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);

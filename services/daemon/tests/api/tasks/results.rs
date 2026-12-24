@@ -10,6 +10,7 @@ use crate::helpers::join_agent_in_space;
 use crate::helpers::{
     Server, TEST_PASSWORD, assert_problem, authorize_for, call, call_error, create_space,
     list_page, login, millis, namespace_path, namespace_space_path, request, task_key, with_millis,
+    without_marks,
 };
 use crate::space_members;
 
@@ -433,7 +434,7 @@ async fn assert_outline_verification(
         assert_eq!(record["result_version"], 1);
         assert_eq!(record["item_key"], "V-1");
         assert_eq!(record["chapter"], 2);
-        assert_eq!(record["record"], *outcome);
+        assert_eq!(record["record"], without_marks(outcome.clone()));
         assert_eq!(record["at"], outcome["at"]);
     }
 }

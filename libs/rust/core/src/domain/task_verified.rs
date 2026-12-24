@@ -18,9 +18,10 @@ use super::people::people_names;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
 use super::task_endings::clean_task_text;
+use super::task_marks::{add_agent_marks, verified_slots};
 use super::task_result_sections::{RESULT_SECTION_MAX_CHARACTERS, ResultSection};
 use super::tasks::{TaskError, TaskTarget, readable_task};
-use super::{AgentFileTextError, TaskNote, TaskTextError, reject_nul};
+use super::{AgentFileTextError, KnowledgeProposalVendor, TaskNote, TaskTextError, reject_nul};
 use crate::entity::{
     space_task as task, space_task_result as result, space_task_verified_item as item,
     space_task_verified_outcome as outcome,
@@ -68,6 +69,9 @@ pub struct VerifiedActor {
     pub kind: VerifiedActorKind,
     pub id: String,
     pub name: String,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub vendor: Option<Box<KnowledgeProposalVendor>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -183,7 +187,11 @@ pub async fn verify_task(
         .begin_operation(caller, WriteOperation::VerifyTask, target.into())
         .await??;
     let task = check_task(write.access(), caller, target.check(TaskAction::Verify)).await?;
-    record_verified_outcome(write, caller, &task, item_key, validated).await
+    let mut result = record_verified_outcome(write, caller, &task, item_key, validated).await?;
+    let slots = verified_slots([&mut result.item]).collect();
+    let (state, tx) = (write.state(), write.transaction());
+    add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
+    Ok(result)
 }
 
 /// Reads back a single Verified item and its result's checked count for idempotent replay.
@@ -226,11 +234,13 @@ pub async fn read_verified_item(
                     .get(&result_row.id)
                     .ok_or_else(|| anyhow::anyhow!("Missing verified items for result"))?;
                 let item_key = format_key(KeyKind::VerifiedItem, item_row.number);
-                let item = items
+                let mut item = items
                     .iter()
                     .find(|entry| entry.key == item_key)
                     .cloned()
                     .ok_or(TaskError::VerifiedItemNotFound)?;
+                let slots = verified_slots([&mut item]).collect();
+                add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
                 Ok(VerifyTaskResult::builder()
                     .task_id(Secret::from(encode_task_id(task.random_id)))
                     .key(format_key(KeyKind::Task, task.number))

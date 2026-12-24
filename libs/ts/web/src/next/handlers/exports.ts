@@ -8,6 +8,7 @@ import { routePath } from "../../routes";
 import { addressHeader, webAddress } from "../../server/address";
 import { stream, WebApiError } from "../../server/caller";
 import { freshChallengeCookie } from "../../server/fresh-challenge";
+import { withEndedNotice } from "../../server/gate";
 import {
   getViewer,
   sessionRefusalAddress,
@@ -36,7 +37,8 @@ export async function GET(
 
   try {
     if (!(await getViewer())) {
-      return NextResponse.redirect(signInAddress(host.bases, address), {
+      const signIn = await withEndedNotice(signInAddress(host.bases, address));
+      return NextResponse.redirect(signIn, {
         status: 303,
         headers: privateHeaders,
       });

@@ -407,6 +407,10 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         expected["state_changed_by"] = json!(server.username);
         expected["state_changed_agent_name"] = serde_json::Value::Null;
         expected["state_changed_agent_id"] = serde_json::Value::Null;
+        expected
+            .as_object_mut()
+            .unwrap()
+            .remove("state_changed_agent_vendor");
         expected["state_changed_at"] = json!(ended);
         for files in ["/files", "/result/deliverables"] {
             for file in expected.pointer_mut(files).unwrap().as_array_mut().unwrap() {
@@ -528,7 +532,7 @@ async fn task_outline_prints_checkpoints_in_time_order() {
     }
     assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
     let expected: Vec<_> = contents.iter().zip(&times).enumerate().map(|(index, (content, time))|
-        json!({"at":time,"agent":{"id":&author_id,"name":"Task agent"},"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":30})} else {Value::Null},"chapter":index+2})).collect();
+        json!({"at":time,"agent":{"id":&author_id,"name":"Task agent"},"agent_vendor":{"name":"Task agent","strength":"self_described"},"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":30})} else {Value::Null},"chapter":index+2})).collect();
     for mode in ["human", "json"] {
         let (first, last) = task_pages(
             &server,
@@ -1828,5 +1832,23 @@ async fn assert_goal_task_list_and_show(server: &Server, space: &str) {
         let shown = server.run(&["task", "show", key, "--space", space]).await;
         assert_success(&shown);
         assert!(String::from_utf8_lossy(&shown.stdout).contains(expected));
+    }
+}
+
+#[tokio::test]
+async fn task_checkpoint_refuses_bad_steps_and_missing_headline() {
+    let server = Server::start().await;
+    for (flags, named) in [
+        (
+            ["--headline", "Drafted", "--steps", "3"].as_slice(),
+            "Steps must be done/of, such as 3/7.",
+        ),
+        (["--steps", "3/7"].as_slice(), "--headline <HEADLINE>"),
+    ] {
+        let arguments = [["task", "checkpoint", "T-1", "--json"].as_slice(), flags].concat();
+        let refused = server.run(&arguments).await;
+        assert_usage(&refused);
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert!(error.contains(named), "{error}");
     }
 }

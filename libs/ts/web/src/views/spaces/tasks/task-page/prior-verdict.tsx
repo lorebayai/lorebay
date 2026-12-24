@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Mark, Named } from "./frame";
+import { Mark } from "./frame";
 import { VerdictName } from "./request-details";
 import type { EarlierVerdict } from "./use-task";
 import css from "./tabs.module.css";
@@ -73,10 +73,10 @@ export function PriorVerdict({
                   version={record.version}
                   onNotMe={onNotMe}
                 />
-                <Named>{record.words.slice(subject.length)}</Named>
+                {record.words.slice(subject.length)}
               </>
             ) : (
-              <Named>{record.words}</Named>
+              record.words
             )}
             {record.reason && (
               <>

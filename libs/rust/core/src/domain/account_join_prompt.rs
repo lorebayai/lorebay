@@ -1,0 +1,126 @@
+use std::slice::from_ref;
+
+use typed_builder::TypedBuilder;
+
+use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage, FirstSpacePrompt};
+use crate::domain::stored::require_stored_id;
+use crate::repository::{MemberRepository, SpaceRepository};
+use crate::{
+    AgentMembershipError, CallTarget, Caller, ConnectStep, JOIN_PROMPT_TOOLS, JoinPromptRequest,
+    LibraryState, NamespaceIdentity, SpaceAccessError,
+};
+
+/// What connects a person's tool where no space is named, with no join code.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AccountJoinPrompt {
+    pub namespace: NamespaceIdentity,
+    pub mcp_address: String,
+    /// Asks a connected tool to make the first space; absent where the person may not make one.
+    pub prompt: Option<String>,
+    /// The same for Claude Code, Codex and Antigravity, from before they are connected.
+    pub connect_message: Option<String>,
+    pub connect_step: Option<String>,
+    pub connected_tool: Option<String>,
+    pub in_space: bool,
+}
+
+/// `live_tools` reads the caller's, most recently used first, and is awaited after the caller checks.
+pub async fn get_account_join_prompt(
+    state: &LibraryState,
+    caller: &Caller,
+    request: JoinPromptRequest<'_>,
+    live_tools: impl Future<Output = anyhow::Result<Vec<String>>>,
+) -> Result<AccountJoinPrompt, AgentMembershipError> {
+    caller.person()?;
+    let (namespace, may_create, in_space) = read_person(state, caller).await?;
+    if request
+        .tool
+        .is_some_and(|tool| !JOIN_PROMPT_TOOLS.contains(&tool))
+    {
+        return Err(AgentMembershipError::InvalidTool);
+    }
+    let live_tools = live_tools.await?;
+    let address = state.settings().mcp_address(&namespace.slug);
+    let live = request
+        .tool
+        .is_some_and(|tool| live_tools.iter().any(|live| live == tool));
+    let prompt = may_create.then(|| {
+        join_prompt_connect::create_space_prompt(
+            state,
+            &FirstSpacePrompt {
+                namespace_id: &namespace.id,
+                namespace_slug: &namespace.slug,
+                address: &address,
+            },
+        )
+    });
+    let connect_message = request.tool.filter(|_| may_create).and_then(|tool| {
+        join_prompt_connect::connect_message(
+            state,
+            tool,
+            &ConnectMessage {
+                goal: ConnectGoal::CreateFirstSpace {
+                    namespace_id: &namespace.id,
+                },
+                namespace_slug: &namespace.slug,
+                address: &address,
+            },
+        )
+    });
+    let connect_step = request
+        .tool
+        .filter(|_| !live || request.connect_step == ConnectStep::Always)
+        .map(|tool| join_prompt_connect::connect_step(state, tool, &namespace.slug, &address));
+    let connected_tool = match request.tool {
+        Some(tool) => live.then(|| tool.to_owned()),
+        None => live_tools.first().cloned(),
+    };
+    Ok(AccountJoinPrompt {
+        namespace,
+        mcp_address: address,
+        prompt,
+        connect_message,
+        connect_step,
+        connected_tool,
+        in_space,
+    })
+}
+
+/// The namespace, whether the person may create a space there and whether they are in one.
+async fn read_person(
+    state: &LibraryState,
+    caller: &Caller,
+) -> Result<(NamespaceIdentity, bool, bool), AgentMembershipError> {
+    state
+        .run_read(
+            caller,
+            "get_account_join_prompt",
+            CallTarget::None,
+            async |handle| {
+                let transaction = handle.transaction();
+                let tenant = crate::tenants_by_id(transaction, from_ref(&caller.tenant_id))
+                    .await
+                    .map_err(SpaceAccessError::from)?
+                    .remove(&caller.tenant_id)
+                    .ok_or(AgentMembershipError::NotFound)?;
+                let spaces = MemberRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .space_ids_of_person(
+                        require_stored_id(&caller.tenant_id)?,
+                        require_stored_id(caller.person_id())?,
+                    )
+                    .await?;
+                let live = SpaceRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .live_by_ids(spaces.iter().map(ToString::to_string).collect())
+                    .await?;
+                let may_create = state.sponsor_can_create_spaces(transaction, caller).await?;
+                let namespace = NamespaceIdentity::new(caller.tenant_kind, tenant);
+                Ok((namespace, may_create, !live.is_empty()))
+            },
+        )
+        .await
+}
