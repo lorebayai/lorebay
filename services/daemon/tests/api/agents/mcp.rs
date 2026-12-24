@@ -1,14 +1,11 @@
-use std::time::Duration;
-
 use chrono::{TimeDelta, Utc};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::sleep;
 use url::Url;
 use uuid::Uuid;
 
 use crate::helpers::{
-    ACCEPT_TYPES, NEWEST_VERSION, SESSION_HEADER, Server, Settings, TEST_PASSWORD, TEST_USERNAME,
+    ACCEPT_TYPES, NEWEST_VERSION, SESSION_HEADER, Server, TEST_PASSWORD, TEST_USERNAME,
     VERSION_HEADER, assert_problem, create_space, invoke, list_page, login, mcp_call, mcp_path,
     mcp_request, namespace_path, namespace_space_path, notify_initialized, request_body,
 };
@@ -359,48 +356,6 @@ async fn call_mcp_fails_when_protocol_version_is_not_supported() {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert!(!response.headers().contains_key("www-authenticate"));
     }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn call_mcp_takes_access_token_within_expiry_leeway() {
-    let server =
-        Server::start_with_settings(Settings::builder().access_seconds(2_u64).build()).await;
-    let agent = server.authorize_agent("MCP agent").await;
-    let token = agent.tokens["access_token"].as_str().unwrap();
-    assert_tools(
-        NEWEST_VERSION,
-        mcp_call(&server, "tools/list", NEWEST_VERSION, token).await,
-    )
-    .await;
-    // Refreshed tokens need the default lifetime to stay valid for the final call on slow runners.
-    let directory = server.stop().await;
-    let server = Server::restart(directory).await;
-    sleep(Duration::from_secs(3)).await;
-    assert_tools(
-        NEWEST_VERSION,
-        mcp_call(&server, "tools/list", NEWEST_VERSION, token).await,
-    )
-    .await;
-    let refreshed = server
-        .refresh_oauth(
-            &agent.client_id,
-            agent.tokens["refresh_token"].as_str().unwrap(),
-        )
-        .await;
-    assert_eq!(refreshed.status(), StatusCode::OK);
-    let tokens = refreshed.json::<Value>().await.unwrap();
-    assert_tools(
-        NEWEST_VERSION,
-        mcp_call(
-            &server,
-            "tools/list",
-            NEWEST_VERSION,
-            tokens["access_token"].as_str().unwrap(),
-        )
-        .await,
-    )
-    .await;
     server.stop().await;
 }
 

@@ -1,9 +1,8 @@
-use std::time::Duration;
-
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Query};
 use serde_json::{Value, json};
-use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::helpers::{
@@ -651,7 +650,8 @@ async fn assert_mismatched_replay_preserves_cli_sign_in(server: &Server, person:
 
 async fn assert_mismatched_device_poll_preserves_interval() {
     let server = Server::configured(|config| {
-        config["identity"]["device_poll_interval_seconds"] = json!(2);
+        config["identity"]["device_request_lifetime_seconds"] = json!(3_601);
+        config["identity"]["device_poll_interval_seconds"] = json!(3_600);
     })
     .await;
     let person = create_password_session_ok(&server, DEVICE_A).await;
@@ -677,6 +677,7 @@ async fn assert_mismatched_device_poll_preserves_interval() {
         .await
         .unwrap();
     assert_eq!(decision.status(), StatusCode::OK);
+    let before = device_poll_state(&server).await;
     let personal = format!("{}/alice", server.mcp_resource);
     let team = format!("{}/team", server.mcp_resource);
     assert_oauth_error(
@@ -684,11 +685,36 @@ async fn assert_mismatched_device_poll_preserves_interval() {
         "invalid_target",
     )
     .await;
-    sleep(Duration::from_millis(2100)).await;
+    assert_eq!(device_poll_state(&server).await, before);
+    server
+        .expire_oauth_credential("device_sign_in_request", "last_polled_at")
+        .await;
     let tokens = assert_token_fields(poll_device(&server, device_code, Some(&team)).await).await;
     assert_eq!(tokens.as_object().unwrap().len(), 5);
     assert_eq!(tokens["namespace"], "team");
     server.stop().await;
+}
+
+async fn device_poll_state(server: &Server) -> (Option<DateTime<FixedOffset>>, i64) {
+    let database = server.open_database().await;
+    let row = database
+        .query_one(
+            Query::select()
+                .columns([
+                    Alias::new("last_polled_at"),
+                    Alias::new("poll_interval_seconds"),
+                ])
+                .from(Alias::new("device_sign_in_request")),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let state = (
+        row.try_get("", "last_polled_at").unwrap(),
+        row.try_get("", "poll_interval_seconds").unwrap(),
+    );
+    database.close().await.unwrap();
+    state
 }
 
 async fn request_device_code(server: &Server) -> Value {
