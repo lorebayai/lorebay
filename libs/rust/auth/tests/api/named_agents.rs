@@ -8165,3 +8165,71 @@ async fn lead_ok_names_no_recipient_while_server_ok_is_pending() -> Result<()> {
     })
     .await
 }
+
+#[tokio::test]
+async fn second_sign_in_handoff_omits_unattended_run() -> Result<()> {
+    with_database(async |db| {
+        let mut harness = AuthHarness::new(db).await?;
+        let mut config = harness.state.config.clone();
+        config.fresh_sign_in_for = Some("15m".into());
+        let store = harness.store.clone();
+        let retention = super::helpers::timers_with_retention(Duration::from_secs(3_600));
+        harness
+            .configure_with_timers(config, retention, store, Vec::new())
+            .await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let metadata = json!({"client_name": "Claude Code", "software_id": "claude-code",
+            "redirect_uris": [OAUTH_REDIRECT], "token_endpoint_auth_method": "none"});
+        let (client, code) = register_and_authorize_with(&auth, token(&alice)?, metadata).await?;
+        let first = response_json(
+            exchange_code_response(&auth, &client, &code).await?,
+            StatusCode::OK,
+        )
+        .await?;
+        join_agent_id(&auth, &prompt, &first, "Moss").await?;
+        exchanged_run(&auth, ("org-a", &client), json!({})).await?;
+        let sid = token_sid(&first)?;
+        let path = format!("/namespaces/org-a/sign-ins/{sid}/disconnect");
+        auth_json(
+            &auth,
+            (Method::POST, path.as_str()),
+            json!({"confirm": true}),
+            Some(token(&alice)?),
+            StatusCode::OK,
+        )
+        .await?;
+        harness
+            .clock
+            .set(auth.clock.now() + Duration::from_secs(3_601));
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let second =
+            declared_connection(&auth, token(&alice)?, "Claude Code", "claude-code").await?;
+        let body = json!({"name": "Moss", "code": prompt.join_code});
+        join_body(
+            &auth,
+            token(&second)?,
+            &prompt.space.id,
+            body.clone(),
+            StatusCode::CONFLICT,
+        )
+        .await?;
+        let waiting = join_body(
+            &auth,
+            token(&second)?,
+            &prompt.space.id,
+            body,
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let (_, _, details) = read_hand_off(&auth, token(&browser)?, &waiting).await?;
+        assert_eq!(details["kind"], "second_sign_in");
+        assert!(details.get("sign_in").is_none(), "{details}");
+        Ok(())
+    })
+    .await
+}

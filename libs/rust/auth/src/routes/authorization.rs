@@ -26,6 +26,7 @@ use uuid::Uuid;
 use crate::AuthState;
 use crate::caller::SignedInAccount;
 use crate::domain::access::{linked_person, person_in_tenant, reads_only, tenant_kind};
+use crate::domain::agents::is_unattended_run;
 use crate::domain::authorization::{
     self, AuthorizationDecision, AuthorizationError, AuthorizationInput, AuthorizationTarget,
     CLI_CLIENT_ID, SignInRequestDetails,
@@ -623,7 +624,9 @@ async fn hand_off_existing_tool(
     Ok(sign_ins
         .into_iter()
         .map(|(sign_in, _)| sign_in)
-        .filter(|sign_in| sign_in.ended_at.is_none_or(|at| wire_time(at) >= cutoff))
+        .filter(|sign_in| {
+            !is_unattended_run(sign_in) && sign_in.ended_at.is_none_or(|at| wire_time(at) >= cutoff)
+        })
         .max_by_key(|sign_in| (sign_in.ended_at.is_none(), sign_in.created_at, sign_in.id))
         .map(|sign_in| PersonResponse {
             id: sign_in.id.to_string(),
