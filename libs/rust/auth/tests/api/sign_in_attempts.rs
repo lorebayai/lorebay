@@ -6,15 +6,22 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use axum::response::Response;
 use lorebay_auth::AuthState;
+use lorebay_core::{
+    DisplayNameChange, KnowledgeChanges, KnowledgeTarget, NewSpace, PersonRequestContent,
+    PersonRequestSource, VersionedKnowledgeTarget, create_space_as_owner, submit_person_request,
+};
 use lorebay_http::{ClientIp, ListenerKind};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
 use super::helpers::{
-    TestDatabase, aligned_now, auth_json, auth_request, auth_router, response_json, with_database,
+    TestDatabase, aligned_now, auth_json, auth_request, auth_router, response_json, token,
+    with_database,
 };
+use super::named_agents::seed_entry;
 use super::profile_sessions::{hosted_token, org_free_account, profile_account, register_browser};
+use super::tokens::token_caller;
 
 const PATH: &str = "/me/sign-in-attempts";
 const LOCAL: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -127,6 +134,67 @@ async fn create_session_ends_wait_and_resets_address_count_when_password_matches
         assert_allowed(&auth, LOCAL, "other").await
     })
     .await
+}
+
+#[tokio::test]
+async fn step_up_wrong_password_locks_with_sign_in() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth) = profile_account(db).await?;
+        let auth = harness.with_step_up(&auth)?;
+        let start = aligned_now()?;
+        harness.clock.set(start);
+        let login = |pw| json!({"method": "password", "login": "alice", "password": pw});
+        let (p, u) = ((Method::POST, "/me/sessions"), "/namespaces/org-a/step-ups");
+        let (ok, err) = (StatusCode::CREATED, StatusCode::UNPROCESSABLE_ENTITY);
+        let (unauth, st) = (StatusCode::UNAUTHORIZED, StatusCode::TOO_MANY_REQUESTS);
+        let right = login("test-password");
+        let sess = auth_json(&auth, p.clone(), right.clone(), None, ok).await?;
+        let b = token(&sess)?;
+        let mut body = rule_step_up_body(&auth, b).await?;
+        body["password"] = json!("wrong");
+        for _ in 0..3 {
+            let r = auth_json(&auth, (Method::POST, u), body.clone(), Some(b), err).await?;
+            assert_eq!(r["code"], "step_up.password_mismatch");
+        }
+        for _ in 0..2 {
+            let r = auth_json(&auth, p.clone(), login("wrong"), None, unauth).await?;
+            assert_eq!(r["code"], "sign_in.failed");
+        }
+        body["password"] = json!("test-password");
+        for (url, v, who) in [(u, body.clone(), Some(b)), (p.1, right, None)] {
+            let locked = auth_request(&auth, Method::POST, url, v, who).await?;
+            assert_eq!(locked.headers()["retry-after"], "1");
+            let r = response_json(locked, st).await?;
+            assert_eq!(r["code"], "sign_in.locked");
+        }
+        harness.clock.set(start + Duration::from_secs(1));
+        let r = auth_json(&auth, (Method::POST, u), body, Some(b), ok).await?;
+        assert_eq!(r["outcome"], "done");
+        Ok(())
+    })
+    .await
+}
+
+async fn rule_step_up_body(auth: &AuthState, b: &str) -> Result<Value> {
+    let owner = token_caller(auth, b, "org-a").await?;
+    let space = NewSpace::new("Team".into(), None)?;
+    let space = create_space_as_owner(&auth.library, &owner, space).await?;
+    let entry = seed_entry(&auth.library, &owner, &space.id, ("guide", "Guide", "Body")).await?;
+    let target = VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(entry.key))?, 1)?;
+    let ch = KnowledgeChanges::new(None, DisplayNameChange::Keep, None, None, Some(true))?;
+    let c = PersonRequestContent::Change {
+        target,
+        changes: ch,
+        rationale: None,
+    };
+    let src = PersonRequestSource::Space(&space.id);
+    let req = auth
+        .library
+        .run_write(async |w| submit_person_request(w, &owner, src, c).await)
+        .await?;
+    let d = req.person_request.details;
+    let p = &d.proposals[0];
+    Ok(json!({"request": d.id, "decision": "approve", "proposal": p.id, "hash": p.hash}))
 }
 
 #[tokio::test]
