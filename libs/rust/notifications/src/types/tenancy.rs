@@ -62,8 +62,6 @@ pub(super) fn types() -> [NotificationType; 3] {
 const TENANT_ID: &str = "tenant_id";
 const ACTOR_PERSON_ID: &str = "actor_person_id";
 const LEFT: &str = "left";
-const SETUP_LINK: &str = "setup_link";
-const ISSUED_BY: &str = "issued_by";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TenancyNotice {
@@ -76,15 +74,7 @@ impl TypeHandler for TenancyNotice {
     fn fields(&self, event: &Event) -> Option<Fields> {
         let mut actor = event.actor.as_ref().map(|actor| actor.person_id);
         if *self == Self::Added {
-            // A setup-link join is the joiner's own write; whoever gave the link added them.
-            if event.metadata.contains_key(SETUP_LINK) {
-                actor = event
-                    .metadata
-                    .get(ISSUED_BY)
-                    .and_then(Value::as_str)
-                    .and_then(|id| id.parse().ok());
-            }
-            // Nobody is told they joined what they created, or what no person added them to.
+            // Nobody is told they joined by their own act, or what no person added them to.
             actor = Some(actor.filter(|person| event.recipients != [*person])?);
         }
         let mut fields = BTreeMap::from([
