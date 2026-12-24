@@ -234,9 +234,10 @@ function PluginSuggestion({
       </div>
       <p className={styles.hint}>
         It’s a small program on your computer that runs during your chats, with
-        each message and each tool Claude Code uses. It uses Lorebay’s sign-in
-        and doesn’t send your messages to Lorebay. Turn it off under /plugin,
-        Installed.
+        each message and each tool Claude Code uses. It uses Lorebay’s sign-in.
+        Your chat isn’t sent to Lorebay. Your agent saves only what belongs to
+        your work, such as tasks, results and your own words for a decision.
+        Turn it off under /plugin, Installed.
       </p>
       {children}
     </div>

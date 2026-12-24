@@ -22,9 +22,10 @@ block under the prompt reads "Suggested: add the plugin. Claude Code hears
 what's new with every message and is reminded to keep your tasks up to
 date.", with Copy the request and Not now. Under them, always shown: "It's a
 small program on your computer that runs during your chats, with each message
-and each tool Claude Code uses. It uses Lorebay's sign-in and doesn't send
-your messages to Lorebay. Turn it off under /plugin, Installed." Not now
-closes the block until the page loads again. The block also follows "Claude
+and each tool Claude Code uses. It uses Lorebay's sign-in. Your chat isn't
+sent to Lorebay. Your agent saves only what belongs to your work, such as
+tasks, results and your own words for a decision. Turn it off under /plugin,
+Installed." Not now closes the block until the page loads again. The block also follows "Claude
 Code is connected" when a wait ends. No other tool gets it.
 
 Stories in Storybook

@@ -67,22 +67,22 @@ in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
 entry unless overridden. Use `/lorebay:status`, `/lorebay:choose`, `/lorebay:clear-choice`
 (`$lorebay:…` in Codex; `--folder` for one folder); `choices.json` is editable.
 
-In Claude Code and Codex the plugin's hooks run one Python script, which also runs `git`
-and background claim renewals; no hook approves a tool call. They take your address from
-the `lorebay-<slug>` (Codex: `lorebay`) connection and its token from `.credentials.json`
-or the macOS Keychain. With two organizations they pause; with two or none, shell
-`lorebay` refuses. `SessionStart` (start, resume, clear, compact and fork) loads the
-session's context and hands the CLI in its shells the agent's sign-in to run as the agent
-(in Codex from the first prompt). `UserPromptSubmit` (every prompt) adds arrivals
-(`Arrived`) and answers the `/lorebay:` commands. `PreToolUse` puts the chat's
-`session_id` and any bound `agent_id` on Lorebay calls, but not in Codex or in Claude
-Code's auto mode, where the skill has the agent pass them. `PostToolUse` runs after every
-tool call: it saves choices, notes that held tasks need a checkpoint and renews claims
-every 5 minutes without blocking. `Stop` reads the session transcript and holds a working
-task with no checkpoint, once per task every 30 minutes, unless unreachable
-(`/lorebay:stop-reminder [on|off]`, per repo or folder outside Git). `SessionStart` and
-Lorebay calls mint a renewal-only token beside `choices.json`, so claims outlive the
-15-minute token.
+In Claude Code and Codex the plugin's hooks run one Python script, which also runs `git` and
+background claim renewals; no hook approves a tool call. Your chat isn't sent to Lorebay. Your
+agent saves only what belongs to your work, such as tasks, results and your own words for a
+decision. The hooks take your address from the `lorebay-<slug>` (Codex: `lorebay`) connection
+and its token from `.credentials.json` or the macOS Keychain. With two organizations they pause;
+with two or none, shell `lorebay` refuses. `SessionStart` (start, resume, clear, compact and
+fork) loads the session's context and hands the CLI in its shells the agent's sign-in to run as
+the agent (in Codex from the first prompt). `UserPromptSubmit` (every prompt) adds arrivals
+(`Arrived`) and answers the `/lorebay:` commands. `PreToolUse` puts the chat's `session_id` and
+any bound `agent_id` on Lorebay calls, but not in Codex or in Claude Code's auto mode, where the
+skill has the agent pass them. `PostToolUse` runs after every tool call: it saves choices, notes
+that held tasks need a checkpoint and renews claims every 5 minutes without blocking. `Stop`
+reads the session transcript and holds a working task with no checkpoint, once per task every 30
+minutes, unless unreachable (`/lorebay:stop-reminder [on|off]`, per repo or folder outside Git).
+`SessionStart` and Lorebay calls mint a renewal-only token beside `choices.json`, so claims
+outlive the 15-minute token.
 
 `lorebay agent list` gives stable IDs; `agent disconnect <agent-id>` ends an agent and
 `agent disconnect-sign-in <sign-in-id>` ends a connection. When disconnected or
