@@ -149,7 +149,12 @@
 
 @container app-shell (width <= 640px) or style(--app-shell-landscape-reader: 1) {
   /* Matches the phone inset on compact space pages above the full-page task reader. */
-  .appShell [data-phone-page="full"] [data-space-moved] {
+  .appShell
+    [data-phone-page="full"]:has(
+      [data-phone-header],
+      [data-phone-header-pending]
+    )
+    [data-space-moved] {
     margin-block-start: var(--space-sm);
   }
 }

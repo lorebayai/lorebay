@@ -7,7 +7,7 @@ import {
 } from "@lorebay/ui/at-work-now";
 import { BarSeries } from "@lorebay/ui/bar-series";
 import { Button } from "@lorebay/ui/button";
-import { AgentPromptCopy } from "../join-prompt/join-view";
+import { AgentPromptCopy, PluginHint } from "../join-prompt/join-view";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -184,6 +184,7 @@ export type AgentViewRecord = {
     summary: string;
     detail: string;
     personalContext?: boolean;
+    pluginRequest?: string;
     unverified?: boolean;
     strength?: string;
     shared?: {
@@ -572,7 +573,16 @@ function AgentRecordCards({
               name={tool.name}
               harness={tool.harness ?? identity.harness}
               summary={tool.summary}
-              detail={signInDetail(tool.detail, tool.personalContext)}
+              detail={
+                <>
+                  {signInDetail(tool.detail, tool.personalContext)}
+                  {tool.pluginRequest && (
+                    <span className={styles.signInPlugin}>
+                      <PluginHint request={tool.pluginRequest} phone={phone} />
+                    </span>
+                  )}
+                </>
+              }
               labelExtra={
                 tool.unverified ? (
                   <span className={styles.signInTag}>

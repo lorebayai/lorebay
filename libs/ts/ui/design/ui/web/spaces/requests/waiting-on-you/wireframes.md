@@ -132,7 +132,11 @@ with this page's address to copy.
 The card reads the connection again when the page is focused and when the
 steps close. With a tool signed in and no agent in a space it says the next
 step: go back to Claude Code and say you're signed in, paste the message again
-in a new Codex chat, or paste the prompt into any other tool. Once an agent
+in a new Codex chat, or paste the prompt into any other tool. Under every
+connected line, a quiet row holds Connect another tool, which shows the tool
+choice in place, and for Claude Code also Copy the message again. While Lorebay
+hasn't heard from Claude Code's plugin, the card then holds the
+[suggestion to add it](../../../agents/join-prompt/wireframes.md). Once an agent
 works in a space, "Nothing is waiting on you" says which agent and space, or,
 with several, where their questions show. What follows a connection shows
 whenever nothing waits and no filter is set, above the resolved requests; only
