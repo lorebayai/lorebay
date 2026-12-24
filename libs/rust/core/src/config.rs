@@ -29,7 +29,7 @@ pub struct Config {
     /// The old slugs a namespace keeps, positive, 10 by default. Lowering it frees none; a namespace at or past it adds none.
     #[builder(default = None)]
     pub kept_slugs_max: Option<u32>,
-    /// Rows one `core.home` space or record purge batch takes, and the row ceiling of one `core.files` step: at least 2, 1000 by default.
+    /// Rows one `core.home` space or record purge batch takes, and the row ceiling of one `core.files` step: 2 to 1000, 1000 by default.
     #[builder(default = None)]
     pub purge_batch_rows: Option<u32>,
     /// How long a started file upload and its address last, `1s` to `24h`; `1h` by default.
@@ -150,7 +150,7 @@ impl Config {
             "purge_batch_rows",
             self.purge_batch_rows,
             defaults.purge_batch_rows.get(),
-            2..,
+            2..=PURGE_BATCH_ROWS_MAX,
         );
         let step = group.count(
             "file_purge_step_rows",
@@ -160,7 +160,6 @@ impl Config {
         );
         if step.value >= batch.value {
             let allowed = match batch.value {
-                ..=1 => "less than 1".to_owned(),
                 2 => "1".to_owned(),
                 max => format!("1 to {}", max - 1),
             };
@@ -234,6 +233,8 @@ const EXPORTS_AT_ONCE_MAX: usize = 16;
 const DEFAULT_FILE_PURGE_STEP_ROWS: NonZeroU32 = NonZeroU32::MIN.saturating_add(249);
 const DEFAULT_KEPT_SLUGS_MAX: NonZeroU32 = NonZeroU32::MIN.saturating_add(9);
 const DEFAULT_PURGE_BATCH_ROWS: NonZeroU32 = NonZeroU32::MIN.saturating_add(999);
+// `PurgeFunction::purge` removes at most 1,000 rows per transaction.
+const PURGE_BATCH_ROWS_MAX: u32 = 1_000;
 const DEFAULT_SUBTASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const DEFAULT_OTHER_AGENT_TASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4);
 const OTHER_AGENT_TASKS_NAMED_MAX: usize = 100;

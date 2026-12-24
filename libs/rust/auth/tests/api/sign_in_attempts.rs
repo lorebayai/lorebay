@@ -143,58 +143,100 @@ async fn step_up_wrong_password_locks_with_sign_in() -> Result<()> {
         let auth = harness.with_step_up(&auth)?;
         let start = aligned_now()?;
         harness.clock.set(start);
-        let login = |pw| json!({"method": "password", "login": "alice", "password": pw});
-        let (p, u) = ((Method::POST, "/me/sessions"), "/namespaces/org-a/step-ups");
-        let (ok, err) = (StatusCode::CREATED, StatusCode::UNPROCESSABLE_ENTITY);
-        let (unauth, st) = (StatusCode::UNAUTHORIZED, StatusCode::TOO_MANY_REQUESTS);
+        let login =
+            |password| json!({"method": "password", "login": "alice", "password": password});
+        let sessions = (Method::POST, "/me/sessions");
+        let step_ups = "/namespaces/org-a/step-ups";
         let right = login("test-password");
-        let sess = auth_json(&auth, p.clone(), right.clone(), None, ok).await?;
-        let b = token(&sess)?;
-        let mut body = rule_step_up_body(&auth, b).await?;
+        let session = auth_json(
+            &auth,
+            sessions.clone(),
+            right.clone(),
+            None,
+            StatusCode::CREATED,
+        )
+        .await?;
+        let bearer = token(&session)?;
+        let mut body = rule_step_up_body(&auth, bearer).await?;
         body["password"] = json!("wrong");
         for _ in 0..3 {
-            let r = auth_json(&auth, (Method::POST, u), body.clone(), Some(b), err).await?;
-            assert_eq!(r["code"], "step_up.password_mismatch");
+            let refused = auth_json(
+                &auth,
+                (Method::POST, step_ups),
+                body.clone(),
+                Some(bearer),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await?;
+            assert_eq!(refused["code"], "step_up.password_mismatch");
         }
         for _ in 0..2 {
-            let r = auth_json(&auth, p.clone(), login("wrong"), None, unauth).await?;
-            assert_eq!(r["code"], "sign_in.failed");
+            let refused = auth_json(
+                &auth,
+                sessions.clone(),
+                login("wrong"),
+                None,
+                StatusCode::UNAUTHORIZED,
+            )
+            .await?;
+            assert_eq!(refused["code"], "sign_in.failed");
         }
         body["password"] = json!("test-password");
-        for (url, v, who) in [(u, body.clone(), Some(b)), (p.1, right, None)] {
-            let locked = auth_request(&auth, Method::POST, url, v, who).await?;
-            assert_eq!(locked.headers()["retry-after"], "1");
-            let r = response_json(locked, st).await?;
-            assert_eq!(r["code"], "sign_in.locked");
-        }
+        assert_password_locked(&auth, step_ups, body.clone(), Some(bearer)).await?;
+        assert_password_locked(&auth, sessions.1, right, None).await?;
         harness.clock.set(start + Duration::from_secs(1));
-        let r = auth_json(&auth, (Method::POST, u), body, Some(b), ok).await?;
-        assert_eq!(r["outcome"], "done");
+        let answer = auth_json(
+            &auth,
+            (Method::POST, step_ups),
+            body,
+            Some(bearer),
+            StatusCode::CREATED,
+        )
+        .await?;
+        assert_eq!(answer["outcome"], "done");
         Ok(())
     })
     .await
 }
 
-async fn rule_step_up_body(auth: &AuthState, b: &str) -> Result<Value> {
-    let owner = token_caller(auth, b, "org-a").await?;
+async fn assert_password_locked(
+    auth: &AuthState,
+    path: &str,
+    payload: Value,
+    bearer: Option<&str>,
+) -> Result<()> {
+    let locked = auth_request(auth, Method::POST, path, payload, bearer).await?;
+    assert_eq!(locked.headers()["retry-after"], "1");
+    let refused = response_json(locked, StatusCode::TOO_MANY_REQUESTS).await?;
+    assert_eq!(refused["code"], "sign_in.locked");
+    Ok(())
+}
+
+async fn rule_step_up_body(auth: &AuthState, bearer: &str) -> Result<Value> {
+    let owner = token_caller(auth, bearer, "org-a").await?;
     let space = NewSpace::new("Team".into(), None)?;
     let space = create_space_as_owner(&auth.library, &owner, space).await?;
     let entry = seed_entry(&auth.library, &owner, &space.id, ("guide", "Guide", "Body")).await?;
     let target = VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(entry.key))?, 1)?;
-    let ch = KnowledgeChanges::new(None, DisplayNameChange::Keep, None, None, Some(true))?;
-    let c = PersonRequestContent::Change {
+    let changes = KnowledgeChanges::new(None, DisplayNameChange::Keep, None, None, Some(true))?;
+    let content = PersonRequestContent::Change {
         target,
-        changes: ch,
+        changes,
         rationale: None,
     };
-    let src = PersonRequestSource::Space(&space.id);
-    let req = auth
+    let source = PersonRequestSource::Space(&space.id);
+    let submitted = auth
         .library
-        .run_write(async |w| submit_person_request(w, &owner, src, c).await)
+        .run_write(async |write| submit_person_request(write, &owner, source, content).await)
         .await?;
-    let d = req.person_request.details;
-    let p = &d.proposals[0];
-    Ok(json!({"request": d.id, "decision": "approve", "proposal": p.id, "hash": p.hash}))
+    let details = submitted.person_request.details;
+    let proposal = &details.proposals[0];
+    Ok(json!({
+        "request": details.id,
+        "decision": "approve",
+        "proposal": proposal.id,
+        "hash": proposal.hash,
+    }))
 }
 
 #[tokio::test]
