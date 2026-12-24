@@ -310,63 +310,55 @@ fn rotation() -> TableCreateStatement {
 }
 
 fn knowledge_proposal() -> TableCreateStatement {
-    let mut table =
-        Table::create()
-            .table(SpaceKnowledgeProposal::Table)
-            .col(uuid(SpaceKnowledgeProposal::Id).primary_key())
-            .col(uuid(SpaceKnowledgeProposal::TenantId))
-            .col(uuid(SpaceKnowledgeProposal::SpaceId))
-            .col(uuid(SpaceKnowledgeProposal::RequestId))
-            .col(text(SpaceKnowledgeProposal::Action))
-            .col(uuid(SpaceKnowledgeProposal::KnowledgeId))
-            .col(big_integer_null(SpaceKnowledgeProposal::BaseVersion))
-            .col(text_null(SpaceKnowledgeProposal::BasePath))
-            .col(text_null(SpaceKnowledgeProposal::BaseDisplayName))
-            .col(boolean(SpaceKnowledgeProposal::ClearDisplayName).default(false))
-            .col(big_integer(SpaceKnowledgeProposal::Revision).default(1))
-            .col(uuid_null(SpaceKnowledgeProposal::ReviserAgentId))
-            .col(uuid_null(SpaceKnowledgeProposal::RevisedBy))
-            .col(timestamp_with_time_zone_null(
-                SpaceKnowledgeProposal::RevisedAt,
-            ))
-            .col(text_null(SpaceKnowledgeProposal::NewPath))
-            .col(text_null(SpaceKnowledgeProposal::Rationale))
-            .col(text_null(SpaceKnowledgeProposal::NewDisplayName))
-            .check((
-                "space_knowledge_proposal_new_display_name_check",
-                Expr::col(SpaceKnowledgeProposal::NewDisplayName)
-                    .is_null()
-                    .or(length(SpaceKnowledgeProposal::NewDisplayName)
-                        .between(1, INDEXED_LINE_CEILING)),
-            ))
-            .col(text_null(SpaceKnowledgeProposal::NewSummary))
-            .check((
-                "space_knowledge_proposal_new_summary_check",
-                Expr::col(SpaceKnowledgeProposal::NewSummary)
-                    .is_null()
-                    .or(length(SpaceKnowledgeProposal::NewSummary).between(1, LINE_CEILING)),
-            ))
-            .col(text_null(SpaceKnowledgeProposal::NewContent))
-            .check((
-                "space_knowledge_proposal_new_content_check",
-                Expr::col(SpaceKnowledgeProposal::NewContent)
-                    .is_null()
-                    .or(length(SpaceKnowledgeProposal::NewContent).between(1, TEXT_CEILING)),
-            ))
-            .col(boolean_null(SpaceKnowledgeProposal::NewRule))
-            .col(uuid(SpaceKnowledgeProposal::RequestedBy))
-            .col(uuid_null(SpaceKnowledgeProposal::RequesterAgentId))
-            .col(text(SpaceKnowledgeProposal::Status))
-            .col(uuid_null(SpaceKnowledgeProposal::DecisionId))
-            .col(uuid_null(SpaceKnowledgeProposal::DecidedBy))
-            .col(timestamp_with_time_zone_null(
-                SpaceKnowledgeProposal::DecidedAt,
-            ))
-            .col(text_null(SpaceKnowledgeProposal::DeclineReason))
-            .col(uuid_null(SpaceKnowledgeProposal::DeclineDuplicateOf))
-            .col(text_null(SpaceKnowledgeProposal::RejectReason))
-            .col(timestamp_with_time_zone(SpaceKnowledgeProposal::CreatedAt))
-            .to_owned();
+    let mut table = Table::create()
+        .table(SpaceKnowledgeProposal::Table)
+        .col(uuid(SpaceKnowledgeProposal::Id).primary_key())
+        .col(uuid(SpaceKnowledgeProposal::TenantId))
+        .col(uuid(SpaceKnowledgeProposal::SpaceId))
+        .col(uuid(SpaceKnowledgeProposal::RequestId))
+        .col(text(SpaceKnowledgeProposal::Action))
+        .col(uuid(SpaceKnowledgeProposal::KnowledgeId))
+        .col(big_integer_null(SpaceKnowledgeProposal::BaseVersion))
+        .col(text_null(SpaceKnowledgeProposal::BasePath))
+        .col(text_null(SpaceKnowledgeProposal::BaseDisplayName))
+        .col(boolean(SpaceKnowledgeProposal::ClearDisplayName).default(false))
+        .col(big_integer(SpaceKnowledgeProposal::Revision).default(1))
+        .col(uuid_null(SpaceKnowledgeProposal::ReviserAgentId))
+        .col(uuid_null(SpaceKnowledgeProposal::RevisedBy))
+        .col(timestamp_with_time_zone_null(
+            SpaceKnowledgeProposal::RevisedAt,
+        ))
+        .col(text_null(SpaceKnowledgeProposal::NewPath))
+        .col(text_null(SpaceKnowledgeProposal::Rationale))
+        .col(text_null(SpaceKnowledgeProposal::NewDisplayName))
+        .col(text_null(SpaceKnowledgeProposal::NewSummary))
+        .check((
+            "space_knowledge_proposal_new_summary_check",
+            Expr::col(SpaceKnowledgeProposal::NewSummary)
+                .is_null()
+                .or(length(SpaceKnowledgeProposal::NewSummary).between(1, LINE_CEILING)),
+        ))
+        .col(text_null(SpaceKnowledgeProposal::NewContent))
+        .check((
+            "space_knowledge_proposal_new_content_check",
+            Expr::col(SpaceKnowledgeProposal::NewContent)
+                .is_null()
+                .or(length(SpaceKnowledgeProposal::NewContent).between(1, TEXT_CEILING)),
+        ))
+        .col(boolean_null(SpaceKnowledgeProposal::NewRule))
+        .col(uuid(SpaceKnowledgeProposal::RequestedBy))
+        .col(uuid_null(SpaceKnowledgeProposal::RequesterAgentId))
+        .col(text(SpaceKnowledgeProposal::Status))
+        .col(uuid_null(SpaceKnowledgeProposal::DecisionId))
+        .col(uuid_null(SpaceKnowledgeProposal::DecidedBy))
+        .col(timestamp_with_time_zone_null(
+            SpaceKnowledgeProposal::DecidedAt,
+        ))
+        .col(text_null(SpaceKnowledgeProposal::DeclineReason))
+        .col(uuid_null(SpaceKnowledgeProposal::DeclineDuplicateOf))
+        .col(text_null(SpaceKnowledgeProposal::RejectReason))
+        .col(timestamp_with_time_zone(SpaceKnowledgeProposal::CreatedAt))
+        .to_owned();
     knowledge_proposal_decline_checks(&mut table);
     knowledge_proposal_checks(&mut table);
     knowledge_proposal_foreign_keys(&mut table);
@@ -381,6 +373,12 @@ fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
             .col(SpaceKnowledgeProposal::TenantId)
             .col(SpaceKnowledgeProposal::Id),
     );
+    table.check((
+        "space_knowledge_proposal_new_display_name_check",
+        Expr::col(SpaceKnowledgeProposal::NewDisplayName)
+            .is_null()
+            .or(length(SpaceKnowledgeProposal::NewDisplayName).between(1, INDEXED_LINE_CEILING)),
+    ));
     table
         .check((
             "space_knowledge_proposal_new_path_check",

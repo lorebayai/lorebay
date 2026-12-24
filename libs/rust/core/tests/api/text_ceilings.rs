@@ -67,7 +67,7 @@ async fn write_refuses_link_address_over_link_ceiling_in_bytes() {
             .unwrap_err();
 
         assert!(
-            format!("{error}").contains("space_agent_file_link_address_check"),
+            error.contains("space_agent_file_link_address_check"),
             "{error}"
         );
     })
