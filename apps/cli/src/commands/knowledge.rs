@@ -347,10 +347,7 @@ async fn history(
         .collect();
     let mut outcome = Outcome::list(
         items,
-        Table::builder()
-            .columns(listing.columns)
-            .rows(rows)
-            .build(),
+        Table::builder().columns(listing.columns).rows(rows).build(),
     );
     outcome.delivery = output::extract_delivery(&body);
     outcome.next = body["next_cursor"]

@@ -62,7 +62,12 @@ impl AgentReader {
         }
     }
 
-    pub(super) fn name(&self, agent: &str, sponsor_id: Option<&str>, sponsor_name: Option<&str>) -> String {
+    pub(super) fn name(
+        &self,
+        agent: &str,
+        sponsor_id: Option<&str>,
+        sponsor_name: Option<&str>,
+    ) -> String {
         if self.is_agent {
             return agent.to_owned();
         }

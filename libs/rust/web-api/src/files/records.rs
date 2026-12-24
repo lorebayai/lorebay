@@ -18,9 +18,7 @@ use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
 use crate::pagination::{api_page, page_options};
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
-use crate::tasks::{
-    AgentPersonResponse, ApiAgentFileRole, ApiFileVersionState, TaskSpaceResponse,
-};
+use crate::tasks::{AgentPersonResponse, ApiAgentFileRole, ApiFileVersionState, TaskSpaceResponse};
 use crate::times::api_time;
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]

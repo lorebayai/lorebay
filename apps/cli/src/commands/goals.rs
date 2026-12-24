@@ -762,7 +762,10 @@ fn verifier_lines(reader: &super::AgentReader, body: &Value) -> Vec<String> {
             let since = display_value(&verifier["since"]);
             let day = DateTime::parse_from_rfc3339(&since)
                 .map_or(since, |at| at.format("%b %-d").to_string());
-            format!("{agent} · verifying {} since {day}", display_value(&body["key"]))
+            format!(
+                "{agent} · verifying {} since {day}",
+                display_value(&body["key"])
+            )
         })
         .collect()
 }

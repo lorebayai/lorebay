@@ -303,7 +303,10 @@ pub(super) async fn request(
     let response = Http::new()?
         .authorized_input(session, (method, &path), body, digest)
         .await?;
-    Ok(request_outcome(&super::AgentReader::from_session(session), response))
+    Ok(request_outcome(
+        &super::AgentReader::from_session(session),
+        response,
+    ))
 }
 
 pub(super) fn request_outcome(reader: &super::AgentReader, response: Value) -> Outcome {

@@ -109,7 +109,7 @@ impl StandingCheck {
     }
 
     /// The agent whose claim alone passes the check.
-    pub claimant(&self) -> Option<(Uuid, &str)> {
+    pub fn claimant(&self) -> Option<(Uuid, &str)> {
         self.setter
             .as_ref()
             .filter(|_| self.check.state == CLAIMED_PASS)
