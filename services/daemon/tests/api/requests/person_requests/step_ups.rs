@@ -40,10 +40,7 @@ impl RuleTeam {
                     config["release"]["step_up"] = json!(true);
                     config["release"]["short_links"] = json!(true);
                 }
-                RuleMode::DefaultOff => {
-                    config["release"]["step_up"] = json!(false);
-                    config["release"]["short_links"] = json!(true);
-                }
+                RuleMode::DefaultOff => {}
                 RuleMode::NoShortLinks => {
                     config["release"]["step_up"] = json!(true);
                     config["release"]["short_links"] = json!(false);
@@ -713,12 +710,27 @@ async fn step_up_off_returns_501_and_short_links_off_proposes_legacy() {
         "server.feature_unsupported",
     )
     .await;
+    let mut session_payload = password_session(TEST_USERNAME, TEST_PASSWORD);
+    session_payload["request_link"] = json!(link_token(&req_off["short_link"]));
+    let session_resp = default_team
+        .server
+        .create_session("127.0.0.1", Some(DEVICE_A), None, session_payload)
+        .await;
+    assert_problem(
+        session_resp,
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
+    )
+    .await;
     default_team.server.stop().await;
 
     let no_links = RuleTeam::start(RuleMode::NoShortLinks).await;
     let legacy = propose_rule_via_mcp(&no_links, "Legacy words").await;
     let say = legacy["say"].as_str().unwrap();
-    assert!(say.contains("Rule changes can't be approved here yet"), "{say}");
+    assert!(
+        say.contains("Rule changes can't be approved here yet"),
+        "{say}"
+    );
     no_links.server.stop().await;
 }
 
