@@ -496,16 +496,14 @@ export function namedAgents(
   index: Outline | null,
   body: Outline | null,
 ) {
-  const requests = [
-    ...(index?.header?.waits ?? []),
-    ...[...(index?.objects ?? []), ...(body?.objects ?? [])].flatMap((row) =>
-      row.kind === "request" ? [row.record] : [],
-    ),
-  ];
+  const tasks = [task, ...(index?.header?.children ?? [])];
+  const rows = [index, body].flatMap((outline) => outline?.objects ?? []);
   return [
-    taskAgent(task).name,
-    ...(index?.header?.children ?? []).map((child) => taskAgent(child).name),
-    ...requests.map((request) => request.requester_agent_name),
+    ...tasks.map((each) => taskAgent(each).name),
+    ...(index?.header?.waits ?? []).map((wait) => wait.requester_agent_name),
+    ...rows.map((row) =>
+      row.kind === "request" ? row.record.requester_agent_name : null,
+    ),
   ].flatMap((name) => name ?? []);
 }
 
