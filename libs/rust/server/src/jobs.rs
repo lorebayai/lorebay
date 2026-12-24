@@ -3,15 +3,16 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use lorebay_auth::AgentSignInTimers;
-use lorebay_core::LiveBus;
-use lorebay_database::RetentionRule;
+use lorebay_core::{LibraryState, LiveBus};
+use lorebay_database::{Database, RetentionRule};
 use lorebay_jobs::{Job, RetentionJob};
 use lorebay_notifications::{
-    DeliverySettings, DigestSections, DigestTimer, NoDigestSections, Notifier, RecipientDirectory,
-    TypeRegistry, UnsubscribeKeys, jobs as build_notification_jobs,
+    DeliverySettings, DigestSections, DigestTimer, Notifier, RecipientDirectory, TypeRegistry,
+    UnsubscribeKeys, jobs as build_notification_jobs,
 };
 use lorebay_types::{Bases, Clock, Parts, Released, Surface};
 
+use crate::digest_sections::ServerDigestSections;
 use crate::previews;
 
 const CREDENTIAL_CLEANUP_INTERVAL: Duration = Duration::from_secs(300);
@@ -39,6 +40,10 @@ pub(crate) fn notification_jobs(
     bus: &Arc<dyn LiveBus>,
     directory: &Arc<dyn RecipientDirectory>,
 ) -> Result<Vec<Arc<dyn Job>>> {
+    let database = parts.get::<Database>().context("missing Database")?;
+    let library = parts
+        .get::<LibraryState>()
+        .context("missing LibraryState")?;
     let registry = parts
         .get::<Arc<TypeRegistry>>()
         .context("missing TypeRegistry")?;
@@ -54,8 +59,11 @@ pub(crate) fn notification_jobs(
     let settings = DeliverySettings::builder()
         .notifier(notifier)
         .directory(directory.clone())
-        // TODO(#447): wire Core's DigestSections reader once #447 implements it.
-        .sections(Arc::new(NoDigestSections) as Arc<dyn DigestSections>)
+        .sections(Arc::new(ServerDigestSections::new(
+            database,
+            library,
+            bases.web.clone(),
+        )) as Arc<dyn DigestSections>)
         .released(Arc::new(move |surface| released.contains(surface))
             as Arc<dyn Fn(Surface) -> bool + Send + Sync>)
         .web_base(Some(bases.web))

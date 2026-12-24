@@ -24,7 +24,11 @@ pub(crate) struct DigestSection {
 }
 
 pub(crate) struct DigestRow {
+    /// A state word ahead of the title.
+    pub(crate) chip: Option<&'static str>,
     pub(crate) title: String,
+    /// Muted words beside the title.
+    pub(crate) aside: Option<String>,
     pub(crate) details: Vec<String>,
     pub(crate) url: Option<Url>,
 }
@@ -32,7 +36,9 @@ pub(crate) struct DigestRow {
 impl DigestRow {
     pub(crate) fn plain(title: impl Into<String>) -> Self {
         Self {
+            chip: None,
             title: title.into(),
+            aside: None,
             details: Vec::new(),
             url: None,
         }

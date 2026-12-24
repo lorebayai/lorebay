@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
+use lorebay_messages::{Catalogs, Locale, Message};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use thiserror::Error;
@@ -37,10 +38,23 @@ impl fmt::Debug for Redacted {
     }
 }
 
+/// One confirmation preview item before a language words it.
+#[derive(Clone, Debug)]
+pub enum PreviewItem {
+    Line(Message),
+    Record(BTreeMap<String, Value>),
+    /// A record whose `words` join it as members of their names.
+    Worded {
+        record: BTreeMap<String, Value>,
+        words: BTreeMap<&'static str, Message>,
+    },
+}
+
 /// One confirmation preview item, with record fields defined by the operation.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(untagged)]
-pub enum PreviewItem {
+#[schema(as = PreviewItem)]
+pub enum PreviewDocumentItem {
     Line(String),
     Record(BTreeMap<String, Value>),
 }
@@ -86,7 +100,7 @@ pub const EXPORT_VOIDED: ErrorCode = ErrorCode {
 pub struct InvalidField {
     pub field: String,
     pub code: String,
-    pub detail: String,
+    pub detail: Message,
 }
 
 /// An Owner removed the text of the comment.
@@ -147,7 +161,7 @@ impl TryFrom<Map<String, Value>> for ProblemMembers {
 #[builder(field_defaults(setter(into)))]
 pub struct Problem {
     pub code: ErrorCode,
-    pub detail: String,
+    pub detail: Message,
     #[builder(default = ProblemMembers::default())]
     pub members: ProblemMembers,
     #[builder(default = Vec::new())]
@@ -155,7 +169,7 @@ pub struct Problem {
     #[builder(default = None)]
     pub retry_after: Option<Duration>,
     #[builder(default = None)]
-    pub suggestion: Option<Box<str>>,
+    pub suggestion: Option<Message>,
     /// When the caller may retry, as an RFC 3339 UTC time with milliseconds.
     #[builder(default = None)]
     pub retry_at: Option<Box<str>>,
@@ -202,7 +216,7 @@ pub struct ProblemDocument {
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    pub preview: Option<Vec<PreviewItem>>,
+    pub preview: Option<Vec<PreviewDocumentItem>>,
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -232,19 +246,85 @@ pub struct InvalidFieldDocument {
     pub detail: String,
 }
 
+impl PreviewItem {
+    pub fn english(&self) -> PreviewDocumentItem {
+        self.document(&Locale::ENGLISH)
+    }
+
+    fn document(&self, locale: &Locale) -> PreviewDocumentItem {
+        let render = |message: &Message| message.render(locale).unwrap_or_default();
+        match self {
+            Self::Line(line) => PreviewDocumentItem::Line(render(line)),
+            Self::Record(record) => PreviewDocumentItem::Record(record.clone()),
+            Self::Worded { record, words } => {
+                let mut record = record.clone();
+                for (name, message) in words {
+                    record.insert((*name).to_owned(), Value::String(render(message)));
+                }
+                PreviewDocumentItem::Record(record)
+            }
+        }
+    }
+}
+
+impl InvalidField {
+    pub fn english(&self) -> InvalidFieldDocument {
+        InvalidFieldDocument {
+            field: self.field.clone(),
+            code: self.code.clone(),
+            detail: self.detail.english(),
+        }
+    }
+}
+
 impl Problem {
-    /// Builds the RFC 9457 response body with the router's exit-code policy.
+    /// Builds the RFC 9457 response body in English with the router's exit-code policy.
     pub fn document(&self, exit_codes: ExitCodes) -> ProblemDocument {
+        self.worded(exit_codes, &Locale::ENGLISH, self.code.title.into())
+    }
+
+    /// `document` in `locale`, in English where that language lacks the words.
+    pub fn document_in(
+        &self,
+        exit_codes: ExitCodes,
+        catalogs: &Catalogs,
+        locale: &Locale,
+    ) -> ProblemDocument {
+        self.worded(exit_codes, locale, self.title(catalogs, locale))
+    }
+
+    fn title(&self, catalogs: &Catalogs, locale: &Locale) -> String {
+        if *locale == Locale::ENGLISH {
+            return self.code.title.into();
+        }
+        let id = self.code.code.replace(['.', '_'], "-");
+        catalogs.title(&id, locale).unwrap_or_else(|| {
+            tracing::warn!(
+                code = self.code.code,
+                "a problem code has no title in a locale"
+            );
+            self.code.title.into()
+        })
+    }
+
+    fn worded(&self, exit_codes: ExitCodes, locale: &Locale, title: String) -> ProblemDocument {
+        let render = |detail: &Message| detail.render(locale).unwrap_or_else(|| title.clone());
         ProblemDocument {
             kind: ABOUT_BLANK.into(),
-            title: self.code.title.into(),
             status: self.code.status,
             code: self.code.code.into(),
-            detail: self.detail.clone(),
+            detail: render(&self.detail),
             members: self.members.as_map().clone(),
-            suggestion: self.suggestion.clone(),
+            suggestion: self
+                .suggestion
+                .as_ref()
+                .and_then(|suggestion| suggestion.render(locale))
+                .map(String::into_boxed_str),
             retry_at: self.retry_at.clone(),
-            preview: self.preview.clone(),
+            preview: self
+                .preview
+                .as_ref()
+                .map(|items| items.iter().map(|item| item.document(locale)).collect()),
             proposal: self.proposal.clone(),
             removed: self.removed.clone(),
             challenge: self.challenge.clone(),
@@ -255,13 +335,14 @@ impl Problem {
                 .map(|error| InvalidFieldDocument {
                     field: error.field.clone(),
                     code: error.code.clone(),
-                    detail: error.detail.clone(),
+                    detail: render(&error.detail),
                 })
                 .collect(),
             exit_code: match exit_codes {
                 ExitCodes::Include => Some(self.code.exit_code),
                 ExitCodes::Omit => None,
             },
+            title,
         }
     }
 }

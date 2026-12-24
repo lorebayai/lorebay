@@ -80,6 +80,9 @@ jobs:
       - name: Run Workspace Clippy
         if: steps.rust.outputs.affected == 'true'
         run: cargo clippy --workspace --all-targets --locked --features lorebay-server/entity-generation -- -D warnings
+      - name: Check Converted Crates
+        if: steps.rust.outputs.affected == 'true'
+        run: bash ci/check-untranslated.sh
       - name: Run Repo Checks
         if: ${{ !cancelled() }}
         run: moon exec root:crate-layers root:request-card --ci --affected --on-failure continue --summary detailed --downstream none

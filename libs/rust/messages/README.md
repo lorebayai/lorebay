@@ -1,0 +1,54 @@
+# lorebay-messages
+
+`lorebay-messages` words the sentences a person reads, such as refusals,
+field errors, previews and notices, in their language. A `Message` is the ID
+of a [Fluent](https://projectfluent.org) message with its values, and
+`Catalogs` picks a request's language and checks translations. Every crate
+that answers a person in words uses it, and so does a Host.
+
+## Usage
+
+A crate keeps its sentences in `messages/<locale>/<area>.ftl` and lists the
+files, sorted, in `src/messages.rs`:
+
+```rust
+pub const FILES: &[File] = &[File::new(
+    "en",
+    "problems",
+    include_str!("../messages/en/problems.ftl"),
+)];
+
+pub static MESSAGES: Catalog = Catalog::new(FILES);
+```
+
+`message!` builds a message and fails the compile unless the English message
+takes exactly the values given:
+
+```rust
+let detail = message!(messages, "task-title-too-long", limit = Value::Count(200));
+```
+
+To convert a crate that still passes strings:
+
+1. Move each sentence to a file in `messages/en/`, one ID a sentence, and add
+   each new file's `File::new` line.
+2. Build the message with `message!`. Helpers that fill a problem already take
+   `impl Into<Message>`.
+3. Remove the crate's `features = ["untranslated"]` last. A sentence still
+   written as a string then fails to compile.
+
+Run from the repository root:
+
+```bash
+moon run libs/rust/messages:format libs/rust/messages:lint \
+  libs/rust/messages:test libs/rust/messages:integration
+```
+
+## Invariants
+
+- A problem code's message ID is the code with `.` and `_` as `-`, and its
+  title is that message's `.title`.
+- A Host's message IDs carry its prefix, as its codes do.
+- Only a crate that isn't converted turns on `untranslated`, and never from
+  `[dev-dependencies]`. Only `[dev-dependencies]` turn on `fixture-locale`,
+  which offers the fixture language `qaa`.

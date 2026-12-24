@@ -23,6 +23,7 @@ use http::header::{
 use http::{HeaderMap, HeaderName};
 use http_body::{Body as HttpBody, Frame};
 use ipnet::IpNet;
+use lorebay_messages::message;
 use lorebay_problem::Problem;
 use percent_encoding::percent_decode_str;
 use pin_project_lite::pin_project;
@@ -31,9 +32,10 @@ use tokio::time::{Instant, Sleep, sleep, sleep_until, timeout};
 use typed_builder::TypedBuilder;
 
 use super::{
-    NOT_FOUND_GENERIC, ProblemResponse, method_not_allowed, payload_too_large, request_timeout,
-    server_internal, server_timeout, unsupported_media_type,
+    NOT_FOUND_GENERIC, ProblemResponse, method_not_allowed, missing_content_type,
+    payload_too_large, request_timeout, server_internal, server_timeout, unsupported_media_type,
 };
+use crate::messages;
 
 /// Maximum request body size, in bytes, unless a route sets its own limit.
 pub const DEFAULT_BODY_LIMIT: usize = 1_048_576;
@@ -167,7 +169,7 @@ pub fn internal_only<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Rou
                 ProblemResponse::from(
                     Problem::builder()
                         .code(NOT_FOUND_GENERIC)
-                        .detail("This route doesn't exist.")
+                        .detail(message!(messages, "not-found-generic"))
                         .build(),
                 )
                 .into_response()
@@ -348,9 +350,9 @@ fn check_body_headers(request: &Request, limits: &RouteLimits) -> Result<(), Pro
         || headers.contains_key(TRANSFER_ENCODING)
         || !request.body().is_end_stream()
     {
-        let content_type = headers.get(CONTENT_TYPE).ok_or_else(|| {
-            ProblemResponse::from(unsupported_media_type("a body without a Content-Type"))
-        })?;
+        let content_type = headers
+            .get(CONTENT_TYPE)
+            .ok_or_else(|| ProblemResponse::from(missing_content_type()))?;
         let essence = String::from_utf8_lossy(content_type.as_bytes());
         let essence = essence
             .split(';')

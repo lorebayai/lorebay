@@ -191,6 +191,30 @@ export const AskLongNamePhone: Story = {
   ...story("ask-long-name", true),
   name: "No space yet · Ask an owner with a long name · phone",
 };
+export const Invited: Story = {
+  ...story("invited"),
+  name: "Invitation waiting",
+};
+export const InvitedPhone: Story = {
+  ...story("invited", true),
+  name: "Invitation waiting on a phone",
+};
+export const InvitedPersonal: Story = {
+  ...story("invited-personal"),
+  name: "No space yet · Invitation waiting",
+};
+export const InvitedPersonalPhone: Story = {
+  ...story("invited-personal", true),
+  name: "No space yet · Invitation waiting on a phone",
+};
+export const InvitedConnected: Story = {
+  ...story("invited-connected"),
+  name: "No space yet · Codex connected, invitation waiting",
+};
+export const InvitedConnectedPhone: Story = {
+  ...story("invited-connected", true),
+  name: "No space yet · Codex connected, invitation waiting on a phone",
+};
 export const Templates: Story = { ...story("templates"), name: "Templates" };
 export const TemplatesPhone: Story = {
   ...story("templates", true),
@@ -367,6 +391,22 @@ export const PersonalEmpty: Story = {
 export const PersonalEmptyPhone: Story = {
   ...story("personal-empty", true),
   name: "Personal namespace · No space on a phone",
+};
+export const ConnectAi: Story = {
+  ...story("connect-ai"),
+  name: "No space yet · Connect your AI",
+};
+export const ConnectAiPhone: Story = {
+  ...story("connect-ai", true),
+  name: "No space yet · Connect your AI on a phone",
+};
+export const ConnectAiOrganization: Story = {
+  ...story("connect-ai-org"),
+  name: "No space yet · Connect your AI to an organization",
+};
+export const ConnectAiOrganizationPhone: Story = {
+  ...story("connect-ai-org", true),
+  name: "No space yet · Connect your AI to an organization on a phone",
 };
 export const Suggested: Story = {
   ...story("suggested"),

@@ -38,6 +38,7 @@ use lorebay_jobs::{
 };
 use lorebay_live::{Hub, LiveOutboxJob, Replay, default_live_bus};
 use lorebay_mcp::McpTool;
+use lorebay_messages::HostCatalogs;
 use lorebay_notifications::{
     DigestTimer, EmailClass, NotificationType, Notifier, RecipientDirectory, TypeRegistry,
     UnsubscribeKeys, confirm_link_type, core_types, default_notifier, notification_instances,
@@ -72,14 +73,14 @@ use crate::notification_directory::ServerNotificationDirectory;
 use crate::openapi;
 use crate::preview_grants::{PreviewGrantKeys, preview_grant_purge_functions};
 use crate::refusals::{
-    check_problem_codes, check_public_routes, check_request_kinds, check_routes, check_server_jobs,
-    check_widget_kinds,
+    check_catalogs, check_problem_codes, check_public_routes, check_request_kinds, check_routes,
+    check_server_jobs, check_widget_kinds,
 };
 use crate::release_gates::released;
 use crate::router::Routers;
 use crate::{
     AllowlistAction, AppState, HostRoute, MigrationRefusal, OrgDirectory, OssMigrator,
-    ServerCommand, ServerConfig, ServerError, ServerListeners, default_org_directory,
+    ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
 };
 use crate::{discovery, server_setting};
 
@@ -91,6 +92,7 @@ pub struct ServerBuilder {
     config: ServerConfig,
     command: Option<ServerCommand>,
     parts: Parts,
+    host_catalogs: Option<HostCatalogs>,
     custom_account_store: bool,
     users_file_accounts: Option<Arc<dyn UsersFileAccountMap>>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
@@ -142,6 +144,7 @@ impl Server {
             config,
             command: None,
             parts,
+            host_catalogs: None,
             custom_account_store: false,
             users_file_accounts: None,
             consumers: Vec::new(),
@@ -203,6 +206,12 @@ impl ServerBuilder {
     /// Replaces `AllowAll`, which allows every call.
     pub fn caller_policy(mut self, caller_policy: Arc<dyn CallerPolicy>) -> Self {
         self.parts.insert(caller_policy);
+        self
+    }
+
+    /// Adds a Host's catalogs; answers then use only the languages the Host also offers.
+    pub fn catalogs(mut self, catalogs: HostCatalogs) -> Self {
+        self.host_catalogs = Some(catalogs);
         self
     }
 
@@ -499,7 +508,9 @@ impl ServerBuilder {
     /// Refuses a configuration with problems, and puts each crate's built settings in `parts`.
     fn build_settings(&mut self) -> Result<(), SectionsError> {
         let mut checks = Checks::new(Vec::new());
-        let built = self.config.check_parts(&mut checks.root());
+        // A Host may offer fewer languages than Core, so its catalogs decide `default_language`.
+        let catalogs = catalogs(self.host_catalogs);
+        let built = self.config.check_parts(&mut checks.root(), &catalogs);
         self.numbers_set = checks.finish()?;
         built.insert_into(&mut self.parts);
         Ok(())
@@ -511,6 +522,7 @@ impl ServerBuilder {
         let bases = resolve_bases(&self.config.bases)?;
         check_public_routes(&self.routes, &bases)?;
         check_problem_codes(&self.problem_codes)?;
+        check_catalogs(&catalogs(self.host_catalogs))?;
         check_request_kinds(&self.request_kinds)?;
         check_widget_kinds(&self.widget_kinds)?;
         Ok(bases)
@@ -535,6 +547,7 @@ impl ServerBuilder {
             self.openapi.as_ref(),
         )));
         self.parts.insert(released);
+        self.parts.insert(Arc::new(catalogs(self.host_catalogs)));
         if self.config.bases.web.is_none() {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
@@ -621,7 +634,7 @@ impl ServerBuilder {
             &self.routes,
             surfaces,
             &self.edition,
-            self.config.help_email.as_deref(),
+            &self.config,
         )?;
         self.parts.insert(answer);
         Ok(())
@@ -783,7 +796,7 @@ impl ServerBuilder {
             .parts
             .get::<ErasureRegistry>()
             .context("missing ErasureRegistry")?;
-        self.build_jobs(blobs, &erasure, root.clone(), (&bus, &directory))?;
+        self.build_jobs(blobs, &erasure, root.clone())?;
         let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
         let replay = self.parts.get::<Replay>().context("missing Replay")?;
         let revisions = Arc::new(database.clone());
@@ -873,6 +886,7 @@ impl ServerBuilder {
         let org_tenant = OrgTenant::default();
         self.parts.insert(org_tenant.clone());
         self.open_library(database).await?;
+        self.build_notification_jobs()?;
         let directory = self
             .parts
             .get::<Arc<dyn OrgDirectory>>()
@@ -943,7 +957,6 @@ impl ServerBuilder {
         blobs: &Arc<dyn BlobStore>,
         erasure: &ErasureRegistry,
         root: Root,
-        (bus, directory): (&Arc<dyn LiveBus>, &Arc<dyn RecipientDirectory>),
     ) -> Result<()> {
         let clock = self
             .parts
@@ -955,8 +968,21 @@ impl ServerBuilder {
             root,
             clock,
         ));
+        check_server_jobs(&self.jobs)
+    }
+
+    /// Waits for the library, which the digest reads its requests from.
+    fn build_notification_jobs(&mut self) -> Result<()> {
+        let bus = self
+            .parts
+            .get::<Arc<dyn LiveBus>>()
+            .context("missing LiveBus")?;
+        let directory = self
+            .parts
+            .get::<Arc<dyn RecipientDirectory>>()
+            .context("missing RecipientDirectory")?;
         self.jobs
-            .extend(notification_jobs(&self.parts, bus, directory)?);
+            .extend(notification_jobs(&self.parts, &bus, &directory)?);
         check_server_jobs(&self.jobs)
     }
 

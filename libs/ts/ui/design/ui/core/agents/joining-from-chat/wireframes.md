@@ -27,9 +27,9 @@ prompt again."
 When another of Sam's Claude agents holds the name, the agent says "Sam
 already has an agent named Harbor in Acme. Pick another name, or join as
 Harbor to continue as that agent." Joining as Harbor then waits until Sam
-chooses Add on the consent page. When another vendor's agent holds the
-name, the join is refused: "Harbor is Sam's Claude agent; choose another
-name for this Codex agent." When a new chat on Harbor's sign-in joins as
-Tern, the agent says "This tool is connected as Harbor. Join as Harbor, or
-confirm a second agent named Tern.", and Tern joins only once Sam chooses
-Add on the consent page.
+chooses Continue as Harbor on the consent page. When another vendor's agent
+holds the name, the join is refused: "Harbor is Sam's Claude agent; choose
+another name for this Codex agent." When a new chat on Harbor's sign-in
+joins as Tern, the agent says "This tool is connected as Harbor. Join as
+Harbor, or confirm a second agent named Tern.", and Tern joins only once Sam
+chooses Add on the consent page.

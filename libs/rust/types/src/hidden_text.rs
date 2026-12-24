@@ -46,6 +46,33 @@ pub fn hidden_chars(text: &str) -> impl Iterator<Item = (Range<usize>, HiddenTex
         })
 }
 
+/// Whether the character controls text or prints as a blank; `hidden_chars` judges the two joiners.
+pub fn is_unseen(character: char) -> bool {
+    let unseen = matches!(
+        get_general_category(character),
+        GeneralCategory::Control
+            | GeneralCategory::Format
+            | GeneralCategory::LineSeparator
+            | GeneralCategory::ParagraphSeparator
+    );
+    BLANKS.contains(&character) || (unseen && !matches!(character, '\u{200c}' | '\u{200d}'))
+}
+
+/// Whether the character draws something of its own.
+pub fn is_visible(character: char) -> bool {
+    !character.is_whitespace()
+        && !BLANKS.contains(&character)
+        && !matches!(
+            get_general_category(character),
+            GeneralCategory::EnclosingMark
+                | GeneralCategory::Format
+                | GeneralCategory::NonspacingMark
+                | GeneralCategory::PrivateUse
+                | GeneralCategory::SpacingMark
+                | GeneralCategory::Unassigned
+        )
+}
+
 /// How much of `body`, the text after a `<!--`, an HTML parser reads into the comment: through its first close, or all
 /// of it when unclosed.
 pub fn html_comment_length(body: &str) -> usize {
@@ -73,6 +100,10 @@ pub fn character_hidden_runs(text: &str) -> Vec<TextHiddenRun> {
     runs
 }
 
+// Fillers that print as empty space but count as letters, marks or symbols.
+const BLANKS: [char; 6] = [
+    '\u{34f}', '\u{115f}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{ffa0}',
+];
 // An HTML parser ends a comment at a `>` or `->` right after its `<!--`.
 const COMMENT_ABRUPT_CLOSES: [&str; 2] = [">", "->"];
 const COMMENT_CLOSE_END: char = '>';

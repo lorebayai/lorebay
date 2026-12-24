@@ -224,6 +224,10 @@ export interface HomePageViewProps {
   hostWidget?: Readonly<Record<string, ReactNode>>;
   setupCardLine?: ReactNode;
   homeEmpty?: ReactNode;
+  /** For a person in no space, in place of the page's own next step. */
+  emptyCard?: ReactNode;
+  /** The Host's banner, such as a waiting invitation, above the page's content. */
+  inboxBanner?: ReactNode;
   /** Kinds this server serves; the others are neither drawn nor offered. */
   offered?: (kind: WidgetKind) => boolean;
 }
@@ -645,6 +649,8 @@ function HomePageContent({
   hostWidget,
   setupCardLine,
   homeEmpty,
+  emptyCard,
+  inboxBanner,
   offered,
   actionError,
   setActionError,
@@ -2100,10 +2106,13 @@ function HomePageContent({
             navigation={navigation}
             webBase={base}
             homeEmpty={homeEmpty}
+            emptyCard={emptyCard}
+            inboxBanner={inboxBanner}
           />
         ) : failed ? (
           <>
             <PageHeader title="Home" />
+            {inboxBanner}
             {saveNotice}
             <PageListState
               title="Home couldn’t load"
@@ -2231,6 +2240,8 @@ function HomePageContent({
               </OfflineNotice>
             )}
 
+            {inboxBanner}
+
             {(notices?.setup ||
               (notices?.template &&
                 isReleased("template_suggestions", navigation.released))) && (
@@ -2297,40 +2308,45 @@ function HomePageContent({
                 />
               )}
             {noSpace ? (
-              <PageListState
-                title={sentence.greeting}
-                line={
-                  canBrowseSpaces && namespaceHref && namespaceName ? (
-                    `Find an open space in ${namespaceName}.`
-                  ) : spaceOwner ? (
-                    <EmptySpaceContact
-                      owner={spaceOwner}
-                      href={permitted(spaceOwner.href)}
-                      onNavigate={navigation.onNavigate}
-                    />
-                  ) : (
-                    "An org admin can add you to a space."
-                  )
-                }
-                actionContent={
-                  canBrowseSpaces && namespaceHref && namespaceName ? (
-                    <Button
-                      variant="primary"
-                      size="lg"
-                      render={<a href={namespaceHref} />}
-                      onClick={(event) => {
-                        followRouteLink(
-                          event,
-                          namespaceHref,
-                          navigation.onNavigate,
-                        );
-                      }}
-                    >
-                      Browse {namespaceName}’s spaces
-                    </Button>
-                  ) : undefined
-                }
-              />
+              filled(emptyCard) ? (
+                emptyCard
+              ) : (
+                <PageListState
+                  title={sentence.greeting}
+                  line={
+                    canBrowseSpaces && namespaceHref && namespaceName ? (
+                      `Find an open space in ${namespaceName}.`
+                    ) : spaceOwner ? (
+                      <EmptySpaceContact
+                        owner={spaceOwner}
+                        href={permitted(spaceOwner.href)}
+                        onNavigate={navigation.onNavigate}
+                      />
+                    ) : (
+                      "An org admin can add you to a space."
+                    )
+                  }
+                  actionContent={
+                    canBrowseSpaces && namespaceHref && namespaceName ? (
+                      <Button
+                        // The banner holds the view's one primary action.
+                        variant={inboxBanner ? "secondary" : "primary"}
+                        size="lg"
+                        render={<a href={namespaceHref} />}
+                        onClick={(event) => {
+                          followRouteLink(
+                            event,
+                            namespaceHref,
+                            navigation.onNavigate,
+                          );
+                        }}
+                      >
+                        Browse {namespaceName}’s spaces
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              )
             ) : loading ? (
               <div
                 role="status"

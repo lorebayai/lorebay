@@ -68,7 +68,7 @@ function ConflictSection({
   phone,
   onResolve,
 }: {
-  conflict: { latest: EntryParts; who: string; date: string };
+  conflict: { latest: EntryParts; who?: string; date: string };
   initial: Draft;
   draft: Draft;
   phone: boolean;
@@ -96,10 +96,13 @@ function ConflictSection({
             {
               byline: (
                 <span className={css.identity}>
-                  <Face name={who} />
+                  {who && <Face name={who} />}
                   <span>
                     {who}
-                    <span className={css.unbroken}> · {date}</span>
+                    <span className={css.unbroken}>
+                      {who && " · "}
+                      {date}
+                    </span>
                   </span>
                 </span>
               ),
@@ -171,7 +174,7 @@ export function EntryEditor({
   phone: boolean;
   canAttach: boolean;
   removedSecrets?: number;
-  conflict?: { latest: EntryParts; who: string; date: string };
+  conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
   availableFolders: readonly (string | KnowledgeFolderOption)[];
   today: string;

@@ -7,10 +7,11 @@ use futures_util::future::BoxFuture;
 use http::header::{GetAll, HeaderValue};
 use http::request::Parts;
 use http::{HeaderMap, Method};
+use lorebay_messages::{Message, message};
 use lorebay_problem::{InvalidField, Problem};
 use uuid::{Uuid, Variant, Version};
 
-use crate::{ProblemResponse, validation_failed};
+use crate::{ProblemResponse, messages, validation_failed};
 
 /// Header for the key of a write or bulk run.
 pub const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
@@ -120,14 +121,14 @@ pub fn check_idempotency_headers(
     let key = parse_header(
         headers.get_all(IDEMPOTENCY_KEY_HEADER),
         "Idempotency-Key",
-        "Send a UUIDv7 as the Idempotency-Key.",
+        message!(messages, "validation-failed-idempotency-key"),
         IdempotencyKey::parse,
     )
     .map_err(|field| validation_failed(vec![field]))?;
     let item = parse_header(
         headers.get_all(IDEMPOTENCY_ITEM_HEADER),
         "Idempotency-Item",
-        "Send the item's index as the Idempotency-Item.",
+        message!(messages, "validation-failed-idempotency-item"),
         |value| {
             if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
                 return None;
@@ -146,7 +147,7 @@ pub fn check_idempotency_headers(
 fn parse_header<T>(
     values: GetAll<'_, HeaderValue>,
     field: &'static str,
-    detail: &'static str,
+    detail: Message,
     parse: impl FnOnce(&str) -> Option<T>,
 ) -> Result<Option<T>, InvalidField> {
     let mut values = values.iter();
@@ -162,7 +163,7 @@ fn parse_header<T>(
     }
 }
 
-fn invalid_header(field: &'static str, detail: &'static str) -> InvalidField {
+fn invalid_header(field: &'static str, detail: Message) -> InvalidField {
     InvalidField::builder()
         .field(field)
         .code("invalid_format")

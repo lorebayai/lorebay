@@ -11,6 +11,7 @@ use lorebay_database::begin_read;
 use lorebay_http::{
     ClientIp, check_idempotency_headers, feature_unsupported, malformed, validation_failed,
 };
+use lorebay_messages::Message;
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
 use lorebay_types::{Secret, Surface};
 use sea_orm::{DbErr, SqlErr};
@@ -285,7 +286,7 @@ fn validate_details(
     }
 }
 
-fn invalid(field: &str, detail: impl Into<String>) -> InvalidField {
+fn invalid(field: &str, detail: impl Into<Message>) -> InvalidField {
     InvalidField::builder()
         .field(field)
         .code("invalid")

@@ -11,6 +11,8 @@ pub use lines::{
 };
 pub use listing::{ArchiveListing, EntryKind, LISTING_PART, ListedEntry};
 pub use markdown::{Block, BlockKind, MarkdownText};
+#[cfg(feature = "sidecar")]
+pub use messages::*;
 pub use pack::*;
 pub use raster::{Encoded, add_still, encode, encode_png};
 pub use renderer::*;
@@ -44,6 +46,8 @@ mod listing;
 mod markdown;
 #[cfg(feature = "sidecar")]
 mod media;
+#[cfg(feature = "sidecar")]
+mod messages;
 #[cfg(feature = "sidecar")]
 mod odf;
 #[cfg(feature = "sidecar")]

@@ -4,10 +4,14 @@ use anyhow::{Context, Result};
 use axum::body::Bytes;
 use axum::extract::FromRef;
 use lorebay_auth::AuthState;
+use lorebay_http::ProblemSettings;
 use lorebay_live::LiveState;
 use lorebay_mcp::McpState;
+use lorebay_messages::Catalogs;
 use lorebay_notifications::NotificationsState;
+use lorebay_problem::ExitCodes;
 use lorebay_types::{Bases, Parts, Released};
+use lorebay_web_api::WebApiState;
 
 use crate::ServerConfig;
 use crate::openapi::Documents;
@@ -27,6 +31,8 @@ pub struct AppState {
     notifications: NotificationsState,
     released: Released,
     discovery: Bytes,
+    catalogs: Arc<Catalogs>,
+    accept_language_entries: usize,
 }
 
 impl AppState {
@@ -44,7 +50,20 @@ impl AppState {
             mcp: lorebay_mcp::state(parts)?,
             notifications: lorebay_notifications::state(parts)?,
             released: parts.get::<Released>().context("missing Released")?,
+            catalogs: parts
+                .get::<Arc<Catalogs>>()
+                .context("missing message catalogs")?,
+            accept_language_entries: config.http.accept_language_entries,
         })
+    }
+
+    pub(crate) fn problem_settings(&self, exit_codes: ExitCodes) -> ProblemSettings {
+        ProblemSettings::builder()
+            .exit_codes(exit_codes)
+            .host(self.library().settings().server_name.clone())
+            .catalogs(self.catalogs.clone())
+            .accept_language_entries(self.accept_language_entries)
+            .build()
     }
 }
 
