@@ -97,6 +97,7 @@ import { faq } from "./task-documents";
 import { stepUpRecords } from "./people-step-up";
 import { firstReturn, review as crewResultAsk } from "./task-rows";
 import { linkedTaskStates, taskSample } from "./task";
+import { withTools } from "./task-tools";
 import {
   servedChoiceSnapshot,
   servedReleased,
@@ -535,7 +536,7 @@ export function addressedSample(
   const by = task.reviewActor;
   const words = task.reviewReason;
   const reviewNotes = by && words ? [{ who: by, words }] : [];
-  return {
+  return withTools({
     ...sample,
     scene,
     version: task.version ?? 1,
@@ -608,7 +609,7 @@ export function addressedSample(
                 }
               : undefined,
         },
-  };
+  });
 }
 
 function TaskState({
@@ -723,7 +724,7 @@ function TaskState({
     );
   });
   const servedSnapshot = served
-    ? servedChoiceSnapshot(state, selectedChoice)
+    ? withTools(servedChoiceSnapshot(state, selectedChoice))
     : undefined;
   const activeVersion = servedSnapshot?.version ?? version;
   const [chapter, setChapter] = useState(sample.chapter);

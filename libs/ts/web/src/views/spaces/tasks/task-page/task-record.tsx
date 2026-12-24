@@ -71,7 +71,8 @@ export function ResultRecord({ view }: { view: TaskView }) {
         <div>
           <dt>Headline</dt>
           <dd>
-            <Name name={scene.agent} /> says <q>{scene.headline}</q>
+            <Name name={scene.agent} harness={scene.harness} /> says{" "}
+            <q>{scene.headline}</q>
           </dd>
         </div>
       )}
@@ -79,7 +80,8 @@ export function ResultRecord({ view }: { view: TaskView }) {
         <div>
           <dt>Confidence</dt>
           <dd>
-            <Name name={scene.agent} /> says <q>{confidenceParts.join(". ")}</q>
+            <Name name={scene.agent} harness={scene.harness} /> says{" "}
+            <q>{confidenceParts.join(". ")}</q>
           </dd>
         </div>
       )}

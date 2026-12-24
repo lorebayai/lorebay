@@ -33,6 +33,7 @@ interface HistoryRecord {
   title: string;
   words: string;
   author: string;
+  harness?: string;
   blockIds?: readonly string[];
   after?: string;
 }
@@ -43,6 +44,7 @@ export interface HistoryChapter {
   when: string;
   dateTime: string;
   author: string;
+  harness?: string;
   path?: string;
   href?: string;
   /** Markdown. */
@@ -90,12 +92,20 @@ function snapshotAt(chapters: readonly HistoryChapter[], active: number) {
   return [...slots.values()];
 }
 
-function Author({ name, words }: { name: string; words: string }) {
+function Author({
+  name,
+  harness,
+  words,
+}: {
+  name: string;
+  harness?: string;
+  words: string;
+}) {
   return (
     <span className={css.author}>
       <Mark name={name} />
       <span>
-        <Name name={name} /> {words}
+        <Name name={name} harness={harness} /> {words}
       </span>
     </span>
   );
@@ -109,6 +119,7 @@ function CheckpointByline({ chapter }: { chapter: HistoryChapter }) {
         author={{
           ...actor,
           name: chapter.author,
+          harness: chapter.harness,
           date: chapter.when,
           isoDate: chapter.dateTime,
         }}
@@ -145,7 +156,11 @@ function Slot({ slot, active }: { slot: SnapshotSlot; active: number }) {
         <p>
           <q>{latest.words}</q>
         </p>
-        <Author name={latest.author} words="added this" />
+        <Author
+          name={latest.author}
+          harness={latest.harness}
+          words="added this"
+        />
       </div>
       <div className={css.slotBody}>
         <strong>{current?.record.title ?? latest.title}</strong>
@@ -157,6 +172,7 @@ function Slot({ slot, active }: { slot: SnapshotSlot; active: number }) {
             {(current.number === active || current.record.after) && (
               <Author
                 name={current.record.author}
+                harness={current.record.harness}
                 words={
                   current.record.after ??
                   (first === active ? "added this" : "updated this")
@@ -281,6 +297,7 @@ function Snapshot({
                 {edited && (
                   <Author
                     name={credit.record.author}
+                    harness={credit.record.harness}
                     words={
                       firstAppearance === chapter.number
                         ? "added this"

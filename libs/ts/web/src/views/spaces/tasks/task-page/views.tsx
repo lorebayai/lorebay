@@ -42,7 +42,7 @@ import {
   type ReactNode,
 } from "react";
 import { Paper, type Doc } from "@lorebay/ui/result-reader";
-import { Mark, Name, Named, StepsLine, Who } from "./frame";
+import { Mark, Name, StepsLine, Who } from "./frame";
 import { TaskRecordFacts } from "./task-record";
 import { isReleased } from "../../../../capabilities";
 import {
@@ -80,7 +80,11 @@ type Draft = {
     }
 );
 
-type TaskReference = Reference & { agent: string; state: string };
+type TaskReference = Reference & {
+  agent: string;
+  harness?: string;
+  state: string;
+};
 
 export type Suggestion = {
   id: string;
@@ -97,6 +101,7 @@ export type NowContent = {
   headline?: string;
   /** Who recorded the headline and steps: the task's agent when left out, nobody named when null. */
   headlineBy?: string | null;
+  headlineByHarness?: string;
   brief?: string;
   /** Markdown. */
   result?: string;
@@ -116,6 +121,7 @@ export type FailedContent = {
   failure?: string;
   /** Who reported the failure: the task's agent when left out, nobody when null. */
   failureBy?: string | null;
+  failureByHarness?: string;
   expired?: boolean;
   tried?: string;
   needs?: string;
@@ -143,6 +149,7 @@ export type DeliveredContent = {
 export type CanceledContent = {
   /** Who canceled the task, or null for the server. */
   actor: string | null;
+  actorHarness?: string;
   why?: string;
   /** Markdown. */
   result?: string;
@@ -303,7 +310,7 @@ function Suggest({
             </Button>
           </div>
           <p id={hintId} className={css.hint}>
-            <Name name={agent} /> gets it at its next call.
+            {agent} gets it at its next call.
           </p>
         </form>
       )}
@@ -602,6 +609,10 @@ export function NowView({
   const sentence = asked || content.headline;
   const speaker =
     content.headlineBy === undefined ? scene.agent : content.headlineBy;
+  const speakerHarness =
+    content.headlineBy === undefined
+      ? scene.harness
+      : content.headlineByHarness;
   const canSuggest =
     view.canAct && (Boolean(view.onSuggest) || !!content.suggestions?.length);
   const drafts = content.drafts ?? [];
@@ -655,7 +666,7 @@ export function NowView({
               <p>
                 {speaker ? (
                   <small>
-                    <Name name={speaker} />
+                    <Name name={speaker} harness={speakerHarness} />
                     {content.waitingFor ? (
                       <>
                         {" "}
@@ -844,8 +855,10 @@ function ReportedReason({
   actor,
   words,
   failure,
+  harness,
 }: {
   actor: string | null;
+  harness?: string;
   words: string;
   failure?: boolean;
 }) {
@@ -860,7 +873,8 @@ function ReportedReason({
       <Mark name={actor} size="lg" />
       <p>
         <small>
-          <Name name={actor} /> {failure ? "reports it failed:" : "says"}
+          <Name name={actor} harness={harness} />{" "}
+          {failure ? "reports it failed:" : "says"}
         </small>
         <strong>
           <q>{words}</q>
@@ -916,7 +930,7 @@ export function FailedView({
     [FileX, "Needs", content.needs],
     [ArrowRight, "Next", content.next],
   ] as const)
-    if (words) rows.push({ icon, label, detail: <Named>{words}</Named> });
+    if (words) rows.push({ icon, label, detail: words });
   return (
     <TwoTabs
       view={view}
@@ -936,6 +950,11 @@ export function FailedView({
           {failure && (
             <ReportedReason
               actor={failureReporter(view.scene, content)}
+              harness={
+                content.failureBy === undefined
+                  ? view.scene.harness
+                  : content.failureByHarness
+              }
               words={failure}
               failure
             />
@@ -980,7 +999,7 @@ function TaskReferenceRow({ item }: { item: TaskReference }) {
       <span>
         <strong>{item.label}</strong>
         <small>
-          {item.state} · <Name name={item.agent} />
+          {item.state} · <Name name={item.agent} harness={item.harness} />
         </small>
       </span>
     </Link>
@@ -1019,7 +1038,7 @@ export function PlannedView({
               <Mark name={scene.agent} size="lg" />
               <p>
                 <small>
-                  <Name name={scene.agent} /> planned
+                  <Name name={scene.agent} harness={scene.harness} /> planned
                 </small>
                 <strong>
                   <q>{content.brief}</q>
@@ -1074,9 +1093,7 @@ export function PlannedView({
                         {entry.removed ? (
                           "Removed"
                         ) : (
-                          <>
-                            Knowledge <Name name={scene.agent} /> follows
-                          </>
+                          <>Knowledge {scene.agent} follows</>
                         )}
                       </small>
                     </span>
@@ -1122,17 +1139,17 @@ export function CanceledView({
     rows.push({
       icon: FileText,
       label: "Partial result",
-      detail: <Named>{content.partial}</Named>,
+      detail: content.partial,
     });
   if (content.sideEffect) {
     rows.push({
       icon: Layers,
       label: "Side effects",
-      detail: <Named>{content.sideEffect}</Named>,
+      detail: content.sideEffect,
     });
   }
   if (content.replacement) {
-    const { href, label, agent, state } = content.replacement;
+    const { href, label, agent, harness, state } = content.replacement;
     rows.unshift({
       icon: ArrowRight,
       label: "Superseded by",
@@ -1140,7 +1157,7 @@ export function CanceledView({
         <span className={css.replacement}>
           <Link href={href}>{label}</Link>
           <small>
-            <Who name={agent} size="xs" /> · {state}
+            <Who name={agent} size="xs" harness={harness} /> · {state}
           </small>
         </span>
       ),
@@ -1162,7 +1179,13 @@ export function CanceledView({
     >
       {(why || rows.length > 0 || followUp) && (
         <div className={css.now} data-phone={view.phone || undefined}>
-          {why && <ReportedReason actor={actor} words={why} />}
+          {why && (
+            <ReportedReason
+              actor={actor}
+              harness={view.cancelReason ? undefined : content.actorHarness}
+              words={why}
+            />
+          )}
           {rows.length > 0 && <ReasonRows rows={rows} />}
           {followUp && (
             <>
