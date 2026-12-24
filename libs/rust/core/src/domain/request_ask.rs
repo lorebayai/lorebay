@@ -579,10 +579,18 @@ pub async fn control_wait(
                     .read_in_tenant(&caller.tenant_id, id)
                     .await?
                     .ok_or(PersonRequestError::NotFound)?;
+                let audience = state
+                    .request_audience(handle.transaction(), caller)
+                    .await
+                    .map_err(audience_refusal)?;
                 let at = (handle.transaction(), state);
-                let detail = waiting_approval_words(at, caller, &row, Answering::Ask)
-                    .await?
-                    .ok_or(PersonRequestError::NotFound)?;
+                let detail = if audience == RequestAudience::SharedChannel {
+                    unnamed_control_words(&row)
+                } else {
+                    waiting_approval_words(at, caller, &row, Answering::Ask)
+                        .await?
+                        .ok_or(PersonRequestError::NotFound)?
+                };
                 // A control operation's approver is always the person its agent asked for.
                 let person = approver_name(handle.transaction(), caller, row.requested_by).await?;
                 Ok(StepUpWait::builder()
@@ -829,6 +837,16 @@ async fn control_words(
         agent.name,
         control.asks(&space.name)
     )))
+}
+
+/// A team bot may post these words where others read them: no key, person or link.
+fn unnamed_control_words(row: &space_person_request::Model) -> String {
+    let words = if row.status == "pending" {
+        "This change waits for approval. Nothing changes until it is approved."
+    } else {
+        "This ask no longer waits."
+    };
+    words.to_owned()
 }
 
 async fn approver_name(

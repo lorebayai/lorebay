@@ -4,9 +4,9 @@ use uuid::Uuid;
 
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, Server, assert_problem, authorize_for, call, create_password_session_for,
-    create_password_session_ok, create_space, list_page, namespace_space_path, request, two_people,
-    two_people_with_personal_spaces,
+    DEVICE_A, REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
+    create_password_session_for, create_password_session_ok, create_space, list_page,
+    namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
 use crate::idempotency::send;
 
@@ -126,6 +126,22 @@ async fn change_space_cleans_asked_text_before_person_approves_it() {
     let team = list_page(&server, &owner, &path, &[]).await;
     assert_eq!(team["name"], "Crew");
     assert_eq!(team["about"], "Key [secret removed by Lorebay]");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ask_approval_gives_shared_channel_no_link_in_words_for_space_change() {
+    let (server, owner, _) = setup_agent(two_people().await).await;
+    let client = server.register_client("Ledger").await;
+    let bot = authorize_for_client_with(&server, &client, &owner, REDIRECT_URI, Some(true)).await;
+    let asked = json!({"space_id":server.space_id(), "operation":"change_space",
+        "arguments":{"name":"Crew"}});
+    let answer = call(&server, &bot.tokens, "ask_approval", asked).await;
+    assert_eq!(answer["outcome"], "waiting", "{answer}");
+    let say = answer["say"].as_str().unwrap();
+    for hidden in ["http", "alice", "R-1"] {
+        assert!(!say.contains(hidden), "{say}");
+    }
     server.stop().await;
 }
 
