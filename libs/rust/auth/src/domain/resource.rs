@@ -49,7 +49,7 @@ pub(crate) async fn resolve_resource(
     resource: &str,
 ) -> Result<String, ResourceError> {
     let slug = resource_slug(bases, resource)?;
-    // An ID here, unlike at consent and MCP, would tell an anonymous caller which IDs exist.
+    // An MCP address names a namespace by slug, as consent and the MCP endpoint read it.
     let tenant = tenants_by_slug(transaction, &[slug.to_owned()])
         .await?
         .remove(slug)
