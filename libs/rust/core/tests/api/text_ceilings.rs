@@ -9,7 +9,7 @@ use super::knowledge::create;
 async fn write_saves_knowledge_content_at_text_ceiling() {
     databases(async |fixture| {
         create_entry(fixture).await;
-        let content = random_four_byte_text(500_000);
+        let content = "\u{1F600}".repeat(500_000);
 
         let saved = update(fixture, "space_knowledge_version", [("content", content)]).await;
 
@@ -45,10 +45,12 @@ async fn write_saves_link_address_at_link_ceiling() {
             .map(|byte| char::from(b'!' + byte % 94))
             .collect();
 
-        let values = [("link_address", address)];
-        let saved = update(fixture, "space_agent_file", values).await;
+        for address in [address, random_four_byte_text(625)] {
+            let values = [("link_address", address)];
+            let saved = update(fixture, "space_agent_file", values).await;
 
-        assert_eq!(saved.unwrap(), 1);
+            assert_eq!(saved.unwrap(), 1);
+        }
     })
     .await;
 }
