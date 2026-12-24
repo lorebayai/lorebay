@@ -299,7 +299,7 @@ test.describe("preview tab seal in real browsers", () => {
           title: "Upload seal SVG",
         }),
       );
-      const uploaded = toolRecord<{ file_id: string }>(
+      const uploaded = toolRecord<{ id: string }>(
         await toolWrite(agent, "upload_file", {
           task_id: task.task_id,
           name: "seal.svg",
@@ -322,7 +322,7 @@ test.describe("preview tab seal in real browsers", () => {
         authState.accessToken,
         org.slug,
         space.slug,
-        uploaded.file_id,
+        uploaded.id,
       );
 
       const grantRes = await fetch(
