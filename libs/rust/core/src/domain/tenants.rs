@@ -589,6 +589,10 @@ pub async fn resolve_tenant(
     transaction: &DatabaseTransaction,
     reference: &str,
 ) -> Result<Tenant, TenantError> {
+    // Postgres refuses a NUL in text, and no ID or slug holds one.
+    if reference.contains('\0') {
+        return Err(TenantError::NotFound);
+    }
     let asked = [reference.to_owned()];
     let mut found = match Reference::parse(reference) {
         Reference::Id(_) => tenants_by_id(transaction, &asked).await?,

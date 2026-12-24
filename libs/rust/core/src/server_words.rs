@@ -99,8 +99,8 @@ impl ServerWords {
                 input.sponsor
             ),
             ServerWordPlace::FirstSpaceNextStep => format!(
-                "You're in no space yet. Ask {} to paste a space's join prompt here. {} can copy one from Agents in Lorebay.",
-                input.sponsor, input.sponsor
+                "You're in no space yet. Ask {} to paste a space's join prompt here.",
+                input.sponsor
             ),
             ServerWordPlace::InboxTail => {
                 if input.inbox_released {
