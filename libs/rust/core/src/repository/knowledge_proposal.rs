@@ -40,10 +40,13 @@ pub(crate) struct OpenProposalMeta {
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ProposalRequester {
+    pub id: Uuid,
     pub request_id: Uuid,
     pub knowledge_id: Uuid,
     pub requested_by: Uuid,
     pub requester_agent_id: Option<Uuid>,
+    pub base_version: Option<i64>,
+    pub status: String,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -141,10 +144,13 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
                 proposal::Entity::find()
                     .select_only()
                     .columns([
+                        proposal::Column::Id,
                         proposal::Column::RequestId,
                         proposal::Column::KnowledgeId,
                         proposal::Column::RequestedBy,
                         proposal::Column::RequesterAgentId,
+                        proposal::Column::BaseVersion,
+                        proposal::Column::Status,
                     ])
                     .filter(proposal::Column::RequestId.is_in(chunk.iter().copied()))
                     .into_model()

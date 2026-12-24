@@ -155,18 +155,17 @@ impl Lookups {
                 mark: None,
             });
         };
+        let applied = self.applied(request.id, source);
         let written_by = if request.reverses_decision.is_some() {
             None
         } else {
-            self.writer(request.id, source.knowledge_id)?
+            self.writer(&applied)?
         };
         let own = written_by
             .as_ref()
             .is_some_and(|writer| writer.person.id == applied_by.id);
         let mark = own.then(|| {
-            let by_agent = self
-                .proposals_of(request.id, source.knowledge_id)
-                .any(|proposal| proposal.requester_agent_id.is_some());
+            let by_agent = applied.iter().any(|row| row.requester_agent_id.is_some());
             own_party_approval_mark(&applied_by.name, by_agent)
         });
         Ok(KnowledgeProvenance {
@@ -178,25 +177,56 @@ impl Lookups {
         })
     }
 
-    fn proposals_of(&self, request: Uuid, entry: Uuid) -> impl Iterator<Item = &ProposalRequester> {
-        self.proposals
+    fn relay(&self, source: &ProvenanceSource) -> Option<&space_request_relay::Model> {
+        self.relays.iter().find(|relay| {
+            relay.knowledge_id == Some(source.knowledge_id) && relay.version == Some(source.version)
+        })
+    }
+
+    /// The changes that made this version: the one its relay names, or else the approved ones.
+    fn applied(&self, request: Uuid, source: &ProvenanceSource) -> Vec<&ProposalRequester> {
+        let rows = self
+            .proposals
             .iter()
-            .filter(move |row| row.request_id == request && row.knowledge_id == entry)
+            .filter(|row| row.request_id == request && row.knowledge_id == source.knowledge_id);
+        if let Some(id) = self.relay(source).and_then(|relay| relay.proposal_id) {
+            return rows.filter(|row| row.id == id).collect();
+        }
+        // A change is approved only onto the version it was written for; a new entry has none.
+        let (changes, creations): (Vec<_>, Vec<_>) = rows
+            .filter(|row| row.status == "approved")
+            .filter(|row| {
+                row.base_version
+                    .is_none_or(|base| base.checked_add(1) == Some(source.version))
+            })
+            .partition(|row| row.base_version.is_some());
+        if changes.is_empty() {
+            creations
+        } else {
+            changes
+        }
     }
 
     fn writer(
         &self,
-        request: Uuid,
-        entry: Uuid,
+        applied: &[&ProposalRequester],
     ) -> Result<Option<KnowledgeWriter>, PersonRequestError> {
-        let Some(first) = self.proposals_of(request, entry).next() else {
+        let Some(first) = applied.first() else {
             return Ok(None);
         };
-        // Two agents that changed the entry in one request leave no one agent to name.
+        // Nothing tells which of two people's changes a version holds, so neither is named.
+        if applied
+            .iter()
+            .any(|row| row.requested_by != first.requested_by)
+        {
+            return Ok(None);
+        }
+        // Two agents of one person leave no one agent to name.
         let agent = first
             .requester_agent_id
             .filter(|id| {
-                self.proposals_of(request, entry)
+                applied
+                    .iter()
                     .all(|row| row.requester_agent_id == Some(*id))
             })
             .and_then(|id| {
@@ -213,10 +243,7 @@ impl Lookups {
     }
 
     fn channel(&self, source: &ProvenanceSource, request: &request::Model) -> Option<String> {
-        let relay = self.relays.iter().find(|relay| {
-            relay.knowledge_id == Some(source.knowledge_id) && relay.version == Some(source.version)
-        });
-        if let Some(relay) = relay {
+        if let Some(relay) = self.relay(source) {
             let agent = self.agents.get(&relay.agent_id);
             return Some(relay_channel(
                 relay,

@@ -19,6 +19,7 @@ use super::super::helpers::{
     with_sqlite,
 };
 use super::super::task_claims::StepClock;
+use super::relays::decline;
 use super::writes::{create, decide, direct_entry, member, new_entry, person, proposal};
 
 /// An owner's entry with a Contributor's change to its summary waiting.
@@ -122,6 +123,20 @@ async fn get_knowledge_names_second_agent_when_it_added_to_open_request() {
 async fn assert_second_agent_named(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let second = fixture.agent_named(&fixture.person, "Lark").await;
+    let contents = (create("First")?, create("Second")?);
+    let (_, added) = two_agents_propose(fixture, &second, contents).await?;
+    decide(fixture, &fixture.person, &added.proposal_ids[0]).await?;
+    let provenance = provenance_of(fixture, "Second").await?;
+    assert_eq!(provenance["written_by"]["agent"]["name"], "Lark");
+    Ok(())
+}
+
+/// The fixture's agent and `second` in turn, each while it holds the task, add to one request.
+async fn two_agents_propose(
+    fixture: &Fixture,
+    second: &Caller,
+    (first, added): (PersonRequestContent, PersonRequestContent),
+) -> anyhow::Result<(SubmittedPersonRequest, SubmittedPersonRequest)> {
     let clock = Arc::new(StepClock::at(SystemTime::now()));
     let state = fixture.state_with(Gates {
         clock: Some(clock.clone()),
@@ -135,28 +150,79 @@ async fn assert_second_agent_named(fixture: &Fixture) -> anyhow::Result<()> {
     });
     let task = planned_task(&state, &fixture.agent).await?;
     claim(&state, &fixture.agent, &task).await?;
-    let submit = async |caller: &Caller, name: &str| -> anyhow::Result<SubmittedPersonRequest> {
-        let contents = vec![create(name)?];
+    let submit = async |caller: &Caller, content| -> anyhow::Result<SubmittedPersonRequest> {
         let mut submitted = state
             .run_write(async |write| {
                 let source = PersonRequestSource::Task(target(&task));
-                submit_person_requests(write, caller, source, contents).await
+                submit_person_requests(write, caller, source, vec![content]).await
             })
             .await?;
         Ok(submitted.remove(0))
     };
-    let first = submit(&fixture.agent, "First").await?;
+    let first = submit(&fixture.agent, first).await?;
     lapse_claims(&state, &clock).await?;
-    claim(&state, &second, &task).await?;
-    let added = submit(&second, "Second").await?;
+    claim(&state, second, &task).await?;
+    let added = submit(second, added).await?;
     assert_eq!(
         added.person_request.details.id,
         first.person_request.details.id
     );
+    Ok((first, added))
+}
+
+#[tokio::test]
+async fn get_knowledge_names_approved_changes_writer_when_other_persons_was_declined() {
+    with_postgres(async |fixture| assert_approved_writer(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_approved_writer(fixture).await.unwrap()).await;
+}
+
+async fn assert_approved_writer(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let lark = fixture.agent_named(&bob, "Lark").await;
+    let created = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Guide")?).await
+        })
+        .await?;
+    let key = direct_entry(created)?.entry.key;
+    let contents = (
+        summary_change(&key, "Alice's")?,
+        summary_change(&key, "Bob's")?,
+    );
+    let (first, added) = two_agents_propose(fixture, &lark, contents).await?;
+    let request = &first.person_request.details.id;
+    decline(&fixture.state, &fixture.person, SPACE, request).await;
     decide(fixture, &fixture.person, &added.proposal_ids[0]).await?;
-    let provenance = provenance_of(fixture, "Second").await?;
-    assert_eq!(provenance["written_by"]["agent"]["name"], "Lark");
+    let mut provenance = provenance_of(fixture, "Guide").await?;
+    assert_eq!(
+        (provenance["written_by"].take(), provenance["mark"].take()),
+        (
+            json!({
+                "person": {"id": bob.person_id, "name": "bob"},
+                "agent": {"id": lark.agent.as_ref().unwrap().id, "name": "Lark"},
+            }),
+            json!(null),
+        )
+    );
     Ok(())
+}
+
+fn summary_change(key: &str, summary: &str) -> anyhow::Result<PersonRequestContent> {
+    let target = KnowledgeTarget::new(None, Some(key.to_owned()))?;
+    Ok(PersonRequestContent::Change {
+        target: VersionedKnowledgeTarget::new(target, 1)?,
+        changes: KnowledgeChanges::new(
+            None,
+            DisplayNameChange::Keep,
+            Some(summary.to_owned()),
+            None,
+            None,
+        )?,
+        rationale: Some("Improve the guide".to_owned()),
+    })
 }
 
 /// A planned task returns to the pool when its claim lapses; a started one fails.
