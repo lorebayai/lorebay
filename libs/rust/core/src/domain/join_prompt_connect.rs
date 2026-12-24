@@ -1,12 +1,13 @@
 use crate::{LibraryState, ServerWordPlace, ServerWordsInput};
 
-pub const JOIN_PROMPT_TOOLS: [&str; 7] = [
+pub const JOIN_PROMPT_TOOLS: [&str; 8] = [
     "claude-app",
     "claude-code",
     "codex",
     "cursor",
     "copilot-cli",
     "gemini-cli",
+    "antigravity",
     "other",
 ];
 
@@ -29,6 +30,7 @@ fn tool_name(tool: &str) -> &str {
         "cursor" => "Cursor",
         "copilot-cli" => "Copilot CLI",
         "gemini-cli" => "Gemini CLI",
+        "antigravity" => "Antigravity",
         _ => "your tool",
     }
 }
@@ -46,7 +48,11 @@ fn add_codex(address: &str) -> String {
     format!("codex mcp add lorebay --url '{address}'")
 }
 
-/// The one message a person pastes into Claude Code or Codex.
+fn add_antigravity(address: &str) -> String {
+    format!("agy mcp add lorebay '{address}'")
+}
+
+/// The one message a person pastes into Claude Code, Codex or Antigravity.
 pub(crate) fn connect_message(
     state: &LibraryState,
     tool: &str,
@@ -63,6 +69,7 @@ pub(crate) fn connect_message(
     let steps = match tool {
         "claude-code" => claude_code_steps(&claude_code_connection(namespace_slug), address, code),
         "codex" => codex_steps(namespace_slug, address, code),
+        "antigravity" => antigravity_steps(namespace_slug, address, code),
         _ => return None,
     };
     let name = tool_name(tool);
@@ -97,6 +104,22 @@ fn codex_steps(namespace_slug: &str, address: &str, code: &str) -> String {
 1. Add the connection. This adds Lorebay's address to your Codex settings. It installs no program. The command needs network access and changes your Codex settings, so ask me to approve it. It opens my browser, where I sign in and press Connect; wait for it to finish.
 {add}
 2. Lorebay's tools load in a new chat. Stop there and ask me to start one and paste this message again.
+3. {join}"#
+    )
+}
+
+fn antigravity_steps(namespace_slug: &str, address: &str, code: &str) -> String {
+    let add = add_antigravity(address);
+    let join = join_step("the lorebay server", "Antigravity", code);
+    format!(
+        r#"First run "agy mcp list".
+- It shows no lorebay: start at step 1.
+- It shows lorebay at {address}: go to step 3, or to step 2 if you don't have the join_space tool of the lorebay server.
+- It shows lorebay at another address: agy is connected to another organization. Tell me which one, by the last part of that address, and ask me if {namespace_slug} should replace it. If I say yes, start at step 1. If I don't, stop here: every step needs it.
+
+1. Add the connection. This adds Lorebay's address to your agy settings, for all your folders. It installs no program.
+{add}
+2. Ask me to type /mcp, choose lorebay, then Authenticate, and to tell you when I'm signed in. Wait for me here. Do not use subagents, restart agy or start a new conversation.
 3. {join}"#
     )
 }
@@ -143,6 +166,10 @@ pub(crate) fn connect_step(
         "codex" => format!(
             "This replaces any other organization in Lorebay that Codex is connected to. Run it in a terminal and sign in when your browser opens:\n```bash\n{}\n```\nThen start a new chat in Codex and paste the message above.",
             add_codex(address)
+        ),
+        "antigravity" => format!(
+            "This replaces any other organization in Lorebay that agy is connected to. It installs no program. Run it in a terminal:\n```bash\n{}\n```\nThen start a new conversation in agy and type /mcp. Choose lorebay, then Authenticate, sign in and paste the code back into agy. Then paste the message above.",
+            add_antigravity(address)
         ),
         _ => format!(
             "Add this address in {}'s settings, where it adds connections: {address}. When your browser opens, sign in and press Connect.\n\nIf your tool can use skills, also add Lorebay's skill: {PLUGIN_REPOSITORY}/tree/{source_ref}/skill",

@@ -44,6 +44,17 @@ pub const VENDORS: &[VendorSpec] = &[
         data_terms: None,
     },
     VendorSpec {
+        code: "antigravity",
+        name: "Antigravity",
+        tools: &["antigravity"],
+        redirect_origins: &[
+            "https://antigravity.google",
+            "https://antigravity.google.com",
+        ],
+        key_set_url: None,
+        data_terms: None,
+    },
+    VendorSpec {
         code: "chatgpt",
         name: "ChatGPT",
         tools: &["chatgpt"],

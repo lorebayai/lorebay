@@ -622,6 +622,7 @@ pub async fn live_agent_tools(
                     "cursor" => "cursor".into(),
                     "copilot cli" => "copilot-cli".into(),
                     "gemini cli" => "gemini-cli".into(),
+                    "antigravity" | "google antigravity" => "antigravity".into(),
                     _ => "other".into(),
                 }
             });

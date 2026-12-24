@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use api_helpers::{
-    Server, assert_problem, authorize_for_client, create_space, create_space_with_slug,
-    decode_claims, list_page, list_response, login, namespace_path, namespace_space_path, request,
-    two_people, walk,
+    Server, assert_problem, authorize_for_client, authorize_for_client_with, create_space,
+    create_space_with_slug, decode_claims, list_page, list_response, login, namespace_path,
+    namespace_space_path, request, two_people, walk,
 };
 
 fn zero_counts(people: u64, agents: u64) -> Value {
@@ -1123,13 +1123,45 @@ async fn join_prompt_names_space_and_organization_by_slug_when_names_hold_comman
     let space = create_space(&server, &person, NAME).await;
     let slug = space["slug"].as_str().unwrap();
     let path = format!("{}/join-prompt", namespace_space_path(slug));
-    for tool in ["claude-code", "codex"] {
+    for tool in ["claude-code", "codex", "antigravity"] {
         let answer = list_page(&server, &person, &path, &[("tool", tool)]).await;
         for field in ["connect_message", "connect_step", "prompt"] {
             let text = answer[field].as_str().unwrap();
             assert!(!text.contains("Run this"), "{text}");
         }
     }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn join_prompt_names_antigravity_as_connected_after_it_signs_in() {
+    const CALLBACK: &str = "https://antigravity.google/oauth-callback";
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    let space = create_space(&server, &person, "Team").await;
+    let path = format!(
+        "{}/join-prompt",
+        namespace_space_path(space["slug"].as_str().unwrap())
+    );
+    // What `agy` registers: no software ID.
+    let client = server
+        .register_client_with(json!({
+            "client_name": "Google Antigravity",
+            "redirect_uris": [CALLBACK],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"]
+        }))
+        .await;
+    authorize_for_client_with(&server, &client, &person, CALLBACK, Some(false)).await;
+
+    let sign_ins = list_page(&server, &person, &namespace_path("/sign-ins"), &[]).await;
+    assert_eq!(
+        sign_ins["items"][0]["vendor"],
+        json!({"code": "antigravity", "name": "Antigravity", "strength": "verified"})
+    );
+    let answer = list_page(&server, &person, &path, &[("tool", "antigravity")]).await;
+    assert_eq!(answer["connected_tool"], "antigravity");
+    assert!(answer["connect_step"].is_null());
     server.stop().await;
 }
 
@@ -1148,6 +1180,7 @@ async fn assert_connect_steps(server: &Server, person: &Value, space: &str) {
         "cursor",
         "copilot-cli",
         "gemini-cli",
+        "antigravity",
         "other",
     ] {
         assert!(missing["detail"].as_str().unwrap().contains(tool));
@@ -1187,6 +1220,10 @@ fn assert_connect_message(tool: &str, answer: &Value) {
         ),
         "codex" => (
             format!("codex mcp add lorebay --url '{address}'"),
+            "the lorebay server".to_owned(),
+        ),
+        "antigravity" => (
+            format!("agy mcp add lorebay '{address}'"),
             "the lorebay server".to_owned(),
         ),
         _ => {

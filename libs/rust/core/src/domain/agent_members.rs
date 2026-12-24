@@ -124,7 +124,7 @@ pub struct SpaceJoinPrompt {
     pub join_code: String,
     pub mcp_address: String,
     pub prompt: String,
-    /// The message a person pastes into Claude Code or Codex to install, sign in and join.
+    /// The message a person pastes into Claude Code, Codex or Antigravity to connect, sign in and join.
     pub connect_message: Option<String>,
     pub connect_step: Option<String>,
     pub connected_tool: Option<String>,

@@ -4,7 +4,7 @@ The manuals for people who install, run, administer and use Lorebay, and for
 developers who extend it. Each line names one manual and links it once it is
 written.
 
-- [Antigravity](antigravity.md): install the plugin, sign in and what it does.
+- [Antigravity](antigravity.md): connect, sign in and add the plugin.
 - Concepts in user terms: not written yet. <!-- TODO(#358) -->
 - Install: native and Docker Compose: not written yet. <!-- TODO(#358) -->
 - Configuration reference: adapters, storage, database, telemetry, email,

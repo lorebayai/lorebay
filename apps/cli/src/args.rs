@@ -5,13 +5,14 @@ use lorebay_types::parse_file_version;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-pub(crate) const JOIN_PROMPT_TOOLS: [&str; 7] = [
+pub(crate) const JOIN_PROMPT_TOOLS: [&str; 8] = [
     "claude-app",
     "claude-code",
     "codex",
     "cursor",
     "copilot-cli",
     "gemini-cli",
+    "antigravity",
     "other",
 ];
 

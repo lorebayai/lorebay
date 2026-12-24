@@ -1062,6 +1062,14 @@ async fn assert_join_connect_steps(server: &Server, space: &str, codex_prompt: &
                 message.contains("claude mcp add --transport http --scope user lorebay-")
             })
     );
+    let antigravity = server
+        .run(&["space", "join-prompt", space, "--tool", "antigravity"])
+        .await;
+    assert_success(&antigravity);
+    let stdout = String::from_utf8_lossy(&antigravity.stdout);
+    let message = stdout.find("First run \"agy mcp list\".");
+    let step = stdout.find("Run it in a terminal:");
+    assert!(message.is_some() && message < step, "{stdout}");
     let cursor = server
         .run(&["space", "join-prompt", space, "--tool", "cursor"])
         .await;

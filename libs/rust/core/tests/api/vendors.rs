@@ -2,7 +2,7 @@ use lorebay_core::{VENDORS, VendorMark, VendorStrength, derive_vendor_mark};
 
 #[test]
 fn derive_vendor_mark_returns_expected_marks_across_strengths() {
-    assert_eq!(VENDORS.len(), 7);
+    assert_eq!(VENDORS.len(), 8);
     let cases = [
         (
             "ChatGPT App",
