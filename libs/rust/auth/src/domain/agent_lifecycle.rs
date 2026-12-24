@@ -115,6 +115,9 @@ async fn remove_lapsed_owner(
         .connection(&transaction)
         .build();
     let lapsed = repository.lock_lapsed_codes(ids, now).await?;
+    if lapsed.is_empty() {
+        return Ok(0);
+    }
     AgentSignInAgentRepository::builder()
         .connection(&transaction)
         .build()
