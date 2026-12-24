@@ -13,6 +13,7 @@ import {
   AccountForm,
   AccountLink,
   AccountPasswordField,
+  useRefusablePassword,
   AccountTextField,
   challengeNotice,
   ChallengeStatus,
@@ -226,6 +227,8 @@ export type ConfirmEmailLinkViewProps = {
     /** The name kept across a refusal. */
     name?: string;
     errors?: Partial<NewAccountDraft>;
+    /** A new object for each answer that refused the password. */
+    refused?: object;
   };
   busy?: boolean;
   offline?: boolean;
@@ -249,7 +252,7 @@ export function ConfirmEmailLinkView({
   const formId = useId();
   const action = controls?.action ?? formAction;
   const [name, setName] = useState(newAccount?.name ?? "");
-  const [password, setPassword] = useState("");
+  const [password, setPassword] = useRefusablePassword("", newAccount?.refused);
 
   return (
     <AccountFocused

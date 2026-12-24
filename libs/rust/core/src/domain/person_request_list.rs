@@ -1620,7 +1620,8 @@ impl RequestProjection<'_> {
                 .map(|id| person_name(self.names, id))
                 .transpose()?,
             revised_at: child.revised_at.map(wire_time),
-            outdated: (child.status == "pending").then_some(proposal_outdated(child, entry)),
+            outdated: (child.status == "pending")
+                .then_some(reverses.is_none() && proposal_outdated(child, entry)),
             new_path: child.new_path.clone(),
             new_name: child.new_display_name.clone(),
             clear_name: child.clear_display_name,
@@ -1676,7 +1677,10 @@ impl RequestProjection<'_> {
                     Some(SpaceRole::Owner | SpaceRole::Admin | SpaceRole::Contributor)
                 )
             };
+        // Approving a reversal that no longer fits is refused, and it never reads as out of date.
+        let unfit_reversal = reverses.is_some() && proposal_outdated(child, entry);
         let can_approve = can_decide
+            && !unfit_reversal
             && (role != Some(SpaceRole::Contributor)
                 || reverses.is_some()
                 || child.requested_by.to_string() != caller.person_id);

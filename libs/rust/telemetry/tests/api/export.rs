@@ -1,5 +1,3 @@
-use std::num::NonZeroU64;
-
 use lorebay_telemetry::{Config, LogFormat, ServiceInfo, Telemetry, TelemetryError};
 use tokio::task::spawn_blocking;
 use tracing::subscriber::with_default;
@@ -20,7 +18,7 @@ async fn start_exports_span_and_metric_to_collector() {
     }
     let config = Config::builder()
         .otlp_endpoint(Some(collector.uri().parse::<Url>().unwrap()))
-        .export_interval_ms(NonZeroU64::new(100).unwrap())
+        .export_interval_ms(100)
         .log_filter("info")
         .log_format(LogFormat::Text)
         .build();

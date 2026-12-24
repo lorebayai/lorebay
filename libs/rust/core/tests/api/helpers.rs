@@ -914,6 +914,7 @@ pub struct TestCallerResolver {
     relays: Mutex<HashMap<String, lorebay_core::RelaySignIn>>,
     access: Mutex<HashMap<String, PersonalContextAccess>>,
     agents: Mutex<HashMap<uuid::Uuid, PersonalContextAgentWriter>>,
+    pub deleting: Vec<uuid::Uuid>,
 }
 
 impl TestCallerResolver {
@@ -980,6 +981,14 @@ impl CallerResolver for TestCallerResolver {
     ) -> BoxFuture<'a, Result<Option<PersonalContextAgentWriter>>> {
         let writer = self.agents.lock().unwrap().get(&agent_id).cloned();
         Box::pin(async move { Ok(writer) })
+    }
+
+    fn pending_account_deletion_people_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: uuid::Uuid,
+    ) -> BoxFuture<'a, Result<Vec<uuid::Uuid>>> {
+        Box::pin(async { Ok(self.deleting.clone()) })
     }
 }
 

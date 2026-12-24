@@ -28,6 +28,7 @@ import {
   type AgentMemberSpace,
   type AgentsSearch,
 } from "./agents-data";
+import { readConnect } from "./connect-ai-data";
 import { readAgentPageFacts } from "./agents-enrichment";
 import { MyAgentsClient } from "./my-agents-client";
 import { guardedRead } from "./read-guard";
@@ -58,6 +59,7 @@ async function readJoinControl(
       prompt: answer.prompt,
       mcpAddress: answer.mcp_address,
       connectedTool: answer.connected_tool,
+      pluginRequest: answer.plugin_request,
     };
   } catch (error) {
     endSessionOnRefusal(error, address);
@@ -135,6 +137,11 @@ async function readMyAgents(
     typeof search.namespace === "string" && search.namespace.trim()
       ? search.namespace.trim()
       : undefined;
+  // Only a person in no space is offered it here; the rest have the setup card.
+  const connect =
+    memberSpaces.length === 0 && initialPage.items.length === 0
+      ? await readConnect(address, namespace)
+      : undefined;
   const viewerId = namespace.person_id ?? viewer.userId;
   const initialFacts = await readAgentPageFacts(
     namespace.slug,
@@ -158,6 +165,7 @@ async function readMyAgents(
     source: `${namespace.id}?${toSearch(query, preservedNamespace).toString()}`,
     memberSpaces,
     initialJoin,
+    connect,
     openConnect:
       initialJoin !== undefined && initialJoin.spaceId === search.connect,
     otherNamespaces: siblingCounts,
@@ -201,6 +209,7 @@ async function MyAgentsPage({
     source,
     memberSpaces,
     initialJoin,
+    connect,
     openConnect,
     otherNamespaces,
   } = result.value;
@@ -241,6 +250,7 @@ async function MyAgentsPage({
         preservedNamespace={preservedNamespace}
         memberSpaces={memberSpaces}
         initialJoin={initialJoin}
+        connect={connect}
         openConnect={openConnect}
         otherNamespaces={otherNamespaces}
         permissions={[...namespace.permissions]}

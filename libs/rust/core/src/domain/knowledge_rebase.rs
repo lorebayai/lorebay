@@ -5,6 +5,7 @@ use serde_json::json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::key::{KeyKind, format_key};
 use super::knowledge_input::KNOWLEDGE_CONTENT_MAX_CHARACTERS;
 use super::person_request_events::request_event_metadata;
 use super::request_decide::{HoldAction, settle_held_voids};
@@ -14,13 +15,13 @@ use super::{KnowledgeError, PersonRequestError};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal, space_person_request as request,
 };
-use crate::events::{REQUEST_RESOLVED, REQUEST_STALE};
+use crate::events::{KNOWLEDGE_OUT_OF_DATE, REQUEST_RESOLVED, REQUEST_STALE};
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeVersionRepository, PersonRequestRepository,
     RequestHoldRepository,
 };
-use crate::{Caller, Write, WriteOperation};
+use crate::{Caller, RecordRef, Refs, Write, WriteOperation};
 
 const MAX_DIFF_EDIT_DISTANCE: usize = 2_000;
 
@@ -71,25 +72,89 @@ impl EntrySnapshot {
 }
 
 pub(super) async fn rebase_open_proposals(
-    tx: &DatabaseTransaction,
-    entry_id: Uuid,
-    before: &EntrySnapshot,
-    after: &EntrySnapshot,
+    write: &mut Write<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    (entry, before): (&entry::Model, &EntrySnapshot),
     exclude: Option<Uuid>,
 ) -> Result<(), KnowledgeError> {
+    let after = EntrySnapshot::read(write.transaction(), entry).await?;
     let repository = KnowledgeProposalRepository::builder()
-        .connection(tx)
+        .connection(write.transaction())
         .build();
-    for proposal in repository.pending_for_entry_locked(entry_id).await? {
+    let mut lost = Vec::new();
+    for proposal in repository.pending_for_entry_locked(entry.id).await? {
         if Some(proposal.id) == exclude {
             continue;
         }
-        if let Some(proposal) = rebased(proposal, before, after) {
+        // Only the write that stops a proposal fitting tells its writer.
+        let stops_fitting =
+            written_against(&proposal, before) && !written_against(&proposal, &after);
+        let newly_lost = stops_fitting.then_some(LostProposal {
+            request_id: proposal.request_id,
+            writer_id: proposal.requested_by,
+        });
+        if let Some(proposal) = rebased(proposal, before, &after) {
             // Each proposal has its own merged body and base.
             repository
                 .update(proposal.into_active_model().reset_all())
                 .await?;
+        } else {
+            lost.extend(newly_lost);
         }
+    }
+    record_out_of_date(write, caller, operation, entry, &lost).await
+}
+
+struct LostProposal {
+    request_id: Uuid,
+    writer_id: Uuid,
+}
+
+async fn record_out_of_date(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    entry: &entry::Model,
+    lost: &[LostProposal],
+) -> Result<(), KnowledgeError> {
+    if lost.is_empty() {
+        return Ok(());
+    }
+    let ids = lost.iter().map(|item| item.request_id).collect::<Vec<_>>();
+    let reversals = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .filter(|parent| parent.reverses_decision.is_some())
+        .map(|parent| parent.id)
+        .collect::<BTreeSet<_>>();
+    for item in lost
+        .iter()
+        .filter(|item| !reversals.contains(&item.request_id))
+    {
+        // The notice is dropped without the entry's key.
+        let record = RecordRef::builder()
+            .kind("knowledge")
+            .id(entry.id)
+            .key(format_key(KeyKind::Knowledge, entry.number))
+            .build();
+        let refs = Refs::builder()
+            .space_id(Some(entry.space_id))
+            .record(Some(record))
+            .build();
+        // Nobody is told of their own act.
+        let recipients =
+            Some(item.writer_id).filter(|writer| writer.to_string() != caller.person_id());
+        let recipients = json!(recipients.into_iter().collect::<Vec<_>>());
+        write.record_kind_metadata(
+            operation,
+            KNOWLEDGE_OUT_OF_DATE,
+            &caller.tenant_id,
+            (vec![refs], [("recipients".into(), recipients)].into()),
+        );
     }
     Ok(())
 }
@@ -350,11 +415,7 @@ pub(super) fn rebased(
     before: &EntrySnapshot,
     after: &EntrySnapshot,
 ) -> Option<proposal::Model> {
-    if proposal.action != "change"
-        || proposal.base_version != before.version
-        || proposal.base_path.as_ref() != Some(&before.path)
-        || proposal.base_display_name != before.display_name
-    {
+    if proposal.action != "change" || !written_against(&proposal, before) {
         return None;
     }
     if (after.path != before.path && proposal.new_path.is_some())
@@ -380,4 +441,10 @@ pub(super) fn rebased(
     proposal.base_path = Some(after.path.clone());
     proposal.base_display_name = after.display_name.clone();
     Some(proposal)
+}
+
+fn written_against(proposal: &proposal::Model, entry: &EntrySnapshot) -> bool {
+    proposal.base_version == entry.version
+        && proposal.base_path.as_ref() == Some(&entry.path)
+        && proposal.base_display_name == entry.display_name
 }

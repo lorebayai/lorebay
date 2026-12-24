@@ -7,7 +7,7 @@ import { SpaceStoryDestination } from "../../../sample/space-story-route";
 import { useSpaceStorySession } from "../../../sample/story-session";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { useState } from "react";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import {
   joinTargets,
   larkRecord,
@@ -38,6 +38,24 @@ export const AddSpace: Story = { ...story("add-space"), name: "Add a space" };
 export const AddSpacePhone: Story = {
   ...story("add-space", true),
   name: "Add a space on a phone",
+};
+export const PluginSuggested: Story = {
+  ...story("plugin-suggested"),
+  name: "Plugin suggested",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Suggested: add the plugin" }),
+    );
+    const added = await page.findByText("Added it already? Start a new chat.");
+    // The popover or sheet opens with a fade.
+    await waitFor(() => expect(added).toBeVisible());
+  },
+};
+export const PluginSuggestedPhone: Story = {
+  ...PluginSuggested,
+  ...story("plugin-suggested", true),
+  name: "Plugin suggested on a phone",
 };
 export const AsPage: Story = { ...story("as-page"), name: "As a page" };
 export const AsPagePhone: Story = {

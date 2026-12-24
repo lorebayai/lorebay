@@ -10,11 +10,27 @@ link to a page behind sign-in opens first. Signing in or switching to
 where the account store offers it. An unconfirmed address sees Confirm your
 email first with Send it again.
 
+Where the account store checks passwords, the field reads Email and takes an
+email alone. A browser whose sign-in ended opens here with “This browser's
+sign-in ended. Sign in again.” and keeps the destination. A refusal empties
+the password and keeps the rest.
+
+A sign-in asked for again before an export is titled Sign in again to export,
+and a signed-out export download Sign in to download this export.
+
 Stories in Storybook
 
 - Sign in
 - Sign in on a phone
 - Unconfirmed address
+- Sign-in ended
+- Sign-in ended on a phone
+- Email and password alone
+- Email and password alone on a phone
+- Sign in again to export
+- Sign in again to export on a phone
+- Sign in to download an export
+- Sign in to download an export on a phone
 
 Each method the server offers draws its own part, and "or" separates two
 kinds of entry. A server with one method shows that method alone. Every

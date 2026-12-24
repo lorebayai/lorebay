@@ -2,6 +2,10 @@
   min-inline-size: 0;
 }
 
+.refusedDownload {
+  margin-block-end: var(--space-md);
+}
+
 .flatTray.flatTray {
   padding: 0;
   border-radius: 0;

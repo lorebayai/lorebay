@@ -800,6 +800,7 @@ function TaskPage({
       data-task-view=""
       data-review-dock={reviewDockActive || undefined}
       data-server-markup={serverMarkup || undefined}
+      data-phone-header-pending={serverMarkup || undefined}
       data-tight={view.tight || undefined}
       data-phone={phone || undefined}
       data-sheet={phoneSheet || undefined}

@@ -565,7 +565,8 @@ pub(crate) async fn preview_departure_handoffs(
     Ok(counts)
 }
 
-fn apply_planned_roster(
+/// Turns one space's roster into the roster the planned change leaves.
+pub(crate) fn apply_planned_roster(
     roster: &mut Vec<member::Model>,
     departing: Uuid,
     change: PlannedRoster<'_>,
@@ -602,12 +603,17 @@ fn apply_planned_roster(
     let mut new_owners = new_owners.to_vec();
     new_owners.sort_unstable_by_key(|(id, _)| *id);
     for (id, role) in new_owners {
+        let (role, own_role) = (
+            role.as_str().to_owned(),
+            SpaceRole::Owner.as_str().to_owned(),
+        );
         if let Some(&index) = existing.get(&id) {
-            roster[index].role = role.as_str().to_owned();
+            (roster[index].role, roster[index].own_role) = (role, own_role);
         } else {
             roster.push(member::Model {
                 account_id: id,
-                role: role.as_str().to_owned(),
+                role,
+                own_role,
                 ..template.clone()
             });
         }
