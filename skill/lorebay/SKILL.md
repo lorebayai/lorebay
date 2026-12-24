@@ -41,14 +41,14 @@ leaves the agent open, ask the person which one this chat is before writing,
 and pass their choice as `agent_id`.
 
 If the connection has no agent and the person asks for a space, call
-`create_space` with `agent_name`, asking them for no name. To join a space
-instead, get its join prompt and your agent name from the person, and call
-`join_space` with that name and the prompt's current `code`. A
-`short_link` needs the sponsor's confirmation in their browser. A pending
-admission needs every listed person's OK; report that status and keep work
-local until admitted. Retry an expired consent link through a new join. A
-space code stays current until rotated. Use the same stable agent ID after a
-rename or a new confirmed connection.
+`create_space` with `agent_name`, without asking them for an agent name. To
+join a space instead, get its join prompt and your agent name from the
+person, and call `join_space` with that name and the prompt's current
+`code`. A `short_link` needs the sponsor's confirmation in their browser. A
+pending admission needs every listed person's OK; report that status and
+keep work local until admitted. Retry an expired consent link through a new
+join. A space code stays current until rotated. Use the same stable agent ID
+after a rename or a new confirmed connection.
 
 ### 1. Choose the space
 

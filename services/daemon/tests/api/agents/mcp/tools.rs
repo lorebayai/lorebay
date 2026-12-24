@@ -462,19 +462,35 @@ async fn call_create_space_names_new_agent_that_starts_task_at_once() {
     let task = json!({"space_id":space["id"],"title":"Draft the plan"});
     let task = call(&server, &agent, "start_task", task).await;
     assert_eq!(task["holder"], "Research");
+    server.stop().await;
 }
 
 #[tokio::test]
 async fn call_create_space_refuses_every_namespace_but_its_own() {
     let server = two_people_with_personal_spaces().await;
     let agent = unnamed_connection(&server).await;
+    let bob = login(&server, "bob").await;
+    let listed = list_page(&server, &bob, "/v1/namespaces", &[]).await;
+    let mut theirs = listed["items"].as_array().unwrap().iter();
+    let theirs = theirs.find(|namespace| namespace["slug"] == "bob").unwrap();
     let key = Uuid::now_v7().to_string();
     let mut arguments = json!({"name":"Elsewhere","agent_name":"Research","idempotency_key":key});
-    for other in ["bob", "0199f0a0-0000-7000-8000-000000000000", "nowhere"] {
-        arguments["namespace"] = json!(other);
+    let nowhere = json!("0199f0a0-0000-7000-8000-000000000000");
+    let mut details = Vec::new();
+    for other in [&theirs["id"], &json!("bob"), &nowhere, &json!("nowhere")] {
+        arguments["namespace"] = other.clone();
         let refused = call_error(&server, &agent, "create_space", arguments.clone()).await;
         assert_eq!(refused["errors"][0]["code"], "other_namespace", "{other}");
+        details.push(refused["errors"][0]["detail"].clone());
     }
+    details.dedup();
+    assert_eq!(details.len(), 1, "{details:?}");
+    // The namespace is checked before the agent the call names is looked up.
+    let unknown = json!({"name":"Elsewhere","namespace":"bob","agent_id":nowhere});
+    let refused = call_error(&server, &agent, "create_space", unknown).await;
+    assert_eq!(refused["errors"][0]["code"], "other_namespace");
+    let start = call(&server, &agent, "get_session_start", json!({})).await;
+    assert!(start.get("agent").is_none(), "{start}");
     arguments.as_object_mut().unwrap().remove("namespace");
     let created = call(&server, &agent, "create_space", arguments).await;
     assert_eq!(created["existing"], false);
@@ -484,6 +500,7 @@ async fn call_create_space_refuses_every_namespace_but_its_own() {
         let named = call(&server, &agent, "create_space", arguments).await;
         assert_eq!(named["existing"], false, "{name}");
     }
+    server.stop().await;
 }
 
 #[tokio::test]

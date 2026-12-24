@@ -1241,6 +1241,9 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         error => error,
     };
     let (code, status, exit_code) = match &error {
+        NamedAgentError::AgentsDisagree => {
+            return field_problem("agent_name", "disagree", error.to_string()).into();
+        }
         NamedAgentError::InvalidName(_) => {
             return field_problem("name", "invalid", error.to_string()).into();
         }

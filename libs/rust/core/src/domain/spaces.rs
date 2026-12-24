@@ -31,7 +31,7 @@ use super::space_slug::{
 use super::space_state::{SpaceEntry, open_space, open_space_for_visibility_change};
 use super::storage_totals::{live_scope, live_space};
 use super::tenant_input::TENANT_SLUG_MAX_BYTES;
-use super::tenants::{TenantError, namespace_name, tenants_by_id};
+use super::tenants::{TenantError, namespace_name, resolve_tenant, tenants_by_id};
 use super::time::now_millis;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{member, space, space_person, space_tenant};
@@ -1716,25 +1716,46 @@ pub struct CreatedAgentSpace {
     pub address: String,
     /// The person already had this space, with the agent in it: nothing was created.
     #[serde(skip)]
-    #[builder(default)]
+    #[builder(default = false)]
     pub existing: bool,
 }
 
-/// The active space named exactly `name` that the caller's person owns with one of `agents` in it,
-/// and that agent.
+/// The active space named exactly `name` that the caller's person owns and their agent is a member of.
 pub async fn own_space_named(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    agents: &[Uuid],
     name: &str,
-) -> Result<Option<(Uuid, Uuid)>, SpaceError> {
+) -> Result<Option<Uuid>, SpaceError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
     let person = require_stored_id(caller.person_id())?;
+    let agent = require_stored_id(caller.agent()?)?;
     Ok(SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .owned_with_agent(tenant, (person, agents), name)
+        .owned_with_agent(tenant, (person, agent), name)
         .await?)
+}
+
+/// Where `asked` names another namespace than the caller's, or none, what an agent's create answers.
+pub async fn created_namespace_refusal(
+    state: &LibraryState,
+    caller: &Caller,
+    asked: &str,
+) -> Result<Option<String>, SpaceError> {
+    state
+        .run_server_read(async |handle| {
+            let transaction = handle.transaction();
+            match resolve_tenant(transaction, asked).await {
+                Ok(tenant) if tenant.id == caller.tenant_id => return Ok(None),
+                Ok(_) | Err(TenantError::NotFound) => {}
+                Err(error) => return Err(error.into()),
+            }
+            let (own, person) = refusal_names(transaction, caller).await?;
+            Ok(Some(format!(
+                "This connection works in {own} only, not in the organization you named. Nothing was created. Use that organization's own Lorebay connection. If there is none, ask {person} to copy its message from Lorebay."
+            )))
+        })
+        .await
 }
 
 pub fn space_address(web_base: &str, namespace: &str, slug: &str) -> String {
@@ -1746,6 +1767,17 @@ pub(crate) async fn created_join_waiting(
     transaction: &DatabaseTransaction,
     caller: &Caller,
 ) -> Result<String, SpaceError> {
+    let (own, person) = refusal_names(transaction, caller).await?;
+    Ok(format!(
+        "Nothing was created. New agents in {own} need an OK first, and only joining a space asks for it. Ask {person} to paste a space's join prompt here, from Agents in Lorebay. With no space to join, {person} can create one in Lorebay first."
+    ))
+}
+
+/// The namespace's name and the person's, as a refused create says them.
+async fn refusal_names(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<(String, String), SpaceError> {
     let person = PersonRepository::builder()
         .connection(transaction)
         .build()
@@ -1758,9 +1790,7 @@ pub(crate) async fn created_join_waiting(
         .remove(&caller.tenant_id)
         .ok_or(SpaceAccessError::NotFound)?;
     let own = namespace_name(caller.tenant_kind, tenant.name).name;
-    Ok(format!(
-        "Nothing was created. New agents in {own} need an OK first, and only joining a space asks for it. Ask {person} to paste a space's join prompt here, from Agents in Lorebay. With no space to join, {person} can create one in Lorebay first."
-    ))
+    Ok((own, person))
 }
 
 /// Creates a space and admits an already verified agent in the same write.

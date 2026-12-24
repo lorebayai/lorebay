@@ -1,4 +1,3 @@
-use std::slice::from_ref;
 use std::sync::Arc;
 
 use futures_util::FutureExt;
@@ -7,7 +6,7 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     Caller, CreatedAgentSpace, NamespaceIdentity, NewSpace, SessionStart, SpaceVisibility,
-    TenantError, TenantKind,
+    TenantKind,
 };
 use lorebay_http::{IdempotencyKey, KeyedWrite, RouteCall, validation_failed};
 use lorebay_mcp::{McpTool, McpToolFailure};
@@ -136,6 +135,7 @@ struct CreateArguments {
     visibility: Option<String>,
     idempotency_key: Option<String>,
     agent_name: Option<String>,
+    #[expect(dead_code, reason = "the MCP server checks it before the call runs")]
     namespace: Option<String>,
 }
 
@@ -203,60 +203,37 @@ pub(crate) async fn create_agent_space(
 
 async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::Result<Value> {
     let args: CreateArguments = serde_json::from_value(value).map_err(invalid_input)?;
-    if let Some(namespace) = args.namespace.as_deref() {
-        check_namespace(state, &caller, namespace).await?;
-    }
     let input = create_space_input(&args)
         .map_err(|error| create_failure(state, lorebay_core::SpaceError::from(error).into()))?;
     let keyed = create_keyed(state, &caller, &args)?;
     let session = args.session_id.as_deref();
-    // A sign-in with no agent may only find a space or be refused, unless it names one.
-    let created = if args.agent_name.is_some() || caller.agent.is_none() {
+    let created = if names_agent(&args, &caller) {
         let named = (args.agent_name.as_deref(), session);
         create_named_space(state, caller, named, input, keyed).await
     } else {
-        create_agent_space(state, &caller, input, keyed, session).await
+        create_agent_space(state, &caller, input, keyed, session)
+            .await
+            .map(|(space, session_start)| (space, session_start, None))
     };
-    let (space, session_start) = created.map_err(|error| create_failure(state, error))?;
+    let (space, session_start, notice) = created.map_err(|error| create_failure(state, error))?;
     let namespace = &session_start.namespace.identity;
-    Ok(json!({
+    let mut answer = json!({
         "outcome": "done",
         "space": space,
         "existing": space.existing,
         "namespace": {"id": namespace.id, "slug": namespace.slug, "name": namespace.name},
         "message": created_message(&space, namespace),
         "session_start": serde_json::to_value(session_start)?,
-    }))
+    });
+    if let Some(notice) = notice {
+        answer["notice"] = json!(notice);
+    }
+    Ok(answer)
 }
 
-/// Refuses a create that names any other namespace than the connection's, or none that exists.
-async fn check_namespace(state: &AuthState, caller: &Caller, asked: &str) -> anyhow::Result<()> {
-    let transaction = lorebay_database::begin_read(state.database.connection()).await?;
-    let found = match lorebay_core::resolve_tenant(&transaction, asked).await {
-        Ok(tenant) => Some(tenant.id),
-        Err(TenantError::NotFound) => None,
-        Err(error) => return Err(error.into()),
-    };
-    if found.as_ref() == Some(&caller.tenant_id) {
-        return Ok(());
-    }
-    let person = lorebay_core::person_by_id(&transaction, &caller.tenant_id, &caller.person_id)
-        .await?
-        .ok_or(TenantError::NotFound)?
-        .name;
-    let tenant = lorebay_core::tenants_by_id(&transaction, from_ref(&caller.tenant_id))
-        .await?
-        .remove(&caller.tenant_id)
-        .ok_or(TenantError::NotFound)?;
-    let own = lorebay_core::namespace_name(caller.tenant_kind, tenant.name).name;
-    let detail = format!(
-        "This connection works in {own} only, not in the organization you named. Nothing was created. Use that organization's own Lorebay connection. If there is none, ask {person} to copy its message from Lorebay."
-    );
-    Err(validation_failure(vec![invalid_field(
-        "namespace",
-        "other_namespace",
-        detail,
-    )]))
+/// A sign-in with no agent is named or refused, and so takes the create that names one.
+fn names_agent(args: &CreateArguments, caller: &Caller) -> bool {
+    args.agent_name.is_some() || caller.agent.is_none()
 }
 
 fn create_keyed(
@@ -281,13 +258,11 @@ fn create_keyed(
         .tenant_id(Some(Uuid::parse_str(&caller.tenant_id)?))
         .build();
     let now = state.clock.now();
-    let keyed = if args.agent_name.is_some() {
+    // A sign-in with no agent keeps its key too: it may carry one by the time the write locks it.
+    let keyed = if names_agent(args, caller) {
         named_space_key(caller, &digest, key, call, now)
-    } else if caller.agent.is_some() {
-        create_space_key(caller, &digest, key, call, now)
     } else {
-        // Without an agent or its name there is nothing to make, so there is nothing to replay.
-        return Ok(None);
+        create_space_key(caller, &digest, key, call, now)
     };
     keyed
         .map(Some)
@@ -300,17 +275,17 @@ async fn create_named_space(
     (agent_name, session): (Option<&str>, Option<&str>),
     input: NewSpace,
     keyed: Option<KeyedWrite>,
-) -> Result<(CreatedAgentSpace, SessionStart), NamedAgentError> {
+) -> Result<(CreatedAgentSpace, SessionStart, Option<String>), NamedAgentError> {
     let caller = Caller {
         agent_session_key: session.map(str::to_owned),
         ..caller
     };
-    let (space, fresh_caller) =
+    let (space, fresh_caller, notice) =
         lorebay_auth::create_space_as_named(state, &caller, agent_name, input, keyed).await?;
     let session_start =
         lorebay_auth::read_space_session_start(state, &fresh_caller, &space.space.id, session)
             .await?;
-    Ok((space, session_start))
+    Ok((space, session_start, notice))
 }
 
 /// What the agent tells its person about the space.

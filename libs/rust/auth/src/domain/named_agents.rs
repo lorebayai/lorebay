@@ -49,6 +49,9 @@ use crate::repository::consent_hand_off::ConsentHandOffRepository;
 
 #[derive(Debug, Error)]
 pub enum NamedAgentError {
+    /// A create's `agent_id` and `agent_name` name two of the sign-in's agents.
+    #[error("This ID and this name are for different records. Send the ID alone.")]
+    AgentsDisagree,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -1025,19 +1028,43 @@ pub async fn create_space_for_agent(
 /// Creates a space for a sign-in that may carry no agent yet, or that names which of its agents it is.
 ///
 /// A sign-in with no agent is named `agent_name`, and the space created and joined, in one write.
+/// Also answers the named agent's departure notice, which a refusal carries instead.
 pub async fn create_space_as_named(
     state: &AuthState,
     caller: &Caller,
     agent_name: Option<&str>,
     input: NewSpace,
     keyed: Option<KeyedWrite>,
-) -> Result<(CreatedAgentSpace, Caller), NamedAgentError> {
+) -> Result<(CreatedAgentSpace, Caller, Option<String>), NamedAgentError> {
     check_create_target(state, caller, &input)?;
     if let Some(name) = agent_name {
         validate_agent_name(name)
             .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
     }
-    let (_, mut connection) = discover_agent_caller(state, caller).await?;
+    let (_, connection) = discover_agent_caller(state, caller).await?;
+    // Taken before the write, so neither a refusal nor the new membership loses it.
+    let notice = match agent_name {
+        Some(name) => {
+            let session = caller.agent_session_key.as_deref();
+            departure_for_join(state, &connection, name, None, (None, session))
+                .await?
+                .0
+        }
+        None => None,
+    };
+    let who = (caller, connection, agent_name);
+    let (space, fresh_caller) = create_for_sign_in(state, who, input, keyed)
+        .await
+        .map_err(|error| departure_error(error, notice.as_ref()))?;
+    Ok((space, fresh_caller, notice.map(|notice| notice.sentence)))
+}
+
+async fn create_for_sign_in(
+    state: &AuthState,
+    (caller, mut connection, agent_name): (&Caller, AgentCaller, Option<&str>),
+    input: NewSpace,
+    keyed: Option<KeyedWrite>,
+) -> Result<(CreatedAgentSpace, Caller), NamedAgentError> {
     let mut current_caller = caller.clone();
     loop {
         match try_create_space_as_named(
@@ -1239,13 +1266,10 @@ async fn run_create_space(
         let answer = SpaceAnswer::of(&outcome);
         return Ok(CreateSpaceAttempt::repeated(space_id, fresh_caller, answer));
     }
-    let agents = [require_stored_id(agent_id)?];
-    let found = own_space_named(write.transaction(), &fresh_caller, &agents, input.name()).await?;
-    if let Some((space_id, _)) = found {
-        let answer = SpaceAnswer::Existing;
-        record_create(write.transaction(), run, answer, vec![space_id]).await?;
-        write.finish_without_record();
-        return Ok(CreateSpaceAttempt::repeated(space_id, fresh_caller, answer));
+    let found = own_space_named(write.transaction(), &fresh_caller, input.name()).await?;
+    if let Some(space_id) = found {
+        let records = (run, vec![space_id]);
+        return answer_existing(write, fresh_caller, space_id, records).await;
     }
     let new_agent = carried_agent_is_new(write.transaction(), &fresh_caller).await?;
     let space = create_space_for_agent_in(write, &fresh_caller, input, new_agent).await?;
@@ -1286,33 +1310,21 @@ async fn run_named_create(
     let (run, recorded) = claim_create(write, current_caller, keyed).await?;
     let rows = locked_sign_ins(state, write.transaction(), (current_caller, connection)).await?;
     if let Some(outcome) = recorded {
-        let [space_id, agent_id] = outcome.result_ids[..] else {
-            return Err(NamedAgentError::NotFound.into());
-        };
-        let agent_id = agent_id.to_string();
-        let agent = locked_live_agent(write.transaction(), connection, &agent_id).await?;
-        write.finish_without_record();
-        let fresh_caller = acting_as(current_caller, &agent);
-        let answer = SpaceAnswer::of(&outcome);
-        return Ok(CreateSpaceAttempt::repeated(space_id, fresh_caller, answer));
+        return replay_named_create(write, (current_caller, connection), &outcome).await;
     }
     let carried = live_carried_agents(write.transaction(), connection).await?;
-    let found = own_space_among(
-        write.transaction(),
-        current_caller,
-        (&carried, name),
-        input.name(),
-    )
-    .await?;
-    if let Some((space_id, agent)) = found {
-        let answer = SpaceAnswer::Existing;
-        record_create(write.transaction(), run, answer, vec![space_id, agent.id]).await?;
-        write.finish_without_record();
-        let fresh_caller = acting_as(current_caller, &agent);
-        return Ok(CreateSpaceAttempt::repeated(space_id, fresh_caller, answer));
+    check_same_agent(current_caller, (&carried, name))?;
+    let creator = carried_creator(&carried, name);
+    if let Some(agent) = creator {
+        let acting = acting_as(current_caller, agent);
+        let found = own_space_named(write.transaction(), &acting, input.name()).await?;
+        if let Some(space_id) = found {
+            let records = (run, vec![space_id, agent.id]);
+            return answer_existing(write, acting, space_id, records).await;
+        }
     }
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    let (agent, new_agent) = match (carried_creator(&carried, name), name) {
+    let (agent, new_agent) = match (creator, name) {
         (Some(agent), _) => {
             let tenant = &connection.tenant_id;
             let new_agent = agent_counts_as_new(write.transaction(), tenant, Some(agent)).await?;
@@ -1333,6 +1345,63 @@ async fn run_named_create(
     let ids = vec![require_stored_id(&space.space.id)?, agent.id];
     record_create(write.transaction(), run, SpaceAnswer::Created, ids).await?;
     Ok(CreateSpaceAttempt::Created(Box::new((space, fresh_caller))))
+}
+
+/// The answer a named create's key recorded: the space, as the agent that made it.
+async fn replay_named_create(
+    write: &mut Write<'_>,
+    (current_caller, connection): (&Caller, &AgentCaller),
+    outcome: &RecordedOutcome,
+) -> Result<CreateSpaceAttempt, RoleRefreshStep> {
+    let [space_id, agent_id] = outcome.result_ids[..] else {
+        return Err(NamedAgentError::NotFound.into());
+    };
+    let agent_id = agent_id.to_string();
+    let agent = locked_live_agent(write.transaction(), connection, &agent_id).await?;
+    write.finish_without_record();
+    let fresh_caller = acting_as(current_caller, &agent);
+    let answer = SpaceAnswer::of(outcome);
+    Ok(CreateSpaceAttempt::repeated(space_id, fresh_caller, answer))
+}
+
+/// Answers the space the person already has, writing only the key's record.
+async fn answer_existing(
+    write: &mut Write<'_>,
+    caller: Caller,
+    space_id: Uuid,
+    (run, result_ids): (Option<FreshRun>, Vec<Uuid>),
+) -> Result<CreateSpaceAttempt, RoleRefreshStep> {
+    let Some(ref agent) = caller.agent else {
+        return Err(CallerError::AgentNotNamed.into());
+    };
+    // The server is asked what a join would be, so a refused agent leaves no record.
+    let space = space_id.to_string();
+    let allowance = write
+        .begin_agent_join_repeat(&caller, &space, &agent.name, false)
+        .await?;
+    write.finish_without_record();
+    if let Allowance::Refused(refusal) = allowance {
+        return Err(CallerError::Refused(refusal).into());
+    }
+    let answer = SpaceAnswer::Existing;
+    record_create(write.transaction(), run, answer, result_ids).await?;
+    Ok(CreateSpaceAttempt::repeated(space_id, caller, answer))
+}
+
+/// An `agent_id`, which selected the caller's agent, and an `agent_name` must name one agent.
+fn check_same_agent(
+    caller: &Caller,
+    (carried, name): (&[agent::Model], Option<&str>),
+) -> Result<(), NamedAgentError> {
+    let (Some(selected), Some(name)) = (&caller.agent, name) else {
+        return Ok(());
+    };
+    let named = carried_creator(carried, Some(name)).ok_or(NamedAgentError::NotFound)?;
+    if named.id.to_string() == selected.id {
+        Ok(())
+    } else {
+        Err(NamedAgentError::AgentsDisagree)
+    }
 }
 
 async fn live_carried_agents(
@@ -1356,23 +1425,6 @@ fn carried_creator<'a>(
         (None, [agent]) => Some(agent),
         (None, _) => None,
     }
-}
-
-/// The person's space of this name with the creating agent in it, or with any carried one where
-/// the names say none.
-async fn own_space_among(
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    (carried, name): (&[agent::Model], Option<&str>),
-    space_name: &str,
-) -> Result<Option<(Uuid, agent::Model)>, NamedAgentError> {
-    let searched = carried_creator(carried, name).map_or(carried, from_ref);
-    let ids = searched.iter().map(|agent| agent.id).collect::<Vec<_>>();
-    let found = own_space_named(transaction, caller, &ids, space_name).await?;
-    Ok(found.and_then(|(space, id)| {
-        let agent = searched.iter().find(|agent| agent.id == id)?;
-        Some((space, agent.clone()))
-    }))
 }
 
 fn no_creator(carried: &[agent::Model], name: Option<&str>) -> NamedAgentError {
@@ -1432,7 +1484,8 @@ async fn name_first_agent(
         .build()
         .for_agents(named.tenant_id, &[named.id])
         .await?;
-    if named.refusal_code.is_none() || !history.is_empty() {
+    // Only its person's click brings back a disconnected agent.
+    if named.refusal_code.is_none() || named.disconnected_at.is_some() || !history.is_empty() {
         return Err(name_held(transaction, connection, &named.name).await?);
     }
     reactivate_named_agent(transaction, &named, now).await?;

@@ -29,7 +29,7 @@ use lorebay_core::{
     deliver_session,
 };
 use lorebay_problem::InvalidField;
-use lorebay_types::{ReferenceError, Released};
+use lorebay_types::Released;
 
 use arguments::Arguments;
 use error::{ToolError, timeout_notice_response, timeout_response};
@@ -397,10 +397,12 @@ impl McpServer {
         let (agent, session) = selectors(tool, caller, request.arguments.as_ref())?;
         lorebay_core::validate_agent_session_key(session)
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
+        // Before anything is selected, recorded or told, as a refused namespace writes nothing.
+        self.check_created_namespace(caller, &request).await?;
         // A create that names its agent may come from a sign-in carrying none by that name yet.
         if caller.is_agent()
             && request.name.as_ref() != "join_space"
-            && (created_agent_name(&request).is_none() || agent.is_some())
+            && (create_argument(&request, "agent_name").is_none() || agent.is_some())
         {
             *caller = self
                 .selected_caller(caller, &request, (agent, session))
@@ -431,6 +433,29 @@ impl McpServer {
         }
     }
 
+    async fn check_created_namespace(
+        &self,
+        caller: &Caller,
+        request: &CallToolRequestParams,
+    ) -> Result<(), ToolError> {
+        let Some(asked) = create_argument(request, "namespace") else {
+            return Ok(());
+        };
+        let refused = lorebay_core::created_namespace_refusal(&self.state, caller, asked)
+            .await
+            .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
+        match refused {
+            Some(detail) => Err(ToolError::validation_fields(vec![
+                InvalidField::builder()
+                    .field("namespace")
+                    .code("other_namespace")
+                    .detail(detail)
+                    .build(),
+            ])),
+            None => Ok(()),
+        }
+    }
+
     async fn selected_caller(
         &self,
         caller: &Caller,
@@ -448,20 +473,6 @@ impl McpServer {
             selected
                 .agent()
                 .map_err(|error| ToolError::from_host(tool, &error.into()))?;
-        }
-        if let Some(asked) = created_agent_name(request)
-            && selected
-                .agent
-                .as_ref()
-                .is_some_and(|agent| agent.name != asked)
-        {
-            return Err(ToolError::validation_fields(vec![
-                InvalidField::builder()
-                    .field("agent_name")
-                    .code("disagree")
-                    .detail(ReferenceError::Disagree.to_string())
-                    .build(),
-            ]));
         }
         Ok(selected)
     }
@@ -522,12 +533,12 @@ impl McpServer {
     }
 }
 
-/// The name a create gives for its own agent.
-fn created_agent_name(request: &CallToolRequestParams) -> Option<&str> {
+/// A text argument of `create_space`.
+fn create_argument<'a>(request: &'a CallToolRequestParams, name: &str) -> Option<&'a str> {
     if request.name != "create_space" {
         return None;
     }
-    request.arguments.as_ref()?.get("agent_name")?.as_str()
+    request.arguments.as_ref()?.get(name)?.as_str()
 }
 
 fn delivery_eligible(result: &CallToolResult) -> bool {
