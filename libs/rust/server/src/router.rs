@@ -20,6 +20,7 @@ use lorebay_http::{
     apply_problems, omit_exit_codes, openapi_route, without_exit_codes,
 };
 use lorebay_jobs::ProcessRole;
+use lorebay_messages::message;
 use lorebay_problem::{ExitCodes, Problem};
 use lorebay_types::Surface;
 use lorebay_web_api::file_routes;
@@ -178,7 +179,7 @@ fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -
         ProblemResponse::from(
             Problem::builder()
                 .code(NOT_FOUND_GENERIC)
-                .detail("This route doesn't exist.")
+                .detail(message!(lorebay_http, "not-found-generic"))
                 .build(),
         )
     });

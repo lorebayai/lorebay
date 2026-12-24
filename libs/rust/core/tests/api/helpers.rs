@@ -1626,6 +1626,15 @@ pub async fn with_blob_stores(run: impl AsyncFn(&StoreFixture)) {
     }
 }
 
+pub async fn with_local_blob_stores(run: impl AsyncFn(&StoreFixture)) {
+    for backend in ["sqlite", "postgres"] {
+        if env::var("LOREBAY_TEST_DATABASE").is_ok_and(|selected| selected != backend) {
+            continue;
+        }
+        with_blob_store(backend, "local", &run).await;
+    }
+}
+
 pub async fn with_postgres_blob_store(run: impl AsyncFn(&StoreFixture)) {
     if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("sqlite") {
         with_blob_store("postgres", "local", &run).await;
