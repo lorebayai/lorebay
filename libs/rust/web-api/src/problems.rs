@@ -846,19 +846,8 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
     };
     let mut items: Vec<_> = preview
         .goals
-        .into_iter()
-        .map(|goal| {
-            PreviewItem::Record(
-                [
-                    ("kind".into(), serde_json::json!("goal")),
-                    ("goal_id".into(), serde_json::json!(goal.goal_id)),
-                    ("key".into(), serde_json::json!(goal.key)),
-                    ("title".into(), serde_json::json!(goal.title)),
-                    ("recipient".into(), person(goal.recipient)),
-                ]
-                .into(),
-            )
-        })
+        .iter()
+        .map(|goal| PreviewItem::Record(goal.preview_record()))
         .collect();
     items.extend(preview.agents.into_iter().map(|agent| {
         PreviewItem::Record(

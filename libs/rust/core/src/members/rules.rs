@@ -2046,7 +2046,9 @@ async fn removal_preview(
 ) -> Result<MemberRemovalPreview, SpaceMemberError> {
     // Goals come before agents' work, so a list takes its locks in the write's order.
     let departing = (target.account_id, removing_lead);
-    let goals = preview_passing_goals(write, &caller.tenant_id, target.space_id, departing).await?;
+    let (tenant, space) = (&caller.tenant_id, target.space_id);
+    let goals =
+        preview_passing_goals(write, tenant, space, departing, PlannedRoster::Departs).await?;
     let now = write.pick_now().await?;
     let (agents, withdrawn) = crate::preview_sponsored_agent_departures(
         write,

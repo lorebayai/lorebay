@@ -33,7 +33,7 @@ export async function GET(
   const url = new URL(request.url);
   const address =
     request.headers.get(addressHeader) ?? `${url.pathname}${url.search}`;
-  let settings: URL | undefined;
+  let refused: URL | undefined;
 
   try {
     if (!(await getViewer())) {
@@ -59,13 +59,10 @@ export async function GET(
 
     const query = querySchema.safeParse(Object.fromEntries(search));
     if (!query.success) return emptyResponse(400);
-    const { namespace, space } = query.data;
-    settings = webAddress(
-      host.bases,
-      space
-        ? routePath("space_settings", { namespace, space })
-        : routePath("settings"),
-    );
+    const { namespace } = query.data;
+    // A space's settings open to its leads only, so every refusal lands on the reader's own.
+    refused = webAddress(host.bases, routePath("settings"));
+    refused.searchParams.set("notice", "export.refused");
 
     const upstream = await stream(
       getExportContent,
@@ -93,13 +90,13 @@ export async function GET(
     }
 
     if (
-      settings &&
+      refused &&
       error instanceof WebApiError &&
       error.kind === "problem" &&
       (error.code === "not_found.generic" ||
         error.code === "export.not_starter")
     ) {
-      return NextResponse.redirect(settings, {
+      return NextResponse.redirect(refused, {
         status: 303,
         headers: privateHeaders,
       });

@@ -210,7 +210,10 @@ export const WorstCasePhone: Story = {
 function SignInMethodsStory({
   recovery,
   ...props
-}: Pick<SignInViewProps, "providers" | "methods" | "emailOnly"> & {
+}: Pick<
+  SignInViewProps,
+  "providers" | "methods" | "emailOnly" | "forExport"
+> & {
   recovery?: boolean;
 }) {
   return (
@@ -236,6 +239,38 @@ const phone = { value: "phone", isRotated: false };
 export const PasswordOnly: Story = {
   name: "Password only",
   render: () => <SignInMethodsStory providers={[]} methods={passwordOnly} />,
+};
+
+export const ForExport: Story = {
+  name: "Sign in again to export",
+  render: () => (
+    <SignInMethodsStory
+      providers={[accountProviders.google]}
+      methods={passwordOnly}
+      forExport="again"
+    />
+  ),
+};
+export const ForExportPhone: Story = {
+  ...ForExport,
+  name: "Sign in again to export on a phone",
+  globals: { viewport: phone },
+};
+
+export const ForDownload: Story = {
+  name: "Sign in to download an export",
+  render: () => (
+    <SignInMethodsStory
+      providers={[accountProviders.google]}
+      methods={passwordOnly}
+      forExport="download"
+    />
+  ),
+};
+export const ForDownloadPhone: Story = {
+  ...ForDownload,
+  name: "Sign in to download an export on a phone",
+  globals: { viewport: phone },
 };
 
 export const EmailAlone: Story = {
