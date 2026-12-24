@@ -476,7 +476,7 @@ pub(super) fn password_refusal(error: PasswordError) -> PasswordChangeError {
     }
 }
 
-fn session_refusal(error: SessionError) -> PasswordChangeError {
+pub(super) fn session_refusal(error: SessionError) -> PasswordChangeError {
     match error {
         SessionError::AccountDeleted => PasswordChangeError::AccountDeleted,
         SessionError::AccountStopped => PasswordChangeError::AccountStopped,

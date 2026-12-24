@@ -9,7 +9,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account::account_scoped_record;
-use super::password_change::{PasswordChangeError, ended_counts_of, password_refusal};
+use super::password_change::{
+    PasswordChangeError, ended_counts_of, password_refusal, session_refusal,
+};
 use super::session::{SessionCreated, SessionError, write_session_and_device};
 use super::write::{PreparedWrite, finish_write};
 use crate::account_store::EndedCounts;
@@ -183,13 +185,4 @@ fn set_up(
         .session(session)
         .build();
     PreparedWrite::records(set_up, records)
-}
-
-fn session_refusal(error: SessionError) -> PasswordChangeError {
-    match error {
-        SessionError::AccountDeleted => PasswordChangeError::AccountDeleted,
-        SessionError::AccountStopped => PasswordChangeError::AccountStopped,
-        SessionError::NotFound => PasswordChangeError::NotFound,
-        error => PasswordChangeError::Unavailable(error.into()),
-    }
 }
