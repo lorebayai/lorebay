@@ -350,6 +350,31 @@ async fn unattended_run_never_relays_or_reads_personal_context() {
 }
 
 #[tokio::test]
+async fn disconnect_preview_returns_only_one_when_other_sign_in_is_waiting_run() {
+    let sponsor = sponsor().await;
+    add_run(&sponsor).await;
+    let path = namespace_path("/agents/Juno/sign-ins");
+    let listed = list_page(&sponsor.server, &sponsor.alice, &path, &[]).await;
+    let mut items = listed["items"].as_array().unwrap().iter();
+    let tool = items.find(|item| item["kind"] == "tool").unwrap();
+    let id = tool["id"].as_str().unwrap();
+    let preview = namespace_path(&format!("/sign-ins/{id}/disconnect"));
+
+    let body = json!({"confirm": false});
+    let response = request(
+        &sponsor.server,
+        &sponsor.alice,
+        Method::POST,
+        &preview,
+        body,
+    )
+    .await;
+
+    assert_problem(response, StatusCode::CONFLICT, "agent_sign_in.only_one").await;
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
 async fn unattended_run_never_makes_an_agent() {
     let sponsor = sponsor().await;
     let (server, alice) = (&sponsor.server, &sponsor.alice);

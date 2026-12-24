@@ -4005,8 +4005,10 @@ async fn control_connection(
         return Err(NamedAgentError::NotFound);
     }
     let carried = carried_agents(write.transaction(), target.tenant_id, target.id).await?;
-    if target.ended_at.is_none() && control.mode == ControlMode::Confirm {
+    if target.ended_at.is_none() {
         protect_last_connection(write.transaction(), target, &carried, rows, control.now).await?;
+    }
+    if target.ended_at.is_none() && control.mode == ControlMode::Confirm {
         let ending = AgentEnding::new(
             control.now,
             "disconnected",
