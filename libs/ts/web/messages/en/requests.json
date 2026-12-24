@@ -64,6 +64,8 @@
   },
   "stepUp": {
     "channel": "on the step-up page",
-    "channelFrom": "on the step-up page, opened from {from}"
+    "channelFrom": "on the step-up page, opened from {from}",
+    "claimedRecordPass": "Only an agent says a check passes. Check it yourself, record a pass, then confirm the goal.",
+    "claimedNotHere": "Only an agent says a check passes, so this goal can't be confirmed here yet."
   }
 }

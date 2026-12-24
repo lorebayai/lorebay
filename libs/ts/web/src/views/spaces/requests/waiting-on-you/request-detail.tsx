@@ -1,6 +1,7 @@
 "use client";
 
 import { AnswerOptions } from "@lorebay/ui/answer-options";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
 import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
@@ -30,6 +31,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { useTranslations } from "#translator";
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import {
@@ -134,6 +136,7 @@ export function RequestDetail({
   details?: ReactNode;
   readOnlyHint?: string;
 }) {
+  const t = useTranslations();
   const currentReceipt = notice ?? receipt;
   const base = useContext(FrameWebBase);
   const stepUp = needsStepUp(request);
@@ -157,6 +160,12 @@ export function RequestDetail({
   const [draft, setDraft] = useState(written ?? "");
   // A recorded answer ends the draft; a held pick can still be undone.
   if (draft && outcome && !held) setDraft("");
+  const confirmBlocked =
+    waiting &&
+    !actionOverride &&
+    request.goalAction === "confirm" &&
+    request.requiresStepUp &&
+    !isReleased("step_up", navigation.released);
   const changes = request.changes;
   const evidence = useRef<HTMLDivElement>(null);
   const resolved = currentReceipt ? (
@@ -336,6 +345,15 @@ export function RequestDetail({
           <Notice tone="danger" role="alert">
             {error}
           </Notice>
+        )}
+        {confirmBlocked && (
+          <CapabilityLine cause="unsupported" className={css.blocked}>
+            {t(
+              isReleased("goal_check_forms", navigation.released)
+                ? "web.requests.stepUp.claimedRecordPass"
+                : "web.requests.stepUp.claimedNotHere",
+            )}
+          </CapabilityLine>
         )}
         {actions}
         {chat}

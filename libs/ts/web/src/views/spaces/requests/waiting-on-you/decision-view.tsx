@@ -435,7 +435,9 @@ export function hasDecisionActions({
 }) {
   const stepUp = needsStepUp(request);
   const href = stepUpHandoffHref(base, request, navigation);
-  if (stepUp) return Boolean(href);
+  // "Not yet…" needs no step-up, so it stays where the confirmation can't happen.
+  if (stepUp && (href || request.goalAction !== "confirm"))
+    return Boolean(href);
   if (request.goalAction === "provide") return isDecisionAllowed("Provided");
   const decisions = decisionsFor(request, presentation === "proposal");
   if (!decisions)
