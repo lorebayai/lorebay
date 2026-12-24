@@ -1,3 +1,4 @@
+use lorebay_types::{LINE_CEILING, LINK_CEILING};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, big_integer_null, boolean_null, json_binary_null, text, text_null,
@@ -6,7 +7,7 @@ use sea_orm_migration::schema::{
 
 use super::identifiers::SpaceAgentFileVersion as Version;
 use super::identifiers::*;
-use super::{composite_fk, index, length};
+use super::{byte_length, composite_fk, index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -161,7 +162,7 @@ fn file_checks(table: &mut TableCreateStatement) {
             "space_agent_file_summary_check",
             Expr::col(SpaceAgentFile::Summary)
                 .is_null()
-                .or(length(SpaceAgentFile::Summary).between(1, 500)),
+                .or(length(SpaceAgentFile::Summary).between(1, LINE_CEILING)),
         ))
         .check((
             "space_agent_file_role_check",
@@ -186,42 +187,42 @@ fn link_columns(table: &mut TableCreateStatement) {
             "space_agent_file_link_address_check",
             Expr::col(SpaceAgentFile::LinkAddress)
                 .is_null()
-                .or(length(SpaceAgentFile::LinkAddress).between(1, 2048)),
+                .or(byte_length(SpaceAgentFile::LinkAddress).between(1, LINK_CEILING)),
         ))
         .col(text_null(SpaceAgentFile::LinkSource))
         .check((
             "space_agent_file_link_source_check",
             Expr::col(SpaceAgentFile::LinkSource)
                 .is_null()
-                .or(length(SpaceAgentFile::LinkSource).between(1, 255)),
+                .or(length(SpaceAgentFile::LinkSource).between(1, LINE_CEILING)),
         ))
         .col(text_null(SpaceAgentFile::LinkSourceKind))
         .check((
             "space_agent_file_link_source_kind_check",
             Expr::col(SpaceAgentFile::LinkSourceKind)
                 .is_null()
-                .or(length(SpaceAgentFile::LinkSourceKind).between(1, 255)),
+                .or(length(SpaceAgentFile::LinkSourceKind).between(1, LINE_CEILING)),
         ))
         .col(text_null(SpaceAgentFile::LinkTitle))
         .check((
             "space_agent_file_link_title_check",
             Expr::col(SpaceAgentFile::LinkTitle)
                 .is_null()
-                .or(length(SpaceAgentFile::LinkTitle).between(1, 255)),
+                .or(length(SpaceAgentFile::LinkTitle).between(1, LINE_CEILING)),
         ))
         .col(text_null(SpaceAgentFile::LinkVersion))
         .check((
             "space_agent_file_link_version_check",
             Expr::col(SpaceAgentFile::LinkVersion)
                 .is_null()
-                .or(length(SpaceAgentFile::LinkVersion).between(1, 255)),
+                .or(length(SpaceAgentFile::LinkVersion).between(1, LINE_CEILING)),
         ))
         .col(text_null(SpaceAgentFile::LinkStatus))
         .check((
             "space_agent_file_link_status_check",
             Expr::col(SpaceAgentFile::LinkStatus)
                 .is_null()
-                .or(length(SpaceAgentFile::LinkStatus).between(1, 255)),
+                .or(length(SpaceAgentFile::LinkStatus).between(1, LINE_CEILING)),
         ))
         .col(timestamp_with_time_zone_null(SpaceAgentFile::LinkStatusAt))
         .col(text_null(SpaceAgentFile::LinkAudience))
@@ -405,7 +406,7 @@ fn version_checks(table: &mut TableCreateStatement) {
         .check(
             Expr::col(Version::Summary)
                 .is_null()
-                .or(length(Version::Summary).between(1, 500)),
+                .or(length(Version::Summary).between(1, LINE_CEILING)),
         )
         .check(
             Expr::col(Version::Role)
@@ -458,7 +459,7 @@ fn erased_version_check() -> Condition {
             .add(Expr::col(ErasedAt).is_not_null())
             .add(Expr::col(VersionNumber).is_not_null())
             .add(Expr::col(Tombstone).is_not_null())
-            .add(length(Tombstone).between(1, 500)),
+            .add(length(Tombstone).between(1, LINE_CEILING)),
         |condition, column| condition.add(Expr::col(*column).is_null()),
     );
     Condition::any().add(live).add(erased)
@@ -485,7 +486,7 @@ fn store_columns(table: &mut TableCreateStatement) {
                 .is_null()
                 .or(Expr::col(Version::EndCode)
                     .is_not_null()
-                    .and(length(Version::EndDetail).between(1, 500))),
+                    .and(length(Version::EndDetail).between(1, LINE_CEILING))),
         ))
         .check((
             "space_agent_file_version_end_code_check",
@@ -629,13 +630,13 @@ fn deliverable_checks(table: &mut TableCreateStatement) {
             "space_task_result_deliverable_tombstone_line_check",
             Expr::col(SpaceTaskResultDeliverable::TombstoneLine)
                 .is_null()
-                .or(length(SpaceTaskResultDeliverable::TombstoneLine).between(1, 500)),
+                .or(length(SpaceTaskResultDeliverable::TombstoneLine).between(1, LINE_CEILING)),
         ))
         .check((
             "space_task_result_deliverable_deleted_name_check",
             Expr::col(SpaceTaskResultDeliverable::DeletedName)
                 .is_null()
-                .or(length(SpaceTaskResultDeliverable::DeletedName).between(1, 2048)),
+                .or(byte_length(SpaceTaskResultDeliverable::DeletedName).between(1, LINK_CEILING)),
         ))
         .check(Expr::col(SpaceTaskResultDeliverable::Role).is_in([
             "requested",

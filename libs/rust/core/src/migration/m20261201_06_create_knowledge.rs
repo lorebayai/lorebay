@@ -1,3 +1,4 @@
+use lorebay_types::{INDEXED_LINE_CEILING, TEXT_CEILING};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, big_integer_null, boolean, text, text_null, timestamp_with_time_zone,
@@ -7,8 +8,6 @@ use sea_orm_migration::sea_orm::DbBackend;
 
 use super::identifiers::*;
 use super::{composite_fk, index, length};
-
-const MAX_PERSONAL_CONTEXT_LEN: u32 = 2_000;
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -157,13 +156,13 @@ fn knowledge_text_checks(table: &mut TableCreateStatement) {
     table
         .check((
             "space_knowledge_path_check",
-            length(SpaceKnowledge::Path).between(1, 200),
+            length(SpaceKnowledge::Path).between(1, INDEXED_LINE_CEILING),
         ))
         .check((
             "space_knowledge_display_name_check",
             Expr::col(SpaceKnowledge::DisplayName)
                 .is_null()
-                .or(length(SpaceKnowledge::DisplayName).between(1, 200)),
+                .or(length(SpaceKnowledge::DisplayName).between(1, INDEXED_LINE_CEILING)),
         ));
 }
 
@@ -184,7 +183,7 @@ fn personal_context() -> TableCreateStatement {
         .col(timestamp_with_time_zone(P::UpdatedAt))
         .check((
             "space_personal_context_text_check",
-            length(P::Text).between(1, MAX_PERSONAL_CONTEXT_LEN),
+            length(P::Text).between(1, TEXT_CEILING),
         ))
         .index(
             Index::create()
@@ -261,7 +260,7 @@ fn personal_context_proposal() -> TableCreateStatement {
         .col(timestamp_with_time_zone(P::CreatedAt))
         .check((
             "space_personal_context_proposal_text_check",
-            length(P::Text).between(1, MAX_PERSONAL_CONTEXT_LEN),
+            length(P::Text).between(1, TEXT_CEILING),
         ))
         .index(
             Index::create()

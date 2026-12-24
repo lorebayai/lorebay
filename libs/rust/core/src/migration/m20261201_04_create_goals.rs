@@ -1,9 +1,10 @@
+use lorebay_types::{LINE_CEILING, LINK_CEILING, TEXT_CEILING};
 use sea_orm_migration::prelude::Table as TableBuilder;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::*;
 
 use super::identifiers::*;
-use super::{composite_fk, index, length};
+use super::{byte_length, composite_fk, index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -362,7 +363,7 @@ fn pursuit_constraints(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_goal_pursuit_end_reason_check",
-            length(EndReason).between(1, 2_000),
+            length(EndReason).between(1, TEXT_CEILING),
         ));
 }
 
@@ -470,15 +471,15 @@ fn finding_checks(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_goal_finding_reading_unit_check",
-            length(ReadingUnit).between(1, 32),
+            length(ReadingUnit).between(1, LINE_CEILING),
         ))
         .check((
             "space_goal_finding_evidence_link_check",
-            length(EvidenceLink).between(1, 2_048),
+            byte_length(EvidenceLink).between(1, LINK_CEILING),
         ))
         .check((
             "space_goal_finding_evidence_note_check",
-            length(EvidenceNote).between(1, 2_000),
+            length(EvidenceNote).between(1, TEXT_CEILING),
         ));
 }
 
@@ -517,10 +518,13 @@ fn goal_checks(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_goal_drop_reason_check",
-            length(DropReason).between(1, 2_000),
+            length(DropReason).between(1, TEXT_CEILING),
         ))
         .check(("space_goal_link_token_check", length(LinkToken).eq(8)))
-        .check(("space_goal_title_check", length(Title).between(1, 200)))
+        .check((
+            "space_goal_title_check",
+            length(Title).between(1, LINE_CEILING),
+        ))
         .check((
             "space_goal_passed_cause_check",
             length(PassedCause).between(1, 32),
@@ -532,7 +536,7 @@ fn terms_checks(table: &mut TableCreateStatement) {
     table
         .check((
             "space_goal_terms_title_check",
-            length(Title).between(1, 200),
+            length(Title).between(1, LINE_CEILING),
         ))
         .check((
             "space_goal_terms_period_check",
@@ -549,7 +553,7 @@ fn terms_checks(table: &mut TableCreateStatement) {
         .check(("space_goal_terms_deadline_check", length(Deadline).eq(10)))
         .check((
             "space_goal_terms_budget_unit_check",
-            length(BudgetUnit).between(1, 32),
+            length(BudgetUnit).between(1, LINE_CEILING),
         ))
         .check((
             "space_goal_terms_budget_amount_check",
@@ -581,11 +585,11 @@ fn term_check_checks(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_goal_term_check_target_name_check",
-            length(TargetName).between(1, 200),
+            length(TargetName).between(1, LINE_CEILING),
         ))
         .check((
             "space_goal_term_check_target_unit_check",
-            length(TargetUnit).between(1, 32),
+            length(TargetUnit).between(1, LINE_CEILING),
         ))
         .check((
             "space_goal_term_check_kind_fields_check",
