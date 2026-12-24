@@ -51,10 +51,10 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         relay_now: Option<i64>,
     ) -> Result<Vec<Model>, DbErr> {
         let mut connections = live_connections();
+        connections.and_where(sign_in::Column::Kind.eq(SignInKind::Tool.to_value()));
         if let Some(now) = relay_now {
             connections
                 .and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?))
-                .and_where(sign_in::Column::Kind.eq(SignInKind::Tool.to_value()))
                 .and_where(sign_in::Column::Posts.eq(false));
         }
         connected_agents(tenant, connections)

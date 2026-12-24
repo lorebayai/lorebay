@@ -7,13 +7,16 @@ use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::helpers::{
-    DEVICE_A, REDIRECT_URI, Server, assert_problem, authorize_for_client, call, call_error,
-    create_password_session_ok, create_space, list_page, namespace_path, namespace_space_path,
-    request,
+    DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
+    authorize_for_client, call, call_error, create_password_session_for,
+    create_password_session_ok, create_space, list_page, login, namespace_path,
+    namespace_space_path, request,
 };
 use crate::idempotency::send;
 use crate::requests::inbox::get_inbox;
 use crate::requests::person_requests::helpers::{creation, submit};
+use crate::space_members::person_id;
+use crate::tasks::helpers::space_member;
 
 const RUN_CODE_GRANT: &str = "urn:lorebay:params:oauth:grant-type:run-code";
 
@@ -98,10 +101,14 @@ async fn assert_oauth_error(response: Response, error: &str) -> Value {
 }
 
 async fn disconnect(sponsor: &Sponsor, sign_in: &Value) {
+    disconnect_by_token(&sponsor.server, &sponsor.alice, sign_in).await;
+}
+
+async fn disconnect_by_token(server: &Server, tokens: &Value, sign_in: &Value) {
     let id = sign_in["id"].as_str().unwrap();
     let response = request(
-        &sponsor.server,
-        &sponsor.alice,
+        server,
+        tokens,
         Method::POST,
         &namespace_path(&format!("/sign-ins/{id}/disconnect")),
         json!({"confirm": true}),
@@ -397,4 +404,59 @@ async fn unattended_run_never_makes_an_agent() {
     let agents = list_page(server, alice, &namespace_path("/agents"), &[]).await;
     assert_eq!(agents["items"].as_array().unwrap().len(), 1, "{agents}");
     sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_run_is_no_chat_when_asking_its_sponsor() {
+    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+    let server = Server::configured_with_users(&users, |config| {
+        config["release"]["inbox"] = json!(false);
+        config["identity"]["fresh_sign_in_for"] = json!("15m");
+    })
+    .await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let asker = authorize_for(&server, &alice, "Asker").await;
+    let bob = login(&server, "bob").await;
+    let bob_web = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let bob_client = register_tool(&server, "Responder", "claude-code").await;
+    authorize_for_client(&server, &bob_client, &bob).await;
+    let key = Uuid::now_v7().to_string();
+    let run = send(
+        &server,
+        &bob_web,
+        (Method::POST, &runs_path("Responder"), &key),
+        json!({}),
+    )
+    .await;
+    assert_eq!(run.status(), StatusCode::CREATED);
+    exchanged(&server, &bob_client, &run.json::<Value>().await.unwrap()).await;
+    let sign_ins = list_page(
+        &server,
+        &bob,
+        &namespace_path("/agents/Responder/sign-ins"),
+        &[],
+    )
+    .await;
+    let tool = sign_ins["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["kind"] == "tool")
+        .unwrap();
+    disconnect_by_token(&server, &bob, tool).await;
+    let to = person_id(&server, &bob, "bob").await;
+    let ask_path = format!("{}/requests/ask", namespace_space_path("team"));
+    let body = json!({"to": to, "question": "Which region?"});
+    let asked = request(&server, &asker, Method::POST, &ask_path, body).await;
+    assert_eq!(asked.status(), StatusCode::CREATED);
+    let asked: Value = asked.json().await.unwrap();
+    let key = asked["key"].as_str().unwrap();
+    let space = format!("{}/team/team", server.public_url.trim_end_matches('/'));
+    let expected = format!(
+        "{key} is waiting on bob, and no agent of bob's here brings it. Tell bob, who reads it at {space}/requests/{key}."
+    );
+    assert_eq!(asked["say"], expected);
+    server.stop().await;
 }
