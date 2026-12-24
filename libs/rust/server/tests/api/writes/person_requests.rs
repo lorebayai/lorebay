@@ -314,6 +314,7 @@ async fn check_t12_http_reads_and_approve(
     .await;
     assert_eq!(denied["code"], "not_found.generic");
 
+    check_link_outside_space(addresses, setup, req_id).await;
     let bob_browser = browser_session(addresses.1, "bob").await;
     let approved = json_call(
         addresses.1,
@@ -327,4 +328,42 @@ async fn check_t12_http_reads_and_approve(
     )
     .await;
     assert_eq!(approved["status"], "resolved");
+}
+
+async fn check_link_outside_space(
+    addresses: (SocketAddr, SocketAddr),
+    setup: &T12Setup,
+    req_id: &str,
+) {
+    let read_path = format!("/api/v1/namespaces/team/requests/{req_id}");
+    let request = json_call(
+        addresses.0,
+        ("GET", &read_path),
+        &setup.bob,
+        Value::Null,
+        200,
+    )
+    .await;
+    let short_link = request["short_link"].as_str().unwrap();
+    let (_, token) = short_link.split_once("/r/").unwrap();
+    let path = format!("/api/v1/namespaces/team/links/{token}");
+    for caller in [setup.bob.as_str(), setup.agent_a.as_str()] {
+        let link = json_call(addresses.0, ("GET", &path), caller, Value::Null, 200).await;
+        assert_eq!(link["kind"], "request");
+        assert_eq!(link["id"], req_id);
+        assert!(link["key"].is_null());
+        assert!(link["space"].is_null());
+        let address = link["address"].as_str().unwrap();
+        assert!(
+            address.ends_with(&format!("/team?request={req_id}")),
+            "{address}"
+        );
+    }
+    let unknown = "/api/v1/namespaces/team/links/zzzzzzzz";
+    let mut answers = Vec::new();
+    for path in [unknown, path.as_str()] {
+        let denied = json_call(addresses.0, ("GET", path), &setup.agent_b, Value::Null, 404).await;
+        answers.push(denied);
+    }
+    assert_eq!(answers[0], answers[1]);
 }

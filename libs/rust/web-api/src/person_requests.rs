@@ -157,6 +157,8 @@ pub(crate) struct RevisionsQuery {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct RequestRevisionResponse {
     request_id: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     proposal_id: String,
     revision: i64,
     current: bool,
@@ -192,6 +194,7 @@ impl TryFrom<RequestRevision> for RequestRevisionResponse {
     fn try_from(revision: RequestRevision) -> Result<Self, Self::Error> {
         Ok(Self::builder()
             .request_id(revision.request_id)
+            .short_link(revision.short_link)
             .proposal_id(revision.proposal_id)
             .revision(revision.revision)
             .current(revision.current)
@@ -439,6 +442,8 @@ pub(crate) struct PersonRequestListItemResponse {
     id: String,
     #[schema(required = true)]
     key: Option<String>,
+    #[schema(required = true)]
+    short_link: Option<String>,
     status: ApiPersonRequestStatus,
     state: RequestState,
     asker: RequestAsker,
@@ -484,6 +489,8 @@ pub(crate) struct WaitingApprovalResponse {
     outcome: WriteOutcome,
     waiting_on: String,
     request_id: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     detail: String,
     /// Where the person approves, when only their click in a browser is missing.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -496,6 +503,7 @@ impl From<StepUpWait> for WaitingApprovalResponse {
             outcome: WriteOutcome::Waiting,
             waiting_on: wait.waiting_on,
             request_id: wait.request_id,
+            short_link: wait.short_link,
             detail: wait.detail,
             destination: wait.destination,
         }
@@ -955,6 +963,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             }),
             id: item.id,
             key: item.key,
+            short_link: item.short_link,
             status: item.status.into(),
             state: item.state,
             asker: item.asker,

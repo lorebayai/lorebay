@@ -17,6 +17,8 @@ pub struct Model {
     pub space_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_person_request_space_number")]
     pub number: Option<i64>,
+    #[sea_orm(column_type = "Text", unique)]
+    pub link_token: String,
     pub requested_by: Uuid,
     pub requester_agent_id: Option<Uuid>,
     pub reverses_decision: Option<Uuid>,

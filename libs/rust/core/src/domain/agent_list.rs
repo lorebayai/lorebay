@@ -788,7 +788,7 @@ fn map_resolved_agent_request(
     Ok(ResolvedAgentRequest {
         id: item.id,
         key: item.key,
-        short_link: None,
+        short_link: item.short_link,
         kind: super::person_request_list::request_wire_kind(row).to_owned(),
         verb: item.verb,
         space,

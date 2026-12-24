@@ -33,8 +33,9 @@ use crate::repository::{
     TaskVerdictRepository,
 };
 use crate::{
-    Checkpoint, LibraryState, OperationHandle, ParentTask, ResultDeliverable, Task, TaskGoal,
-    TaskResult, TaskResultVersion, TaskState, TaskVerdict, TombstoneDeliverableRole,
+    Checkpoint, LibrarySettings, LibraryState, OperationHandle, ParentTask, ResultDeliverable,
+    Task, TaskGoal, TaskResult, TaskResultVersion, TaskState, TaskVerdict,
+    TombstoneDeliverableRole,
 };
 
 pub(super) struct ExportTask {
@@ -112,6 +113,7 @@ async fn project_tasks(
         now,
         episodes,
         timers: &state.settings().task_timers,
+        settings: state.settings(),
     };
     let mut checkpoints = load_checkpoints(tx, &rows, &agents).await?;
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
@@ -201,6 +203,7 @@ struct TaskContext<'a> {
     now: i64,
     episodes: HoldEpisodes,
     timers: &'a TaskTimers,
+    settings: &'a LibrarySettings,
 }
 
 struct TaskResults {
@@ -396,6 +399,7 @@ impl TaskResults {
                     latest_verdict: latest,
                     last_accepted_version: last_accepted,
                     space_name: Some(&context.space_name),
+                    settings: context.settings,
                 },
                 &context.names,
                 true,

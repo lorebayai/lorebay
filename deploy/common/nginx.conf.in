@@ -16,6 +16,9 @@ map $uri $lorebay_logged_uri {
     default $uri;
     "~^/previews/[^/]+/still/[^/]+$" "/previews/{token}/still/{width}";
     "~^/previews/[^/]+/display$" "/previews/{token}/display";
+    "~^/previews/[^/]+/pages/[^/]+$" "/previews/{token}/pages/{n}";
+    "~^/previews/[^/]+/pages/[^/]+/strip$" "/previews/{token}/pages/{n}/strip";
+    "~^/previews/[^/]+/sprite$" "/previews/{token}/sprite";
     "~^/previews/[^/]+/media$" "/previews/{token}/media";
     "~^/previews/" unmatched;
 }

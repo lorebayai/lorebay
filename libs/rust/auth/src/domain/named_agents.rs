@@ -5,8 +5,8 @@ use std::time::SystemTime;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AgentWaiting, Allowance,
     CallTarget, Caller, CallerError, CreatedAgentSpace, DeliveryAgentCheck, DeliveryAgentSource,
-    DeliveryError, DeliveryMode, DeliveryRequest, LinkKind, NamespaceTaskSummary, NewSpace,
-    PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery,
+    DeliveryError, DeliveryMode, DeliveryRequest, LibrarySettings, LinkKind, NamespaceTaskSummary,
+    NewSpace, PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery,
     SessionNamespace, SessionSponsor, SessionStart, SessionStartMore, Space, SpaceError,
     SpaceIdentity, TenantError, VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent,
     and_list, create_space_for_agent_in, deliver_join_session, is_admitted_agent, namespace_name,
@@ -1399,7 +1399,7 @@ pub(crate) async fn decide_hand_off_keyed(
             if let Some(recorded) = recorded {
                 return replay_hand_off(
                     write,
-                    &state.library.settings().web_base,
+                    state.library.settings(),
                     person,
                     input.decision,
                     recorded,
@@ -1706,7 +1706,7 @@ async fn validate_hand_off_request(
 
 async fn replay_hand_off(
     write: &mut Write<'_>,
-    web_base: &str,
+    settings: &LibrarySettings,
     person: &PersonCaller,
     decision: AuthorizationDecision,
     recorded: RecordedOutcome,
@@ -1736,7 +1736,7 @@ async fn replay_hand_off(
     };
     let attempt = replay_hand_off_connect(
         write,
-        web_base,
+        settings,
         person,
         fresh_role,
         (*sign_in_id, *agent_id, *space_id),
@@ -1751,7 +1751,7 @@ fn canceled_join() -> NamedJoin {
 
 async fn replay_hand_off_connect(
     write: &mut Write<'_>,
-    web_base: &str,
+    settings: &LibrarySettings,
     person: &PersonCaller,
     fresh_role: Option<lorebay_core::OrgRole>,
     (sign_in_id, agent_id, space_id): (Uuid, Uuid, Uuid),
@@ -1785,7 +1785,7 @@ async fn replay_hand_off_connect(
     }
     let join = read_admitted_join(
         write.transaction(),
-        web_base,
+        settings,
         &person.tenant_id,
         &named,
         space_id,
@@ -1936,6 +1936,13 @@ fn present_join(state: &AuthState, mut answer: NamedJoin) -> Result<NamedJoin, N
             "{}/c/{token}",
             state.bases.web.as_str().trim_end_matches('/')
         ));
+    } else {
+        // Set after recording: a recorded join reads any value here as a consent hand-off.
+        answer.short_link = answer
+            .admission
+            .as_ref()
+            .filter(|admission| admission.state == "pending")
+            .and_then(|admission| admission.short_link.clone());
     }
     Ok(answer)
 }
@@ -1980,7 +1987,7 @@ async fn run_join(
         }
         return Box::pin(replay_join(
             write.transaction(),
-            &state.library.settings().web_base,
+            state.library.settings(),
             &caller,
             recorded,
             now,
@@ -2230,7 +2237,7 @@ async fn record_join(
 
 async fn replay_join(
     transaction: &DatabaseTransaction,
-    web_base: &str,
+    settings: &LibrarySettings,
     caller: &AgentCaller,
     recorded: RecordedOutcome,
     now: i64,
@@ -2238,7 +2245,7 @@ async fn replay_join(
     match recorded.status {
         409 => Ok(JoinAttempt::NameTaken),
         202 if recorded.result_ids.len() == 2 => {
-            replay_admission(transaction, web_base, caller, &recorded.result_ids).await
+            replay_admission(transaction, settings, caller, &recorded.result_ids).await
         }
         202 => {
             let id = recorded
@@ -2260,26 +2267,27 @@ async fn replay_join(
                 .ok_or(NamedAgentError::NotFound)?;
             waiting_hand_off(transaction, caller, row.token).await
         }
-        200 => replay_admission(transaction, web_base, caller, &recorded.result_ids).await,
+        200 => replay_admission(transaction, settings, caller, &recorded.result_ids).await,
         _ => Err(anyhow::anyhow!("invalid recorded join outcome").into()),
     }
 }
 
 async fn read_admitted_join(
     transaction: &DatabaseTransaction,
-    web_base: &str,
+    settings: &LibrarySettings,
     tenant_id: &str,
     named: &agent::Model,
     space_id: Uuid,
 ) -> Result<NamedJoin, NamedAgentError> {
     let admission = lorebay_core::read_agent_admission(
         transaction,
+        Some(settings),
         tenant_id,
         &named.id.to_string(),
         &space_id.to_string(),
     )
     .await?;
-    admitted_join(transaction, web_base, tenant_id, named, admission).await
+    admitted_join(transaction, &settings.web_base, tenant_id, named, admission).await
 }
 
 async fn admitted_join(
@@ -2323,7 +2331,7 @@ async fn admitted_join(
 
 async fn replay_admission(
     transaction: &DatabaseTransaction,
-    web_base: &str,
+    settings: &LibrarySettings,
     caller: &AgentCaller,
     ids: &[Uuid],
 ) -> Result<JoinAttempt, NamedAgentError> {
@@ -2343,7 +2351,7 @@ async fn replay_admission(
                 .into(),
         );
     };
-    let join = read_admitted_join(transaction, web_base, &caller.tenant_id, named, *space).await?;
+    let join = read_admitted_join(transaction, settings, &caller.tenant_id, named, *space).await?;
     Ok(JoinAttempt::Answer(Box::new(join)))
 }
 

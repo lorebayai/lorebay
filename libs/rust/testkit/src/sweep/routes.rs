@@ -533,6 +533,7 @@ impl Target {
             .replace("{file}", text(&self.file, "key")?)
             .replace("{record}", text(&self.file, "id")?)
             .replace("{comment}", "1")
+            .replace("{version}", "1")
             .replace("{member}", &self.owner.username)
             .replace("{person}", &self.person_id)
             .replace("{agent}", &self.agent_id)

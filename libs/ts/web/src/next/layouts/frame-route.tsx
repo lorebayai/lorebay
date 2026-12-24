@@ -327,7 +327,7 @@ export default function FrameRoute({
     frame.singleKeyShortcuts,
   );
   const [offline, setOffline] = useState(false);
-  // A page the server can't send becomes the browser's error page, so ask before leaving or refreshing.
+  // Leaving for a page the server can't send ends on the browser's error page, so ask first.
   const askServer = useCallback(async (url: URL, signal?: AbortSignal) => {
     const response = await fetch(url, { signal }).catch(() => undefined);
     const answer =
@@ -920,7 +920,9 @@ export default function FrameRoute({
           ok: false,
           code: "unavailable",
         }));
-        if (!result.ok) setSingleKeyShortcutsRefused(true);
+        // Read here, not by the action: a page its answer carried could be cut and lost.
+        if (result.ok) refreshPage(reread);
+        else setSingleKeyShortcutsRefused(true);
       });
     },
     hideDesktopHeader: true,

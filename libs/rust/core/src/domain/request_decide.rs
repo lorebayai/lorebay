@@ -31,6 +31,7 @@ use super::request_relays::{
     relay_context,
 };
 use super::request_routing::{caller_error, lock_caller_for_people_change, lock_request_space};
+use super::short_links::request_short_link;
 use super::space_access::{
     READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_active_person,
 };
@@ -370,6 +371,7 @@ async fn non_web_join_approve(
         return Ok(ApproveRequestOutcome::Waiting(StepUpWait {
             waiting_on,
             request_id: parent.id.to_string(),
+            short_link: request_short_link(write.state().settings(), &parent.link_token),
             detail: JOIN_OK_WEB_ONLY_DETAIL.to_owned(),
             destination: None,
         }));
