@@ -29,6 +29,7 @@ import {
 } from "./action-row";
 import { ReasonForm, type DecisionReason } from "./decision-reason";
 import { ResultCard } from "./result-card";
+import { TermWords } from "./review-evidence";
 import { ResultVerdictActions, type ResultVerdict } from "./result-verdict";
 import css from "./decision-view.module.css";
 
@@ -104,18 +105,20 @@ export function DecisionEvidence({
   const { amount, result, target, askBefore, goalFact } = request;
   if (request.achievementChecks?.length)
     return (
-      <ul className={css.checks} aria-label="Checks">
+      <ul className={css.checks} data-single aria-label="Checks">
         {request.achievementChecks.map(({ key, wording, evidence, source }) => (
           <li key={key}>
             <div className={css.checkWords}>
               <span>
-                {key} · {wording}
+                {key} · <TermWords value={wording} />
               </span>
-              <span>{source}</span>
+              <span dir="auto">{source}</span>
               {evidence.length > 0 && (
                 <ul aria-label="Evidence">
                   {evidence.map((line, index) => (
-                    <li key={index}>{line}</li>
+                    <li key={index} dir="auto">
+                      {line}
+                    </li>
                   ))}
                 </ul>
               )}
@@ -417,6 +420,22 @@ function stepUpHandoffHref(
   );
 }
 
+/** A confirmation that needs a step-up this server doesn't offer, so only "Not yet…" stays. */
+export function confirmBlocked(request: Request, navigation: RouteNavigation) {
+  return (
+    request.goalAction === "confirm" &&
+    needsStepUp(request) &&
+    !isReleased("step_up", navigation.released)
+  );
+}
+
+// A step-up takes the actions over, except from a confirmation with nowhere to hand off.
+function takenOver(request: Request, href: string | undefined) {
+  return (
+    needsStepUp(request) && Boolean(href || request.goalAction !== "confirm")
+  );
+}
+
 export function hasDecisionActions({
   request,
   navigation,
@@ -430,9 +449,8 @@ export function hasDecisionActions({
   presentation?: "record" | "compact-record" | "proposal";
   base?: string;
 }) {
-  const stepUp = needsStepUp(request);
   const href = stepUpHandoffHref(base, request, navigation);
-  if (stepUp) return Boolean(href);
+  if (takenOver(request, href)) return Boolean(href);
   if (request.goalAction === "provide") return isDecisionAllowed("Provided");
   const decisions = decisionsFor(request, presentation === "proposal");
   if (!decisions)
@@ -507,7 +525,8 @@ export function DecisionActions({
 
   if (
     dialog &&
-    ((stepUp && !scope) || (handoff && request.goalAction === "provide"))
+    ((takenOver(request, href) && !scope) ||
+      (handoff && request.goalAction === "provide"))
   )
     return finish(
       dialogShell ? (
@@ -522,7 +541,7 @@ export function DecisionActions({
         </DialogFooter>
       ),
     );
-  if (stepUp && !scope)
+  if (takenOver(request, href) && !scope)
     return finish(
       handoff && presentation ? (
         <span className={css.recordHandoff}>{handoff}</span>

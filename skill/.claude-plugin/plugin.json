@@ -7,7 +7,7 @@
   "repository": "https://github.com/lorebayai/lorebay",
   "license": "Apache-2.0",
   "skills": [
-    "./lorebay",
+    "./skills/lorebay",
     "./skills/stop-reminder",
     "./skills/choose",
     "./skills/clear-choice",

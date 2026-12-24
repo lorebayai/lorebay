@@ -277,7 +277,7 @@ impl From<PersonError> for ToolError {
             PersonError::InvalidCursor => Self::invalid_cursor(),
             PersonError::InvalidPageSize(_) => Self::invalid_limit(),
             PersonError::InvalidFilter { field, detail } => {
-                Self::validation_field(field, "invalid", detail)
+                Self::validation_field(field, "invalid", &detail.english())
             }
             error => Self::from_operation(error.code(), error),
         }

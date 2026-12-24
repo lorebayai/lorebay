@@ -1,26 +1,45 @@
+use lorebay_messages::{Message, Value, message};
 use lorebay_types::{is_id_shaped, is_reserved};
 use thiserror::Error;
+
+use crate::messages;
 
 pub const TENANT_NAME_MAX_CHARS: usize = 100;
 pub const TENANT_SLUG_MAX_BYTES: usize = 63;
 
 #[derive(Debug, Error)]
+#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum TenantInputError {
-    #[error("Must not be empty.")]
     EmptyName,
-    #[error("Must not have the shape of an ID.")]
     IdShapedSlug,
-    #[error(
-        "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit."
-    )]
     InvalidSlug,
-    #[error("Must be at most {TENANT_NAME_MAX_CHARS} characters.")]
     NameTooLong,
-    #[error("Must not contain NUL bytes.")]
     NulByte,
-    #[error("This tenant slug is reserved.")]
     ReservedSlug,
+}
+
+impl TenantInputError {
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        let count = |value: usize| Value::Count(i64::try_from(value).unwrap_or(i64::MAX));
+        match self {
+            Self::EmptyName => message!(messages, "core-validation-failed-empty"),
+            Self::IdShapedSlug => message!(messages, "core-validation-failed-id-shaped-slug"),
+            Self::InvalidSlug => message!(
+                messages,
+                "core-validation-failed-tenant-slug",
+                max = count(TENANT_SLUG_MAX_BYTES)
+            ),
+            Self::NameTooLong => message!(
+                messages,
+                "core-validation-failed-too-many-chars",
+                max = count(TENANT_NAME_MAX_CHARS)
+            ),
+            Self::NulByte => message!(messages, "core-validation-failed-nul-byte"),
+            Self::ReservedSlug => message!(messages, "core-validation-failed-tenant-slug-reserved"),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

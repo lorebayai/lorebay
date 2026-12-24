@@ -9,6 +9,7 @@ import {
   sharedFrame,
 } from "../../../../sample/frame";
 import { goalLiveSample } from "../../../../sample/goal-live";
+import { quotedWords } from "../../../../sample/goal-words";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import {
   intersectSampleRouteScope,
@@ -101,13 +102,13 @@ function GoalShortLink({
     checks: evidence.checks.map((finding) => {
       const row = {
         key: finding.key,
-        wording: finding.text,
+        wording: quotedWords(finding.text, world.me.name),
         state_line: `${finding.by} · ${finding.when}`,
         source: finding.by,
       };
       const entry = {
         label: finding.proof,
-        href: finding.href ?? null,
+        url: finding.href ?? null,
         attached: null,
       };
       return finding.needsOwnerPass

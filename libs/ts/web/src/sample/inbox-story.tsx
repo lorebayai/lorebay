@@ -41,6 +41,8 @@ import type {
   Settled,
 } from "../views/spaces/requests/request";
 import { GoalConfirmationView } from "../views/spaces/requests/waiting-on-you/goal-confirmation-view";
+import { goalOutcome } from "../views/spaces/requests/goal-outcome";
+import { englishTranslator } from "./translator";
 import {
   PeoplePanel,
   type PeopleMode,
@@ -1247,6 +1249,14 @@ export function InboxStory({
               typeof binding.version !== "number"
             )
               return;
+            const closed =
+              verb === "Not yet"
+                ? goalOutcome(englishTranslator, "not_yet_goal", {
+                    you: true,
+                    channel: "web",
+                    reason: details?.reason,
+                  })
+                : undefined;
             const result = writeSpaceAnswer(
               recordSession,
               request,
@@ -1255,7 +1265,9 @@ export function InboxStory({
               {
                 verb,
                 answer,
-                message: details?.reason ?? details?.message,
+                message: closed?.message ?? details?.reason ?? details?.message,
+                channel: closed?.channel,
+                rich: closed?.rich,
               },
               {
                 version: details?.version ?? binding.version,

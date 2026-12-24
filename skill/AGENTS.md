@@ -5,21 +5,21 @@ Follow these playbook fragments:
 
 ## Skill conventions
 
-- `lorebay/SKILL.md` is the skill Lorebay ships, in the Agent Skills format
-  that Claude Code and Codex both load. Its front matter holds only `name`,
-  which is `lorebay` and matches its directory, and `description`, at most
-  1,024 characters.
-- Any further file of the skill lives under `lorebay/` and is linked from
+- `skills/lorebay/SKILL.md` is the skill Lorebay ships, in the Agent Skills
+  format that Claude Code and Codex both load. Its front matter holds only
+  `name`, which is `lorebay` and matches its directory, and `description`, at
+  most 1,024 characters.
+- Any further file of the skill lives under `skills/lorebay/` and is linked from
   `SKILL.md` by a relative path.
 - The skill installs as the plugin `lorebay`, which this folder is.
   `skill:plugin` checks that the marketplaces
   `../.claude-plugin/marketplace.json` for Claude Code and
   `../.agents/plugins/marketplace.json` for Codex each list only it, that its
   manifests `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` share
-  the same metadata and point `skills` at `["./lorebay",
+  the same metadata and point `skills` at `["./skills/lorebay",
   "./skills/stop-reminder", "./skills/choose", "./skills/clear-choice",
-  "./skills/status"]` (with `./lorebay` remaining the agent practices skill,
-  each command skill setting `disable-model-invocation: true` with
+  "./skills/status"]` (with `./skills/lorebay` remaining the agent practices
+  skill, each command skill setting `disable-model-invocation: true` with
   `agents/openai.yaml` `allow_implicit_invocation: false`, and all `SKILL.md`
   files staying harness-neutral) and `hooks` at `./hooks/hooks.json` with
   executable scripts, that Claude Code's manifest carries the workspace
@@ -31,7 +31,9 @@ Follow these playbook fragments:
   has no `hooks`, `mcpServers`, `userConfig` or `version`, and that every
   command in `hooks.json`, which Antigravity reads, names an executable `./`
   file and ends in `antigravity`.
-- Plugin files stay out of `lorebay/`.
+- Every skill sits under `skills/`: `agy` names one by its path from there, so
+  a skill outside it gets `..` in its command.
+- Plugin files stay out of `skills/lorebay/`.
 - The skill's text uses no harness-specific syntax, such as a tool namespace
   or a skill mention, so one copy serves every harness (except naming Claude
   Code's plugin disable command for turning the plugin off). It names the

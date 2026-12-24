@@ -287,6 +287,7 @@ export function requestWords(request: Request, viewed = 0) {
 
 export function quietOutcome(outcome: Outcome) {
   return (
+    outcome.rich ??
     outcome.message ??
     `${outcome.verb} ${outcome.answer} · ${outcome.channel ?? "on the web"}`
   );

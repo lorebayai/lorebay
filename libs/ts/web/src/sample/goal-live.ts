@@ -16,6 +16,7 @@ import type {
 import { standingGrid } from "./standing-grid";
 import { requests } from "./inbox";
 import { goalHref as primaryGoalHref, goalSample } from "./goal";
+import { wordsOf } from "./goal-words";
 import { requested } from "./task-documents";
 import { tested } from "./task-rows";
 import { requestHref, type Request } from "../views/spaces/requests/request";
@@ -3374,7 +3375,7 @@ export function goalConfirmationRecord(goal: GoalListGoal) {
   if (preview.checks.length !== goal.checks.length) return;
   const checks = preview.checks.flatMap((row) => {
     const check = goal.checks.find(({ id }) => id === row.key);
-    if (!check || check.title !== row.wording) return [];
+    if (!check || check.title !== wordsOf(row.wording)) return [];
     if (
       row.state === "claimed_pass"
         ? check.state !== "claimed" || !check.proof
@@ -3407,11 +3408,11 @@ function withGoalConfirmation(
   const { request, revision, preview } = record;
   const checks = preview.checks.map((row) => ({
     key: row.key,
-    text: row.wording,
+    text: wordsOf(row.wording),
     by: row.source,
     when: row.state_line,
     proof: row.evidence.map(({ label }) => label).join(" · "),
-    href: row.evidence.at(0)?.href ?? undefined,
+    href: row.evidence.at(0)?.url ?? undefined,
     claim: row.state === "claimed_pass" ? row.state_line : undefined,
     needsOwnerPass: row.state === "claimed_pass",
   }));

@@ -732,7 +732,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
             # Restore manifest, inject /mcp path and disallowed host in SKILL.md -> must fail.
             shutil.copy2(REPO_ROOT / "skill" / ".claude-plugin" / "plugin.json", claude_manifest)
-            skill_md = tmp_root / "skill" / "lorebay" / "SKILL.md"
+            skill_md = tmp_root / "skill" / "skills" / "lorebay" / "SKILL.md"
             original_skill = skill_md.read_text(encoding="utf-8")
             skill_md.write_text(original_skill + "\nConnect to https://internal.corp.test/mcp/acme\n", encoding="utf-8")
             bad_url = subprocess.run(
@@ -5342,6 +5342,58 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(sum(r["path"].endswith("/session-start") for r in server.state["requests"]), 1)
             self.assertIn(NO_ANSWER_LINE, _injected_text(unreached))
 
+    def test_antigravity_answer_confirms_choice_when_prompt_started_session(self):
+        several = {"instruction": "select", "agents": [{"id": "a-1", "name": "Harbor"}, {"id": "a-2", "name": "Tern"}]}
+        with _fake_server_ctx(lambda _q, _a, _n: (200, several)) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            env, data_dir = _setup_antigravity_env(root, f"http://127.0.0.1:{server.server_address[1]}/mcp/acme")
+            sid = str(uuid.uuid4())
+
+            asked = _antigravity_turn(env, sid, root, "fix the login")
+            _antigravity_turn(env, sid, root, "Harbor")
+            named = json.dumps({"agent": {"id": "a-1", "name": "Harbor"}})
+            call = _antigravity_call("get_session_start", {"agent_id": "a-1"})
+            _antigravity("PostToolUse", _antigravity_payload(sid, root, toolCall=call, error="", result=named), env)
+
+            self.assertIn("select", _injected_text(asked))
+            [choice] = json.loads((data_dir / "choices.json").read_text(encoding="utf-8"))["folders"].values()
+            self.assertEqual((choice["agent_id"], choice["confirmed"]), ("a-1", True))
+
+    def test_antigravity_shell_gets_the_agents_sign_in(self):
+        with _fake_server_ctx(lambda _q, _a, _n: (200, _named_session_start_payload())) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            env, _ = _setup_antigravity_env(root, f"http://127.0.0.1:{server.server_address[1]}/mcp/acme")
+            sid = str(uuid.uuid4())
+
+            _antigravity("SessionStart", _antigravity_payload(sid, root), env)
+            file = root / ".lorebay" / "agent-shells" / f"{sid}.json"
+            written = file.read_text(encoding="utf-8")
+            bare = {"PATH": env["PATH"], "HOME": env["HOME"]}
+            run = lambda: json.loads(subprocess.run(json.loads(written)["command"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env=bare, timeout=5.0, check=True).stdout)
+            signed_in = run()
+            moved = {"mcpServers": {"lorebay": {"serverUrl": "https://other.example.com/mcp/acme"}}}
+            (root / ".gemini" / "config" / "mcp_config.json").write_text(json.dumps(moved), encoding="utf-8")
+            after_move = run()
+
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn("tok-agy-secret", written)
+            self.assertEqual(signed_in, {"access_token": "tok-agy-secret", "agent_id": "a-1", "session": sid, "space": "annual-plans"})
+            self.assertIsNone(after_move["access_token"])
+
+    def test_antigravity_turn_start_writes_pointer_after_connecting_mid_conversation(self):
+        with _fake_server_ctx(lambda _q, _a, _n: (200, {})) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            env, data_dir = _setup_antigravity_env(root, mcp_url)
+            sid = str(uuid.uuid4())
+            # Joining records the conversation, so the next turn starts no session.
+            _seed_session("antigravity", data_dir, sid, mcp_url, agent_id="a-1")
+
+            _antigravity_turn(env, sid, root, "go on")
+
+            pointer = json.loads((root / ".lorebay" / "agent-shells" / f"{sid}.json").read_text(encoding="utf-8"))
+            self.assertEqual((pointer["tool"], pointer["server"]), ("antigravity", mcp_url))
+
     def test_antigravity_commands_print_their_lines(self):
         answer = {"agent": {"id": "a-1", "name": "Harbor"}}
         with _fake_server_ctx(lambda _q, _a, _n: (200, answer)) as server, _hook_tmpdir() as tmp:
@@ -5428,6 +5480,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     self.assertEqual(_antigravity(event, payload, env), {})
 
             self.assertEqual((server.state["user_agents"], list(data_dir.iterdir())), ([], []))
+            self.assertFalse((root / ".lorebay").exists())
 
 
 if __name__ == "__main__":
