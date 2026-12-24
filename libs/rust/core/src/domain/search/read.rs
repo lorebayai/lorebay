@@ -709,7 +709,7 @@ impl<'a> Search<'a> {
                 name,
                 stored: String::new(),
                 version: None,
-                short_link: None,
+                short_link: details.short_link,
             });
         }
         Ok(by_id(records))

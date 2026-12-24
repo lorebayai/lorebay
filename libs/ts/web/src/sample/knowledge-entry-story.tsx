@@ -75,6 +75,7 @@ import {
   type Entry,
   type Folder,
   type Location,
+  type Waiting,
 } from "../views/spaces/knowledge/library/model";
 import { ReviewView } from "../views/spaces/knowledge/review/review-view";
 import {
@@ -1371,12 +1372,17 @@ function KnowledgeRecordStory({
     : changesHere.filter(
         (change) => !change.stale && !decisionFor(change, decision),
       ).length;
-  const waiting =
-    addressedProposal && pendingCount > 0 && !viewer
+  const waiting: Waiting | undefined =
+    addressedProposal &&
+    addressedProposal.group !== "agents" &&
+    pendingCount > 0 &&
+    !viewer
       ? {
           actor: addressedProposal.agent,
           harness: addressedProposal.harness,
-          title: `${addressedProposal.agent} suggests ${String(pendingCount)} ${pendingCount === 1 ? "change" : "changes"} here`,
+          group: addressedProposal.group,
+          count: pendingCount,
+          ...(pendingCount === 1 ? { entry: currentEntry.name } : {}),
           age: addressedProposal.age,
         }
       : undefined;

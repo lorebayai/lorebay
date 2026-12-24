@@ -11,12 +11,15 @@ use super::agent_list::{
     AgentListError, AgentListFactsRequest, AgentListItemFacts, load_facts_in_tx,
 };
 use super::key::{ItemRef, KeyKind, format_key};
+use super::short_links::request_short_link;
 use super::stored::{require_stored_id, stored_time};
 use crate::repository::{
     CheckpointRepository, MemberRepository, PersonRequestRepository, TaskRepository,
     TaskResultOpenNoteRepository, TaskResultRepository,
 };
-use crate::{CallTarget, Caller, CallerError, LibraryState, OperationHandle, TenantError};
+use crate::{
+    CallTarget, Caller, CallerError, LibrarySettings, LibraryState, OperationHandle, TenantError,
+};
 
 /// One pending request waiting on the agent's sponsor in a readable space.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -175,7 +178,7 @@ where
         tx,
         (&caller.tenant_id, caller.person_id()),
         (agent_id, sponsor_id),
-        db_now,
+        (db_now, state.settings()),
     )
     .await?;
     Ok((prepared, AgentDetailFacts { agent, waiting }))
@@ -185,7 +188,7 @@ async fn load_agent_waiting_requests(
     tx: &DatabaseTransaction,
     (tenant_id, reader_person_id): (&str, &str),
     (agent_id, sponsor_id): (Uuid, Uuid),
-    now: DateTime<Utc>,
+    (now, settings): (DateTime<Utc>, &LibrarySettings),
 ) -> Result<Vec<WaitingProposal>, AgentListError> {
     let tenant = require_stored_id(tenant_id)?;
     let reader = require_stored_id(reader_person_id)?;
@@ -201,7 +204,7 @@ async fn load_agent_waiting_requests(
                 id: row.id.to_string(),
                 key: format_key(KeyKind::Request, number),
                 kind: super::person_request_list::request_wire_kind(&row).to_owned(),
-                short_link: None,
+                short_link: request_short_link(settings, &row.link_token),
             })
         })
         .collect())

@@ -69,7 +69,7 @@ for field in shared_fields:
     if field in claude and field in codex and claude[field] != codex[field]:
         errors.append(f"{claude_path} and {codex_path} differ on {field}")
 
-required_skills = {"./lorebay", "./stop-reminder", "./choose", "./clear-choice", "./status"}
+required_skills = {"./lorebay", "./skills/stop-reminder", "./skills/choose", "./skills/clear-choice", "./skills/status"}
 for path, manifest in ((claude_path, claude), (codex_path, codex)):
     skills = manifest.get("skills")
     if (
@@ -161,10 +161,8 @@ else:
 antigravity_path = "skill/.antigravity-plugin/plugin.json"
 antigravity = load(antigravity_path)
 for field in shared_fields:
-    if field not in ("skills", "hooks") and antigravity.get(field) != claude.get(field):
+    if field != "hooks" and antigravity.get(field) != claude.get(field):
         errors.append(f"{claude_path} and {antigravity_path} differ on {field}")
-if antigravity.get("skills") != ["./lorebay"]:
-    errors.append(f"{antigravity_path}: skills is not [./lorebay]")
 for key in ("hooks", "mcpServers", "userConfig", "version"):
     if key in antigravity:
         errors.append(f"{antigravity_path}: has {key}")

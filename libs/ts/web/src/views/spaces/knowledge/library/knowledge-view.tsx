@@ -47,7 +47,7 @@ import {
   OfflineNotice,
   PageListState,
 } from "../../../../shell/state-view";
-import { EmptyCopy, ExampleRow, ReadMost, RulesLimit } from "./folder-pane";
+import { ReadMost, RulesLimit } from "./folder-pane";
 import { KnowledgeColumn, trailEntry } from "./knowledge-column";
 import { KnowledgeHeader } from "./knowledge-header";
 import { KnowledgeReading } from "./knowledge-reading";
@@ -83,9 +83,8 @@ export interface KnowledgeViewProps extends SceneNavigation {
   activity?: boolean;
   edge?: string;
   empty?: boolean;
-  canCopyPrompt?: boolean;
-  emptyPrompt?: string;
-  connectStep?: { label: string; onOpen: () => void };
+  /** Set when the reader has no connected tool that can write in an empty space. */
+  onConnectTool?: () => void;
   ruleUse?: number;
   ruleLimitAttempt?: { required: number; remaining: number };
   rulesLimitSetBy?: string;
@@ -742,6 +741,7 @@ function KnowledgeLibrary(
       spaceMenu={!listBlocked && phone ? phoneEntryMenu : undefined}
       blocked={listBlocked}
       canEdit={canEdit && canWrite && !props.entryEditor}
+      newEntryInPage={props.empty && !results && !props.onConnectTool}
       canReview={canReview && canWrite}
       root={path.length === 0}
       contextLauncherRef={contextLauncher}
@@ -763,7 +763,7 @@ function KnowledgeLibrary(
         onLocation({ ...location, order: next });
       }}
       fixCount={
-        !listBlocked && activity && !path.length && !entry
+        !listBlocked && activity && !props.empty && !path.length && !entry
           ? counts.fix
           : undefined
       }
@@ -875,47 +875,28 @@ function KnowledgeLibrary(
           </ul>
         </section>
       ) : props.empty ? (
-        <div className={styles.trail} data-empty="">
-          {phone ? (
-            <>
-              <Cover title="Everything" hue={root.hue} variant="empty">
-                {numbers(root)}
-              </Cover>
-              <ul className={styles.samples}>
-                <ExampleRow />
-              </ul>
-              <EmptyCopy
-                phone
-                prompt={
-                  canWrite && props.canCopyPrompt
-                    ? props.emptyPrompt
-                    : undefined
+        <PageListState
+          title={t("web.knowledge.emptyTitle")}
+          line={t("web.knowledge.emptyLine")}
+          actionContent={
+            canEdit && canWrite ? (
+              <Button
+                variant={pendingReview ? "secondary" : "primary"}
+                size={phone ? "touch" : "lg"}
+                onClick={
+                  props.onConnectTool ??
+                  (() => {
+                    runAction("/new-entry");
+                  })
                 }
-                connect={canWrite ? props.connectStep : undefined}
-              />
-            </>
-          ) : (
-            <>
-              <ul className={styles.emptyColumn}>
-                <ExampleRow />
-              </ul>
-              <div className={styles.pane}>
-                <Cover title="Everything" hue={root.hue} variant="empty">
-                  {numbers(root)}
-                </Cover>
-                <EmptyCopy
-                  phone={false}
-                  prompt={
-                    canWrite && props.canCopyPrompt
-                      ? props.emptyPrompt
-                      : undefined
-                  }
-                  connect={canWrite ? props.connectStep : undefined}
-                />
-              </div>
-            </>
-          )}
-        </div>
+              >
+                {props.onConnectTool
+                  ? t("web.knowledge.connectTool")
+                  : t("web.knowledge.newEntry")}
+              </Button>
+            ) : undefined
+          }
+        />
       ) : props.entryEditor ? (
         <div className={styles.trail}>
           {phone ? (

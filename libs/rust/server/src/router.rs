@@ -132,6 +132,7 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "audit-events",
     "bulk-runs",
     "changes",
+    "cli-sign-ins",
     "feed",
     "figures",
     "files",
@@ -149,6 +150,7 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "since-you-looked",
     "spaces",
     "tasks",
+    "tokens",
 ];
 
 fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -> Router {
@@ -456,7 +458,6 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
         ))
         .merge(file_routes())
         .merge(space_page_api_routes(state))
-        .merge(previews::operation_routes(state))
         .merge(gate(
             lorebay_auth::profile_routes(),
             state,

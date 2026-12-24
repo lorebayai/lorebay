@@ -309,7 +309,7 @@ pub(super) async fn waiting_words_input(
 }
 
 pub(super) fn worded_request(
-    item: PersonRequestListItem,
+    mut item: PersonRequestListItem,
     words: &ServerWordsInput,
     generic: bool,
 ) -> (WaitingRequest, String) {
@@ -339,6 +339,8 @@ pub(super) fn worded_request(
             _ => format!("{} · asked by {asker}{blocking} · {address}", item.verb),
         }
     };
+    // An agent gets only the web address for what waits on its person.
+    item.short_link = None;
     (
         WaitingRequest {
             request_id: item.id.clone(),

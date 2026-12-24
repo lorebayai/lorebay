@@ -41,6 +41,8 @@ use crate::me::{self, namespaces};
         setup_links::create_confirm_link,
         username::accept,
         person_sign_in::log_out,
+        person_sign_in::delete_cli_sign_in,
+        person_sign_in::list_tokens,
         me::read,
         me::password::change,
         me::profile::change,

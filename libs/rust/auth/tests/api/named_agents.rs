@@ -135,6 +135,32 @@ async fn second_sign_in_requires_sponsor_consent_for_existing_identity() -> Resu
     .await
 }
 
+#[tokio::test]
+async fn get_link_answers_hand_off_as_unknown_when_caller_is_agent() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let bearer = token(&tool)?;
+        let pending = join_new_agent(&auth, bearer, target, "Beta", StatusCode::ACCEPTED).await?;
+        let link = pending["short_link"].as_str().context("consent link")?;
+        let code = link.rsplit('/').next().context("consent code")?;
+        let mut answers = Vec::new();
+        for code in [code, "zzzzzzzz"] {
+            let path = format!("/namespaces/org-a/links/{code}");
+            let response =
+                auth_request(&auth, Method::GET, &path, Value::Null, Some(bearer)).await?;
+            answers.push(response_json(response, StatusCode::NOT_FOUND).await?);
+        }
+        assert_eq!(answers[0], answers[1]);
+        Ok(())
+    })
+    .await
+}
+
 async fn share_connection(
     auth: &AuthState,
     (sponsor, tool): (&str, &Value),
@@ -992,6 +1018,127 @@ async fn assert_stale_role_control_refusals(
         )
         .await?;
     }
+    Ok(())
+}
+
+const HIDDEN_NAME: &str =
+    "An agent's name can't hold hidden characters or line breaks. Send it again without them.";
+const PERSON_NAME: &str =
+    "An agent can't be named Lorebay or after a person. Choose another name, such as \"Claude 2\".";
+
+#[tokio::test]
+async fn join_and_rename_refuse_name_with_hidden_characters() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let alpha = seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let fresh = connection(&auth, token(&alice)?, "Workbench").await?;
+        for name in ["A\nB", "A\u{1b}B", "A\u{200b}B", "A\0B"] {
+            for (bearer, rename_of) in [(token(&fresh)?, None), (token(&tool)?, Some(&alpha))] {
+                let body = json!({"name":name,"code":prompt.join_code,"rename_of":rename_of});
+                assert_name_refused(&auth, bearer, &prompt.space.id, body, HIDDEN_NAME).await?;
+            }
+        }
+        for name in ["مساعد", "עוזר", "सहायक", "Helper 🤖"] {
+            let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+            seed_joined_agent(&auth, &prompt, &tool, name).await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn join_and_rename_refuse_lorebay_and_person_names() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        name_people(&harness, &auth, [(&alice, "Claude"), (&bob, "Maya Chen")]).await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Claude").await?;
+        let alpha = seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let fresh = connection(&auth, token(&alice)?, "Claude").await?;
+        for name in ["LORE BAY", "Lore\u{200d}bay", "maya.chen", "B.O.B"] {
+            for (bearer, rename_of) in [(token(&fresh)?, None), (token(&tool)?, Some(&alpha))] {
+                let body = json!({"name":name,"code":prompt.join_code,"rename_of":rename_of});
+                assert_name_refused(&auth, bearer, &prompt.space.id, body, PERSON_NAME).await?;
+            }
+        }
+        seed_joined_agent(&auth, &prompt, &fresh, "Claude 2").await?;
+
+        store_agent_name(&harness, &alpha, "Lorebay").await?;
+        for rename_of in [None, Some(&alpha)] {
+            let body = json!({"name":"Lorebay","code":prompt.join_code,"rename_of":rename_of});
+            let bearer = token(&tool)?;
+            let kept = join_body(&auth, bearer, &prompt.space.id, body, StatusCode::OK).await?;
+            assert_eq!(kept["agent"]["id"], alpha.as_str());
+        }
+        Ok(())
+    })
+    .await
+}
+
+async fn assert_name_refused(
+    auth: &AuthState,
+    bearer: &str,
+    space: &str,
+    body: Value,
+    sentence: &str,
+) -> Result<()> {
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    let refused = join_body(auth, bearer, space, body.clone(), status).await?;
+    assert_eq!(refused["code"], "validation.failed", "{body}");
+    assert_eq!(
+        refused["errors"],
+        json!([{"field":"name","code":"invalid","detail":sentence}]),
+        "{body}"
+    );
+    Ok(())
+}
+
+async fn name_people(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    people: [(&Value, &str); 2],
+) -> Result<()> {
+    let [(admin, _), _] = people;
+    let owner = token_caller(auth, token(admin)?, "org-a").await?;
+    seed_org_admin(harness, &owner.person_id).await?;
+    let mut accounts = auth.clone();
+    accounts.people_source = lorebay_auth::PeopleSource::Accounts;
+    for (person, name) in people {
+        let id = token_caller(auth, token(person)?, "org-a").await?.person_id;
+        let path = format!("/namespaces/org-a/people/{id}");
+        let request = (Method::PATCH, path.as_str());
+        let body = json!({ "name": name });
+        auth_json(
+            &accounts,
+            request,
+            body,
+            Some(token(admin)?),
+            StatusCode::OK,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+// No call stores a refused name, so one is written directly.
+async fn store_agent_name(harness: &AuthHarness, agent: &str, name: &str) -> Result<()> {
+    let tx = harness.state.database.begin_write().await?;
+    tx.execute(
+        &Query::update()
+            .table(Alias::new("agent"))
+            .value(Alias::new("name"), name)
+            .value(Alias::new("name_key"), name.to_lowercase())
+            .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(agent)?))
+            .to_owned(),
+    )
+    .await?;
+    harness.state.database.commit_write(tx).await?;
     Ok(())
 }
 
@@ -2144,6 +2291,9 @@ async fn cli_ok_leaves_join_pending_until_browser_approval() -> Result<()> {
             detail.details.status,
             lorebay_core::PersonRequestStatus::Pending
         );
+        let link = serde_json::to_value(&detail.details)?["short_link"].clone();
+        assert!(link.is_string());
+        assert_eq!(waiting["short_link"], link);
         let browser = create_browser_session(&auth, "alice").await?;
         let approved =
             post_keyed_json(&auth, &path, body, (token(&browser)?, &key), StatusCode::OK).await?;

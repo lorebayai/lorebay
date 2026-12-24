@@ -62,6 +62,7 @@ export function waitingRequest({
       : "asks";
   return {
     id: request.id,
+    heading: "Waiting on you",
     actor,
     lead: (
       <>
@@ -144,6 +145,7 @@ export function waitingConfirmation({
   const size = phone ? "touch" : "lg";
   return {
     id: "confirm",
+    heading: "Waiting on you",
     actor,
     lead: agent ? (
       <>

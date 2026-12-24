@@ -7,11 +7,12 @@ import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { readDiscovery } from "../../server/discovery";
+import { getAcceptedViewer, isDeletedSignIn } from "../../server/gate";
 import {
   lostNamespaceMove,
   readNamespaceResolution,
 } from "../../server/namespace";
-import { endSessionOnRefusal, getViewer } from "../../server/session";
+import { endSessionOnRefusal } from "../../server/session";
 import { slotContext } from "../../slots";
 import { routeIsVisible } from "../../shell/route-navigation";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
@@ -22,7 +23,8 @@ async function StartPage() {
   const address = await requestAddress();
   const start = webAddress(host.bases, routePath("start"));
   const query = new URL(address, start).searchParams;
-  if (!(await getViewer())) {
+  // A deleted account reads on, and those reads lead to its own page.
+  if (!(await getAcceptedViewer()) && !(await isDeletedSignIn())) {
     const SignedOutHome = host.signedOutHome;
     if (SignedOutHome === undefined || typeof SignedOutHome === "string")
       redirect(

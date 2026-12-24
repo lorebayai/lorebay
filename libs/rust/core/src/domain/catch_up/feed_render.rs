@@ -22,7 +22,7 @@ use crate::domain::person_request_list::{
 };
 use crate::domain::request_decide::{decision_outcome, option_label};
 use crate::domain::request_notifications::{QuestionKey, question_key};
-use crate::domain::short_links::{LinkKind, short_link_address};
+use crate::domain::short_links::{LinkKind, request_short_link, short_link_address};
 use crate::encode_task_id;
 use crate::entity::{
     change_card as card, indexed_change as change, member, space_knowledge as knowledge,
@@ -31,7 +31,9 @@ use crate::entity::{
     space_task as task, space_task_result as result, space_task_verdict as verdict,
 };
 use crate::repository::{RequestRelayRepository, TaskVerdictRepository};
-use crate::{AgentVendorMark, KnowledgeProposalVendor, LibraryState, NamespaceIdentity};
+use crate::{
+    AgentVendorMark, KnowledgeProposalVendor, LibrarySettings, LibraryState, NamespaceIdentity,
+};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::sea_query::{Expr, ExprTrait};
 
@@ -501,7 +503,7 @@ impl Records {
             })
     }
 
-    fn line(&self, row: &change::Model) -> Option<FeedLine> {
+    fn line(&self, settings: &LibrarySettings, row: &change::Model) -> Option<FeedLine> {
         let mut record = FeedRecord {
             kind: row.record_kind.clone(),
             id: row.record_id.to_string(),
@@ -517,7 +519,7 @@ impl Records {
                 "knowledge",
                 self.knowledge_words(row, &mut record, removed)?,
             ),
-            "request" => self.request_words(row, &mut record, removed)?,
+            "request" => self.request_words(row, &mut record, (removed, settings))?,
             "agent" if !removed => (
                 "people",
                 self.agent_name(row.tenant_id, row.space_id, row.record_id)?,
@@ -641,12 +643,15 @@ impl Records {
         &self,
         row: &change::Model,
         record: &mut FeedRecord,
-        removed: bool,
+        (removed, settings): (bool, &LibrarySettings),
     ) -> Option<(&'static str, String)> {
         let request = self.requests.get(&row.record_id)?;
         record.key = request
             .number
             .map(|number| format_key(KeyKind::Request, number));
+        record.short_link = (!removed)
+            .then(|| request_short_link(settings, &request.link_token))
+            .flatten();
         let kind = if row.subkind == "answer" {
             "answer"
         } else {
@@ -940,7 +945,7 @@ fn render_card(
     });
     let lines = rows
         .iter()
-        .filter_map(|row| records.line(row))
+        .filter_map(|row| records.line(state.settings(), row))
         .collect::<Vec<_>>();
     if lines.is_empty() {
         return None;

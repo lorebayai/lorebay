@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { hintKinds, type HintKind } from "../routes";
 import { latestNavigation } from "./navigation-start";
+import { firstRetryMs, nextRetryMs } from "./page-reads";
 import { liveStreamAddress, type LiveScope } from "./scope";
 
 const eventScope = z.discriminatedUnion("scope", [
@@ -75,7 +76,7 @@ export function useLiveStream(
     const batches = new Map<LiveHint["kind"], HintBatch>();
     let source: EventSource | undefined;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-    let delay = 1000;
+    let delay = firstRetryMs;
     let gap = false;
 
     function send(
@@ -118,7 +119,7 @@ export function useLiveStream(
         current.close();
         source = undefined;
         reconnectTimer = setTimeout(connect, delay);
-        delay = Math.min(delay * 2, 30_000);
+        delay = nextRetryMs(delay);
         gap = true;
         // A queued hint would refresh the page while offline; the resync after reconnecting covers it.
         for (const { timer } of batches.values()) clearTimeout(timer);
@@ -129,7 +130,7 @@ export function useLiveStream(
       current.addEventListener("open", () => {
         if (source !== current) return;
         opened = true;
-        delay = 1000;
+        delay = firstRetryMs;
         if (gap) {
           gap = false;
           send("resync");

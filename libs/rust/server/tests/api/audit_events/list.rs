@@ -119,13 +119,7 @@ pub fn assert_targets_and_links(first_page: &Value, expected: &ExpectedEvents, w
     assert_eq!(live_file["target"]["id"], expected.uploaded_file["id"]);
     assert_eq!(live_file["target"]["name"], "task-note.txt");
 
-    let req = items
-        .iter()
-        .find(|item| item["kind"] == "request.created")
-        .unwrap();
-    assert_eq!(req["target"]["kind"], "request");
-    assert_eq!(req["target"]["key"], expected.created_request["key"]);
-    assert_eq!(req["target"]["name"], Value::Null);
+    assert_request_target(items, expected, web_base);
 
     let facts_only = find_event(items, &expected.host_ids.facts_only_event);
     assert_eq!(
@@ -137,6 +131,7 @@ pub fn assert_targets_and_links(first_page: &Value, expected: &ExpectedEvents, w
     let erased = find_event(items, &expected.host_ids.erased_event);
     assert_eq!(erased["target"]["id"], expected.host_ids.erased_target_id);
     assert_eq!(erased["target"]["name"], Value::Null);
+    assert_eq!(erased["target"]["short_link"], Value::Null);
 
     for (kind, event_id, expected_link) in &expected.host_ids.short_link_events {
         let item = find_event(items, event_id);
@@ -166,6 +161,20 @@ pub async fn assert_filters_and_bounds(
     assert_person_filters(world, expected, first_page).await;
     assert_actor_and_kind_filters(world, first_page).await;
     assert_time_window_and_max_bound(world, first_page).await;
+}
+
+fn assert_request_target(items: &[Value], expected: &ExpectedEvents, web_base: &str) {
+    let req = items
+        .iter()
+        .find(|item| item["kind"] == "request.created")
+        .unwrap();
+    assert_eq!(req["target"]["kind"], "request");
+    assert_eq!(req["target"]["key"], expected.created_request["key"]);
+    assert_eq!(req["target"]["name"], Value::Null);
+    let link = &expected.created_request["short_link"];
+    let prefix = format!("{web_base}/r/");
+    assert!(link.as_str().unwrap().starts_with(&prefix));
+    assert_eq!(&req["target"]["short_link"], link);
 }
 
 async fn assert_person_filters(

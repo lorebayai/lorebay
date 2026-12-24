@@ -1,8 +1,9 @@
 use axum::extract::State;
 use axum::{Json, Router, routing::get};
 use lorebay_core::{
-    Block, BlockKind, Cut, CutUnit, FileAt, FilePreview, LinesText, Mark, MarkdownText,
-    PreviewError, PreviewText, Span, TableText, Token, get_file_preview, get_file_preview_text,
+    ArchiveListing, Block, BlockKind, Cut, CutUnit, EntryKind, FileAt, FilePreview, LinesText,
+    Mark, MarkdownText, PreviewError, PreviewText, Span, TableText, Token, get_file_preview,
+    get_file_preview_listing, get_file_preview_text,
 };
 use lorebay_http::CALLER_BROWSER_ONLY;
 use lorebay_problem::{Problem, ProblemDocument, ProblemMembers};
@@ -145,6 +146,42 @@ struct TextCutResponse {
     shown: u64,
     total: u64,
     unit: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PreviewListingResponse {
+    entries_total: u64,
+    entries: Vec<ListedEntryResponse>,
+    cut: Option<TextCutResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ListedEntryResponse {
+    path: String,
+    size: u64,
+    /// `file` or `folder`.
+    #[schema(value_type = String)]
+    kind: EntryKind,
+}
+
+impl From<ArchiveListing> for PreviewListingResponse {
+    fn from(listing: ArchiveListing) -> Self {
+        Self {
+            entries_total: listing.entries_total,
+            entries: listing
+                .entries
+                .into_iter()
+                .map(|entry| ListedEntryResponse {
+                    path: entry.path,
+                    size: entry.size,
+                    kind: entry.kind,
+                })
+                .collect(),
+            cut: listing.cut.map(Into::into),
+        }
+    }
 }
 
 impl From<PreviewText> for PreviewTextResponse {
@@ -347,7 +384,43 @@ pub(crate) async fn text<S: WebApiState>(
     .map_err(refusal)
 }
 
-/// Mounts version preview state, text reads, and grant routes on the Internal listener.
+#[utoipa::path(
+    get, path = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/listing", operation_id = "get_file_preview_listing",
+    extensions(("x-internal" = json!(true))),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("file" = String, Path), ("version" = String, Path)),
+    responses(
+        (status = 200, body = PreviewListingResponse),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "Caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only or caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "previews.not_ready", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout or storage.keys_unavailable", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn listing<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
+    ApiPath((namespace, space, file, version)): ApiPath<(String, String, String, String)>,
+) -> Result<Json<PreviewListingResponse>, ApiProblem> {
+    get_file_preview_listing(
+        (state.library(), state.file_streams()),
+        &caller,
+        &namespace,
+        FileAt {
+            space: &space,
+            file: &file,
+        },
+        &version,
+    )
+    .await
+    .map(|listing| Json(listing.into()))
+    .map_err(refusal)
+}
+
+/// Mounts version preview state, text and listing reads, and grant routes on the Internal listener.
 pub fn preview_routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route(
@@ -357,6 +430,10 @@ pub fn preview_routes<S: WebApiState>() -> Router<S> {
         .route(
             "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/text",
             get(text::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/listing",
+            get(listing::<S>),
         )
         .merge(grant_routes())
 }

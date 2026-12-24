@@ -12,7 +12,9 @@ pub(crate) fn stored_name<'a>(fields: impl IntoIterator<Item = &'a str>) -> Stri
     format!("\n{}\n", fields.join("\n"))
 }
 
-pub(crate) fn fold(text: &str) -> String {
+/// Text as name search compares it: case, accents and invisible characters don't count, and
+/// words are joined by single spaces.
+pub fn fold(text: &str) -> String {
     let composed = text
         .nfkd()
         .filter(|&character| !is_optional_mark(character) && !is_invisible(character))

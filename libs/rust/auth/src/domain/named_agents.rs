@@ -5,8 +5,8 @@ use std::time::SystemTime;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AgentWaiting, Allowance,
     CallTarget, Caller, CallerError, CreatedAgentSpace, DeliveryAgentCheck, DeliveryAgentSource,
-    DeliveryError, DeliveryMode, DeliveryRequest, LinkKind, NamespaceTaskSummary, NewSpace,
-    PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery,
+    DeliveryError, DeliveryMode, DeliveryRequest, LibrarySettings, LinkKind, NamespaceTaskSummary,
+    NewSpace, PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery,
     SessionNamespace, SessionSponsor, SessionStart, SessionStartMore, Space, SpaceError,
     SpaceIdentity, TenantError, VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent,
     and_list, create_space_for_agent_in, deliver_join_session, is_admitted_agent, namespace_name,
@@ -32,10 +32,9 @@ use super::access::{
     ended_sign_in_error, link_org_role, lock_agent_graph,
 };
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence, person_name};
+use super::agent_names::{check_new_agent_name, refused_name_text};
 use super::agent_session_start::discover_agent_caller;
-use super::authorization::{
-    AuthorizationDecision, refuse_id_shaped_agent_name, validate_agent_name,
-};
+use super::authorization::{AuthorizationDecision, validate_agent_name};
 use super::caller::VerifiedCaller;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
@@ -1813,7 +1812,7 @@ pub(crate) async fn decide_hand_off_keyed(
             if let Some(recorded) = recorded {
                 return replay_hand_off(
                     write,
-                    &state.library.settings().web_base,
+                    state.library.settings(),
                     person,
                     input.decision,
                     recorded,
@@ -2120,7 +2119,7 @@ async fn validate_hand_off_request(
 
 async fn replay_hand_off(
     write: &mut Write<'_>,
-    web_base: &str,
+    settings: &LibrarySettings,
     person: &PersonCaller,
     decision: AuthorizationDecision,
     recorded: RecordedOutcome,
@@ -2150,7 +2149,7 @@ async fn replay_hand_off(
     };
     let attempt = replay_hand_off_connect(
         write,
-        web_base,
+        settings,
         person,
         fresh_role,
         (*sign_in_id, *agent_id, *space_id),
@@ -2165,7 +2164,7 @@ fn canceled_join() -> NamedJoin {
 
 async fn replay_hand_off_connect(
     write: &mut Write<'_>,
-    web_base: &str,
+    settings: &LibrarySettings,
     person: &PersonCaller,
     fresh_role: Option<lorebay_core::OrgRole>,
     (sign_in_id, agent_id, space_id): (Uuid, Uuid, Uuid),
@@ -2199,7 +2198,7 @@ async fn replay_hand_off_connect(
     }
     let join = read_admitted_join(
         write.transaction(),
-        web_base,
+        settings,
         &person.tenant_id,
         &named,
         space_id,
@@ -2350,6 +2349,13 @@ fn present_join(state: &AuthState, mut answer: NamedJoin) -> Result<NamedJoin, N
             "{}/c/{token}",
             state.bases.web.as_str().trim_end_matches('/')
         ));
+    } else {
+        // Set after recording: a recorded join reads any value here as a consent hand-off.
+        answer.short_link = answer
+            .admission
+            .as_ref()
+            .filter(|admission| admission.state == "pending")
+            .and_then(|admission| admission.short_link.clone());
     }
     Ok(answer)
 }
@@ -2394,7 +2400,7 @@ async fn run_join(
         }
         return Box::pin(replay_join(
             write.transaction(),
-            &state.library.settings().web_base,
+            state.library.settings(),
             &caller,
             recorded,
             now,
@@ -2644,7 +2650,7 @@ async fn record_join(
 
 async fn replay_join(
     transaction: &DatabaseTransaction,
-    web_base: &str,
+    settings: &LibrarySettings,
     caller: &AgentCaller,
     recorded: RecordedOutcome,
     now: i64,
@@ -2652,7 +2658,7 @@ async fn replay_join(
     match recorded.status {
         409 => Ok(JoinAttempt::NameTaken),
         202 if recorded.result_ids.len() == 2 => {
-            replay_admission(transaction, web_base, caller, &recorded.result_ids).await
+            replay_admission(transaction, settings, caller, &recorded.result_ids).await
         }
         202 => {
             let id = recorded
@@ -2674,26 +2680,27 @@ async fn replay_join(
                 .ok_or(NamedAgentError::NotFound)?;
             waiting_hand_off(transaction, caller, row.token).await
         }
-        200 => replay_admission(transaction, web_base, caller, &recorded.result_ids).await,
+        200 => replay_admission(transaction, settings, caller, &recorded.result_ids).await,
         _ => Err(anyhow::anyhow!("invalid recorded join outcome").into()),
     }
 }
 
 async fn read_admitted_join(
     transaction: &DatabaseTransaction,
-    web_base: &str,
+    settings: &LibrarySettings,
     tenant_id: &str,
     named: &agent::Model,
     space_id: Uuid,
 ) -> Result<NamedJoin, NamedAgentError> {
     let admission = lorebay_core::read_agent_admission(
         transaction,
+        Some(settings),
         tenant_id,
         &named.id.to_string(),
         &space_id.to_string(),
     )
     .await?;
-    admitted_join(transaction, web_base, tenant_id, named, admission).await
+    admitted_join(transaction, &settings.web_base, tenant_id, named, admission).await
 }
 
 async fn admitted_join(
@@ -2737,7 +2744,7 @@ async fn admitted_join(
 
 async fn replay_admission(
     transaction: &DatabaseTransaction,
-    web_base: &str,
+    settings: &LibrarySettings,
     caller: &AgentCaller,
     ids: &[Uuid],
 ) -> Result<JoinAttempt, NamedAgentError> {
@@ -2757,7 +2764,7 @@ async fn replay_admission(
                 .into(),
         );
     };
-    let join = read_admitted_join(transaction, web_base, &caller.tenant_id, named, *space).await?;
+    let join = read_admitted_join(transaction, settings, &caller.tenant_id, named, *space).await?;
     Ok(JoinAttempt::Answer(Box::new(join)))
 }
 
@@ -3089,8 +3096,13 @@ async fn finish_join(
         ))
         .await;
     }
-    refuse_id_shaped_agent_name(&intent.input.name)
-        .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
+    refuse_join_name(
+        write.transaction(),
+        caller,
+        (connection, &carried),
+        &intent.input,
+    )
+    .await?;
     if !carried.is_empty() {
         return Box::pin(hand_off_second_agent(write, caller, intent, None, &carried)).await;
     }
@@ -3110,14 +3122,31 @@ async fn finish_join(
     Box::pin(attach_and_admit(write, caller, named, intent)).await
 }
 
+async fn refuse_join_name(
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+    (connection, carried): (&agent_sign_in::Model, &[agent::Model]),
+    input: &NamedJoinInput,
+) -> Result<(), NamedAgentError> {
+    // A sign-in that has an agent already is told so before anyone's name is compared.
+    let refused = if carried.is_empty() || input.new_agent {
+        let owner = (connection.tenant_id, require_stored_id(&caller.person_id)?);
+        check_new_agent_name(transaction, owner, &input.name, &connection.vendor_name).await?
+    } else {
+        refused_name_text(&input.name).map(str::to_owned)
+    };
+    match refused {
+        Some(sentence) => Err(NamedAgentError::InvalidName(sentence)),
+        None => Ok(()),
+    }
+}
+
 async fn rename_join(
     write: &mut Write<'_>,
     caller: &AgentCaller,
     (named, carried): (Option<agent::Model>, Vec<agent::Model>),
     mut intent: JoinIntent,
 ) -> Result<JoinAttempt, NamedAgentError> {
-    refuse_id_shaped_agent_name(&intent.input.name)
-        .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
     let target = carried
         .iter()
         .find(|agent| Some(agent.id.to_string()).as_ref() == intent.input.rename_of.as_ref())
@@ -3128,10 +3157,15 @@ async fn rename_join(
     if let Allowance::Refused(refusal) = intent.allowance {
         return retain_policy_refusal(write, target, refusal, intent.now).await;
     }
+    intent.graph_changed = target.name != intent.input.name;
+    if intent.graph_changed
+        && let Some(sentence) = refused_name_text(&intent.input.name)
+    {
+        return Err(NamedAgentError::InvalidName(sentence.into()));
+    }
     write
         .charge_agent_write(&target.id.to_string(), &target.name)
         .await??;
-    intent.graph_changed = target.name != intent.input.name;
     let mut renamed = target.clone();
     renamed.name = intent.input.name;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
@@ -3148,15 +3182,7 @@ async fn rename_join(
     )
     .await?;
     if intent.graph_changed {
-        let mut model = renamed.clone().into_active_model();
-        model.name = Set(renamed.name.clone());
-        model.name_key = Set(renamed.name.to_lowercase());
-        model.updated_at = Set(stored_time(intent.now)?);
-        AgentRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .update(model)
-            .await?;
+        store_checked_name(write.transaction(), &renamed, intent.now).await?;
     }
     Ok(JoinAttempt::Answer(Box::new(
         NamedJoin::builder()
@@ -3167,6 +3193,30 @@ async fn rename_join(
             .admission(Some(admission))
             .build(),
     )))
+}
+
+// Compared once the agent is known to be in the code's space; a refusal rolls the rename back.
+async fn store_checked_name(
+    transaction: &DatabaseTransaction,
+    renamed: &agent::Model,
+    now: i64,
+) -> Result<(), NamedAgentError> {
+    let owner = (renamed.tenant_id, renamed.sponsor_person_id);
+    let refused =
+        check_new_agent_name(transaction, owner, &renamed.name, &renamed.vendor_name).await?;
+    if let Some(sentence) = refused {
+        return Err(NamedAgentError::InvalidName(sentence));
+    }
+    let mut model = renamed.clone().into_active_model();
+    model.name = Set(renamed.name.clone());
+    model.name_key = Set(renamed.name.to_lowercase());
+    model.updated_at = Set(stored_time(now)?);
+    AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .update(model)
+        .await?;
+    Ok(())
 }
 
 async fn continue_named_join(

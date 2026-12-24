@@ -283,6 +283,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::CompleteAgentFile
             | WriteOperation::CreateAccount
             | WriteOperation::CreateCliSignIn
+            | WriteOperation::DeleteCliSignIn
             | WriteOperation::AddComment
             | WriteOperation::AddPin
             | WriteOperation::ChangeGoal

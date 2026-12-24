@@ -500,7 +500,7 @@ fn link_file() -> (ToolName, Tool) {
 fn get_agent_file_url() -> (ToolName, Tool) {
     tool(
         ToolName::GetAgentFileUrl,
-        "Get the authenticated download address of a completed file. Pass v to download a specific version, or omit it for the latest. GET download with the MCP bearer token.",
+        "Get the authenticated download address of a completed file. Pass v to download a specific version, or omit it for the latest. GET download with the MCP bearer token. It has a state only when the file's work was declined or canceled: don't use that file as a result unless asked.",
         json!({
             "file_id": {"type":"string", "description":"File ID from list_files, get_task or upload_file."},
             "v": file_version(),
@@ -513,7 +513,7 @@ fn get_agent_file_url() -> (ToolName, Tool) {
 fn list_files() -> (ToolName, Tool) {
     tool(
         ToolName::ListFiles,
-        "List completed files and link records in a space's library, grouped by task, or pass task_id to list one task's files (requested first, then supporting, then links) with role, version, size and scanned on stored files or link metadata on links. Pass space_id from list_spaces, and follow next_cursor with cursor and the same arguments.",
+        "List completed files and link records in a space's library, grouped by task, or pass task_id to list one task's files (requested first, then supporting, then links) with role, version, size and scanned on stored files or link metadata on links. Pass space_id from list_spaces, and follow next_cursor with cursor and the same arguments. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.",
         paged(json!({
             "space_id": space_id(),
             "task_id": {"type":"string", "description":"Optional task ID from list_tasks or get_task to list one task's files."}
@@ -526,7 +526,7 @@ fn list_files() -> (ToolName, Tool) {
 fn get_file() -> (ToolName, Tool) {
     tool(
         ToolName::GetFile,
-        "Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past 1 MB. An erased version gives its number and tombstone. Links give kind link, summary and link metadata.",
+        "Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past 1 MB. An erased version gives its number and tombstone. Links give kind link, summary and link metadata. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.",
         json!({
             "file_id": {"type":"string", "description":"File ID from list_files, get_task, upload_file or link_file."},
             "v": file_version(),
