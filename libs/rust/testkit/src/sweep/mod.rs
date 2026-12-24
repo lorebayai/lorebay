@@ -58,7 +58,13 @@ pub async fn run(server: &RunningServer) -> Result<Ledger> {
         .host
         .mint_token(&fixture.bob, &fixture.personal_b, AuthKind::CliDevice)
         .await?;
-    extra::previews(server, &personal_a, &cli, &mut ledger).await?;
+    extra::previews(
+        server,
+        &personal_a,
+        [&cli, &fixture.bob.browser],
+        &mut ledger,
+    )
+    .await?;
     host_cases(server, &fixture, &mut ledger).await?;
     mcp::complete(server, &fixture.personal_a, &personal_a.agent, &ledger).await?;
     if let Some((org, target)) = &org_target {

@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use lorebay_auth::{BrowserSessionIds, browser_session_caller};
 use lorebay_core::{
     Caller, FilePreview, LibraryState, PREVIEWS_SURFACE, PreviewError, PreviewVersion,
-    read_preview_versions, require_preview_browser,
+    RICH_PREVIEWS_SURFACE, read_preview_versions, require_preview_browser,
 };
 use lorebay_database::Database;
 use lorebay_storage::{Scope, ScopeKind, StorageError, covering_tombstones};
@@ -78,7 +78,7 @@ impl PreviewGrants {
             true,
         )
         .await?;
-        let slots = initial_issue_slots(items, versions)?;
+        let slots = initial_issue_slots(items, versions, self.rich_released())?;
         if slots.iter().all(Result::is_err) {
             return Ok(slots
                 .into_iter()
@@ -91,13 +91,13 @@ impl PreviewGrants {
             .into_iter()
             .map(|slot| match slot {
                 Err(refusal) => IssueItem::Refused(refusal),
-                Ok((id, version_id, preview)) => {
+                Ok((id, version_id, purpose, preview)) => {
                     let token = keys.sign(&GrantFields {
                         id,
                         person_id: ids.person_id,
                         person_sign_in_id: ids.person_sign_in_id,
                         version_id,
-                        purpose: GrantPurpose::Rendition.name(),
+                        purpose: purpose.name(),
                     });
                     IssueItem::Grant(IssuedGrant {
                         address: format!("{}previews/{token}/", self.base),
@@ -128,7 +128,7 @@ impl PreviewGrants {
         let version_strings: Vec<_> = candidates
             .iter()
             .flatten()
-            .map(|(_, version_id)| version_id.to_string())
+            .map(|(_, version_id, _)| version_id.to_string())
             .collect();
         let version_refs: Vec<_> = version_strings.iter().map(String::as_str).collect();
         let checked = read_preview_versions(
@@ -139,13 +139,14 @@ impl PreviewGrants {
             false,
         )
         .await?;
+        let rich_released = self.rich_released();
         let mut renew_ids: Vec<_> = candidates
             .iter()
             .flatten()
             .zip(checked)
-            .filter_map(|((id, _), version)| {
+            .filter_map(|((id, _, purpose), version)| {
                 version
-                    .filter(|version| version.takes_rendition)
+                    .filter(|version| purpose_offered(*purpose, version, rich_released))
                     .map(|_| *id)
             })
             .collect();
@@ -158,7 +159,7 @@ impl PreviewGrants {
         Ok(candidates
             .into_iter()
             .map(|slot| match slot {
-                Some((id, _)) if renewed.contains(&id) => RenewItem::Renewed(expires_utc),
+                Some((id, ..)) if renewed.contains(&id) => RenewItem::Renewed(expires_utc),
                 _ => RenewItem::Refused,
             })
             .collect())
@@ -214,6 +215,11 @@ impl PreviewGrants {
             .ok_or_else(|| anyhow::anyhow!("previews.grant_key is not set").into())
     }
 
+    fn rich_released(&self) -> bool {
+        let released = &self.library.settings().released;
+        released.contains(RICH_PREVIEWS_SURFACE)
+    }
+
     async fn insert_grants(
         &self,
         ids: CallerIds,
@@ -223,7 +229,7 @@ impl PreviewGrants {
             kind: ScopeKind::Account,
             id: ids.account_id,
         }];
-        for (version, _) in slots.iter().flatten() {
+        for (version, ..) in slots.iter().flatten() {
             scopes.extend(version_scopes(version));
         }
         let now = self.clock.now();
@@ -335,12 +341,13 @@ impl<'a> From<&'a Model> for GrantFields<'a> {
     }
 }
 
-type IssueSlot = Result<(PreviewVersion, FilePreview), GrantRefusal>;
-type SettledGrant = Result<(Uuid, Uuid, FilePreview), GrantRefusal>;
+type IssueSlot = Result<(PreviewVersion, GrantPurpose, FilePreview), GrantRefusal>;
+type SettledGrant = Result<(Uuid, Uuid, GrantPurpose, FilePreview), GrantRefusal>;
 
 fn initial_issue_slots(
     items: &[GrantRequest],
     versions: Vec<Option<PreviewVersion>>,
+    rich_released: bool,
 ) -> Result<Vec<IssueSlot>, PreviewError> {
     let mut slots = Vec::with_capacity(items.len());
     for (item, version) in items.iter().zip(versions) {
@@ -348,7 +355,7 @@ fn initial_issue_slots(
             slots.push(Err(GrantRefusal::NotFound));
             continue;
         };
-        if item.purpose != GrantPurpose::Rendition || !version.takes_rendition {
+        if !purpose_offered(item.purpose, &version, rich_released) {
             slots.push(Err(GrantRefusal::PurposeNotOffered));
             continue;
         }
@@ -356,9 +363,18 @@ fn initial_issue_slots(
             .preview
             .take()
             .ok_or_else(|| anyhow::anyhow!("missing preview state"))?;
-        slots.push(Ok((version, preview)));
+        slots.push(Ok((version, item.purpose, preview)));
     }
     Ok(slots)
+}
+
+/// Whether an issue or a renewal may give `purpose` for the version.
+fn purpose_offered(purpose: GrantPurpose, version: &PreviewVersion, rich_released: bool) -> bool {
+    match purpose {
+        GrantPurpose::Frame | GrantPurpose::Tab => false,
+        GrantPurpose::Media => rich_released && version.takes_media,
+        GrantPurpose::Rendition => version.takes_rendition,
+    }
 }
 
 fn version_scopes(version: &PreviewVersion) -> [Scope; 5] {
@@ -387,12 +403,12 @@ fn build_grant_models(
     let mut results = Vec::with_capacity(slots.len());
     let mut models = Vec::new();
     for slot in slots {
-        let (version, preview) = match slot {
+        let (version, purpose, preview) = match slot {
             Err(refusal) => {
                 results.push(Err(refusal));
                 continue;
             }
-            Ok(pair) => pair,
+            Ok(slot) => slot,
         };
         if account_erased
             || version_scopes(&version)
@@ -413,12 +429,12 @@ fn build_grant_models(
             person_id: Set(ids.person_id),
             person_sign_in_id: Set(ids.person_sign_in_id),
             account_id: Set(ids.account_id),
-            purpose: Set(GrantPurpose::Rendition.name().to_owned()),
+            purpose: Set(purpose.name().to_owned()),
             created_at: Set(now),
             updated_at: Set(now),
             expires_at: Set(expires),
         });
-        results.push(Ok((id, version.version_id, preview)));
+        results.push(Ok((id, version.version_id, purpose, preview)));
     }
     (results, models)
 }
@@ -428,20 +444,18 @@ fn matching_candidates(
     ids: CallerIds,
     parsed: &[Option<(Uuid, [u8; 32])>],
     rows: &HashMap<Uuid, Model>,
-) -> Vec<Option<(Uuid, Uuid)>> {
+) -> Vec<Option<(Uuid, Uuid, GrantPurpose)>> {
     parsed
         .iter()
         .map(|entry| {
             let (id, mac) = (*entry)?;
             let row = rows.get(&id)?;
-            if row.person_id != ids.person_id
-                || row.person_sign_in_id != ids.person_sign_in_id
-                || row.purpose != GrantPurpose::Rendition.name()
-            {
+            if row.person_id != ids.person_id || row.person_sign_in_id != ids.person_sign_in_id {
                 return None;
             }
+            let purpose = GrantPurpose::parse(&row.purpose)?;
             keys.verify(&row.into(), &mac)
-                .then_some((id, row.version_id))
+                .then_some((id, row.version_id, purpose))
         })
         .collect()
 }

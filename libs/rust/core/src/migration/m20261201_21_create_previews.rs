@@ -230,7 +230,7 @@ fn attempt_constraints(table: &mut TableCreateStatement) {
             "render_job_rendition_size_check",
             Expr::col(RenditionSize).gte(0),
         ))
-        .check(("render_job_parts_check", Expr::col(Parts).gte(1)));
+        .check(("render_job_parts_check", Expr::col(Parts).gte(0)));
 }
 
 const RENDITION_KINDS: &[&str] = &[

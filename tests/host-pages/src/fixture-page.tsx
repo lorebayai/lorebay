@@ -84,6 +84,8 @@ export async function readFixturePage(
     );
   }
   if (!access.viewer) return <FixtureDirectory />;
+  // Stands for a Host's page that reads the API right after `gate` and handles no refusal.
+  if (query.bare === "1") await call(payload, {});
   const namespace = await pageNamespace();
   const discovery = await readDiscovery();
   const answer = await call(payload, {});

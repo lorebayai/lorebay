@@ -30,6 +30,19 @@ ROOT = HERE.parents[1]
 LABEL = "io.lorebay.deploy"
 VERSION_PATTERN = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?"
 EXCLUDED_JOURNEYS = {"org-rename.test.ts", "web-adapters.test.ts"}
+POOL_SIZE = 128
+JOURNEY_TIMERS = {
+    "claim_lease": "10s",
+    "quiet_early": "120s",
+    "quiet": "180s",
+    "request_reminder": "180s",
+    "lapse": "180s",
+    "digest": "60s",
+    "sign_in_unused": "300s",
+    "sign_in_disconnect": "600s",
+    "sign_in_retention": "600s",
+    "oauth_client_unused": "300s",
+}
 
 
 def require(condition, message):
@@ -64,7 +77,7 @@ class Suite:
         self.port = None
         self.stage = "configuration"
         self.password = secrets.token_urlsafe(24)
-        self.usernames = [f"person-{index}" for index in range(1, 49)]
+        self.usernames = [f"person-{index}" for index in range(1, POOL_SIZE + 1)]
         self.pool = list(self.usernames)
         self.secrets.append(self.password)
         self.domain = "deploy.lorebay.test"
@@ -871,12 +884,13 @@ class Suite:
             "python3",
             "-c",
             (
-                "import json; from pathlib import Path; "
+                "import json, sys; from pathlib import Path; "
                 "p = Path('/etc/lorebay/lorebayd.json'); "
                 "c = json.loads(p.read_text()); "
-                "c['timers'] = {'claim_lease': '10s'}; "
+                "c['timers'] = json.loads(sys.argv[1]); "
                 "p.write_text(json.dumps(c, indent=2) + '\\n')"
             ),
+            json.dumps(JOURNEY_TIMERS),
         )
         self.execute(name, "systemctl", "restart", "lorebay")
         self.ready()
@@ -886,14 +900,16 @@ class Suite:
         self.certificate_checks()
         self.native_persistence(name)
         config = json.loads(self.execute(name, "cat", "/etc/lorebay/lorebayd.json").stdout)
+        self.secrets.append(config["previews"]["grant_key"])
         require(
             re.fullmatch(r"[0-9a-f]{64}", config["identity"]["hash_key"]) is not None
+            and re.fullmatch(r"[0-9a-f]{64}", config["previews"]["grant_key"]) is not None
             and config["http"]["trusted_proxies"] == ["127.0.0.1/32"]
             and self.execute(name, "stat", "-c", "%U:%G %a", "/etc/lorebay/lorebayd.json").stdout.strip()
             == "root:lorebay 640"
             and self.execute(name, "stat", "-c", "%U:%G %a", "/etc/lorebay/web.env").stdout.strip()
             == "root:root 600",
-            "Native config must have a private hash key and trust loopback nginx",
+            "Native config must have private hash and preview grant keys and trust loopback nginx",
         )
         self.say("PASS native_config_preserves_private_hash_key_and_trusted_proxy")
         self.native_removal(name, base)
@@ -1297,16 +1313,19 @@ class Suite:
         (tls / "live").symlink_to("initial")
         config = json.loads((self.bundle / "deploy/docker/lorebayd.json").read_text())
         config["server_admins"] = self.server_admins
-        config["timers"] = {"claim_lease": "10s"}
+        config["timers"] = dict(JOURNEY_TIMERS)
         config_file = self.root / "lorebayd.json"
         config_file.write_text(json.dumps(config))
         config_file.chmod(0o644)
         actions_key = base64.b64encode(secrets.token_bytes(32)).decode()
         self.secrets.append(actions_key)
+        previews_grant_key = secrets.token_hex(32)
+        self.secrets.append(previews_grant_key)
         env = self.root / "compose.env"
         env.write_text(
             f"HASH_KEY={secrets.token_hex(32)}\nORG_SLUG=journeys\nORG_NAME=Journeys\n"
             f"ACTIONS_KEY={actions_key}\nDOMAIN={self.domain}\n"
+            f"PREVIEWS_GRANT_KEY={previews_grant_key}\n"
             f"HTTPS_PORT=127.0.0.1:{self.port}\nHTTPS_SUFFIX=\n"
             f"DATA_DIRECTORY={data}\nUSERS_FILE={self.compose_users}\n"
             f"CONFIG_FILE={config_file}\nCERTIFICATE_DIRECTORY={tls}\n"

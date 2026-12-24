@@ -46,6 +46,7 @@ import {
 import { collectNamespaces, resolveNamespace } from "./namespace";
 import { requestLocale } from "./request-locale";
 import {
+  acceptsSignIn,
   endedSignInAddress,
   sessionRefusalAddress,
   signInAddress,
@@ -210,7 +211,7 @@ async function authDocument(
   route: AccountDocumentRoute,
   query: URLSearchParams,
   request: NextRequest,
-  session: SessionState["kind"],
+  token: string | undefined,
 ) {
   const discovery = projectAccountDiscovery(
     await readProxyDiscovery(request.headers),
@@ -224,27 +225,32 @@ async function authDocument(
       challenge: discovery.capabilities.sign_in_methods.password,
     };
   if (route === "forgot_password") return { ...blocked, challenge: true };
-  if (
-    session !== "signed_out" ||
-    !signUpOffered(discovery, route === "setup_link")
-  )
-    return blocked;
+  if (!signUpOffered(discovery, route === "setup_link")) return blocked;
+  // A browser the server accepts leaves the sign-up page before it is drawn.
   if (route === "sign_up") return { ...blocked, challenge: true };
 
   const code = readSetupCode(query);
   if (!code) return blocked;
+  const proxy = {
+    headers: request.headers,
+    device: request.cookies.get(deviceCookie)?.value,
+  };
+  if (
+    token !== undefined &&
+    (await acceptsSignIn(() =>
+      readProxyWithSession(listNamespaces, { limit: 1 }, proxy, token),
+    ))
+  )
+    return blocked;
   // A signed-out setup read needs only the already checked release and its code.
-  const setup = await readProxySetupLink(
-    {
-      headers: request.headers,
-      device: request.cookies.get(deviceCookie)?.value,
+  const setup = await readProxySetupLink(proxy, code).then(
+    projectSetupLink,
+    (error: unknown) => {
+      const refused = refusedSetupLink(error);
+      if (refused) return refused;
+      throw error;
     },
-    code,
-  ).then(projectSetupLink, (error: unknown) => {
-    const refused = refusedSetupLink(error);
-    if (refused) return refused;
-    throw error;
-  });
+  );
   return { ...blocked, setup, challenge: setup.kind === "namespace" };
 }
 
@@ -430,12 +436,15 @@ export function createProxy(
       nonce && accountRoute
         ? session === "unreachable"
           ? "unavailable"
-          : await authDocument(accountRoute, query, request, session).catch(
-              (error: unknown) => {
-                if (error instanceof WebApiError) return "unavailable" as const;
-                throw error;
-              },
-            )
+          : await authDocument(
+              accountRoute,
+              query,
+              request,
+              verified?.accessToken,
+            ).catch((error: unknown) => {
+              if (error instanceof WebApiError) return "unavailable" as const;
+              throw error;
+            })
         : undefined;
     const provider =
       document !== "unavailable" && document?.challenge

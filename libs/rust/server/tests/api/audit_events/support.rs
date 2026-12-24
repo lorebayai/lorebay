@@ -110,6 +110,9 @@ pub async fn start_audited_server_with_tenants(tenants: Vec<NewTenant>) -> Audit
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     fixture.config.audit = true;
+    // Uploading .txt fixtures in audit tests should not run background preview jobs that append
+    // `file_version.preview_changed` audit entries mid-pagination.
+    fixture.config.release.insert("previews".into(), false);
     fixture.config.bases.web = Some(WEB_BASE.into());
     if !tenants.is_empty() {
         seed_tenants(&fixture, tenants).await.unwrap();

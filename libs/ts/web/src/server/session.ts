@@ -30,7 +30,11 @@ const readSession = cache(async () => {
   );
   const state = await host.session.read(values);
   if (state.kind === "unreachable") throw new AccountStoreUnreachable();
-  return state.kind === "signed_in" ? state : null;
+  if (state.kind !== "signed_in") return null;
+  // The proxy renews a token before it expires, so an expired one means the store didn't answer.
+  if (state.expiresAt.getTime() <= Date.now())
+    throw new AccountStoreUnreachable();
+  return state;
 });
 
 /** Reads the viewer without refreshing or changing the browser's cookies. */
@@ -71,6 +75,35 @@ export function endedSignInAddress(bases: Bases, path: string) {
   return address;
 }
 
+/** Whether the server's answer refuses the sign-in itself, not only what was asked. */
+export function refusesSignIn(error: unknown): boolean {
+  return (
+    error instanceof WebApiError &&
+    error.kind === "problem" &&
+    (error.status === 401 || error.code === "caller.account_stopped")
+  );
+}
+
+/** Whether the server accepts the sign-in that `read` sends; throws where it can't say. */
+export async function acceptsSignIn(
+  read: () => Promise<unknown>,
+): Promise<boolean> {
+  try {
+    await read();
+    return true;
+  } catch (error) {
+    if (refusesSignIn(error)) return false;
+    // A pending second step or a Host's rule refuses the read, not the sign-in.
+    if (
+      error instanceof WebApiError &&
+      error.kind === "problem" &&
+      (error.status === 402 || error.status === 403)
+    )
+      return true;
+    throw error;
+  }
+}
+
 /** Redirects on an account or session refusal that changes the page's entry. */
 export function endSessionOnRefusal(
   error: unknown,
@@ -90,6 +123,8 @@ export function sessionRefusalAddress(
   switch (error.code) {
     case "session.ended":
       return endedSignInAddress(bases, path);
+    // The server holds no account or session for the token, as after a restore from backup.
+    case "auth.unauthorized":
     case "caller.account_stopped":
       return signInAddress(bases, path, "sign_in");
     case "session.fresh_sign_in_required": {
