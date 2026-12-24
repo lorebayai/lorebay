@@ -69,7 +69,7 @@ address rate limit on password or hosted sign-in commit. Refresh tokens rotate:
 a 10 s retry on the token's own route returns the successor; later reuse on any
 refresh route ends the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins
 record `last_used_at` hourly and retain `ended_at` and `end_reason` (erasures
-delete them); device decisions write via `CreateCliSignIn`.
+delete them); writes: `CreateCliSignIn` (device), `DeleteCliSignIn` (by ID).
 OAuth exchange creates an unnamed connection with live per-account/tenant and hourly cross-tenant caps (`agent_sign_in_limit`: 25, `agent_sign_in_rate_limit`: 20).
 Verified-caller writes claim and replay `Idempotency-Key`. Sign-in and refresh
 check only its format; a sign-in failure report counts once per key in an hour.

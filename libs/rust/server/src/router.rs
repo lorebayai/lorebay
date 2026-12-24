@@ -132,6 +132,7 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "audit-events",
     "bulk-runs",
     "changes",
+    "cli-sign-ins",
     "feed",
     "figures",
     "files",
@@ -149,6 +150,7 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "since-you-looked",
     "spaces",
     "tasks",
+    "tokens",
 ];
 
 fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -> Router {

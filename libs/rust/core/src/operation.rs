@@ -2998,6 +2998,7 @@ pub enum WriteOperation {
     DeclineTask,
     DeleteAccount,
     DeleteAgentFile,
+    DeleteCliSignIn,
     DeleteComment,
     DeleteExpiredAuthorizationCodes,
     DeleteExpiredConsentHandOffs,
