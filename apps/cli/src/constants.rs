@@ -1,3 +1,4 @@
+pub(crate) const ACCESS_DENIED: &str = "access_denied";
 pub(crate) const AGENTS_DIR: &str = "agents";
 pub(crate) const AGENTS_FILE: &str = "agents.json";
 pub(crate) const AGENTS_LOCK: &str = "agents.lock";

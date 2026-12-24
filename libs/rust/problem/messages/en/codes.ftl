@@ -13,6 +13,8 @@ export-voided =
 
 caller-account-deleted =
     .title = Account deleted
+caller-account-stopped =
+    .title = Account stopped
 cli-sign-in-ended =
     .title = Sign-in ended
 session-ended =

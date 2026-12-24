@@ -53,6 +53,7 @@ caller-person-only = A person is required
 core-access-role-not-allowed = The space role does not allow this operation
 core-agent-not-named = Choose an agent with get_session_start, then pass its agent_id and your session_id on this call.
 core-caller-account-deleted = This account was deleted.
+core-caller-account-stopped = This account was stopped on this server.
 core-caller-browser-only-request-pick = Open this request in a browser to hold or undo a pick.
 core-not-found-other-namespace = This tool is connected to { $own } only.
 request-invalid-query-ambiguous-request = More than one space has a request with this key. Open it by space or request ID.

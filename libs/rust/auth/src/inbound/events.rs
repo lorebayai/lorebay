@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{AccountInbound, InboundError};
 use crate::domain::account::account_scoped_record;
-use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::account_deletion::refuse_inactive_account;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::repository::account::AccountRepository;
 
@@ -68,7 +68,7 @@ impl AccountInbound {
             .lock_key_share(account_id)
             .await?
             .ok_or(InboundError::NotFound)?;
-        refuse_deleted_account(transaction, account_id).await?;
+        refuse_inactive_account(transaction, account_id).await?;
 
         let mut metadata = Map::new();
         let kind = match event.event {

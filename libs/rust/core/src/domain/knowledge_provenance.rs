@@ -6,7 +6,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::agent_names;
+use super::agent_names::{agent_names, agent_names_for_caller};
 use super::people::people_names;
 use super::person_request_list::{own_party_approval_mark, person};
 use super::request_relays::relay_channel;
@@ -100,12 +100,13 @@ pub(super) async fn read_audience(
 /// Names who wrote and approved each version, in the order given, for entries of one space.
 pub(super) async fn read_provenance(
     (state, handle): (&LibraryState, OperationHandle<'_>),
-    tenant: &str,
+    caller: &Caller,
     (space, audience): (Uuid, RequestAudience),
     sources: &[ProvenanceSource],
 ) -> anyhow::Result<Vec<KnowledgeProvenance>> {
     let transaction = handle.transaction();
-    let lookups = read_lookups(transaction, tenant, space, sources).await?;
+    let tenant = caller.tenant_id.as_str();
+    let lookups = read_lookups(transaction, caller, space, sources).await?;
     let mut read = sources
         .iter()
         .map(|source| lookups.provenance(source))
@@ -130,6 +131,7 @@ struct Lookups {
     relays: Vec<space_request_relay::Model>,
     people: HashMap<String, String>,
     agents: HashMap<Uuid, String>,
+    bare_agents: HashMap<Uuid, String>,
 }
 
 impl Lookups {
@@ -244,7 +246,7 @@ impl Lookups {
 
     fn channel(&self, source: &ProvenanceSource, request: &request::Model) -> Option<String> {
         if let Some(relay) = self.relay(source) {
-            let agent = self.agents.get(&relay.agent_id);
+            let agent = self.bare_agents.get(&relay.agent_id);
             return Some(relay_channel(
                 relay,
                 agent.map_or("an agent", String::as_str),
@@ -274,10 +276,11 @@ fn mark_slot(agent: &mut KnowledgeWriterAgent) -> MarkSlot<'_> {
 
 async fn read_lookups(
     transaction: &DatabaseTransaction,
-    tenant: &str,
+    caller: &Caller,
     space: Uuid,
     sources: &[ProvenanceSource],
 ) -> anyhow::Result<Lookups> {
+    let tenant = caller.tenant_id.as_str();
     let decided = sources.iter().filter_map(|source| {
         let request = source.request_id?;
         Some((request, (source.knowledge_id, source.version)))
@@ -307,13 +310,19 @@ async fn read_lookups(
     let people = Vec::from_iter(people);
     let by_an_agent = proposals.iter().any(|row| row.requester_agent_id.is_some());
     let agents = if by_an_agent || !relays.is_empty() {
-        agent_names(transaction, &[space]).await?
+        agent_names_for_caller(transaction, &[space], caller).await?
     } else {
         HashMap::new()
+    };
+    let bare_agents = if caller.is_agent() && !relays.is_empty() {
+        agent_names(transaction, &[space]).await?
+    } else {
+        agents.clone()
     };
     Ok(Lookups {
         people: people_names(transaction, tenant, &people).await?,
         agents,
+        bare_agents,
         requests,
         proposals,
         relays,

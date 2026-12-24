@@ -11,7 +11,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_links::LinkAddress;
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::{agent_name, agent_names_for_caller, agent_names_for_reader};
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key, parse_key};
 use super::people::people_names;
@@ -224,7 +224,7 @@ pub async fn read_verified_item(
                     .ok_or(TaskError::VerifiedItemNotFound)?;
                 let loaded = load_verified_for_results(
                     tx,
-                    &caller.tenant_id,
+                    (&caller.tenant_id, Some(caller)),
                     task.space_id,
                     from_ref(&result_row),
                     None,
@@ -327,7 +327,7 @@ pub(super) async fn insert_verified_items(
 
 pub(super) async fn load_verified_for_results<C: ConnectionTrait>(
     connection: &C,
-    tenant_id: &str,
+    (tenant_id, reader): (&str, Option<&Caller>),
     space_id: Uuid,
     results: &[result::Model],
     preloaded_agents: Option<&HashMap<Uuid, String>>,
@@ -351,7 +351,7 @@ pub(super) async fn load_verified_for_results<C: ConnectionTrait>(
     let agents = match preloaded_agents {
         Some(map) => map,
         None => {
-            owned_agents = agent_names(connection, &[space_id]).await?;
+            owned_agents = agent_names_for_reader(connection, &[space_id], reader).await?;
             &owned_agents
         }
     };
@@ -443,7 +443,7 @@ async fn record_verified_outcome(
     let key = format_key(KeyKind::Task, task.number);
     let (result_row, item_row, all_items, outcome_rows) =
         load_target_item(write.transaction(), task, &key, item_key, input.version).await?;
-    let agents = agent_names(write.transaction(), &[task.space_id]).await?;
+    let agents = agent_names_for_caller(write.transaction(), &[task.space_id], caller).await?;
     let people = load_verify_people(write.transaction(), caller, &outcome_rows).await?;
     let existing_for_item: Vec<&outcome::Model> = outcome_rows
         .iter()

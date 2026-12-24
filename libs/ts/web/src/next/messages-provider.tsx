@@ -10,16 +10,19 @@ type AreaCatalogs = Record<"ui" | "web", Record<string, unknown>>;
 
 function Catalogs({
   locale,
+  timeZone,
   messages,
   children,
 }: {
   locale: string;
+  timeZone?: string;
   messages: Messages;
   children: ReactNode;
 }) {
   return (
     <NextIntlClientProvider
       locale={locale}
+      timeZone={timeZone}
       messages={messages}
       onError={reportMessageError}
       getMessageFallback={noMessage}
@@ -31,10 +34,12 @@ function Catalogs({
 
 export function MessagesProvider({
   locale,
+  timeZone,
   messages,
   children,
 }: {
   locale: string;
+  timeZone?: string;
   messages: Messages;
   children: ReactNode;
 }) {
@@ -42,7 +47,7 @@ export function MessagesProvider({
   const [held, setHeld] = useState({ locale, messages });
   if (held.locale !== locale) setHeld({ locale, messages });
   return (
-    <Catalogs locale={held.locale} messages={held.messages}>
+    <Catalogs locale={held.locale} timeZone={timeZone} messages={held.messages}>
       {children}
     </Catalogs>
   );
