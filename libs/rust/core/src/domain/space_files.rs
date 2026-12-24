@@ -12,7 +12,7 @@ use super::agent_file_stores::{
     file_scopes, read_file_detail, read_file_text, version_scopes, version_tombstone,
 };
 use super::agent_files::{file_agent, link_person_names, path_file};
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::{agent_name, agent_names_for_caller};
 use super::file_scan::classify_file_kind;
 use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key};
@@ -285,7 +285,7 @@ pub(super) async fn space_file_at(
 pub(super) async fn file_detail(
     state: &LibraryState,
     tx: &DatabaseTransaction,
-    tenant_id: &str,
+    caller: &Caller,
     file: space_agent_file::Model,
     version: Option<&space_agent_file_version::Model>,
 ) -> Result<AgentFileDetail, AgentFileError> {
@@ -296,8 +296,8 @@ pub(super) async fn file_detail(
         .by_id(&file.task_id.to_string())
         .await?
         .ok_or(AgentFileError::NotFound)?;
-    let people = link_person_names(tx, tenant_id, from_ref(&file)).await?;
-    let names = agent_names(tx, &[task.space_id]).await?;
+    let people = link_person_names(tx, &caller.tenant_id, from_ref(&file)).await?;
+    let names = agent_names_for_caller(tx, &[task.space_id], caller).await?;
     let turned_down = TurnedDown::load(tx, from_ref(&file)).await?;
     let id = file.id;
     let shown = file_agent(version.map_or(file.agent_id, |row| row.agent_id))?;
@@ -541,7 +541,8 @@ async fn list_task_file_page(
             file.id,
         )
     });
-    let names = agent_names(handle.transaction(), &[authorized.space.id]).await?;
+    let names =
+        agent_names_for_caller(handle.transaction(), &[authorized.space.id], caller).await?;
     let people = link_person_names(handle.transaction(), &caller.tenant_id, &files).await?;
     let versions = FileVisibility::load(handle.transaction(), &files).await?;
     let turned_down = TurnedDown::load(handle.transaction(), &files).await?;
@@ -626,7 +627,8 @@ async fn list_file_page(
         .into_iter()
         .map(|task| (task.id, task))
         .collect();
-    let names = agent_names(handle.transaction(), &[authorized.space.id]).await?;
+    let names =
+        agent_names_for_caller(handle.transaction(), &[authorized.space.id], caller).await?;
     let people = link_person_names(handle.transaction(), &caller.tenant_id, &files).await?;
     let versions = FileVisibility::load(handle.transaction(), &files).await?;
     let turned_down = TurnedDown::load(handle.transaction(), &files).await?;

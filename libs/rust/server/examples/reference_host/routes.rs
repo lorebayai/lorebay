@@ -490,6 +490,7 @@ fn create_problem(error: CreateOrgError) -> AuthProblem {
         CreateOrgError::Tenant(error) => error.into(),
         CreateOrgError::Person(error) => person_problem(error),
         CreateOrgError::AccountDeleted => CallerError::AccountDeleted.into(),
+        CreateOrgError::AccountStopped => CallerError::AccountStopped.into(),
         CreateOrgError::NotFound => with_code(NOT_FOUND_GENERIC, error.to_string()),
         _ => server_internal().into(),
     }
@@ -505,6 +506,7 @@ fn add_problem(error: AddOrgPersonError) -> AuthProblem {
             problem(409, error.code(), error.to_string())
         }
         AddOrgPersonError::RoleNotAllowed { .. } => problem(403, error.code(), error.to_string()),
+        AddOrgPersonError::AccountStopped => CallerError::AccountStopped.into(),
         AddOrgPersonError::NotFound | AddOrgPersonError::AccountDeleted => {
             with_code(NOT_FOUND_GENERIC, error.to_string())
         }

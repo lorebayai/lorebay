@@ -35,6 +35,7 @@ export default getRequestConfig(async () => {
   const locale = picked && offered.includes(picked) ? picked : "en";
   return {
     locale,
+    timeZone: "UTC",
     messages: {
       ...(await hostMessages(locale)),
       brand: host.brand.name,

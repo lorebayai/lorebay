@@ -17,11 +17,18 @@ function pick(
 }
 
 /** Sends the browser the base areas and the Host's own messages; the root layout draws it. */
-export async function BaseMessages({ children }: { children: ReactNode }) {
+export async function BaseMessages({
+  timeZone = "UTC",
+  children,
+}: {
+  timeZone?: string;
+  children: ReactNode;
+}) {
   const [locale, all] = await Promise.all([getLocale(), getMessages()]);
   return (
     <MessagesProvider
       locale={locale}
+      timeZone={timeZone}
       messages={{
         ...all,
         ui: pick(all.ui, baseAreas.ui),

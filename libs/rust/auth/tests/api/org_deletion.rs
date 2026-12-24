@@ -7,12 +7,13 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AuthState, DeletionCounts, OrgPersonChange, OrgRole, TenantDeletionError, VerifiedCaller,
-    change_org_person_in, delete_org_tenant_in_write, preview_delete_tenant,
+    change_account_stop, change_org_person_in, delete_org_tenant, delete_org_tenant_in_write,
+    preview_delete_tenant,
 };
 use lorebay_core::{
-    AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, ChangeConsumer,
-    Entitlements, EntitlementsCapabilities, Event, FreedBytes, KnowledgeTarget, Limit,
-    LimitSubject, LinkAddress, NewAgentFileLink, NewSpace, Preview, Refusal, RefusalKind,
+    AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy,
+    ChangeConsumer, Entitlements, EntitlementsCapabilities, Event, FreedBytes, KnowledgeTarget,
+    Limit, LimitSubject, LinkAddress, NewAgentFileLink, NewSpace, Preview, Refusal, RefusalKind,
     SpaceRole, StorageOrigin, StoreAsk, TaskTarget, TenantError, VersionedKnowledgeTarget,
     WriteAsk, WriteOperation, WriteSubject, add_space_member, create_space_as_owner, create_task,
     delete_knowledge_entry, get_space_join_prompt, link_agent_file, read_namespace, remove_person,
@@ -255,6 +256,32 @@ async fn delete_org_rolls_back_with_host_rows_when_host_write_fails() -> Result<
         }
         delete_with_row(&state, &alice).await?;
         assert_eq!(host_row_count(&state).await?, 1);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn org_deletion_refuses_a_stopped_account() -> Result<()> {
+    with_database(async |db| {
+        let (_, state, _, _) = setup(db, &["alice"]).await?;
+        let cli = cli_sign_in(&state, "alice").await?;
+        let owner = caller(&state, token(&cli)?).await?;
+        let account = owner.account_id.as_deref().context("account")?.parse()?;
+        state
+            .library
+            .run_write(async |w| change_account_stop(w, account, true).await)
+            .await?;
+        let refused = delete_org_tenant(&state, Some(&owner), &owner.tenant_id).await;
+        assert!(
+            matches!(
+                refused,
+                Err(TenantDeletionError::Tenant(TenantError::Caller(
+                    CallerError::AccountStopped
+                )))
+            ),
+            "{refused:?}"
+        );
         Ok(())
     })
     .await

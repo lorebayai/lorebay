@@ -113,10 +113,7 @@ impl Debug for AuthState {
 pub fn state(parts: &Parts) -> Result<AuthState> {
     let config = parts.get::<Config>().context("missing auth Config")?;
     let identity = parts.get::<Arc<Identity>>().context("missing Identity")?;
-    let database_account_library = identity
-        .database_accounts
-        .as_ref()
-        .and_then(|_| parts.get::<Arc<LibraryState>>());
+    let database_account_library = parts.get::<Arc<LibraryState>>();
     Ok(AuthState::builder()
         .org_tenant(parts.get::<OrgTenant>().context("missing OrgTenant")?)
         .database(parts.get::<Database>().context("missing Database")?)

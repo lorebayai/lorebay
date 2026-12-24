@@ -8,15 +8,15 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountEmailLookup as AuthEmailLookup, AccountEmailRead as AuthEmailRead,
     AccountEmailState as AuthEmailState, account_email_states_in, account_languages_in,
-    account_time_zones_in, agent_names_in, agent_vendor_names_in, deleting_accounts_in,
-    notification_accounts_in, notification_tenant_links_in, person_identities_in,
-    personal_namespaces_in, personal_tenants_in, previous_account_addresses_in, sign_in_names_in,
+    account_time_zones_in, agent_names_in, deleting_accounts_in, notification_accounts_in,
+    notification_tenant_links_in, person_identities_in, personal_namespaces_in,
+    personal_tenants_in, previous_account_addresses_in, sign_in_names_in,
 };
 use lorebay_core::{
     Caller, CallerPolicy, FactsReader, IdenticalQuestionAsk, NotificationObjectKind,
     NotificationReadCandidate, NotificationReadDecision, RequestNotificationFacts,
     RequestNotificationRead, TenantKind, active_tenant_links_in, identical_questions_in,
-    moment_facts, namespace_name, namespace_slugs_in, notification_names_in,
+    moment_facts, namespace_name, namespace_slugs_in, notification_names_in, qualified_agent_name,
     read_comment_notifications_in, read_notifications_in, request_notifications_in, space_paths_in,
 };
 use lorebay_database::{Database, begin_read};
@@ -391,22 +391,13 @@ async fn read_notifications_on<C: ConnectionTrait + Sync>(
         && let Some(person_id) = r.person_id
     {
         let relay_spaces = relaying_request_spaces(conn, r, &open).await?;
-        let agent_ids: Vec<_> = open
-            .values()
-            .filter_map(|facts| facts.asker_agent_id)
-            .collect();
-        let vendors = agent_vendor_names_in(conn, &agent_ids).await?;
         for (candidate_id, facts) in open {
             let Some(decision) = dec.remove(&candidate_id) else {
                 continue;
             };
-            if let Some(current) = map_request_current(
-                facts,
-                decision,
-                &extra,
-                &vendors,
-                (person_id, &relay_spaces),
-            ) {
+            if let Some(current) =
+                map_request_current(facts, decision, &extra, (person_id, &relay_spaces))
+            {
                 out.insert(candidate_id, current);
             }
         }
@@ -524,7 +515,6 @@ fn map_request_current(
     facts: RequestNotificationFacts,
     decision: NotificationReadDecision,
     extra: &BTreeMap<Uuid, String>,
-    vendors: &BTreeMap<Uuid, String>,
     (reader_person_id, relay_spaces): (Uuid, &HashSet<Uuid>),
 ) -> Option<CurrentNotification> {
     let NotificationReadDecision::Ready {
@@ -541,7 +531,7 @@ fn map_request_current(
         }
     }
     let asker_id = facts.asker_agent_id.unwrap_or(facts.asker_person_id);
-    let provenance = request_provenance(&facts, &names, vendors, reader_person_id)?;
+    let provenance = request_provenance(&facts, &names, reader_person_id)?;
     let link = Url::parse(&facts.link).ok()?;
     let request = RequestFacts {
         asker_id,
@@ -568,7 +558,6 @@ fn map_request_current(
 fn request_provenance(
     facts: &RequestNotificationFacts,
     names: &BTreeMap<Uuid, String>,
-    vendors: &BTreeMap<Uuid, String>,
     reader_person_id: Uuid,
 ) -> Option<String> {
     let Some(agent_id) = facts.asker_agent_id else {
@@ -576,15 +565,11 @@ fn request_provenance(
     };
     let agent = names.get(&agent_id)?;
     let sponsor = if facts.asker_person_id == reader_person_id {
-        "you".to_owned()
+        None
     } else {
-        names.get(&facts.asker_person_id)?.clone()
+        Some(names.get(&facts.asker_person_id)?.as_str())
     };
-    let asker = match vendors.get(&agent_id) {
-        Some(vendor) => format!("{agent} ({vendor})"),
-        None => agent.clone(),
-    };
-    Some(format!("{asker} for {sponsor}"))
+    Some(qualified_agent_name(agent, sponsor))
 }
 
 async fn moment_facts_on<C: ConnectionTrait + Sync>(

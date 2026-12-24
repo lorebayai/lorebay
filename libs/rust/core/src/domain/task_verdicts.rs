@@ -9,7 +9,7 @@ use serde_json::json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::{agent_name, agent_names, agent_names_for_reader};
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
@@ -1216,6 +1216,7 @@ pub(super) struct VerdictResultMeta {
 pub(super) struct VerdictRelayContext<'a> {
     pub row: &'a space_request_relay::Model,
     pub built: RequestRelay,
+    pub bare_name: String,
 }
 
 pub(super) async fn readable_duplicates(
@@ -1287,7 +1288,12 @@ pub(super) async fn build_verdicts_by_result(
     let agents = if space_ids.is_empty() {
         HashMap::new()
     } else {
+        agent_names_for_reader(transaction, &space_ids, caller).await?
+    };
+    let bare_agents = if caller.is_some_and(Caller::is_agent) && !space_ids.is_empty() {
         agent_names(transaction, &space_ids).await?
+    } else {
+        agents.clone()
     };
     let names = verdict_people_names(transaction, tenant, rows, &relays).await?;
     let tasks = readable_duplicates(state, transaction, caller, rows).await?;
@@ -1298,7 +1304,7 @@ pub(super) async fn build_verdicts_by_result(
             .ok_or_else(|| anyhow::anyhow!("Missing result metadata for verdict"))?;
         let relay = relays
             .get(&row.id)
-            .map(|relay| build_verdict_relay(relay, meta, &names, &agents))
+            .map(|relay| build_verdict_relay(relay, meta, &names, (&agents, &bare_agents)))
             .transpose()?;
         let result_id = row.task_result_id;
         let built = verdict_from_row(row, meta.version, &names, &tasks, relay)?;
@@ -1333,16 +1339,17 @@ fn build_verdict_relay<'a>(
     relay: &'a space_request_relay::Model,
     meta: &VerdictResultMeta,
     names: &HashMap<String, String>,
-    agents: &HashMap<Uuid, String>,
+    (agents, bare_agents): (&HashMap<Uuid, String>, &HashMap<Uuid, String>),
 ) -> Result<VerdictRelayContext<'a>, DbErr> {
     let name = agent_name(agents, relay.agent_id)?;
+    let bare_name = agent_name(bare_agents, relay.agent_id)?;
     let sponsor_id = relay.person_id.to_string();
     let sponsor_name = names
         .get(&sponsor_id)
         .cloned()
         .ok_or_else(|| DbErr::Type("Missing relay sponsor name".into()))?;
     let attribution = (meta.agent_id == relay.agent_id)
-        .then(|| format!("relayed by {name}, which made {}", meta.task_key));
+        .then(|| format!("relayed by {bare_name}, which made {}", meta.task_key));
     let built = build_request_relay(
         relay,
         name,
@@ -1353,7 +1360,11 @@ fn build_verdict_relay<'a>(
         None,
         attribution,
     );
-    Ok(VerdictRelayContext { row: relay, built })
+    Ok(VerdictRelayContext {
+        row: relay,
+        built,
+        bare_name,
+    })
 }
 
 fn verdict_person(
@@ -1401,7 +1412,7 @@ pub(super) fn verdict_from_row(
                 None,
             )
         },
-        |relay| relay_channel(relay.row, &relay.built.agent.name),
+        |relay| relay_channel(relay.row, &relay.bare_name),
     );
     let voided_by = relay
         .as_ref()

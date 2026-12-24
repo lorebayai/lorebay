@@ -82,7 +82,7 @@ pub async fn list_knowledge_versions(
                 let sources: Vec<_> = rows.iter().map(|row| row_source(entry.id, row)).collect();
                 let provenance = read_provenance(
                     (state, handle),
-                    &caller.tenant_id,
+                    caller,
                     (entry.space_id, audience),
                     &sources,
                 )

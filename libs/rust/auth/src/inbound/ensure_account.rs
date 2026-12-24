@@ -10,7 +10,7 @@ use crate::begin_org_write;
 use crate::domain::account::{
     NewAccountRow, PersonalAccountIds, account_scoped_record, write_personal_account,
 };
-use crate::domain::account_deletion::{refuse_deleted_account, refuse_deleted_identity};
+use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
 use crate::domain::primary_key;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, account_identity};
@@ -26,7 +26,7 @@ impl AccountInbound {
         let read = database.connection().begin().await?;
         let existing = account_id_for(&read, &outside).await?;
         if let Some(account_id) = existing {
-            refuse_deleted_account(&read, account_id).await?;
+            refuse_inactive_account(&read, account_id).await?;
         }
         read.commit().await?;
         if let Some(account_id) = existing {
@@ -57,7 +57,7 @@ impl AccountInbound {
             && holder.email_key.as_deref() == Some(key.as_str())
             && holder.email_verified_at.is_some()
         {
-            refuse_deleted_account(&transaction, holder.id).await?;
+            refuse_inactive_account(&transaction, holder.id).await?;
             let now = DateTime::<Utc>::from(self.state.clock.now()).fixed_offset();
             link_identity(&transaction, outside, holder.id, now).await?;
             database.commit_write(transaction).await?;
@@ -211,7 +211,7 @@ async fn lock_active_account(
         .lock_key_share(account_id)
         .await?
         .ok_or(InboundError::AccountDeleted)?;
-    refuse_deleted_account(transaction, account_id).await?;
+    refuse_inactive_account(transaction, account_id).await?;
     Ok(account)
 }
 

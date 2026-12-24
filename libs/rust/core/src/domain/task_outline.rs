@@ -5,7 +5,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use self::records::Records;
-use super::agent_names::agent_names;
+use super::agent_names::agent_names_for_caller;
 use super::key::{KeyKind, format_key};
 use super::live::can_read_live_task;
 use super::stored::wire_time;
@@ -337,7 +337,12 @@ impl OutlineRead<'_> {
             .map(|key| (key.3, *key))
             .collect::<HashMap<_, _>>();
         if !checkpoints.is_empty() {
-            let names = agent_names(self.handle.transaction(), &[self.task.space_id]).await?;
+            let names = agent_names_for_caller(
+                self.handle.transaction(),
+                &[self.task.space_id],
+                self.caller,
+            )
+            .await?;
             for row in self
                 .repo()
                 .checkpoints(checkpoints.keys().copied().collect())

@@ -414,10 +414,12 @@ async fn call_get_agent_file_url_returns_address_that_serves_file() {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.bytes().await.unwrap(), "Download bytes\0");
     }
-    assert_eq!(
-        read_task(&server, &reader, &task).await,
-        with_millis(before.clone())
-    );
+    let mut expected = with_millis(before.clone());
+    expected["agent_name"] = json!("alice's Research agent");
+    expected["holder"] = json!("alice's Research agent");
+    expected["state_changed_agent_name"] = json!("alice's Research agent");
+    expected["files"][0]["agent_name"] = json!("alice's Research agent");
+    assert_eq!(read_task(&server, &reader, &task).await, expected);
     assert_eq!(tasks::read(&server, &person, &task_key(1)).await, before);
     server.stop().await;
 }
