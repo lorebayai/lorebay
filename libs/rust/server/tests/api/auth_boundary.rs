@@ -96,6 +96,7 @@ async fn person_bearer_resolves_bound_tenant_when_org_handle_is_unset() {
         parts.insert(auth.database.connection().clone());
         parts.insert(auth.clock.clone());
         parts.insert(auth.agent_timers.clone());
+        parts.insert(auth.settings.clone());
         parts.insert(auth.bases.clone());
         let org_tenant = OrgTenant::default();
         auth.identity = Arc::new(
@@ -170,6 +171,7 @@ async fn with_account_store(
     parts.insert(auth.database.clone());
     parts.insert(auth.clock.clone());
     parts.insert(auth.agent_timers.clone());
+    parts.insert(auth.settings.clone());
     let mut rebuilt = auth.clone();
     rebuilt.identity = Arc::new(
         Identity::new(
@@ -879,6 +881,7 @@ async fn sync_people_adds_org_person_at_next_start_when_stopped_between_writes()
         parts.insert(auth.database.connection().clone());
         parts.insert(auth.clock.clone());
         parts.insert(auth.agent_timers.clone());
+        parts.insert(auth.settings.clone());
         parts.insert(auth.bases.clone());
         parts.insert(auth.token_verifier.clone());
         let caller = caller_resolver(&parts, WEB_API_SURFACE)?;
@@ -2036,6 +2039,7 @@ pub(super) async fn caller_parts(
     parts.insert(auth.database.connection().clone());
     parts.insert(auth.clock.clone());
     parts.insert(auth.agent_timers.clone());
+    parts.insert(auth.settings.clone());
     parts.insert(auth.bases.clone());
     parts.insert(Arc::new(
         Identity::new(&auth.config, auth.bases.api.as_str(), &parts, tenant).await?,
