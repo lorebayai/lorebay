@@ -4,7 +4,7 @@ use utoipa::openapi::OpenApi as Document;
 
 use super::{
     accounts, agents, authorization, bot_checks, cli_steps, device_sign_in, people, person_sign_in,
-    sessions, setup_links, sign_in_attempts, username, users,
+    sessions, setup_links, sign_in_attempts, step_ups, username, users,
 };
 use crate::me::{self, namespaces};
 
@@ -59,6 +59,7 @@ use crate::me::{self, namespaces};
         authorization::get_hand_off_request,
         authorization::get_link,
         authorization::create_sign_in,
+        step_ups::create,
     ),
     components(schemas(
         people::RemovePersonRequest,

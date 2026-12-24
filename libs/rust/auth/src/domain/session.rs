@@ -112,6 +112,8 @@ pub(crate) struct PasswordSessionInput<'a> {
     pub login: String,
     pub password: Secret<String>,
     pub fresh_challenge: Option<Secret<&'a str>>,
+    #[builder(default = None)]
+    pub request_link: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -190,7 +192,14 @@ pub(crate) async fn create_password_session(
     let outcome = match require_same_password(state, &transaction, account_id, checked).await {
         Ok(()) => {
             let challenge = input.fresh_challenge.as_ref();
-            write_session_and_device(state, &transaction, account_id, &device, challenge).await
+            write_session_and_device(
+                state,
+                &transaction,
+                account_id,
+                &device,
+                (challenge, input.request_link),
+            )
+            .await
         }
         Err(error) => Err(error),
     }
@@ -223,7 +232,7 @@ pub(crate) async fn reset_address_limit(
 
 /// Refuses a sign-in whose password changed since its check: that change's sign-outs missed it.
 /// A login can move to another account, so the account ID must match too.
-async fn require_same_password(
+pub(crate) async fn require_same_password(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account_id: Uuid,
@@ -266,7 +275,7 @@ pub(crate) async fn write_session_and_device(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
     headers: &DeviceHeaders<'_>,
-    challenge: Option<&Secret<&str>>,
+    (challenge, request_link): (Option<&Secret<&str>>, Option<&str>),
 ) -> Result<SessionCreated, SessionError> {
     let accounts = AccountRepository::builder().connection(transaction).build();
     let account = accounts
@@ -298,7 +307,7 @@ pub(crate) async fn write_session_and_device(
         account.id,
         device_hash,
         &created,
-        fresh_challenge,
+        (fresh_challenge, request_link),
     )
     .await?;
 
@@ -319,7 +328,7 @@ async fn insert_password_session(
     account_id: Uuid,
     device_hash: String,
     created: &SessionCreated,
-    fresh_challenge: Option<String>,
+    (fresh_challenge, request_link): (Option<String>, Option<&str>),
 ) -> Result<(), DbErr> {
     let signed_in_at = created.signed_in_at.0.fixed_offset();
     let last_used_at = stored_time(truncate_hour(signed_in_at.timestamp_millis()))?;
@@ -345,6 +354,7 @@ async fn insert_password_session(
             recovery_hash: Set(None),
             recovery_expires_at: Set(None),
             recovery_key: Set(None),
+            request_link: Set(request_link.map(str::to_owned)),
         })
         .await?;
     Ok(())
