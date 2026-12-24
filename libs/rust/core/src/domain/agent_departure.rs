@@ -30,10 +30,10 @@ use crate::entity::{
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
-    AgentApprovalRepository, DepartureSpaces, GoalPursuitRepository, GoalRepository,
-    KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, OutsideAsker,
-    PersonRepository, PersonRequestRepository, RequestHoldRepository, SpaceRepository,
-    TaskRepository,
+    AgentApprovalRepository, AgentFileVersionRepository, DepartureSpaces, GoalPursuitRepository,
+    GoalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
+    OutsideAsker, PersonRepository, PersonRequestRepository, RequestHoldRepository,
+    SpaceRepository, TaskRepository,
 };
 use crate::{
     AGENT_REMOVED, AgentIdentity, ArchivePreview, CallContext, CallOperation, CallTarget, Caller,
@@ -436,7 +436,15 @@ pub async fn end_agent_work(
     rows.open_work_spaces(write).await?;
     let mut departure = apply_departure(write, tenant, input, rows).await?;
     if disconnects(input) {
-        let asker = OutsideAsker::Agent(require_stored_id(&input.agent_id)?);
+        let agent = require_stored_id(&input.agent_id)?;
+        // A reconnect must find no open upload, or an old address would work again.
+        AgentFileVersionRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .expire_agent_stores(require_stored_id(tenant)?, agent, stored_time(input.now)?)
+            .await
+            .map_err(SpaceAccessError::from)?;
+        let asker = OutsideAsker::Agent(agent);
         let words = (input.cause.as_str(), Some(input.reason.as_str()));
         departure.requests += withdraw_outside_requests(write, tenant, asker, words).await?;
     }

@@ -32,7 +32,11 @@ import { routePath } from "../../routes";
 import { FrameWebBase } from "../../shell/app-frame";
 import { copyText } from "../../shell/copy-text";
 import { FrameContext } from "../../shell/frame-context";
-import { basedRouteHref } from "../../shell/route-navigation";
+import {
+  allowedRouteHref,
+  basedRouteHref,
+  connectToolAddress,
+} from "../../shell/route-navigation";
 import { useAppRefresh } from "../../shell/navigation";
 import { AgentView } from "../../views/agents/agent-view/agent-view";
 import { AgentPromptCopy } from "../../views/agents/join-prompt/join-view";
@@ -104,6 +108,8 @@ export default function AgentClient({
   preservedNamespace,
   detail,
   facts,
+  managedSpaceIds,
+  rejoinSpaceId,
   nowMs,
   timeZone,
   backHref: initialBackHref,
@@ -116,6 +122,8 @@ export default function AgentClient({
   preservedNamespace?: string;
   detail: AgentDetail;
   facts: AgentPageFacts;
+  managedSpaceIds: readonly string[];
+  rejoinSpaceId?: string;
   nowMs: number;
   timeZone: string | null;
   backHref?: string;
@@ -381,6 +389,20 @@ export default function AgentClient({
     [promptModal, requestPrompt, showReceipt],
   );
 
+  const released = frameContext?.frame.released ?? new Set<string>();
+  const navigation = {
+    released,
+    restrictedTo: frameContext?.frame.restrictedTo,
+    namespace: namespace.slug,
+    permissions: new Set(permissions),
+    spaces: frameContext?.frame.spaces,
+    onNavigate:
+      frameContext?.navigate ??
+      ((href: string) => {
+        router.push(href);
+      }),
+  };
+
   const mapped = agentDetail(detail, {
     nowMs,
     timeZone,
@@ -391,8 +413,25 @@ export default function AgentClient({
   });
 
   const canAct = mapped.isSponsor && detail.disconnected === null;
+  const agentsHref = allowedRouteHref(
+    webBase,
+    navigation,
+    basedRouteHref(webBase, "my_agents"),
+    "my_agents",
+  );
   const record = {
     ...mapped.record,
+    onReturn:
+      mapped.isSponsor &&
+      detail.disconnected !== null &&
+      rejoinSpaceId &&
+      agentsHref
+        ? () => {
+            window.location.assign(
+              connectToolAddress(agentsHref, namespace.slug, rejoinSpaceId),
+            );
+          }
+        : undefined,
     prompts: canAct
       ? [
           {
@@ -441,6 +480,24 @@ export default function AgentClient({
           void openOne({ id: detail.id, name: detail.name });
         }
       : undefined,
+    spaces: mapped.record.spaces.map((space) => {
+      const leads = mapped.isSponsor || managedSpaceIds.includes(space.id);
+      return detail.disconnected === null &&
+        (leads || permissions.includes("manage_agents"))
+        ? {
+            ...space,
+            onRemove: () => {
+              void openOne({
+                id: detail.id,
+                name: detail.name,
+                space,
+                // Anyone else who may remove the agent has to name its sponsor.
+                sponsor: leads ? undefined : detail.sponsor,
+              });
+            },
+          }
+        : space;
+    }),
     signIns: mapped.record.signIns.map((entry) => {
       const source = detail.sign_ins.find((signIn) => signIn.id === entry.id);
       if (!source || !canAct) return entry;
@@ -595,20 +652,6 @@ export default function AgentClient({
       },
     };
   }, [detail.name, formId, inputId, phone, promptModal, submitFormPrompt]);
-
-  const released = frameContext?.frame.released ?? new Set<string>();
-  const navigation = {
-    released,
-    restrictedTo: frameContext?.frame.restrictedTo,
-    namespace: namespace.slug,
-    permissions: new Set(permissions),
-    spaces: frameContext?.frame.spaces,
-    onNavigate:
-      frameContext?.navigate ??
-      ((href: string) => {
-        router.push(href);
-      }),
-  };
 
   return (
     <AgentView

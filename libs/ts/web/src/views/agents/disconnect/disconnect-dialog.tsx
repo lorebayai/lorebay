@@ -287,7 +287,9 @@ function DisconnectConfirmation({
       variant="counted-effects"
       confirmDisabled={offline || dialog.blocked}
       confirmLoading={dialog.phase === "saving" || undefined}
-      confirmLoadingLabel="Disconnecting…"
+      confirmLoadingLabel={
+        subject.kind === "space" ? "Removing…" : "Disconnecting…"
+      }
       presentation={phone ? "sheet" : "dialog"}
       title={title}
       cancelLabel={endsTool ? "Keep it" : `Keep ${name}`}
