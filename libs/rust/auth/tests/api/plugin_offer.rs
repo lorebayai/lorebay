@@ -2,8 +2,11 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
+use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_auth::AuthState;
 use lorebay_core::SpaceJoinPrompt;
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 
 use super::helpers::{
@@ -78,6 +81,63 @@ async fn join_space_suggests_no_plugin_beside_second_organization() -> Result<()
 }
 
 #[tokio::test]
+async fn join_space_suggests_plugin_when_earlier_sign_in_is_past_retention() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let earlier = claude_code(&auth, &alice).await?;
+        let sid = token_sid(&earlier)?;
+        auth_json(
+            &auth,
+            (
+                Method::POST,
+                &format!("/namespaces/org-a/sign-ins/{sid}/disconnect"),
+            ),
+            json!({"confirm":true}),
+            Some(token(&alice)?),
+            StatusCode::OK,
+        )
+        .await?;
+        harness
+            .clock
+            .set(auth.clock.now() + auth.agent_timers.retention + Duration::from_secs(1));
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = claude_code(&auth, &alice).await?;
+
+        let joined = join_team(&auth, &tool, &prompt).await?;
+
+        assert!(joined["plugin_suggestion"].is_object(), "{joined}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn join_space_suggests_plugin_beside_expired_second_organization() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let (first, other) = (past_org_id(1), past_org_id(2));
+        harness.create_org(first, "org-a").await?;
+        harness.create_org(other, "org-b").await?;
+        let (auth, _) = harness.apply_org(first, "org-a", &["alice"]).await?;
+        let (elsewhere, _) = harness.apply_org(other, "org-b", &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = claude_code(&auth, &alice).await?;
+        harness.clock.set(auth.clock.now() + Duration::from_secs(1));
+        let second = claude_code(&elsewhere, &cli_sign_in(&elsewhere, "alice").await?).await?;
+        expire_sign_in(&auth, &second).await?;
+
+        let joined = join_team(&auth, &tool, &prompt).await?;
+
+        assert!(joined["plugin_suggestion"].is_object(), "{joined}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn get_sign_in_holds_plugin_request_for_sponsor_alone() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, _) = agent_org(db, &["alice", "bob"]).await?;
@@ -128,6 +188,23 @@ async fn plugin_request_is_withdrawn_once_plugin_asks_to_renew_claims() -> Resul
         Ok(())
     })
     .await
+}
+
+// Waiting out the refresh lifetime would expire the first organization's sign-in too.
+async fn expire_sign_in(auth: &AuthState, tool: &Value) -> Result<()> {
+    let passed = (DateTime::<Utc>::from(auth.clock.now()) - TimeDelta::seconds(1)).fixed_offset();
+    let transaction = auth.database.begin_write().await?;
+    transaction
+        .execute(
+            &Query::update()
+                .table(Alias::new("agent_sign_in"))
+                .value(Alias::new("refresh_expires_at"), Expr::value(passed))
+                .and_where(Expr::col(Alias::new("id")).eq(token_sid(tool)?))
+                .to_owned(),
+        )
+        .await?;
+    auth.database.commit_write(transaction).await?;
+    Ok(())
 }
 
 async fn claude_code(auth: &AuthState, person: &Value) -> Result<Value> {

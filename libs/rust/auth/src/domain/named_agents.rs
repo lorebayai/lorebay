@@ -234,6 +234,10 @@ impl From<DeliveryError> for NamedAgentError {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NamedJoin {
+    /// This join gave the sign-in its first agent.
+    #[builder(default = false)]
+    #[serde(skip)]
+    pub first_agent: bool,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
@@ -517,24 +521,7 @@ pub async fn join_space(
         session,
     } = input;
     validate_session_key(session.as_deref())?;
-    let (name, inferred) = match name {
-        Some(name) => (name, None),
-        None if rename_of.is_some() => {
-            return Err(NamedAgentError::InvalidName(
-                "Send the new name with rename_of.".into(),
-            ));
-        }
-        None if new_agent => {
-            return Err(NamedAgentError::InvalidName(
-                "Send the new agent's name with new_agent.".into(),
-            ));
-        }
-        None => {
-            let agent = carried_join_agent(state, caller).await?;
-            (agent.name.clone(), Some(agent))
-        }
-    };
-    validate_agent_name(&name).map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
+    let (name, inferred) = join_name(state, caller, (name, rename_of.is_some(), new_agent)).await?;
     let (notice, established) = departure_for_join(
         state,
         caller,
@@ -568,6 +555,33 @@ pub async fn join_space(
     answer.plugin_suggestion = plugin_offer::suggestion_for(state, &answer, suggestion_due);
     answer.notice = join_notice(&mut answer, notice);
     Ok(answer)
+}
+
+/// The name a join gives, or the carried agent's where it gives none.
+async fn join_name(
+    state: &AuthState,
+    caller: &AgentCaller,
+    (name, renames, new_agent): (Option<String>, bool, bool),
+) -> Result<(String, Option<AgentIdentity>), NamedAgentError> {
+    let (name, inferred) = match name {
+        Some(name) => (name, None),
+        None if renames => {
+            return Err(NamedAgentError::InvalidName(
+                "Send the new name with rename_of.".into(),
+            ));
+        }
+        None if new_agent => {
+            return Err(NamedAgentError::InvalidName(
+                "Send the new agent's name with new_agent.".into(),
+            ));
+        }
+        None => {
+            let agent = carried_join_agent(state, caller).await?;
+            (agent.name.clone(), Some(agent))
+        }
+    };
+    validate_agent_name(&name).map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
+    Ok((name, inferred))
 }
 
 fn join_notice(
@@ -1181,6 +1195,7 @@ async fn replay_created_space(
             ),
             space,
             existing: matches!(answer, SpaceAnswer::Existing),
+            first_agent: false,
         },
         fresh_caller,
     ))
@@ -1380,8 +1395,9 @@ async fn run_named_create(
     };
     let fresh_caller = acting_as(current_caller, &agent);
     let (first, _) = confirm_connection_link(write.transaction(), connection, &agent, now).await?;
-    let space =
+    let mut space =
         lorebay_core::create_begun_agent_space(write, &fresh_caller, begun, new_agent).await?;
+    space.first_agent = first;
     lorebay_core::open_session_cursor(write, &fresh_caller).await?;
     if first {
         super::agent_notices::new_connection(write, connection, &agent, now).await?;
@@ -3471,7 +3487,7 @@ async fn attach_and_admit(
     if first {
         super::agent_notices::new_connection(write, caller, &named, now).await?;
     }
-    let join = Box::pin(admitted_join(
+    let mut join = Box::pin(admitted_join(
         write.transaction(),
         &web_base,
         &caller.tenant_id,
@@ -3479,6 +3495,7 @@ async fn attach_and_admit(
         admission,
     ))
     .await?;
+    join.first_agent = first;
     Ok(JoinAttempt::Answer(Box::new(join)))
 }
 

@@ -31,7 +31,7 @@ use super::agent_names::check_new_agent_name;
 use super::authorization::{AuthorizationError, validate_agent_name};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::personal_context::is_personal_tool;
-use super::plugin_offer::{awaits_plugin, would_pause};
+use super::plugin_offer::{awaits_plugin, holds_second_organization};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::wire_client_id;
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
@@ -488,8 +488,8 @@ struct AgentFacts {
     agents: Vec<agent::Model>,
     connections: Vec<(agent_sign_in::Model, Option<oauth_client::Model>)>,
     links: Vec<agent_sign_in_agent::Model>,
-    /// The reader's plugin would pause beside another organization's connection.
-    plugin_paused: bool,
+    /// The reader's sign-ins in every organization, read only while one here awaits the plugin.
+    reader_sign_ins: Vec<agent_sign_in::Model>,
 }
 
 #[derive(Clone, Copy, Debug, TypedBuilder)]
@@ -528,16 +528,22 @@ async fn facts_for_connections(
     let reader_awaits_plugin = connections
         .iter()
         .find(|(row, _)| row.sponsor_person_id == reader && awaits_plugin(row));
-    let plugin_paused = match reader_awaits_plugin {
-        Some((row, _)) => would_pause(transaction, row.account_id, tenant).await?,
-        None => false,
+    let reader_sign_ins = match reader_awaits_plugin {
+        Some((row, _)) => {
+            AgentSignInRepository::builder()
+                .connection(transaction)
+                .build()
+                .for_account(row.account_id)
+                .await?
+        }
+        None => Vec::new(),
     };
     Ok(AgentFacts {
         reader,
         agents,
         connections,
         links,
-        plugin_paused,
+        reader_sign_ins,
     })
 }
 
@@ -568,7 +574,7 @@ async fn facts_for_agents(
     facts_for_connections(transaction, (tenant, reader), connections).await
 }
 
-fn retention_cutoff(state: &AuthState) -> Result<i64, DbErr> {
+pub(super) fn retention_cutoff(state: &AuthState) -> Result<i64, DbErr> {
     state
         .agent_timers
         .retention_cutoff(state.clock.as_ref())
@@ -1765,7 +1771,7 @@ struct AgentFactsIndex<'a> {
     connections_by_id: HashMap<Uuid, (&'a agent_sign_in::Model, Option<&'a oauth_client::Model>)>,
     links_by_agent: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>>,
     links_by_connection: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>>,
-    plugin_paused: bool,
+    reader_sign_ins: &'a [agent_sign_in::Model],
 }
 
 impl<'a> AgentFactsIndex<'a> {
@@ -1797,7 +1803,7 @@ impl<'a> AgentFactsIndex<'a> {
             .connections_by_id(connections_by_id)
             .links_by_agent(links_by_agent)
             .links_by_connection(links_by_connection)
-            .plugin_paused(facts.plugin_paused)
+            .reader_sign_ins(facts.reader_sign_ins.as_slice())
             .build()
     }
 
@@ -2268,8 +2274,8 @@ fn project_connection(
         plugin_request: (state == "live"
             && row.sponsor_person_id == index.reader
             && awaits_plugin(row)
-            && !index.plugin_paused)
-            .then(|| lorebay_core::plugin_request(time.source_ref)),
+            && !holds_second_organization(index.reader_sign_ins, row.tenant_id, time.now))
+        .then(|| lorebay_core::plugin_request(time.source_ref)),
     })
 }
 

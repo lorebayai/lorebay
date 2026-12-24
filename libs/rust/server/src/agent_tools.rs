@@ -239,7 +239,7 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
     if let Some(notice) = notice {
         answer["notice"] = json!(notice);
     }
-    if suggests {
+    if suggests && space.first_agent {
         let source_ref = &state.library.settings().source_ref;
         let suggestion = lorebay_core::plugin_suggestion(source_ref, &space.space.name);
         answer["plugin_suggestion"] = json!(suggestion);

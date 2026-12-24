@@ -1,38 +1,19 @@
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{Caller, PLUGIN_TOOL, PluginSuggestion};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
+use lorebay_types::unix_millis;
+use sea_orm::{DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
 use super::access::AgentCaller;
 use super::agent_session_start::discover_agent_caller;
-use super::agents::{live_sign_ins, sign_in_tool};
+use super::agents::{is_live_connection, live_sign_ins, retention_cutoff, sign_in_tool};
 use super::named_agents::{NamedAgentError, NamedJoin};
-use super::stored::require_stored_id;
+use super::stored::{require_stored_id, wire_time};
 use crate::AuthState;
 use crate::entity::agent_sign_in;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
-
-/// Only the plugin asks for a renewal-only credential, so a Claude Code sign-in without one hasn't
-/// heard from it.
-pub(super) fn awaits_plugin(row: &agent_sign_in::Model) -> bool {
-    sign_in_tool(row) == PLUGIN_TOOL && row.renewal_token_hash.is_none()
-}
-
-/// The plugin's hooks pause while Claude Code holds a connection to a second organization.
-pub(super) async fn would_pause(
-    connection: &impl ConnectionTrait,
-    account: Uuid,
-    tenant: Uuid,
-) -> Result<bool, DbErr> {
-    let rows = AgentSignInRepository::builder()
-        .connection(connection)
-        .build()
-        .for_account(account)
-        .await?;
-    Ok(holds_second_organization(&rows, tenant))
-}
 
 /// Whether the join prompt offers the plugin's request: the person's latest live Claude Code
 /// sign-in in the tenant still awaits the plugin.
@@ -49,13 +30,16 @@ pub async fn plugin_suggested(
     let Some(latest) = latest.filter(|row| awaits_plugin(row)) else {
         return Ok(false);
     };
-    Ok(!would_pause(database.connection(), latest.account_id, tenant).await?)
-}
-
-fn holds_second_organization(rows: &[agent_sign_in::Model], tenant: Uuid) -> bool {
-    rows.iter().any(|row| {
-        row.tenant_id != tenant && row.ended_at.is_none() && sign_in_tool(row) == PLUGIN_TOOL
-    })
+    let every = AgentSignInRepository::builder()
+        .connection(database.connection())
+        .build()
+        .for_account(latest.account_id)
+        .await?;
+    Ok(!holds_second_organization(
+        &every,
+        tenant,
+        unix_millis(now)?,
+    ))
 }
 
 /// Read before a create that names its agent: whether its answer suggests the plugin, should it
@@ -66,6 +50,23 @@ pub async fn plugin_suggestion_due(
 ) -> Result<bool, NamedAgentError> {
     let (_, connection) = discover_agent_caller(state, caller).await?;
     suggestion_due(state, &connection).await
+}
+
+/// Only the plugin asks for a renewal-only credential, so a Claude Code sign-in without one hasn't
+/// heard from it.
+pub(super) fn awaits_plugin(row: &agent_sign_in::Model) -> bool {
+    sign_in_tool(row) == PLUGIN_TOOL && row.renewal_token_hash.is_none()
+}
+
+/// The plugin's hooks pause while Claude Code holds a live connection to a second organization.
+pub(super) fn holds_second_organization(
+    rows: &[agent_sign_in::Model],
+    tenant: Uuid,
+    now: i64,
+) -> bool {
+    rows.iter().any(|row| {
+        row.tenant_id != tenant && is_live_connection(row, now) && sign_in_tool(row) == PLUGIN_TOOL
+    })
 }
 
 /// Read before a join: whether its answer suggests the plugin, should it give this sign-in its
@@ -79,8 +80,10 @@ pub(super) async fn suggestion_due(
         require_stored_id(&caller.account_id)?,
         require_stored_id(&caller.agent_sign_in_id)?,
     );
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    let times = (now, retention_cutoff(state)?);
     let transaction = lorebay_database::begin_read(state.database.connection()).await?;
-    let due = is_first_of_its_tool(&transaction, ids).await?;
+    let due = is_first_of_its_tool(&transaction, ids, times).await?;
     transaction.commit().await?;
     Ok(due)
 }
@@ -91,7 +94,8 @@ pub(super) fn suggestion_for(
     answer: &NamedJoin,
     due: bool,
 ) -> Option<PluginSuggestion> {
-    let joined = due && answer.join.as_deref() == Some("joined");
+    // The write says whether this was the first, so two calls at once can't both be.
+    let joined = due && answer.first_agent && answer.join.as_deref() == Some("joined");
     let space = answer.space.as_ref().filter(|_| joined)?;
     let source_ref = &state.library.settings().source_ref;
     Some(lorebay_core::plugin_suggestion(source_ref, &space.name))
@@ -100,6 +104,7 @@ pub(super) fn suggestion_for(
 async fn is_first_of_its_tool(
     transaction: &DatabaseTransaction,
     (tenant, account, connection): (Uuid, Uuid, Uuid),
+    (now, cutoff): (i64, i64),
 ) -> Result<bool, DbErr> {
     let links = AgentSignInAgentRepository::builder()
         .connection(transaction)
@@ -117,9 +122,13 @@ async fn is_first_of_its_tool(
     let Some(current) = rows.iter().find(|row| row.id == connection) else {
         return Ok(false);
     };
+    // A sign-in disconnected longer ago than it is kept is gone, deleted yet or not.
     let connected_before = rows.iter().any(|row| {
         sign_in_tool(row) == PLUGIN_TOOL
+            && row.ended_at.is_none_or(|at| wire_time(at) >= cutoff)
             && (row.created_at, row.id) < (current.created_at, current.id)
     });
-    Ok(awaits_plugin(current) && !connected_before && !holds_second_organization(&rows, tenant))
+    Ok(awaits_plugin(current)
+        && !connected_before
+        && !holds_second_organization(&rows, tenant, now))
 }
