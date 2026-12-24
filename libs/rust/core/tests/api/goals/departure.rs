@@ -102,6 +102,33 @@ async fn ownerless_goal_refuses_member_leaving_and_viewer_demotion_atomically() 
 }
 
 #[tokio::test]
+async fn role_cap_preview_lists_goal_that_passes_to_owner() {
+    databases(async |f| {
+        f.space().await;
+        let bob = member(f, "bob", SpaceRole::Contributor).await;
+        let goal = set(f, &bob, SPACE, input()).await.unwrap();
+        let listed = previewed_goals(f, &bob).await;
+        assert_eq!(
+            listed,
+            [(goal.key.clone(), f.person.person_id().to_owned())]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn role_cap_preview_names_promoted_admin_when_last_owner_holds_goal() {
+    databases(async |f| {
+        f.space().await;
+        let bob = member(f, "bob", SpaceRole::Admin).await;
+        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let listed = previewed_goals(f, &f.person).await;
+        assert_eq!(listed, [(goal.key.clone(), bob.person_id().to_owned())]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn contributor_sets_ownerless_goal_but_cannot_abandon_it() {
     databases(async |f| {
         f.space().await;
@@ -131,6 +158,24 @@ async fn contributor_sets_ownerless_goal_but_cannot_abandon_it() {
         );
     })
     .await;
+}
+
+async fn previewed_goals(f: &Fixture, person: &Caller) -> Vec<(String, String)> {
+    let cap = SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Team policy").unwrap();
+    let (tenant, id) = (&person.tenant_id, person.person_id());
+    let refused = f
+        .state
+        .run_write(async |write| {
+            change_space_role_cap(write, tenant, TenantKind::Org, id, cap, false).await
+        })
+        .await;
+    let Err(SpaceRoleCapError::Preview(preview)) = refused else {
+        panic!("{refused:?}");
+    };
+    let goals = preview.spaces.iter().flat_map(|space| &space.goals);
+    goals
+        .map(|goal| (goal.key.clone(), goal.recipient.id.clone()))
+        .collect()
 }
 
 async fn question(f: &Fixture, agent: &Caller, owner: &Caller) -> String {
