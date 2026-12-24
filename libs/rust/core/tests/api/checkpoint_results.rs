@@ -1,9 +1,10 @@
 use lorebay_core::{
-    CheckpointAdded, CheckpointLack, CheckpointResultAdded, ConfidenceLevel, CreatedTask,
-    DecisionInput, HistoryPageInput, LinkAddress, NewAgentFileLink, NewCheckpoint, OpenNoteInput,
-    ResultConfidence, ResultDeliverable, ResultSection, TaskChanges, TaskInclude, TaskResultDraft,
-    TaskResultInput, VerifiedAgentOutcome, VerifiedItemInput, add_checkpoint, change_task,
-    link_agent_file, read_task, read_task_history, read_task_results,
+    CheckpointAdded, CheckpointLack, CheckpointResult, CheckpointResultAdded, ConfidenceLevel,
+    CreatedTask, DecisionInput, HistoryPageInput, LinkAddress, NewAgentFileLink, NewCheckpoint,
+    OpenNoteInput, OpenNoteKind, ResultConfidence, ResultDeliverable, ResultSection, TaskChanges,
+    TaskInclude, TaskResultDraft, TaskResultInput, VerifiedAgentOutcome, VerifiedItemInput,
+    add_checkpoint, change_task, link_agent_file, read_task, read_task_history,
+    read_task_results,
 };
 
 use super::helpers::{Fixture, SPACE, page, target, with_postgres, with_sqlite};
@@ -73,21 +74,111 @@ fn assert_history_snapshots(
     assert!(items[0].at < items[1].at);
     let snap_a = items[0].result.as_ref().unwrap();
     let snap_b = items[1].result.as_ref().unwrap();
+    assert_snapshot_a(snap_a, first);
+    assert_snapshot_b(snap_b, &first.checkpoint.id, second);
+}
+
+fn assert_snapshot_a(snap_a: &CheckpointResult, first: &CheckpointAdded) {
     assert_eq!(snap_a.result.headline.as_deref(), Some("Result A"));
     assert_eq!(
         deliverable_links(&snap_a.result.deliverables),
         vec!["https://example.com/one"]
+    );
+    assert!(snap_a.result.decisions.is_empty());
+    assert_eq!(snap_a.result.verified.len(), 1);
+    let v1 = &snap_a.result.verified[0];
+    assert_eq!(
+        (v1.key.as_str(), v1.what.as_str(), v1.outcome),
+        ("V-1", "Check A", VerifiedAgentOutcome::Pass)
+    );
+    assert_eq!(v1.evidence, None);
+    assert_eq!(v1.checkpoint.as_deref(), Some(first.checkpoint.id.as_str()));
+    assert!(snap_a.result.open.is_empty());
+    assert_eq!(snap_a.result.next, None);
+    assert_eq!(snap_a.result.confidence, None);
+    assert_eq!(
+        snap_a.result.empty_sections,
+        vec![
+            ResultSection::Decisions,
+            ResultSection::Open,
+            ResultSection::Next,
+            ResultSection::Confidence,
+        ]
     );
     assert_eq!(
         snap_a.added,
         first.checkpoint.result.as_ref().unwrap().added
     );
     assert_eq!(snap_a.notes_since, 1);
+}
+
+fn assert_snapshot_b(snap_b: &CheckpointResult, first_id: &str, second: &CheckpointAdded) {
     assert_eq!(snap_b.result.headline.as_deref(), Some("Result B"));
     assert_eq!(
         deliverable_links(&snap_b.result.deliverables),
         vec!["https://example.com/one", "https://example.com/two"]
     );
+    assert_eq!(snap_b.result.decisions.len(), 2);
+    assert_eq!(
+        (
+            snap_b.result.decisions[0].choice.as_str(),
+            snap_b.result.decisions[0].checkpoint.as_deref(),
+        ),
+        ("Mid decision", Some(first_id))
+    );
+    assert_eq!(
+        (
+            snap_b.result.decisions[1].choice.as_str(),
+            snap_b.result.decisions[1].checkpoint.as_deref(),
+        ),
+        ("Decision B", Some(second.checkpoint.id.as_str()))
+    );
+    assert_eq!(snap_b.result.verified.len(), 2);
+    assert_eq!(
+        (
+            snap_b.result.verified[0].key.as_str(),
+            snap_b.result.verified[0].what.as_str(),
+            snap_b.result.verified[0].outcome,
+            snap_b.result.verified[0].checkpoint.as_deref(),
+        ),
+        ("V-1", "Check A", VerifiedAgentOutcome::Pass, Some(first_id))
+    );
+    assert_eq!(
+        (
+            snap_b.result.verified[1].key.as_str(),
+            snap_b.result.verified[1].what.as_str(),
+            snap_b.result.verified[1].outcome,
+            snap_b.result.verified[1].checkpoint.as_deref(),
+        ),
+        (
+            "V-2",
+            "Check B",
+            VerifiedAgentOutcome::NotRun,
+            Some(second.checkpoint.id.as_str()),
+        )
+    );
+    assert_eq!(snap_b.result.open.len(), 1);
+    assert_eq!(
+        (
+            snap_b.result.open[0].kind,
+            snap_b.result.open[0].text.as_str(),
+            snap_b.result.open[0].checkpoint.as_deref(),
+        ),
+        (
+            OpenNoteKind::Note,
+            "Open B",
+            Some(second.checkpoint.id.as_str()),
+        )
+    );
+    assert_eq!(snap_b.result.next.as_deref(), Some("Next B"));
+    assert_eq!(
+        snap_b.result.confidence,
+        Some(ResultConfidence {
+            level: ConfidenceLevel::High,
+            reason: "Ready".to_owned(),
+        })
+    );
+    assert!(snap_b.result.empty_sections.is_empty());
     assert_eq!(
         snap_b.added,
         second.checkpoint.result.as_ref().unwrap().added
