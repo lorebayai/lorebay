@@ -336,7 +336,6 @@ async fn render_preview_reads_failed_when_call_breaks_off() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = Server::configured(|settings| {
-        settings["release"]["previews"] = json!(true);
         settings["previews"]["renderer_url"] = json!(url);
     })
     .await;

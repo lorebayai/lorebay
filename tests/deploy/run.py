@@ -886,6 +886,7 @@ class Suite:
         self.certificate_checks()
         self.native_persistence(name)
         config = json.loads(self.execute(name, "cat", "/etc/lorebay/lorebayd.json").stdout)
+        self.secrets.append(config["previews"]["grant_key"])
         require(
             re.fullmatch(r"[0-9a-f]{64}", config["identity"]["hash_key"]) is not None
             and re.fullmatch(r"[0-9a-f]{64}", config["previews"]["grant_key"]) is not None
