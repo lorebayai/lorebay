@@ -19,6 +19,8 @@ import { Input, type InputProps } from "../input";
 import { Kbd } from "../kbd";
 import styles from "./search-field.module.css";
 
+const dialogs = 'dialog, [role="dialog"], [role="alertdialog"]';
+
 export type SearchFieldScope = {
   label: string;
   removeLabel?: string;
@@ -93,8 +95,7 @@ export function SearchField({
         target.closest(
           'input, textarea, select, [role="textbox"], [role="searchbox"]',
         ) ||
-        target.closest('dialog, [role="dialog"], [role="alertdialog"]') !==
-          field.closest('dialog, [role="dialog"], [role="alertdialog"]') ||
+        target.closest(dialogs) !== field.closest(dialogs) ||
         !field.getClientRects().length
       )
         return;
@@ -174,7 +175,11 @@ export function SearchField({
                   if (value) {
                     event.preventDefault();
                     onValueChange("");
-                  } else if (variant === "list") {
+                  } else if (
+                    variant === "list" &&
+                    // In a dialog, Escape on an empty field is the dialog's to close it.
+                    !event.currentTarget.closest(dialogs)
+                  ) {
                     event.preventDefault();
                     event.currentTarget.blur();
                   }

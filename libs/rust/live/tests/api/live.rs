@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::helpers::{AllowAll, PublishError, commit, message, next_frame, test_database};
 #[cfg(feature = "postgres")]
 use super::helpers::{backend, sse_event, sse_frame};
-use super::hints::{append, event, run_hints};
+use super::hints::{append, backlog_event, event, run_hints};
 
 #[cfg(feature = "postgres")]
 #[tokio::test]
@@ -171,9 +171,9 @@ async fn live_hint_consumer_resyncs_account_and_live_view_when_skipping() -> Res
     let mut published = bus.subscribe().await?;
 
     let aged = now - TimeDelta::seconds(2);
-    let mut deleted = event("account.deleted", None, aged);
+    let mut deleted = backlog_event("account.deleted", None, aged);
     deleted.account_id = Some(account);
-    let mut created = event("task.created", Some(tenant), aged);
+    let mut created = backlog_event("task.created", Some(tenant), aged);
     created.refs.space_id = Some(Uuid::now_v7());
     created.refs.record = Some(RecordRef::builder().kind("task").id(task).build());
     let runner = run_hints(&db, bus, wake.clone(), now).await?;

@@ -1,3 +1,4 @@
+use lorebay_types::INDEXED_LINE_CEILING;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, blob, blob_null, boolean, boolean_null, text, text_null, text_uniq,
@@ -108,6 +109,26 @@ fn oauth_client() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(
             OauthClient::FirstAuthorizedAt,
         ))
+        .col(text_null(OauthClient::MetadataUrl).unique_key())
+        .check((
+            "oauth_client_metadata_url_check",
+            Expr::col(OauthClient::MetadataUrl)
+                .is_null()
+                .or(length(OauthClient::MetadataUrl).lte(512)),
+        ))
+        .col(timestamp_with_time_zone_null(
+            OauthClient::MetadataFetchedAt,
+        ))
+        .col(text_null(OauthClient::MetadataRefusal))
+        .check((
+            "oauth_client_metadata_refusal_check",
+            Expr::col(OauthClient::MetadataRefusal).is_in([
+                "client_id_mismatch",
+                "invalid_document",
+                "response",
+                "too_large",
+            ]),
+        ))
         .to_owned()
 }
 
@@ -125,7 +146,7 @@ fn agent_sign_in() -> TableCreateStatement {
             "agent_sign_in_last_refused_name_check",
             Expr::col(AgentSignIn::LastRefusedName)
                 .is_null()
-                .or(length(AgentSignIn::LastRefusedName).between(1, 100)),
+                .or(length(AgentSignIn::LastRefusedName).between(1, INDEXED_LINE_CEILING)),
         ))
         .col(timestamp_with_time_zone_null(AgentSignIn::FirstUsedAt))
         .col(timestamp_with_time_zone_null(AgentSignIn::LastUsedAt))
@@ -405,7 +426,10 @@ fn agent() -> TableCreateStatement {
                 .col(Agent::SponsorPersonId)
                 .col(Agent::NameKey),
         )
-        .check(("agent_name_check", length(Agent::Name).between(1, 100)))
+        .check((
+            "agent_name_check",
+            length(Agent::Name).between(1, INDEXED_LINE_CEILING),
+        ))
         .foreign_key(
             ForeignKey::create()
                 .name("agent_tenant_id_sponsor_person_id_fkey")
@@ -621,7 +645,7 @@ fn consent_hand_off() -> TableCreateStatement {
         .col(text(ConsentHandOff::Name))
         .check((
             "consent_hand_off_name_check",
-            length(ConsentHandOff::Name).between(1, 100),
+            length(ConsentHandOff::Name).between(1, INDEXED_LINE_CEILING),
         ))
         .col(text(ConsentHandOff::Kind))
         .col(text_null(ConsentHandOff::Decision))

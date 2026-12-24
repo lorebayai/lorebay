@@ -57,10 +57,12 @@ async function readSpaceMembers(
     readFrameTimeZone(),
     readDiscovery(),
     availableRoles !== undefined
-      ? readAllPeople(spaceScope.namespace).catch((error: unknown) => {
-          endSessionOnRefusal(error, address);
-          return [] as Person[];
-        })
+      ? readAllPeople(spaceScope.namespace, page.space.id).catch(
+          (error: unknown) => {
+            endSessionOnRefusal(error, address);
+            return [] as Person[];
+          },
+        )
       : Promise.resolve([] as Person[]),
   ]);
 
@@ -126,6 +128,7 @@ async function SpaceMembersPage({
     locale,
     reader: namespace.person_id,
     role: space.role,
+    organization: namespace.name,
     timeZone,
     clock,
   });
@@ -176,6 +179,8 @@ async function SpaceMembersPage({
             : undefined
         }
         spaceBanner={host.slots.spaceBanner?.(ctx)}
+        addPeopleOutside={host.slots.addPeopleOutside?.(ctx)}
+        spaceMembersEnd={host.slots.spaceMembersEnd?.(ctx)}
         personalSpaceLineEnd={host.slots.personalSpaceLineEnd?.(ctx)}
       />
     </>

@@ -6,9 +6,9 @@ use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     CallerError, CheckpointStepsError, CommentError, HomeError, KnowledgeError,
     KnowledgeInputError, KnowledgeProposal, PersonRequestError, PersonalContextError, PinError,
-    Refusal, SearchError, SpaceAccessError, SpaceError, SpaceInputError, SpaceMemberError,
-    TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskStateError,
-    TaskTextError, TenantError,
+    Refusal, SearchError, SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError,
+    SpaceMemberError, TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError,
+    TaskStateError, TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -27,6 +27,12 @@ pub(crate) const ACCESS_ROLE_NOT_ALLOWED: ErrorCode = ErrorCode {
     exit_code: 1,
 };
 
+pub(crate) const FIGURES_SUBJECT_NOT_OFFERED: ErrorCode = ErrorCode {
+    code: "figures.subject_not_offered",
+    status: 422,
+    title: "Not offered",
+    exit_code: 2,
+};
 pub(crate) const KNOWLEDGE_PATH_TAKEN: ErrorCode = ErrorCode {
     code: "knowledge.path_taken",
     status: 409,
@@ -169,7 +175,7 @@ pub(crate) const TASK_REVIEW_OPEN: ErrorCode = ErrorCode {
 pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
     code: "tenant.personal_namespace",
     status: 409,
-    title: "Personal namespace",
+    title: "A person's own org",
     exit_code: 1,
 };
 pub(crate) const TASK_PASSAGE_NOT_DELIVERABLE: ErrorCode = ErrorCode {
@@ -304,6 +310,14 @@ impl From<SearchError> for ApiProblem {
 
 impl From<HomeError> for ApiProblem {
     fn from(error: HomeError) -> Self {
+        error
+            .problem()
+            .map_or_else(|| Self::internal(&error), Into::into)
+    }
+}
+
+impl From<SpaceLayoutError> for ApiProblem {
+    fn from(error: SpaceLayoutError) -> Self {
         error
             .problem()
             .map_or_else(|| Self::internal(&error), Into::into)
@@ -656,8 +670,11 @@ impl From<PersonRequestError> for ApiProblem {
             PersonRequestError::VersionChanged(_) => {
                 Self::new(REQUEST_VERSION_CHANGED, error.to_string())
             }
-            PersonRequestError::BrowserOnly => {
+            PersonRequestError::BrowserOnly | PersonRequestError::NeedsClick(_) => {
                 Self::new(lorebay_http::CALLER_BROWSER_ONLY, error.to_string())
+            }
+            PersonRequestError::NoApprovalPage(_) => {
+                Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, error.to_string())
             }
             PersonRequestError::Access(error) => error.into(),
             PersonRequestError::StalePlan => Self(server_timeout().into(), true),

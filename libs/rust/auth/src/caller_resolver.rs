@@ -737,7 +737,15 @@ impl CallerResolver for SignInResolver {
         caller: &'a Caller,
     ) -> BoxFuture<'a, Result<Option<Caller>>> {
         Box::pin(async move {
-            map_transaction_caller(refresh_caller_in_transaction(transaction, caller).await)
+            let refreshed =
+                map_transaction_caller(refresh_caller_in_transaction(transaction, caller).await)?;
+            // A disconnect takes the sponsor's link, so one that committed first shows here.
+            if refreshed.is_some() {
+                named_agents::refuse_disconnected_agent(transaction, caller)
+                    .await
+                    .map_err(map_receipt_error)?;
+            }
+            Ok(refreshed)
         })
     }
     fn verify_delivery_caller_in_transaction<'a>(

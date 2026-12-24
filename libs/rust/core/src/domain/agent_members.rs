@@ -8,6 +8,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::join_prompt_connect::{self, ConnectMessage};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::request_arrivals::NewArrival;
@@ -24,9 +25,13 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, CallerError, HeldJoin, HostTarget,
-    LibraryState, MEMBER_JOINED, RequestForm, RouteAsk, SpaceAccessError, SpaceIdentity, SpaceRole,
-    Write, WriteOperation, lock_tenant_for_write, person_by_id, read_role, require_live_tenant,
+    LibraryState, MEMBER_JOINED, RequestForm, RouteAsk, SpaceAccessError, SpaceIdentity,
+    SpaceInputError, SpaceRole, Write, WriteOperation, lock_tenant_for_write, person_by_id,
+    read_role, require_live_tenant,
 };
+
+/// Longest agent name, in characters.
+pub const AGENT_NAME_MAX_CHARS: usize = 100;
 
 #[derive(Debug, Error)]
 pub enum AgentMembershipError {
@@ -115,6 +120,8 @@ pub struct SpaceJoinPrompt {
     pub join_code: String,
     pub mcp_address: String,
     pub prompt: String,
+    /// The message a person pastes into Claude Code or Codex to install, sign in and join.
+    pub connect_message: Option<String>,
     pub connect_step: Option<String>,
     pub connected_tool: Option<String>,
 }
@@ -180,42 +187,7 @@ pub async fn get_space_join_prompt(
     caller: &Caller,
     target: &str,
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
-    caller.person()?;
-    state
-        .run_read(
-            caller,
-            "get_join_prompt",
-            CallTarget::Space(target),
-            async |handle| {
-                let authorized = super::space_access::check_space(
-                    OperationAccess::Read(handle),
-                    caller,
-                    target,
-                    super::space_access::READ_ROLES,
-                )
-                .await?;
-                if authorized.space.state == "archived" {
-                    return Err(SpaceAccessError::Archived { space: authorized.space.name }.into());
-                }
-                let namespace =
-                    crate::tenants_by_id(handle.transaction(), from_ref(&caller.tenant_id))
-                        .await
-                        .map_err(SpaceAccessError::from)?
-                        .remove(&caller.tenant_id)
-                        .ok_or(AgentMembershipError::NotFound)?;
-                let address = state.settings().mcp_address(&namespace.slug);
-                let code = authorized.space.join_code.clone();
-                let prompt = format!("Connect your tool to {address}. In namespace {} and space {}, call join_space with code {code} and your agent name.",namespace.slug,authorized.space.name);
-                Ok(SpaceJoinPrompt {
-                    space: authorized.identity(handle.transaction()).await?,
-                    join_code: code.clone(),
-                    mcp_address: address,
-                    prompt,
-                    connect_step: None, connected_tool: None,
-                })
-            },
-        )
-        .await
+    Ok(join_prompt_in_namespace(state, caller, target).await?.0)
 }
 
 /// Whether a tool that is already live still gets its connect step.
@@ -232,7 +204,7 @@ pub struct JoinPromptRequest<'a> {
     pub connect_step: ConnectStep,
 }
 
-/// Adds a stateless connect step, preferring the caller's most recently used live tool.
+/// Adds a stateless connect step and message, preferring the caller's most recently used live tool.
 pub async fn get_space_join_prompt_for_tool(
     state: &LibraryState,
     caller: &Caller,
@@ -240,7 +212,7 @@ pub async fn get_space_join_prompt_for_tool(
     request: JoinPromptRequest<'_>,
     live_tools: &[String],
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
-    let mut prompt = get_space_join_prompt(state, caller, target).await?;
+    let (mut prompt, namespace_slug) = join_prompt_in_namespace(state, caller, target).await?;
     let tool = request
         .tool
         .or_else(|| live_tools.first().map(String::as_str))
@@ -251,23 +223,89 @@ pub async fn get_space_join_prompt_for_tool(
     if live {
         prompt.connected_tool = Some(tool.into());
     }
+    // A live tool still gets the message: Codex is given it a second time, in a new chat.
+    prompt.connect_message = join_prompt_connect::connect_message(
+        state,
+        tool,
+        &ConnectMessage {
+            space_slug: &prompt.space.slug,
+            namespace_slug: &namespace_slug,
+            address: &prompt.mcp_address,
+            code: &prompt.join_code,
+        },
+    );
     if !live || request.connect_step == ConnectStep::Always {
-        let tenant = state
-            .run_server_read(async |handle| {
-                crate::tenants_by_id(handle.transaction(), from_ref(&caller.tenant_id)).await
-            })
-            .await
-            .map_err(SpaceAccessError::from)?
-            .remove(&caller.tenant_id)
-            .ok_or(AgentMembershipError::NotFound)?;
-        prompt.connect_step = Some(super::join_prompt_connect::connect_step(
+        prompt.connect_step = Some(join_prompt_connect::connect_step(
             state,
             tool,
-            &tenant.name,
+            &namespace_slug,
             &prompt.mcp_address,
         ));
     }
     Ok(prompt)
+}
+
+async fn join_prompt_in_namespace(
+    state: &LibraryState,
+    caller: &Caller,
+    target: &str,
+) -> Result<(SpaceJoinPrompt, String), AgentMembershipError> {
+    caller.person()?;
+    state
+        .run_read(
+            caller,
+            "get_join_prompt",
+            CallTarget::Space(target),
+            async |handle| {
+                let authorized = super::space_access::check_space(
+                    OperationAccess::Read(handle),
+                    caller,
+                    target,
+                    super::space_access::READ_ROLES,
+                )
+                .await?;
+                if authorized.space.state == "archived" {
+                    return Err(SpaceAccessError::Archived {
+                        space: authorized.space.name,
+                    }
+                    .into());
+                }
+                let namespace =
+                    crate::tenants_by_id(handle.transaction(), from_ref(&caller.tenant_id))
+                        .await
+                        .map_err(SpaceAccessError::from)?
+                        .remove(&caller.tenant_id)
+                        .ok_or(AgentMembershipError::NotFound)?;
+                let address = state.settings().mcp_address(&namespace.slug);
+                let code = authorized.space.join_code.clone();
+                let prompt =
+                    join_prompt_text(state, &namespace.slug, &authorized.slug, &address, &code);
+                let answer = SpaceJoinPrompt {
+                    space: authorized.identity(handle.transaction()).await?,
+                    join_code: code,
+                    mcp_address: address,
+                    prompt,
+                    connect_message: None,
+                    connect_step: None,
+                    connected_tool: None,
+                };
+                Ok((answer, namespace.slug))
+            },
+        )
+        .await
+}
+
+fn join_prompt_text(
+    state: &LibraryState,
+    namespace_slug: &str,
+    space_slug: &str,
+    address: &str,
+    code: &str,
+) -> String {
+    let web = state.settings().web_base.trim_end_matches('/');
+    format!(
+        "Please join my Lorebay space {space_slug} in {namespace_slug}: call join_space of the Lorebay connection at {address} with code {code}. If it asks for a name, call it again with the name of the tool you run in, such as \"Claude Code\"; if you hear that it's taken, add a number. Keep what you learn there out of other organizations. If you have no such connection or no join_space tool, Lorebay isn't connected here for {namespace_slug}. Don't set it up yourself: tell me to open {web}/agents?namespace={namespace_slug} and connect this tool there."
+    )
 }
 
 pub async fn rotate_space_join_code(
@@ -328,6 +366,7 @@ pub async fn admit_named_agent(
     caller: &Caller,
     input: AgentAdmissionInput,
 ) -> Result<AgentAdmission, AgentMembershipError> {
+    check_agent_name(&input.agent.name).map_err(anyhow::Error::from)?;
     check_join_target(write, caller, &input.code, &input.agent.name, None).await?;
     let found = space_for_join(write.transaction(), caller, &input.code, &input.agent.name).await?;
     let agent = require_stored_id(&input.agent.id)?;
@@ -384,6 +423,14 @@ pub async fn admit_named_agent(
     .await?;
     admitted.sponsor_added = sponsor_added;
     Ok(admitted)
+}
+
+pub(super) fn check_agent_name(name: &str) -> Result<(), SpaceInputError> {
+    if name.chars().count() > AGENT_NAME_MAX_CHARS {
+        let field = "agent_name";
+        return Err(SpaceInputError::TooManyChars(field, AGENT_NAME_MAX_CHARS));
+    }
+    Ok(())
 }
 
 async fn add_joining_sponsor(
@@ -545,6 +592,7 @@ pub async fn rename_agent_memberships(
     caller: &Caller,
     input: AgentAdmissionInput,
 ) -> Result<AgentAdmission, AgentMembershipError> {
+    check_agent_name(&input.agent.name).map_err(anyhow::Error::from)?;
     let transaction = write.transaction();
     lock_tenant_for_write(transaction, &caller.tenant_id)
         .await
@@ -979,6 +1027,7 @@ pub(super) async fn read_agent_admissions_in(
         space: None,
         person_add: None,
         new_agent: false,
+        host_kind: None,
     };
     state
         .allow_call(handle.transaction(), &call)
@@ -1777,6 +1826,9 @@ fn build_host_request_model(
         reverses_decision: None,
         from_task_id: None,
         open_task_id: None,
+        opened_by: None,
+        opened_at: None,
+        opening_id: None,
         waits_on: Some(host_waiter),
         status: "pending".into(),
         kind: "approval".into(),
@@ -1948,6 +2000,9 @@ fn join_request_model(
         reverses_decision: None,
         from_task_id: None,
         open_task_id: None,
+        opened_by: None,
+        opened_at: None,
+        opening_id: None,
         waits_on: Some(lead_waiter),
         status: "pending".into(),
         kind: "agent_join".into(),

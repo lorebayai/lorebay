@@ -64,7 +64,7 @@ export function projectMember(
 }
 
 export const readAllPeople = cache(
-  async (namespace: string): Promise<Person[]> => {
+  async (namespace: string, space?: string): Promise<Person[]> => {
     const people: Person[] = [];
     let cursor: string | undefined;
     do {
@@ -73,6 +73,7 @@ export const readAllPeople = cache(
         limit: maxPageLimit,
         cursor,
         former: true,
+        space,
       });
       people.push(...page.items);
       cursor = page.next_cursor ?? undefined;

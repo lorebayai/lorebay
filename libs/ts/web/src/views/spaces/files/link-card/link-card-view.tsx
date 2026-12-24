@@ -48,6 +48,7 @@ import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { usePinUndoOrigin } from "../../../../shell/pin-undo";
 import { OfflineNotice } from "../../../../shell/state-view";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import {
   ArrowLeft,
   ChevronRight,
@@ -374,7 +375,11 @@ function LinkCard({
         />
       )}
       {!hideTitle && spaceBanner}
-      {offline && <OfflineNotice onRetry={onRetry} />}
+      {offline ? (
+        <OfflineNotice onRetry={onRetry} />
+      ) : (
+        !hideTitle && !(panel && !phone) && <FrameOfflineNotice />
+      )}
       {fileContext && hideTitle && (
         <p className={css.panelMeta}>{fileContext.metadata}</p>
       )}

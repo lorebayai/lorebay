@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use axum::http::Uri;
+use lorebay_auth::normalized_address;
 use lorebay_config::{SectionSources, SectionsError, comma_list, load_sections};
 use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantInputError, TenantSlug};
 use lorebay_database::{Backend, DatabaseOptions};
@@ -43,6 +44,8 @@ pub struct ServerConfig {
     pub bases: BasesConfig,
     /// Optional HTTP(S) origin for Public web fallback; no forwarding when absent.
     pub web_process_url: Option<String>,
+    /// Address "Email us" writes to; discovery gives it to anyone who reaches the server.
+    pub help_email: Option<String>,
     /// None uses an empty user list; a path loads a nonempty YAML or JSON users file.
     pub users_file: Option<PathBuf>,
     /// Users-file people each start joins or promotes as org admins.
@@ -52,7 +55,6 @@ pub struct ServerConfig {
     pub release: BTreeMap<String, bool>,
     pub identity: lorebay_auth::Config,
     pub bot_check: lorebay_auth::BotCheckConfig,
-    #[serde(skip)]
     pub core: lorebay_core::Config,
     pub http: lorebay_http::Config,
     pub jobs: lorebay_jobs::Config,
@@ -93,7 +95,7 @@ impl BasesConfig {
     }
 }
 
-/// Bootstrap org, defaulting to Team/team; changing its name or slug renames it at startup.
+/// Bootstrap org, "Our organization" at `team` by default; a changed name or slug renames it at startup.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
@@ -112,7 +114,7 @@ impl Default for OrgConfig {
 }
 
 impl OrgConfig {
-    /// Configured name, or Team when absent.
+    /// Configured name, or the default when absent.
     pub fn name_or_default(&self) -> &str {
         self.name.as_deref().unwrap_or(DEFAULT_ORG_NAME)
     }
@@ -143,6 +145,8 @@ impl ServerConfig {
     pub fn validate(&self) -> Result<(), SectionsError> {
         let backend = self.validate_database_url()?;
         self.identity.validate()?;
+        self.live.validate()?;
+        self.core.validate()?;
         self.validate_org()?;
         if self.roles.is_empty() {
             return Err(invalid("roles", "must contain serve, work, or both"));
@@ -180,6 +184,7 @@ impl ServerConfig {
         self.validate_registration()?;
         self.validate_previews()?;
         self.web_process_origin()?;
+        self.validate_help_email()?;
         EnvFilter::try_new(&self.telemetry.log_filter)
             .map_err(|_| invalid("telemetry.log_filter", "invalid tracing filter"))?;
         Ok(())
@@ -190,6 +195,15 @@ impl ServerConfig {
             .as_ref()
             .map(|value| Self::origin(value, "web_process_url"))
             .transpose()
+    }
+
+    fn validate_help_email(&self) -> Result<(), SectionsError> {
+        if self.help_email.as_deref().is_some_and(|address| {
+            address.trim() != address || normalized_address(address).is_none()
+        }) {
+            return Err(invalid("help_email", "must be an email address"));
+        }
+        Ok(())
     }
 
     fn validate_durations(&self) -> Result<(), SectionsError> {
@@ -462,7 +476,7 @@ impl ServerConfig {
 
 const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080);
 const DEFAULT_DATA_DIRECTORY: &str = "data";
-const DEFAULT_ORG_NAME: &str = "Team";
+const DEFAULT_ORG_NAME: &str = "Our organization";
 const DEFAULT_ORG_SLUG: &str = "team";
 
 const MAX_DURATION_SECONDS: u64 = 315_360_000;

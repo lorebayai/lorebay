@@ -24,6 +24,7 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
+import { inboxAddress } from "./notice-namespace";
 import { NamespaceClient, NamespaceLoading } from "./namespace-client";
 import {
   directorySpace,
@@ -115,16 +116,18 @@ async function readNamespacePage(requestQuery: string | undefined) {
     gate("namespace"),
     readReleasedSurfaces(),
   ]);
-  const requestRef =
-    requestQuery && isReleased("focused_view", released)
-      ? requestQuery
-      : undefined;
+  // A request without a space has this page alone, with or without the focused view.
+  const requestRef = requestQuery || undefined;
   if (access.kind === "notice" && !requestRef)
     return { kind: "notice" } as const;
   const namespace = await pageNamespace();
   const personalOff =
     namespace.kind === "personal" && !isReleased("personal_spaces", released);
-  if (personalOff && !requestRef) return { kind: "notice" } as const;
+  if (personalOff && !requestRef) {
+    if (!isReleased("inbox", released)) return { kind: "notice" } as const;
+    const { href } = inboxAddress(namespace.slug);
+    return { kind: "redirect", href } as const;
+  }
   let focusedRequest: FocusedRequestModel | undefined;
   if (requestRef) {
     if (

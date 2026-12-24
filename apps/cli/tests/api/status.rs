@@ -578,6 +578,8 @@ async fn profile_change_carries_on_with_kept_entry_when_untagged_in_use_is_dropp
     server.login_in(&personal).await;
     let mut untagged_old = sign_in_entry(&server, &personal);
     untagged_old["device"] = json!("old-device");
+    // Signing in over it would end it.
+    fs::remove_file(server.home().join(CREDENTIALS_FILE)).unwrap();
     server.login_in(&personal).await;
     server.enable_username_changes().await;
     let mid = format!("{personal}-mid");
@@ -732,7 +734,7 @@ async fn signed_in_record(server: &Server) -> Value {
         "server": {"host": host(server), "edition": "self-hosted", "extensions": []},
         "sign_in": {"kind": "cli_sign_in",
             "person": {"id": namespace["person_id"], "name": server.username},
-            "namespace": {"id": namespace["id"], "slug": "team", "name": "Team"},
+            "namespace": {"id": namespace["id"], "slug": "team", "name": "Team", "kind": "org"},
             "device": expected_device_name()},
     })
 }

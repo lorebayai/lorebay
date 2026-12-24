@@ -13,11 +13,11 @@ import {
 } from "../../../spaces/requests/hand-off/hand-off-view";
 import {
   needsStepUp,
-  requestByline,
   type DecisionDetails,
   type Receipt,
   type Request,
 } from "../../../spaces/requests/request";
+import { RequestByline } from "../../../spaces/requests/request-byline";
 import {
   RequestDetail,
   RequestReference,
@@ -85,6 +85,8 @@ export function InboxRecord({
   onFoldChildChange,
   answerScope,
   focusPane,
+  written,
+  onWrite,
   viewed,
   onView,
   undo,
@@ -103,6 +105,8 @@ export function InboxRecord({
   onFoldChildChange: (id?: string) => void;
   answerScope: RefObject<HTMLElement | null>;
   focusPane: () => void;
+  written: Readonly<Record<string, string>>;
+  onWrite: (id: string, text: string) => void;
   viewed: Readonly<Record<string, readonly string[]>>;
   onView: (id: string, changes: readonly string[]) => void;
   undo: (request: Request) => (() => void) | undefined;
@@ -358,9 +362,11 @@ export function InboxRecord({
                 words={requestWords(child)}
                 detail={
                   error ??
-                  (outcome
-                    ? `${outcome.verb} ${outcome.answer}`
-                    : requestByline(child))
+                  (outcome ? (
+                    `${outcome.verb} ${outcome.answer}`
+                  ) : (
+                    <RequestByline request={child} />
+                  ))
                 }
                 detailError={!!error}
                 detailSuffix={outcome || error ? undefined : child.note}
@@ -537,7 +543,9 @@ export function InboxRecord({
         navigation={navigation}
         isDecisionAllowed={editorAllowed}
         editorKeys={editorKeys}
-        actionsSuspended={suspended}
+        actionsSuspended={
+          suspended || writeRetries?.some((retry) => retry.sending)
+        }
         changesDecisions={changesDecisions || undefined}
         knowledgeReview={
           (allowed || Boolean(knowledgeDraft)) &&
@@ -577,6 +585,10 @@ export function InboxRecord({
         initialDecisionForm={view.initialDecisionForm}
         initialKnowledgeDecline={view.initialKnowledgeDecline}
         initialWriteAnswer={view.initialWriteAnswer}
+        written={written[id]}
+        onWrite={(text) => {
+          onWrite(id, text);
+        }}
         onDecision={(verb, answer, pointer, details) => {
           const binding = callbacks?.inline?.[verb];
           if (binding && inlineAllowed(verb))

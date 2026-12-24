@@ -12,6 +12,8 @@ export interface SpaceLedgerProps {
   showOverview?: boolean;
   showFilters?: boolean;
   showPeopleFaces?: boolean;
+  /** False where Goals aren't shown: the ledger then says nothing about them. */
+  showGoals?: boolean;
   controls?: ReactNode;
   pager?: ReactNode;
   title: string;
@@ -27,11 +29,11 @@ import {
 } from "./space-directory-parts";
 import css from "./space-ledger.module.css";
 
-function LedgerHeadings() {
+function LedgerHeadings({ showGoals }: { showGoals: boolean }) {
   return (
     <div className={css.headings} aria-hidden="true">
       <span>Space</span>
-      <span>Goal health</span>
+      <span>{showGoals && "Goal health"}</span>
       <span>People and agents</span>
     </div>
   );
@@ -42,13 +44,15 @@ function LoadingLedger({
   showOverview = true,
   showFilters = true,
   showFaces = true,
-}: Pick<SpaceLedgerProps, "title" | "showOverview"> & {
+  showGoals = true,
+}: Pick<SpaceLedgerProps, "title" | "showOverview" | "showGoals"> & {
   showFilters?: boolean;
   showFaces?: boolean;
 }) {
   return (
     <div className={css.layout} aria-busy="true">
       {showOverview &&
+        showGoals &&
         (showFilters ? (
           <div className={css.loadingOverview} aria-hidden="true">
             <div className={css.loadingLines}>
@@ -78,7 +82,7 @@ function LoadingLedger({
       <section className={css.section} aria-label={title}>
         <h2 className={css.title}>{title}</h2>
         <Card size="tight">
-          <LedgerHeadings />
+          <LedgerHeadings showGoals={showGoals} />
           <div aria-hidden="true">
             {["first", "second", "third"].map((row) => (
               <div className={css.row} key={row}>
@@ -124,6 +128,7 @@ export function SpaceLedger({
   showOverview,
   showFilters = true,
   showPeopleFaces = true,
+  showGoals = true,
   controls,
   pager,
   title,
@@ -136,18 +141,19 @@ export function SpaceLedger({
         showOverview={showOverview}
         showFilters={showFilters}
         showFaces={showPeopleFaces}
+        showGoals={showGoals}
       />
     );
 
   return (
     <div className={css.layout}>
-      {showOverview && <PortfolioFigure spaces={portfolio} />}
+      {showOverview && showGoals && <PortfolioFigure spaces={portfolio} />}
       {controls}
       {spaces.length > 0 && (
         <section className={css.section} aria-label={title}>
           <h2 className={css.title}>{title}</h2>
           <Card size="tight">
-            <LedgerHeadings />
+            <LedgerHeadings showGoals={showGoals} />
             <ul className={css.rows} role="list">
               {spaces.map((space) => (
                 <li className={css.row} key={space.id}>
@@ -156,7 +162,8 @@ export function SpaceLedger({
                     <SpaceSignal space={space} />
                   </div>
                   <div className={css.health}>
-                    {(space.goalCount ?? space.goals.length) > 0 ? (
+                    {showGoals &&
+                    (space.goalCount ?? space.goals.length) > 0 ? (
                       <HealthFigure
                         goals={space.goals}
                         total={space.goalCount}

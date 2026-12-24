@@ -276,6 +276,15 @@
     font: var(--type-label-md);
   }
 
+  /* Content with its own phone header row holds the one way back. */
+  .pushPanel:has([data-phone-header]) .phoneToolbar {
+    display: none;
+  }
+
+  .pushPanel [data-phone-header] {
+    padding-block-start: max(var(--space-2xs), env(safe-area-inset-top));
+  }
+
   .phoneFooter {
     display: block;
     padding-block-end: env(safe-area-inset-bottom);

@@ -6,7 +6,8 @@ import { isRouteId, matchRoute, routes, type RouteId } from "../routes";
 import { currentSettingsItem } from "../routes/settings";
 import type { NavEntry } from "../slots";
 import { FrameWebBase } from "./app-frame";
-import { FrameContext } from "./frame-context";
+import { FrameContext, SettingsHeading } from "./frame-context";
+import { FrameOfflineNotice } from "./frame-offline-notice";
 import { AddressStateView } from "./not-found/address-state-view";
 import { ErrorState } from "@lorebay/ui/error-state";
 import styles from "./settings-frame.module.css";
@@ -82,24 +83,27 @@ export function SettingsSection({
   const pages = frame.pageRoutes ?? routes;
   const entry = currentSettingsItem(base, path, data.settingsNavItems, pages);
   const match = matchRoute(path, pages);
+  const title = entry?.label ?? props.title;
   return (
-    <SettingsFrame
-      {...frame}
-      {...frameOverrides}
-      {...props}
-      personalLinks={frame.accountLinks?.personal ?? {}}
-      settingsNamespace={data.settingsNamespace}
-      settingsNavItems={data.settingsNavItems}
-      composition={data.scope === "namespace" ? "organization" : "shell"}
-      screen={
-        entry
-          ? `host:${entry.id}`
-          : match && isRouteId(match.id)
-            ? screens[match.id]
-            : undefined
-      }
-      title={entry?.label ?? props.title}
-    />
+    <SettingsHeading value={title}>
+      <SettingsFrame
+        {...frame}
+        {...frameOverrides}
+        {...props}
+        personalLinks={frame.accountLinks?.personal ?? {}}
+        settingsNamespace={data.settingsNamespace}
+        settingsNavItems={data.settingsNavItems}
+        composition={data.scope === "namespace" ? "organization" : "shell"}
+        screen={
+          entry
+            ? `host:${entry.id}`
+            : match && isRouteId(match.id)
+              ? screens[match.id]
+              : undefined
+        }
+        title={title}
+      />
+    </SettingsHeading>
   );
 }
 
@@ -141,6 +145,7 @@ export function SettingsReadFailure({
   if (sectionTitle)
     return (
       <SettingsSection title={sectionTitle}>
+        <FrameOfflineNotice />
         <ErrorState
           className={styles.sectionFailure}
           variant="error"

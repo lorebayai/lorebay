@@ -31,14 +31,15 @@ use crate::repository::{
     TenantRepository,
 };
 use crate::{
-    AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallContext, CallTarget,
-    Caller, CallerError, FactName, HOST_WORDS_FACT, HostReason, LibraryState, OperationHandle,
-    PERSON_REQUEST_REASON_MAX_CHARACTERS, PageOptions, PageSizeError, Preview, Refs,
-    SpaceAccessError, SpaceAdders, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap,
-    SpaceVisibility, TargetSpace, TaskKeyword, TenantError, TenantKind, TextSanitizer, Write,
-    WriteAsk, WriteOperation, WriteSubject, agent_work_reason, end_agent_work,
-    end_locked_space_sponsored_agent_work, lock_tenant_for_person_change, lock_tenant_for_write,
-    open_space, person_name_search_key, require_live_tenant, resolve_space, retry_stale_plan,
+    AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallContext, CallOperation,
+    CallTarget, Caller, CallerError, FactName, HOST_WORDS_FACT, HostReason,
+    KnowledgeProposalVendor, LibraryState, OperationHandle, PERSON_REQUEST_REASON_MAX_CHARACTERS,
+    PageOptions, PageSizeError, Preview, Refs, SpaceAccessError, SpaceAdders, SpaceEntry,
+    SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility, TargetSpace, TaskKeyword,
+    TenantError, TenantKind, TextSanitizer, Write, WriteAsk, WriteOperation, WriteSubject,
+    agent_work_reason, end_agent_work, end_locked_space_sponsored_agent_work,
+    lock_tenant_for_person_change, lock_tenant_for_write, open_space, person_name_search_key,
+    require_live_tenant, resolve_space, retry_stale_plan,
 };
 
 /// Names a sponsored agent, optionally bound to sponsor and agent IDs for a keyed write.
@@ -177,6 +178,7 @@ pub enum SpaceMemberKind {
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceMemberFilters {
+    /// Matches a person's role under their cap.
     pub role: Option<SpaceRole>,
     pub kind: Option<SpaceMemberKind>,
     pub q: Option<TaskKeyword>,
@@ -203,6 +205,10 @@ pub struct SpaceMemberPerson {
 pub struct SpaceMemberAgentIdentity {
     pub id: String,
     pub name: String,
+    /// Set on the member list only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub vendor: Option<KnowledgeProposalVendor>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -273,6 +279,37 @@ pub async fn read_role(
         .transpose()?)
 }
 
+async fn add_vendor_marks(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    page: &mut SpaceMembersPage,
+) -> Result<(), SpaceMemberError> {
+    let agent_ids = page
+        .items
+        .iter()
+        .flat_map(|group| &group.agents)
+        .map(|agent| require_stored_id(&agent.agent.id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let marks = state
+        .agent_vendor_marks(
+            transaction,
+            require_stored_id(tenant_id)?,
+            &agent_ids,
+            state.read_time(),
+        )
+        .await
+        .map_err(SpaceMemberError::Internal)?;
+    let agents = page.items.iter_mut().flat_map(|group| &mut group.agents);
+    for (agent, id) in agents.zip(agent_ids) {
+        agent.agent.vendor = marks
+            .get(&id)
+            .filter(|_| !agent.agent.name.is_empty())
+            .map(KnowledgeProposalVendor::from);
+    }
+    Ok(())
+}
+
 pub async fn list_space_members(
     state: &LibraryState,
     caller: &Caller,
@@ -302,7 +339,10 @@ pub async fn list_space_members(
                     READ_ROLES,
                 )
                 .await?;
-                list_space_members_page(tx, caller, &space, &options, &filters).await
+                let mut page =
+                    list_space_members_page(tx, caller, &space, &options, &filters).await?;
+                add_vendor_marks(state, tx, &caller.tenant_id, &mut page).await?;
+                Ok(page)
             },
         )
         .await
@@ -324,6 +364,66 @@ pub fn check_space_member_add_role(
         }
         _ => Err(SpaceAccessError::PermissionRequired),
     }
+}
+
+/// Whether the caller, or an agent's sponsor, may add people to the space now; an agent must be in it.
+pub(crate) async fn may_add_people_to(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    reference: &str,
+) -> Result<bool, SpaceMemberError> {
+    match check_people_adder(state, handle, caller, reference).await {
+        Ok(()) => Ok(true),
+        Err(
+            SpaceMemberError::Caller(_)
+            | SpaceMemberError::Access(
+                SpaceAccessError::AgentDeclined { .. }
+                | SpaceAccessError::AgentDisconnected { .. }
+                | SpaceAccessError::AgentJoinWaiting { .. }
+                | SpaceAccessError::Archived { .. }
+                | SpaceAccessError::Caller(_)
+                | SpaceAccessError::Held { .. }
+                | SpaceAccessError::NotFound
+                | SpaceAccessError::PermissionRequired
+                | SpaceAccessError::SponsorRemoved(_)
+                | SpaceAccessError::Tenant(TenantError::NotFound),
+            ),
+        ) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+async fn check_people_adder(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    reference: &str,
+) -> Result<(), SpaceMemberError> {
+    let person = Caller {
+        agent: None,
+        agent_sign_in_id: None,
+        agent_session_key: None,
+        ..caller.clone()
+    };
+    // Viewer is the lowest role, so anyone who may add at all may add it.
+    let space = member_add_space(handle, &person, reference, Some(SpaceRole::Viewer)).await?;
+    let tx = handle.transaction();
+    if caller.is_agent() {
+        if role_in_space(tx, caller, &space.checked.id)
+            .await?
+            .is_none()
+        {
+            return Err(SpaceAccessError::NotFound.into());
+        }
+        let read = CallContext::builder()
+            .caller(caller)
+            .operation(CallOperation::Read("list_people"))
+            .target(CallTarget::Space(&space.checked.id))
+            .build();
+        state.allow_caller_policy(tx, &read).await??;
+    }
+    space.ask_policy(state, tx, &person, reference).await
 }
 
 /// Adds a person, restarting the whole write if its admission facts change.
@@ -1507,6 +1607,7 @@ fn member_agent(
                 .ok_or_else(|| DbErr::Type("Missing agent ID".into()))?
                 .to_string(),
             name: record.agent_name.clone().unwrap_or_default(),
+            vendor: None,
         },
         role: parse_role(&record.role)?.capped(Some(sponsor_role.for_agent())),
         state: match record.state.as_str() {

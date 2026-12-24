@@ -26,6 +26,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { ArrowLeft, Link as LinkIcon } from "lucide-react";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SampleRows } from "@lorebay/ui/sample-rows";
 import { SearchField } from "@lorebay/ui/search-field";
 import { SortControl } from "@lorebay/ui/sort-control";
@@ -185,6 +186,7 @@ export function AllFilesView(props: AllFilesViewProps) {
         />
       )}
       {props.spaceBanner}
+      <FrameOfflineNotice />
       {hasTools && (
         <div className={css.tools}>
           {searchable && !props.searchInPage && (

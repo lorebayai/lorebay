@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
-import { knowledgeProposalReview } from "./decision-review";
+import { knowledgeProposalReview, vendor } from "./decision-review";
 import { targetWrites } from "./inbox-decisions";
 
 const time = z.iso.datetime({ precision: 3 });
@@ -304,6 +304,7 @@ const spaceRequest = z.object({
   reason: nullableStr.optional(),
   requested_by: z.string(),
   requester_agent_name: nullableStr,
+  asker: z.object({ vendor: vendor.optional() }).optional(),
   waits_on: z.object({ id: z.string(), name: z.string() }).nullable(),
   target: requestRef.nullable(),
   task: z

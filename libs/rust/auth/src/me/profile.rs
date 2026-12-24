@@ -28,8 +28,8 @@ use crate::domain::profile::{
 };
 use crate::oauth::no_store_headers;
 use crate::problem::{
-    AuthProblem, PROFILE_USERNAME_FIXED, field_problem, idempotency_problem, internal_problem,
-    not_found_problem, read_json,
+    AuthProblem, PROFILE_USERNAME_FIXED, TENANT_SLUG_LIMIT, field_problem, idempotency_problem,
+    internal_problem, not_found_problem, read_json,
 };
 use crate::sign_up_policy::address::normalized_address;
 
@@ -45,7 +45,7 @@ pub(crate) struct EmailChangeRecord {
     links_sent: Option<Vec<String>>,
 }
 
-/// An account's profile, with its Personal namespace slug as the username.
+/// An account's profile, with the slug of the person's own org as the username.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AccountRecord {
@@ -134,7 +134,7 @@ pub(crate) struct ChangeProfileRequest {
         (status = 402, description = "Host Entitlements refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; caller.browser_only; session.provider_sign_in_required; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "profile.email_unavailable; profile.username_fixed; tenant.slug_taken", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "profile.email_unavailable; profile.username_fixed; tenant.slug_limit; tenant.slug_taken", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -354,6 +354,13 @@ pub(crate) fn profile_problem(
                 suggestion,
             )
         }
+        ProfileError::Tenant(TenantError::SlugLimit { max, .. }) => Problem::builder()
+            .code(TENANT_SLUG_LIMIT)
+            .detail(format!(
+                "You've changed your username {max} times. Choose one you had before."
+            ))
+            .build()
+            .into(),
         ProfileError::Tenant(TenantError::Input(error)) => username_input_problem(error),
         ProfileError::UsernameFixed => Problem::builder()
             .code(PROFILE_USERNAME_FIXED)

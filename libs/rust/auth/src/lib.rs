@@ -5,6 +5,7 @@ pub use bot_check::*;
 pub use browser_session::*;
 pub use caller::{AGENT_HEADER, PersonAccount, SESSION_HEADER, bearer, reads_agent_headers};
 pub use caller_resolver::*;
+pub use client_document::*;
 pub use config::*;
 pub use database_accounts::*;
 pub use domain::account_deletion::account_is_live;
@@ -50,7 +51,7 @@ pub use jobs::*;
 pub use lorebay_core::OrgRole;
 pub use me::{
     add_identity_route, delete_current_session_route, delete_session_route, list_identities_route,
-    list_sessions_route, profile_routes, remove_identity_route,
+    list_sessions_route, password_route, profile_routes, remove_identity_route,
 };
 pub use migration::*;
 pub use notification_reads::*;
@@ -76,6 +77,7 @@ mod bot_check;
 mod browser_session;
 mod caller;
 mod caller_resolver;
+mod client_document;
 mod config;
 mod database_accounts;
 mod domain;

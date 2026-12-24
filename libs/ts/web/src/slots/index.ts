@@ -50,6 +50,11 @@ export interface AddPeopleForm {
   readonly text: string;
   readonly space: string;
   readonly spaceRole: string;
+  readonly availableRoles: readonly string[];
+  readonly phone: boolean;
+  /** Selects a person by ID, as soon as the dialog lists them. */
+  readonly pick: (personId: string) => void;
+  readonly close: () => void;
 }
 
 /** The kind choices of the Inbox's All tab, as `list_inbox` takes them. */
@@ -69,7 +74,10 @@ export interface Slots {
   readonly spaceBanner?: (ctx: HostContext) => ReactNode;
   readonly membersHeader?: (ctx: HostContext) => ReactNode;
   readonly memberRowEnd?: (ctx: HostContext, person: SlotPerson) => ReactNode;
+  /** Below the member list. While an element in it has `data-hides-member-list`, the list isn't shown. */
   readonly membersFooter?: (ctx: HostContext) => ReactNode;
+  /** After a space's members. */
+  readonly spaceMembersEnd?: (ctx: HostContext) => ReactNode;
   readonly inboxBanner?: (ctx: HostContext) => ReactNode;
   readonly navItems?: (ctx: HostContext) => readonly NavEntry[];
   /** Called with `ctx.namespace` null for the person's own Settings. */
@@ -90,10 +98,8 @@ export interface Slots {
   readonly storageFooter?: (ctx: HostContext) => ReactNode;
   readonly spaceAdvancedSettings?: (ctx: HostContext) => ReactNode;
   readonly visibilityConfirmNotice?: (ctx: HostContext) => ReactNode;
-  readonly addPeopleOutside?: (
-    ctx: HostContext,
-    form: AddPeopleForm,
-  ) => ReactNode;
+  /** Takes the place of Add people's not-in-org line; it reads the dialog with `useAddPeopleForm`. */
+  readonly addPeopleOutside?: (ctx: HostContext) => ReactNode;
   readonly personalSpaceLineEnd?: (ctx: HostContext) => ReactNode;
   readonly setupCardLine?: (ctx: HostContext) => ReactNode;
   readonly myAgentsBand?: (ctx: HostContext) => ReactNode;

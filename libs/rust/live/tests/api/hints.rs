@@ -19,7 +19,7 @@ use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::LiveHintConsumer;
 use lorebay_types::{Clock, Parts};
 use sea_orm::{ConnAcquireErr, DatabaseTransaction, DbErr};
-use uuid::Uuid;
+use uuid::{NoContext, Timestamp, Uuid};
 
 use crate::helpers::{PublishError, TestDatabase, message, test_database};
 
@@ -203,6 +203,26 @@ async fn live_hint_consumer_resyncs_all_when_skip_exceeds_bound() -> Result<()> 
     Ok(())
 }
 
+#[tokio::test]
+async fn live_hint_consumer_publishes_scoped_hint_when_event_records_earlier_time() -> Result<()> {
+    let db = test_database().await?;
+    let bus = db.bus();
+    let wake = EventWake::default();
+    let mut receiver = bus.subscribe().await?;
+    let tenant_id = Uuid::now_v7();
+    let now = Utc::now();
+    let created = event("task.created", Some(tenant_id), now - TimeDelta::hours(1));
+    let runner = run_hints(&db, bus, wake.clone(), now).await?;
+    append(&db.database, wake, &[created]).await?;
+
+    let published = message(&mut receiver).await?;
+    runner.stop().await;
+
+    let scoped = [(Scope::Tenant { tenant_id }, ["tasks".into()].into())].into();
+    assert_eq!(published, LiveMessage::Hints(hints(scoped)));
+    Ok(())
+}
+
 pub async fn append(database: &Database, wake: EventWake, events: &[Event]) -> Result<()> {
     let log = EventLog::new(Vec::new(), wake);
     Ok(database
@@ -220,6 +240,15 @@ pub fn event(kind: &str, tenant: Option<Uuid>, at: DateTime<Utc>) -> Event {
         .tenant_id(tenant)
         .account_id(tenant.is_none().then(Uuid::now_v7))
         .build()
+}
+
+/// An event waiting since `at`: a skip reads the age from the ID.
+pub fn backlog_event(kind: &str, tenant: Option<Uuid>, at: DateTime<Utc>) -> Event {
+    let seconds = at.timestamp().unsigned_abs();
+    let time = Timestamp::from_unix(NoContext, seconds, at.timestamp_subsec_nanos());
+    let mut waiting = event(kind, tenant, at);
+    waiting.id = Uuid::new_v7(time);
+    waiting
 }
 
 pub async fn run_hints(
@@ -363,7 +392,7 @@ fn held_event(
     (held, Scope::Account { account_id })
 }
 
-fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 6], ScopeKinds) {
+fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 7], ScopeKinds) {
     let space_id = Uuid::now_v7();
     let goal_id = Uuid::now_v7();
     let task_id = Uuid::now_v7();
@@ -388,6 +417,8 @@ fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 6], ScopeKinds
     let account_id = Uuid::now_v7();
     let mut account = event("account.deleted", None, now);
     account.account_id = Some(account_id);
+    let mut opened = event("request.opened", Some(tenant_id), now);
+    opened.refs = Refs::builder().space_id(Some(space_id)).build();
     let (held, holder) = held_event(("request.held", tenant_id, space_id), now);
     let taken = ("request.hold_taken_back", tenant_id, space_id);
     let (taken_back, taker) = held_event(taken, now);
@@ -418,7 +449,10 @@ fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 6], ScopeKinds
         (Scope::Account { account_id }, ["account".into()].into()),
     ]
     .into();
-    ([comment, file, member, account, held, taken_back], expected)
+    (
+        [comment, file, member, account, opened, held, taken_back],
+        expected,
+    )
 }
 
 fn skipped_events(now: DateTime<Utc>) -> ([Event; 3], ScopeKinds) {
@@ -426,16 +460,16 @@ fn skipped_events(now: DateTime<Utc>) -> ([Event; 3], ScopeKinds) {
     let space_id = Uuid::now_v7();
     let object_id = Uuid::now_v7();
     let account_id = Uuid::now_v7();
-    let mut ignored = event("host.changed", Some(tenant_id), now);
+    let mut ignored = backlog_event("host.changed", Some(tenant_id), now);
     ignored.refs = Refs::builder()
         .space_id(Some(space_id))
         .outermost(Some(
             RecordRef::builder().kind("task").id(object_id).build(),
         ))
         .build();
-    let mut unsupported = event("task.created", Some(tenant_id), now);
+    let mut unsupported = backlog_event("task.created", Some(tenant_id), now);
     unsupported.schema_version = 2;
-    let mut account = event("account.deleted", None, now);
+    let mut account = backlog_event("account.deleted", None, now);
     account.account_id = Some(account_id);
     let recovered = [
         Scope::Space {

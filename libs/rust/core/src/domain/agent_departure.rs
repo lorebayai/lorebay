@@ -14,13 +14,15 @@ use super::agent_members::AgentMembershipError;
 use super::goals::end_departed_pursuits;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
-use super::request_arrivals::NewArrival;
+use super::request_arrivals::{NewArrival, queue_withdrawal};
 use super::request_routing::{departing_requests, lock_held_void_entries};
 use super::space_access::tenant_space;
 use super::space_hold::HoldEpisodes;
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::task_leases::{cancel_target, flags, record_flag_change, task_claim, task_episodes};
 use super::task_links::queue_upstream_canceled;
+use super::tenants::namespace_name;
+use super::{TASK_REASON_MAX_CHARACTERS, TaskTextError};
 use crate::entity::{
     member, space, space_agent_approval, space_goal, space_goal_pursuit, space_person,
     space_person_request, space_request_hold, space_task,
@@ -29,8 +31,9 @@ use crate::operation::{OperationAccess, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
     AgentApprovalRepository, DepartureSpaces, GoalPursuitRepository, GoalRepository,
-    KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PersonRepository,
-    PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
+    KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, OutsideAsker,
+    PersonRepository, PersonRequestRepository, RequestHoldRepository, SpaceRepository,
+    TaskRepository,
 };
 use crate::{
     AGENT_REMOVED, AgentIdentity, ArchivePreview, CallContext, CallOperation, CallTarget, Caller,
@@ -107,7 +110,8 @@ impl AgentDeparture {
 /// Host-authorized departure in one space, or the whole tenant when unscoped.
 ///
 /// `cause` is the machine code; `reason` is separate human-readable text stored
-/// on both tasks and requests. Use [`agent_work_reason`] for generated reasons.
+/// on both tasks and requests, at most [`TASK_REASON_MAX_CHARACTERS`] characters.
+/// Use [`agent_work_reason`] for generated reasons.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentDepartureInput {
@@ -214,7 +218,7 @@ async fn disconnection_reason(
 /// `space` selects a Viewer role change; `None` selects a disconnection. Only
 /// interpolated names are shortened, preserving the rule wording.
 pub fn agent_work_reason(name: &str, space: Option<&str>) -> String {
-    let limit = super::TASK_REASON_MAX_CHARACTERS;
+    let limit = TASK_REASON_MAX_CHARACTERS;
     if let Some(space) = space {
         let rule = " became a Viewer of ";
         let space = bounded_reason_name(space, (limit - rule.len()) / 2);
@@ -300,10 +304,111 @@ pub async fn preview_agent_departure(
     tenant: &str,
     input: &AgentDepartureInput,
 ) -> Result<AgentDeparture, AgentMembershipError> {
-    departure_rows(transaction, tenant, input)
+    let mut departure = departure_rows(transaction, tenant, input)
         .await?
         .effective_counts(transaction)
-        .await
+        .await?;
+    if disconnects(input) {
+        let asker = OutsideAsker::Agent(require_stored_id(&input.agent_id)?);
+        let now = super::request_decide::live_database_now(transaction).await?;
+        let outside = pending_outside_requests(transaction, tenant, asker, now).await?;
+        departure.requests += outside.len() as u64;
+    }
+    Ok(departure)
+}
+
+/// A disconnect, which ends the agent's access to the whole organization.
+fn disconnects(input: &AgentDepartureInput) -> bool {
+    input.space_id.is_none() && input.membership == AgentMembershipEffect::Remove
+}
+
+async fn open_outside_requests(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    asker: OutsideAsker,
+) -> anyhow::Result<Vec<space_person_request::Model>> {
+    let mut rows = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .open_outside_spaces(require_stored_id(tenant)?, asker)
+        .await?;
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    // An agent's join keeps the ending it has.
+    let joins: BTreeSet<_> = AgentApprovalRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_requests(&ids)
+        .await?
+        .into_iter()
+        .map(|row| row.request_id)
+        .collect();
+    rows.retain(|row| !joins.contains(&row.id));
+    Ok(rows)
+}
+
+/// The open requests a departure would withdraw, without those a due hold has already decided.
+pub(crate) async fn pending_outside_requests(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    asker: OutsideAsker,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Vec<space_person_request::Model>> {
+    let mut rows = open_outside_requests(transaction, tenant, asker).await?;
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let pending: BTreeSet<_> = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_ids_at(&ids, now)
+        .await?
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    rows.retain(|row| pending.contains(&row.id));
+    Ok(rows)
+}
+
+/// Ends the open requests a disconnected agent or a departed person asked outside any space.
+pub(crate) async fn withdraw_outside_requests(
+    write: &mut Write<'_>,
+    tenant: &str,
+    asker: OutsideAsker,
+    (cause, reason): (&str, Option<&str>),
+) -> anyhow::Result<u64> {
+    let found = open_outside_requests(write.transaction(), tenant, asker).await?;
+    if found.is_empty() {
+        return Ok(0);
+    }
+    let ids: Vec<_> = found.iter().map(|row| row.id).collect();
+    lock_held_void_entries(write.transaction(), &ids).await?;
+    let mut rows = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked_ids(&ids)
+        .await?;
+    take_back_departure_holds(write, &mut rows).await?;
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let actor = write
+        .caller()
+        .and_then(|caller| stored_id(caller.person_id()));
+    let now = write.now_millis()?;
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .withdraw(&ids, actor, now, (cause, reason))
+        .await?;
+    for mut row in rows {
+        row.status = "withdrawn".into();
+        let (refs, mut metadata) = super::request_decide::event_parts(&row, "pending");
+        metadata.insert("cause".into(), serde_json::json!(cause));
+        metadata.insert("recipients".into(), serde_json::json!([]));
+        write.record_kind_metadata(
+            WriteOperation::WithdrawRequest,
+            crate::REQUEST_WITHDRAWN,
+            tenant,
+            (refs, metadata),
+        );
+    }
+    Ok(ids.len() as u64)
 }
 
 pub async fn end_agent_work(
@@ -311,6 +416,10 @@ pub async fn end_agent_work(
     tenant: &str,
     input: &AgentDepartureInput,
 ) -> Result<AgentDeparture, AgentMembershipError> {
+    if input.reason.chars().count() > TASK_REASON_MAX_CHARACTERS {
+        let refusal = TaskTextError::TooLong(TASK_REASON_MAX_CHARACTERS);
+        return Err(anyhow::Error::from(refusal).into());
+    }
     lock_tenant_for_write(write.transaction(), tenant)
         .await
         .map_err(SpaceAccessError::from)?;
@@ -325,7 +434,13 @@ pub async fn end_agent_work(
     }
     let rows = locked_departure_rows(write.transaction(), tenant, input).await?;
     rows.open_work_spaces(write).await?;
-    apply_departure(write, tenant, input, rows).await
+    let mut departure = apply_departure(write, tenant, input, rows).await?;
+    if disconnects(input) {
+        let asker = OutsideAsker::Agent(require_stored_id(&input.agent_id)?);
+        let words = (input.cause.as_str(), Some(input.reason.as_str()));
+        departure.requests += withdraw_outside_requests(write, tenant, asker, words).await?;
+    }
+    Ok(departure)
 }
 
 async fn apply_departure(
@@ -355,7 +470,7 @@ async fn apply_departure_with_reasons(
     // An archived space tells no one of new work.
     if input.cause != "space_archived" {
         queue_departure_cancellations(write, tenant, &rows, input)?;
-        queue_upstream_canceled(write, tenant, &canceled).await?;
+        queue_upstream_canceled(write, tenant, &canceled, &[]).await?;
     }
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();
     let actor = input
@@ -384,6 +499,7 @@ async fn apply_departure_with_reasons(
         .withdraw_requests(&requests, actor, input.now)
         .await?;
     withdraw_departure_requests(write.transaction(), &rows, input, actor, space_reasons).await?;
+    queue_departure_withdrawals(write, &rows, input)?;
     end_memberships(write, tenant, input, &rows.members).await?;
     if input.membership == AgentMembershipEffect::Remove && !rows.members.is_empty() {
         if input.cause != "agent_removed" {
@@ -510,6 +626,34 @@ async fn withdraw_departure_requests(
         .withdraw_with_reasons(&groups, actor, input.now, &input.cause)
         .await?;
     Ok(())
+}
+
+fn queue_departure_withdrawals(
+    write: &mut Write<'_>,
+    rows: &DepartureRows,
+    input: &AgentDepartureInput,
+) -> Result<(), AgentMembershipError> {
+    // A disconnected agent reads the disconnect's refusal instead.
+    let disconnected = disconnects(input).then(|| departing_agents(rows, input));
+    let now = stored_time(input.now)?;
+    let told = rows.requests.iter().filter(|row| {
+        !disconnected.as_ref().is_some_and(|agents| {
+            row.requester_agent_id
+                .is_some_and(|agent| agents.contains(&agent))
+        })
+    });
+    for row in told {
+        queue_withdrawal(write, row, now);
+    }
+    Ok(())
+}
+
+fn departing_agents(rows: &DepartureRows, input: &AgentDepartureInput) -> BTreeSet<Uuid> {
+    rows.members
+        .iter()
+        .filter_map(|row| row.agent_id)
+        .chain(stored_id(&input.agent_id))
+        .collect()
 }
 
 async fn take_back_departure_holds(
@@ -2108,7 +2252,7 @@ async fn sponsored_removal_words(
         &ServerWordsInput::builder()
             .agent(member.agent_name.clone().unwrap_or_default())
             .sponsor(sponsor)
-            .tenant(tenant.name)
+            .tenant(namespace_name(caller.tenant_kind, tenant.name).name)
             .space(Some(space))
             .action("remove")
             .build(),
@@ -2323,7 +2467,7 @@ fn work_transition(
         .build()
 }
 
-fn cascade_reason(number: i64) -> String {
+pub(super) fn cascade_reason(number: i64) -> String {
     format!(
         "not needed: {} was canceled",
         format_key(KeyKind::Task, number)
@@ -2408,6 +2552,7 @@ async fn readable_work_spaces(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             };
             if state.allow_call(transaction, &call).await?.is_ok() {
                 readable.insert(id.clone());

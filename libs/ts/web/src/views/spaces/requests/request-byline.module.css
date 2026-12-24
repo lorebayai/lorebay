@@ -1,0 +1,20 @@
+/* A flex row runs in the page's direction; each text in it finds its own. */
+.line {
+  display: flex;
+  align-items: baseline;
+}
+
+/* Equal shares, up to each text's width: a long name is cut to half the line before what follows is. */
+.text {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  max-inline-size: max-content;
+  overflow: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fixed {
+  flex: none;
+  white-space: pre;
+}

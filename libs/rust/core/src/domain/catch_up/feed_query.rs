@@ -30,8 +30,8 @@ use crate::entity::{
 };
 use crate::repository::{current_identity_query, reader_active_spaces};
 use crate::{
-    Allowance, CallContext, CallOperation, CallTarget, Caller, LibraryState, OperationHandle,
-    TargetKind, decode_task_id, encode_task_id,
+    Allowance, CallContext, CallOperation, CallTarget, Caller, LibraryState, NamespaceIdentity,
+    OperationHandle, TargetKind, decode_task_id, encode_task_id,
 };
 
 pub(super) const BATCH: u64 = 128;
@@ -69,7 +69,7 @@ pub(super) async fn feed_access<'a>(
     caller: &'a Caller,
     namespace: &str,
     (reference, operation): (Option<&str>, &'static str),
-) -> Result<(FeedAccess<'a>, FeedIdentity), FeedError> {
+) -> Result<(FeedAccess<'a>, NamespaceIdentity), FeedError> {
     let tx = handle.transaction();
     let target = reference.map_or(CallTarget::None, CallTarget::Space);
     check_feed_policy(tx, state, caller, target, operation).await?;
@@ -82,11 +82,7 @@ pub(super) async fn feed_access<'a>(
             caller,
             tenant,
         },
-        FeedIdentity {
-            id: tenant,
-            slug: namespace.slug,
-            name: namespace.name,
-        },
+        NamespaceIdentity::new(caller.tenant_kind, namespace),
     ))
 }
 
@@ -1053,6 +1049,7 @@ pub(super) async fn allow_targets(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             })
             .collect::<Vec<_>>();
         let decisions = access

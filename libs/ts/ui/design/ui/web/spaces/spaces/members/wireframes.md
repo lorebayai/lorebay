@@ -17,7 +17,7 @@ Stories in Storybook
 
 A lead opens a person’s record to choose among the roles they may set. The
 picker gives each role's one-line description. Choosing Viewer opens the
-confirmation.
+confirmation. An agent's record has the same menu, with Contributor and Viewer.
 
 Stories in Storybook
 
@@ -36,12 +36,24 @@ Stories in Storybook
 - Add people · phone
 - Delegated Add
 
+## Add people, someone read-only
+
+Where a server limits a person's role, the form offers nothing above the
+limit and says why under the role. A single role left reads as plain text.
+
+Stories in Storybook
+
+- Add people, someone read-only
+- Add people, someone read-only on a phone
+
 ## Add people, someone not in the org
 
 When the name typed matches nobody in Rowanfield, the form adds no one and
-gives Core's line, "Lee Park is not in Rowanfield." Below it sits its
-`addPeopleOutside` place, where a server may offer its own way to bring the
-person in.
+gives Core's line, "Lee Park is not in Rowanfield." A server may fill
+`addPeopleOutside` with its own way to bring the person in: the fill takes
+that line's place, the field is labeled "Name or email address", and the
+fill's button sits where Add does. A server's own rows below a space's
+members sit in `spaceMembersEnd`.
 
 Stories in Storybook
 

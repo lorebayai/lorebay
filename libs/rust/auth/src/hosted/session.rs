@@ -13,6 +13,7 @@ use crate::AuthState;
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::{refuse_deleted_account, refuse_deleted_identity};
 use crate::domain::primary_key;
+use crate::domain::recovery_proof::{RECOVERY_WINDOW, RecoveryProof, mint};
 use crate::domain::session::{DeviceSignIn, parse_client_agent, record_device, session_is_live};
 use crate::domain::stored::{stored_time, truncate_hour};
 use crate::domain::write::{PreparedWrite, finish_write};
@@ -22,6 +23,7 @@ use crate::inbound::{
     AccountEvent, AccountEventKind, AccountInbound, InboundError, OutsideAccount,
     append_account_event,
 };
+use crate::oidc_verifier::OutsideToken;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::session::SessionRepository;
@@ -41,6 +43,18 @@ pub(crate) struct HostedSession {
     pub(crate) method: String,
     pub(crate) new_device: bool,
     pub(crate) signed_in_at: ApiTime,
+    /// Only on the call that recorded a recovery session.
+    #[builder(default = None)]
+    pub(crate) recovery: Option<RecoveryProof>,
+}
+
+/// What a hosted start's request carries beside its token and device.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct HostedSessionInput<'a> {
+    pub(crate) fresh_challenge: Option<Secret<&'a str>>,
+    pub(crate) provider: Option<&'a str>,
+    pub(crate) recovery_expires_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Error)]
@@ -49,6 +63,8 @@ pub(crate) enum HostedSessionError {
     Inbound(#[from] InboundError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    #[error("Send a time within an hour of the recovery link's sign-in.")]
+    RecoveryExpiry,
     #[error("This session ended.")]
     SessionEnded,
     #[error("Sign-in required.")]
@@ -65,8 +81,7 @@ pub(crate) async fn start_hosted_session(
     state: &AuthState,
     bearer: &Secret<String>,
     device: &DeviceHeaders<'_>,
-    fresh_challenge: Option<Secret<&str>>,
-    provider: Option<&str>,
+    input: HostedSessionInput<'_>,
 ) -> Result<HostedSession, HostedSessionError> {
     let token = state
         .identity
@@ -74,15 +89,15 @@ pub(crate) async fn start_hosted_session(
         .verify(bearer, state.clock.as_ref())
         .await?
         .ok_or(HostedSessionError::Unauthorized)?;
-    let (Some(session_key), Some(method)) = (token.session_key, token.method) else {
+    let now = DateTime::<Utc>::from(state.clock.now());
+    let (Some(session_key), Some(method)) = (&token.session_key, &token.method) else {
         return Err(HostedSessionError::SessionEnded);
     };
-    let now = DateTime::<Utc>::from(state.clock.now());
     if let Some(recorded) = find_recorded_session(
         state,
         &token.issuer,
         &token.subject,
-        &session_key,
+        session_key,
         now.timestamp_millis(),
     )
     .await?
@@ -96,6 +111,15 @@ pub(crate) async fn start_hosted_session(
     }) else {
         return Err(HostedSessionError::SessionEnded);
     };
+    // Only a session this call records can gain a proof.
+    let recovery = input
+        .recovery_expires_at
+        .map(|deadline| recovery_proof(state, &token, deadline, now))
+        .transpose()?;
+    let session_key = session_key.clone();
+    let method = recovery
+        .as_ref()
+        .map_or_else(|| method.clone(), |_| RECOVERY_METHOD.to_owned());
     let outside = OutsideAccount::builder()
         .issuer(token.issuer)
         .subject(token.subject)
@@ -109,24 +133,18 @@ pub(crate) async fn start_hosted_session(
         .await?;
     let sign_in = HostedSignIn::builder()
         .session_key(session_key)
-        .method(provider.map_or(method, str::to_owned))
+        .method(input.provider.map_or(method, str::to_owned))
         .signed_in_at(signed_in_at.fixed_offset())
         .qualifying(token.qualifying)
         .auth_time(token.auth_time)
-        .fresh_challenge(fresh_challenge)
+        .fresh_challenge(input.fresh_challenge.filter(|_| recovery.is_none()))
+        .recovery(recovery)
         .now(now)
         .build();
-    let transaction = state.database.begin_write().await?;
-    let result = prepare_hosted_session(state, &transaction, account_id, &sign_in, device).await;
-    finish_write(
-        &state.library,
-        transaction,
-        result,
-        "hosted session creation",
-    )
-    .await
+    commit_first_use(state, account_id, &sign_in, device).await
 }
 
+const RECOVERY_METHOD: &str = "recovery";
 const FIRST_USE_WINDOW: TimeDelta = TimeDelta::hours(24);
 const FIRST_USE_CLOCK_SKEW: TimeDelta = TimeDelta::seconds(60);
 
@@ -139,7 +157,42 @@ struct HostedSignIn<'a> {
     qualifying: Option<(String, DateTime<Utc>)>,
     auth_time: Option<i64>,
     fresh_challenge: Option<Secret<&'a str>>,
+    recovery: Option<RecoveryProof>,
     now: DateTime<Utc>,
+}
+
+/// A recovery link's token shows no fresh sign-in, and its proof lapses within an hour of it.
+fn recovery_proof(
+    state: &AuthState,
+    token: &OutsideToken,
+    deadline: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<RecoveryProof, HostedSessionError> {
+    let latest = token
+        .signed_in_at
+        .filter(|_| token.qualifying.is_none())
+        .map(|signed_in_at| (signed_in_at.min(now) + RECOVERY_WINDOW).min(token.expires_at));
+    if latest.is_none_or(|latest| deadline <= now || deadline > latest) {
+        return Err(HostedSessionError::RecoveryExpiry);
+    }
+    Ok(mint(&state.identity.hash_key, deadline).map_err(anyhow::Error::from)?)
+}
+
+async fn commit_first_use(
+    state: &AuthState,
+    account_id: Uuid,
+    sign_in: &HostedSignIn<'_>,
+    device: &DeviceHeaders<'_>,
+) -> Result<HostedSession, HostedSessionError> {
+    let transaction = state.database.begin_write().await?;
+    let result = prepare_hosted_session(state, &transaction, account_id, sign_in, device).await;
+    finish_write(
+        &state.library,
+        transaction,
+        result,
+        "hosted session creation",
+    )
+    .await
 }
 
 async fn find_recorded_session(
@@ -277,6 +330,7 @@ async fn record_first_use(
         .method(sign_in.method.clone())
         .new_device(new_device)
         .signed_in_at(ApiTime(sign_in.signed_in_at.to_utc()))
+        .recovery(sign_in.recovery.clone())
         .build();
     Ok(PreparedWrite::records(created, vec![record]))
 }
@@ -328,6 +382,12 @@ async fn insert_session(
             qualifying_method: Set(qualifying.map(|(method, _)| method.clone())),
             fresh_challenge: Set(fresh_challenge),
             refresh_token_hash: Set(None),
+            recovery_hash: Set(sign_in.recovery.as_ref().map(|proof| proof.hash.clone())),
+            recovery_expires_at: Set(sign_in
+                .recovery
+                .as_ref()
+                .map(|proof| proof.expires_at.fixed_offset())),
+            recovery_key: Set(None),
         })
         .await?;
     Ok(id)

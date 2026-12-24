@@ -33,7 +33,11 @@ export const host: Host = {
   },
   get passwordRule() {
     return getFixtureConfig().WEB__FIXTURE__VARIANT === "hosted"
-      ? { sentence: "Use at least 8 characters.", minLength: 8 }
+      ? {
+          sentence: "Use at least 8 characters.",
+          minLength: 8,
+          tooLong: { sentence: "Use a shorter password.", maxBytes: 72 },
+        }
       : undefined;
   },
   get secondStepCodeRules() {

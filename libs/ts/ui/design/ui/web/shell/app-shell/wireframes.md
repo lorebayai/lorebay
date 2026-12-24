@@ -70,7 +70,9 @@ sections and the server's entries, then Developer (Tokens, Webhooks, API
 reference ›, Plugin commands ›, each only where the server shows it), then
 Help and Sign out; no note points to a computer. Back in a settings page header
 opens this index again. A role whose shell a server limits holds only the tabs
-the server names.
+the server names. Where the server gives an address for help, the
+[Help and shortcuts](#help-and-shortcuts) line "Email us" sits under Help.
+With nothing to show in it, the index has no Help.
 
 ```text
 Phone Me index
@@ -88,3 +90,13 @@ Phone Me index
 ```
 
 Story: Me on a phone.
+
+## Help and shortcuts
+
+The avatar menu and Me open a dialog, a sheet on a phone, with the single-key
+shortcuts switch where the server offers it and the list of keys. A phone lists
+no keys. Where the server gives an address for help, "Email us" opens the
+person's mail app with that address and nothing else filled in. The address
+follows it with a small copy icon.
+
+Stories: Help and shortcuts · Help and shortcuts on a phone.

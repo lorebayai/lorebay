@@ -4,9 +4,10 @@ import {
   ConnectorDiagrams,
   type ConnectorDiagramCopy,
 } from "@lorebay/ui/connector-diagrams";
-import { CopyField } from "@lorebay/ui/copy-field";
 import { FocusedPage, FocusedPageLoading } from "@lorebay/ui/focused-page";
+import { Link } from "@lorebay/ui/link";
 import { Logo } from "@lorebay/ui/logo";
+import { CopyValue } from "../join-prompt/copy-value";
 import styles from "./connector-view.module.css";
 
 export type ConnectorViewProps =
@@ -16,6 +17,7 @@ export type ConnectorViewProps =
       title: string;
       name: string;
       address?: string;
+      settings: string;
       diagrams: ConnectorDiagramCopy;
       addressCopied?: boolean;
     };
@@ -29,7 +31,7 @@ export function ConnectorView(props: ConnectorViewProps) {
       />
     );
 
-  const { title, name, address, diagrams, addressCopied } = props;
+  const { title, name, address, settings, diagrams, addressCopied } = props;
   return (
     <FocusedPage
       fullScreen
@@ -38,18 +40,32 @@ export function ConnectorView(props: ConnectorViewProps) {
       title={<h1>{title}</h1>}
     >
       <dl className={styles.values}>
-        <CopyField variant="well" label={diagrams.nameLabel} value={name} />
+        <dt>{diagrams.nameLabel}</dt>
+        <dd>
+          <CopyValue value={name} label="Copy name" />
+        </dd>
         {address !== undefined && (
-          <CopyField
-            variant="well"
-            label={diagrams.addressLabel}
-            value={address}
-            defaultState={addressCopied ? "copied" : "idle"}
-            mono
-            primary
-          />
+          <>
+            <dt>{diagrams.addressLabel}</dt>
+            <dd>
+              <CopyValue
+                value={address}
+                label="Copy address"
+                defaultState={addressCopied ? "copied" : "idle"}
+              />
+            </dd>
+          </>
         )}
       </dl>
+      {address !== undefined && (
+        <p>
+          Add this address at{" "}
+          <Link href={`https://${settings}`} target="_blank" rel="noreferrer">
+            {settings}
+          </Link>
+          .
+        </p>
+      )}
       <ConnectorDiagrams
         copy={diagrams}
         connectorName={name}

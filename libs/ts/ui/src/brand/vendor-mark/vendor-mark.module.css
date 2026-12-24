@@ -42,3 +42,24 @@ img.mark {
 :global(:root[data-theme="dark"]) .dark {
   display: block;
 }
+
+/* Forced colors take the background from the system, not the app theme, and leave an image's pixels alone. */
+@media (forced-colors: active) {
+  :global(:root[data-theme]) .light {
+    display: revert;
+  }
+
+  :global(:root[data-theme]) .dark {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) and (prefers-color-scheme: dark) {
+  :global(:root[data-theme]) .light {
+    display: none;
+  }
+
+  :global(:root[data-theme]) .dark {
+    display: revert;
+  }
+}

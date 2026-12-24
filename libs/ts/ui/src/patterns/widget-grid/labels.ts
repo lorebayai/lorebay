@@ -33,6 +33,8 @@ export interface WidgetGridLabels {
   sizeOf: (widget: string) => string;
   sizes: Record<WidgetGridItem["size"], string>;
   allSpaces: string;
+  /** A filter that names only spaces the reader can't choose here. */
+  otherSpaces: string;
   spacesFor: (widget: string) => string;
   remove: (widget: string) => string;
 }
@@ -93,6 +95,7 @@ export function widgetGridLabels(
       L: t("ui.patterns.widgetGrid.sizeLarge"),
     },
     allSpaces: t("ui.patterns.widgetGrid.allSpaces"),
+    otherSpaces: t("ui.patterns.widgetGrid.otherSpaces"),
     spacesFor: (widget) => t("ui.patterns.widgetGrid.spacesFor", { widget }),
     remove: (widget) => t("ui.patterns.widgetGrid.remove", { widget }),
   };

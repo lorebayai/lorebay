@@ -239,7 +239,7 @@ pub async fn read_knowledge_rule_change(
         .await
 }
 
-pub(super) const RULE_STEP_UP_UNAVAILABLE_DETAIL: &str = "Approving a Rule change requires a step-up on the step-up page, which is not served on this server yet.";
+pub(super) const RULE_STEP_UP_UNAVAILABLE_DETAIL: &str = "Nobody can approve a Rule change on this server yet: it takes a step-up, which this server doesn't offer. It can still be declined.";
 
 pub(super) fn is_rule_change(
     entry: &space_knowledge::Model,

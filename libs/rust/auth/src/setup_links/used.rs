@@ -25,4 +25,6 @@ pub struct SetupLinkUsed<'a> {
     pub link: Uuid,
     pub account_id: Uuid,
     pub joined: &'a SetupLinkJoined,
+    /// The spaces this acceptance added the person to.
+    pub spaces: &'a [Uuid],
 }

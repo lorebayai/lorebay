@@ -18,7 +18,7 @@ use crate::problems::ApiProblem;
     operation_id = "get_file_url",
     description = "Streams the completed file at the version asked.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("file" = String, Path, description = "The file's key, ID or task key and filename in one segment"),
         ("v" = Option<u64>, Query, description = "The version to read; the latest where none is given."),

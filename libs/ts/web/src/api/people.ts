@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { endpoint } from "./endpoint";
+import { spaceRole } from "./space-members";
 
 const role = z.enum(["admin", "member"]);
 const timestamp = z.iso.datetime({ offset: true });
@@ -17,6 +18,10 @@ const personResponse = z.object({
 const person = personResponse.extend({
   added_at: timestamp,
   agents: z.number().int().nonnegative(),
+  space_role_cap: z.object({ role: spaceRole, set_by: z.string() }).nullish(),
+  // The server sends these two to an org's admins and their agents only.
+  reach: z.boolean().optional(),
+  takes_ownerless: z.enum(["first", "fallback"]).nullable().optional(),
 });
 
 export type Person = z.output<typeof person>;
@@ -52,6 +57,7 @@ export const listPeople = endpoint({
     role: role.optional(),
     sort: z.enum(["name", "role"]).optional(),
     person_id: z.array(z.string()).optional(),
+    space: z.string().optional(),
   }),
   answer: z.object({
     items: z.array(person),

@@ -14,7 +14,6 @@ import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { basedRouteHref } from "../../../../shell/route-navigation";
 import { sharedFrame } from "../../../../sample/frame";
-import { sampleBases } from "../../../../sample/ways-in";
 import {
   SpaceStoryDestination,
   useSpaceStoryNavigation,
@@ -473,7 +472,7 @@ export const JoinPromptCopyRefused: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await page.findByRole("button", { name: "Copy" }));
     await expect(await page.findByLabelText("Text to copy")).toHaveTextContent(
-      `Join Crew launch in Rowanfield. Use ${sampleBases.mcp}/${world.org.slug}`,
+      `Please join my Lorebay space crew-launch in ${world.org.slug}`,
     );
   },
 };
@@ -569,7 +568,7 @@ export const RotateJoinPrompt: Story = {
     await expect(palette.text).toBe(currentPrompt);
     palette.reject(new Error("Clipboard refused"));
     await expect(await page.findByLabelText("Join prompt")).toHaveTextContent(
-      "join code crew-63h",
+      "with code crew-63h",
     );
   },
 };

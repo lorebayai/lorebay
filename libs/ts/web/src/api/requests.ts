@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-import { requestKnowledgeReview, selectedGoalChange } from "./decision-review";
+import {
+  requestKnowledgeReview,
+  selectedGoalChange,
+  vendor,
+} from "./decision-review";
 import type { Endpoint } from "./endpoint";
 
 const id = z.uuidv7();
@@ -224,15 +228,20 @@ const previewOnly = notMe.refine(
   (target) =>
     target.operation === "not_me_request" && target.mode === "preview",
 );
+export const asker = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("person"), id, name: z.string().optional() }),
+  named.extend({
+    kind: z.literal("agent"),
+    sponsor: id,
+    vendor: vendor.optional(),
+  }),
+]);
 const row = ref.extend({
   kind: z.string().min(1),
   verb,
   short_link: z.string().nullable().default(null),
   space: space.nullable(),
-  asker: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("person"), id, name: z.string().optional() }),
-    named.extend({ kind: z.literal("agent"), sponsor: id }),
-  ]),
+  asker,
   waits_on: named.nullable(),
   target: z
     .object({
@@ -249,6 +258,7 @@ const row = ref.extend({
   blocking: z.boolean(),
   holds_up: z.array(z.object({ id: z.string().min(1), key: z.string() })),
   words: words.nullable(),
+  already_holds: z.string().nullable(),
   fold: z.object({ id: z.string().min(1), count: positive }).nullable(),
   agent_open_count: positive.nullable(),
   hold: requestHold.nullable(),
@@ -427,6 +437,17 @@ export const getInboxNamespaceRequest = {
   input: getInboxRequest.input.omit({ space: true }),
 } as const;
 
+/** A link's read: a withdrawn or stale request answers as nothing, so the Inbox opens without it. */
+export const getLinkedInboxRequest = {
+  ...getInboxNamespaceRequest,
+  answer: z.union([
+    getInboxNamespaceRequest.answer,
+    z
+      .object({ state: z.enum(["stale", "withdrawn"]) })
+      .transform(() => undefined),
+  ]),
+} as const;
+
 export type InboxRequestDetail = z.output<typeof getInboxRequest.answer>;
 
 export type InboxRequest = InboxRequestDetail;
@@ -475,6 +496,7 @@ export const requestDetail = z.object({
   requested_by: z.string(),
   requester_agent_id: z.string().nullable(),
   requester_agent_name: z.string().nullable(),
+  asker: asker.optional(),
   waits_on: personRef.nullable(),
   created_at: time,
   target: requestTarget.nullable(),
@@ -530,4 +552,12 @@ export const getNamespacePersonRequest = {
   ...getPersonRequest,
   path: "/v1/namespaces/{namespace}/requests/{request}",
   input: requestReadInput.omit({ space: true }),
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+/** A read that records its person's opening, once, under `opening`. */
+export const openPersonRequest = {
+  ...getNamespacePersonRequest,
+  input: z.object({ namespace: z.string(), request: id, opening: z.uuid() }),
+  answer: z.unknown(),
+  surface: "opened_signal",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

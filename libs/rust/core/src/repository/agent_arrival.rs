@@ -87,18 +87,22 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         key: AckSessionKey<'_>,
         now: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
-        let exists = agent_arrival_ack::Entity::find()
+        if !self.has_ack(key).await? {
+            let floor = self.max_seq(key.tenant_id).await?;
+            self.insert_ack_if_absent(key, (floor, floor), now).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn has_ack(&self, key: AckSessionKey<'_>) -> Result<bool, DbErr> {
+        let row = agent_arrival_ack::Entity::find()
             .filter(agent_arrival_ack::Column::TenantId.eq(key.tenant_id))
             .filter(agent_arrival_ack::Column::AgentId.eq(key.agent_id))
             .filter(agent_arrival_ack::Column::SignInId.eq(key.sign_in_id))
             .filter(agent_arrival_ack::Column::SessionKey.eq(key.session_key))
             .one(self.connection)
             .await?;
-        if exists.is_none() {
-            let floor = self.max_seq(key.tenant_id).await?;
-            self.insert_ack_if_absent(key, (floor, floor), now).await?;
-        }
-        Ok(())
+        Ok(row.is_some())
     }
 
     /// Return and decline rows no session start has named yet, oldest first.
@@ -240,7 +244,19 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
                 Condition::all()
                     .add(Column::TenantId.eq(*tenant))
                     .add(Column::AgentId.eq(*agent))
-                    .add(Column::TaskId.eq(*task))
+                    .add(
+                        Condition::any()
+                            .add(
+                                Condition::all()
+                                    .add(Column::Kind.ne("upstream_canceled"))
+                                    .add(Column::TaskId.eq(*task)),
+                            )
+                            .add(
+                                Condition::all()
+                                    .add(Column::Kind.eq("upstream_canceled"))
+                                    .add(Column::SourceId.eq(*task)),
+                            ),
+                    )
                     .add(Column::Route.is_in(["session", "task"]))
                     .add(
                         Condition::any()

@@ -94,7 +94,7 @@ pub trait LogHandler: Send + Sync {
         None
     }
 
-    /// How far behind its oldest unapplied event may fall before the handler skips to the head.
+    /// How long the oldest unapplied event may wait, from its write, before a skip to the head.
     /// A saved fan-out finishes or parks before a skip.
     fn skip_after(&self) -> Option<Duration> {
         None

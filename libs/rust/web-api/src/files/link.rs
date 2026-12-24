@@ -234,7 +234,7 @@ impl TryFrom<AgentFileLinkOutcome> for LinkAnswer {
     operation_id = "link_file",
     description = "Records or updates an external link on a task held by the calling agent.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7, if supplied"),

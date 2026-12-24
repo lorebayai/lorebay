@@ -57,6 +57,9 @@ pub struct StepUpWait {
     pub waiting_on: String,
     pub request_id: String,
     pub detail: String,
+    /// Where the person approves, when only their click in a browser is missing.
+    #[builder(default = None)]
+    pub destination: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -381,14 +384,11 @@ async fn decision_person_request(
     )
     .await?;
     if operation == WriteOperation::ApprovePersonRequest && relay.is_some() {
-        let rule = super::knowledge_rules::is_rule_change(&locked.entry, &locked.proposal);
-        if rule
-            || caller.agent_id().is_some_and(|id| {
-                Some(id) == locked.proposal.requester_agent_id
-                    || Some(id) == locked.parent.requester_agent_id
-            })
-        {
-            return Err(kept_from_relay(write, caller, &locked.parent, &locked.entry, rule).await?);
+        if caller.agent_id().is_some_and(|id| {
+            Some(id) == locked.proposal.requester_agent_id
+                || Some(id) == locked.parent.requester_agent_id
+        }) {
+            return Err(kept_from_relay(write, caller, &locked.parent, &locked.entry).await?);
         }
         if locked.proposal.action == "delete" && locked.entry.deleted_at.is_some() {
             return Err(PersonRequestError::ProposalStale);
@@ -915,7 +915,7 @@ enum BoundProposalApply {
     Waiting(StepUpWait),
 }
 
-async fn waiting_person_name(
+pub(super) async fn waiting_person_name(
     transaction: &DatabaseTransaction,
     tenant: &str,
     parent: &person_request::Model,
@@ -958,6 +958,7 @@ async fn apply_bound_proposal(
             waiting_on,
             request_id: parent.id.to_string(),
             detail: super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned(),
+            destination: None,
         }));
     }
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
@@ -1241,6 +1242,19 @@ async fn decision_relay(
     operation: WriteOperation,
     quote: Option<String>,
 ) -> Result<Option<RelayContext>, PersonRequestError> {
+    // Relay refusals say where the person approves, and nobody can approve a Rule change yet.
+    if caller.is_agent()
+        && operation == WriteOperation::ApprovePersonRequest
+        && locked.parent.status == "pending"
+        && locked.proposal.status == "pending"
+        && super::knowledge_rules::is_rule_change(&locked.entry, &locked.proposal)
+    {
+        return Err(PersonRequestError::RelayNotAllowed(format!(
+            "The change to {} isn't approved yet. {}",
+            locked.entry.path,
+            super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL
+        )));
+    }
     let relay = if matches!(
         operation,
         WriteOperation::RejectPersonRequest | WriteOperation::ApprovePersonRequest

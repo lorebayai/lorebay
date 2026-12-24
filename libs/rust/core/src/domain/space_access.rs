@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::slice::from_ref;
 
 use sea_orm::{DatabaseTransaction, DbErr};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -16,8 +16,8 @@ use crate::repository::{MemberRepository, PersonRepository};
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, OrgRole, Tenant,
-    TenantError, TenantKind, TenantSlug, person_by_id, read_role, require_live_tenant,
-    resolve_tenant_slug, tenants_by_id,
+    TenantError, TenantKind, TenantSlug, namespace_name, person_by_id, read_role,
+    require_live_tenant, resolve_tenant, tenants_by_id,
 };
 
 #[derive(Debug, Error)]
@@ -51,6 +51,8 @@ pub enum SpaceAccessError {
     Held { reason: String, sentence: String },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    #[error("Only Owners and Admins of {space} can change this.")]
+    LayoutRoleRequired { space: String },
     #[error("Space not found")]
     NotFound,
     #[error("The space role does not allow this operation")]
@@ -80,6 +82,7 @@ impl SpaceAccessError {
             Self::Held { .. } => "space.held",
             Self::NotFound => "space.not_found",
             Self::PermissionRequired
+            | Self::LayoutRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => "access.role_not_allowed",
@@ -97,13 +100,14 @@ pub struct Namespace {
     pub id: String,
     pub slug: String,
     pub name: String,
+    pub person_name: Option<String>,
     pub kind: TenantKind,
     pub address: String,
     pub role: Option<OrgRole>,
     pub permissions: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SpaceRole {
     Admin,
@@ -176,15 +180,15 @@ pub struct SpaceReference {
     pub id: String,
 }
 
-/// A slug that doesn't resolve to the caller's live tenant, or a caller whose person isn't active in it, is `TenantError::NotFound`.
+/// A slug or ID that doesn't name the caller's live tenant, or a caller whose person isn't active in it, is `TenantError::NotFound`.
 pub async fn read_namespace(
     state: &LibraryState,
     caller: &Caller,
-    slug: &str,
+    namespace: &str,
 ) -> Result<Namespace, TenantError> {
     state
         .run_read(caller, "get_namespace", CallTarget::None, async |handle| {
-            namespace_at(state, caller, slug, handle).await
+            namespace_at(state, caller, namespace, handle).await
         })
         .await
 }
@@ -193,14 +197,14 @@ pub async fn read_namespace(
 pub async fn resolve_caller_namespace(
     state: &LibraryState,
     caller: &Caller,
-    slug: &str,
+    namespace: &str,
 ) -> Result<Namespace, TenantError> {
     state
         .run_read(
             caller,
             "resolve_caller_namespace",
             CallTarget::None,
-            async |handle| namespace_at(state, caller, slug, handle).await,
+            async |handle| namespace_at(state, caller, namespace, handle).await,
         )
         .await
 }
@@ -208,21 +212,23 @@ pub async fn resolve_caller_namespace(
 async fn namespace_at(
     state: &LibraryState,
     caller: &Caller,
-    slug: &str,
+    namespace: &str,
     handle: OperationHandle<'_>,
 ) -> Result<Namespace, TenantError> {
     let transaction = handle.transaction();
-    let tenant = check_caller_namespace(transaction, caller, slug).await?;
+    let tenant = check_caller_namespace(transaction, caller, namespace).await?;
     let permissions = state.permissions(transaction, caller).await?;
     let address = format!(
         "{}/{}",
         state.settings().web_base.trim_end_matches('/'),
         tenant.slug
     );
+    let named = namespace_name(caller.tenant_kind, tenant.name);
     Ok(Namespace::builder()
         .id(tenant.id)
         .slug(tenant.slug)
-        .name(tenant.name)
+        .name(named.name)
+        .person_name(named.person_name)
         .kind(caller.tenant_kind)
         .address(address)
         .role(if caller.tenant_kind == TenantKind::Org {
@@ -237,12 +243,12 @@ async fn namespace_at(
 pub(crate) async fn check_caller_namespace(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    slug: &str,
+    namespace: &str,
 ) -> Result<Tenant, TenantError> {
-    let tenant = match resolve_tenant_slug(transaction, slug).await {
+    let tenant = match resolve_tenant(transaction, namespace).await {
         Ok(tenant) if tenant.id == caller.tenant_id => tenant,
         Ok(_) | Err(TenantError::NotFound) => {
-            return Err(wrong_namespace_error(transaction, caller, slug).await?);
+            return Err(wrong_namespace_error(transaction, caller, namespace).await?);
         }
         Err(error) => return Err(error),
     };
@@ -259,9 +265,9 @@ pub(crate) async fn check_caller_namespace(
 async fn wrong_namespace_error(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    slug: &str,
+    namespace: &str,
 ) -> Result<TenantError, TenantError> {
-    if !caller.is_agent() || TenantSlug::stored(slug.to_owned()).is_err() {
+    if !caller.is_agent() || TenantSlug::stored(namespace.to_owned()).is_err() {
         return Ok(TenantError::NotFound);
     }
     let Some(own) = tenants_by_id(transaction, from_ref(&caller.tenant_id))
@@ -271,8 +277,7 @@ async fn wrong_namespace_error(
         return Ok(TenantError::NotFound);
     };
     Ok(CallerError::OtherNamespace {
-        own: own.name,
-        called: slug.to_owned(),
+        own: namespace_name(caller.tenant_kind, own.name).name,
     }
     .into())
 }
@@ -366,6 +371,7 @@ pub(super) async fn read_operation_allowed(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await?

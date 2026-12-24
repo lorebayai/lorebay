@@ -20,7 +20,7 @@ use crate::{ApiCaller, WebApiState};
     get, path = "/v1/namespaces/{namespace}/since-you-looked", operation_id = "get_since_you_looked",
     extensions(("x-internal" = json!(true))),
     params(
-        ("namespace" = String, Path), ("read" = String, Query,
+        ("namespace" = String, Path, description = "The namespace's slug or ID"), ("read" = String, Query,
             description = "unseen_cards, card_states, counts, changed_spaces, halos or live_view"),
         ("space" = Option<String>, Query), ("spaces" = Option<Vec<String>>, Query),
         ("goal" = Option<String>, Query), ("task" = Option<String>, Query),
@@ -73,7 +73,7 @@ pub(crate) struct Marked {
 #[utoipa::path(
     post, path = "/v1/namespaces/{namespace}/mark-seen", operation_id = "mark_seen",
     extensions(("x-internal" = json!(true))),
-    params(("namespace" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")),
     request_body = MarkBody,
     responses(
         (status = 200, body = Marked),

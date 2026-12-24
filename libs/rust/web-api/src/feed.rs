@@ -194,7 +194,7 @@ fn invalid(field: &str) -> ApiProblem {
     path = "/v1/namespaces/{namespace}/feed",
     operation_id = "list_feed",
     params(
-        ("namespace" = String, Path, description = "The namespace slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = Option<String>, Query, description = "Read one space's Activity"),
         ("goal" = Option<String>, Query, description = "Goal key within the space"),
         ("agent" = Option<String>, Query),

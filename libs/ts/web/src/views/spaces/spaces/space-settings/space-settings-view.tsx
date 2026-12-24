@@ -9,6 +9,7 @@ import {
   ConfirmDialog,
   type ConfirmDialogProps,
 } from "@lorebay/ui/confirm-dialog";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 import {
   Disclosure,
@@ -35,6 +36,7 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { SettingsLayout, SettingsPhoneRow } from "@lorebay/ui/settings-layout";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SettingsRow } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
@@ -56,6 +58,7 @@ import {
 import {
   Fragment,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -154,7 +157,12 @@ export type SpaceSettingsConfirmation =
       description: ReactNode;
       children?: ReactNode;
       label: string;
-      cancelLabel?: string;
+      /** `null` leaves the confirming button alone. */
+      cancelLabel?: string | null;
+      /** The dialog's one filled button is in its content, so confirming isn't. */
+      quiet?: boolean;
+      /** What a check found, said under the content. */
+      status?: string;
       onConfirm: () => void;
       pending?: boolean;
       error?: string;
@@ -510,14 +518,14 @@ function Editor({
             setError(undefined);
           }}
         >
-          <SelectTrigger id={id}>
+          <SelectTrigger id={id} wrap>
             <SelectValue placeholder={field.label}>
-              {chosen?.tool && (
+              {chosen?.tool ? (
                 <ToolName tool={chosen.tool}>{chosen.value}</ToolName>
-              )}
+              ) : undefined}
             </SelectValue>
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent wrap>
             <SelectList>
               {field.choices.map(({ value, tool, disabled }) => (
                 <SelectItem key={value} value={value} disabled={disabled}>
@@ -778,6 +786,20 @@ export function SpaceSettingsLoading({ phone }: { phone: boolean }) {
   );
 }
 
+function CheckStatus({ message }: { message?: string }) {
+  const line = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // The button is pinned below the dialog's scrolling body, which may hide the answer.
+    line.current?.scrollIntoView({ block: "nearest" });
+  }, [message]);
+  return (
+    <OutcomeLine
+      ref={line}
+      outcome={message ? { kind: "pending", message } : undefined}
+    />
+  );
+}
+
 export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
@@ -1021,6 +1043,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
     >
       <>
         {props.spaceBanner}
+        {!props.notice && <FrameOfflineNotice />}
         <SpaceNotice notice={props.notice} />
         {props.archive && (
           <Banner
@@ -1191,15 +1214,17 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
             }}
             actions={
               <>
+                {actionConfirmation.cancelLabel !== null && (
+                  <Button
+                    size="page-action"
+                    disabled={actionConfirmation.pending}
+                    onClick={props.onCloseConfirmation}
+                  >
+                    {actionConfirmation.cancelLabel ?? "Keep it as it is"}
+                  </Button>
+                )}
                 <Button
-                  size="page-action"
-                  disabled={actionConfirmation.pending}
-                  onClick={props.onCloseConfirmation}
-                >
-                  {actionConfirmation.cancelLabel ?? "Keep it as it is"}
-                </Button>
-                <Button
-                  variant="primary"
+                  variant={actionConfirmation.quiet ? "secondary" : "primary"}
                   size="page-action"
                   loading={actionConfirmation.pending}
                   loadingLabel={actionConfirmation.label}
@@ -1224,6 +1249,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                   </Notice>
                 )}
                 {actionConfirmation.children}
+                <CheckStatus message={actionConfirmation.status} />
               </div>
             )}
           </ActionDialog>

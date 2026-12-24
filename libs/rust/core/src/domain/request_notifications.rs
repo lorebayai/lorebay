@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::key::{KeyKind, format_key};
 use super::notification_reads::namespace_slugs_in;
 use super::person_request_list::join_approval_action;
-use super::request_ask::inbox_destination;
+use super::request_ask::{inbox_destination, inbox_with_request};
 use super::spaces::space_address;
 use crate::HostTarget;
 use crate::entity::{
@@ -371,7 +371,7 @@ fn build_open_facts(
             )
         }
         (Some(_), None) => return None,
-        (None, _) => inbox_destination(context.web_base, namespace),
+        (None, _) => inbox_with_request(&inbox_destination(context.web_base, namespace), row.id),
     };
     let (waiting_since, passed_from) = context
         .assignments

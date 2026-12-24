@@ -24,7 +24,7 @@ when unchanged. A `users_file` needs `users_file_accounts` without a custom `acc
 `.openapi(document)` registers full logical Host paths under its route prefixes;
 documents omit disabled operations and unused schemas. Both `/v1/openapi.json`
 URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal routes.
-`.request_kinds(kinds)` registers kinds distinct from Core's and each other.
+`.request_kinds(kinds)` registers kinds distinct from Core's and each other; one may change people and show details to the request's parties alone.
 `.widget_kinds(kinds)` adds kinds to Home's gallery, each named `<prefix>.<name>`.
 `.server_words(ServerWords)` overrides or suppresses Core's words at each
 `ServerWordPlace`, such as the Inbox tail; missing entries use Core's words.
@@ -55,27 +55,27 @@ moon run root:entities-check-server
 | `listen_address` | `127.0.0.1:8080` | Public listener address used by `run` |
 | `database_url` | Required | Secret file-backed SQLite or Postgres URL (TCP host or Unix socket) |
 | `data_directory` | `data` | Signing keys and local file storage |
-| `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset serves no page; native health and API/MCP win; Internal/Render never forward |
+| `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset serves no page, and a Host with none calls `serves_pages(false)` so asks for approval are refused; native health and API/MCP win; Internal/Render never forward |
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base |
 | `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
 | `bases.previews` | None | Base for `/previews/…` paths; omission uses the web base. `{token}/still/{width}` and `{token}/display` serve a grant's images (501 with `previews` off) and `{token}/media` its video or audio (501 with `rich_previews` off), other paths answer 501 |
 | `users_file`, `server_admins` | None, `[]` | Optional YAML or JSON users file; without one, the default store keeps accounts in the database. With one, each start joins or promotes each `server_admins` username, which the file must hold, as an org admin, and demotes no one |
-| `org.name`, `org.slug` | `Team`, `team` | Name and slug of the bootstrap org |
+| `help_email` | None | Email address for help, given by discovery to anyone who reaches the server; the web's "Email us" writes to it and isn't shown without it. Any other value refuses start |
+| `org.name`, `org.slug` | `Our organization`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
-| `identity` | 900s access tokens, 2592000s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits |
+| `identity` | 900s access tokens, 7862400s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits. A CLI sign-in ends after 90 days unused. The renewal lifetime is a day longer by default, so that rule decides while access tokens live less than a day; a shorter renewal lifetime ends an unused sign-in sooner |
 | `bot_check.provider`, `bot_check.site_key`, `bot_check.secret_key` | `none`, unset keys | `turnstile` and `hcaptcha` both require a site key and secret key. The server logs invalid settings and disables bot checks. |
 | `release.<surface>` | Surface default | Overrides for Core and host surfaces. Default-off surfaces include `comments`, `personal_spaces`, `previews` and `rich_previews`; enable previews with `release.previews`/`release.rich_previews`. With `release.pins = false` pin routes answer `501 server.feature_unsupported` and discovery and OpenAPI omit them. Unknown names are ignored and logged |
 | `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
-| `storage` | Local key file under the data directory | Key file, object root and S3 settings |
-| `live.bus` | `in_process` | `in_process` or `postgres`; share `postgres` across processes on one Postgres database; single-role Postgres with `in_process` refuses start, naming `live.bus` ([live](../live/README.md)) |
+| `live.bus`, `live.replay_seconds`, `live.replay_margin_ms` | `in_process`, `30`, `2000` | `in_process` or `postgres`; share `postgres` across processes on one Postgres database; single-role Postgres with `in_process` refuses start, naming `live.bus`. The `replay_*` keys bound what a page's stream is sent from before it opened ([live](../live/README.md#configuration)) |
 | `jobs.leases` | `in_process` | `in_process` serves one process with both roles. `postgres` needs a Postgres `database_url`. Several processes on one Postgres database, split by role or each with both, need `postgres` in every process. One role alone on Postgres with `in_process` refuses the start, naming `jobs.leases`. Several with both roles start without it, since a process can't see the others, but each then runs every leased job itself |
-| `http`, `telemetry` | Each crate's defaults | HTTP proxies and telemetry |
+| `http`, `telemetry`, `storage` | Each crate's defaults | HTTP proxies, telemetry, and storage's key file (under the data directory by default), object root and S3 settings |
 | `notifier`, `notifications`, `previews` | Empty | Owning crate's config (`notifications`/`unsubscribe`/`inbox` on; `/v1/me/notification-settings` checks auth before email; `/inbox` & `{update}` `web_api`+`inbox`, counts & mark-read Internal, Public 404; `previews.grant_key`/`previews.grant_key_previous` take 64 lowercase hex chars, unset logs when `previews` is on and refuses grants with 500 and preview images with 403, invalid refuses start; `previews.renderer_url` is the renderer sidecar's origin, and `previews.render_source_url` the one it reads files from (default: the Render listener; a sidecar in its own container needs a `render_listen_address` it can reach and this key)) |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
+| `core.agent_activity_saved_every`, `core.check_findings_shown`, `core.kept_slugs_max`, `core.exports_at_once` | `1m`, `20`, `10`, `2` | Least time between saves of an agent's last call, a whole duration from `1s` to `1h`: a task can show "agent silent" up to that much early, and a failed save never fails the call. Entries of finding history each goal check shows, newest first; a run of failures counts as one. Old addresses a namespace keeps, past which a change to a new one is refused. Those two are positive whole numbers. Exports one process builds side by side, each of a different namespace, from `1` to `16` |
 
-Public answers 404 to `…/preview[/text]` and `…/preview-grants[/renewals]`.
-Public `/previews/…` answers carry no `exit_code`.
+Public answers 404 to `…/preview[/text]` and `…/preview-grants[/renewals]`. Public `/previews/…` answers carry no `exit_code`.
 
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.
 Builder entry points refuse non-HTTPS bases outside loopback, unreserved first
@@ -83,7 +83,6 @@ segments and overlapping bases (except root web) before directory or database ef
 Duplicate job or lease keys among known jobs are refused before setup; collisions
 with the purge job or orphan scan are checked after the store opens.
 `release.<surface>` takes `true` or `false`, quoted or not, from JSON, dotenv or the environment; other values refuse loading with the full key.
-
 `.release(&[Surface("host_surface")])` adds host surfaces, on by default.
 Core defaults remain fixed; config overrides apply to both tables. Routes and jobs read `lorebay_types::Released` from state or `Parts`.
 

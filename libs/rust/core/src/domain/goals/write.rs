@@ -145,6 +145,7 @@ async fn insert_goal(
                     state: "active",
                     deadline: chrono::NaiveDate::parse_from_str(&input.due, "%Y-%m-%d").ok(),
                     unpursued_since: Some(now.with_timezone(&Utc)),
+                    standings: &[],
                 },
                 now.with_timezone(&Utc).date_naive(),
                 now.with_timezone(&Utc),

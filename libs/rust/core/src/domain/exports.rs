@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use anyhow::Context;
+use anyhow::anyhow;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_http::{ApiTime, KeyedWrite, RouteCall};
 use lorebay_storage::{Scope, ScopeChain, ScopeKind, StorageError, sealed_len};
@@ -22,7 +22,7 @@ use crate::{
     AgentFileContent, AgentFileError, ByteRange, CallTarget, Caller, CallerError, FileStreams,
     FreshAction, FreshAsk, FreshNeed, LibraryState, OperationAccess, OperationHandle, Refusal,
     RefusalKind, SpaceAccessError, SpaceRole, TenantError, TenantKind, Write, WriteOperation,
-    WriteSubject, lock_tenant_for_write,
+    WriteSubject, lock_tenant_for_write, namespace_name,
 };
 
 pub(super) const RUNNING_LIFETIME: TimeDelta = TimeDelta::days(2);
@@ -253,14 +253,7 @@ async fn insert_export(
         .connection(write.transaction())
         .build();
     repository.release_voided(tenant, &running_scope).await?;
-    if !repository
-        .insert_if_free(ActiveModel::from(row.clone()))
-        .await?
-    {
-        let running = repository
-            .running(tenant, &running_scope)
-            .await?
-            .context("The conflicting running export is missing")?;
+    if let Some(running) = insert_unless_running(&repository, &row, &running_scope).await? {
         return Err(ExportError::Running {
             starter: starter_name(write.transaction(), &running).await?,
             time: running.started_at.format("%H:%M").to_string(),
@@ -275,6 +268,27 @@ async fn insert_export(
         BTreeMap::from([("scope".into(), json!(answer.scope))]),
     );
     Ok(answer)
+}
+
+/// The export already running in the row's scope, or none once the row is saved.
+async fn insert_unless_running(
+    repository: &ExportRepository<'_, DatabaseTransaction>,
+    row: &Model,
+    scope: &str,
+) -> Result<Option<Model>, ExportError> {
+    // On Postgres the running export can end between the two statements, so insert once more.
+    for _ in 0..2 {
+        if repository
+            .insert_if_free(ActiveModel::from(row.clone()))
+            .await?
+        {
+            return Ok(None);
+        }
+        if let Some(running) = repository.running(row.tenant_id, scope).await? {
+            return Ok(Some(running));
+        }
+    }
+    Err(anyhow!("The conflicting running export is missing").into())
 }
 
 pub(super) async fn authorize_export_repeat(
@@ -352,7 +366,7 @@ async fn scope_access(
         .by_id(&caller.tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
-    let mut name = tenant.name;
+    let mut name = namespace_name(caller.tenant_kind, tenant.name).name;
     let space = if let ExportScope::Space(space) = scope {
         let authorized = check_space(access, caller, space, READ_ROLES).await?;
         name = authorized.space.name;

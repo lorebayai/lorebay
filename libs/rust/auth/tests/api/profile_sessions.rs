@@ -6,20 +6,22 @@ use axum::Router;
 use axum::http::{Method, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::{DateTime, Utc};
 use lorebay_auth::{
-    AccountInbound, AuthState, ClaimsConfig, Config, OidcProvider, SecondStepPass, SessionsEnd,
-    SignInCapabilities, SignInKind, SignInMethod, SignUpMode,
+    AccountInbound, AuthState, ClaimsConfig, Config, FlowMode, OidcProvider, SecondStepPass,
+    SessionsEnd, SignInCapabilities, SignInKind, SignInMethod, SignUpMode,
 };
-use lorebay_http::IdempotencyKey;
+use lorebay_http::{ApiTime, IdempotencyKey};
 use lorebay_testkit::mark_passkey_session;
 use lorebay_types::{Clock, Secret};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, RecordingAccountStore, TestDatabase, aligned_now, approved_device_code, auth_json,
-    auth_request_with_headers, past_org_id, response_json, token, token_sid, token_sub,
-    verify_token, wait_for_events, with_database,
+    AuthHarness, RecordingAccountStore, TestDatabase, aligned_now, approved_device_code,
+    assert_verifies_without_waiting, auth_json, auth_request_with_headers, before_next_hour,
+    past_org_id, response_json, token, token_sid, token_sub, verify_token, wait_for_events,
+    with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -32,6 +34,28 @@ async fn change_profile_without_org_from_browser() -> Result<()> {
         let browser = hosted_token(&account, 0).await?;
         register_browser(&harness.state, browser.expose()).await?;
         assert_profile_change(&harness.state, browser.expose()).await?;
+        account.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn verify_token_accepts_outside_session_without_waiting_when_its_row_is_held() -> Result<()> {
+    with_database(async |db| {
+        // Only Postgres locks one row rather than the database.
+        let Some(observer) = db.observer.as_ref() else {
+            return Ok(());
+        };
+        let account = org_free_account(db).await?;
+        let harness = &account.harness;
+        let t0 = before_next_hour()?;
+        harness.clock.set(t0);
+        let bearer = hosted_token(&account, 0).await?;
+        let session = register_browser(&harness.state, bearer.expose()).await?;
+        let id = Uuid::parse_str(session["session"]["id"].as_str().context("session")?)?;
+        harness.clock.set(t0 + Duration::from_secs(120));
+        let row = ("session", id);
+        assert_verifies_without_waiting(&harness.parts, bearer.expose(), observer, row).await?;
         account.guard.finish().await
     })
     .await
@@ -440,6 +464,33 @@ async fn create_session_returns_validation_failed_when_hosted_provider_is_unlist
             "provider":"google"}),
         )
         .await?;
+        account.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_session_returns_validation_failed_when_recovery_claim_names_provider() -> Result<()>
+{
+    with_database(async |db| {
+        let account = org_free_account(db).await?;
+        account.harness.store.set_recovery_mode(FlowMode::Hosted);
+        let auth = &account.harness.state;
+        let now = auth.clock.now().duration_since(UNIX_EPOCH)?.as_secs();
+        let link = account.issue(now, json!(["otp"]), now).await?;
+        let deadline = DateTime::<Utc>::from(auth.clock.now() + Duration::from_secs(1800));
+
+        let refusal = auth_json(
+            auth,
+            (Method::POST, "/me/sessions"),
+            json!({"method":"hosted", "provider":"google",
+                "recovery_expires_at":ApiTime(deadline)}),
+            Some(link.expose()),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+
+        assert_eq!(refusal["errors"][0]["field"], "provider", "{refusal}");
         account.guard.finish().await
     })
     .await

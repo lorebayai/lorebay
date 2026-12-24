@@ -14,7 +14,6 @@ pub(crate) use join::{
     may_join_open, person_join_target, save_joining_person, sponsor_may_join_open,
 };
 pub use reach::{ReachJoin, join_space_as_owner_in};
-pub(crate) use rules::authorize_add_member_repeat;
 pub use rules::{
     AgentMemberTarget, AgentRemovalPreview, MemberAddition, MemberRemovalPreview,
     PassingGoalPreview, PassingRequestsPreview, PreviewPerson, RemovalConfirmation, SpaceMember,
@@ -26,6 +25,11 @@ pub use rules::{
     read_space_agent_member, read_space_member, remove_space_member, remove_space_member_for_host,
     remove_space_member_in, resolve_add_member_space, resolve_space_agent_member,
     resolve_tenant_person_id,
+};
+pub(crate) use rules::{authorize_add_member_repeat, may_add_people_to};
+pub use setup_link::{
+    SetupLinkGiver, SetupLinkSpace, SetupLinkSpaceOffer, add_setup_link_spaces_in,
+    are_tenant_spaces, givable_setup_link_spaces, held_setup_link_spaces,
 };
 
 /// Reads one person's memberships in a live tenant.
@@ -68,6 +72,7 @@ mod join;
 mod person_roles;
 mod reach;
 mod rules;
+mod setup_link;
 
 mod departure;
 pub(crate) use departure::{

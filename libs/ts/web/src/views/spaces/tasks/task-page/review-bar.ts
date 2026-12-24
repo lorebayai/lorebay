@@ -17,6 +17,14 @@ export function isResultPage(view: TaskView) {
   );
 }
 
+/** With nothing tested, only a review waiting on the reader says so: they decide on it. */
+export function showsTested(view: TaskView) {
+  return (
+    view.tested.length > 0 ||
+    (view.canDecideResult && view.decisionAsk?.kind === "verdict")
+  );
+}
+
 /** The review waits on a computer, in a bar under the title. */
 export function showsReviewBar(view: TaskView) {
   return (

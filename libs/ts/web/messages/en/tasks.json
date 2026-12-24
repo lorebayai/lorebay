@@ -14,5 +14,14 @@
     "video": "Video",
     "pdf": "PDF",
     "archive": "Archive"
-  }
+  },
+  "active": "Active",
+  "moreDone": "More done",
+  "moreInInbox": "More in the Inbox",
+  "waitingOnYou": "Waiting on you",
+  "looksGood": "Looks good",
+  "notChecked": "Not checked yet",
+  "seeTested": "See what was tested",
+  "alsoDecide": "You can also decide",
+  "tasksShown": "Tasks shown"
 }

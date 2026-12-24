@@ -6,8 +6,8 @@ use anyhow::{Context, Result};
 use futures_util::stream::{self, StreamExt};
 use lorebay_core::{
     PersonDetails, Tenant, TenantError, change_person, lock_tenant_for_person_change,
-    lock_tenant_for_rename, person_by_id, release_tenant_slug_reservations, remove_person,
-    tenants_by_id, unjournaled_person_personal_context_erasures,
+    lock_tenant_for_rename, person_by_id, release_tenant_slug, remove_person, tenants_by_id,
+    unjournaled_person_personal_context_erasures,
 };
 use lorebay_jobs::JobContext;
 use lorebay_types::now_millis;
@@ -223,7 +223,9 @@ async fn finish_profile_change(
     {
         return Ok(None);
     }
-    release_tenant_slug_reservations(transaction, &personal).await?;
+    if let Some(slug) = &current.release_slug {
+        release_tenant_slug(transaction, &personal, slug).await?;
+    }
     anyhow::ensure!(
         changes
             .delete_if_revision(current.id, current.revision)

@@ -86,8 +86,7 @@ import { restoredSpace } from "./story-session";
 
 const tools = [
   "Claude Code",
-  "Claude app",
-  "ChatGPT",
+  "Claude",
   "Codex",
   "Cursor",
   "Other compatible tool",
@@ -1056,7 +1055,9 @@ function SpaceSettingsScenario({
       return {
         kind: "action",
         title: `Connect ${confirmation.value}`,
-        label: "I connected the tool",
+        label: "Check connection",
+        cancelLabel: null,
+        quiet: true,
         description:
           "Open Lorebay in your tool and finish signing in. Then paste this space’s join prompt into its chat.",
         children: <p>The join prompt works with any connected tool you use.</p>,

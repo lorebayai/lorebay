@@ -62,6 +62,20 @@ export function visibleModeEntries(
   return filterModeEntries(mode, pages);
 }
 
+/** Whether the person's frame mode shows the route, for a read made outside a page. */
+export function modeShows(
+  discovery: Discovery,
+  record: Omit<PageNamespace, "permissions"> & {
+    permissions: readonly string[];
+  },
+  locale: string | null | undefined,
+  id: string,
+) {
+  const namespace = { ...record, permissions: new Set(record.permissions) };
+  const mode = personalFrameMode(discovery, namespace, locale ?? "en");
+  return visibleModeEntries(mode)?.includes(id) ?? true;
+}
+
 export async function readFrameCounts(
   namespace: string,
   availability: Pick<
@@ -82,6 +96,7 @@ export async function readFrameCounts(
   const spaces = requests?.counts ?? {};
   return {
     unread: inbox?.unread ?? 0,
+    newWork: inbox?.new_work ?? 0,
     waiting: availability.inbox
       ? (requests?.head?.total ??
         Object.values(spaces).reduce((total, count) => total + count, 0))

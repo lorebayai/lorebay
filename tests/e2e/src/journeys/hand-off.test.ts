@@ -154,7 +154,7 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
     await test.step("the person reads the delivered task on its page", async () => {
       await taskPage.open(org.slug, space.slug, key);
       await taskPage.expectTitle("Summarize the survey");
-      await taskPage.expectState("Delivered");
+      await taskPage.expectState("Done");
     });
   }
 

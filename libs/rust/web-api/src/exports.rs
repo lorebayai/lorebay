@@ -54,7 +54,7 @@ pub(crate) struct ExportPath {
     path = "/v1/namespaces/{namespace}/exports",
     operation_id = "create_export",
     params(
-        ("namespace" = String, Path, description = "The namespace slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("Idempotency-Key" = String, Header),
     ),
     request_body = ScopeRequest,
@@ -140,7 +140,7 @@ pub(crate) async fn create<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/exports",
     operation_id = "get_export_by_scope",
     params(
-        ("namespace" = String, Path, description = "The namespace slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = Option<String>, Query, description = "The space slug"),
         ("org" = Option<bool>, Query, description = "True for the whole namespace"),
     ),
@@ -176,7 +176,7 @@ pub(crate) async fn by_scope<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/exports/{export}",
     operation_id = "get_export",
     params(
-        ("namespace" = String, Path, description = "The namespace slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("export" = String, Path, description = "The export ID"),
     ),
     responses(
@@ -209,7 +209,7 @@ pub(crate) async fn by_id<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/exports/{export}/content",
     operation_id = "get_export_content",
     params(
-        ("namespace" = String, Path, description = "The namespace slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("export" = String, Path, description = "The export ID"),
         ("Range" = Option<String>, Header, description = "A single byte range"),
     ),

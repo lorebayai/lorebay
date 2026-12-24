@@ -16,8 +16,8 @@ use uuid::Uuid;
 
 use super::harness::{
     CommitPause, CommitResult, EventsDatabase, KIND, RECOVERY_WAIT, Recorder, Scope, WAIT, append,
-    await_committed_events, event, eventually, on_both_backends, register, start, start_at,
-    start_observed_at, start_retention_at, wait_effects,
+    await_committed_events, backlog_event, event, eventually, on_both_backends, register, start,
+    start_at, start_observed_at, start_retention_at, wait_effects,
 };
 use super::{empty_log, ids, park_unsupported, replay_recorder};
 
@@ -601,7 +601,7 @@ async fn recover(db: &EventsDatabase, consumer: Recorder, target: &Event) -> Uui
 }
 
 fn scoped_event(at: DateTime<Utc>) -> Event {
-    let mut target = event(KIND, at);
+    let mut target = backlog_event(KIND, at);
     target.refs.space_id = Some(Uuid::now_v7());
     target
 }

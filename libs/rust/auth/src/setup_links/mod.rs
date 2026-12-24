@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use lorebay_core::{ActorChannel, CallerError, PersonError};
+use lorebay_core::{ActorChannel, CallerError, PersonError, SetupLinkSpaceOffer};
 use lorebay_http::{
     CALLER_ACCOUNT_DELETED, IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED,
     IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC, SERVER_INTERNAL,
@@ -20,6 +20,7 @@ mod confirm;
 mod host;
 mod issue;
 mod read;
+mod spaces;
 mod used;
 
 pub(crate) use accept::{Acceptance, SetupLinkJoined as Joined, accept_setup_link};
@@ -27,12 +28,17 @@ pub use accept::{SetupLinkAccepted, SetupLinkJoined, preview_add_person};
 pub(crate) use confirm::{CONFIRM_LINK_ROUTE, ConfirmLinkError, create_confirm_link};
 pub use confirm::{ConfirmLinkSend, confirm_link_email_in, confirm_link_send_in};
 pub use host::accept_setup_link_in_transaction;
-pub use issue::{create_setup_link, create_setup_link_in_transaction, setup_link_address};
+pub use issue::{
+    create_setup_link, create_setup_link_in_transaction, give_setup_link, setup_link_address,
+};
 pub(crate) use read::{SetupLinkAcceptanceMode, read_by_code};
 pub use read::{SetupLinkView, read_setup_link_by_confirm_code_in, read_setup_link_in};
+pub use spaces::accepted_spaces_in;
 pub use used::{SetupLinkUsed, SetupLinkUsedCallback};
 
 pub const SETUP_LINK_LIFETIME: Duration = Duration::from_secs(72 * 3600);
+/// A setup link given a longer lifetime is refused as `InvalidLifetime`.
+pub const SETUP_LINK_MAX_LIFETIME: Duration = Duration::from_secs(30 * 24 * 3600);
 
 /// A signed-in account's offer and actual channel, supplied by a trusted Host.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -57,7 +63,11 @@ pub struct NewSetupLink {
     pub email: Option<String>,
     #[builder(default = SETUP_LINK_LIFETIME)]
     pub lifetime: Duration,
-    /// Signals additional Host offer changes; a changed role also raises the revision once.
+    /// The spaces it adds its person to, at most `identity.setup_link_space_limit`.
+    /// None keeps a renewed link's list.
+    #[builder(default = None)]
+    pub spaces: Option<Vec<SetupLinkSpaceOffer>>,
+    /// Signals additional Host offer changes; a changed role or space list also raises the revision once.
     #[builder(default = false)]
     pub offer_changed: bool,
     /// The person who gave it, or none for the server.
@@ -96,14 +106,18 @@ pub enum SetupLinkError {
     InvalidEmail,
     #[error("The lifetime must be greater than zero and at most 30 days.")]
     InvalidLifetime,
+    #[error("A setup link names each of its organization's spaces once.")]
+    InvalidSpaces,
     #[error("Not found")]
     NotFound,
     #[error("{org}'s people come from its Users file, so Lorebay gives no setup links here.")]
     NotOffered { org: String },
     #[error(transparent)]
     Person(#[from] PersonError),
-    #[error("No one else can join {name}'s personal namespace.")]
+    #[error("{name}'s org is only for {name}, so no one else can join it.")]
     PersonalNamespace { name: String },
+    #[error("A setup link can name at most {limit} spaces.")]
+    TooManySpaces { limit: usize },
 }
 
 impl SetupLinkError {
@@ -121,7 +135,9 @@ impl SetupLinkError {
             }
             Self::Idempotency(IdempotencyError::TooManyItems)
             | Self::InvalidEmail
-            | Self::InvalidLifetime => VALIDATION_FAILED.code,
+            | Self::InvalidLifetime
+            | Self::InvalidSpaces
+            | Self::TooManySpaces { .. } => VALIDATION_FAILED.code,
             Self::NotFound => NOT_FOUND_GENERIC.code,
             Self::NotOffered { .. } => SETUP_LINK_NOT_OFFERED.code,
             Self::Person(error) => error.code(),

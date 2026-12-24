@@ -18,13 +18,17 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_apply::StepUpWait;
 use super::person_request_withdraw::PersonRequestTarget;
-use super::person_requests::{person_request_result, project_request_result, unknown_request};
-use super::request_ask::{clean_optional, invalid};
+use super::person_requests::{
+    is_asking_agent, person_request_result, project_request_result, unknown_request,
+};
+use super::request_arrivals::queue_withdrawal;
+use super::request_ask::{approval_page, clean_optional, invalid};
 use super::request_not_me::{record_hold, settle_void};
 use super::request_relays::{
-    RelayAct, RelayContext, RelayTarget, kept_for_web, refusal_words, relay_channel, relay_context,
+    RelayAct, RelayContext, RelayTarget, kept_for_web, needs_click, refusal_words, relay_channel,
+    relay_context,
 };
-use super::request_routing::lock_request_space;
+use super::request_routing::{caller_error, lock_caller_for_people_change, lock_request_space};
 use super::space_access::{
     READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_active_person,
 };
@@ -47,9 +51,9 @@ use crate::repository::{
     SpaceRepository, TaskRepository,
 };
 use crate::{
-    ActorChannel, CallTarget, Caller, CallerError, HostRequestKind, HostTarget, KindDecider,
-    KindDecisionAsk, KindOperation, LibraryState, Refs, Refusal, SpaceEntry, TargetKind,
-    TextSanitizer, Write, WriteOperation,
+    ActorChannel, CallContext, CallTarget, Caller, CallerError, HostRequestKind, HostTarget,
+    KindDecider, KindDecisionAsk, KindOperation, LibraryState, Refs, Refusal, SpaceEntry,
+    TargetKind, TextSanitizer, Write, WriteOperation, space_of_target,
 };
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -123,6 +127,13 @@ type DecisionInput = (
     Option<space_request_hold::Model>,
     Option<RelayContext>,
 );
+
+/// A reader's side write. Only a pickup settles a due Not me, so only it locks Knowledge entries.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum ReaderWrite {
+    Opening,
+    Pickup,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum HoldAction {
@@ -358,6 +369,7 @@ async fn non_web_join_approve(
             waiting_on,
             request_id: parent.id.to_string(),
             detail: JOIN_OK_WEB_ONLY_DETAIL.to_owned(),
+            destination: None,
         }));
     }
     if parent.status == "resolved" && parent.resolution_decision.as_deref() == Some("ok_agent") {
@@ -550,7 +562,8 @@ pub async fn record_request_pickup(
         .read_in_tenant(&caller.tenant_id, request)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let (mut row, role) = lock_pickup(write, caller, (&discovered, request)).await?;
+    let (mut row, role) =
+        lock_for_reader(write, caller, (&discovered, request), ReaderWrite::Pickup).await?;
     if row.requester_agent_id != caller.agent_id() || caller.agent_id().is_none() {
         write.finish_without_record();
         return Ok(row.picked_up_at.map(|at| ApiTime(at.with_timezone(&Utc))));
@@ -579,10 +592,11 @@ pub async fn record_request_pickup(
     Ok(row.picked_up_at.map(|at| ApiTime(at.with_timezone(&Utc))))
 }
 
-async fn lock_pickup(
+pub(super) async fn lock_for_reader(
     write: &Write<'_>,
     caller: &Caller,
     (discovered, request): (&space_person_request::Model, &str),
+    reader_write: ReaderWrite,
 ) -> Result<(space_person_request::Model, Option<SpaceRole>), PersonRequestError> {
     let Some(space_id) = discovered.space_id else {
         lock_tenant_for_write(write.transaction(), &caller.tenant_id)
@@ -594,7 +608,7 @@ async fn lock_pickup(
     };
     let authorized = lock_request_space(write, caller, &space_id.to_string(), READ_ROLES).await?;
     // A pickup settles a Knowledge batch's due Not me, which may write its entry.
-    let entries = if discovered.kind == "knowledge" {
+    let entries = if reader_write == ReaderWrite::Pickup && discovered.kind == "knowledge" {
         RequestHoldRepository::builder()
             .connection(write.transaction())
             .build()
@@ -863,6 +877,9 @@ async fn withdraw_and_record_task_requests(
             .await?;
     }
     for mut row in rows {
+        if let Some(at) = row.from_task_id.and_then(|id| ended_at.get(&id)) {
+            queue_withdrawal(write, &row, at.fixed_offset());
+        }
         row.status = "withdrawn".into();
         let (refs, mut metadata) = event_parts(&row, "pending");
         metadata.insert("cause".into(), serde_json::json!("task_ended"));
@@ -1100,6 +1117,7 @@ pub(super) async fn lock_decision_target(
     write: &Write<'_>,
     caller: &Caller,
     target: PersonRequestTarget<'_>,
+    operation: WriteOperation,
 ) -> Result<(space_person_request::Model, Option<SpaceRole>), PersonRequestError> {
     match target {
         PersonRequestTarget::Space { space, request } => {
@@ -1130,14 +1148,9 @@ pub(super) async fn lock_decision_target(
                     ))
                 }
                 None => {
-                    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
-                        .await
-                        .map_err(|err| unknown_request(SpaceAccessError::from(err).into()))?;
-                    check_active_person(write.handle(), caller)
-                        .await
-                        .map_err(|err| unknown_request(err.into()))?;
+                    lock_outside_space(write, caller, &discovered, operation).await?;
                     let row = lock_request_in_tenant(write, &caller.tenant_id, request).await?;
-                    if caller.is_agent() && row.requester_agent_id != caller.agent_id() {
+                    if caller.is_agent() && !is_asking_agent(caller, &row) {
                         return Err(PersonRequestError::NotFound);
                     }
                     Ok((row, None))
@@ -1145,6 +1158,43 @@ pub(super) async fn lock_decision_target(
             }
         }
     }
+}
+
+/// Locks the tenant of a request in no space, then the rows of a kind that changes people.
+async fn lock_outside_space(
+    write: &Write<'_>,
+    caller: &Caller,
+    observed: &space_person_request::Model,
+    operation: WriteOperation,
+) -> Result<(), PersonRequestError> {
+    let tenant = &caller.tenant_id;
+    let kind = observed
+        .host_kind
+        .as_deref()
+        .and_then(|name| write.state().settings().request_kinds.get(name))
+        .filter(|kind| kind.changes_people());
+    // A person change locks the tenant before any request row, as removing a person does.
+    match kind {
+        Some(_) => lock_caller_for_people_change(write, caller).await.map(drop),
+        None => lock_tenant_for_write(write.transaction(), tenant)
+            .await
+            .map_err(|err| SpaceAccessError::from(err).into()),
+    }
+    .map_err(unknown_request)?;
+    check_active_person(write.handle(), caller)
+        .await
+        .map_err(|err| unknown_request(err.into()))?;
+    if let Some(kind) = kind
+        && operation == WriteOperation::ApproveRequest
+        && !caller.is_agent()
+    {
+        let decider = kind_decider(caller)?;
+        let target = host_target(observed)?;
+        let input = RequestAnswer::default();
+        let ask = host_ask(observed, &decider, (operation, &input), target.as_ref());
+        kind.lock(write.transaction(), &ask).await?;
+    }
+    Ok(())
 }
 
 async fn decide(
@@ -1163,7 +1213,7 @@ async fn decide(
         .await??;
     validate_answer_shape(caller, operation, &input)?;
     // Boxed awaits keep a debug build's frames small enough for a 2 MiB stack.
-    let (mut row, role) = Box::pin(lock_decision_target(write, caller, target)).await?;
+    let (mut row, role) = Box::pin(lock_decision_target(write, caller, target, operation)).await?;
     let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
     refuse_before_settle(write, caller, &row, (operation, entry)).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
@@ -1178,20 +1228,14 @@ async fn decide(
         validate_decider(write, caller, &row, operation).await?;
     }
     open_request_spaces(write, &row, entry, Some(caller)).await?;
-    let quote = input.quote.take();
-    let relay_target = RelayTarget::Request(&row);
-    let act_name = relay_act(operation);
-    let relay = Box::pin(relay_context(
-        write,
-        caller,
-        relay_target,
-        (quote, act_name),
-    ))
-    .await?;
-    let mut cleaner = TextSanitizer::new();
-    clean_decision(&row, operation, &mut input, &mut cleaner)?;
-    let mut removed = cleaner.into_removals();
-    removed.extend(relay.iter().flat_map(|relay| relay.removed.clone()));
+    // A shell agent can use its person's CLI sign-in, so only a browser session proves a click.
+    let clicked = !caller.is_agent() && caller.channel == Some(ActorChannel::Web);
+    // Tested after the settle, which can reopen a decided request in this same call.
+    if approves(&row, operation) && row.status == "pending" && !clicked {
+        return Err(needs_click(write, caller, &row).await?);
+    }
+    let call = (operation, &mut input);
+    let (relay, removed) = Box::pin(decision_words(write, caller, &row, call)).await?;
     let repeated = check_state(write, caller, &row, operation, &input).await?;
     if !repeated {
         validate_host_parts(write, &row, operation, &input)?;
@@ -1208,6 +1252,50 @@ async fn decide(
         write.finish_without_record();
     }
     decided_response(write, caller, &row, removed).await
+}
+
+fn approves(row: &space_person_request::Model, operation: WriteOperation) -> bool {
+    row.kind == "approval" && operation == WriteOperation::ApproveRequest
+}
+
+/// The relay this decision records, and what was removed from the text it sent.
+async fn decision_words(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    (operation, input): (WriteOperation, &mut RequestAnswer),
+) -> Result<(Option<RelayContext>, Vec<String>), PersonRequestError> {
+    if operation == WriteOperation::AnswerRequest && row.kind == "approval" {
+        return Err(answered_approval(write, caller, row).await?);
+    }
+    let quote = input.quote.take();
+    // An agent's approve gets this far only for a closed request, which `check_state` answers.
+    let relay = if caller.is_agent() && approves(row, operation) {
+        None
+    } else {
+        let act = (quote, relay_act(operation));
+        relay_context(write, caller, RelayTarget::Request(row), act).await?
+    };
+    let mut cleaner = TextSanitizer::new();
+    clean_decision(row, operation, input, &mut cleaner)?;
+    let mut removed = cleaner.into_removals();
+    removed.extend(relay.iter().flat_map(|relay| relay.removed.clone()));
+    Ok((relay, removed))
+}
+
+async fn answered_approval(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<PersonRequestError, PersonRequestError> {
+    let page = approval_page((write.transaction(), write.state()), &caller.tenant_id, row).await?;
+    let detail = match page {
+        Some(link) => format!(
+            "This is an Approval. Its person approves it at {link}; decline_request records a no."
+        ),
+        None => "This is an Approval; decline_request records a no.".to_owned(),
+    };
+    Ok(invalid("request", &detail))
 }
 
 async fn decided_response(
@@ -1243,7 +1331,13 @@ async fn refuse_before_settle(
         open_request_spaces(write, row, entry, Some(caller)).await?;
         return Err(kind_refusal(row));
     }
-    if caller.is_agent() && (row.kind == "agent_join" || row.host_kind.is_some()) {
+    // The asker of another person's server kind hears only the web rule, not that it isn't theirs.
+    let asks_another =
+        is_asking_agent(caller, row) && row.waits_on != stored_id(caller.person_id());
+    if caller.is_agent()
+        && (row.kind == "agent_join" || row.host_kind.is_some())
+        && (asks_another || !approves(row, operation))
+    {
         return Err(kept_for_web(write, caller, row).await?);
     }
     Ok(())
@@ -1327,15 +1421,18 @@ async fn validate_decider(
             let act = relay_act(operation);
             let target = RelayTarget::Request(row);
             let words = refusal_words(write, caller, target, act).await?;
-            return Err(PersonRequestError::NotDecider(format!(
-                "{} It waits on {name}, so {name} {} at {}.",
-                words.prefix,
-                act.does(),
-                words.link
-            )));
+            let prefix = &words.prefix;
+            let detail = match &words.link {
+                Some(link) => format!(
+                    "{prefix} It waits on {name}, so {name} {} at {link}.",
+                    act.does()
+                ),
+                None => format!("{prefix} It waits on {name}."),
+            };
+            return Err(PersonRequestError::NotDecider(detail));
         }
         return Err(PersonRequestError::NotDecider(format!(
-            "This request waits on {name}; {name} decides it from the request in Lorebay or the Lorebay CLI: lorebay request list."
+            "This request waits on {name}; {name} decides it from the request in Lorebay."
         )));
     }
     Ok(())
@@ -1585,11 +1682,10 @@ async fn resolve_immediate(
     (operation, now): (WriteOperation, DateTime<Utc>),
     (input, hold, relay): DecisionInput,
 ) -> Result<(), PersonRequestError> {
-    let decider = KindDecider {
-        tenant_id: require_stored_id(&caller.tenant_id)?,
-        person_id: require_stored_id(caller.person_id())?,
-        channel: caller.channel.unwrap_or(ActorChannel::Cli),
-    };
+    if operation == WriteOperation::ApproveRequest {
+        ask_policy_about_kind(write, caller, row).await?;
+    }
+    let decider = kind_decider(caller)?;
     if let Some(refusal) = host_check(write, row, &decider, (operation, &input)).await? {
         return Err(CallerError::Refused(refusal).into());
     }
@@ -1635,6 +1731,41 @@ async fn resolve_immediate(
             ),
         );
     }
+    Ok(())
+}
+
+/// Asks the caller policy again, naming the server's kind, so a lost right leaves the request open.
+async fn ask_policy_about_kind(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    let Some(kind) = row.host_kind.as_deref() else {
+        return Ok(());
+    };
+    // The call's caller was read before any lock, so a role lost since then is read again.
+    let current = write
+        .state()
+        .read_caller(write.transaction(), caller)
+        .await
+        .map_err(caller_error)?
+        .ok_or(PersonRequestError::NotFound)?;
+    let id = row.id.to_string();
+    let target = CallTarget::Object(TargetKind::Request, &id);
+    let space = space_of_target(write.transaction(), &current, target).await?;
+    let call = CallContext {
+        caller: &current,
+        operation: WriteOperation::ApproveRequest.into(),
+        target,
+        space: space.as_ref(),
+        person_add: None,
+        new_agent: false,
+        host_kind: Some(kind),
+    };
+    write
+        .state()
+        .allow_caller_policy(write.transaction(), &call)
+        .await??;
     Ok(())
 }
 
@@ -2302,6 +2433,14 @@ fn validate_host_parts(
     Ok(())
 }
 
+fn kind_decider(caller: &Caller) -> Result<KindDecider, PersonRequestError> {
+    Ok(KindDecider {
+        tenant_id: require_stored_id(&caller.tenant_id)?,
+        person_id: require_stored_id(caller.person_id())?,
+        channel: caller.channel.unwrap_or(ActorChannel::Cli),
+    })
+}
+
 fn host_ask<'a>(
     row: &space_person_request::Model,
     decider: &'a KindDecider,
@@ -2315,6 +2454,7 @@ fn host_ask<'a>(
         target,
         option: input.option.as_deref(),
         text: input.text.as_deref(),
+        asking_agent: row.requester_agent_id,
     }
 }
 
@@ -2346,12 +2486,29 @@ async fn host_effect(
         return Ok(());
     };
     let target = host_target(row)?;
-    Ok(kind
-        .effect(write, &host_ask(row, decider, decision, target.as_ref()))
-        .await?)
+    let ask = host_ask(row, decider, decision, target.as_ref());
+    let before = write.record_count();
+    let adds_people = kind.changes_people() && decision.0 == WriteOperation::ApproveRequest;
+    // A decision in a space holds the tenant too weakly for a change to people.
+    if adds_people && row.space_id.is_some() {
+        return Err(invalid(
+            "kind",
+            "A kind that changes people is approved only outside a space.",
+        ));
+    }
+    write.setup_link_tenant = adds_people.then(|| decider.tenant_id.to_string());
+    let effect = kind.effect(write, &ask).await;
+    write.setup_link_tenant = None;
+    effect?;
+    let mut approval = BTreeMap::from([("request".into(), serde_json::json!(row.id))]);
+    if let Some(agent) = row.requester_agent_id {
+        approval.insert("asked_by".into(), serde_json::json!(agent));
+    }
+    write.add_record_metadata(before, &approval);
+    Ok(())
 }
 
-fn host_target(
+pub(super) fn host_target(
     row: &space_person_request::Model,
 ) -> Result<Option<HostTarget>, PersonRequestError> {
     Ok(row

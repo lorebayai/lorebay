@@ -17,21 +17,22 @@ use futures_util::future::{BoxFuture, ready};
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     ActorChannel, Allowance, AuditLog, CallContext, CallOperation, CallTarget, Caller, CallerError,
-    CallerPolicy, CallerResolver, CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant,
-    OrgRole, PageOptions, PeopleListOptions, PeopleSort, Person, PersonAddOffer, PersonAddVia,
-    PersonChange, PersonDetails, PersonError, Preview, Refusal, RefusalKind, RemovalConfirmation,
-    RoleChange, SpaceAccessError, SpaceAdders, SpaceChanges, SpaceError, SpaceHoldScope,
-    SpaceInputError, SpaceMemberError, SpaceRole, SpaceRoleCapInput, SpaceVisibility, Tenant,
-    TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug, Write, WriteAsk,
-    WriteCall, WriteOperation, WriteScope, WriteSubject, active_space_count_in, add_person,
-    add_person_from_setup_link, add_space_member, archive_space, change_person, change_person_as,
-    change_space, change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
+    CallerPolicy, CallerResolver, Config, CreatedTask, LibraryState, MemberAddition, NewSpace,
+    NewTenant, OrgRole, PageOptions, PeopleListOptions, PeopleSort, Person, PersonAddOffer,
+    PersonAddVia, PersonChange, PersonDetails, PersonError, Preview, Refusal, RefusalKind,
+    RemovalConfirmation, RoleChange, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders,
+    SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceMemberError, SpaceRole,
+    SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails, TenantError, TenantInputError,
+    TenantKind, TenantSlug, Write, WriteAsk, WriteCall, WriteOperation, WriteScope, WriteSubject,
+    active_space_count_in, add_person, add_person_from_setup_link, add_setup_link_spaces_in,
+    add_space_member, archive_space, change_person, change_person_as, change_space,
+    change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
     create_space_as_owner, create_task, create_tenant, default_entitlements, delete_tenant,
     list_directory_people, list_namespace_tasks, list_people, list_spaces, lock_tenant_for_rename,
     people_in_tenant, person_by_id, plan_task, preview_add_member, read_namespace, read_role,
-    read_space, release_tenant_slug_reservations, remove_person, remove_person_as,
-    remove_space_member, resolve_space, restore_space, tenant_slug_availability, tenants_by_id,
-    tenants_by_slug, tenants_without_creator, write_once,
+    read_space, release_tenant_slug, remove_person, remove_person_as, remove_space_member,
+    resolve_space, restore_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    tenants_without_creator, write_once,
 };
 use lorebay_http::RecordedOutcome;
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -114,68 +115,6 @@ async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
         .unwrap();
         assert!(availability.available);
         assert!(availability.suggestion.is_none());
-        transaction.commit().await.unwrap();
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn change_tenant_refuses_competing_claim_of_released_slug() {
-    with_postgres(async |fixture| {
-        let created = create(fixture, FIRST_TENANT_ID, "Acme", "acme")
-            .await
-            .unwrap();
-        rename(fixture, FIRST_TENANT_ID, "acme-hq").await.unwrap();
-        let other = create(fixture, SECOND_TENANT_ID, "Other", "other-org")
-            .await
-            .unwrap();
-        let held = Pause::default();
-        let first = fixture.state_with(Gates {
-            before_commit: Some(held.gate()),
-            ..Gates::default()
-        });
-        let input = details("Acme", "acme").unwrap();
-        let reclaiming = tokio::spawn(async move {
-            first
-                .run_write(async |write| {
-                    change_tenant(write, None, FIRST_TENANT_ID, input, TenantKind::Org).await
-                })
-                .await
-        });
-        held.reached().await;
-        let (second, mut pid) = fixture.state_reporting_pid();
-        let input = details("Steal", "acme").unwrap();
-        let competing = tokio::spawn(async move {
-            second
-                .run_write(async |write| {
-                    change_tenant(write, None, SECOND_TENANT_ID, input, TenantKind::Org).await
-                })
-                .await
-        });
-        fixture
-            .wait_for_slug_lock(next_pid(&mut pid).await, "acme")
-            .await;
-        held.release();
-        let reclaimed = reclaiming.await.unwrap().unwrap();
-        assert_eq!(reclaimed.id, created.id);
-        assert_eq!(reclaimed.slug, "acme");
-        assert_eq!(reclaimed.created_at, created.created_at);
-        let TenantError::SlugTaken { suggestion } = competing.await.unwrap().unwrap_err() else {
-            panic!("expected a refused slug with a suggestion");
-        };
-        assert_tenant_readback(fixture, &reclaimed).await.unwrap();
-        assert_tenant_readback(fixture, &other).await.unwrap();
-        let transaction = fixture.database.begin().await.unwrap();
-        let aliases = tenants_by_slug(&transaction, &["acme".to_owned(), "acme-hq".to_owned()])
-            .await
-            .unwrap();
-        assert_eq!(aliases["acme"].id, created.id);
-        assert!(!aliases.contains_key("acme-hq"));
-        let slug = suggestion.try_into().unwrap();
-        let free = tenant_slug_availability(&transaction, &slug, TenantKind::Org)
-            .await
-            .unwrap();
-        assert!(free.available);
         transaction.commit().await.unwrap();
     })
     .await;
@@ -418,85 +357,73 @@ async fn tenant_name_takes_100_characters() {
 }
 
 #[tokio::test]
-async fn tenant_releases_prior_slug_and_reclaims_when_free() {
+async fn tenant_keeps_old_slugs_and_takes_one_back() {
     for kind in [TenantKind::Org, TenantKind::Personal] {
         let scenario =
-            async |fixture: &Fixture| verify_tenant_slug_reclaim(fixture, kind).await.unwrap();
+            async |fixture: &Fixture| verify_kept_tenant_slugs(fixture, kind).await.unwrap();
         with_sqlite(async |fixture, _| scenario(fixture).await).await;
         with_postgres(scenario).await;
     }
 }
 
-async fn verify_tenant_slug_reclaim(fixture: &Fixture, kind: TenantKind) -> anyhow::Result<()> {
+async fn verify_kept_tenant_slugs(fixture: &Fixture, kind: TenantKind) -> anyhow::Result<()> {
     let created = create(fixture, FIRST_TENANT_ID, "Acme", "acme").await?;
     rename_as(fixture, &created.id, "acme-hq", kind).await?;
-    assert_retired_slug(
-        fixture,
-        &created.id,
-        ("acme-hq", "acme"),
-        kind,
-        kind == TenantKind::Org,
-    )
-    .await?;
-    if kind == TenantKind::Personal {
-        assert!(matches!(
-            create(fixture, SECOND_TENANT_ID, "Other", "acme").await,
-            Err(TenantError::SlugTaken { .. })
-        ));
-    }
+    assert_slugs_held(fixture, &created.id, kind).await?;
+    assert!(matches!(
+        create(fixture, SECOND_TENANT_ID, "Other", "acme").await,
+        Err(TenantError::SlugTaken { .. })
+    ));
     let reclaimed = rename_as(fixture, &created.id, "acme", kind).await?;
     assert_eq!(reclaimed.slug, "acme");
     assert_eq!(reclaimed.id, created.id);
     assert_eq!(reclaimed.created_at, created.created_at);
-    assert_retired_slug(
-        fixture,
-        &created.id,
-        ("acme", "acme-hq"),
-        kind,
-        kind == TenantKind::Org,
-    )
-    .await?;
+    assert_slugs_held(fixture, &created.id, kind).await?;
     if kind == TenantKind::Personal {
         let transaction = fixture.database.begin().await?;
         let current = lock_tenant_for_rename(&transaction, &created.id).await?;
-        release_tenant_slug_reservations(&transaction, &current).await?;
+        release_tenant_slug(&transaction, &current, "acme-hq").await?;
         transaction.commit().await?;
+        create(fixture, SECOND_TENANT_ID, "Other", "acme-hq").await?;
     }
-    assert_retired_slug(fixture, &created.id, ("acme", "acme-hq"), kind, true).await?;
-    let other = create(fixture, SECOND_TENANT_ID, "Other", "acme-hq").await?;
-    let read = fixture.database.begin().await?;
-    let current = tenants_by_slug(&read, &["acme".to_owned(), "acme-hq".to_owned()]).await?;
-    assert_eq!(current["acme"].id, created.id);
-    assert_eq!(current["acme-hq"].id, other.id);
-    read.commit().await?;
     assert_long_slug_suggestion(fixture, kind).await?;
     Ok(())
 }
 
-async fn assert_retired_slug(
+async fn assert_slugs_held(
     fixture: &Fixture,
     tenant: &str,
-    (current, retired): (&str, &str),
     kind: TenantKind,
-    available: bool,
 ) -> anyhow::Result<()> {
     let transaction = fixture.database.begin().await?;
-    let slugs = tenants_by_slug(&transaction, &[current.to_owned(), retired.to_owned()]).await?;
-    assert_eq!(slugs[current].id, tenant);
-    assert!(!slugs.contains_key(retired));
-    assert!(
-        !tenant_slug_availability(&transaction, &current.to_owned().try_into()?, kind)
-            .await?
-            .available
-    );
-    assert_eq!(
-        tenant_slug_availability(&transaction, &retired.to_owned().try_into()?, kind)
-            .await?
-            .available,
-        available
-    );
+    let slugs = ["acme".to_owned(), "acme-hq".to_owned()];
+    let found = tenants_by_slug(&transaction, &slugs).await?;
+    for slug in slugs {
+        assert_eq!(found[&slug].id, tenant);
+        let slug = TenantSlug::try_from(slug)?;
+        let availability = tenant_slug_availability(&transaction, &slug, kind).await?;
+        assert!(!availability.available);
+    }
     transaction.commit().await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn tenant_keeps_only_so_many_old_slugs() {
+    let scenario = async |fixture: &Fixture| {
+        create(fixture, FIRST_TENANT_ID, "Acme", "acme")
+            .await
+            .unwrap();
+        for number in 1..=Config::default().kept_slugs_max.get() {
+            let slug = format!("acme-{number}");
+            rename(fixture, FIRST_TENANT_ID, &slug).await.unwrap();
+        }
+        let refused = rename(fixture, FIRST_TENANT_ID, "acme-hq").await;
+        assert_eq!(refused.unwrap_err().code(), "tenant.slug_limit");
+        rename(fixture, FIRST_TENANT_ID, "acme").await.unwrap();
+    };
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+    with_postgres(scenario).await;
 }
 
 #[tokio::test]
@@ -990,7 +917,7 @@ async fn setup_link_people(
     for _ in 0..2 {
         state
             .run_write(async |write| {
-                add_person_from_setup_link(write, &caller, details.clone(), offer, None).await
+                add_person_from_setup_link(write, &caller, details.clone(), offer).await
             })
             .await?;
         {
@@ -1004,6 +931,55 @@ async fn setup_link_people(
             .run_write(async |write| remove_person(write, TENANT_ID, caller.person_id()).await)
             .await?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn add_setup_link_spaces_refuses_second_call_in_write() {
+    with_postgres(async |fixture| add_spaces_twice(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| add_spaces_twice(fixture).await.unwrap()).await;
+}
+
+async fn add_spaces_twice(fixture: &Fixture) -> anyhow::Result<()> {
+    let owner = &fixture.person;
+    let mut offers = Vec::new();
+    for slug in ["design", "launch"] {
+        let input = NewSpace::new(slug.to_owned(), None)?;
+        let space = create_space_as_owner(&fixture.state, owner, input).await?;
+        let offer = SetupLinkSpaceOffer::builder()
+            .space_id(Uuid::parse_str(&space.id)?)
+            .role(SpaceRole::Contributor)
+            .given_by(Uuid::parse_str(owner.person_id())?);
+        offers.push(offer.build());
+    }
+    let caller = Caller {
+        person_id: Uuid::now_v7().to_string(),
+        org_role: None,
+        ..owner.clone()
+    };
+    let via = PersonAddVia::SetupLink {
+        id: Uuid::now_v7(),
+        revision: 1,
+    };
+    let join = PersonAddOffer::builder()
+        .account(Uuid::now_v7())
+        .role(OrgRole::Member)
+        .via(via)
+        .build();
+    let details = PersonDetails::new("setup-join".to_owned(), "Setup join".to_owned())?;
+    fixture
+        .state
+        .run_write(async |write| {
+            write.ask_person_add_policy(&caller, via).await??;
+            add_person_from_setup_link(write, &caller, details, join).await?;
+            assert_eq!(
+                add_setup_link_spaces_in(write, &offers[..1]).await?.len(),
+                1
+            );
+            assert!(add_setup_link_spaces_in(write, &offers[1..]).await.is_err());
+            anyhow::Ok(())
+        })
+        .await?;
     Ok(())
 }
 
@@ -1990,7 +1966,7 @@ fn assert_personal_refusal(
     assert_eq!(error.code(), "tenant.personal_namespace");
     assert_eq!(
         error.to_string(),
-        "No one else can join Alex's personal namespace."
+        "Alex's org is only for Alex, so no one else can join it."
     );
     Ok(())
 }
@@ -2286,9 +2262,6 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     for slug in ["team", "team-retained"] {
         let alias = slug.to_owned();
         assert!(tenants_by_slug(&tx, from_ref(&alias)).await?.is_empty());
-        let availability =
-            tenant_slug_availability(&tx, &alias.try_into()?, TenantKind::Org).await?;
-        assert_eq!(availability.available, slug == "team");
     }
     let missing = "not_found.generic";
     assert!(matches!(person_by_id(&tx, TENANT_ID, PERSON_ID).await, Err(e) if e.code() == missing));
@@ -2806,7 +2779,8 @@ async fn namespace_personal(fixture: &Fixture) -> anyhow::Result<()> {
     let namespace = read_namespace(&fixture.state, &personal, "alex-own").await?;
     assert_eq!(namespace.id, FIRST_TENANT_ID);
     assert_eq!(namespace.slug, "alex-own");
-    assert_eq!(namespace.name, "Alex");
+    assert_eq!(namespace.name, "Alex's org");
+    assert_eq!(namespace.person_name.as_deref(), Some("Alex"));
     assert_eq!(namespace.kind, TenantKind::Personal);
     assert_eq!(namespace.address, "http://localhost/alex-own");
     assert_eq!(namespace.role, None);

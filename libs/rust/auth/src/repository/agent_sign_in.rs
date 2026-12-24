@@ -1,3 +1,4 @@
+use lorebay_database::one_unless_held;
 use sea_orm::sea_query::LockType;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveActiveEnum,
@@ -141,13 +142,18 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
     pub async fn touch(&self, row: &Model, now: i64, expires_at: i64) -> Result<(), DbErr> {
         use sea_orm::{IntoActiveModel, Set};
         let now = stored_time(now)?;
+        // A save that lands late leaves a later use, its expiry and its unused notice alone.
+        let newer = row.last_used_at.is_none_or(|used| used < now);
+        if !newer && row.first_used_at.is_some() {
+            return Ok(());
+        }
         let mut model = row.clone().into_active_model();
         model.first_used_at = Set(Some(row.first_used_at.unwrap_or(now)));
-        model.last_used_at = Set(Some(
-            row.last_used_at.map_or(now, |existing| existing.max(now)),
-        ));
-        model.unused_notified_at = Set(None);
-        model.refresh_expires_at = Set(stored_time(expires_at)?);
+        if newer {
+            model.unused_notified_at = Set(None);
+            model.last_used_at = Set(Some(now));
+            model.refresh_expires_at = Set(stored_time(expires_at)?);
+        }
         model.update(self.connection).await?;
         Ok(())
     }
@@ -248,6 +254,12 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             query
         };
         query.into_tuple::<Uuid>().all(self.connection).await
+    }
+
+    /// Locks a sign-in that hasn't ended for a write; none when another transaction holds its row.
+    pub async fn lock_unless_held(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let live = Entity::find_by_id(id).filter(Column::EndedAt.is_null());
+        one_unless_held(self.connection, live).await
     }
 
     pub async fn lock_for_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {

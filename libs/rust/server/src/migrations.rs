@@ -97,10 +97,12 @@ pub const OSS_TABLES: &[&str] = &[
     "space_goal_check",
     "space_goal_term_check",
     "space_goal_pursuit",
+    "space_goal_finding",
     "space_knowledge",
     "space_knowledge_proposal",
     "space_knowledge_proposal_revision",
     "space_knowledge_version",
+    "space_layout",
     "space_person",
     "space_personal_context",
     "space_personal_context_proposal",
@@ -162,6 +164,9 @@ impl MigrationSet for OssMigrator {
     }
 }
 
+// Databases that hold this name have text checks below the ceilings.
+const EARLIER_TENANCY: &str = "m20261201_01_create_tenancy";
+
 struct OssMigrationSet;
 
 #[async_trait::async_trait]
@@ -210,11 +215,18 @@ async fn reject_unknown_versions(database: &DatabaseTransaction) -> Result<()> {
                 .order_by(Alias::new("version"), Order::Asc),
         )
         .await?;
-    for row in rows {
-        let version: String = row.try_get_by_index(0)?;
-        if !known.contains(&version) {
-            return Err(MigrationRefusal::NewerBuild { version }.into());
-        }
+    let versions = rows
+        .iter()
+        .map(|row| row.try_get_by_index(0))
+        .collect::<Result<Vec<String>, _>>()?;
+    if versions.iter().any(|version| version == EARLIER_TENANCY) {
+        return Err(MigrationRefusal::EarlierSchema.into());
+    }
+    if let Some(version) = versions
+        .into_iter()
+        .find(|version| !known.contains(version))
+    {
+        return Err(MigrationRefusal::NewerBuild { version }.into());
     }
     Ok(())
 }

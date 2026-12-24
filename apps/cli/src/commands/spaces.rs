@@ -1,4 +1,5 @@
 use std::io::{self, IsTerminal, Write};
+use std::iter::once;
 use std::slice;
 
 use chrono::{DateTime, Local};
@@ -98,8 +99,7 @@ pub(super) async fn read(space: &Space, member_only: bool) -> Result<Outcome> {
 pub(super) async fn space_name(space: &Space) -> String {
     let store = &space.session.store;
     let id = space.session.sign_in.id;
-    if let Ok(Some(cached)) = store.cached_space(id, &space.slug)
-        && space.is_cached_as(cached.space_id)
+    if let Ok(Some(cached)) = store.cached_space(id, space.reference())
         && let Some(name) = cached.space_name
     {
         return name;
@@ -723,15 +723,30 @@ async fn join_prompt(
     if prompt_only {
         return Ok(Outcome::plain(prompt));
     }
-    let mut values = Vec::new();
-    if let Some(steps) = body["connect_step"].as_str() {
-        values.push(Field::Multiline("Connect", steps.into()));
-    }
-    if let Some(tool) = body["connected_tool"].as_str() {
-        values.push(Field::SingleLine("Connected", tool.into()));
-    }
-    values.push(Field::Multiline("Prompt", prompt));
+    let values = join_prompt_fields(&body, prompt);
     Ok(Outcome::new(body, Fields::builder().values(values).build()))
+}
+
+fn join_prompt_fields(body: &Value, prompt: String) -> Vec<Field> {
+    if let Some(tool) = body["connected_tool"].as_str() {
+        return vec![
+            Field::SingleLine("Connected", tool.into()),
+            Field::Multiline("Prompt", prompt),
+        ];
+    }
+    let step = body["connect_step"]
+        .as_str()
+        .map(|step| Field::Multiline("Connect", step.into()));
+    match body["connect_message"].as_str() {
+        Some(message) => once(Field::Multiline("Message", message.into()))
+            .chain(step)
+            .collect(),
+        // Without a message, only the prompt carries the join code.
+        None => step
+            .into_iter()
+            .chain([Field::Multiline("Prompt", prompt)])
+            .collect(),
+    }
 }
 
 fn choose_tool() -> Result<&'static str> {

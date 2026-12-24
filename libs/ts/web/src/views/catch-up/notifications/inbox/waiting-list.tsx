@@ -9,11 +9,11 @@ import {
 } from "@lorebay/ui/accordion";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { QueueRow } from "@lorebay/ui/queue-row";
+import type { Receipt, Request } from "../../../spaces/requests/request";
 import {
-  requestByline,
-  type Receipt,
-  type Request,
-} from "../../../spaces/requests/request";
+  AskerLine,
+  RequestByline,
+} from "../../../spaces/requests/request-byline";
 import type { ReactNode, RefObject } from "react";
 import type { Activity } from "./activity";
 import {
@@ -72,7 +72,7 @@ export function WaitingList({
   const { phone, actors, outcomes, unavailable, notes, takenBack, errors } =
     view;
 
-  function queueRow(row: Request, otherwise: string) {
+  function queueRow(row: Request, otherwise: ReactNode) {
     const outcome = outcomes[row.id];
     const error = errors?.[row.id];
     return (
@@ -137,24 +137,16 @@ export function WaitingList({
             return (
               <section className={css.group} key={String(blocking)}>
                 <h2 data-queue-heading>
-                  {blocking ? "Blocking" : "Other requests"}{" "}
-                  {(blocking ? view.head?.blocking : view.head?.other) !==
-                    undefined && (
-                    <span>
-                      {countLabel(
-                        (blocking ? view.head?.blocking : view.head?.other) ??
-                          0,
-                      )}
-                    </span>
-                  )}
+                  {blocking ? "Blocking" : "Other requests"}
                 </h2>
                 <div className={css.groupRows}>
                   {group.map((row) =>
                     queueRow(
                       row,
-                      [requestByline(row), notes?.[row.id] ?? row.note]
-                        .filter(Boolean)
-                        .join(" · "),
+                      <RequestByline
+                        request={row}
+                        note={notes?.[row.id] ?? row.note}
+                      />,
                     ),
                   )}
                 </div>
@@ -181,7 +173,11 @@ export function WaitingList({
               also.map((request) =>
                 queueRow(
                   request,
-                  [request.asker, request.note].filter(Boolean).join(" · "),
+                  <AskerLine
+                    name={request.asker}
+                    harness={request.askerHarness}
+                    after={request.note}
+                  />,
                 ),
               ),
             )}

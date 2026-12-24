@@ -39,6 +39,7 @@ pub trait AccountStore: Send + Sync {
     ) -> BoxFuture<'a, Result<EmailChange, AccountChangeError>>;
 
     /// Returns the account ID when the password matches the username's account.
+    /// A Host store that checks passwords orders its sign-ins and password changes itself.
     fn check_password<'a>(
         &'a self,
         credential: Option<&'a Secret<String>>,

@@ -13,6 +13,7 @@ import {
 import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { knowledgeAddress } from "../health/health-model";
 import { Button } from "@lorebay/ui/button";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { QueueRow } from "@lorebay/ui/queue-row";
@@ -71,6 +72,8 @@ export interface ReviewViewProps extends SceneNavigation {
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
   completedAction?: ReactNode;
   spaceBanner?: ReactNode;
+  /** Rendered while `proposal` is the one on screen. */
+  signal?: (proposal: ReviewProposal) => ReactNode;
   paneRef?: Ref<HTMLElement>;
   commentsFor?: (proposal: ReviewProposal) => RecordComments | undefined;
   editOnApprove?: boolean;
@@ -154,6 +157,7 @@ function KnowledgeReview({
   onSettle,
   completedAction,
   spaceBanner,
+  signal,
   paneRef,
   commentsFor,
   editOnApprove = true,
@@ -386,13 +390,17 @@ function KnowledgeReview({
               proposal.person.name
             ) : (
               <>
-                {proposal.agent}{" "}
-                <HarnessLogo
-                  className={css.harness}
-                  harness={proposal.harness}
-                  presentation="nested"
-                />{" "}
-                for {proposal.sponsor}
+                <bdi>{proposal.agent}</bdi>{" "}
+                {proposal.harness && (
+                  <>
+                    <HarnessLogo
+                      className={css.harness}
+                      harness={proposal.harness}
+                      presentation="nested"
+                    />{" "}
+                  </>
+                )}
+                for <bdi>{proposal.sponsor}</bdi>
               </>
             )
           }
@@ -423,7 +431,9 @@ function KnowledgeReview({
         <AgeLine hours={waits} phone={phone} />
       </header>
       {spaceBanner}
+      <FrameOfflineNotice />
       <OutcomeLine outcome={outcome} />
+      {current && signal?.(current)}
       <div
         className={css.split}
         data-single={!current || undefined}

@@ -529,6 +529,48 @@ async fn agent_shell_records_write_as_agent_when_person_is_signed_in() {
 }
 
 #[tokio::test]
+async fn agent_shell_pursues_goal_and_records_its_claim() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let set = [
+        "goal",
+        "set",
+        "--space",
+        &space,
+        "--outcome",
+        "Ship the export",
+    ];
+    let terms = ["--check", "The export opens", "--due", "2099-12-05"];
+    assert_success(&server.run(&[&set[..], &terms[..]].concat()).await);
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let choice = (Some(agent_id.as_str()), Some(space.as_str()));
+    let env = agent_shell(&server, Some(&tokens), choice, "s1").await;
+
+    let pursued = run_shell(&server, &env, &["goal", "pursue", "G-1"]).await;
+    assert_success(&pursued);
+    let text = String::from_utf8_lossy(&pursued.stdout);
+    assert!(text.contains("Harbor"), "{text}");
+    assert!(text.contains("working on G-1 since "), "{text}");
+    let claim = ["goal", "check", "G-1", "C-1", "--pass"];
+    let evidence = ["--evidence", "https://ci.example.com/runs/1"];
+    let checked = run_shell(&server, &env, &[&claim[..], &evidence[..]].concat()).await;
+    assert_success(&checked);
+    assert_eq!(
+        String::from_utf8_lossy(&checked.stdout).trim_end(),
+        "Recorded: Harbor says C-1 passes. It counts once someone else checks it."
+    );
+
+    let person = server
+        .run(&["goal", "pursue", "G-1", "--space", &space])
+        .await;
+    assert_eq!(person.status.code(), Some(1));
+    let refusal = String::from_utf8_lossy(&person.stderr);
+    let sentence = "Only agents pursue goals. Ask your agent to work on G-1.";
+    assert!(refusal.contains(sentence), "{refusal}");
+}
+
+#[tokio::test]
 async fn agent_shell_names_its_agent_and_session_on_shared_sign_in() {
     let server = Server::signed_in().await;
     let space = create(&server, "Shared").await;
@@ -640,10 +682,7 @@ async fn agent_shell_refuses_login_and_logout() {
     let logout_err = assert_json_error(&logout, 1, "caller.person_only");
     assert_eq!(
         logout_err["detail"],
-        format!(
-            "lorebay logout runs only as a person. Ask {} to run it from their own CLI sign-in.",
-            server.username
-        )
+        "lorebay logout runs only as a person."
     );
     assert_success(&server.run(&["status"]).await);
 }
@@ -677,8 +716,8 @@ async fn agent_shell_refuses_person_only_command() {
         assert_eq!(
             assert_json_error(&refused, 1, "caller.person_only")["detail"],
             format!(
-                "lorebay profile runs only as a person. Ask {} to run it from their own CLI sign-in.",
-                server.username
+                "lorebay profile runs only as a person. {} can do this in Lorebay: {}/settings/profile.",
+                server.username, server.url
             )
         );
     }
@@ -689,10 +728,7 @@ async fn agent_shell_refuses_person_only_command() {
     let ns_list = run_shell(&server, &env, &["namespace", "list", "--json"]).await;
     assert_eq!(
         assert_json_error(&ns_list, 1, "caller.person_only")["detail"],
-        format!(
-            "lorebay namespace list runs only as a person. Ask {} to run it from their own CLI sign-in.",
-            server.username
-        )
+        "lorebay namespace list runs only as a person."
     );
 }
 

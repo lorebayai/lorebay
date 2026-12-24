@@ -7,7 +7,10 @@ use std::time::Duration;
 use tokio::task::spawn;
 use uuid::Uuid;
 
-use lorebay_core::{Person, Tenant, TenantError, VendorMark, tenants_by_id};
+use lorebay_core::{
+    AGENT_NAME_MAX_CHARS, NamespaceIdentity, Person, TenantError, VendorMark, namespace_name,
+    tenants_by_id, tenants_by_slug,
+};
 use lorebay_http::{
     ApiTime, AttemptLimit, Claim, Decision, FreshRun, IdempotencyError, KeyedWrite,
     RateLimitReservation, RecordedOutcome, TransactionHit, claim_write,
@@ -20,16 +23,22 @@ use url::Url;
 
 use super::access::{
     AccessError, active_account_namespaces, active_linked_person, linked_person, lock_account_link,
+    tenant_kind,
 };
+use super::account_change::read_personal_slug;
 use super::caller::{PersonCallerError, VerifiedCaller};
-use super::oauth_client::RegisteredClientMetadata;
-use super::resource::{ResourceError, resolve_resource};
+use super::client_document::{
+    AppRefusal, document_host, refresh_document_client, require_current_document, unlisted_redirect,
+};
+use super::oauth_client::{RegisteredClientMetadata, names_document};
+use super::resource::{ResourceError, resource_slug};
 use super::{primary_key, random_id};
 use crate::AuthState;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::oauth_code::ActiveModel;
 use crate::rate_limit::AGENT_SIGN_IN_START_PREFIX;
 use crate::repository::OAuthClientRepository;
+use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::{AgentSignInRepository, PostsSetBy};
 use crate::repository::oauth_code::OauthCodeRepository;
 
@@ -45,8 +54,13 @@ pub(crate) enum AuthorizationDecision {
 pub(crate) enum AuthorizationError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("Agent name must be at most {AGENT_NAME_MAX_CHARACTERS} characters.")]
+    #[error("Agent name must be at most {AGENT_NAME_MAX_CHARS} characters.")]
     AgentNameTooLong,
+    #[error("This app can't connect.")]
+    AppRefused {
+        refusal: AppRefusal,
+        host: Option<String>,
+    },
     #[error(transparent)]
     Caller(#[from] PersonCallerError),
     #[error(transparent)]
@@ -67,6 +81,11 @@ pub(crate) enum AuthorizationError {
     PostsRequired,
     #[error(transparent)]
     Tenant(#[from] TenantError),
+    #[error("Too many app checks")]
+    TooManyAppChecks {
+        retry_after: Duration,
+        retry_at: ApiTime,
+    },
     #[error("Too many tool connection starts")]
     TooManyConnects {
         limit: u32,
@@ -77,6 +96,9 @@ pub(crate) enum AuthorizationError {
     TooManySignIns { limit: u32, namespace: String },
     #[error("Unauthorized")]
     Unauthorized,
+    /// Names the signed-in account by its email, or its username where it has none.
+    #[error("You're signed in as {0}. This account can't use this connection.")]
+    WrongAccount(String),
 }
 
 impl From<ResourceError> for AuthorizationError {
@@ -130,12 +152,15 @@ pub(crate) struct AuthorizationDetails {
     pub software_version: Option<String>,
     pub vendor: VendorMark,
     pub posts: Option<bool>,
+    /// The host of the document a document app describes itself in.
+    pub document_host: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) enum AuthorizationTarget {
-    Namespaces(Vec<Tenant>),
-    Tenant(Tenant),
+    /// Each with whether the person can only read there.
+    Namespaces(Vec<(NamespaceIdentity, bool)>),
+    Tenant(NamespaceIdentity),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -151,6 +176,9 @@ pub(crate) async fn read_sign_in_request(
     account_id: Uuid,
     input: &AuthorizationInput,
 ) -> Result<SignInRequestDetails, AuthorizationError> {
+    if names_document(&input.client_id) {
+        refresh_document_client(state, account_id, &input.client_id).await?;
+    }
     let transaction = state.database.connection().begin().await?;
     let (target, person) = match input.resource.as_deref() {
         Some(resource) => {
@@ -160,6 +188,8 @@ pub(crate) async fn read_sign_in_request(
                 .await?
                 .remove(&tenant_id)
                 .ok_or(AuthorizationError::InvalidTarget)?;
+            let kind = tenant_kind(&transaction, &tenant_id).await?;
+            let tenant = NamespaceIdentity::new(kind, tenant);
             (AuthorizationTarget::Tenant(tenant), person)
         }
         None => {
@@ -172,12 +202,15 @@ pub(crate) async fn read_sign_in_request(
                 .ok_or(AuthorizationError::InvalidTarget)?;
             let tenants = namespaces
                 .into_iter()
-                .map(|namespace| namespace.tenant)
+                .map(|namespace| {
+                    let identity = NamespaceIdentity::new(namespace.kind, namespace.tenant);
+                    (identity, namespace.reads_only)
+                })
                 .collect();
             (AuthorizationTarget::Namespaces(tenants), person)
         }
     };
-    let authorization = client_details(&transaction, input).await?;
+    let authorization = client_details(state, &transaction, input).await?;
     transaction.commit().await?;
     Ok(SignInRequestDetails::builder()
         .authorization(authorization)
@@ -243,6 +276,14 @@ pub(crate) async fn decide_authorization(
     }
 }
 
+/// Whether the client lists the redirect address; a loopback address may use any port.
+pub(crate) fn lists_redirect(metadata: &RegisteredClientMetadata, requested: &str) -> bool {
+    metadata
+        .redirect_uris
+        .iter()
+        .any(|registered| redirect_matches(registered, requested))
+}
+
 async fn commit_authorization_write(
     state: &AuthState,
     transaction: DatabaseTransaction,
@@ -296,10 +337,7 @@ async fn run_authorization_write(
         AuthorizationClaim::Fresh(run) => run,
     };
     require_locked_linked_person(transaction, account_id, tenant_id).await?;
-    OAuthClientRepository::new(transaction)
-        .lock_client_id(&input.client_id)
-        .await?;
-    let details = client_details(transaction, input).await?;
+    let details = decided_client(state, transaction, input, decision).await?;
     let (status, response) = match decision {
         AuthorizationDecision::Approve => {
             let target =
@@ -339,6 +377,28 @@ async fn run_authorization_write(
             .build(),
         reservation,
     ))
+}
+
+async fn decided_client(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    input: &AuthorizationInput,
+    decision: AuthorizationDecision,
+) -> Result<AuthorizationDetails, AuthorizationError> {
+    if names_document(&input.client_id) && !state.config.client_metadata_documents {
+        return Err(AuthorizationError::NotFound);
+    }
+    OAuthClientRepository::new(transaction)
+        .lock_client_id(&input.client_id)
+        .await?;
+    let details = client_details(state, transaction, input).await;
+    // Cancels have no limit, so one must not tell why the server can't use an app's document.
+    match (decision, details) {
+        (AuthorizationDecision::Decline, Err(AuthorizationError::AppRefused { .. })) => {
+            Err(AuthorizationError::NotFound)
+        }
+        (_, details) => details,
+    }
 }
 
 enum AuthorizationClaim {
@@ -392,11 +452,12 @@ async fn approve_target(
         .count_non_ended_for_account_tenant(account_id, tenant_uuid)
         .await?;
     if live_count >= u64::from(state.config.agent_sign_in_limit) {
-        let namespace = tenants_by_id(transaction, slice::from_ref(&tenant_id.to_owned()))
+        let tenant = tenants_by_id(transaction, slice::from_ref(&tenant_id.to_owned()))
             .await?
             .remove(tenant_id)
-            .ok_or(AuthorizationError::InvalidTarget)?
-            .name;
+            .ok_or(AuthorizationError::InvalidTarget)?;
+        let kind = tenant_kind(transaction, tenant_id).await?;
+        let namespace = namespace_name(kind, tenant.name).name;
         return Err(AuthorizationError::TooManySignIns {
             limit: state.config.agent_sign_in_limit,
             namespace,
@@ -466,20 +527,59 @@ async fn resolve_authorized_tenant(
     resource: Option<&str>,
 ) -> Result<(String, Person), AuthorizationError> {
     let resource = resource.ok_or(AuthorizationError::InvalidTarget)?;
-    let tenant_id = resolve_resource(transaction, &state.bases, resource).await?;
-    let person = match linked_person(transaction, account_id, &tenant_id).await {
-        Ok(person) => person.ok_or(AuthorizationError::InvalidTarget)?,
-        Err(TenantError::NotFound) => return Err(AuthorizationError::InvalidTarget),
-        Err(error) => return Err(error.into()),
+    let slug = resource_slug(&state.bases, resource)?;
+    let named = tenants_by_slug(transaction, &[slug.to_owned()])
+        .await?
+        .remove(slug)
+        .map(|tenant| tenant.id);
+    // Another's address and an unknown one get the same answer.
+    let Some(namespace) = active_account_namespaces(transaction, account_id)
+        .await?
+        .into_iter()
+        .find(|namespace| named.as_ref() == Some(&namespace.tenant.id))
+    else {
+        return Err(wrong_account(transaction, account_id).await?);
     };
-    Ok((tenant_id, person))
+    let person = linked_person(transaction, account_id, &namespace.tenant.id)
+        .await?
+        .ok_or(AuthorizationError::InvalidTarget)?;
+    Ok((namespace.tenant.id, person))
+}
+
+async fn wrong_account(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<AuthorizationError, AuthorizationError> {
+    let account = AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(account_id)
+        .await?
+        .ok_or(AuthorizationError::Unauthorized)?;
+    let name = match account.email {
+        Some(email) => email,
+        None => read_personal_slug(transaction, account.namespace_tenant_id).await?,
+    };
+    Ok(AuthorizationError::WrongAccount(name))
+}
+
+/// Refuses a resource outside the account, for a decision sent to a namespace the account can't read.
+pub(crate) async fn check_resource_account(
+    state: &AuthState,
+    account_id: Uuid,
+    resource: &str,
+) -> Result<(), AuthorizationError> {
+    let transaction = state.database.connection().begin().await?;
+    resolve_authorized_tenant(state, &transaction, account_id, Some(resource)).await?;
+    transaction.commit().await?;
+    Ok(())
 }
 
 pub(crate) fn validate_agent_name(name: &str) -> Result<(), AuthorizationError> {
     if name.trim().is_empty() || matches!(name, "." | "..") {
         return Err(AuthorizationError::InvalidParameter("agent_name"));
     }
-    if name.chars().count() > AGENT_NAME_MAX_CHARACTERS {
+    if name.chars().count() > AGENT_NAME_MAX_CHARS {
         return Err(AuthorizationError::AgentNameTooLong);
     }
     Ok(())
@@ -493,7 +593,6 @@ pub(crate) fn refuse_id_shaped_agent_name(name: &str) -> Result<(), Authorizatio
     Ok(())
 }
 
-const AGENT_NAME_MAX_CHARACTERS: usize = 100;
 const CODE_LIFETIME_MILLIS: i64 = 300_000;
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -537,6 +636,7 @@ async fn issue_code<C: ConnectionTrait>(
 }
 
 async fn client_details<C: ConnectionTrait>(
+    state: &AuthState,
     connection: &C,
     input: &AuthorizationInput,
 ) -> Result<AuthorizationDetails, AuthorizationError> {
@@ -545,18 +645,22 @@ async fn client_details<C: ConnectionTrait>(
     let client = OAuthClientRepository::new(connection)
         .by_client_id(&input.client_id)
         .await?
-        .ok_or(AuthorizationError::InvalidParameter("client_id"))?;
+        .ok_or_else(|| {
+            if names_document(&input.client_id) {
+                AuthorizationError::NotFound
+            } else {
+                AuthorizationError::InvalidParameter("client_id")
+            }
+        })?;
+    require_current_document(state, &client)?;
     let metadata =
         RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
-    if !metadata
-        .redirect_uris
-        .iter()
-        .any(|registered| redirect_matches(registered, &input.redirect_uri))
-    {
-        return Err(AuthorizationError::InvalidParameter("redirect_uri"));
+    if !lists_redirect(&metadata, &input.redirect_uri) {
+        return Err(unlisted_redirect(&client));
     }
-    let vendor = metadata.vendor_mark(&client.client_name);
+    let vendor = metadata.vendor_mark(&client);
     let posts = metadata.settled_posts(vendor.strength);
+    let document_host = document_host(&client);
     Ok(AuthorizationDetails::builder()
         .client_name(client.client_name)
         .oauth_client_id(client.id)
@@ -564,6 +668,7 @@ async fn client_details<C: ConnectionTrait>(
         .software_version(metadata.software_version)
         .vendor(vendor)
         .posts(posts)
+        .document_host(document_host)
         .build())
 }
 
@@ -594,7 +699,8 @@ fn loopback_parts(uri: &str) -> Option<(&str, &str, &str)> {
         .strip_prefix('[')
         .and_then(|host| host.strip_suffix(']'))
         .unwrap_or(host);
-    if !literal.parse::<IpAddr>().ok()?.is_loopback() {
+    // Native tools also register `localhost`, and pick a free port each time they return.
+    if literal != "localhost" && !literal.parse::<IpAddr>().ok()?.is_loopback() {
         return None;
     }
     if !port.is_empty() {

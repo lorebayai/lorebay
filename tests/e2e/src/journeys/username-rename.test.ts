@@ -8,7 +8,6 @@ import {
   needsAll,
   needsWithRefusals,
   openInbox,
-  openUnavailableInbox,
   personAt,
   readNamespace,
   readProfile,
@@ -16,7 +15,7 @@ import {
 } from "../flows";
 import { ProfileSettingsPage } from "../pages/profile-settings";
 
-test("core/shell/addresses: Change my username and find my old address gone", async ({
+test("core/shell/addresses: Change my username and find my old address still opens it", async ({
   target,
   discovery,
   page,
@@ -70,7 +69,7 @@ test("core/shell/addresses: Change my username and find my old address gone", as
     await openInbox(session.page, web, renamed.slug, renamed.name);
   });
 
-  await test.step("my old username opens the generic page", async () => {
-    await openUnavailableInbox(session.page, web, personal.slug);
+  await test.step("my old username takes me to the new one", async () => {
+    await openInbox(session.page, web, personal.slug, personal.name, wanted);
   });
 });

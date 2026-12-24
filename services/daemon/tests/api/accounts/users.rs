@@ -197,7 +197,11 @@ fn assert_person_item(
     (username, name, role, agents, former): (&str, &str, Option<&str>, u64, bool),
 ) {
     let map = item.as_object().unwrap();
-    assert_eq!(map.len(), 9, "{item}");
+    let extra = ["space_role_cap", "reach", "takes_ownerless"]
+        .iter()
+        .filter(|key| map.contains_key(**key))
+        .count();
+    assert_eq!(map.len(), 9 + extra, "{item}");
     assert!(Uuid::parse_str(item["id"].as_str().unwrap()).is_ok());
     assert_eq!(item["username"], username);
     assert_eq!(item["name"], name);
@@ -206,7 +210,6 @@ fn assert_person_item(
     assert_eq!(item["agents"], agents);
     assert_eq!(item["photo"], Value::Null);
     assert!(!map.contains_key("email"));
-    assert!(!map.contains_key("takes_ownerless"));
     if former {
         assert_rfc3339_millis(item["removed_at"].as_str().unwrap());
         assert_eq!(item["left"], false);
@@ -581,6 +584,7 @@ async fn assert_personal_people(server: &Server) {
     let personal = personal_resp.json::<Value>().await.unwrap();
     assert_eq!(personal["total"], 1);
     assert_person_item(&personal["items"][0], ("alice", "alice", None, 0, false));
+    assert_eq!(personal["items"][0].get("space_role_cap"), None);
     let personal_admin_resp = server
         .internal(
             Method::GET,
@@ -1085,12 +1089,12 @@ async fn startup_without_org_keys_creates_the_default_org() {
         messages,
         [
             "org.slug is not set; using the default team",
-            "org.name is not set; using the default Team",
+            "org.name is not set; using the default Our organization",
         ]
     );
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team").await;
-    assert_org(&server, "Team", "team").await;
+    assert_org(&server, "Our organization", "team").await;
     let directory = server.stop().await;
     let mut server = Server::restart_configured(directory, |config| {
         config["org"] = json!({"name": "Acme", "slug": "acme"});

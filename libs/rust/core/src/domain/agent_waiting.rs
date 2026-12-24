@@ -18,6 +18,7 @@ use crate::{
 };
 
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
+use super::request_ask::{inbox_destination, inbox_with_request};
 use super::space_access::check_active_person;
 use super::stored::require_stored_id;
 use super::{
@@ -81,6 +82,7 @@ pub(super) async fn read_agent_waiting_in(
         space: None,
         person_add: None,
         new_agent: false,
+        host_kind: None,
     };
     state
         .allow_call(handle.transaction(), &call)
@@ -204,6 +206,7 @@ pub(super) async fn allow_waiting_space_policy(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await?
@@ -226,6 +229,7 @@ pub(super) async fn session_start_space_allowed(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await?
@@ -309,13 +313,15 @@ pub(super) fn worded_request(
     words: &ServerWordsInput,
     generic: bool,
 ) -> (WaitingRequest, String) {
+    let inbox = inbox_destination(&words.host, &words.namespace);
     let address = match (&item.space, &item.key) {
         (Some(space), Some(key)) => format!(
             "{}/requests/{}",
             space_address(&words.host, &words.namespace, &space.slug),
             key
         ),
-        _ => format!("{}/inbox?namespace={}", words.host, words.namespace),
+        (Some(_), None) => inbox,
+        (None, _) => inbox_with_request(&inbox, &item.id),
     };
     let line = if generic {
         format!("A request is waiting · open in Lorebay: {address}")

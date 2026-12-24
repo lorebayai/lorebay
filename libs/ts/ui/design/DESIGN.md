@@ -898,6 +898,7 @@ here.
   content width and stacked below it. Keep each diagram at least 190px
   tall and let it grow for a wrapped value. Use 104px for the navigation
   column, at most 216px for the dialog and 18px for numbered step marks.
+  The join prompt draws none: its connector steps are numbered text.
 - **Disclosure.** Put Advanced last in its surface as a quiet, full-width
   line with an `outline-subtle` divider above it. Use a compact ghost
   trigger for detail belonging to one row. Put the chevron after the label
@@ -1837,6 +1838,7 @@ here.
   A field that holds one value replaces it on the next choice, and its sheet
   section shows the values as wrapping chips. When the server doesn't count
   matches, values show no number and the sheet's button reads Apply filters.
+  A field with many values finds them by typing.
 - **SearchField.** List search puts the removable scope inside the field.
   A slash focuses the search in its active context, and the clear action
   replaces the slash hint as soon as the field has a value. Search across
@@ -1873,6 +1875,9 @@ here.
   while preserving the full value for copying and selection. Stack the field
   and action on a phone. A fact or table cell uses plain text with an icon
   action revealed on hover and keyboard focus and always visible on touch.
+  A name, address or link a person types or pastes into another app is
+  plain text with a copy icon that always shows, at the touch size on a
+  phone.
   Show CopyButton feedback in place for two seconds after a successful copy.
   In personal setup, the action label stands on its own. When copying
   fails, select the value for manual copying.
@@ -2250,12 +2255,15 @@ here.
 - **Namespace and server entries.** The rail and the phone header show the
   namespace's inverse letter tile (dark in the light theme, pale in the dark
   theme) or its logo, with its name on one line. A longer name ends in an
-  ellipsis and shows in full on hover. A server's entries follow Core's on
-  the rail and follow Me on the phone's tab bar. With an entry, the rail
-  scrolls by itself. When the tabs don't fit, the bar stays put and its row
-  scrolls: each tab keeps a 44px target and its whole label on one line, and
-  the current tab and one focused from the keyboard sit clear of the fade.
-  Only a label wider than the row's usable width ends in an ellipsis.
+  ellipsis and shows in full on hover. On the rail, a person's own org takes
+  their short name, as in “Elena's org”: it wraps to a second line when it
+  needs one, and only a name still too wide is cut. Hover and screen readers
+  give the full name. A server's entries follow Core's on the rail and
+  follow Me on the phone's tab bar. With an entry, the rail scrolls by
+  itself. When the tabs don't fit, the bar stays put and its row scrolls:
+  each tab keeps a 44px target and its whole label on one line, and the
+  current tab and one focused from the keyboard sit clear of the fade. Only
+  a label wider than the row's usable width ends in an ellipsis.
 - **Link notice.** An address this server's web doesn't show keeps the
   record header: key, title, then the kind's icon and one phrase for the kind
   and its space. A pending request carries the chip of the person it waits on
@@ -2265,18 +2273,21 @@ here.
   object was removed, the link names an earlier version, or the server says
   what happened, a neutral banner above the header states it: a short
   statement, then who did it and when, or the version the link names. A
-  CapabilityLine says the page isn't shown. An address with no object is
-  titled "This page isn’t available here". The read sentence names access
-  through an agent or the Lorebay CLI. The decision sentence uses the request
-  kind's verb and directs the reader to the Lorebay CLI. For a space the
-  reader is in, the join-prompt sentence and its command follow. Commands
-  break after a slash and never inside a flag. When the clipboard refuses
-  one, select it and show the copy keys under it until it's copied.
-  Outside the shell the notice is a FocusedPage card with one primary way
-  back, "Go back". The start page has no page to go back to, so it opens the
-  namespace by name, or offers Sign in when there is none. The binoculars
-  seal shows only when there is no object, and the CapabilityLine is then the
-  card's centered lead.
+  CapabilityLine says "This isn’t on the web yet.", and a block headed "Ask
+  your agent:" holds one sentence to copy, "Show me what’s at" and the
+  address. When the clipboard refuses it, select it and show the copy keys
+  under it until it's copied. Someone who isn't in the space reads "You’re
+  not in this space yet." in place of both. An address with no object is
+  titled "This page isn’t on the web yet", which is the whole message. A
+  Settings page under another title, such as its name in the menu, says
+  "This page isn’t on the web yet." below it. A notice never shows a
+  command. Its one button is primary: "Open" and the
+  space's name, or "Open Inbox" outside a space, and none where that would
+  open the same notice. On a phone it spans the width. Outside the shell the
+  notice is a FocusedPage card, and a page with neither to open goes "Go
+  back". The start page has no page to go back to, so it opens the namespace
+  by name, or offers Sign in when there is none. The binoculars seal shows
+  only when there is no object.
 
 ```yaml
 components:
@@ -2450,7 +2461,6 @@ components:
   setup-picture-marker: {typography: "600 0.625rem/1 var(--font-ibm-plex-mono)"}
   setup-picture-step: {size: 22px}
   setup-picture-target: {size: 1.5px}
-  setup-picture-copy: {width: 180px}
   setup-picture-small-icon: {size: 14px}
   setup-picture-joined-delay: {size: 80ms}
   setup-picture-roster-fade: {size: 240ms}

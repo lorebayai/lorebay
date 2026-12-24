@@ -39,10 +39,7 @@ Standalone account and consent pages use `strict-origin` to keep codes out of re
 
 ### Other shared routes
 
-Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and
-re-export `/web/me-tab` (`me-tab` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications}` (`@lorebay/web/next/*`).
-Hosts re-export `space-link` at `/s/<token>` to open a space's current address
-under the signed-in reader's access.
+Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and re-export `/web/me-tab` (`me-tab` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications}` (`@lorebay/web/next/*`). Hosts re-export `space-link` at `/s/<token>` to open a space's current address under the signed-in reader's access.
 
 ## Configuration
 
@@ -50,7 +47,7 @@ Hosts serving the account pages must set `logging.serverFunctions` to `false`
 in their Next.js configuration because development Server Function logs can
 include private form state such as the signup receipt. Hosts also set `experimental.validateRSCRequestHeaders` to `false`: the proxy drops `Next-Url` when a page asks for its own address, and Next would otherwise answer each such request with a chain of redirects. This turns off Next's guard for shared caches, so keep every page `private, no-store`. A base path needs nothing more.
 
-Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turbopack.resolveAlias`. A Host lists the languages it words in `locales` and its own messages in `messages`, and words `roles`, `secondStepCodeRules` and a page's `searchName` in the locale each is given.
+Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turbopack.resolveAlias`. A Host lists the languages it words in `locales` and its own messages in `messages`, and words `roles`, `secondStepCodeRules` and a page's `searchName` in the locale each is given. A Host also re-exports `@lorebay/web/next/instrumentation-client` from `src/instrumentation-client.ts`, which tells a live stream when the page's read began; without it, a stream opened later in a page's life rereads the page once.
 
 | Variable | Meaning |
 | --- | --- |
@@ -59,8 +56,10 @@ Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turb
 | `WEB__BASES__MCP` | Public base address for the MCP server. |
 | `WEB__BASES__PREVIEWS` | Optional preview base address. Previews use the web base when unset. |
 | `WEB__API__URL` | Origin of the Internal listener, with no path, query or credentials. |
+| `WEB__API__PASSWORD_TIMEOUT_MS` | How long saving a recovered password waits for the API. Defaults to `15000`. |
 | `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `1` behind the Public listener's web proxy, which supplies one client address, or for direct local development. Set `0` to skip address forwarding. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Key for Next.js Server Action IDs and closures, shared by every instance. |
+| `WEB__CONNECT__CHECK_INTERVAL_SECONDS`, `…_DURATION_SECONDS` | How often a page looks for the tool it's connecting, and for how long, at least the interval. Defaults `3` and `900`. |
 
 ## Invariants
 
@@ -68,13 +67,9 @@ Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turb
 
 Where discovery names a `bot_check`, every sign-up sends the challenge's token as `botCheck`: on `handOffSignUp`, and on `signIn` for an email link or a provider. The page checks only that a token is there. The adapter verifies it before it sends a link or starts the provider's sign-in. An email link or a provider on the sign-in page carries no token.
 
-Where sign-up is `hosted`, the form sends the email address alone, and the confirm page takes the name and password, printing `Host.passwordRule`. What an adapter must do is on the members of `WebAuth` in [src/server/auth.ts](src/server/auth.ts).
+Where sign-up is `hosted`, the form sends the email address alone, and the confirm page takes the name and password, printing `Host.passwordRule`. Where recovery is `hosted`, Forgot password sends the address to the adapter, and the new password page prints and checks the same rule. What an adapter must do is on the members of `WebAuth` in [src/server/auth.ts](src/server/auth.ts).
 
-When account creation returns a session, `handOffSignUp` sets its cookies and continues to the return path.
-When it sends a link, it answers `check_email` at the form's own address with an opaque `signUp` receipt.
-`run` returns Core's `sign_up`, kept out of addresses, logs and cookies. Change it passes the receipt back
-as `replaces`; both account pages' Send it again calls `resendConfirmation`, whose `email` is unverified:
-the adapter matches it to the receipt or the sign-in proof, and paces it. It bounds its calls in time.
+When account creation returns a session, `handOffSignUp` sets its cookies and continues to the return path. When it sends a link, it answers `check_email` at the form's own address with an opaque `signUp` receipt. `run` returns Core's `sign_up`, kept out of addresses, logs and cookies. Change it passes the receipt back as `replaces`; both account pages' Send it again calls `resendConfirmation`, whose `email` is unverified: the adapter matches it to the receipt or the sign-in proof, and paces it. It bounds its calls in time.
 
 ### Messages
 

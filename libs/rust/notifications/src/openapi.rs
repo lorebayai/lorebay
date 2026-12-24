@@ -1,3 +1,4 @@
+use lorebay_core::NamespaceIdentity;
 use lorebay_http::set_openapi_bearer_auth;
 use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
@@ -7,8 +8,8 @@ use crate::inbox::{
     InboxRecordResponse, InboxSpaceResponse, InboxUpdateResponse,
 };
 use crate::routes::{
-    self, MarkInboxReadRequest, MarkInboxReadResponse, MarkInboxThroughRequest,
-    MarkInboxUpdateRequest,
+    self, MarkInboxReadRequest, MarkInboxReadResponse, MarkInboxTaskRequest,
+    MarkInboxThroughRequest, MarkInboxUpdateRequest,
 };
 use crate::settings::{
     ChangeDigestSettingsRequest, ChangeNotificationSettingsRequest, DigestSettingsResponse,
@@ -49,8 +50,10 @@ pub fn openapi() -> Document {
         InboxUpdateResponse,
         MarkInboxReadRequest,
         MarkInboxReadResponse,
+        MarkInboxTaskRequest,
         MarkInboxThroughRequest,
         MarkInboxUpdateRequest,
+        NamespaceIdentity,
         NotificationSettingsResponse,
         UnsubscribeResponse,
         UnsubscribeTokenRequest,

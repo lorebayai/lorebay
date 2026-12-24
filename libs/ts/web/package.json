@@ -27,6 +27,7 @@
     "./next/error": "./src/next/error.tsx",
     "./next/messages": "./src/next/messages.tsx",
     "./next/instrumentation": "./src/next/instrumentation.ts",
+    "./next/instrumentation-client": "./src/next/instrumentation-client.ts",
     "./next/request-config": "./src/next/request-config.ts"
   },
   "dependencies": {

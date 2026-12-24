@@ -56,6 +56,8 @@ export interface ReviewChange {
   withdrawn?: ProposalWithdrawal;
   revision?: string;
   stepUp?: { href?: string };
+  /** This server offers no way to approve the change. */
+  unapprovable?: boolean;
 }
 
 export interface ReviewProposal {
@@ -65,7 +67,7 @@ export interface ReviewProposal {
   age: string;
   hours: number;
   agent: string;
-  harness: string;
+  harness?: string;
   sponsor: string;
   /** Set when a person, not an agent, wrote the proposal. */
   person?: { name: string; initials: string };

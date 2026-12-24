@@ -5,9 +5,8 @@ use lorebay_types::parse_file_version;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-pub(crate) const JOIN_PROMPT_TOOLS: [&str; 8] = [
+pub(crate) const JOIN_PROMPT_TOOLS: [&str; 7] = [
     "claude-app",
-    "chatgpt",
     "claude-code",
     "codex",
     "cursor",
@@ -15,6 +14,10 @@ pub(crate) const JOIN_PROMPT_TOOLS: [&str; 8] = [
     "gemini-cli",
     "other",
 ];
+
+const RECORD_HELP: &str =
+    "A file, Knowledge entry, request or task: its key, address or short link";
+const SPACE_HELP: &str = "Space slug or <namespace>/<space>";
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentCommand {
@@ -166,6 +169,8 @@ pub(crate) enum AuditCommand {
 pub(crate) enum GoalCommand {
     /// Change a goal's terms and checks.
     Change(Box<GoalChange>),
+    /// Record a pass, a failure or a reading on a goal's check.
+    Check(GoalCheck),
     /// Drop a goal with a reason, keeping it read-only.
     Drop {
         #[command(flatten)]
@@ -186,6 +191,8 @@ pub(crate) enum GoalCommand {
         #[command(flatten)]
         page: Page,
     },
+    /// Start working on a goal, as the agent in this shell.
+    Pursue(GoalReference),
     /// Take the pursuing agent off a goal.
     Release {
         #[command(flatten)]
@@ -265,6 +272,28 @@ pub(crate) struct GoalChange {
     pub evidence: Vec<String>,
     #[arg(long, help = "Check key or ID to remove; repeat for more checks")]
     pub remove: Vec<String>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[command(group(ArgGroup::new("result").required(true).args(["pass", "fail", "reading"])))]
+pub(crate) struct GoalCheck {
+    #[command(flatten)]
+    pub target: GoalReference,
+    #[arg(help = "Check key or ID")]
+    pub check: String,
+    #[arg(long, help = "Record a pass")]
+    pub pass: bool,
+    #[arg(long, help = "Record a failure")]
+    pub fail: bool,
+    #[arg(long, help = "Measurement on a target check, such as \"117 ms\"")]
+    pub reading: Option<String>,
+    #[arg(long, help = "Link that shows the result")]
+    pub evidence: Option<String>,
+    #[arg(long, help = "What you saw; from a person only")]
+    pub note: Option<String>,
+    #[arg(long, help = "Wording version of the check you read")]
+    pub wording_version: Option<i64>,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]
@@ -368,6 +397,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: AuditCommand,
     },
+    /// Read and write comments on files, Knowledge and task results.
+    Comment {
+        #[command(subcommand)]
+        command: CommentCommand,
+    },
     /// Read, change and share Personal context in a space.
     Context {
         #[command(subcommand)]
@@ -429,7 +463,7 @@ pub(crate) enum Command {
         #[arg(long, help = "Space of a #key reference, as a slug or namespace/space")]
         space: Option<String>,
     },
-    /// List an org's people and change a name or role.
+    /// List an org's people, change a name or role, or remove someone.
     Person {
         #[command(subcommand)]
         command: PersonCommand,
@@ -870,7 +904,7 @@ pub(crate) enum PersonRequestCommand {
         #[arg(long, value_name = "ID", help = "ID of the chosen Question option")]
         option: Option<String>,
     },
-    /// Approve an Approval, single Knowledge proposal, or agent join request by its key, ID, address or short link.
+    /// Approve a Knowledge proposal or an agent's join, by key, ID, address or short link. An Approval is approved only in the browser.
     Approve {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
@@ -1211,8 +1245,67 @@ pub(crate) enum SpaceCommand {
     },
     /// Set the space later commands on this device act in.
     Use {
-        #[arg(help = "Space slug or <namespace>/<space>")]
+        #[arg(help = "Space ID, slug or <namespace>/<space>")]
         space: String,
+    },
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum CommentCommand {
+    /// Comment on a record, or reply to a comment.
+    Add {
+        #[arg(help = RECORD_HELP)]
+        record: String,
+        #[arg(long, help = "The comment's text")]
+        body: String,
+        #[arg(
+            long,
+            value_name = "COMMENT",
+            help = "Number of the comment to reply to"
+        )]
+        reply_to: Option<i64>,
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+    },
+    /// Delete your comment.
+    Delete {
+        #[arg(help = RECORD_HELP)]
+        record: String,
+        #[arg(help = "The comment's number on the record")]
+        comment: i64,
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+    },
+    /// Change your comment's text.
+    Edit {
+        #[arg(help = RECORD_HELP)]
+        record: String,
+        #[arg(help = "The comment's number on the record")]
+        comment: i64,
+        #[arg(long, help = "The comment's new text")]
+        body: String,
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+    },
+    /// List one page of a record's comments, replies indented.
+    List {
+        #[arg(help = RECORD_HELP)]
+        record: String,
+        #[command(flatten)]
+        page: Page,
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+    },
+    /// Remove a comment's text for good, as the space's Owner.
+    Remove {
+        #[arg(help = RECORD_HELP)]
+        record: String,
+        #[arg(help = "The comment's number on the record")]
+        comment: i64,
+        #[arg(long, help = "Remove without asking")]
+        yes: bool,
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
     },
 }
 
@@ -1241,6 +1334,16 @@ pub(crate) enum PersonCommand {
     },
     /// List one page of usernames.
     List(Page),
+    /// Remove a person from the org after showing what that changes.
+    #[command(group(ArgGroup::new("removed").required(true).args(["person", "id"])))]
+    Remove {
+        #[arg(help = "The person's name or ID")]
+        person: Option<String>,
+        #[arg(long, value_name = "UUID", help = "The person's ID")]
+        id: Option<String>,
+        #[arg(long, help = "Remove without asking")]
+        yes: bool,
+    },
 }
 
 #[derive(Clone, Debug, Subcommand)]
@@ -1594,7 +1697,7 @@ pub(crate) struct Page {
 #[derive(Args, Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskFilters {
-    #[arg(long, help = "Filter by assigned person username")]
+    #[arg(long, help = "Filter by assigned person ID or username")]
     pub person: Option<String>,
     #[arg(long, help = "Filter by stable named agent ID")]
     pub agent: Option<String>,

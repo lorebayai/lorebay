@@ -85,6 +85,7 @@ const latestResults = storyLatestResults.map((result): ResultCard => ({
   id: result.id,
   title: result.title,
   agent: result.agent.name,
+  agentId: result.agent.name,
   spaceId: result.space.id,
   href: result.href,
   cover: /csv|sheet/i.test(result.file.kind) ? "grid" : "page",

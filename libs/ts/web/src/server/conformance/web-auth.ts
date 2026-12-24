@@ -5,6 +5,7 @@ import {
   cookieMaxAge,
   deviceCookie,
   sessionCookie,
+  recoveryCookie,
   tenantCookie,
   type CookieChange,
   type SessionCookies,
@@ -88,6 +89,7 @@ async function signOut(h: WebAuthHarness, refused: boolean): Promise<void> {
   const cookies = {
     [deviceCookie]: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
     [tenantCookie]: "00000000-0000-4000-8000-000000000001",
+    [recoveryCookie]: "reference",
     ...Object.fromEntries(
       changes.cookies
         .filter(({ name, maxAge }) => maxAge > 0 && !isSessionCookie(name))
@@ -98,7 +100,11 @@ async function signOut(h: WebAuthHarness, refused: boolean): Promise<void> {
   let checked = false;
   const clear = async () => {
     const result = await h.adapter.signOut(cookies);
-    checkClears(result.cookies, [...Object.keys(chunks), tenantCookie]);
+    checkClears(result.cookies, [
+      ...Object.keys(chunks),
+      tenantCookie,
+      recoveryCookie,
+    ]);
     checked = true;
   };
 

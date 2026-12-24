@@ -162,6 +162,8 @@ function startingSelection(
       "connect-codex",
       "connect-codex-waiting",
       "connect-cursor",
+      "connect-claude",
+      "message-shown",
     ].includes(mode)
   )
     return { kind: "join" };
@@ -196,7 +198,8 @@ function startingDisconnect(mode: string): DisconnectPick | undefined {
 }
 
 function startingConnection(mode: string): ToolConnection {
-  if (mode === "connected" || mode === "join-prompt") return "connected";
+  if (mode === "connected") return "connected";
+  if (mode === "message-shown") return "shown";
   if (mode === "connect-waiting" || mode === "connect-codex-waiting")
     return "waiting";
   if (mode === "connect-expired") return "expired";
@@ -503,7 +506,8 @@ export function PeopleAgentsStory({
   );
   const [server, setServer] = useState(agentServer);
   const [toolId, setToolId] = useState<string | undefined>(() => {
-    if (mode === "join-prompt" || mode === "admin-waiting") return "claude-app";
+    if (mode === "admin-waiting" || mode === "connect-claude")
+      return "claude-app";
     if (mode === "connect-codex" || mode === "connect-codex-waiting")
       return "codex";
     if (mode === "connect-cursor") return "cursor";
@@ -513,6 +517,7 @@ export function PeopleAgentsStory({
         "connect-waiting",
         "connected",
         "connect-expired",
+        "message-shown",
       ].includes(mode)
     )
       return "claude-code";
@@ -534,10 +539,13 @@ export function PeopleAgentsStory({
       "connect-codex",
       "connect-codex-waiting",
       "connect-cursor",
+      "connect-claude",
     ].includes(mode),
   );
   const [connectedToolId, setConnectedToolId] = useState(
-    mode === "connected" ? "claude-code" : "claude-app",
+    ["connected", "join-prompt", "message-shown"].includes(mode)
+      ? "claude-code"
+      : "claude-app",
   );
   const viewer =
     mode === "viewer" ||
@@ -589,12 +597,6 @@ export function PeopleAgentsStory({
   const tools = joinTools(
     server,
     personalOnly ? personalSpaceNamespace : undefined,
-    {
-      serverSteps:
-        mode === "connect-codex" ||
-        mode === "connect-codex-waiting" ||
-        mode === "connect-cursor",
-    },
   );
   const targets = personalOnly
     ? personalSpaces.map(({ id, name }) => ({
@@ -644,7 +646,7 @@ export function PeopleAgentsStory({
 
   function changeTool(id?: string) {
     setToolId(id);
-    setConnection("ready");
+    setConnection(joinConnected && id === connectedToolId ? "linked" : "ready");
   }
 
   function openJoin(view: "prompt" | "connect", record?: AgentRecord) {
@@ -652,14 +654,8 @@ export function PeopleAgentsStory({
     setJoinName(view === "prompt" ? record?.name : undefined);
     if (record?.spaces[0]) setSpaceId(record.spaces[0].id);
     setJoinView(view);
-    setToolId(
-      view === "prompt" && joinConnected
-        ? connectedToolId
-        : view === "connect"
-          ? record?.harness
-          : undefined,
-    );
-    setConnection(view === "prompt" && joinConnected ? "connected" : "ready");
+    setToolId(view === "connect" ? record?.harness : undefined);
+    setConnection("ready");
     setSelection({ kind: "join" });
   }
 
@@ -900,9 +896,8 @@ export function PeopleAgentsStory({
       (ownsOrganization
         ? frame.namespace
         : {
-            name: personalOnly
-              ? personalSpaceNamespace.name
-              : "Personal namespace",
+            name: personalSpaceNamespace.name,
+            person: personalSpaceNamespace.person,
             initial: world.me.initial,
             href: inPersonalSample
               ? personalSpaceNamespace.href
@@ -1009,7 +1004,7 @@ export function PeopleAgentsStory({
           : organization !== (signedIn?.personal ?? world.me.personal) &&
               routedFrame?.namespace
             ? routedFrame.namespace.name
-            : "Personal namespace"
+            : personalSpaceNamespace.name
       }
 
       phone={phone}
@@ -1129,6 +1124,10 @@ export function PeopleAgentsStory({
               tool: tools.find(({ id }) => id === toolId),
               connection,
               onToolChange: changeTool,
+              onShowMessage: (id) => {
+                setToolId(id);
+                setConnection("shown");
+              },
               onConnectStart: () => {
                 setConnection("waiting");
               },
@@ -1145,6 +1144,7 @@ export function PeopleAgentsStory({
               },
               onViewChange: setJoinView,
               server,
+              ownServer: [agentServer, ""].includes(server.trim()),
               onServerChange: setServer,
             }
           : undefined

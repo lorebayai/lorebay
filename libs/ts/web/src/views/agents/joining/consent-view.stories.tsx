@@ -70,6 +70,26 @@ export const ThisComputerPhone: Story = {
   name: "Returns to this computer on a phone",
 };
 
+export const FromDocument: Story = {
+  ...story("from-document"),
+  name: "App from a document",
+};
+export const FromDocumentPhone: Story = {
+  ...story("from-document", true),
+  name: "App from a document on a phone",
+};
+
+export const FromDocumentLocal: Story = {
+  ...story("from-document-local"),
+  name: "App from a document on this computer",
+};
+
+export const Refused: Story = { ...story("refused"), name: "Refused app" };
+export const RefusedPhone: Story = {
+  ...story("refused", true),
+  name: "Refused app on a phone",
+};
+
 export const UnknownTerms: Story = {
   ...story("unknown-terms"),
   name: "Unknown data terms",
@@ -104,6 +124,15 @@ export const AddCanceled: Story = {
 export const AddCanceledPhone: Story = {
   ...story("add-canceled", true),
   name: "Nothing was added on a phone",
+};
+
+export const WrongAccount: Story = {
+  ...story("wrong-account"),
+  name: "Signed in to another account",
+};
+export const WrongAccountPhone: Story = {
+  ...story("wrong-account", true),
+  name: "Signed in to another account on a phone",
 };
 
 export const Lapsed: Story = { ...story("lapsed"), name: "Link lapsed" };
@@ -164,32 +193,18 @@ export const ChoosePosting: Story = {
   ...story("choose-posting"),
   name: "Choose where the tool posts",
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(canvas.getByRole("radio", { name: "Only to you" }));
-    await expect(
-      canvas.getByText(
-        "This tool gets your Personal context automatically in each space its agent joins.",
-      ),
-    ).toBeVisible();
+    await userEvent.click(canvas.getByText("Change this."));
     await userEvent.click(
       canvas.getByRole("radio", { name: "In a shared team channel" }),
     );
     await expect(
-      canvas.getByText("This connection gets no Personal context."),
+      canvas.getByText(/This chat gets links\. Open Lorebay to answer\./),
     ).toBeVisible();
   },
 };
 export const ChoosePostingPhone: Story = {
   ...story("choose-posting", true),
   name: "Choose where the tool posts on a phone",
-};
-
-export const PostsPrivately: Story = {
-  ...story("posts-privately"),
-  name: "Only to you",
-};
-export const PostsPrivatelyPhone: Story = {
-  ...story("posts-privately", true),
-  name: "Only to you on a phone",
 };
 
 export const PostsShared: Story = {
@@ -269,9 +284,10 @@ function withoutScript(picked?: (typeof namespaces)[number]): Story["render"] {
         onChange: action("Choose namespace"),
         review: true,
       }}
+      myAgents
       posting={{
         kind: "choose",
-        value: null,
+        value: "private",
         onChange: action("Choose where it posts"),
       }}
       form={{

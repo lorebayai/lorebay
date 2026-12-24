@@ -543,9 +543,9 @@ async fn assert_csv_deleted_task(
         .skip(1)
         .map(|row| (row[0].clone(), row))
         .collect();
-    assert_eq!(row_map[started_ev_id][11], expected.alice_task["task_id"]);
-    assert_eq!(row_map[started_ev_id][13], "Agent task");
-    assert_eq!(row_map[file_ev_id][13], "task-note.txt");
+    assert_eq!(row_map[started_ev_id][12], expected.alice_task["task_id"]);
+    assert_eq!(row_map[started_ev_id][14], "Agent task");
+    assert_eq!(row_map[file_ev_id][14], "task-note.txt");
     assert!(body.contains("direct-file.txt"));
 }
 
@@ -622,8 +622,21 @@ fn assert_removed_task_file_names(items: &[Value], csv: &str, expected: &Expecte
         let event_id = find_target_event(items, kind, id, "id");
         assert_eq!(find_event(items, &event_id)["target"]["name"], Value::Null);
         let row = rows.iter().skip(1).find(|row| row[0] == event_id).unwrap();
-        assert_eq!(row[11], id);
-        assert!(row[13].is_empty());
+        assert_eq!(row[12], id);
+        assert!(row[14].is_empty());
+    }
+}
+
+fn assert_marked_former(items: &[Value], person_id: &str) {
+    for actor in items.iter().map(|item| &item["actor"]) {
+        for role in ["person", "sponsor"] {
+            if actor[role]["id"] == person_id {
+                assert_eq!(actor[role]["former"], true, "{actor}");
+            }
+        }
+        for role in ["agent", "token"] {
+            assert!(actor[role].get("former").is_none(), "{actor}");
+        }
     }
 }
 
@@ -663,6 +676,7 @@ pub async fn assert_removed_person_history(world: &mut AuditedWorld, expected: &
         && item["actor"]["person"]["id"] == expected.carol_id));
     assert!(items.iter().any(|item| item["kind"] == "task.started"
         && item["actor"]["sponsor"]["id"] == expected.carol_id));
+    assert_marked_former(items, &expected.carol_id);
 
     let csv_res = raw_get(
         world.internal,
@@ -675,6 +689,7 @@ pub async fn assert_removed_person_history(world: &mut AuditedWorld, expected: &
     let rows = parse_csv_rows(&body);
     let csv_ids: Vec<String> = rows.iter().skip(1).map(|row| row[0].clone()).collect();
     assert_eq!(csv_ids, expected_ids);
+    assert!(rows.iter().skip(1).all(|row| row[6] == "true"), "{body}");
     assert!(body.contains("carol"), "{body}");
     assert!(body.contains("CarolBot"), "{body}");
 

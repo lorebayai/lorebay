@@ -174,7 +174,7 @@ struct RenewGrantItemResponse {
 #[utoipa::path(
     post, path = "/v1/namespaces/{namespace}/preview-grants", operation_id = "issue_preview_grants",
     extensions(("x-internal" = json!(true))),
-    params(("namespace" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")),
     request_body = IssueBody,
     responses(
         (status = 200, body = IssueGrantsResponse),
@@ -208,7 +208,7 @@ pub(crate) async fn issue<S: WebApiState>(
 #[utoipa::path(
     post, path = "/v1/namespaces/{namespace}/preview-grants/renewals", operation_id = "renew_preview_grants",
     extensions(("x-internal" = json!(true))),
-    params(("namespace" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")),
     request_body = RenewBody,
     responses(
         (status = 200, body = RenewGrantsResponse),

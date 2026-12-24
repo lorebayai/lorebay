@@ -1,3 +1,4 @@
+use lorebay_types::INDEXED_LINE_CEILING;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     boolean, text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
@@ -50,7 +51,7 @@ fn tenant() -> TableCreateStatement {
         .col(text(SpaceTenant::Name))
         .check((
             "space_tenant_name_check",
-            length(SpaceTenant::Name).between(1, 100),
+            length(SpaceTenant::Name).between(1, INDEXED_LINE_CEILING),
         ))
         .col(text(SpaceTenant::Slug))
         .check((
@@ -71,7 +72,7 @@ fn tenant_slug() -> TableCreateStatement {
             "space_tenant_slug_slug_check",
             length(SpaceTenantSlug::Slug).between(1, 63),
         ))
-        .col(uuid(SpaceTenantSlug::TenantId))
+        .col(uuid_null(SpaceTenantSlug::TenantId))
         .col(timestamp_with_time_zone_null(SpaceTenantSlug::RetainedAt))
         .foreign_key(
             ForeignKey::create()
@@ -108,7 +109,7 @@ fn person() -> TableCreateStatement {
             "contributor",
             "viewer",
         ]))
-        .check(length(SpacePerson::SpaceRoleCapSetBy).between(1, 100))
+        .check(length(SpacePerson::SpaceRoleCapSetBy).between(1, INDEXED_LINE_CEILING))
         .check(
             Expr::col(SpacePerson::SpaceRoleCap)
                 .is_null()

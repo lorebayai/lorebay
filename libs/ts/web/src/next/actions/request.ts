@@ -46,10 +46,12 @@ const approvalSchema = z.strictObject({
   idempotencyKey: z.uuidv7(),
 });
 
-async function requireRequestWriteAccess() {
+// A request without a space is decided on its namespace's page in every release set.
+async function requireRequestWriteAccess(space: string | undefined) {
   await requireViewer(await requestAddress());
   const released = await readReleasedSurfaces();
   if (
+    space !== undefined &&
     !isReleased("space_pages", released) &&
     !isReleased("focused_view", released)
   ) {
@@ -90,7 +92,7 @@ export async function answerRequestAction(
     undo,
   } = checked.data;
   const result = await answerAction(async () => {
-    await requireRequestWriteAccess();
+    await requireRequestWriteAccess(space);
     const payload = undo
       ? { version, undo }
       : option !== undefined
@@ -128,7 +130,7 @@ export async function decideApprovalAction(
     reason,
   } = checked.data;
   const result = await answerAction(async () => {
-    await requireRequestWriteAccess();
+    await requireRequestWriteAccess(space);
     if (operation === "approve_request") {
       return space
         ? call(

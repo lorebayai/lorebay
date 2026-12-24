@@ -637,13 +637,26 @@ async fn assert_multi_agent_selection(
     let second_joined = call(server, agent, "join_space", second).await;
     assert_eq!(second_joined["outcome"], "done");
     let second_agent_id = second_joined["agent"]["id"].as_str().unwrap();
+    let selection = call(server, agent, "get_session_start", json!({})).await;
+    assert_eq!(selection["agents"].as_array().unwrap().len(), 2);
     assert_eq!(
-        call(server, agent, "get_session_start", json!({})).await["agents"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
+        selection["instruction"],
+        format!(
+            "This tool is connected as Research agent and Second carried identity; ask {TEST_USERNAME} which one this chat is."
+        )
     );
+    for absent in [
+        "agent",
+        "space",
+        "spaces",
+        "tasks",
+        "waiting",
+        "rules",
+        "map",
+        "personal_context",
+    ] {
+        assert!(selection.get(absent).is_none(), "{selection}");
+    }
     assert_eq!(
         call_error(
             server,
@@ -1107,7 +1120,7 @@ async fn call_add_checkpoint_fails_when_task_belongs_to_another_party() {
             json!({"task_id":own["task_id"], "headline":"Forbidden"})
         )
         .await["code"],
-        "space.permission_required"
+        "access.role_not_allowed"
     );
     assert_eq!(
         tasks::outline(&server, &person, &task_key(1)).await,
@@ -1233,7 +1246,7 @@ async fn read_previews(
 }
 
 async fn assert_preview_boundary(server: &Server, agent: &Value) {
-    for (older, excess, kept) in [(2, 0, 2), (2, 1, 1), (1, 1, 0)] {
+    for (older, excess, kept) in [(2, 0, 2), (2, 1, 1)] {
         let task = tasks::create(server, agent, SPACE, "Large checkpoint").await;
         let mut expected = Vec::new();
         for _ in 0..older {

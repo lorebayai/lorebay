@@ -15,6 +15,9 @@ use crate::entity::{account_change, account_password, account_person};
 use crate::repository::account_change::AccountChangeKind;
 use crate::sign_up_policy::address::address_key;
 
+/// The account a login names, its password hash and when that password was set.
+pub(crate) type LoginRow = (Uuid, Option<Secret<String>>, Option<DateTimeWithTimeZone>);
+
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AccountEmailRow {
@@ -35,7 +38,7 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
         &self,
         login: &Login,
         hash_key: &HashKey,
-    ) -> Result<Option<(Uuid, Option<Secret<String>>)>, DbErr> {
+    ) -> Result<Option<LoginRow>, DbErr> {
         let filter = match login {
             Login::Address(address) => Expr::col((Entity, Column::EmailKey))
                 .eq(address_key(hash_key, address))
@@ -50,6 +53,7 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
                 account_password::Entity,
                 account_password::Column::PasswordHash,
             ))
+            .column((account_password::Entity, account_password::Column::SetAt))
             .from(Entity)
             .join(
                 JoinType::InnerJoin,
@@ -75,6 +79,7 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
                 Ok((
                     row.try_get_by_index(0)?,
                     row.try_get_by_index::<Option<String>>(1)?.map(Secret::from),
+                    row.try_get_by_index(2)?,
                 ))
             })
             .transpose()
@@ -101,6 +106,16 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
         Entity::find()
             .filter(Column::NamespaceTenantId.eq(tenant_id))
             .one(self.connection)
+            .await
+    }
+
+    pub async fn namespaces_among(&self, tenant_ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::NamespaceTenantId)
+            .filter(Column::NamespaceTenantId.is_in(tenant_ids.iter().copied()))
+            .into_tuple::<Uuid>()
+            .all(self.connection)
             .await
     }
 

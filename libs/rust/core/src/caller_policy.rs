@@ -92,6 +92,9 @@ pub struct CallContext<'a> {
     pub person_add: Option<PersonAddVia>,
     #[builder(default = false)]
     pub new_agent: bool,
+    /// The server's request kind, when an `ApproveRequest` is asked again about its request.
+    #[builder(default = None)]
+    pub host_kind: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -240,6 +243,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::AskQuestion
             | WriteOperation::DeclineRequest
             | WriteOperation::RecordRequestPickup
+            | WriteOperation::MarkRequestOpened
             | WriteOperation::RecordSpaceContextDelivery
             | WriteOperation::BindAgentSession
             | WriteOperation::CreateAgentSignIn
@@ -268,6 +272,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ChangeMember
             | WriteOperation::ChangePerson
             | WriteOperation::ChangePersonGrants
+            | WriteOperation::ChangePassword
             | WriteOperation::ChangeProfile
             | WriteOperation::ChangeNotificationSettings
             | WriteOperation::ChangeSpace
@@ -285,12 +290,16 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddRenditions
             | WriteOperation::ChangeGoalHealth
             | WriteOperation::DropGoal
+            | WriteOperation::AddFinding
             | WriteOperation::PursueGoal
             | WriteOperation::ReleaseGoal
             | WriteOperation::ReopenGoal
             | WriteOperation::SetGoal
             | WriteOperation::MovePin
             | WriteOperation::RemovePin
+            | WriteOperation::ChangeSpaceLayout
+            | WriteOperation::ChangeSpaceTemplate
+            | WriteOperation::RestoreSpaceLayout
             | WriteOperation::RemoveComment
             | WriteOperation::DeleteComment
             | WriteOperation::EditComment

@@ -1,11 +1,13 @@
 use lorebay_types::CursorBinding;
 use std::collections::HashMap;
+use std::iter;
 use std::slice::from_ref;
 
 use lorebay_types::SortKey;
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
+use super::check_state::{Board, PASSED};
 use super::input::invalid;
 use super::pursuit::{current_pursuers, latest_pursuit};
 use super::words::{self, enum_value};
@@ -22,9 +24,9 @@ use crate::domain::stored::require_stored_id;
 use crate::domain::task_list;
 use crate::entity::{space_goal, space_goal_terms};
 use crate::repository::{
-    GoalCheckRepository, GoalPageQuery, GoalPursuitRepository, GoalRepository,
-    GoalTermCheckRepository, GoalTermsRepository, MemberRepository, PersonRequestRepository,
-    SpaceSlugRepository, TaskRepository, TaskSnapshot, goal_rank,
+    GoalCheckRepository, GoalFindingRepository, GoalPageQuery, GoalPursuitRepository,
+    GoalRepository, GoalTermCheckRepository, GoalTermsRepository, MemberRepository,
+    PersonRequestRepository, SpaceSlugRepository, TaskRepository, TaskSnapshot, goal_rank,
 };
 use crate::{
     CallTarget, Caller, LibraryState, LinkKind, OperationAccess, OperationHandle, PageOptions,
@@ -285,12 +287,7 @@ pub(super) async fn render(
     space: &AuthorizedSpace,
     version: Option<i64>,
 ) -> Result<Goal, GoalError> {
-    let terms = GoalTermsRepository::builder()
-        .connection(tx)
-        .build()
-        .at_version(row.id, version.unwrap_or(row.terms_version))
-        .await?
-        .ok_or(GoalError::NotFound)?;
+    let terms = terms_at(tx, row.id, version.unwrap_or(row.terms_version)).await?;
     let checks = GoalTermCheckRepository::builder()
         .connection(tx)
         .build()
@@ -301,10 +298,11 @@ pub(super) async fn render(
         .build()
         .for_goal(row.id)
         .await?;
+    let board = Board::load((tx, state), &row, space, (&checks, terms.version), &[]).await?;
     let names = words::names(
         tx,
         &caller.tenant_id,
-        from_ref(&row),
+        (from_ref(&row), board.findings()),
         from_ref(&terms),
         &checks,
     )
@@ -313,8 +311,9 @@ pub(super) async fn render(
     let pursuit = latest_pursuit((tx, state), &caller.tenant_id, row.id).await?;
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let health = render_health((tx, state), &row, &terms, pursuer.is_some()).await?;
-    let checks = words::checks(&identities, &checks, &names)?;
+    let checks = words::checks(&identities, &checks, &names, &board)?;
     let terms = words::terms(&terms, checks, &names)?;
+    let passed = terms.checks.iter().filter(|check| check.state == PASSED);
     Ok(Goal {
         id: row.id,
         key: format_key(KeyKind::Goal, row.number),
@@ -327,7 +326,7 @@ pub(super) async fn render(
         state: enum_value(&row.state)?,
         kind: enum_value(&row.kind)?,
         owner: words::person(&names, row.owner_person_id)?,
-        checks_passed: format!("Checks 0 of {}", terms.checks.len()),
+        checks_passed: checks_passed(passed.count(), terms.checks.len()),
         spend: words::spend(terms.budget.clone()),
         terms,
         health,
@@ -343,6 +342,23 @@ pub(super) async fn render(
         updated_at: words::api_time(row.updated_at),
         revision: row.revision,
     })
+}
+
+async fn terms_at(
+    tx: &DatabaseTransaction,
+    goal: Uuid,
+    version: i64,
+) -> Result<space_goal_terms::Model, GoalError> {
+    GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .at_version(goal, version)
+        .await?
+        .ok_or(GoalError::NotFound)
+}
+
+fn checks_passed(passed: usize, total: usize) -> String {
+    format!("Checks {passed} of {total}")
 }
 
 async fn no_agent(
@@ -590,16 +606,16 @@ async fn summaries(
         .build()
         .for_versions(&pairs)
         .await?;
-    let names = words::names(tx, &caller.tenant_id, &rows, &terms, &checks).await?;
-    let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
-    let slugs: HashMap<_, _> = SpaceSlugRepository::builder()
-        .connection(tx)
-        .build()
-        .current_of(&spaces)
-        .await?
-        .into_iter()
-        .map(|row| (row.space_id, row.slug))
-        .collect();
+    let names = words::names(
+        tx,
+        &caller.tenant_id,
+        (&rows, iter::empty()),
+        &terms,
+        &checks,
+    )
+    .await?;
+    let passed = passed_counts(tx, &pairs).await?;
+    let slugs = space_slugs(tx, &rows).await?;
     let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
     let mut pursuers = current_pursuers((tx, state), &caller.tenant_id, &rows).await?;
     rows.into_iter()
@@ -626,12 +642,12 @@ async fn summaries(
                     terms.deadline.as_deref(),
                     (state.read_time().date_naive(), pursuer.is_some()),
                 )?,
-                checks_passed: format!(
-                    "Checks 0 of {}",
+                checks_passed: checks_passed(
+                    passed.get(&row.id).copied().unwrap_or(0),
                     checks
                         .iter()
                         .filter(|check| check.goal_id == row.id)
-                        .count()
+                        .count(),
                 ),
                 spend: words::spend(words::budget(terms, &names)?),
                 pursuer,
@@ -642,6 +658,38 @@ async fn summaries(
             })
         })
         .collect()
+}
+
+/// How many checks of each goal stand passed.
+async fn passed_counts(
+    tx: &DatabaseTransaction,
+    pairs: &[(Uuid, i64)],
+) -> Result<HashMap<Uuid, usize>, GoalError> {
+    let standings = GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .states_at(pairs)
+        .await?;
+    let mut counts = HashMap::new();
+    for check in standings.into_iter().filter(|check| check.state == PASSED) {
+        *counts.entry(check.goal_id).or_insert(0) += 1;
+    }
+    Ok(counts)
+}
+
+async fn space_slugs(
+    tx: &DatabaseTransaction,
+    rows: &[space_goal::Model],
+) -> Result<HashMap<Uuid, String>, GoalError> {
+    let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
+    Ok(SpaceSlugRepository::builder()
+        .connection(tx)
+        .build()
+        .current_of(&spaces)
+        .await?
+        .into_iter()
+        .map(|row| (row.space_id, row.slug))
+        .collect())
 }
 
 struct PeopleFilter {

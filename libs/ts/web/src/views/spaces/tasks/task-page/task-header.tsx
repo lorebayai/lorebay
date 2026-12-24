@@ -1,9 +1,11 @@
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Icon } from "@lorebay/ui/icon";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { useSidePanelClose } from "@lorebay/ui/side-panel";
 import { ArrowLeft, Info, X } from "lucide-react";
 import { useRef } from "react";
 import { routePath } from "../../../../routes";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { TaskAvailability } from "./edges";
 import { Mark, Name, Named, TaskStatus } from "./frame";
 import { VerdictName } from "./request-details";
@@ -12,6 +14,7 @@ import {
   isResultPage,
   showsReviewBar,
   showsReviewDock,
+  showsTested,
 } from "./review-bar";
 import { TaskLink } from "./frame";
 import { ChecksSummary } from "./tested-popover";
@@ -22,17 +25,30 @@ import css from "./page.module.css";
 
 /** The phone toolbar, a sibling of the header so its sticky range spans the page. */
 export function PhoneHeaderRow({ view }: { view: TaskView }) {
+  const closePanel = useSidePanelClose();
   if (!view.phone || view.onCloseFocus) return null;
   const tasksHref = routePath("tasks", {
     namespace: view.namespace,
     space: view.spaceSlug,
   });
+  const back = (
+    <>
+      <Icon icon={ArrowLeft} />
+      <span>Back to Tasks</span>
+    </>
+  );
   return (
     <div className={css.phoneHeaderRow} data-phone-header="">
-      <TaskLink className={css.phoneBack} href={tasksHref}>
-        <Icon icon={ArrowLeft} />
-        <span>Back to Tasks</span>
-      </TaskLink>
+      {/* In a panel, Back closes it, which keeps the list's filters and focus. */}
+      {closePanel ? (
+        <button type="button" className={css.phoneBack} onClick={closePanel}>
+          {back}
+        </button>
+      ) : (
+        <TaskLink className={css.phoneBack} href={tasksHref}>
+          {back}
+        </TaskLink>
+      )}
       <span className={css.phoneHeaderActions}>
         {hasDetails(view) && (
           <IconButton
@@ -107,6 +123,14 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         )}
       </>
     ) : undefined;
+  // A waiting review's bar, card or phone dock may quote the headline; the review dock has no words.
+  const askQuotesHeadline =
+    !view.receipt &&
+    !showsReviewDock(view) &&
+    scene.ask?.kind === "verdict" &&
+    scene.ask.title === scene.headline;
+  const showHeadline =
+    scene.kind === "delivered" && !view.historyRequest && !askQuotesHeadline;
   const showReturnContext =
     !view.historyRequest &&
     (scene.word === "Working" || scene.word.startsWith("Waiting")) &&
@@ -154,10 +178,19 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         verdict={verdict}
         phone={phone}
       />
+      {showHeadline && scene.headline && (
+        <p className={css.headline}>
+          {!phone && <Mark name={scene.agent} />}
+          <span>
+            <Name name={scene.agent} /> says <q dir="auto">{scene.headline}</q>
+          </span>
+        </p>
+      )}
       {!phone &&
         isResultPage(view) &&
         !view.historyRequest &&
-        !showsReviewBar(view) && (
+        !showsReviewBar(view) &&
+        showsTested(view) && (
           <div className={css.checksLine}>
             <ChecksSummary view={view} />
           </div>
@@ -204,6 +237,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
           retry={view.onRetry}
         />
       )}
+      {level === 1 && view.availability !== "offline" && <FrameOfflineNotice />}
     </header>
   );
 }

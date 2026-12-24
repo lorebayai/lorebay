@@ -4,6 +4,7 @@ import {
   NamedOrderMotion,
   useNamedOrderMotion,
 } from "../../../shell/list-motion";
+import { namespaceName } from "../../../shell/namespace-name";
 import { OverlayPresence } from "../../../shell/overlay-presence";
 import { AgentFace, AgentRow } from "@lorebay/ui/at-work-now";
 import { AgentSpend, type AgentSpendProps } from "@lorebay/ui/agent-spend";
@@ -43,6 +44,7 @@ import {
   ToastTitle,
 } from "@lorebay/ui/toast";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { Bot, Check, Ellipsis, Search } from "lucide-react";
 import {
   useContext,
@@ -89,6 +91,8 @@ import {
   type JoinCardProps,
   type JoinFlowProps,
 } from "../join-prompt/join-view";
+import { useTranslations } from "#translator";
+
 import { AgentDetail, statusTones } from "./agent-detail";
 import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
 import {
@@ -580,6 +584,7 @@ export function MyAgentsView({
   agentRefusalEnd,
   setupCardLine,
 }: MyAgentsViewProps) {
+  const t = useTranslations();
   const webBase = useContext(FrameWebBase);
   const rosterHeading = useId();
   const rosterId = useId();
@@ -714,7 +719,10 @@ export function MyAgentsView({
         ? [
             {
               slug: username,
-              name: "your personal namespace",
+              name: namespaceName(t, {
+                name: frame.viewer.name,
+                person_name: frame.viewer.name,
+              }),
               count: personalAgents,
             },
           ]
@@ -1204,10 +1212,12 @@ export function MyAgentsView({
           )}
         </div>
       </header>
-      {offline && (
+      {offline ? (
         <div className={styles.notice}>
           <OfflineNotice onRetry={onRefresh} />
         </div>
+      ) : (
+        <FrameOfflineNotice />
       )}
       <div className={styles.main}>
         {more && hasMore && (
@@ -1253,7 +1263,8 @@ export function MyAgentsView({
                   followRouteLink(event, href, frame.onNavigate);
                 }}
               >
-                {count} more {count === 1 ? "agent" : "agents"} in {name}
+                {count} more {count === 1 ? "agent" : "agents"} in{" "}
+                <bdi>{name}</bdi>
                 {" "}
                 <span aria-hidden="true">›</span>
               </Link>

@@ -1,3 +1,4 @@
+pub(crate) mod findings;
 pub(crate) mod writes;
 
 use axum::extract::State;
@@ -49,6 +50,7 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/release",
             post(writes::release::<S>),
         )
+        .route(findings::FINDINGS_ROUTE, post(findings::add::<S>))
         .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))
         .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}",
@@ -250,7 +252,7 @@ impl From<GateRequest> for NewGoalGate {
 
 #[utoipa::path(
     get, path = "/v1/namespaces/{namespace}/spaces/{space}/goals", operation_id = "list_goals",
-    params(("namespace" = String, Path, description = "The namespace slug"),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space slug or ID"),
         ("view" = Option<String>, Query, description = "view filter"),
         ("state" = Option<String>, Query, description = "state filter"),
@@ -293,7 +295,7 @@ pub(crate) async fn list<S: WebApiState>(
 
 #[utoipa::path(
     get, path = "/v1/namespaces/{namespace}/goals", operation_id = "list_namespace_goals",
-    params(("namespace" = String, Path, description = "The namespace slug"),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("view" = Option<String>, Query, description = "view filter"),
         ("state" = Option<String>, Query, description = "state filter"),
         ("health" = Option<String>, Query, description = "health filter"),
@@ -335,7 +337,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
 
 #[utoipa::path(
     get, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}", operation_id = "get_goal",
-    params(("namespace" = String, Path, description = "The namespace slug"),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space slug or ID"),
         ("goal" = String, Path, description = "The goal key or ID"),
         ("v" = Option<i64>, Query, description = "An earlier terms version")),
@@ -365,7 +367,7 @@ pub(crate) async fn read<S: WebApiState>(
 #[utoipa::path(
     post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals", operation_id = "set_goal",
     request_body = SetRequest,
-    params(("namespace" = String, Path, description = "The namespace slug"),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space slug or ID"),
         ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(

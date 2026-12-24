@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use jiff::tz::TimeZone;
-use lorebay_core::{InboxRecordFact, InboxScope};
+use lorebay_core::{InboxRecordFact, InboxRecords, InboxScope, NamespaceIdentity};
 use lorebay_http::ApiTime;
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
@@ -46,7 +46,14 @@ pub(crate) struct InboxListItemResponse {
     pub(crate) read: Option<bool>,
     #[schema(required = true)]
     #[builder(default = None)]
+    pub(crate) record_id: Option<String>,
+    #[schema(required = true)]
+    #[builder(default = None)]
     pub(crate) record_key: Option<String>,
+    /// The task's title on a New for you item; null on every other.
+    #[schema(required = true)]
+    #[builder(default = None)]
+    pub(crate) record_title: Option<String>,
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) short_link: Option<String>,
@@ -67,7 +74,7 @@ pub(crate) struct InboxNamedResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct InboxPageResponse {
     pub(crate) items: Vec<InboxListItemResponse>,
-    pub(crate) namespace: InboxSpaceResponse,
+    pub(crate) namespace: NamespaceIdentity,
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) next_cursor: Option<String>,
@@ -131,6 +138,9 @@ pub(crate) struct InboxUpdateResponse {
     pub(crate) org: Option<InboxNamedResponse>,
     #[schema(required = true)]
     #[builder(default = None)]
+    pub(crate) record_id: Option<String>,
+    #[schema(required = true)]
+    #[builder(default = None)]
     pub(crate) record_key: Option<String>,
     pub(crate) records: Vec<InboxRecordResponse>,
     #[schema(required = true)]
@@ -154,6 +164,8 @@ pub(crate) struct RenderedUpdate<'a> {
     pub(crate) fields: &'a Fields,
     pub(crate) kind: &'a UpdateKind,
     pub(crate) names: &'a BTreeMap<Uuid, String>,
+    pub(crate) record_id: Option<String>,
+    pub(crate) record_title: Option<String>,
     pub(crate) rendered: &'a RenderedText,
     pub(crate) update: &'a StoredUpdate,
 }
@@ -201,7 +213,7 @@ fn build_render_context(
         )
         .slugs(BTreeMap::from([(
             scope.tenant_id,
-            scope.tenant_slug.clone(),
+            scope.namespace.slug.clone(),
         )]))
         .build()
 }
@@ -248,7 +260,9 @@ pub(crate) fn build_list_item(
         org: actor_info.org,
         position,
         read: include_read.then_some(item.update.read),
+        record_id: item.record_id.clone(),
         record_key: record_key(item.fields),
+        record_title: item.record_title.clone(),
         short_link: None,
         space: actor_info.space,
         text: item.rendered.lines.join("\n"),
@@ -283,6 +297,7 @@ pub(crate) fn build_update_detail(
         not_me_command: None,
         occurred_at: ApiTime(row.occurred_at.to_utc()),
         org: actor_info.org,
+        record_id: item.record_id.clone(),
         record_key: record_key(item.fields),
         records,
         short_link: None,
@@ -296,6 +311,26 @@ pub(crate) fn record_key(fields: &Fields) -> Option<String> {
         .into_iter()
         .find_map(|k| fields.text(k))
         .map(ToOwned::to_owned)
+}
+
+/// The ID of the record an update names by key, unset once it's gone; a task's is its public ID.
+pub(crate) fn record_id(
+    fields: &Fields,
+    stored: Option<Uuid>,
+    comment: Option<&CommentNoticeFacts>,
+    records: &InboxRecords,
+) -> Option<String> {
+    record_key(fields)?;
+    // A comment names a record its update doesn't keep, as a proposal comment names its entry.
+    if let Some(comment) = comment {
+        return comment.records.first()?.id.clone();
+    }
+    let stored = stored?;
+    match records.tasks.get(&stored) {
+        Some(task) => Some(task.id.clone()),
+        None => (fields.text("task_key").is_none() && !records.gone.contains(&stored))
+            .then(|| stored.to_string()),
+    }
 }
 
 pub(crate) fn record_response(fact: InboxRecordFact) -> InboxRecordResponse {

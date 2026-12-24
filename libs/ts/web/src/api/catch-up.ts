@@ -1,10 +1,12 @@
 import { z } from "zod";
 
 import { liveSlug } from "../live/scope";
+import { vendor } from "./decision-review";
 import { endpoint, type Endpoint } from "./endpoint";
 
 const scope = z.object({
   namespace: z.string(),
+  read_ms_ago: z.number().int().nonnegative().optional(),
   switcher: z
     .array(z.string())
     .max(100)
@@ -49,6 +51,10 @@ const feedScope = filters.extend({
   goal: z.string().min(1).optional(),
 });
 const identity = z.object({ id: uuid, slug: z.string(), name: z.string() });
+const feedNamespace = identity.extend({
+  kind: z.enum(["org", "personal"]),
+  person_name: z.string().optional(),
+});
 const feedRecord = z.object({
   kind: z.string(),
   id: z.string(),
@@ -64,6 +70,7 @@ const feedLine = z.object({
     .extend({
       kind: z.enum(["person", "agent"]),
       sponsor: identity.pick({ id: true, name: true }).nullable(),
+      vendor: vendor.optional(),
     })
     .nullable(),
   text: z.string(),
@@ -107,7 +114,7 @@ export const listFeed = endpoint({
     include_muted: z.boolean().optional(),
   }),
   answer: z.object({
-    namespace: identity,
+    namespace: feedNamespace,
     space: identity.nullable(),
     items: z.array(feedCard),
     total: count,
@@ -159,6 +166,18 @@ export const getCardStates = endpoint({
       }),
     ),
     as_of: asOf,
+  }),
+});
+
+export const getUnseenCounts = endpoint({
+  ...seenRead,
+  input: seenScope
+    .extend({ bars: z.number().int().min(1).max(8).optional() })
+    .transform((input) => ({ ...input, read: "counts" })),
+  answer: z.object({
+    bars: z.array(
+      z.object({ space: uuid, by_kind: z.record(z.string(), count) }),
+    ),
   }),
 });
 

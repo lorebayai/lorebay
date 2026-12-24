@@ -537,6 +537,11 @@ const AGENT_PAGE_ONE: u8 = 70;
 const AGENT_FAIL_FALLBACK: u8 = 71;
 const AGENT_IMPOSSIBLE_TOTAL: u8 = 72;
 const AGENT_MISSING_TOTAL: u8 = 73;
+pub(super) const LOSE_PERSON_REMOVE: u8 = 74;
+pub(super) const REFUSE_SIGN_IN_END: u8 = 75;
+pub(super) const HOLD_SIGN_IN_END: u8 = 76;
+pub(super) const LOSE_COMMENT_ADD: u8 = 77;
+pub(super) const SPACE_LESS_REQUEST: u8 = 78;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -774,6 +779,10 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     write_response(&mut socket, &state, &response).await
 }
 
+fn ends_sign_in(headers: &str) -> bool {
+    headers.starts_with(&format!("DELETE /api{} ", api("/sign-in")))
+}
+
 async fn hold_pin_lookup(state: &ProxyState, headers: &str) {
     if headers.starts_with("GET ")
         && headers
@@ -781,6 +790,7 @@ async fn hold_pin_lookup(state: &ProxyState, headers: &str) {
             .next()
             .is_some_and(|line| line.contains("/knowledge/"))
         && take_fault(&state.fault, HOLD_PIN_LOOKUP)
+        || ends_sign_in(headers) && take_fault(&state.fault, HOLD_SIGN_IN_END)
     {
         state.pin_lookup_held.notify_one();
         state.release_pin_lookup.notified().await;
@@ -797,8 +807,12 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
         && take_fault(&state.fault, LOSE_PIN_WRITE))
         || (headers.starts_with("DELETE ")
             && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
+                || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))
                 || (headers.contains("/personal-context")
                     && take_fault(&state.fault, LOSE_CONTEXT_DELETE))))
+        || (headers.starts_with("POST ")
+            && path.contains("/comments ")
+            && take_fault(&state.fault, LOSE_COMMENT_ADD))
         || (headers.starts_with("PATCH ")
             && headers.contains("/me/profile")
             && take_fault(&state.fault, LOSE_PROFILE_WRITE))
@@ -905,9 +919,25 @@ fn context_fault_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> 
     Some(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes())
 }
 
+// Refuses every time: the CLI refreshes and tries once more.
+fn sign_in_end_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    if !ends_sign_in(headers) || state.fault.load(Ordering::SeqCst) != REFUSE_SIGN_IN_END {
+        return None;
+    }
+    let problem = json!({"code":"auth.unauthorized", "exit_code":3, "status":401,
+        "detail":"Refresh this sign-in."})
+    .to_string();
+    let response = format!(
+        "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}",
+        problem.len()
+    );
+    Some(response.into_bytes())
+}
+
 fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> Option<Vec<u8>> {
     if let Some(response) = context_fault_response(state, headers)
         .or_else(|| agent_fallback_fault_response(state, headers))
+        .or_else(|| sign_in_end_response(state, headers))
     {
         return Some(response);
     }
@@ -1071,6 +1101,12 @@ fn server_error_response(fault: &AtomicU8) -> Option<Vec<u8>> {
 
 fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
     let response = knowledge_response(state, headers, response)?;
+    let path = headers.lines().next().unwrap_or_default();
+    if state.fault.load(Ordering::SeqCst) == SPACE_LESS_REQUEST
+        && (path.contains("/links/") || path.contains("/requests/"))
+    {
+        return space_less_response(&response);
+    }
     let agents = headers.starts_with(&format!("GET /api{}", agents_path("team")));
     if agents && take_fault(&state.fault, AGENT_IMPOSSIBLE_TOTAL) {
         return rewrite_json(response, |body| body["total"] = json!(1));
@@ -1164,6 +1200,24 @@ fn knowledge_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> i
     }
     let body = entry.to_string();
     Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+/// Answers as for a request in no space, which no server without a request kind of its own holds.
+fn space_less_response(response: &[u8]) -> io::Result<Vec<u8>> {
+    let start = response
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+    let head = String::from_utf8_lossy(&response[..start]);
+    let status = head.lines().next().unwrap_or_default();
+    let mut answer: Value = serde_json::from_slice(&response[start + 4..])?;
+    for field in ["space", "key"] {
+        if let Some(value) = answer.get_mut(field) {
+            *value = Value::Null;
+        }
+    }
+    let body = answer.to_string();
+    Ok(format!("{status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
 
 fn discovery_response(state: &ProxyState, response: Vec<u8>) -> io::Result<Vec<u8>> {

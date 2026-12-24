@@ -32,7 +32,7 @@ const doneScene: Scene = {
   id: "T-61",
   key: "T-61",
   title: "Plan changes for the launch brief",
-  why: "To you, no review asked",
+  why: "Finished on Nov 25",
   headline: undefined,
   facts: [agentFact("Lark")],
 };
@@ -110,7 +110,7 @@ const rolloutDoneScene: Scene = {
   key: "T-62",
   title: "Rollout notes for support",
   agent: "Harbor",
-  why: "To you, no review asked",
+  why: "Finished on Nov 25",
   headline: undefined,
   facts: [agentFact("Harbor")],
 };
@@ -151,7 +151,7 @@ const panelNoReviewerScene: Scene = {
   id: "T-72",
   key: "T-72",
   title: "Release checklist for support",
-  word: "Delivered",
+  word: "Done",
   tone: "ok",
   why: "Finished on Nov 25",
   noReviewerReason: "No reviewer has been requested yet for this result.",
@@ -1897,6 +1897,7 @@ export function servedSample<T extends object>(
     state === "served-already-decided" ||
     state === "served-version-changed" ||
     state === "served-own-party-contributor";
+  const mayDecide = isVerdictStory || state === "served-empty-tested";
   const compareV2 = servedChoiceSnapshot("served-compare", "saved:2");
   const sceneForState = servedScenes[state];
   return {
@@ -1915,18 +1916,18 @@ export function servedSample<T extends object>(
       state === "served-check-error" ||
       state === "served-rework" ||
       state === "served-compare" ||
-      isVerdictStory,
-    canAccept: isVerdictStory && state !== "served-own-party-contributor",
+      mayDecide,
+    canAccept: mayDecide && state !== "served-own-party-contributor",
     canAnswer: isVerdictStory,
     canRequestReview: false,
-    canDecideResult: isVerdictStory,
+    canDecideResult: mayDecide,
     nameVerdictVersion: isVerdictStory ? true : undefined,
     acceptanceAuthority:
       state === "served-own-party-contributor"
         ? "An owner or admin of Crew launch may accept it."
         : undefined,
     liveResult:
-      isVerdictStory && sceneForState
+      mayDecide && sceneForState
         ? {
             spaceId: sceneForState.spaceId,
             taskId: sceneForState.id,

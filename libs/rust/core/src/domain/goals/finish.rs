@@ -20,7 +20,7 @@ use crate::domain::task_links::queue_upstream_canceled;
 use crate::domain::task_state::{TaskState, change_state};
 use crate::entity::{space_goal, space_goal_pursuit, space_task};
 use crate::operation::object_refs;
-use crate::repository::{GoalRepository, TaskRepository};
+use crate::repository::{GoalFindingRepository, GoalRepository, TaskRepository};
 use crate::{Caller, TASK_CANCELED, TextSanitizer, Write, WriteOperation};
 
 /// Drops an active goal only after confirming its preview and one-line reason.
@@ -224,7 +224,7 @@ async fn cancel_planned_tasks(
     )
     .await
     .map_err(anyhow::Error::from)?;
-    queue_upstream_canceled(write, &caller.tenant_id, &ids).await?;
+    queue_upstream_canceled(write, &caller.tenant_id, &ids, &[]).await?;
     for task in planned {
         task_event(
             write,
@@ -253,8 +253,13 @@ pub async fn reopen_goal(
     let mut facts = row.clone();
     facts.state = "active".into();
     facts.active_since = now.fixed_offset();
+    let standings = GoalFindingRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .states_at(&[(row.id, draft.terms.version)])
+        .await?;
     // A dropped goal holds no pursuit, and any earlier one ended before this new start.
-    let derived = health::for_goal(&facts, &draft.terms, None, now);
+    let derived = health::for_goal(&facts, &draft.terms, None, &standings, now);
     let mut active = row.clone().into_active_model();
     active.state = Set("active".into());
     active.active_since = Set(now.fixed_offset());

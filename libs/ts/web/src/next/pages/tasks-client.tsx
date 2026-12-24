@@ -1,9 +1,15 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import type { FilterField } from "@lorebay/ui/filter-bar";
+import type { FilterField, FilterOption } from "@lorebay/ui/filter-bar";
 import { useParams, useRouter } from "next/navigation";
-import { startTransition, useOptimistic, useRef, useState } from "react";
+import {
+  startTransition,
+  useOptimistic,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import {
   listTasks,
@@ -19,6 +25,7 @@ import {
 } from "../../shell/route-navigation";
 import { useAppRefresh } from "../../shell/navigation";
 import { useSpacePanelKept } from "../layouts/space-panel";
+import { peopleFind } from "../../views/spaces/tasks/tasks-list/people-find";
 import { stylesFor } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import {
   groupNames,
@@ -35,9 +42,9 @@ import {
   type TasksAnswer,
   type TasksQuery,
 } from "./tasks-data";
+import { findSpacePeople } from "./tasks-people";
 import { usePhone } from "./use-phone";
 
-type Option = { value: string; label?: string };
 type Paging = { kind: "loading" | "failed" | "offline"; group: TaskGroup };
 type TaskWindow = {
   source: { answer: TasksAnswer };
@@ -112,7 +119,10 @@ function queryFromAddress(next: TasksListAddress) {
   });
 }
 
-function withChosen(options: readonly Option[], chosen: string | undefined) {
+function withChosen(
+  options: readonly FilterOption[],
+  chosen: string | undefined,
+) {
   return chosen && !options.some(({ value }) => value === chosen)
     ? [...options, { value: chosen }]
     : options;
@@ -120,7 +130,7 @@ function withChosen(options: readonly Option[], chosen: string | undefined) {
 
 function taskFilters(
   rows: readonly TaskSummary[],
-  people: readonly Option[],
+  person: FilterField,
   query: TasksQuery,
 ): FilterField[] {
   const agents = new Map<string, string>();
@@ -137,12 +147,7 @@ function taskFilters(
         query.agent,
       ),
     },
-    {
-      id: "sponsor",
-      label: "For",
-      single: true,
-      options: withChosen(people, query.person),
-    },
+    person,
     {
       id: "status",
       label: "State",
@@ -173,8 +178,11 @@ export function TasksClient({
   query,
   first,
   readAt,
-  people,
+  unopened,
+  moreUnopened,
+  chosenPerson,
   canConnect,
+  spaceBanner,
 }: {
   scene: SceneNavigation;
   webBase: string;
@@ -183,8 +191,13 @@ export function TasksClient({
   query: TasksQuery;
   first: TasksAnswer;
   readAt: number;
-  people: readonly Option[];
+  /** Finished tasks whose result the reader hasn't opened, newest first. */
+  unopened: readonly TaskSummary[];
+  moreUnopened: boolean;
+  /** The person the address filters by, as the page read it. */
+  chosenPerson?: FilterOption;
   canConnect: boolean;
+  spaceBanner?: ReactNode;
 }) {
   const t = useTranslations();
   const router = useRouter();
@@ -193,6 +206,8 @@ export function TasksClient({
   const phone = usePhone();
   const { keptRecord, clearKeptRecord, panelOpen } = useSpacePanelKept();
   const [optimistic, showQuery] = useOptimistic(query);
+  // A new choice shows its name before the page answers.
+  const [known] = useState(() => new Map<string, FilterOption>());
   const [searchDraft, setSearchDraft] = useState({
     source: optimistic.q,
     value: optimistic.q ?? "",
@@ -210,8 +225,15 @@ export function TasksClient({
   const current =
     stored.source.answer === first ? stored : initialWindow(first, readAt);
   if (current !== stored) setWindow(current);
+  // The page's answer wins; a choice it has yet to answer is named from what was loaded.
+  const chosen = optimistic.person
+    ? ((optimistic.person === query.person ? chosenPerson : undefined) ??
+      known.get(optimistic.person) ??
+      chosenPerson)
+    : undefined;
   const address = {
-    ...listAddress(optimistic),
+    // The page names an old address's person by ID, which the filter ticks.
+    ...listAddress({ ...optimistic, person: chosen?.value }),
     query: searchDraft.value,
     record: openTask,
   };
@@ -294,7 +316,34 @@ export function TasksClient({
   const { paging, cursors, counts, rows, now } = current;
   const loading = paging?.kind === "loading" ? paging.group : undefined;
   const state = paging?.kind === "offline" ? "offline" : "ready";
+  const personField: FilterField = {
+    id: "sponsor",
+    label: "For",
+    single: true,
+    options: chosen ? [chosen] : [],
+    find: peopleFind(findSpacePeople(webBase, scene, chosen?.value, known)),
+  };
   const filtered = searchParams(query).size > 0;
+  const fresh = new Set(unopened.map(({ task_id }) => task_id));
+  const tasks = [
+    ...unopened.map((summary) => ({
+      ...taskRow(t, summary, scene.spaceId, now),
+      unopened: true,
+      pastDone: summary.group === null,
+    })),
+    ...rows
+      .filter(({ task_id }) => !fresh.has(task_id))
+      .map((summary) => taskRow(t, summary, scene.spaceId, now)),
+  ];
+  const inboxBase = moreUnopened && basedRouteHref(webBase, "inbox");
+  const inbox = inboxBase
+    ? allowedRouteHref(
+        webBase,
+        scene.navigation,
+        `${inboxBase}?namespace=${encodeURIComponent(scene.namespace)}`,
+        "inbox",
+      )
+    : undefined;
   const agents = canConnect
     ? allowedRouteHref(
         webBase,
@@ -305,12 +354,14 @@ export function TasksClient({
     : undefined;
   // Given to a list with tasks, the view would add the button to its header too.
   const prompt =
-    agents && !filtered && rows.length === 0
+    agents && !filtered && tasks.length === 0
       ? {
           kind: "connect" as const,
           onOpen: () => {
             const url = new URL(agents, window.location.origin);
             url.searchParams.set("namespace", scene.namespace);
+            // Not `space`, which filters the Agents list.
+            url.searchParams.set("connect", scene.spaceId);
             router.push(url.href);
           },
         }
@@ -319,6 +370,7 @@ export function TasksClient({
     <TasksListView
       {...scene}
       webBase={webBase}
+      spaceBanner={spaceBanner}
       phone={phone}
       presentation="page"
       state={state}
@@ -329,9 +381,10 @@ export function TasksClient({
       onFolds={noop}
       onDecision={noop}
       prompt={prompt}
-      tasks={rows.map((summary) => taskRow(t, summary, scene.spaceId, now))}
+      tasks={tasks}
       served={{
         counts,
+        moreUnopened: inbox || undefined,
         more: new Set(
           taskGroupNames
             .map(viewGroup)
@@ -346,7 +399,7 @@ export function TasksClient({
           void onMore(group);
         },
       }}
-      filterFields={taskFilters(rows, people, optimistic)}
+      filterFields={taskFilters(rows, personField, optimistic)}
       address={address}
       keptTask={keptRecord}
       onAddress={onAddress}

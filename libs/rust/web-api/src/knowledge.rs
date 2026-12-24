@@ -299,7 +299,7 @@ impl TryFrom<KnowledgeVersion> for KnowledgeVersionResponse {
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge",
     operation_id = "list_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         PageQuery,
         KnowledgeListQuery,
@@ -353,7 +353,7 @@ pub(crate) async fn list<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge",
     operation_id = "write_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
     ),
     request_body = CreateRequest,
@@ -442,7 +442,7 @@ pub(crate) async fn create<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}",
     operation_id = "get_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("entry" = String, Path, description = "The entry's path, key, or ID"),
         ReadQuery,
@@ -482,7 +482,7 @@ pub(crate) async fn read<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}",
     operation_id = "edit_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("entry" = String, Path, description = "The entry's path, key, or ID"),
     ),
@@ -573,7 +573,7 @@ pub(crate) async fn change<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}",
     operation_id = "remove_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("entry" = String, Path, description = "The entry's path, key, or ID"),
         RemoveQuery,
@@ -651,7 +651,7 @@ pub(crate) async fn remove<S: WebApiState>(
     operation_id = "get_knowledge_history",
     description = "Lists decided versions. People may read removed entries; agents may read only live entries with a decided version. Past-version content with r remains person-only.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("entry" = String, Path, description = "The entry's path, key, or ID"),
         PageQuery,
@@ -693,7 +693,7 @@ pub(crate) async fn history<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore",
     operation_id = "restore_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("entry" = String, Path, description = "The entry's path, key, or ID"),
     ),
@@ -773,7 +773,7 @@ pub(crate) async fn restore<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/move",
     operation_id = "move_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("entry" = String, Path, description = "The entry's path, key, or ID"),
     ),

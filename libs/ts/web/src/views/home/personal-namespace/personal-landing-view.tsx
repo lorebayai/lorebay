@@ -4,6 +4,7 @@ import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useContext } from "react";
@@ -90,7 +91,11 @@ function PersonalContent(props: PersonalLandingProps) {
       ) : (
         <h1 className={css.homeHeading}>You’re in no spaces yet</h1>
       )}
-      {offline && <OfflineNotice onRetry={props.onRetry} />}
+      {offline ? (
+        <OfflineNotice onRetry={props.onRetry} />
+      ) : (
+        <FrameOfflineNotice />
+      )}
       {personalSpaces ? (
         <PageListState
           title="You’re in no spaces yet"

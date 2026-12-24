@@ -238,7 +238,6 @@ class Clients:
             context, page = self.page()
             page.goto(metadata["authorization_endpoint"] + "?" + urllib.parse.urlencode(parameters))
             self.browser_sign_in(page, person)
-            page.get_by_role("radio", name="Only to you", exact=True).check()
             page.get_by_role("button", name=f"Connect {name}", exact=True).click()
             expect(page.get_by_text("Authorization received", exact=True)).to_be_visible()
             require(len(codes) == 1 and "code" in codes[0] and codes[0].get("state") == [state],

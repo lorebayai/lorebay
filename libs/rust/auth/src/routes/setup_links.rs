@@ -5,7 +5,7 @@ use axum::extract::{FromRequest, FromRequestParts, OriginalUri, Path, Query, Req
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use lorebay_core::{Tenant, tenants_by_id};
+use lorebay_core::{SetupLinkSpace, SpaceRole, SpaceVisibility, Tenant, tenants_by_id};
 use lorebay_database::begin_read;
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
@@ -47,7 +47,7 @@ pub(super) struct CodeQuery {
     operation_id = "add_person",
     description = "Accept a setup link with a browser session bearer token whose audience includes the API base. The route is mounted on both listeners, and browser session tokens are accepted only on the Internal listener. A matching idempotency key replays the recorded status after checking that the person is still active and the caller is still authorized.",
     params(
-        ("namespace" = String, Path, description = "The namespace's current slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying acceptance of the same setup link in the same namespace as the same account"),
     ),
     request_body(
@@ -93,6 +93,11 @@ pub(super) async fn accept(
         .await
         .map_err(acceptance_problem)?;
     let status = accepted.joined.status();
+    let spaces: Vec<_> = accepted
+        .spaces
+        .into_iter()
+        .map(SetupLinkSpaceResponse::from)
+        .collect();
     let (person, description) = match accepted.joined {
         Joined::Added(person) => (person, "is in"),
         Joined::AlreadyIn(person) => (person, "is already in"),
@@ -102,6 +107,7 @@ pub(super) async fn accept(
         .outcome(WriteOutcome::Done)
         .person(person_response(person, accepted.role).map_err(IntoResponse::into_response)?)
         .message(message)
+        .spaces(spaces)
         .build();
     Ok((status, no_store_headers(), Json(body)).into_response())
 }
@@ -334,6 +340,35 @@ struct AcceptResponse {
     outcome: WriteOutcome,
     person: PersonResponse,
     message: String,
+    /// The link's spaces the person is now in; omitted when there are none.
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    spaces: Vec<SetupLinkSpaceResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[schema(as = SetupLinkSpace)]
+struct SetupLinkSpaceResponse {
+    #[schema(value_type = String, format = "uuid")]
+    id: Uuid,
+    slug: String,
+    name: String,
+    visibility: Option<SpaceVisibility>,
+    #[schema(value_type = String)]
+    role: SpaceRole,
+    /// Who offered it, while they are in the organization.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    given_by: Option<SetupLinkGiverResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[schema(as = SetupLinkGiver)]
+struct SetupLinkGiverResponse {
+    #[schema(value_type = String, format = "uuid")]
+    id: Uuid,
+    name: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -347,6 +382,9 @@ struct SetupLinkResponse {
     names_address: bool,
     tenant: SetupLinkTenantResponse,
     role: SetupLinkRole,
+    /// The spaces accepting would add, on a confirm link's code only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    spaces: Vec<SetupLinkSpaceResponse>,
     /// Omitted for signed-out callers.
     #[serde(skip_serializing_if = "Option::is_none")]
     acceptance: Option<SetupLinkAcceptanceMode>,
@@ -378,7 +416,31 @@ impl SetupLinkResponse {
             .names_address(view.names_address)
             .tenant(SetupLinkTenantResponse::from(view.tenant))
             .role(SetupLinkRole::from(view.role))
+            .spaces(
+                view.spaces
+                    .into_iter()
+                    .map(SetupLinkSpaceResponse::from)
+                    .collect::<Vec<_>>(),
+            )
             .acceptance(acceptance)
+            .build()
+    }
+}
+
+impl From<SetupLinkSpace> for SetupLinkSpaceResponse {
+    fn from(space: SetupLinkSpace) -> Self {
+        Self::builder()
+            .id(space.id)
+            .slug(space.slug)
+            .name(space.name)
+            .visibility(space.visibility)
+            .role(space.role)
+            .given_by(space.given_by.map(|giver| {
+                SetupLinkGiverResponse::builder()
+                    .id(giver.id)
+                    .name(giver.name)
+                    .build()
+            }))
             .build()
     }
 }
@@ -457,12 +519,18 @@ fn setup_link_problem(error: SetupLinkError) -> ProblemResponse {
         SetupLinkError::InvalidLifetime => {
             return field_problem("lifetime", "out_of_range", error.to_string()).into();
         }
+        SetupLinkError::InvalidSpaces => {
+            return field_problem("spaces", "invalid", error.to_string()).into();
+        }
         SetupLinkError::NotFound => return not_found(),
         SetupLinkError::NotOffered { org } => {
             return Problem::from(AccountStoreError::SetupLinksNotOffered { org }).into();
         }
         SetupLinkError::Person(error) => return person_problem(error),
         SetupLinkError::PersonalNamespace { .. } => TENANT_PERSONAL_NAMESPACE,
+        SetupLinkError::TooManySpaces { .. } => {
+            return field_problem("spaces", "out_of_range", error.to_string()).into();
+        }
     };
     Problem::builder()
         .code(code)

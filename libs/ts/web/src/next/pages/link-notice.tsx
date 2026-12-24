@@ -31,6 +31,7 @@ import {
   pageRoute,
   relativeWebPath,
   routePath,
+  type RouteId,
 } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
@@ -47,17 +48,27 @@ import {
 import {
   LinkNoticeView,
   type LinkNoticeViewProps,
+  type NoticeWayBack,
 } from "../../shell/link-notice/link-notice-view";
+import {
+  unavailableTitle,
+  wayOnLabel,
+} from "../../shell/link-notice/link-notice-words";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import {
   newerChange,
   removedChange,
   serverChange,
 } from "../../tables/notice-change";
+import { routeIsVisible } from "../../shell/route-navigation";
 import { requestNotice as noticeForRequest } from "../../tables/request-notice";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { readCheckFile } from "./notice-files";
-import { namespaceNotice, noticeWayBack } from "./notice-namespace";
+import {
+  inboxAddress,
+  namespaceNotice,
+  noticeWayBack,
+} from "./notice-namespace";
 import { isDeletedVersion } from "../handlers/file-content";
 import { FileNoticeClient } from "./file-notice-client";
 import { noteMovedSpace } from "./space-page";
@@ -69,14 +80,19 @@ type RouteMatch = NonNullable<ReturnType<typeof matchRoute>>;
 export type Notice = Partial<
   Pick<
     LinkNoticeViewProps,
-    "object" | "decide" | "change" | "join" | "joinSpace" | "address"
+    "object" | "change" | "address" | "membershipRequired" | "back"
   >
 >;
+
+/** What a read found, and whose space or Inbox the notice's one button opens. */
+type Found = Omit<Notice, "back"> & {
+  within?: { namespace: string; space?: { slug: string; name: string } };
+};
 
 function fileNotice(
   file: { key: string; title?: string; name: string } | { tombstone: string },
   space: string,
-): Notice {
+): Found {
   return "tombstone" in file
     ? { change: serverChange(file.tombstone) }
     : {
@@ -104,18 +120,6 @@ function noticeFileVersion(query: URLSearchParams) {
 
 function relativePath(path: string): string {
   return relativeWebPath(host.bases.web, path);
-}
-
-function requestLink(link: string | undefined): string | undefined {
-  if (!link) return undefined;
-  const base = new URL(host.bases.web);
-  const expanded =
-    link.startsWith("/") || link.includes("://") ? link : `https://${link}`;
-  const target = URL.parse(expanded, base);
-  if (!target || target.host !== base.host) return undefined;
-  const match = matchRoute(relativePath(target.pathname), readPageRoutes());
-  if (match?.id !== "request_link") return undefined;
-  return webAddress(host.bases, routePath("request_link", match.params)).href;
 }
 
 /** Reads the space; an old slug or an ID redirects to the current slug, keeping the rest of the address. */
@@ -149,17 +153,14 @@ async function readRequestForNotice(
   namespace: string,
   space: string | undefined,
   reference: string,
-  spaceId?: string,
 ) {
   if (space) {
     try {
-      const request = await call(getRequest, {
+      return await call(getRequest, {
         namespace,
         space,
         request: reference,
       });
-      if (!spaceId || !request.space || request.space.id === spaceId)
-        return request;
     } catch (error) {
       if (
         !(error instanceof WebApiError) ||
@@ -175,26 +176,19 @@ async function requestNotice(
   namespace: string,
   space: string | undefined,
   reference: string,
-  spaceId?: string,
-): Promise<Notice> {
+): Promise<Found> {
   const page = await pageNamespace();
   const [request, readerPersonId] = await Promise.all([
-    readRequestForNotice(namespace, space, reference, spaceId),
+    readRequestForNotice(namespace, space, reference),
     page.slug === namespace
       ? page.person_id
       : call(getNamespace, { namespace }).then((read) => read.person_id),
   ]);
-  const link = requestLink(request.link);
   const t = await getTranslations();
-  return link
-    ? noticeForRequest(t, request, link, undefined, readerPersonId)
-    : noticeForRequest(
-        t,
-        request,
-        request.key ?? request.id,
-        request.space ? `${namespace}/${request.space.slug}` : undefined,
-        readerPersonId,
-      );
+  return {
+    ...noticeForRequest(t, request, readerPersonId),
+    within: { namespace, space: request.space ?? undefined },
+  };
 }
 
 async function knowledgeNotice(
@@ -202,7 +196,7 @@ async function knowledgeNotice(
   spaceName: string,
   ref: string,
   query: URLSearchParams,
-): Promise<Notice> {
+): Promise<Found> {
   const r = numberParam(query, "r");
   const [entry, newest] = await Promise.all([
     call(getKnowledge, { ...scope, entry: ref, r }),
@@ -242,7 +236,7 @@ async function readObject(
   spaceName: string,
   ref: string,
   query: URLSearchParams,
-): Promise<Notice> {
+): Promise<Found> {
   switch (kind) {
     case "goal": {
       const goal = await call(getGoal, {
@@ -286,21 +280,27 @@ function spaceNotice(
   namespace: string,
   space: SpaceRead,
   leadRequired = false,
-): Notice {
-  const object = { kind: "space", key: space.slug, title: space.name } as const;
-  const argument = `${namespace}/${space.slug}`;
-  if ("joinable" in space) return { object, joinSpace: argument };
-  if (leadRequired && space.role !== "owner" && space.role !== "admin")
+): Found {
+  if (
+    !("joinable" in space) &&
+    leadRequired &&
+    space.role !== "owner" &&
+    space.role !== "admin"
+  )
     notFound();
-  return { object, join: argument };
+  return {
+    object: { kind: "space", key: space.slug, title: space.name },
+    within: { namespace, space },
+    membershipRequired: "joinable" in space,
+  };
 }
 
 /** The server's sentence wins, then a removal, then a newer version than the link names. */
 function shortChange(
   t: Translate,
   link: { notice?: string | null; version?: number; latest_version?: number },
-  own: Notice["change"],
-): Notice["change"] {
+  own: Found["change"],
+): Found["change"] {
   if (link.notice) return serverChange(link.notice);
   if (own?.kind === "removed") return own;
   if (link.version && link.latest_version && link.version < link.latest_version)
@@ -324,7 +324,7 @@ async function shortNotice(
   id: keyof typeof shortLinks,
   token: string,
   query: URLSearchParams,
-): Promise<Notice> {
+): Promise<Found> {
   const namespace = await pageNamespace();
   const link = await call(getLink, {
     namespace: namespace.slug,
@@ -371,19 +371,18 @@ async function shortNotice(
     );
     return spaceNotice(scope.namespace, space);
   }
-  if (link.kind === "suggestion") {
-    return {
-      object: {
-        kind: "suggestion",
-        key: link.key,
-        space:
-          link.space?.name ??
-          (await readSpace(scope.namespace, scope.space)).name,
-      },
-    };
-  }
   const space = await readSpace(scope.namespace, scope.space);
   const t = await getTranslations();
+  const within = {
+    namespace: scope.namespace,
+    space: { slug: scope.space, name: space.name },
+  };
+  if (link.kind === "suggestion") {
+    return {
+      object: { kind: "suggestion", key: link.key, space: space.name },
+      within,
+    };
+  }
   if (link.kind === "file") {
     const fileQuery = new URLSearchParams(query);
     if (!fileQuery.has("v") && link.version !== undefined) {
@@ -396,10 +395,8 @@ async function shortNotice(
       link.key ?? link.id,
       fileQuery,
     );
-    return {
-      ...notice,
-      change: notice.change ?? shortChange(t, link, undefined),
-    };
+    const change = notice.change ?? shortChange(t, link, undefined);
+    return { ...notice, change, within };
   }
   // Other explained links may name a version that's gone.
   const read = link.notice ? new URLSearchParams() : query;
@@ -413,32 +410,19 @@ async function shortNotice(
           link.key ?? link.id,
           read,
         );
-  return { ...notice, change: shortChange(t, link, notice.change) };
+  return { ...notice, change: shortChange(t, link, notice.change), within };
 }
 
-async function resolveNotice(
+async function readScopedNotice(
   match: RouteMatch,
   query: URLSearchParams,
   leadRequired: boolean,
-  requestRef?: string,
-): Promise<Notice> {
-  const { id, params } = match;
-  const { namespace, space, key, path, check, name, token } = params;
-  if (token && Object.hasOwn(shortLinks, id))
-    return shortNotice(id as keyof typeof shortLinks, token, query);
-
-  if (!namespace || !space) return {};
-
-  const read = await currentSpace(
-    match,
-    { namespace, space },
-    query,
-    requestRef,
-  );
+  namespace: string,
+  read: SpaceRead,
+): Promise<Found> {
+  const { key, path, check, name } = match.params;
   const scope = { namespace, space: read.slug };
-  if (requestRef)
-    return requestNotice(namespace, read.slug, requestRef, read.id);
-  switch (id) {
+  switch (match.id) {
     case "goal":
     case "goal_history":
     case "goal_live":
@@ -476,16 +460,102 @@ async function resolveNotice(
   }
 }
 
+async function resolveNotice(
+  match: RouteMatch,
+  query: URLSearchParams,
+  leadRequired: boolean,
+): Promise<Found> {
+  const { namespace, space, token } = match.params;
+  if (token && Object.hasOwn(shortLinks, match.id))
+    return shortNotice(match.id as keyof typeof shortLinks, token, query);
+
+  if (!namespace || !space) return {};
+
+  const read = await currentSpace(match, { namespace, space }, query);
+  const found = await readScopedNotice(
+    match,
+    query,
+    leadRequired,
+    namespace,
+    read,
+  );
+  return { within: { namespace, space: read }, ...found };
+}
+
+/** The notice's one button: the thing's space, else the Inbox, and never back to this notice. */
+async function wayOn(
+  within: NonNullable<Found["within"]>,
+  pathname: string,
+): Promise<NoticeWayBack | undefined> {
+  const [released, t] = await Promise.all([
+    readReleasedSurfaces(),
+    getTranslations(),
+  ]);
+  const { namespace, space } = within;
+  let target: URL;
+  let label: ReactNode;
+  if (space && routeIsVisible({ released }, "space")) {
+    target = webAddress(
+      host.bases,
+      routePath("space", { namespace, space: space.slug }),
+    );
+    label = wayOnLabel(t, space.name);
+  } else if (routeIsVisible({ released }, "inbox")) {
+    target = inboxAddress(namespace);
+    label = wayOnLabel(t);
+  } else {
+    return undefined;
+  }
+  return target.pathname === pathname
+    ? undefined
+    : { href: target.href, label };
+}
+
+async function finishNotice(
+  { within, membershipRequired, ...found }: Found,
+  pathname: string,
+): Promise<Notice> {
+  const [back, released] = await Promise.all([
+    wayOn(within ?? { namespace: (await pageNamespace()).slug }, pathname),
+    readReleasedSurfaces(),
+  ]);
+  return {
+    ...found,
+    back,
+    membershipRequired:
+      membershipRequired && routeIsVisible({ released }, "space"),
+  };
+}
+
+// A typed address of a page that isn't built goes to its nearest neighbor that is.
+const standIns: Partial<Record<string, RouteId>> = {
+  home: "start",
+  api_reference: "start",
+  settings_export: "settings",
+  settings_appearance: "settings",
+  settings_tokens: "settings",
+  settings_webhooks: "settings",
+  goals: "space",
+};
+
+async function followStandIn(match: RouteMatch, query: URLSearchParams) {
+  const target = standIns[match.id];
+  if (!target) return;
+  const released = await readReleasedSurfaces();
+  if (!routeIsVisible({ released }, target)) return;
+  redirectWithPageQuery(
+    host.bases.web,
+    webAddress(host.bases, routePath(target, match.params)).href,
+    query,
+  );
+}
+
 async function readFileNoticeFrame(frame: LinkNoticeViewProps["frame"]) {
   const namespace = frame === "shell" ? await pageNamespace() : undefined;
   return { namespace, readAt: Date.now() };
 }
 
-export default async function LinkNoticePage({
-  request: requestRef,
-}: {
-  request?: string;
-} = {}) {
+export default async function LinkNoticePage() {
   const address = await requestAddress();
   const parsed = new URL(address, host.bases.web);
   const match = matchRoute(relativePath(parsed.pathname), readPageRoutes());
@@ -495,9 +565,9 @@ export default async function LinkNoticePage({
   if (!entry) notFound();
   const { frame, audience } = entry;
   const title = readPageNames(await getLocale())[match.id] ?? "Settings";
-  const wrap = (children: ReactNode) =>
+  const wrap = (heading: string, children: ReactNode) =>
     settingsRouteScope(entry) ? (
-      <SettingsSection title={title}>{children}</SettingsSection>
+      <SettingsSection title={heading}>{children}</SettingsSection>
     ) : (
       children
     );
@@ -506,10 +576,7 @@ export default async function LinkNoticePage({
     new URL(host.bases.web).origin,
   );
   full.searchParams.delete("notice", "moved");
-  if (
-    !requestRef &&
-    ["file", "file_link", "goal_check_file"].includes(match.id)
-  ) {
+  if (["file", "file_link", "goal_check_file"].includes(match.id)) {
     await requireViewer(address);
     await gate(match.id);
     noticeFileVersion(parsed.searchParams);
@@ -523,7 +590,7 @@ export default async function LinkNoticePage({
       const current = matchRoute(relativePath(pathname), readPageRoutes());
       if (!current) notFound();
       const access = await gate(current.id);
-      return resolveNotice(
+      const found = await resolveNotice(
         current,
         new URLSearchParams(search),
         access.kind === "open" && audience === "space_lead",
@@ -534,6 +601,7 @@ export default async function LinkNoticePage({
           };
         throw error;
       });
+      return finishNotice(found, new URL(pathname, host.bases.web).pathname);
     }
     return (
       <>
@@ -552,10 +620,11 @@ export default async function LinkNoticePage({
   const page = await guardedRead(address, async () => {
     await requireViewer(address);
     const access = await gate(match.id);
+    await followStandIn(match, parsed.searchParams);
     const namespace = frame === "shell" ? await pageNamespace() : undefined;
     const requestQuery =
       match.id === "namespace" ? parsed.searchParams.get("request") : null;
-    const notice: Notice =
+    const found: Found =
       namespace && requestQuery
         ? await requestNotice(namespace.slug, undefined, requestQuery)
         : namespace && (match.id === "namespace" || match.id === "home")
@@ -564,12 +633,9 @@ export default async function LinkNoticePage({
               match,
               parsed.searchParams,
               access.kind === "open" && audience === "space_lead",
-              requestRef,
             );
-    const membershipRequired =
-      notice.joinSpace !== undefined &&
-      (await readReleasedSurfaces()).has(readPageRoutes().space.surface);
-    return { namespace, notice, membershipRequired };
+    const notice = await finishNotice(found, full.pathname);
+    return { namespace, notice };
   });
   if (page.kind === "failed" && settingsRouteScope(entry))
     return (
@@ -581,6 +647,7 @@ export default async function LinkNoticePage({
     );
   if (page.kind === "failed")
     return wrap(
+      title,
       <AddressStateView
         state="error"
         outside={frame === "standalone" ? "standalone" : undefined}
@@ -588,15 +655,23 @@ export default async function LinkNoticePage({
         retryHref={full.href}
       />,
     );
-  const { namespace, notice, membershipRequired } = page.value;
+  const { namespace, notice } = page.value;
+  // An address that names no thing is told apart by the title alone.
+  const heading =
+    settingsRouteScope(entry) && !notice.object
+      ? unavailableTitle(await getTranslations())
+      : title;
   return wrap(
+    heading,
     <>
       {namespace && <DrawnNamespace id={namespace.id} address={address} />}
       <LinkNoticeView
         {...notice}
         address={notice.address ?? full.href}
-        {...(frame === "shell" ? { frame } : { frame, back: noticeWayBack() })}
-        membershipRequired={membershipRequired}
+        frame={frame}
+        back={
+          notice.back ?? (frame === "standalone" ? noticeWayBack() : undefined)
+        }
         settings={Boolean(settingsRouteScope(entry))}
       />
     </>,
