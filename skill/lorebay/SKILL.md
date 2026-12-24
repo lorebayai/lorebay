@@ -78,6 +78,13 @@ wants done, not how; change it with `change_task` when the scope changes. A
 subagent is not a separate session: it creates no task, and you write its work
 into checkpoints.
 
+Before you start one, see what your person's other agents hold in the space:
+`list_tasks` with `person` set to `caller_person_id`. Session start lists them
+too. Where one of them has this same job, say so in one sentence and ask before
+you start, such as "Your Claude Code started this 11 minutes ago. Shall I leave
+it to that one?" Don't ask when your person clearly wants it done here.
+`start_task` never waits on this: it creates the task whatever others hold.
+
 `start_task` starts a parentless Working task under your lease. When the
 person asks to queue work for later or another agent, pass your held Working
 task's ID as `parent` to `create_task`. This plans a child in the same space.
