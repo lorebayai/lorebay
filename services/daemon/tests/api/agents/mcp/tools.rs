@@ -1,3 +1,4 @@
+use crate::claim_renewals::setup_two_agents_in_sign_in;
 use crate::helpers::Server;
 use reqwest::{Method, StatusCode, header};
 use serde_json::{Value, json};
@@ -477,7 +478,8 @@ async fn call_create_space_refuses_every_namespace_but_its_own() {
     let mut arguments = json!({"name":"Elsewhere","agent_name":"Research","idempotency_key":key});
     let nowhere = json!("0199f0a0-0000-7000-8000-000000000000");
     let mut details = Vec::new();
-    for other in [&theirs["id"], &json!("bob"), &nowhere, &json!("nowhere")] {
+    let nul = json!("no\u{0}where");
+    for other in [&theirs["id"], &json!("bob"), &nowhere, &nul] {
         arguments["namespace"] = other.clone();
         let refused = call_error(&server, &agent, "create_space", arguments.clone()).await;
         assert_eq!(refused["errors"][0]["code"], "other_namespace", "{other}");
@@ -500,6 +502,24 @@ async fn call_create_space_refuses_every_namespace_but_its_own() {
         let named = call(&server, &agent, "create_space", arguments).await;
         assert_eq!(named["existing"], false, "{name}");
     }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn call_create_space_keeps_slug_suggestion_beside_departure_notice() {
+    let server = Server::start().await;
+    let (person, space_id, _, (tern, _), _, _, tokens) = setup_two_agents_in_sign_in(&server).await;
+    let path = namespace_space_path(&space_id);
+    let slug = list_page(&server, &person, &path, &[]).await["slug"].clone();
+    let remove = format!("{path}/agents/{tern}");
+    let confirm = json!({"confirm":true});
+    let removed = request(&server, &person, Method::DELETE, &remove, confirm).await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let arguments = json!({"name":"Other","slug":slug,"agent_name":"Tern"});
+    let refused = call_error(&server, &tokens, "create_space", arguments).await;
+    assert_eq!(refused["code"], "space.slug_taken", "{refused}");
+    assert!(refused["notice"].is_string(), "{refused}");
+    assert!(refused["suggestion"].is_string(), "{refused}");
     server.stop().await;
 }
 

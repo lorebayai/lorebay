@@ -62,6 +62,9 @@ pub struct McpToolFailure {
     pub notice: Option<String>,
     #[builder(default = None)]
     pub reason: Option<String>,
+    /// A value the refused call can be made again with, such as a free slug.
+    #[builder(default = None)]
+    pub suggestion: Option<String>,
 }
 
 impl From<lorebay_problem::Problem> for McpToolFailure {
@@ -72,6 +75,7 @@ impl From<lorebay_problem::Problem> for McpToolFailure {
             errors: problem.errors,
             notice: None,
             reason: problem.reason.map(Into::into),
+            suggestion: problem.suggestion.map(Into::into),
         }
     }
 }
