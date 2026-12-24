@@ -350,7 +350,11 @@ pub(super) async fn sync(
         stale(write, caller, open, reason).await?;
         return Ok(false);
     }
-    if goal.state != "active" || goal.kind != "finite" {
+    let released = &write.state().settings().released;
+    if goal.state != "active"
+        || goal.kind != "finite"
+        || open.is_none() && !released.contains(ACHIEVEMENT_REQUESTS_SURFACE)
+    {
         return Ok(false);
     }
     let checks = standing_checks(write, goal, space).await?;
@@ -368,11 +372,7 @@ pub(super) async fn sync(
         refresh(write, caller, open, &checks, touched.revision()).await?;
         return Ok(true);
     }
-    let released = &write.state().settings().released;
-    if !released.contains(ACHIEVEMENT_REQUESTS_SURFACE)
-        || !matches!(touched, Touched::Finding(_))
-            && not_yet_stands(write, answered.as_ref()).await?
-    {
+    if !matches!(touched, Touched::Finding(_)) && not_yet_stands(write, answered.as_ref()).await? {
         return Ok(false);
     }
     let revision = touched.revision().unwrap_or(goal.revision);
