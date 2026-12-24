@@ -30,7 +30,7 @@ impl TryFrom<KnowledgeTakenBack> for KnowledgeTakenBackResponse {
 
 #[utoipa::path(
     post, path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/not-me", operation_id = "not_me_knowledge",
-    params(("namespace" = String, Path), ("space" = String, Path), ("entry" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("entry" = String, Path)),
     request_body = NotMeKnowledgeInput,
     responses(
         (status = 200, body = KnowledgeTakenBackResponse),

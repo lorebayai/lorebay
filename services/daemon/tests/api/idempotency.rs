@@ -78,13 +78,16 @@ pub(crate) async fn replay(
     let repeated = repeated.json::<Value>().await.unwrap();
     assert_eq!(observed, status, "{path}: {repeated}");
     let mut expected = first.clone();
-    strip_notices(&mut expected);
+    strip_notices(&mut expected, &["removed", "say", "was_outdated"]);
     if (path.ends_with("/disconnect") || (method == Method::DELETE && path.contains("/agents/")))
         && expected["outcome"] == "done"
     {
         expected["effects"] = json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"released_goals":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[],"released_goal_keys":[]});
     }
-    assert_eq!(repeated, expected, "{path}");
+    // A repeat may still say what holds, such as where a person clicks.
+    let mut compared = repeated.clone();
+    strip_notices(&mut compared, &["say"]);
+    assert_eq!(compared, expected, "{path}");
     if let Some(changed) = changed {
         assert_problem(
             send(server, tokens, (method, path, &key), changed).await,
@@ -96,15 +99,13 @@ pub(crate) async fn replay(
     (first, key)
 }
 
-fn strip_notices(value: &mut Value) {
+fn strip_notices(value: &mut Value, notices: &[&str]) {
     if let Some(object) = value.as_object_mut() {
-        object.remove("removed");
-        object.remove("say");
-        object.remove("was_outdated");
+        object.retain(|name, _| !notices.contains(&name.as_str()));
     }
     if let Some(requests) = value.get_mut("requests").and_then(Value::as_array_mut) {
         for request in requests {
-            strip_notices(request);
+            strip_notices(request, notices);
         }
     }
 }

@@ -57,8 +57,10 @@ export interface ReviewChange {
   withdrawn?: ProposalWithdrawal;
   revision?: string;
   stepUp?: { href?: string };
-  /** Pending, and the reader can't approve it. */
+  /** This server offers no way to approve the change. */
   unapprovable?: boolean;
+  /** Pending, and the reader gets no approve decision for it. */
+  noApproveDecision?: boolean;
 }
 
 export interface ReviewProposal {
@@ -99,7 +101,7 @@ export function leftToDecide(
   left: readonly ReviewChange[],
   one: string,
 ) {
-  const approvable = left.filter((change) => !change.unapprovable);
+  const approvable = left.filter((change) => !change.noApproveDecision);
   // A reader who can only decline still needs a count of what is open.
   const counted = approvable.length ? approvable : left;
   const batch = proposal.changes.length > 1;

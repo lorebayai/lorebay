@@ -107,8 +107,11 @@ async fn assert_directory_pages(server: &Server, viewer: &Value, live: &Value) {
     assert_directory_filters(server, viewer).await;
     let mut admins = people_page(server, live, json!({"sort":"role"})).await;
     for item in admins["items"].as_array_mut().unwrap() {
-        let cap = item.as_object_mut().unwrap().remove("space_role_cap");
-        assert_eq!(cap, Some(Value::Null));
+        let item = item.as_object_mut().unwrap();
+        assert_eq!(item.remove("space_role_cap"), Some(Value::Null));
+        for key in ["reach", "takes_ownerless"] {
+            assert!(item.remove(key).is_some(), "{key}: {item:?}");
+        }
     }
     assert_eq!(admins, sorted);
 }
@@ -168,6 +171,7 @@ async fn list_people_carries_caps_for_named_space_caller_may_add_to() {
         list_page(&server, &owner, &people, &[("space", "team")]).await,
     ] {
         assert_eq!(page["items"][0].get("space_role_cap"), Some(&Value::Null));
+        assert_eq!(page["items"][0].get("reach"), None);
     }
     let unnamed = list_page(&server, &owner, &people, &[]).await;
     assert_eq!(unnamed["items"][0].get("space_role_cap"), None);

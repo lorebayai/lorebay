@@ -2,8 +2,8 @@ use std::cmp::Ordering;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
-    AgentIdentity, Caller, CallerError, OrgRole, Person, RequestAudience, ServerWords, Tenant,
-    TenantError, TenantKind, lock_tenant_for_write, namespace_name, person_by_id,
+    AgentIdentity, Caller, CallerError, OrgRole, Person, RequestAudience, ServerWords, SpaceRole,
+    Tenant, TenantError, TenantKind, lock_tenant_for_write, namespace_name, person_by_id,
     person_matches_identity, require_live_tenant, tenants_by_id,
 };
 use lorebay_types::{Clock, unix_millis};
@@ -98,6 +98,7 @@ pub(crate) struct ActiveNamespace {
     pub org_role: Option<OrgRole>,
     pub person_id: String,
     pub joined_at: DateTime<FixedOffset>,
+    pub reads_only: bool,
 }
 
 #[derive(Clone, Copy, TypedBuilder)]
@@ -106,6 +107,14 @@ pub(crate) struct AgentVerifyContext<'a> {
     pub timers: &'a AgentSignInTimers,
     pub words: &'a ServerWords,
     pub identity: &'a Identity,
+}
+
+/// Whether the person's Space-role cap leaves their tools nothing to do but read.
+pub(crate) fn reads_only(person: &Person) -> bool {
+    person
+        .space_role_cap
+        .as_ref()
+        .is_some_and(|cap| cap.role == SpaceRole::Viewer)
 }
 
 pub(crate) async fn active_account_namespaces(
@@ -183,8 +192,10 @@ async fn active_namespace(
     } else {
         None
     };
+    let reads_only = reads_only(&person);
     Ok(Some(
         ActiveNamespace::builder()
+            .reads_only(reads_only)
             .tenant(tenant)
             .kind(kind)
             .org_role(org_role)

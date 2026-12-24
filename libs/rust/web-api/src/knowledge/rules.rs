@@ -95,7 +95,7 @@ impl TryFrom<KnowledgeRuleChange> for RuleAnswer {
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/rules",
     operation_id = "list_knowledge_rules",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         PageQuery,
     ),
@@ -144,7 +144,7 @@ pub(crate) async fn list_rules<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule",
     operation_id = "rule_knowledge",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("entry" = String, Path, description = "The entry's path, key, or ID"),
     ),

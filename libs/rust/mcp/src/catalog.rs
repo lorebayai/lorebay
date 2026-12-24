@@ -23,7 +23,6 @@ pub(crate) enum ToolName {
     AddFinding,
     AnswerRequest,
     ApproveKnowledge,
-    ApproveRequest,
     AskApproval,
     AskQuestion,
     CancelTask,
@@ -78,7 +77,6 @@ impl ToolName {
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
             Self::AnswerRequest => "answer_request",
-            Self::ApproveRequest => "approve_request",
             Self::DeclineRequest => "decline_request",
             Self::AskApproval => "ask_approval",
             Self::AskQuestion => "ask_question",
@@ -203,7 +201,6 @@ pub(crate) fn tool_target(
             .map(|id| OwnedCallTarget::Object(TargetKind::File, id))
             .or_else(|| arg("task_id").map(|id| OwnedCallTarget::Object(TargetKind::Task, id))),
         ToolName::AnswerRequest
-        | ToolName::ApproveRequest
         | ToolName::DeclineRequest
         | ToolName::NotMeRequest
         | ToolName::GetPersonRequest
@@ -277,7 +274,6 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::decline_knowledge(),
         knowledge::not_me_request(),
         knowledge::answer_request(),
-        knowledge::approve_request(),
         knowledge::decline_request(),
         knowledge::get_personal_context(),
         knowledge::set_personal_context(),
@@ -292,7 +288,7 @@ const KEY_DESCRIPTION: &str =
 fn list_spaces() -> (ToolName, Tool) {
     tool(
         ToolName::ListSpaces,
-        "List spaces you've joined with IDs, slugs, names, About lines, your agent role and caller_person, the name of the person you act for, and caller_person_id, their UUID for ask_question and ask_approval. Filter by words in space name with q or by open or private visibility. Pass a space's id as space_id to the tools that take it, and caller_person as person to list_tasks to find that person's tasks, including finished tasks. Use view archived to list archived spaces. Follow next_cursor with cursor and the same filters to read the next page.",
+        "List spaces you've joined with IDs, slugs, names, About lines, your agent role and caller_person, the name of the person you act for, and caller_person_id, their UUID for ask_question and ask_approval. Filter by words in space name with q or by open or private visibility. Pass a space's id as space_id to the tools that take it, and caller_person_id as person to list_tasks to find that person's tasks, including finished tasks. Use view archived to list archived spaces. Follow next_cursor with cursor and the same filters to read the next page.",
         paged(
             json!({"q":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}, "view":{"type":"string", "enum":["active","archived"]}, "visibility":{"type":"string", "enum":["open","private"]}}),
         ),
@@ -400,7 +396,7 @@ fn tool(
 fn list_people() -> (ToolName, Tool) {
     tool(
         ToolName::ListPeople,
-        "List people in this namespace with display names, usernames, org roles, join and departure times, and live sponsored-agent counts. A space_role_cap is the highest space role a person can have; it is given to org admins' agents, and to others who send space_id for a space their person may add people to. Find by display name, never email. Filter by role or person_id, include former people with former, and order by name or role. Follow next_cursor with cursor and the same filters and sort to read the next page; total counts all matches.",
+        "List people in this namespace with display names, usernames, org roles, join and departure times, and live sponsored-agent counts. A space_role_cap is the highest space role a person can have; it is given to org admins' agents, and to others who send space_id for a space their person may add people to. A person's grants, reach and takes_ownerless, are given to org admins' agents only. Find by display name, never email. Filter by role or person_id, include former people with former, and order by name or role. Follow next_cursor with cursor and the same filters and sort to read the next page; total counts all matches.",
         paged(json!({
             "former": {"type":"boolean", "default":false},
             "find": {"type":"string", "description":"Find people by display name, never email address."},
@@ -438,7 +434,7 @@ fn paged_with_default(properties: Value, default_limit: u64) -> Value {
 fn task_list_properties() -> Value {
     paged_with_default(
         json!({
-            "space_id":space_id(), "person":{"type":"string"}, "agent":{"type":"string","format":"uuid","description":"Stable named agent ID."},
+            "space_id":space_id(), "person":{"type":"string","description":"Person ID or username."}, "agent":{"type":"string","format":"uuid","description":"Stable named agent ID."},
             "goal_id":{"type":"string", "description":"A goal's ID from list_goals or get_goal, or `unfiled` for tasks under no goal."},
             "group":{"type":"string", "enum":TaskGroup::ORDER.map(TaskGroup::as_str)},
             "state":{"type":"string", "enum":["planned", "working", "waiting", "done", "failed", "canceled"]},

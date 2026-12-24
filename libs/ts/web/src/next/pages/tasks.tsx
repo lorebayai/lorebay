@@ -1,7 +1,7 @@
 import { host } from "@host";
 
 import { listInbox } from "../../api/notifications";
-import { listSpaceMembers } from "../../api/objects";
+import { listPeople } from "../../api/people";
 import { listTasks, readTask, type TaskSummary } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
@@ -83,18 +83,51 @@ async function readUnopened(
   };
 }
 
+// Only the lowercase, hyphenated form is an ID; another UUID form names nobody.
+const canonicalId = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/u;
+const idShaped =
+  /^(?:urn:uuid:)?\{?[\da-f]{8}-?(?:[\da-f]{4}-?){3}[\da-f]{12}\}?$/iu;
+
+// Each row of a list filtered by a person names them, so only an empty one asks.
+async function readChosenPerson(
+  namespace: string,
+  value: string | undefined,
+  { items }: TasksAnswer,
+  address: string,
+) {
+  if (!value) return undefined;
+  const [row] = items;
+  if (row) return { value: row.person_id, label: row.person };
+  // An old address holds a username, which reads well as it is.
+  if (!idShaped.test(value)) return { value, label: value };
+  const label = canonicalId.test(value)
+    ? await call(listPeople, {
+        namespace,
+        person_id: [value],
+        former: true,
+        limit: 1,
+      })
+        .then((people) => people.items[0]?.name)
+        .catch((error: unknown) => {
+          endSessionOnRefusal(error, address);
+          return undefined;
+        })
+    : undefined;
+  return { value, label: label ?? "Unknown person" };
+}
+
 async function readTasks(scope: Params, search: TasksSearch, address: string) {
   const query = tasksQuery(search);
-  const [page, answer, members] = await Promise.all([
+  const [page, answer] = await Promise.all([
     readSpacePage(scope),
     call(listTasks, { ...scope, ...apiInput(query) }),
-    call(listSpaceMembers, { ...scope, kind: "person", limit: 100 }).catch(
-      (error: unknown) => {
-        endSessionOnRefusal(error, address);
-        return undefined;
-      },
-    ),
   ]);
+  const chosenPerson = await readChosenPerson(
+    scope.namespace,
+    query.person,
+    answer,
+    address,
+  );
   const finished = isReleased("inbox", page.navigation.released)
     ? await readUnopened(
         page.namespace.id,
@@ -110,7 +143,7 @@ async function readTasks(scope: Params, search: TasksSearch, address: string) {
     ...finished,
     query,
     answer,
-    members,
+    chosenPerson,
     readAt: Date.now(),
   } as const;
 }
@@ -132,9 +165,8 @@ async function TasksPage({
   if (result.kind === "failed")
     return <SpacePageFailure address={address} detail={result.detail} />;
   if (result.value.kind === "notice") return <LinkNoticePage />;
-  const { namespace, space, query, answer, members, navigation, readAt } =
-    result.value;
-  const { unopened, moreUnopened } = result.value;
+  const { namespace, space, query, answer, navigation, readAt } = result.value;
+  const { chosenPerson, unopened, moreUnopened } = result.value;
   redirectToCurrentSpace(address, "tasks", await params, space);
   return (
     <>
@@ -154,12 +186,7 @@ async function TasksPage({
         readAt={readAt}
         unopened={unopened}
         moreUnopened={moreUnopened}
-        people={
-          members?.items.map(({ person: { username, name } }) => ({
-            value: username,
-            label: name,
-          })) ?? []
-        }
+        chosenPerson={chosenPerson}
         webBase={host.bases.web}
         canConnect={
           namespace.permissions.has("write_content") &&

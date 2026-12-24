@@ -57,7 +57,7 @@ struct UploadProgress {
     operation_id = "upload_file_content",
     description = "Sends parts, reads progress, or reports completion of an upload_file. Supply exactly one of offset or sent.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("file" = String, Path, description = "The file's key or ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7, if supplied"),

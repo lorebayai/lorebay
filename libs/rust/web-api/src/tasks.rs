@@ -516,6 +516,7 @@ pub(crate) struct NamespaceTaskPath {
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ListTasksQuery {
+    /// A person's ID or username.
     person: Option<String>,
     agent: Option<String>,
     /// A goal's key or ID, or `unfiled`.
@@ -924,6 +925,7 @@ pub(crate) struct TaskSummaryResponse {
     #[schema(nullable = false)]
     waiting_request: Option<TaskWaitingRequestResponse>,
     person: String,
+    person_id: String,
     #[schema(required = true)]
     agent_id: Option<String>,
     agent_name: Option<String>,
@@ -1001,7 +1003,6 @@ pub(crate) struct TaskResponse {
     space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: SpaceTaskSummaryResponse,
-    person_id: String,
     /// Every checkpoint of the task, not only the outline page.
     checkpoint_count: u64,
     #[schema(required = true)]
@@ -1923,6 +1924,7 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .review_request(task.review_request.map(Into::into))
             .waiting_request(task.waiting_request.map(Into::into))
             .person(task.person)
+            .person_id(task.person_id)
             .agent_id(task.agent_id)
             .agent_name(task.agent_name)
             .holder_id(task.holder_id)
@@ -2074,7 +2076,6 @@ impl TryFrom<TaskRead> for TaskResponse {
         let page = read.outline.map(api_page).transpose()?;
         let preview = read.preview.map(TryInto::try_into).transpose()?;
         Ok(Self::builder()
-            .person_id(task.person_id.clone())
             .checkpoint_count(task.checkpoint_count)
             .waiting_requests(
                 read.waiting_requests
@@ -2236,7 +2237,7 @@ impl TryFrom<AgentFile> for AgentFileResponse {
     operation_id = "list_namespace_tasks",
     description = "Lists the caller's party's working and waiting tasks by latest activity, omitting spaces refused by the caller policy before paging.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         PageQuery,
     ),
     responses(
@@ -2269,7 +2270,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     operation_id = "list_tasks",
     description = "Lists tasks in groups. The limit defaults to 20 per group.",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         PageQuery,
         ListTasksQuery,
@@ -2316,7 +2317,7 @@ pub(crate) async fn list<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks",
     operation_id = "create_task",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
     ),
     request_body = CreateTaskRequest,
@@ -2435,7 +2436,7 @@ async fn repeat_created_task(
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}",
     operation_id = "get_task",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
         PageQuery,
@@ -2481,7 +2482,7 @@ pub(crate) async fn read<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/tasks/{task}",
     operation_id = "get_namespace_task",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("task" = String, Path, description = "The task's ID"),
         PageQuery,
         ReadTaskQuery,
@@ -2519,7 +2520,7 @@ pub(crate) async fn read_by_id<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}",
     operation_id = "change_task",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
     ),
@@ -2600,7 +2601,7 @@ pub(crate) async fn change<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim",
     operation_id = "claim_task",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
     ),
@@ -2678,7 +2679,7 @@ pub(crate) async fn claim<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints",
     operation_id = "add_checkpoint",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
     ),
@@ -2761,7 +2762,7 @@ pub(crate) async fn append_checkpoint<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/history",
     operation_id = "get_task_history",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
         PageQuery,
@@ -2804,7 +2805,7 @@ pub(crate) async fn history<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline",
     operation_id = "get_task_outline",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
         ("chapter" = Option<i64>, Query, minimum = 1, description = "One chapter number, including its body and records"),
@@ -2856,7 +2857,7 @@ pub(crate) async fn outline<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish",
     operation_id = "finish_task",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
     ),
@@ -2937,7 +2938,7 @@ pub(crate) async fn finish<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
     operation_id = "cancel_task",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
     ),
@@ -3171,7 +3172,7 @@ async fn run_task_verdict<S: WebApiState, R: Serialize>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept",
     operation_id = "accept_task",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
     ),
@@ -3216,7 +3217,7 @@ pub(crate) async fn accept<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/return",
     operation_id = "return_task",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
     ),
@@ -3261,7 +3262,7 @@ pub(crate) async fn return_task<S: WebApiState>(
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline",
     operation_id = "decline_task",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
     ),
@@ -3419,7 +3420,7 @@ impl TryFrom<DeclineTaskRequest> for DeclineTaskInput {
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/review",
     operation_id = "review_task",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
     ),
@@ -3519,7 +3520,7 @@ impl TryFrom<ReviewTaskRequest> for ReviewTaskInput {
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
     operation_id = "verify_task",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
         ("item" = String, Path, description = "The Verified item's key, such as V-1"),

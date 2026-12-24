@@ -1,38 +1,12 @@
-import { z } from "zod";
-
 import { readSpaceViewers, readTaskViewers } from "../../api/outlines";
-import { listMembers } from "../../api/space-members";
 import { call } from "../../server/caller";
 import { browserRead } from "./browser-read";
 import { checkOutlineReader } from "./outlines";
 import { emptyResponse } from "./response";
 import { taskQuery } from "./task-query";
 
-const taskScope = taskQuery.omit({ cursor: true }).extend({
-  members: z.literal("1").optional(),
-});
-const spaceScope = taskScope.omit({ task: true, members: true });
-
-async function viewerMembers(
-  scope: z.output<typeof spaceScope>,
-  people: readonly string[],
-) {
-  const pending = new Set(people);
-  const members = [];
-  const cursors = new Set<string>();
-  let cursor: string | undefined;
-  while (pending.size) {
-    const page = await call(listMembers, { ...scope, limit: 100, cursor });
-    for (const { person, role, former } of page.items) {
-      if (!former && pending.delete(person.id))
-        members.push({ ...person, role });
-    }
-    cursor = page.next_cursor ?? undefined;
-    if (cursor === undefined || cursors.has(cursor)) break;
-    cursors.add(cursor);
-  }
-  return members;
-}
+const taskScope = taskQuery.omit({ cursor: true });
+const spaceScope = taskScope.omit({ task: true });
 
 function malformedEncoding(search: string): boolean {
   try {
@@ -49,12 +23,9 @@ export async function GET(request: Request): Promise<Response> {
     return browserRead(
       request,
       taskScope,
-      async ({ task, members, ...scope }, reader) => {
+      (scope, reader) => {
         checkOutlineReader(request, reader);
-        const answer = await call(readTaskViewers, { ...scope, task });
-        return members
-          ? { ...answer, members: await viewerMembers(scope, answer.people) }
-          : answer;
+        return call(readTaskViewers, scope);
       },
       "presence",
     );

@@ -61,7 +61,7 @@ impl From<FindingRequest> for NewFinding {
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/checks/{check}/findings", operation_id = "add_finding", request_body = FindingRequest,
-    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("check" = String, Path, description = "Check key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("check" = String, Path, description = "Check key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
         (status = 201, body = WriteResult<RecordedFinding>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),

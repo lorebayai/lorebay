@@ -106,7 +106,6 @@ const AGENT_WRITES: &[&str] = &[
     "not_me_knowledge",
     "decline_knowledge",
     "answer_request",
-    "approve_request",
     "decline_request",
     "verify_task",
     "add_checkpoint",

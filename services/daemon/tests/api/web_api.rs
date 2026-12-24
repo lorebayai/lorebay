@@ -5,7 +5,10 @@ use crate::helpers::{Server, api};
 
 #[tokio::test]
 async fn call_web_api_fails_with_not_found_when_path_is_unknown() {
-    let server = Server::start().await;
+    let server = Server::configured(|config| {
+        config.as_object_mut().unwrap().remove("web_process_url");
+    })
+    .await;
     let person = server.tokens().await;
     let token = person["access_token"].as_str();
     let expected = json!({

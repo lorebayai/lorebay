@@ -103,7 +103,7 @@ planned task. Session start carries your held `working` and `waiting` tasks,
 including after compaction, and names once each task of yours returned or
 declined since the previous one; list your own party's tasks, including those created
 by the person's other agents, with `list_tasks` and `person` set to
-`caller_person`. For a named planned task, list claimable tasks and claim the
+`caller_person_id`. For a named planned task, list claimable tasks and claim the
 one the person means with `claim_task`, even when another person or agent
 planned it. For a `returned` `done` task, an agent of the same sponsor takes
 its next attempt with `claim_task` (returning `attempt` and `return_reason`).
@@ -295,7 +295,7 @@ written. Before you say
 anything to the person about a request, or submit one they asked for by name,
 look for a `pending` or `resolved` request about the same thing with
 `list_requests` by keyword, and read a likely match with `get_request`. For a
-`pending` match, tell the person it already awaits approval and offer nothing
+`pending` match, tell the person it already waits for a review and offer nothing
 unless they ask to revise it. Revise only your own pending proposals with
 `revise_request` instead of withdrawing and resubmitting; read and reconcile
 the current entry before revising an outdated one. For a `resolved` match that
@@ -370,12 +370,22 @@ When work cannot continue without the person, ask a Question with
 with `ask_approval` and `task_id`. Ask the person you act for: pass
 `caller_person_id` from `list_spaces` as `to`. The task reads Waiting until
 every holding Question and Approval is answered, approved, declined or
-withdrawn, then resumes Working under the same holder. Never try to set
-`waiting` or clear it yourself. Write the result with `change_task` before
-asking a holding Question or Approval, not after: writing a `result` while a
-task waits marks its open Questions and Approvals stale and clears `waiting`
-(you may still checkpoint, change the title with `change_task`, or end the task
-with `finish_task` or `cancel_task` while it waits).
+withdrawn, then resumes Working under the same holder.
+
+An Approval counts only when its person clicks Approve in their browser. Give
+them the link from `say`. If they say yes in chat, thank them and give the link
+again; don't act, don't ask a second time, and don't try the CLI or the API.
+When they say they clicked, read it once with `get_request`, and act only if it
+reads approved. If they say no, record it with `decline_request` in their
+words. A Question or a review of your work is different: their words in chat
+count, and you record them. Never ask permission for an action as a Question; a
+yes to one approves nothing.
+
+Never try to set `waiting` or clear it yourself. Write the result with
+`change_task` before asking a holding Question or Approval, not after: writing a
+`result` while a task waits marks its open Questions and Approvals stale and
+clears `waiting` (you may still checkpoint, change the title with `change_task`,
+or end the task with `finish_task` or `cancel_task` while it waits).
 
 ### 13. Record further work after an ended task
 

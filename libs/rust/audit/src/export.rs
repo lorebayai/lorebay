@@ -19,9 +19,12 @@ use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::DbErr;
 use sea_orm::sea_query::SelectStatement;
 use thiserror::Error;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::present::{AuditActor, AuditEventItem, hydrate_audit_items, item_occurred_at_string};
+use crate::present::{
+    AuditActor, AuditEventItem, AuditPerson, hydrate_audit_items, item_occurred_at_string,
+};
 use crate::routes::{internal, space_problem};
 use crate::{
     AuditCursor, AuditQuery, AuditUpperBound, HiddenAuditCounts, count_hidden_audit_entries,
@@ -207,7 +210,7 @@ const HIDDEN_PRIVATE_SPACES_HEADER: HeaderName =
     HeaderName::from_static("lorebay-hidden-private-spaces");
 
 const CSV_BATCH_SIZE: u64 = 100;
-const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,actor_person_name,actor_agent_id,actor_agent_name,actor_token_id,actor_token_name,target_kind,target_id,target_key,target_name,target_short_link,space_id,space_slug,space_name\r\n";
+const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,actor_person_name,actor_person_former,actor_agent_id,actor_agent_name,actor_token_id,actor_token_name,target_kind,target_id,target_key,target_name,target_former,target_short_link,space_id,space_slug,space_name\r\n";
 
 #[derive(Debug, Error)]
 enum ExportError {
@@ -228,6 +231,19 @@ struct CsvStreamState {
     cursor: Option<AuditCursor>,
     header_sent: bool,
     finished: bool,
+}
+
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct CsvActor<'a> {
+    kind: &'static str,
+    person_id: &'a str,
+    person_name: &'a str,
+    person_former: &'static str,
+    agent_id: &'a str,
+    agent_name: &'a str,
+    token_id: &'a str,
+    token_name: &'a str,
 }
 
 fn export_fact_names(context: AuditContext) -> BTreeMap<Uuid, FactName> {
@@ -344,18 +360,19 @@ fn csv_audit_query<'a>(
 
 fn write_csv_row(out: &mut String, item: &AuditEventItem) {
     let occurred_at = item_occurred_at_string(item);
-    let (actor_kind, person_id, person_name, agent_id, agent_name, token_id, token_name) =
-        csv_actor(&item.actor);
-    let (target_kind, target_id, target_key, target_name, target_short_link) = match &item.target {
-        Some(target) => (
-            target.kind.as_str(),
-            target.id.as_str(),
-            target.key.as_deref().unwrap_or(""),
-            target.name.as_deref().unwrap_or(""),
-            target.short_link.as_deref().unwrap_or(""),
-        ),
-        None => ("", "", "", "", ""),
-    };
+    let actor = csv_actor(&item.actor);
+    let (target_kind, target_id, target_key, target_name, target_former, target_short_link) =
+        match &item.target {
+            Some(target) => (
+                target.kind.as_str(),
+                target.id.as_str(),
+                target.key.as_deref().unwrap_or(""),
+                target.name.as_deref().unwrap_or(""),
+                csv_former(target.former),
+                target.short_link.as_deref().unwrap_or(""),
+            ),
+            None => ("", "", "", "", "", ""),
+        };
     let (space_id, space_slug, space_name) = match &item.space {
         Some(space) => (
             space.id.as_str(),
@@ -368,17 +385,19 @@ fn write_csv_row(out: &mut String, item: &AuditEventItem) {
         item.event_id.as_str(),
         occurred_at.as_str(),
         item.kind.as_str(),
-        actor_kind,
-        person_id,
-        person_name,
-        agent_id,
-        agent_name,
-        token_id,
-        token_name,
+        actor.kind,
+        actor.person_id,
+        actor.person_name,
+        actor.person_former,
+        actor.agent_id,
+        actor.agent_name,
+        actor.token_id,
+        actor.token_name,
         target_kind,
         target_id,
         target_key,
         target_name,
+        target_former,
         target_short_link,
         space_id,
         space_slug,
@@ -393,37 +412,38 @@ fn write_csv_row(out: &mut String, item: &AuditEventItem) {
     out.push_str("\r\n");
 }
 
-fn csv_actor(actor: &AuditActor) -> (&'static str, &str, &str, &str, &str, &str, &str) {
+fn csv_actor(actor: &AuditActor) -> CsvActor<'_> {
     match actor {
-        AuditActor::Person { person } => (
-            "person",
-            person.id.as_str(),
-            person.name.as_deref().unwrap_or(""),
-            "",
-            "",
-            "",
-            "",
-        ),
-        AuditActor::Agent { agent, sponsor } => (
-            "agent",
-            sponsor.id.as_str(),
-            sponsor.name.as_deref().unwrap_or(""),
-            agent.id.as_str(),
-            agent.name.as_deref().unwrap_or(""),
-            "",
-            "",
-        ),
-        AuditActor::Token { person, token } => (
-            "token",
-            person.id.as_str(),
-            person.name.as_deref().unwrap_or(""),
-            "",
-            "",
-            token.id.as_str(),
-            token.name.as_deref().unwrap_or(""),
-        ),
-        AuditActor::Lorebay => ("lorebay", "", "", "", "", "", ""),
+        AuditActor::Person { person } => csv_person("person", person),
+        AuditActor::Agent { agent, sponsor } => CsvActor {
+            agent_id: &agent.id,
+            agent_name: agent.name.as_deref().unwrap_or(""),
+            ..csv_person("agent", sponsor)
+        },
+        AuditActor::Token { person, token } => CsvActor {
+            token_id: &token.id,
+            token_name: token.name.as_deref().unwrap_or(""),
+            ..csv_person("token", person)
+        },
+        AuditActor::Lorebay => CsvActor {
+            kind: "lorebay",
+            ..CsvActor::default()
+        },
     }
+}
+
+fn csv_person<'a>(kind: &'static str, person: &'a AuditPerson) -> CsvActor<'a> {
+    CsvActor {
+        kind,
+        person_id: &person.id,
+        person_name: person.name.as_deref().unwrap_or(""),
+        person_former: csv_former(person.former),
+        ..CsvActor::default()
+    }
+}
+
+fn csv_former(former: Option<bool>) -> &'static str {
+    if former == Some(true) { "true" } else { "" }
 }
 
 fn push_csv_field(out: &mut String, value: &str) {

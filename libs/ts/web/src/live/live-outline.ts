@@ -9,9 +9,7 @@ import { isUnansweredStatus } from "../shell/action-result";
 
 export type Outline = z.output<typeof taskOutline>;
 type RecordRow = Outline["objects"][number];
-export type Person = NonNullable<
-  z.output<typeof taskPresence>["members"]
->[number];
+export type Person = z.output<typeof taskPresence>["people"][number];
 export type Order = "newest" | "oldest";
 
 export type LiveOutlinePage = {
@@ -419,11 +417,8 @@ export function outlineClient(page: LiveOutlinePage, base: string) {
       if (visibleRecords(before).some((key) => !present.has(key)))
         throw new OutlineFailure(undefined, true);
     },
-    people: async (members: boolean, signal: AbortSignal) => {
-      return taskPresence.parse(
-        await read("presence", members ? { members: "1" } : {}, signal),
-      );
-    },
+    people: async (signal: AbortSignal) =>
+      taskPresence.parse(await read("presence", {}, signal)),
   };
 }
 
