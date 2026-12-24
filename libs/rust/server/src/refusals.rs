@@ -15,7 +15,7 @@ use url::Url;
 use crate::bases::join;
 use crate::discovery::DISCOVERY_PATH;
 use crate::router::{CORE_NAMESPACE_AREAS, NAMESPACES, OSS_ROUTES};
-use crate::{HostRoute, Listener};
+use crate::{HostRoute, Listener, catalogs};
 
 /// The item that prevents a server from starting.
 #[derive(Debug, Error)]
@@ -164,6 +164,7 @@ pub(crate) fn check_server_jobs(jobs: &[Arc<dyn Job>]) -> anyhow::Result<()> {
 }
 
 pub(crate) fn check_problem_codes(codes: &[ErrorCode]) -> Result<(), ServerError> {
+    let core = catalogs(None);
     for (index, declared) in codes.iter().enumerate() {
         let code = declared.code;
         let category = code.split_once('.').map_or(code, |(category, _)| category);
@@ -173,11 +174,16 @@ pub(crate) fn check_problem_codes(codes: &[ErrorCode]) -> Result<(), ServerError
         if codes[..index].iter().any(|earlier| earlier.code == code) {
             return Err(ServerError::DuplicateProblemCode { code: code.into() });
         }
+        let id = message_id(code);
+        if core.title(&id, &Locale::ENGLISH).is_some() {
+            let faults = format!("problem code {code} has the message ID {id} of a Core code");
+            return Err(ServerError::MessageCatalog { faults });
+        }
         if let Some(earlier) = codes[..index]
             .iter()
-            .find(|earlier| message_id(earlier.code) == message_id(code))
+            .find(|earlier| message_id(earlier.code) == id)
         {
-            let (earlier, id) = (earlier.code, message_id(code));
+            let earlier = earlier.code;
             let faults = format!("problem codes {earlier} and {code} share the message ID {id}");
             return Err(ServerError::MessageCatalog { faults });
         }
@@ -225,6 +231,8 @@ const CORE_PROBLEM_CATEGORIES: &[&str] = &[
     "caller",
     "checkpoint",
     "cli_sign_in",
+    "comment",
+    "export",
     "file",
     "idempotency",
     "inbox",
@@ -236,8 +244,10 @@ const CORE_PROBLEM_CATEGORIES: &[&str] = &[
     "member",
     "not_found",
     "notifications",
+    "password",
     "person",
     "person_request",
+    "previews",
     "profile",
     "render",
     "request",
