@@ -48,6 +48,7 @@ const MINUTES_PER_HOUR: u64 = 60;
 const MINUTES_PER_DAY: u64 = 1440;
 const BUCKET_THREE_DAYS_MAX_MINUTES: u64 = 5759;
 const BUCKET_SEVEN_DAYS_MAX_MINUTES: u64 = 11519;
+const TOP_LEVEL: &str = "Top level";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -973,7 +974,7 @@ fn build_group(
             .folder_display
             .as_deref()
             .map(derive_knowledge_display_name)
-            .unwrap_or_else(|| "Root".to_owned()),
+            .unwrap_or_else(|| TOP_LEVEL.to_owned()),
     };
     let request = match group.kind {
         KnowledgeProposalGroupKind::Batch => Some(request_link(first)?),
@@ -1313,7 +1314,7 @@ fn placement_and_folder(
     let dest_folder = parent_folder(dest_path);
     let folder_label = dest_folder
         .map(derive_knowledge_display_name)
-        .unwrap_or_else(|| "Root".to_owned());
+        .unwrap_or_else(|| TOP_LEVEL.to_owned());
     let old_folder = parent_folder(&entry.path);
     let old_folder_key = old_folder.map(str::to_lowercase).unwrap_or_default();
     let dest_folder_key = dest_folder.map(str::to_lowercase).unwrap_or_default();
@@ -1330,7 +1331,7 @@ fn placement_and_folder(
             if siblings.is_empty() && dest_folder.is_some() {
                 let old_label = old_folder
                     .map(derive_knowledge_display_name)
-                    .unwrap_or_else(|| "Root".to_owned());
+                    .unwrap_or_else(|| TOP_LEVEL.to_owned());
                 format!("Moves from {old_label} to new {folder_label}")
             } else {
                 format!("Moves to {folder_label} ({}){neighbors}", siblings.len())

@@ -240,7 +240,7 @@ async fn knowledge_rule_prints_that_nobody_can_approve_rule_change() {
     let output = server.run_as(SECOND_USERNAME, &rule).await;
     assert_success(&output);
     let printed = String::from_utf8_lossy(&output.stdout);
-    let note = "Note: Nobody can approve a Rule change";
+    let note = "Note: Rule changes can't be approved here yet";
     assert!(printed.contains(note), "{printed}");
 }
 
@@ -569,7 +569,9 @@ async fn assert_rule_proposal_waiting_and_decline(server: &Server, space: &str) 
     let shown_text = String::from_utf8_lossy(&shown.stdout);
     assert!(shown_text.contains("Rule change: true\n"));
     assert!(shown_text.contains("Proposed rule: true\n"));
-    assert!(shown_text.contains("Decisions: Approve (requires step-up · step_up_page), Decline\n"));
+    assert!(shown_text.contains(
+        "Decisions: Decline. Rule changes can't be approved here yet. You can still decline this one.\n"
+    ));
 
     assert_cli_waiting_approval(server, space, req_key, proposal_id, hash).await;
 
@@ -620,7 +622,7 @@ async fn assert_cli_waiting_approval(
         assert!(
             parsed["detail"]
                 .as_str()
-                .is_some_and(|d| d.contains("step-up"))
+                .is_some_and(|d| d.contains("can't be approved here"))
         );
         assert!(parsed.get("destination").is_none());
     }

@@ -767,11 +767,7 @@ fn expected_field(record: &Value, field: &str) -> String {
             record["target"]["key"].as_str().unwrap(),
             record["target"]["path"].as_str().unwrap()
         ),
-        ("decisions", Value::Array(decisions)) => decisions
-            .iter()
-            .map(expected_decision)
-            .collect::<Vec<_>>()
-            .join(", "),
+        ("decisions", Value::Array(decisions)) => expected_decisions(decisions),
         ("waits_on", Value::Null) => "Unassigned".into(),
         ("waits_on", person) => person["name"].as_str().unwrap().to_owned(),
         (_, Value::Null) => String::new(),
@@ -791,6 +787,26 @@ fn expected_field(record: &Value, field: &str) -> String {
             }
         })
         .collect()
+}
+
+fn expected_decisions(decisions: &[Value]) -> String {
+    let rule_approval = |decision: &Value| {
+        decision["operation"] == "approve_knowledge" && decision["requires_step_up"] == true
+    };
+    let line = decisions
+        .iter()
+        .filter(|decision| !rule_approval(decision))
+        .map(expected_decision)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if decisions.iter().any(rule_approval) {
+        let note = "Rule changes can't be approved here yet. You can still decline this one.";
+        format!("{line}. {note}")
+            .trim_start_matches(". ")
+            .to_owned()
+    } else {
+        line
+    }
 }
 
 fn expected_decision(decision: &Value) -> String {

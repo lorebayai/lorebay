@@ -801,7 +801,9 @@ async fn assert_mcp_rule_proposals(server: &Server, person: &Value, agent: &Valu
     )
     .await;
     let say = opened["say"].as_str().unwrap();
-    assert!(say.contains("step-up") && !say.contains("http") && !say.contains("/r/"));
+    assert!(
+        say.contains("can't be approved here") && !say.contains("http") && !say.contains("/r/")
+    );
     let first_id = opened["proposal_ids"][0].clone();
     let first_proposal = opened["proposals"]
         .as_array()
@@ -850,7 +852,10 @@ async fn assert_rule_words(server: &Server, agent: &Value, revised: &Value) {
     let read = call(server, agent, "get_request", arguments).await;
     for answer in [revised, &read] {
         let say = answer["say"].as_str().unwrap();
-        assert!(say.contains("Nobody can approve a Rule change"), "{say}");
+        assert!(
+            say.contains("Rule changes can't be approved here yet"),
+            "{say}"
+        );
     }
 }
 

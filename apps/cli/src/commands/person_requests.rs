@@ -33,6 +33,9 @@ use super::{
     page_outcome, read_page,
 };
 
+const RULE_APPROVAL_UNAVAILABLE: &str =
+    "Rule changes can't be approved here yet. You can still decline this one.";
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct Revisions {
@@ -651,27 +654,40 @@ fn person_request_field(request: &Value, field: &str) -> String {
         "rationale" => proposal_rationale(request),
         "decisions" => request["decisions"]
             .as_array()
-            .map(|decisions| {
-                decisions
-                    .iter()
-                    .map(|decision| {
-                        let label = decision["label"]
-                            .as_str()
-                            .or_else(|| decision["operation"].as_str())
-                            .unwrap_or_default();
-                        if decision["requires_step_up"].as_bool() == Some(true) {
-                            let limit =
-                                decision["channel_limit"].as_str().unwrap_or("step_up_page");
-                            format!("{label} (requires step-up · {limit})")
-                        } else {
-                            label.to_owned()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
+            .map(|decisions| decision_line(decisions))
             .unwrap_or_default(),
         field => display_field(request, field),
+    }
+}
+
+fn decision_line(decisions: &[Value]) -> String {
+    // No server offers the step-up a Rule change takes, so its Approve is explained, not listed.
+    let (rule_approvals, offered): (Vec<&Value>, Vec<&Value>) =
+        decisions.iter().partition(|decision| {
+            decision["operation"] == "approve_knowledge" && decision["requires_step_up"] == true
+        });
+    let line = offered
+        .into_iter()
+        .map(decision_label)
+        .collect::<Vec<_>>()
+        .join(", ");
+    match (rule_approvals.is_empty(), line.is_empty()) {
+        (true, _) => line,
+        (false, true) => RULE_APPROVAL_UNAVAILABLE.to_owned(),
+        (false, false) => format!("{line}. {RULE_APPROVAL_UNAVAILABLE}"),
+    }
+}
+
+fn decision_label(decision: &Value) -> String {
+    let label = decision["label"]
+        .as_str()
+        .or_else(|| decision["operation"].as_str())
+        .unwrap_or_default();
+    if decision["requires_step_up"] == true {
+        let limit = decision["channel_limit"].as_str().unwrap_or("step_up_page");
+        format!("{label} (requires step-up · {limit})")
+    } else {
+        label.to_owned()
     }
 }
 
