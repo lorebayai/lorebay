@@ -24,7 +24,8 @@ is browser-only at `/namespaces/{namespace}/sign-ins`, separately gated.
 `cli_sign_in_routes()` serves Internal `GET`/`POST` device approval at
 `/me/device-requests/{user_code}`. `cli_step_routes()` serves `/me/cli-steps` for CLI bearers under `cli_sign_in`. Step decisions use the web's freshness rule, and polling records the confirmation once without issuing credentials. `oauth_routes()` serves
 root OAuth/metadata. An `https` client ID names the app's metadata document, read through `ClientDocumentSource` (`default_client_document_source` reaches public addresses only). Consent reads it again once it is 5 minutes old, the last good copy serves for up to a day while reads fail, and the first code exchange checks the redirect address against it. `identity.client_metadata_documents` switches this off.
-Converted auth routes and `VerifiedCaller` answer contract problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
+Converted auth routes and `VerifiedCaller` answer contract
+problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
 `org_role_in` and `org_members_in` read tenant roles and member address/deletion
 state; `tenant_kind_in`, `account_people_in`, `person_identities_in` and
 `account_address_in` read tenant kind, links, identities and verified emails.
@@ -54,18 +55,17 @@ ownership. Account-bound calls take account and live-tenant key-share locks and
 a link share lock before credential locks and writes, including replay
 revocation. Unbound device requests are global. Exchange rechecks binding under
 their lock. Only the device grant issues CLI sign-ins, binding tenant, person,
-trimmed `device_name` (1–100 characters, default `Command line on an unnamed computer`), `last_used_at` and `namespace` slug. Agent OAuth keeps `software_id`, `software_version`, `software_statement` and
+trimmed `device_name` (1–100 characters, default
+`Command line on an unnamed computer`), `last_used_at` and `namespace` slug. Agent OAuth keeps `software_id`, `software_version`, `software_statement` and
 `posts`, derives a vendor mark (`verified` by `redirect_origins`, `declared` by
 `software_id`, or `self_described`; a document's address counts as one more origin), exposes them on consent and connection
 history under `GET /v1/namespaces/{namespace}/sign-ins`, and snapshots them with
 `posts_source` (`tool` or `person`) onto `agent_sign_in` at exchange. Consent asks
 for `posts` unless the tool declares `true`, or is `verified` and declares
-`false`. Agent sign-ins keep their bindings on refresh.
-An unattended run is an agent sign-in without a browser: `add_run` (`POST …/agents/{agent}/runs`) adds one to a person's own agent with a Claude Code or Codex sign-in, and its one-time code (24 h) buys, through the run-code grant and a client of the same vendor, a credential that never rotates. It never posts, relays a decision, reads personal context or makes an agent, and its sessions start in one space; cleanup deletes it if the code lapses.
-Browser session creation
+`false`. Agent sign-ins keep their bindings on refresh. Browser session creation
 takes `FOR NO KEY UPDATE` on the account, writes the session and device as
 account-scoped `CreateSession`, keeping existing sessions live, and resets the
-address rate limit on password or hosted sign-in commit. Refresh tokens rotate, but for a run's:
+address rate limit at password/hosted sign-in. Refresh tokens rotate, bar runs':
 a 10 s retry on the token's own route returns the successor; later reuse on any
 refresh route ends the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins
 record `last_used_at` hourly and retain `ended_at` and `end_reason` (erasures
@@ -85,7 +85,7 @@ disconnects answer 404, unexpired tokens 401, and lists omit rows.
 `retention_rules(&Config, sign_in_retention)` deletes ended `agent_sign_in` rows
 with dependents, sessions unused 430d or ended 30d with history, devices 400d,
 attempt keys after 1h, and setup links and their confirms 30d past expiry.
-Replaced setup codes answer `setup_link.ended`.
+Replaced setup codes answer `setup_link.ended`. `add_run` adds a run's sign-in.
 `remove_expired_credentials` / `SignInCleanupJob` end idle/expired CLI sign-ins
 and delete expired codes, handoffs, device requests, history and unused clients
 via `finish_write` using `Clock` and `LibraryState`, skipping deleted tenants.
