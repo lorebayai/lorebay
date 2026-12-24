@@ -38,7 +38,10 @@ export function SelectedRecordPanel({
       view={view}
       title={record.title}
       context={
-        <PersonLine name={record.actor} actor={view.actor(record.actor)}>
+        <PersonLine
+          name={record.actor}
+          actor={view.actor(record.actor, record.harness)}
+        >
           {" "}
           · {record.when}
         </PersonLine>

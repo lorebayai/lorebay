@@ -185,7 +185,7 @@ pub async fn rule_knowledge(
         .await?;
     let after = usage(count, used);
     let version = latest(write.transaction(), &entry).await?;
-    let entry = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
+    let entry = named_entry((write.state(), caller), write.handle(), entry, version).await?;
     Ok(KnowledgeWriteOutcome::Direct(change(entry, before, after)))
 }
 
@@ -231,7 +231,7 @@ pub async fn read_knowledge_rule_change(
                     .ok_or(KnowledgeError::NotFound)?;
                 let version = latest(handle.transaction(), &entry).await?;
                 let (count, used) = repository.rules_usage(&space.space.id.to_string()).await?;
-                let entry = named_entry(&caller.tenant_id, handle, entry, version).await?;
+                let entry = named_entry((state, caller), handle, entry, version).await?;
                 let current = usage(count, used);
                 Ok(change(entry, current.clone(), current))
             },
@@ -365,7 +365,7 @@ async fn save_mark(
     )
     .await?;
     if rule && !previous {
-        pass_pending_rule_parents(write, &caller.tenant_id, &entry).await?;
+        pass_pending_rule_parents(write, &caller.tenant_id, &entry, None).await?;
     }
     let operation = WriteOperation::RuleKnowledge;
     rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
@@ -385,10 +385,11 @@ async fn save_mark(
     Ok(entry)
 }
 
-async fn pass_pending_rule_parents(
+pub(super) async fn pass_pending_rule_parents(
     write: &mut Write<'_>,
     tenant: &str,
     entry: &space_knowledge::Model,
+    exclude_parent: Option<Uuid>,
 ) -> Result<(), KnowledgeError> {
     let mut ids = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
@@ -402,6 +403,9 @@ async fn pass_pending_rule_parents(
             .held_void_parent_ids_for_entry(entry.id)
             .await?,
     );
+    if let Some(exclude) = exclude_parent {
+        ids.retain(|id| *id != exclude);
+    }
     if ids.is_empty() {
         return Ok(());
     }

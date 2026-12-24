@@ -1,3 +1,4 @@
+use super::arrivals::connect_shared_agent;
 use super::helpers::*;
 use super::knowledge_proposals::authorize_claude_agent;
 use crate::helpers::{
@@ -110,9 +111,11 @@ async fn approve_knowledge_records_sams_approval_when_juno_relays_his_words() {
     for key in ["request", "decision", "mode"] {
         assert!(not_me.get(key).is_none());
     }
+    let applied = entry(&server, &sam, pending["target"]["key"].as_str().unwrap()).await;
+    assert_eq!(applied["version"], 2);
     assert_eq!(
-        entry(&server, &sam, pending["target"]["key"].as_str().unwrap()).await["version"],
-        2
+        applied["provenance"]["channel"],
+        "in chat, relayed by Juno (Claude)"
     );
 }
 
@@ -155,6 +158,19 @@ async fn not_me_knowledge_restores_previous_version_and_reopens_proposal() {
     approve(&server, &sam, pending["id"].as_str().unwrap()).await;
     assert_eq!(entry(&server, &sam, key).await["version"], 4);
     assert_relayed_move_restores_path(&server, &sam, &juno, &harbor, &pending).await;
+}
+
+#[tokio::test]
+async fn get_knowledge_hides_channel_from_agent_that_posts_to_others() {
+    let (server, sam, _, _, pending) = setup_approval().await;
+    approve(&server, &sam, pending["id"].as_str().unwrap()).await;
+    let person = entry(&server, &sam, pending["target"]["key"].as_str().unwrap()).await;
+    assert!(person["provenance"]["channel"].is_string());
+    let shared = connect_shared_agent(&server, &sam).await;
+    let arguments = json!({"entry_id":pending["target"]["id"]});
+    let read = call(&server, &shared, "get_knowledge", arguments).await;
+    assert_eq!(read["provenance"]["approved_by"]["name"], "alice");
+    assert_eq!(read["provenance"]["channel"], Value::Null);
 }
 
 async fn assert_pending_approval(server: &Server, sam: &Value, pending: &Value) {
@@ -542,7 +558,8 @@ async fn contributor_approves_reversing_proposal_without_own_party_mark() {
     assert!(settled["proposals"][0]["approval_mark"].is_null());
     let history = versions(&server, &sam, pending["target"]["key"].as_str().unwrap()).await;
     assert_eq!(history[0]["version"], 4);
-    assert!(history[0]["approval_mark"].is_null());
+    let provenance = &history[0]["provenance"];
+    assert!(provenance["written_by"].is_null() && provenance["mark"].is_null());
     assert_eq!(
         entry(&server, &sam, pending["target"]["key"].as_str().unwrap()).await["content"],
         "Content"

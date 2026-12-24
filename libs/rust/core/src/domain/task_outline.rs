@@ -9,6 +9,7 @@ use super::agent_names::agent_names;
 use super::key::{KeyKind, format_key};
 use super::live::can_read_live_task;
 use super::stored::wire_time;
+use super::task_marks::{add_agent_marks, outline_slots};
 use super::tasks::{named_checkpoint, task_in_space};
 use super::{Checkpoint, PageArgument, PersonRequest, TaskError, TaskSummary, encode_task_id};
 use crate::entity::space_task;
@@ -280,7 +281,7 @@ impl OutlineRead<'_> {
         let scope = delta
             .filter(|delta| delta.only_summary())
             .map(|_| record_scope(&chapters, &changed_chapters, first_new));
-        let (header, mut records) = self.records(&chapters, scope.as_ref(), delta).await?;
+        let (mut header, mut records) = self.records(&chapters, scope.as_ref(), delta).await?;
         let counts = counts(&records);
         if let Some(delta) = delta {
             // A new chapter can take any record whose timestamp follows its checkpoint.
@@ -311,7 +312,10 @@ impl OutlineRead<'_> {
             .chain(checkpoints);
         let (keys, next_cursor) = cursor.page(&query, keys)?;
         let selected = keys.iter().filter_map(|key| headings.remove(key)).collect();
-        let objects = self.objects(keys, records).await?;
+        let mut objects = self.objects(keys, records).await?;
+        let slots = outline_slots(header.as_mut(), &mut objects);
+        let tx = self.handle.transaction();
+        add_agent_marks(self.state, tx, &self.caller.tenant_id, slots).await?;
         Ok(TaskOutline {
             header,
             header_fields: delta.map(changes::Changes::header_fields),

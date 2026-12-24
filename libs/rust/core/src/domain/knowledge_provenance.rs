@@ -1,0 +1,321 @@
+use std::collections::{BTreeSet, HashMap};
+
+use sea_orm::DatabaseTransaction;
+use sea_orm::prelude::DateTimeWithTimeZone;
+use serde::Serialize;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::agent_names::agent_names;
+use super::people::people_names;
+use super::person_request_list::{own_party_approval_mark, person};
+use super::request_relays::relay_channel;
+use super::task_marks::{MarkSlot, add_agent_marks};
+use super::{KnowledgeError, KnowledgeProposalVendor, PersonRequestError, PersonRequestPerson};
+use crate::domain::stored::wire_time;
+use crate::entity::{
+    space_knowledge_version as version, space_person_request as request, space_request_relay,
+};
+use crate::repository::{
+    KnowledgeProposalRepository, PersonRequestRepository, ProposalRequester, RequestRelayRepository,
+};
+use crate::{Caller, CallerError, LibraryState, OperationHandle, RequestAudience};
+
+/// Who wrote a version, who approved it and how.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeProvenance {
+    /// None when Lorebay raised the change itself, as the reversal of a "Not me" does.
+    pub written_by: Option<KnowledgeWriter>,
+    /// None for a version written directly.
+    pub approved_by: Option<PersonRequestPerson>,
+    /// When the version took force, in milliseconds since the epoch.
+    pub at: i64,
+    /// How the approval arrived, such as "on the web"; None when it isn't known or may not be told.
+    pub channel: Option<String>,
+    /// Says that the approver approved their own or their own agent's change.
+    pub mark: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeWriter {
+    /// Who wrote it, or whom the writing agent works for.
+    pub person: PersonRequestPerson,
+    pub agent: Option<KnowledgeWriterAgent>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeWriterAgent {
+    pub id: String,
+    pub name: String,
+    #[builder(default = None)]
+    #[serde(skip)]
+    pub vendor: Option<Box<KnowledgeProposalVendor>>,
+}
+
+/// What a version's row says about where it came from.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct ProvenanceSource {
+    pub knowledge_id: Uuid,
+    pub version: i64,
+    pub applied_by: Uuid,
+    pub created_at: DateTimeWithTimeZone,
+    pub takes_back: Option<i64>,
+    pub request_id: Option<Uuid>,
+}
+
+impl From<&version::Model> for ProvenanceSource {
+    fn from(version: &version::Model) -> Self {
+        Self {
+            knowledge_id: version.knowledge_id,
+            version: version.version,
+            applied_by: version.applied_by,
+            created_at: version.created_at,
+            takes_back: version.takes_back,
+            request_id: version.person_request_id,
+        }
+    }
+}
+
+pub(super) async fn read_audience(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+) -> Result<RequestAudience, KnowledgeError> {
+    if !caller.is_agent() {
+        return Ok(RequestAudience::Direct);
+    }
+    state
+        .request_audience(handle.transaction(), caller)
+        .await
+        .map_err(|error| match error.downcast::<CallerError>() {
+            Ok(error) => error.into(),
+            Err(error) => error.into(),
+        })
+}
+
+/// Names who wrote and approved each version, in the order given, for entries of one space.
+pub(super) async fn read_provenance(
+    (state, handle): (&LibraryState, OperationHandle<'_>),
+    tenant: &str,
+    (space, audience): (Uuid, RequestAudience),
+    sources: &[ProvenanceSource],
+) -> anyhow::Result<Vec<KnowledgeProvenance>> {
+    let transaction = handle.transaction();
+    let lookups = read_lookups(transaction, tenant, space, sources).await?;
+    let mut read = sources
+        .iter()
+        .map(|source| lookups.provenance(source))
+        .collect::<Result<Vec<_>, _>>()?;
+    // What an agent reads here it may post where others read, so no channel goes to it.
+    if audience == RequestAudience::SharedChannel {
+        read.iter_mut()
+            .for_each(|provenance| provenance.channel = None);
+    }
+    let slots = read
+        .iter_mut()
+        .filter_map(|provenance| provenance.written_by.as_mut()?.agent.as_mut())
+        .map(mark_slot)
+        .collect();
+    add_agent_marks(state, transaction, tenant, slots).await?;
+    Ok(read)
+}
+
+struct Lookups {
+    requests: Vec<request::Model>,
+    proposals: Vec<ProposalRequester>,
+    relays: Vec<space_request_relay::Model>,
+    people: HashMap<String, String>,
+    agents: HashMap<Uuid, String>,
+}
+
+impl Lookups {
+    fn provenance(
+        &self,
+        source: &ProvenanceSource,
+    ) -> Result<KnowledgeProvenance, PersonRequestError> {
+        let applied_by = person(&self.people, source.applied_by)?;
+        let at = wire_time(source.created_at);
+        let request = source
+            .request_id
+            .and_then(|id| self.requests.iter().find(|row| row.id == id));
+        // Whoever wrote directly, or took a change back, wrote the version themselves.
+        let Some(request) = request.filter(|_| source.takes_back.is_none()) else {
+            return Ok(KnowledgeProvenance {
+                written_by: Some(KnowledgeWriter {
+                    person: applied_by,
+                    agent: None,
+                }),
+                approved_by: None,
+                at,
+                channel: None,
+                mark: None,
+            });
+        };
+        let applied = self.applied(request.id, source);
+        let written_by = if request.reverses_decision.is_some() {
+            None
+        } else {
+            self.writer(&applied)?
+        };
+        let own = written_by
+            .as_ref()
+            .is_some_and(|writer| writer.person.id == applied_by.id);
+        let mark = own.then(|| {
+            let by_agent = applied.iter().any(|row| row.requester_agent_id.is_some());
+            own_party_approval_mark(&applied_by.name, by_agent)
+        });
+        Ok(KnowledgeProvenance {
+            written_by,
+            approved_by: Some(applied_by),
+            at,
+            channel: self.channel(source, request),
+            mark,
+        })
+    }
+
+    fn relay(&self, source: &ProvenanceSource) -> Option<&space_request_relay::Model> {
+        self.relays.iter().find(|relay| {
+            relay.knowledge_id == Some(source.knowledge_id) && relay.version == Some(source.version)
+        })
+    }
+
+    /// The changes that made this version: the one its relay names, or else the approved ones.
+    fn applied(&self, request: Uuid, source: &ProvenanceSource) -> Vec<&ProposalRequester> {
+        let rows = self
+            .proposals
+            .iter()
+            .filter(|row| row.request_id == request && row.knowledge_id == source.knowledge_id);
+        if let Some(id) = self.relay(source).and_then(|relay| relay.proposal_id) {
+            return rows.filter(|row| row.id == id).collect();
+        }
+        // A change is approved only onto the version it was written for; a new entry has none.
+        let (changes, creations): (Vec<_>, Vec<_>) = rows
+            .filter(|row| row.status == "approved")
+            .filter(|row| {
+                row.base_version
+                    .is_none_or(|base| base.checked_add(1) == Some(source.version))
+            })
+            .partition(|row| row.base_version.is_some());
+        if changes.is_empty() {
+            creations
+        } else {
+            changes
+        }
+    }
+
+    fn writer(
+        &self,
+        applied: &[&ProposalRequester],
+    ) -> Result<Option<KnowledgeWriter>, PersonRequestError> {
+        let Some(first) = applied.first() else {
+            return Ok(None);
+        };
+        // Nothing tells which of two people's changes a version holds, so neither is named.
+        if applied
+            .iter()
+            .any(|row| row.requested_by != first.requested_by)
+        {
+            return Ok(None);
+        }
+        // Two agents of one person leave no one agent to name.
+        let agent = first
+            .requester_agent_id
+            .filter(|id| {
+                applied
+                    .iter()
+                    .all(|row| row.requester_agent_id == Some(*id))
+            })
+            .and_then(|id| {
+                self.agents.get(&id).map(|name| KnowledgeWriterAgent {
+                    id: id.to_string(),
+                    name: name.clone(),
+                    vendor: None,
+                })
+            });
+        Ok(Some(KnowledgeWriter {
+            person: person(&self.people, first.requested_by)?,
+            agent,
+        }))
+    }
+
+    fn channel(&self, source: &ProvenanceSource, request: &request::Model) -> Option<String> {
+        if let Some(relay) = self.relay(source) {
+            let agent = self.agents.get(&relay.agent_id);
+            return Some(relay_channel(
+                relay,
+                agent.map_or("an agent", String::as_str),
+            ));
+        }
+        // A request keeps only its last answer's channel, which speaks for a lone change.
+        let changes = self
+            .proposals
+            .iter()
+            .filter(|row| row.request_id == request.id)
+            .count();
+        if request.status != "resolved" || changes != 1 {
+            return None;
+        }
+        match request.decided_channel.as_deref()? {
+            "web" => Some("on the web".to_owned()),
+            "cli" => Some("on the CLI".to_owned()),
+            "step_up" => Some(super::request_decide::decision_channel(request)),
+            _ => None,
+        }
+    }
+}
+
+fn mark_slot(agent: &mut KnowledgeWriterAgent) -> MarkSlot<'_> {
+    (&agent.id, &mut agent.vendor)
+}
+
+async fn read_lookups(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    space: Uuid,
+    sources: &[ProvenanceSource],
+) -> anyhow::Result<Lookups> {
+    let decided = sources.iter().filter_map(|source| {
+        let request = source.request_id?;
+        Some((request, (source.knowledge_id, source.version)))
+    });
+    let (request_ids, pairs): (Vec<_>, Vec<_>) = decided.unzip();
+    let requests = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&request_ids)
+        .await?;
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .requesters(&request_ids)
+        .await?;
+    let relays = RequestRelayRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_knowledge_pairs(&pairs)
+        .await?;
+    let people: BTreeSet<_> = sources
+        .iter()
+        .map(|source| source.applied_by)
+        .chain(proposals.iter().map(|row| row.requested_by))
+        .map(|id| id.to_string())
+        .collect();
+    let people = Vec::from_iter(people);
+    let by_an_agent = proposals.iter().any(|row| row.requester_agent_id.is_some());
+    let agents = if by_an_agent || !relays.is_empty() {
+        agent_names(transaction, &[space]).await?
+    } else {
+        HashMap::new()
+    };
+    Ok(Lookups {
+        people: people_names(transaction, tenant, &people).await?,
+        agents,
+        requests,
+        proposals,
+        relays,
+    })
+}

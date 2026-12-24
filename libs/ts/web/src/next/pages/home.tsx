@@ -5,6 +5,7 @@ import { createHomeLayout, getHomeLayout } from "../../api/home";
 import { listPeople } from "../../api/people";
 import { isMemberSpace } from "../../api/spaces";
 import { isReleased } from "../../capabilities";
+import type { HostContext } from "../../host";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
@@ -71,20 +72,12 @@ async function readContact(address: string, namespace: string) {
   return admin && { name: admin.name, username: admin.username };
 }
 
-/** The card a person in no space starts at, with the Host's line; an invitation comes first. */
-async function readStart(address: string, namespace: PageNamespace) {
-  const ctx = slotContext(
-    await readDiscovery(),
-    namespace,
-    null,
-    await getLocale(),
-  );
-  // A Host's banner may resolve to nothing, so only the resolved value says whether one shows.
-  const banner = await attempt(address, true, async () =>
-    host.slots.inboxBanner?.(ctx),
-  );
-  // Unread, it may hold an invitation that the card would hide.
-  if (!banner.ok || filled(banner.value)) return undefined;
+/** The card a person in no space starts at, with the Host's line. */
+async function readStart(
+  address: string,
+  namespace: PageNamespace,
+  ctx: HostContext,
+) {
   const connect = await readConnect(address, namespace);
   // The states after these speak for the Inbox.
   if (connect?.state.kind !== "card" && connect?.state.kind !== "next")
@@ -134,12 +127,31 @@ async function readPage(address: string) {
     mode === "no-space" && !directory.length
       ? await readContact(address, namespace.slug)
       : undefined;
+  const ctx = slotContext(
+    await readDiscovery(),
+    namespace,
+    null,
+    await getLocale(),
+  );
+  // A Host's banner may resolve to nothing, so only the resolved value says whether one shows.
+  const banner = await attempt(address, true, async () =>
+    host.slots.inboxBanner?.(ctx),
+  );
+  const inboxBanner =
+    banner.ok && filled(banner.value) ? banner.value : undefined;
+  // An unread banner may hold an invitation, which the card alone would pass over.
   // A personal Home without personal spaces lists Inbox updates, with no place for the card.
   const start =
-    mode === "no-space" ||
-    (mode === "personal" && isReleased("personal_spaces", frame.released))
-      ? await readStart(address, namespace)
+    banner.ok &&
+    (mode === "no-space" ||
+      (mode === "personal" && isReleased("personal_spaces", frame.released)))
+      ? await readStart(address, namespace, ctx)
       : undefined;
+  const homeEmpty = await attempt(
+    address,
+    mode === "personal" && !start,
+    async () => host.slots.homeEmpty?.(ctx),
+  );
   return {
     namespace: {
       id: namespace.id,
@@ -159,6 +171,8 @@ async function readPage(address: string) {
     canBrowseSpaces:
       directory.length > 0 && isReleased("namespace_page", frame.released),
     owner,
+    inboxBanner,
+    homeEmpty: homeEmpty.ok ? homeEmpty.value : undefined,
     ...start,
   };
 }

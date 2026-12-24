@@ -52,6 +52,7 @@ import {
   initialTaskSuggestion,
   taskLiveActors,
   taskLiveSample,
+  withHarnesses,
   type TaskLiveState,
 } from "./task-live";
 
@@ -542,7 +543,7 @@ function StoryView({
         taskKey={scene.key}
         readerId={readerId}
         pin={pin}
-        scene={scene}
+        scene={withHarnesses(scene)}
         address={address}
 
         phone={phone}

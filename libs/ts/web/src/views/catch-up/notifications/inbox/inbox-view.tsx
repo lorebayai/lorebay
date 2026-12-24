@@ -338,6 +338,7 @@ function InboxContent(projection: InboxViewProps) {
     ...(projection.initiallyResolved ? ["resolved"] : []),
     ...(projection.initiallyAlsoDecide ? ["also"] : []),
   ]);
+  const [allNew, setAllNew] = useState(false);
   const [viewed, setViewed] = useState<
     Readonly<Record<string, readonly string[]>>
   >({});
@@ -1355,7 +1356,15 @@ function InboxContent(projection: InboxViewProps) {
           {tab === "waiting" && (
             <WaitingPanel allTab={allTab}>
               {!problem && (
-                <NewForYou view={view} readPending={busy} mark={readChange} />
+                <NewForYou
+                  view={view}
+                  readPending={busy}
+                  mark={readChange}
+                  all={allNew}
+                  onShowAll={() => {
+                    setAllNew(true);
+                  }}
+                />
               )}
               {!problem && (view.count > onePage || hasFilters) && controls}
               {problem ??
@@ -1374,7 +1383,7 @@ function InboxContent(projection: InboxViewProps) {
                       ) : view.count ? null : view.emptyCard &&
                         !(view.emptyCardIsOffer && also.length) ? (
                         view.emptyCard
-                      ) : resolvedToday.length ||
+                      ) : view.inboxBanner ? null : resolvedToday.length ||
                         view.newWork?.some(({ id }) => view.unread.has(id)) ? (
                         <EmptyState
                           placement="inline"
