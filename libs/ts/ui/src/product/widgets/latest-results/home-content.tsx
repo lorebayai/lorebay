@@ -23,6 +23,7 @@ export type ResultCard = {
   id: string;
   title: string;
   agent: string;
+  agentId?: string;
   spaceId: string;
   href: string;
   cover: CoverKind;
@@ -88,12 +89,14 @@ function ResultCover({ kind }: { kind: CoverKind }) {
 
 function ResultByline({
   name,
+  agentId,
   contributors,
 }: {
   name: string;
+  agentId?: string;
   contributors: WidgetContentProps["contributors"];
 }) {
-  const record = contributors[name];
+  const record = agentId === undefined ? undefined : contributors[agentId];
   return (
     <span className={css.resultIdentity}>
       <Tile
@@ -199,7 +202,11 @@ export function HomeLatestResults({
             <>
               <ResultCover kind={record.cover} />
               <strong className={css.resultTitle}>{record.title}</strong>
-              <ResultByline name={record.agent} contributors={contributors} />
+              <ResultByline
+                name={record.agent}
+                agentId={record.agentId}
+                contributors={contributors}
+              />
               <span className={css.resultState} data-review={state}>
                 {resultStates[state]}
               </span>

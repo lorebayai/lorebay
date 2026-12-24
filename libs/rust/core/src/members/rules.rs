@@ -32,13 +32,14 @@ use crate::repository::{
 };
 use crate::{
     AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallContext, CallOperation,
-    CallTarget, Caller, CallerError, FactName, HOST_WORDS_FACT, HostReason, LibraryState,
-    OperationHandle, PERSON_REQUEST_REASON_MAX_CHARACTERS, PageOptions, PageSizeError, Preview,
-    Refs, SpaceAccessError, SpaceAdders, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap,
-    SpaceVisibility, TargetSpace, TaskKeyword, TenantError, TenantKind, TextSanitizer, Write,
-    WriteAsk, WriteOperation, WriteSubject, agent_work_reason, end_agent_work,
-    end_locked_space_sponsored_agent_work, lock_tenant_for_person_change, lock_tenant_for_write,
-    open_space, person_name_search_key, require_live_tenant, resolve_space, retry_stale_plan,
+    CallTarget, Caller, CallerError, FactName, HOST_WORDS_FACT, HostReason,
+    KnowledgeProposalVendor, LibraryState, OperationHandle, PERSON_REQUEST_REASON_MAX_CHARACTERS,
+    PageOptions, PageSizeError, Preview, Refs, SpaceAccessError, SpaceAdders, SpaceEntry,
+    SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility, TargetSpace, TaskKeyword,
+    TenantError, TenantKind, TextSanitizer, Write, WriteAsk, WriteOperation, WriteSubject,
+    agent_work_reason, end_agent_work, end_locked_space_sponsored_agent_work,
+    lock_tenant_for_person_change, lock_tenant_for_write, open_space, person_name_search_key,
+    require_live_tenant, resolve_space, retry_stale_plan,
 };
 
 /// Names a sponsored agent, optionally bound to sponsor and agent IDs for a keyed write.
@@ -204,6 +205,10 @@ pub struct SpaceMemberPerson {
 pub struct SpaceMemberAgentIdentity {
     pub id: String,
     pub name: String,
+    /// Set on the member list only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub vendor: Option<KnowledgeProposalVendor>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -274,6 +279,37 @@ pub async fn read_role(
         .transpose()?)
 }
 
+async fn add_vendor_marks(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    page: &mut SpaceMembersPage,
+) -> Result<(), SpaceMemberError> {
+    let agent_ids = page
+        .items
+        .iter()
+        .flat_map(|group| &group.agents)
+        .map(|agent| require_stored_id(&agent.agent.id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let marks = state
+        .agent_vendor_marks(
+            transaction,
+            require_stored_id(tenant_id)?,
+            &agent_ids,
+            state.read_time(),
+        )
+        .await
+        .map_err(SpaceMemberError::Internal)?;
+    let agents = page.items.iter_mut().flat_map(|group| &mut group.agents);
+    for (agent, id) in agents.zip(agent_ids) {
+        agent.agent.vendor = marks
+            .get(&id)
+            .filter(|_| !agent.agent.name.is_empty())
+            .map(KnowledgeProposalVendor::from);
+    }
+    Ok(())
+}
+
 pub async fn list_space_members(
     state: &LibraryState,
     caller: &Caller,
@@ -303,7 +339,10 @@ pub async fn list_space_members(
                     READ_ROLES,
                 )
                 .await?;
-                list_space_members_page(tx, caller, &space, &options, &filters).await
+                let mut page =
+                    list_space_members_page(tx, caller, &space, &options, &filters).await?;
+                add_vendor_marks(state, tx, &caller.tenant_id, &mut page).await?;
+                Ok(page)
             },
         )
         .await
@@ -1568,6 +1607,7 @@ fn member_agent(
                 .ok_or_else(|| DbErr::Type("Missing agent ID".into()))?
                 .to_string(),
             name: record.agent_name.clone().unwrap_or_default(),
+            vendor: None,
         },
         role: parse_role(&record.role)?.capped(Some(sponsor_role.for_agent())),
         state: match record.state.as_str() {

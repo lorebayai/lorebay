@@ -894,7 +894,12 @@ function KnowledgeRecordStory({
     );
     if (!waiting) return [];
     return [
-      { ...waiting, agent: "Ana Silva", sponsor: "Dana Brooks", harness: "" },
+      {
+        ...waiting,
+        agent: "Ana Silva",
+        sponsor: "Dana Brooks",
+        harness: undefined,
+      },
     ];
   });
   const [authorRevisions, setAuthorRevisions] = useState<
@@ -1704,7 +1709,6 @@ function KnowledgeRecordStory({
       age: "now",
       hours: 0,
       agent: actionActor,
-      harness: "",
       sponsor: actionActor,
       group: "you",
       rationale: "Updated guidance for this entry.",

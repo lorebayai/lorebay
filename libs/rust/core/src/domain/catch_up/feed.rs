@@ -14,8 +14,8 @@ use super::feed_render::{Hydrated, hydrate, space_scope, tenant_scope};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::entity::{member, space_person};
 use crate::{
-    Caller, CallerError, LibraryState, NamespaceIdentity, SpaceAccessError, TenantError,
-    people_names,
+    Caller, CallerError, KnowledgeProposalVendor, LibraryState, NamespaceIdentity,
+    SpaceAccessError, TenantError, people_names,
 };
 
 pub const FEED_SURFACE: lorebay_types::Surface = lorebay_types::Surface("feed");
@@ -158,6 +158,9 @@ pub struct FeedActor {
     pub id: Uuid,
     pub name: String,
     pub sponsor: Option<FeedPerson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub vendor: Option<KnowledgeProposalVendor>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]

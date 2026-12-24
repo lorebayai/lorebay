@@ -5,6 +5,7 @@ use crate::helpers::promote_person_admin;
 use crate::idempotency;
 use crate::personal_context::pc_path;
 use crate::requests::person_requests::helpers as requests;
+use crate::requests::person_requests::knowledge_proposals::authorize_claude_agent;
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers as tasks;
 use reqwest::{Method, StatusCode};
@@ -1415,7 +1416,7 @@ async fn remove_space_member_allows_admin_to_remove_non_owners() {
 async fn list_space_members_includes_agents_with_capped_roles() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Shared agent").await;
-    let second = authorize_for(&server, &owner, "Second agent").await;
+    let second = authorize_claude_agent(&server, &owner, "Second agent").await;
     let first_id = named_agent_id(&server, &agent).await;
     let second_id = named_agent_id(&server, &second).await;
     let mut identities = vec![vec![
@@ -1499,7 +1500,15 @@ fn assert_grouped_roster(expected: &[Value], identities: Vec<Vec<(String, &str)>
         assert!(chrono::DateTime::parse_from_rfc3339(row["joined_at"].as_str().unwrap()).is_ok());
         assert_eq!(row["agents"].as_array().unwrap().len(), agents.len());
         for (nested, (id, name)) in row["agents"].as_array().unwrap().iter().zip(agents) {
-            assert_eq!(nested["agent"], json!({"id":id,"name":name}));
+            let vendor = if name == "Second agent" {
+                json!({"code":"claude","name":"Claude","strength":"declared"})
+            } else {
+                json!({"name":name,"strength":"self_described"})
+            };
+            assert_eq!(
+                nested["agent"],
+                json!({"id":id,"name":name,"vendor":vendor})
+            );
             assert_eq!(nested["kind"], "agent");
             let role = if username == "dave" {
                 "viewer"
@@ -1655,7 +1664,7 @@ async fn assert_disconnect_reconnect(
     );
     assert_former_sponsor_filters(server, owner, &former).await;
     assert_space_counts(server, owner, "team", (4, 4), [1, 1, 1, 1]).await;
-    authorize_for(server, owner, "Second agent").await;
+    authorize_claude_agent(server, owner, "Second agent").await;
     assert_eq!(
         list_page(server, owner, &members_path(), &[("former", "true")]).await["items"],
         json!([])
