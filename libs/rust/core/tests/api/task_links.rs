@@ -31,52 +31,56 @@ async fn cancel_task_refuses_unreadable_duplicate() {
 
 #[tokio::test]
 async fn claim_task_names_sub_tasks_planned_under_it() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let parent = fixture.task("Parent").await;
-        let taken = plan(fixture, &parent, "Draft the replies").await;
-        plan(fixture, &parent, "Check the quotes").await;
-        claim(fixture, &taken).await;
+    with_postgres(assert_claim_names_sub_tasks).await;
+    with_sqlite(async |fixture, _| assert_claim_names_sub_tasks(fixture).await).await;
+}
 
-        let task = claim(fixture, &parent).await.task;
+async fn assert_claim_names_sub_tasks(fixture: &Fixture) {
+    fixture.space().await;
+    let parent = fixture.task("Parent").await;
+    let taken = plan(fixture, &parent, "Draft the replies").await;
+    plan(fixture, &parent, "Check the quotes").await;
+    claim(fixture, &taken).await;
 
-        let named: Vec<_> = task
-            .subtasks
-            .iter()
-            .map(|link| (link.title.as_str(), link.state, link.agent_name.is_some()))
-            .collect();
-        assert_eq!(
-            named,
-            [
-                ("Draft the replies", TaskState::Working, true),
-                ("Check the quotes", TaskState::Planned, false),
-            ]
-        );
-    })
-    .await;
+    let task = claim(fixture, &parent).await.task;
+
+    let named: Vec<_> = task
+        .subtasks
+        .iter()
+        .map(|link| (link.title.as_str(), link.state, link.agent_name.is_some()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("Draft the replies", TaskState::Working, true),
+            ("Check the quotes", TaskState::Planned, false),
+        ]
+    );
 }
 
 #[tokio::test]
 async fn read_task_counts_sub_tasks_past_ten_for_agents_only() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let parent = fixture.task("Parent").await;
-        for number in 1..=11 {
-            plan(fixture, &parent, &format!("Part {number}")).await;
-        }
-        for (reader, named, more) in [
-            (&fixture.agent, 10, Some("and 1 more")),
-            (&fixture.person, 11, None),
-        ] {
-            let task = read_task(&fixture.state, reader, SPACE, &parent.key, None)
-                .await
-                .unwrap()
-                .task;
-            assert_eq!(task.subtasks.len(), named);
-            assert_eq!(task.more_subtasks.as_deref(), more);
-        }
-    })
-    .await;
+    with_postgres(assert_sub_task_count).await;
+    with_sqlite(async |fixture, _| assert_sub_task_count(fixture).await).await;
+}
+
+async fn assert_sub_task_count(fixture: &Fixture) {
+    fixture.space().await;
+    let parent = fixture.task("Parent").await;
+    for number in 1..=11 {
+        plan(fixture, &parent, &format!("Part {number}")).await;
+    }
+    for (reader, named, more) in [
+        (&fixture.agent, 10, Some("and 1 more")),
+        (&fixture.person, 11, None),
+    ] {
+        let task = read_task(&fixture.state, reader, SPACE, &parent.key, None)
+            .await
+            .unwrap()
+            .task;
+        assert_eq!(task.subtasks.len(), named);
+        assert_eq!(task.more_subtasks.as_deref(), more);
+    }
 }
 
 async fn plan(fixture: &Fixture, parent: &CreatedTask, name: &str) -> CreatedTask {
@@ -108,6 +112,9 @@ async fn assert_reader_policy(fixture: &Fixture) {
     let (t1, t2, t3) = setup_links(fixture).await;
     assert_link_reads(&fixture.state, fixture, &t1, (&t2, &t3), true).await;
     assert_outline_reads(&fixture.state, fixture, &t1, (&t2, &t3), true).await;
+
+    let refused_child = refused_state(fixture, t2.task_id.expose().clone());
+    assert_sub_tasks(&refused_child, fixture, &t1, &[]).await;
 
     let refused_task = refused_state(fixture, t1.task_id.expose().clone());
     assert_link_reads(&refused_task, fixture, &t1, (&t2, &t3), false).await;
@@ -169,6 +176,18 @@ async fn assert_blocker_reads(fixture: &Fixture, (parent, blocker): (&CreatedTas
 
 async fn assert_erased_links(fixture: &Fixture) {
     let (t1, t2, t3) = setup_links(fixture).await;
+    let child = plan(fixture, &t1, "Erased child").await;
+    let id = task_id(fixture, &child.key).await;
+    tombstone(
+        fixture,
+        space_id(fixture).await,
+        Scope {
+            kind: ScopeKind::Record,
+            id,
+        },
+    )
+    .await;
+    assert_sub_tasks(&fixture.state, fixture, &t1, &[&t2]).await;
     let id = task_id(fixture, &t1.key).await;
     tombstone(
         fixture,
@@ -181,6 +200,24 @@ async fn assert_erased_links(fixture: &Fixture) {
     .await;
     assert_link_reads(&fixture.state, fixture, &t1, (&t2, &t3), false).await;
     assert_outline_reads(&fixture.state, fixture, &t1, (&t2, &t3), false).await;
+}
+
+async fn assert_sub_tasks(
+    state: &LibraryState,
+    fixture: &Fixture,
+    parent: &CreatedTask,
+    visible: &[&CreatedTask],
+) {
+    let task = read_task(state, &fixture.person, SPACE, &parent.key, None)
+        .await
+        .unwrap()
+        .task;
+    let keys: Vec<_> = task.subtasks.iter().map(|link| &link.key).collect();
+    assert_eq!(
+        keys,
+        visible.iter().map(|task| &task.key).collect::<Vec<_>>()
+    );
+    assert!(task.more_subtasks.is_none());
 }
 
 async fn assert_refused_cancel(fixture: &Fixture) {

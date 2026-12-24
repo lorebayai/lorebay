@@ -32,7 +32,7 @@ use crate::{Caller, LibraryState, TextSanitizer, Write};
 pub const BRIEF_MAX_CHARACTERS: usize = 4_000;
 pub const TASK_LINKS_MAX: usize = 100;
 
-/// A task on either end of a block.
+/// A task on either end of a block, or a sub-task.
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskLink {
@@ -40,7 +40,7 @@ pub struct TaskLink {
     pub key: String,
     pub title: String,
     pub state: TaskState,
-    /// The holder's name, or else the planner's.
+    /// A blocker's holder or else planner; a sub-task's current or last holder, none while Planned.
     pub agent_name: Option<String>,
     /// The ID of the agent `agent_name` names.
     #[serde(skip)]
@@ -134,11 +134,6 @@ async fn add_subtasks(
         .map(|(_, link)| link)
         .collect();
     Ok(())
-}
-
-/// Who has a sub-task: nobody while it is Planned, even if an agent held it before.
-fn holder(row: &task::Model) -> Option<Uuid> {
-    row.agent_id.filter(|_| row.state != "planned")
 }
 
 pub(super) async fn load_task_links(
@@ -547,6 +542,11 @@ async fn linked_tasks(
             Ok((row.id, (row.number, link)))
         })
         .collect()
+}
+
+/// Who has a sub-task: nobody while it is Planned, even if an agent held it before.
+fn holder(row: &task::Model) -> Option<Uuid> {
+    row.agent_id.filter(|_| row.state != "planned")
 }
 
 fn holder_or_planner(row: &task::Model) -> Option<Uuid> {

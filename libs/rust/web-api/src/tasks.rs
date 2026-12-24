@@ -108,7 +108,7 @@ pub(crate) struct TaskLinkResponse {
     key: String,
     title: String,
     state: ApiTaskState,
-    /// The holder's name, or else the planner's.
+    /// A blocker's holder or else planner; a sub-task's current or last holder, null while Planned.
     #[schema(required = true)]
     agent_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
