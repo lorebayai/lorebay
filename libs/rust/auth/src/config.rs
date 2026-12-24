@@ -202,24 +202,15 @@ impl Config {
                 return Err(invalid("issuer", "must be unique among outside issuers"));
             }
         }
-        if self.agent_sign_in_limit == 0 {
-            return Err(SectionsError::Invalid {
-                key: "identity.agent_sign_in_limit".into(),
-                reason: "must be positive".into(),
-            });
-        }
-        if self.agent_sign_in_rate_limit == 0 {
-            return Err(SectionsError::Invalid {
-                key: "identity.agent_sign_in_rate_limit".into(),
-                reason: "must be positive".into(),
-            });
-        }
-        if self.setup_link_space_limit == 0 {
-            return Err(SectionsError::Invalid {
-                key: "identity.setup_link_space_limit".into(),
-                reason: "must be positive".into(),
-            });
-        }
+        require_positive("identity.agent_sign_in_limit", self.agent_sign_in_limit > 0)?;
+        require_positive(
+            "identity.agent_sign_in_rate_limit",
+            self.agent_sign_in_rate_limit > 0,
+        )?;
+        require_positive(
+            "identity.setup_link_space_limit",
+            self.setup_link_space_limit > 0,
+        )?;
         Ok(())
     }
 
@@ -476,6 +467,16 @@ impl TryFrom<RawConfig> for Config {
             loaded_from_serde: true,
         })
     }
+}
+
+fn require_positive(key: &'static str, positive: bool) -> Result<(), SectionsError> {
+    if positive {
+        return Ok(());
+    }
+    Err(SectionsError::Invalid {
+        key: key.into(),
+        reason: "must be positive".into(),
+    })
 }
 
 fn omitted_diagnostic(key: &'static str, default: u32) -> ConfigDiagnostic {
