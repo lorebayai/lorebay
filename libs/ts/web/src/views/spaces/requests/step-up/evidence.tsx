@@ -224,7 +224,8 @@ export function ProofCheck({
         </strong>
         <div className={css.checkDetails}>
           <div className={css.checkSource}>
-            <bdi>{keepTogether(check.state_line)}</bdi> ·{" "}
+            <bdi>{keepTogether(check.state_line)}</bdi>
+            {"\u00a0·\u00a0"}
             <bdi>{keepTogether(check.source)}</bdi>
           </div>
           {"corroboration" in check && check.corroboration && (
@@ -256,7 +257,7 @@ export function ProofCheck({
                 )}
                 {attached && (
                   <>
-                    {" · "}
+                    {"\u00a0·\u00a0"}
                     <bdi>{keepTogether(attached)}</bdi>
                   </>
                 )}
