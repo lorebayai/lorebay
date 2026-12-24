@@ -263,6 +263,15 @@ async fn refusal_destination(
     target: RelayTarget<'_>,
 ) -> Result<String, PersonRequestError> {
     let base = &write.state().settings().web_base;
+    // Space pages can be off, so an Approval names the page where it is clicked.
+    if let RelayTarget::Request(row) = target
+        && row.kind == "approval"
+        && row.host_kind.is_none()
+        && let Some(page) =
+            approval_page((write.transaction(), write.state()), &caller.tenant_id, row).await?
+    {
+        return Ok(page);
+    }
     match target {
         RelayTarget::Result {
             task,

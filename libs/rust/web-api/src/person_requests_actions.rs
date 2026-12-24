@@ -10,7 +10,7 @@ use lorebay_core::{
     Caller, DecidedRequest, IfNoAnswer, NotMeRequestInput, PersonRequest, PersonRequestError,
     PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, TargetKind, Write,
     WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
-    approve_request, approve_request_in_namespace, ask_question, decline_request,
+    approval_words, approve_request, approve_request_in_namespace, ask_question, decline_request,
     decline_request_in_namespace, read_person_request, read_person_request_by_id,
     read_person_request_in_namespace, write_once,
 };
@@ -707,7 +707,8 @@ async fn finish_action<S: WebApiState>(
                 &outcome.result_ids[0].to_string(),
             )
             .await?;
-            (request, None, Vec::new())
+            let say = approval_words(state.library(), caller, &request).await?;
+            (request, say, Vec::new())
         }
         Err(ApproveExit::Waiting(wait)) => {
             return Ok((

@@ -14,8 +14,9 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
+use super::person_request_list::effective_requests;
 use super::person_requests::person_request_result;
-use super::request_decide::{is_task_holding_caller, request_event};
+use super::request_decide::{is_task_holding_caller, live_database_now, request_event};
 use super::request_routing::{lock_caller, lock_caller_for_people_change, lock_request_space};
 use super::space_access::{SpaceAccessError, WRITE_ROLES, check_active_person};
 use super::space_state::{SpaceEntry, open_space};
@@ -359,6 +360,7 @@ pub(super) async fn approval_page(
         .map_err(anyhow::Error::from)?
         .remove(tenant_id)
         .ok_or(PersonRequestError::NotFound)?;
+    // TODO(#1525): name the namespace by ID once `?namespace=` takes one.
     let inbox = inbox_destination(base, &namespace.slug);
     Ok(Some(inbox_with_request(&inbox, row.id)))
 }
@@ -395,6 +397,12 @@ pub async fn approval_words(
                     .build()
                     .read_in_tenant(&caller.tenant_id, id)
                     .await?
+                    .ok_or(PersonRequestError::NotFound)?;
+                // A due held Not me reads as waiting before its job runs.
+                let now = live_database_now(handle.transaction()).await?;
+                let row = effective_requests(handle.transaction(), from_ref(&row), now)
+                    .await?
+                    .pop()
                     .ok_or(PersonRequestError::NotFound)?;
                 waiting_approval_words((handle.transaction(), state), caller, &row).await
             },
@@ -470,7 +478,7 @@ pub(super) async fn waiting_words(
         .into_iter()
         .next()
         .ok_or(PersonRequestError::NotFound)?;
-    let destination = waiting_destination(write, caller, space_id, number).await?;
+    let destination = waiting_destination(write, caller, row, (space_id, number)).await?;
     let has_chat = write
         .state()
         .connected_agent_in_space(
@@ -499,9 +507,16 @@ pub(super) async fn waiting_words(
 async fn waiting_destination(
     write: &Write<'_>,
     caller: &Caller,
-    space_id: Uuid,
-    number: i64,
+    row: &space_person_request::Model,
+    (space_id, number): (Uuid, i64),
 ) -> Result<String, PersonRequestError> {
+    let at = (write.transaction(), write.state());
+    // One Approval never gives two links: this is the one its click sentence gives.
+    if row.kind == "approval"
+        && let Some(page) = approval_page(at, &caller.tenant_id, row).await?
+    {
+        return Ok(page);
+    }
     space_request_destination(
         write.transaction(),
         &write.state().settings().web_base,

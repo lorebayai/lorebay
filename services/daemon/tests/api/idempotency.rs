@@ -79,6 +79,12 @@ pub(crate) async fn replay(
     assert_eq!(observed, status, "{path}: {repeated}");
     let mut expected = first.clone();
     strip_notices(&mut expected);
+    // A repeated ask for an Approval says again where its person clicks.
+    if path.ends_with("/ask-approval")
+        && let Some(say) = repeated.get("say")
+    {
+        expected["say"] = say.clone();
+    }
     if (path.ends_with("/disconnect") || (method == Method::DELETE && path.contains("/agents/")))
         && expected["outcome"] == "done"
     {

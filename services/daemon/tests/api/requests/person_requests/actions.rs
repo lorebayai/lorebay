@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 
 use super::helpers::{body, requests_path};
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, create_space, list_page, login, namespace_path,
-    request, two_people,
+    Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call, create_space,
+    list_page, login, namespace_path, request, two_people,
 };
 use crate::idempotency::{replay, send};
 use crate::tasks::helpers::{create as create_task, space_member};
@@ -38,18 +38,48 @@ async fn ask_approval_is_refused_when_server_has_no_web_process() {
 
 #[tokio::test]
 async fn ask_approval_links_into_inbox_when_space_pages_are_off() {
-    let server = Server::configured(|config| config["release"]["space_pages"] = json!(false)).await;
+    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+    let off = |config: &mut Value| config["release"]["space_pages"] = json!(false);
+    let server = Server::configured_with_users(&users, off).await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &bob, "bob").await;
+    let input = json!({"space_id":server.space_id(),"to":to,"action":"Deploy"});
+    let asked = call(&server, &agent, "ask_approval", input).await;
+    let id = asked["id"].as_str().unwrap();
+    let link = format!("/inbox?namespace=team&request={id}");
+    let path = format!("{}/{id}/decline", requests_path());
+    let relayed = json!({"quote":"No."});
+    let response = request(&server, &agent, Method::POST, &path, relayed).await;
+    let refused = assert_problem(response, StatusCode::FORBIDDEN, "request.not_decider").await;
+    for words in [&asked["say"], &refused["detail"]] {
+        let words = words.as_str().unwrap();
+        assert!(
+            words.contains(&link) && !words.contains("/requests/R-"),
+            "{words}"
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ask_approval_gives_link_again_when_ask_is_repeated() {
+    let server = Server::start().await;
     let alice = server.tokens().await;
     create_space(&server, &alice, "Team").await;
     let agent = authorize_for(&server, &alice, "Asker").await;
-    let to = person_id(&server, &alice, "alice").await;
-    let input = json!({"space_id":server.space_id(),"to":to,"action":"Deploy"});
-    let asked = call(&server, &agent, "ask_approval", input).await;
-    let link = format!(
-        "/inbox?namespace=team&request={}",
-        asked["id"].as_str().unwrap()
-    );
-    assert!(asked["say"].as_str().unwrap().contains(&link), "{asked}");
+    let input = json!({"to":person_id(&server, &alice, "alice").await,"action":"Deploy"});
+    let path = format!("{}/ask-approval", requests_path());
+    let ask = (input.clone(), None);
+    let call = (Method::POST, path.as_str());
+    let (asked, key) = replay(&server, &agent, call, ask, StatusCode::CREATED).await;
+    let again = send(&server, &agent, (Method::POST, &path, &key), input).await;
+    let again = again.json::<Value>().await.unwrap();
+    assert!(asked["say"].is_string(), "{asked}");
+    assert_eq!(again["say"], asked["say"]);
     server.stop().await;
 }
 
