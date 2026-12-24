@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig } from "@playwright/test";
 
 import { ensureReactServerCondition } from "./src/config";
 import type { TargetOptions } from "./src/fixtures";
@@ -23,7 +23,6 @@ export default defineConfig<object, TargetOptions>({
       name: "chrome",
       testDir: fileURLToPath(new URL("src/previews", import.meta.url)),
       use: {
-        ...devices["Desktop Chrome"],
         channel: "chrome",
         trace: "retain-on-failure",
         target: lorebayd,

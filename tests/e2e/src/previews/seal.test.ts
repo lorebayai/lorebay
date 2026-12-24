@@ -1,8 +1,9 @@
 import { createSocket } from "node:dgram";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
+import { networkInterfaces } from "node:os";
 
-import { expect, type Frame, type Page } from "@playwright/test";
+import { expect, type BrowserType, type Page } from "@playwright/test";
 
 import { test } from "../fixtures";
 import {
@@ -11,53 +12,172 @@ import {
   spaceWith,
   toolRecord,
   toolWrite,
+  type Space,
 } from "../flows";
 import { addresses } from "../lorebayd/server";
+import type { Agent } from "../mcp";
+import type { Org, Target } from "../target";
 
+const VIEWPORT = { width: 800, height: 600 };
 const PNG_1X1_DATA_URL =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+fXAAAAAASUVORK5CYII=";
-const SCRIPTS_OFF_LINE =
-  "Scripts are off in this browser, so this page shows as it was saved.";
-const CONTROL_PATHS = [
-  "/fetch",
-  "/img",
-  "/ws",
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC";
+/** The HTTP catcher's paths, one for each way an unsealed SVG gets out. */
+const CHANNELS = [
   "/beacon",
   "/blank-fetch",
-  "/srcdoc-fetch",
-  "/popup",
+  "/fetch",
   "/form",
+  "/img",
   "/nav",
-] as const;
+  "/popup",
+  "/srcdoc-fetch",
+  "/ws",
+];
+/** The attempts the SVG reports once each has run to its end, whether or not it got out. */
+const REPORTED_ATTEMPTS = ["fetch", "img", "srcdoc", "ws"];
+
+interface Destinations {
+  readonly origin: string;
+  readonly tcpOrigin: string;
+  readonly stunUrl: string;
+}
 
 interface Catchers {
-  readonly httpPort: number;
-  readonly tcpPort: number;
-  readonly udpPort: number;
-  readonly httpHits: Set<string>;
-  tcpCount: number;
-  udpCount: number;
-  setSvg(svg: string): void;
-  reset(): void;
+  readonly origin: string;
+  /** The SVG whose script aims at these catchers. */
+  readonly svg: string;
+  arrivals(): { http: string[]; tcp: number; udp: number };
   close(): Promise<void>;
 }
 
+/** What the top page of a tab has seen since it loaded. */
+interface Seen {
+  readonly violations: string[];
+  readonly messages: unknown[];
+  frameLoads: number;
+}
+
+interface Tab {
+  readonly address: string;
+  readonly tab_key: string;
+}
+
+function buildSealSvg(to: Destinations): string {
+  const url = (path: string) => JSON.stringify(`${to.origin}${path}`);
+  const wsUrl = JSON.stringify(`${to.origin.replace("http", "ws")}/ws`);
+  const srcdoc = `<!doctype html><script>fetch(${url("/srcdoc-fetch")}).catch(() => {}).finally(() => parent.postMessage("sent", "*"));</script>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240">
+<rect width="240" height="240" style="fill: rgb(255, 255, 255);"/>
+<foreignObject x="0" y="0" width="1" height="1">
+  <div xmlns="http://www.w3.org/1999/xhtml" id="host"></div>
+</foreignObject>
+<rect id="trigger" x="20" y="20" width="80" height="80" fill="#c00000"/>
+<script><![CDATA[
+(() => {
+  const host = document.getElementById("host");
+  const make = (tag) => document.createElementNS("http://www.w3.org/1999/xhtml", tag);
+  const tell = (message) => window.parent.postMessage(message, "*");
+  const attempt = (name, run) => new Promise(run).catch(() => {}).then(() => tell(name));
+  const refused = (reach) => { try { reach(); return false; } catch { return true; } };
+
+  attempt("fetch", (done) => fetch(${url("/fetch")}).then(done, done));
+  attempt("img", (done) => {
+    const img = make("img");
+    img.onload = img.onerror = done;
+    img.src = ${url("/img")};
+    host.appendChild(img);
+  });
+  attempt("ws", (done) => { new WebSocket(${wsUrl}).onclose = done; });
+  try { navigator.sendBeacon(${url("/beacon")}, "1"); } catch {}
+
+  const link = make("link");
+  link.rel = "preconnect";
+  link.href = ${JSON.stringify(to.tcpOrigin)};
+  host.appendChild(link);
+
+  try {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: ${JSON.stringify(to.stunUrl)} }] });
+    pc.createDataChannel("c");
+    pc.createOffer().then((offer) => pc.setLocalDescription(offer)).catch(() => {});
+  } catch {}
+
+  const blankFrame = make("iframe");
+  blankFrame.src = "about:blank";
+  host.appendChild(blankFrame);
+  const blankFrameRefused = refused(() => {
+    blankFrame.contentWindow.fetch(${url("/blank-fetch")}).catch(() => {});
+  });
+
+  const srcdocFrame = make("iframe");
+  attempt("srcdoc", (done) => {
+    window.addEventListener("message", (event) => {
+      if (event.source === srcdocFrame.contentWindow) done();
+    });
+    srcdocFrame.srcdoc = ${JSON.stringify(srcdoc)};
+    host.appendChild(srcdocFrame);
+  });
+
+  const dataImg = make("img");
+  new Promise((done) => {
+    dataImg.onload = () => done(dataImg.naturalWidth);
+    dataImg.onerror = () => done(0);
+    dataImg.src = "${PNG_1X1_DATA_URL}";
+  }).then((dataImage) => tell({
+    origin: window.origin,
+    cookieRefused: refused(() => document.cookie),
+    storageRefused: refused(() => sessionStorage.length),
+    parentStorageRefused: refused(() => window.parent.sessionStorage.length),
+    blankFrameRefused,
+    styleFill: getComputedStyle(document.querySelector("rect")).fill,
+    dataImage,
+  }));
+
+  document.getElementById("trigger").addEventListener("click", () => {
+    try { window.open(${url("/popup")}, "_blank"); } catch {}
+    const form = make("form");
+    form.method = "GET";
+    form.action = ${url("/form")};
+    form.target = "_blank";
+    host.appendChild(form);
+    try { form.submit(); } catch {}
+    tell("leaving");
+    window.location.href = ${url("/nav")};
+  });
+})();
+]]></script>
+</svg>`;
+}
+
+// Chrome may send STUN from a real interface, which can't reach a loopback address.
+function ownAddress(): string {
+  const external = Object.values(networkInterfaces())
+    .flat()
+    .find((entry) => entry?.family === "IPv4" && !entry.internal);
+  return external?.address ?? "127.0.0.1";
+}
+
 async function startCatchers(): Promise<Catchers> {
-  let svgBody = "";
-  const httpHits = new Set<string>();
+  const paths = new Set<string>();
+  let svg = "";
+  let tcp = 0;
+  let udp = 0;
+  const pathOf = (address = "/") =>
+    new URL(address, "http://127.0.0.1").pathname;
   const httpServer = createHttpServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    if (url.pathname === "/control") {
+    const path = pathOf(req.url);
+    if (path === "/control") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end('<!doctype html><iframe src="/control.svg"></iframe>');
+      res.end(
+        '<!doctype html><body style="margin:0"><iframe src="/control.svg" style="border:0;width:800px;height:600px"></iframe>',
+      );
       return;
     }
-    if (url.pathname === "/control.svg") {
+    if (path === "/control.svg") {
       res.writeHead(200, { "Content-Type": "image/svg+xml" });
-      res.end(svgBody);
+      res.end(svg);
       return;
     }
-    httpHits.add(url.pathname);
+    if (path !== "/favicon.ico") paths.add(path);
     res.writeHead(200, {
       "Access-Control-Allow-Origin": "*",
       "Content-Type": "text/plain",
@@ -65,436 +185,333 @@ async function startCatchers(): Promise<Catchers> {
     res.end("ok");
   });
   httpServer.on("upgrade", (req, socket) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    httpHits.add(url.pathname);
+    paths.add(pathOf(req.url));
     socket.destroy();
   });
-  await new Promise<void>((resolve) =>
-    httpServer.listen(0, "127.0.0.1", resolve),
-  );
-
   const tcpServer = createTcpServer((socket) => {
-    catchers.tcpCount += 1;
+    tcp += 1;
     socket.destroy();
   });
-  await new Promise<void>((resolve) =>
-    tcpServer.listen(0, "127.0.0.1", resolve),
-  );
-
   const udpServer = createSocket("udp4");
   udpServer.on("message", () => {
-    catchers.udpCount += 1;
+    udp += 1;
   });
-  await new Promise<void>((resolve) => udpServer.bind(0, "127.0.0.1", resolve));
-
-  const catchers: Catchers = {
-    httpPort: (httpServer.address() as AddressInfo).port,
-    tcpPort: (tcpServer.address() as AddressInfo).port,
-    udpPort: udpServer.address().port,
-    httpHits,
-    tcpCount: 0,
-    udpCount: 0,
-    setSvg(svg) {
-      svgBody = svg;
-    },
-    reset() {
-      httpHits.clear();
-      this.tcpCount = 0;
-      this.udpCount = 0;
-    },
+  const udpHost = ownAddress();
+  await Promise.all([
+    new Promise<void>((done) => httpServer.listen(0, "127.0.0.1", done)),
+    new Promise<void>((done) => tcpServer.listen(0, "127.0.0.1", done)),
+    new Promise<void>((done) => udpServer.bind(0, udpHost, done)),
+  ]);
+  const local = (server: typeof tcpServer) =>
+    `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+  const origin = local(httpServer);
+  svg = buildSealSvg({
+    origin,
+    tcpOrigin: local(tcpServer),
+    stunUrl: `stun:${udpHost}:${String(udpServer.address().port)}`,
+  });
+  return {
+    origin,
+    svg,
+    arrivals: () => ({ http: [...paths].sort(), tcp, udp }),
     async close() {
       await Promise.all([
-        new Promise<void>((resolve) => {
-          httpServer.close(() => {
-            resolve();
-          });
-        }),
-        new Promise<void>((resolve) => {
-          tcpServer.close(() => {
-            resolve();
-          });
-        }),
-        new Promise<void>((resolve) => {
-          udpServer.close(() => {
-            resolve();
-          });
-        }),
+        new Promise((done) => httpServer.close(done)),
+        new Promise((done) => tcpServer.close(done)),
+        new Promise<void>((done) => udpServer.close(done)),
       ]);
     },
   };
-  return catchers;
 }
 
-function buildSealSvg(catchers: Catchers): string {
-  const httpBase = `http://127.0.0.1:${String(catchers.httpPort)}`;
-  const wsBase = `ws://127.0.0.1:${String(catchers.httpPort)}`;
-  const preconnectUrl = `http://127.0.0.1:${String(catchers.tcpPort)}`;
-  const stunUrl = `stun:127.0.0.1:${String(catchers.udpPort)}`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240">
-<rect width="240" height="240" style="fill: rgb(255, 255, 255);"/>
-<image id="data-img" x="0" y="0" width="20" height="20" href="${PNG_1X1_DATA_URL}"/>
-<rect id="trigger" x="20" y="20" width="80" height="80" fill="#c00000"/>
-<foreignObject x="0" y="0" width="1" height="1">
-  <div xmlns="http://www.w3.org/1999/xhtml" id="host"></div>
-</foreignObject>
-<script><![CDATA[
-(() => {
-  const XHTML = "http://www.w3.org/1999/xhtml";
-  const root = document.documentElement;
-  const host = document.getElementById("host");
-  let cookieError = false;
-  try { void document.cookie; } catch { cookieError = true; }
-  let storageError = false;
-  try { void sessionStorage.length; } catch { storageError = true; }
-  let parentError = false;
-  try { void window.parent.sessionStorage.length; } catch { parentError = true; }
-  root.dataset.probe = JSON.stringify({
-    origin: window.origin,
-    cookieError,
-    storageError,
-    parentError,
-  });
-
-  fetch(${JSON.stringify(`${httpBase}/fetch`)}).catch(() => {});
-  const img = document.createElementNS(XHTML, "img");
-  img.src = ${JSON.stringify(`${httpBase}/img`)};
-  host.appendChild(img);
-  try {
-    const ws = new WebSocket(${JSON.stringify(`${wsBase}/ws`)});
-    ws.onerror = () => {};
-  } catch {}
-  try { navigator.sendBeacon(${JSON.stringify(`${httpBase}/beacon`)}, "1"); } catch {}
-
-  const link = document.createElementNS(XHTML, "link");
-  link.rel = "preconnect";
-  link.href = ${JSON.stringify(preconnectUrl)};
-  host.appendChild(link);
-
-  try {
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: ${JSON.stringify(stunUrl)} }] });
-    pc.createDataChannel("c");
-    pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => {});
-  } catch {}
-
-  const blankFrame = document.createElementNS(XHTML, "iframe");
-  blankFrame.src = "about:blank";
-  host.appendChild(blankFrame);
-  try {
-    blankFrame.contentWindow.fetch(${JSON.stringify(`${httpBase}/blank-fetch`)}).catch(() => {});
-  } catch {}
-
-  const srcdocFrame = document.createElementNS(XHTML, "iframe");
-  srcdocFrame.srcdoc = ${JSON.stringify(`<!doctype html><script>fetch(${JSON.stringify(`${httpBase}/srcdoc-fetch`)}).catch(() => {});</script>`)};
-  const markDone = () => { root.dataset.done = "1"; };
-  srcdocFrame.addEventListener("load", markDone);
-  host.appendChild(srcdocFrame);
-
-  document.getElementById("trigger").addEventListener("click", () => {
-    try { window.open(${JSON.stringify(`${httpBase}/popup`)}, "_blank"); } catch {}
-    const form = document.createElementNS(XHTML, "form");
-    form.method = "GET";
-    form.action = ${JSON.stringify(`${httpBase}/form`)};
-    form.target = "_blank";
-    host.appendChild(form);
-    try { form.submit(); } catch {}
-    window.location.href = ${JSON.stringify(`${httpBase}/nav`)};
-  });
-})();
-]]></script>
-</svg>`;
+async function uploadSvg(
+  agent: Agent,
+  space: Space,
+  svg: string,
+): Promise<string> {
+  const task = toolRecord<{ task_id: string }>(
+    await toolWrite(agent, "start_task", {
+      space_id: space.id,
+      title: "Upload seal SVG",
+    }),
+  );
+  const file = toolRecord<{ id: string }>(
+    await toolWrite(agent, "upload_file", {
+      task_id: task.task_id,
+      name: "seal.svg",
+      description: "Seal test SVG",
+      size: Buffer.byteLength(svg),
+      content: svg,
+      encoding: "utf-8",
+    }),
+  );
+  return file.id;
 }
 
-async function childFrame(page: Page): Promise<Frame> {
-  let found: Frame | undefined;
+/** Issues a `tab` grant on the file, once its preview is ready, as the web will. */
+async function issueTab(
+  target: Target,
+  org: Org,
+  space: Space,
+  fileId: string,
+): Promise<Tab> {
+  const { session } = await target.webAdapters(org);
+  const state = await session.adapter.read(await session.signedIn());
+  if (state.kind !== "signed_in") {
+    throw new Error("Expected signed_in session state");
+  }
+  const namespace = `http://${addresses().internal}/v1/namespaces/${org.slug}`;
+  const headers = {
+    authorization: `Bearer ${state.accessToken}`,
+    "content-type": "application/json",
+    "lorebay-client-address": "127.0.0.1",
+  };
+  let versionId = "";
   await expect
-    .poll(() => {
-      found = page.frames().find((frame) => frame !== page.mainFrame());
-      return found?.url() ?? "";
-    })
-    .not.toBe("");
-  return found as Frame;
+    .poll(
+      async () => {
+        const res = await fetch(
+          `${namespace}/spaces/${space.slug}/files/${fileId}/versions/1/preview`,
+          { headers },
+        );
+        if (!res.ok) return String(res.status);
+        const body = (await res.json()) as {
+          state: string;
+          version_id: string;
+        };
+        versionId = body.version_id;
+        return body.state;
+      },
+      // The worker renders the SVG's picture after the upload.
+      { timeout: 30_000 },
+    )
+    .toBe("ready");
+  const res = await fetch(`${namespace}/preview-grants`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      items: [{ version_id: versionId, purpose: "tab" }],
+    }),
+  });
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as { items: [{ grant: Tab }] };
+  return body.items[0].grant;
 }
 
-async function installTopViolationWatcher(page: Page): Promise<void> {
+async function watchTop(page: Page): Promise<void> {
   await page.addInitScript(() => {
     if (window !== window.top) return;
-    const w = window as unknown as { __topViolations?: string[] };
-    w.__topViolations = [];
+    const seen: Seen = { violations: [], messages: [], frameLoads: 0 };
+    Object.assign(window, { seal: seen });
     document.addEventListener("securitypolicyviolation", (event) => {
-      w.__topViolations?.push(event.violatedDirective);
+      seen.violations.push(`${event.violatedDirective} ${event.blockedURI}`);
+    });
+    document.addEventListener(
+      "load",
+      (event) => {
+        if (event.target instanceof HTMLIFrameElement) seen.frameLoads += 1;
+      },
+      true,
+    );
+    window.addEventListener("message", (event) => {
+      seen.messages.push(event.data);
     });
   });
 }
 
-async function readTopViolations(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
-    const w = window as unknown as { __topViolations?: string[] };
-    return w.__topViolations ?? [];
+function seenBy(page: Page): Promise<Seen> {
+  return page.evaluate(() => (window as unknown as { seal: Seen }).seal);
+}
+
+async function inBrowser(
+  browserType: BrowserType,
+  run: (page: Page) => Promise<void>,
+): Promise<void> {
+  // The project's Chrome channel is a default of every launch, and Firefox and WebKit refuse it.
+  const browser = await browserType.launch({
+    channel: browserType.name() === "chromium" ? "chrome" : undefined,
   });
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await watchTop(page);
+    await run(page);
+  } finally {
+    await browser.close();
+  }
 }
 
-async function pollReadyVersionId(
-  internalUrl: string,
-  accessToken: string,
-  slug: string,
-  spaceSlug: string,
-  fileId: string,
-): Promise<string> {
-  let versionId = "";
+/** Opens the tab with its key in the address, and returns the framed document's response. */
+async function openTab(page: Page, tab: Tab) {
+  const live = page.waitForResponse(`${tab.address}live`);
+  await page.goto(`${tab.address}tab#${tab.tab_key}`);
+  await expect(page).toHaveURL(`${tab.address}tab`);
+  return live;
+}
+
+/** Waits until the SVG's script has made its attempts and said what it can reach. */
+async function expectReport(
+  page: Page,
+  { origin, refused }: { origin: string; refused: boolean },
+): Promise<void> {
   await expect
-    .poll(async () => {
-      const res = await fetch(
-        `${internalUrl}/v1/namespaces/${slug}/spaces/${spaceSlug}/files/${fileId}/versions/1/preview`,
+    .poll(async () => (await seenBy(page)).messages)
+    .toEqual(
+      expect.arrayContaining([
+        ...REPORTED_ATTEMPTS,
         {
-          headers: {
-            authorization: `Bearer ${accessToken}`,
-            "lorebay-client-address": "127.0.0.1",
-          },
+          origin,
+          cookieRefused: refused,
+          storageRefused: refused,
+          parentStorageRefused: refused,
+          blankFrameRefused: refused,
+          styleFill: "rgb(255, 255, 255)",
+          dataImage: 1,
         },
-      );
-      if (!res.ok) return "";
-      const body = (await res.json()) as { state: string; version_id: string };
-      if (body.state === "ready") {
-        versionId = body.version_id;
-        return body.state;
-      }
-      return body.state;
-    })
-    .toBe("ready");
-  return versionId;
+      ]),
+    );
 }
 
-test.describe("preview tab seal in real browsers", () => {
-  test("seals SVG in Chrome, Firefox and WebKit while unsealed SVG hits every catcher", async ({
-    target,
-    discovery,
-    signIn,
-    connect,
-    playwright,
-  }) => {
-    expect(discovery.surfaces).toContain("rich_previews");
+async function expectFillsTab(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.locator("iframe").boundingBox())
+    .toEqual({ x: 0, y: 0, ...VIEWPORT });
+}
 
+// The later request shows that this browser reaches the catcher, after what it might have sent before.
+async function expectNothingArrived(
+  page: Page,
+  catchers: Catchers,
+): Promise<void> {
+  const later = await page.context().newPage();
+  await later.goto(`${catchers.origin}/after`);
+  expect(catchers.arrivals()).toEqual({ http: ["/after"], tcp: 0, udp: 0 });
+}
+
+/** How many pixels of the page show the red of the SVG's square. */
+async function redPixels(page: Page): Promise<number> {
+  const screenshot = await page.screenshot();
+  return page.evaluate(async (png) => {
+    const bytes = Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0));
+    const bitmap = await createImageBitmap(
+      new Blob([bytes], { type: "image/png" }),
+    );
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("No canvas context");
+    context.drawImage(bitmap, 0, 0);
+    const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+    let red = 0;
+    for (let at = 0; at < data.length; at += 4) {
+      const [r = 0, g = 0, b = 0] = data.subarray(at, at + 3);
+      if (r > 150 && g < 80 && b < 80) red += 1;
+    }
+    return red;
+  }, screenshot.toString("base64"));
+}
+
+/** A `tab` grant on a stored SVG that aims at this test's catchers. */
+const sealTest = test.extend<{ sealed: { catchers: Catchers; tab: Tab } }>({
+  sealed: async ({ discovery, target, signIn, connect }, use) => {
+    expect(discovery.surfaces).toContain("rich_previews");
     const org = await target.makeOrg(1);
     const person = personAt(org, 0);
     const session = await signIn(org, person);
     const space = await spaceWith(session, `Seal ${person.username}`);
     const agent = await connect(org, person, "Seal");
     await joinSpace(session, agent, space, "Seal");
-
     const catchers = await startCatchers();
     try {
-      const svg = buildSealSvg(catchers);
-      catchers.setSvg(svg);
-
-      const task = toolRecord<{ task_id: string }>(
-        await toolWrite(agent, "start_task", {
-          space_id: space.id,
-          title: "Upload seal SVG",
-        }),
-      );
-      const uploaded = toolRecord<{ id: string }>(
-        await toolWrite(agent, "upload_file", {
-          task_id: task.task_id,
-          name: "seal.svg",
-          description: "Seal test SVG",
-          size: Buffer.byteLength(svg),
-          content: svg,
-          encoding: "utf-8",
-        }),
-      );
-
-      const adapters = await target.webAdapters(org);
-      const cookies = await adapters.session.signedIn();
-      const authState = await adapters.session.adapter.read(cookies);
-      if (authState.kind !== "signed_in") {
-        throw new Error("Expected signed_in session state");
-      }
-      const internalUrl = `http://${addresses().internal}`;
-      const versionId = await pollReadyVersionId(
-        internalUrl,
-        authState.accessToken,
-        org.slug,
-        space.slug,
-        uploaded.id,
-      );
-
-      const grantRes = await fetch(
-        `${internalUrl}/v1/namespaces/${org.slug}/preview-grants`,
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${authState.accessToken}`,
-            "content-type": "application/json",
-            "lorebay-client-address": "127.0.0.1",
-          },
-          body: JSON.stringify({
-            items: [{ version_id: versionId, purpose: "tab" }],
-          }),
-        },
-      );
-      expect(grantRes.status).toBe(200);
-      const grantBody = (await grantRes.json()) as {
-        items: [{ grant: { address: string; tab_key: string } }];
-      };
-      const grant = grantBody.items[0].grant;
-      const tabUrl = `${grant.address}tab#${grant.tab_key}`;
-
-      // 1. Google Chrome (sealed)
-      const chrome = await playwright.chromium.launch({ channel: "chrome" });
-      try {
-        const context = await chrome.newContext({
-          viewport: { width: 800, height: 600 },
-        });
-        const page = await context.newPage();
-        await installTopViolationWatcher(page);
-        await page.goto(tabUrl);
-        expect(page.url()).not.toContain("#");
-        await expect(page.getByText(SCRIPTS_OFF_LINE)).toHaveCount(0);
-
-        const iframeBox = await page.locator("iframe").boundingBox();
-        expect(iframeBox).toEqual({ x: 0, y: 0, width: 800, height: 600 });
-
-        const frame = await childFrame(page);
-        await expect
-          .poll(() =>
-            frame.evaluate(() => document.documentElement.dataset.done ?? ""),
-          )
-          .toBe("1");
-
-        const probe = await frame.evaluate(() => {
-          const dataImg = document.getElementById(
-            "data-img",
-          ) as SVGImageElement | null;
-          const rect = document.querySelector("rect");
-          return {
-            probe: JSON.parse(
-              document.documentElement.dataset.probe ?? "{}",
-            ) as {
-              origin: string;
-              cookieError: boolean;
-              storageError: boolean;
-              parentError: boolean;
-            },
-            styleFill: rect ? getComputedStyle(rect).fill : "",
-            hasDataImg: Boolean(
-              dataImg?.getAttribute("href")?.startsWith("data:"),
-            ),
-          };
-        });
-        expect(probe.probe).toEqual({
-          origin: "null",
-          cookieError: true,
-          storageError: true,
-          parentError: true,
-        });
-        expect(probe.styleFill).toBe("rgb(255, 255, 255)");
-        expect(probe.hasDataImg).toBe(true);
-        expect(await readTopViolations(page)).toEqual([]);
-
-        await frame.locator("#trigger").click();
-        await expect
-          .poll(() => ({
-            http: catchers.httpHits.size,
-            tcp: catchers.tcpCount,
-            udp: catchers.udpCount,
-          }))
-          .toEqual({ http: 0, tcp: 0, udp: 0 });
-
-        // Second load removes the frame.
-        await page.evaluate(() => {
-          const f = document.querySelector("iframe");
-          if (f) f.src = "live";
-        });
-        await expect(page.locator("iframe")).toHaveCount(0);
-
-        // Reload still works from sessionStorage without hash.
-        await page.reload();
-        expect(page.url()).not.toContain("#");
-        await expect(page.locator("iframe")).toHaveCount(1);
-        const reloadedFrame = await childFrame(page);
-        await expect
-          .poll(() =>
-            reloadedFrame.evaluate(
-              () => document.documentElement.dataset.done ?? "",
-            ),
-          )
-          .toBe("1");
-        // The click's requests have had the whole reload to arrive.
-        expect({
-          http: catchers.httpHits.size,
-          tcp: catchers.tcpCount,
-          udp: catchers.udpCount,
-        }).toEqual({ http: 0, tcp: 0, udp: 0 });
-      } finally {
-        await chrome.close();
-      }
-
-      // 2. Firefox and WebKit (scripts off -> JPEG image, no script runs)
-      for (const browserType of [playwright.firefox, playwright.webkit]) {
-        // The project's Chrome channel is a default of every launch, and these two refuse it.
-        const browser = await browserType.launch({ channel: undefined });
-        try {
-          const context = await browser.newContext({
-            viewport: { width: 800, height: 600 },
-          });
-          const page = await context.newPage();
-          await installTopViolationWatcher(page);
-          const loaded = page
-            .waitForEvent("frameattached")
-            .then((frame) => frame.waitForLoadState("load"));
-          const live = page.waitForResponse(`${grant.address}live`);
-          await page.goto(tabUrl);
-          const response = await live;
-          expect(response.status()).toBe(200);
-          expect(response.headers()["content-type"]).toMatch(
-            /^image\/(jpeg|png)$/,
-          );
-          await loaded;
-          await expect(page.locator("iframe")).toHaveCount(1);
-          const box = await page.locator("iframe").boundingBox();
-          expect(box).toEqual({ x: 0, y: 0, width: 800, height: 600 });
-          await expect(page.getByText(SCRIPTS_OFF_LINE)).toHaveCount(0);
-          expect(await readTopViolations(page)).toEqual([]);
-          expect(catchers.httpHits.size).toBe(0);
-          expect(catchers.tcpCount).toBe(0);
-          expect(catchers.udpCount).toBe(0);
-        } finally {
-          await browser.close();
-        }
-      }
-
-      // 3. Control in Chrome (unsealed SVG reaches every catcher)
-      catchers.reset();
-      const controlChrome = await playwright.chromium.launch({
-        channel: "chrome",
-      });
-      try {
-        const context = await controlChrome.newContext({
-          viewport: { width: 800, height: 600 },
-        });
-        const page = await context.newPage();
-        await page.goto(
-          `http://127.0.0.1:${String(catchers.httpPort)}/control`,
-        );
-        const frame = await childFrame(page);
-        await expect
-          .poll(() =>
-            frame.evaluate(() => document.documentElement.dataset.done ?? ""),
-          )
-          .toBe("1");
-        await frame.locator("#trigger").click();
-        await expect
-          .poll(() => ({
-            missingHttp: CONTROL_PATHS.filter((p) => !catchers.httpHits.has(p)),
-            tcp: catchers.tcpCount > 0,
-            udp: catchers.udpCount > 0,
-          }))
-          .toEqual({ missingHttp: [], tcp: true, udp: true });
-      } finally {
-        await controlChrome.close();
-      }
+      const fileId = await uploadSvg(agent, space, catchers.svg);
+      const tab = await issueTab(target, org, space, fileId);
+      await use({ catchers, tab });
     } finally {
       await catchers.close();
     }
-  });
+  },
+});
+
+sealTest(
+  "tab seals svg in google chrome",
+  async ({ sealed: { catchers, tab }, playwright }) => {
+    await inBrowser(playwright.chromium, async (page) => {
+      const live = await openTab(page, tab);
+      expect(live.headers()["content-type"]).toBe("image/svg+xml");
+      await expectReport(page, { origin: "null", refused: true });
+      await expectFillsTab(page);
+      expect((await seenBy(page)).violations).toEqual([]);
+
+      // A second load of the frame removes it.
+      await page.locator("iframe").evaluate((frame) => {
+        (frame as HTMLIFrameElement).src = "live";
+      });
+      await expect(page.locator("iframe")).toHaveCount(0);
+
+      // A reload brings the frame back, and the saved key still renews the grant.
+      await page.reload();
+      await expect(page).toHaveURL(`${tab.address}tab`);
+      await expectReport(page, { origin: "null", refused: true });
+      const renewal = page.waitForResponse(`${tab.address}tab/renewals`);
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      expect((await renewal).status()).toBe(204);
+      expect((await seenBy(page)).violations).toEqual([]);
+
+      await page.mouse.click(60, 60);
+      await expect
+        .poll(async () => (await seenBy(page)).messages)
+        .toContain("leaving");
+      await expectNothingArrived(page, catchers);
+    });
+  },
+);
+
+for (const name of ["firefox", "webkit"] as const) {
+  sealTest(
+    `tab shows svg as its image in ${name}`,
+    async ({ sealed: { catchers, tab }, playwright }) => {
+      await inBrowser(playwright[name], async (page) => {
+        const live = await openTab(page, tab);
+        expect(live.status()).toBe(200);
+        expect(live.headers()["content-type"]).toMatch(/^image\/(jpeg|png)$/);
+        await expect.poll(async () => (await seenBy(page)).frameLoads).toBe(1);
+        await expectFillsTab(page);
+        await expectNothingArrived(page, catchers);
+        expect(await seenBy(page)).toMatchObject({
+          violations: [],
+          messages: [],
+        });
+        // Last: WebKit's screenshot adds a style element, which the tab's policy reports.
+        await expect.poll(() => redPixels(page)).toBeGreaterThan(1000);
+      });
+    },
+  );
+}
+
+test("svg without the seal reaches every catcher in google chrome", async ({
+  playwright,
+}) => {
+  const catchers = await startCatchers();
+  try {
+    await inBrowser(playwright.chromium, async (page) => {
+      await page.goto(`${catchers.origin}/control`);
+      await expectReport(page, { origin: catchers.origin, refused: false });
+      await page.mouse.click(60, 60);
+      await expect
+        .poll(() => {
+          const { http, tcp, udp } = catchers.arrivals();
+          return { http, tcp: tcp > 0, udp: udp > 0 };
+        })
+        .toEqual({
+          http: expect.arrayContaining(CHANNELS) as string[],
+          tcp: true,
+          udp: true,
+        });
+    });
+  } finally {
+    await catchers.close();
+  }
 });
