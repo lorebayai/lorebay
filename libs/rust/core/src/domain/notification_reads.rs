@@ -317,8 +317,8 @@ pub async fn read_notifications_in(
 }
 
 const MEMBER_ACTIVE_STATE: &str = "active";
-const READ_BATCH: usize = 500;
-const TOMBSTONE_BATCH: usize = READ_BATCH / 2;
+pub(super) const READ_BATCH: usize = 500;
+pub(super) const TOMBSTONE_BATCH: usize = READ_BATCH / 2;
 
 type IdPair = (Uuid, Uuid);
 type IdTriple = (Uuid, Uuid, Uuid);

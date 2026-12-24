@@ -55,8 +55,11 @@ impl TypeHandler for Outcome {
             fields.insert(PROPOSAL_KEY.into(), json!(key));
             fields.insert(TITLE_ID.into(), event.metadata.get("decision")?.clone());
         } else {
-            let key = moments::record_key(event, moments::KNOWLEDGE_RECORD)?;
-            fields.insert(ENTRY_KEY.into(), json!(key));
+            // An approval's event carries no entry key: its notice names the entry by title alone.
+            if *self == Self::OutOfDate {
+                let key = moments::record_key(event, moments::KNOWLEDGE_RECORD)?;
+                fields.insert(ENTRY_KEY.into(), json!(key));
+            }
             fields.insert(TITLE_ID.into(), json!(record.id));
         }
         if *self == Self::Approved {
@@ -84,9 +87,11 @@ impl TypeHandler for Outcome {
         let space = context
             .name(Some(space_id))
             .unwrap_or("a space you were in");
-        let title = context
-            .name(fields.uuid(TITLE_ID))
-            .or_else(|| fields.text(ENTRY_KEY));
+        let key = match self {
+            Self::OutOfDate => Some(fields.text(ENTRY_KEY)?),
+            Self::Approved | Self::Declined => None,
+        };
+        let title = context.name(fields.uuid(TITLE_ID)).or(key);
         let to = title.map_or_else(String::new, |title| format!(" to {title}"));
         let actor = context
             .name(fields.optional_uuid(ACTOR_PERSON_ID)?)
@@ -129,7 +134,7 @@ impl Outcome {
                 (title, format!("/knowledge/{path}"), format!("Open {title}"))
             }
             (None, None) => (
-                fields.text(ENTRY_KEY)?,
+                fields.text(ENTRY_KEY).unwrap_or("Knowledge"),
                 "/knowledge".into(),
                 "Open Knowledge".into(),
             ),

@@ -155,10 +155,6 @@ fn record_approval(
         );
     }
     name_proposer(&mut metadata, caller, (proposer, parent));
-    // The notice is dropped without the entry's key.
-    if let Some(record) = &mut refs.record {
-        record.key = Some(format_key(KeyKind::Knowledge, entry.number));
-    }
     write.record_kind_metadata(
         operation,
         KNOWLEDGE_APPROVED,

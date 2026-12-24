@@ -260,14 +260,16 @@ fn event_recipients(
     Ok(recipients)
 }
 
-/// The person who is not told because they did this themselves; security notices still reach them.
+/// The person who is not told because they did this themselves. Security notices still reach them,
+/// and so does a request that now waits on them.
 fn own_action_of(event: &Event, notice: &NotificationType) -> Option<Uuid> {
-    let security = notice.class == NotificationClass::Security
-        || notice.update_kind == Some(UpdateKind::Security);
+    let still_told = notice.class == NotificationClass::Security
+        || notice.update_kind == Some(UpdateKind::Security)
+        || notice.key == WAITING_KEY;
     event
         .actor
         .as_ref()
-        .filter(|actor| actor.kind == ActorKind::Person && !security)
+        .filter(|actor| actor.kind == ActorKind::Person && !still_told)
         .map(|actor| actor.person_id)
 }
 

@@ -2026,6 +2026,22 @@ async fn assert_request_event_kinds(
     Ok(())
 }
 
+/// The proposer hears of each decision that was not theirs, and which agent proposed for them.
+fn proposer_facts(
+    event: &Event,
+    asker: &Caller,
+    expected: &mut Value,
+) -> anyhow::Result<Vec<Uuid>> {
+    if let Some(agent) = asker.agent_id() {
+        expected["agent"] = json!(agent);
+    }
+    let proposer = Uuid::parse_str(&asker.person_id)?;
+    let actor = event.actor.as_ref().map(|actor| actor.person_id);
+    Ok(Vec::from_iter(
+        (actor != Some(proposer)).then_some(proposer),
+    ))
+}
+
 fn assert_request_event_facts(
     events: &[Event],
     asker: &Caller,
@@ -2071,29 +2087,18 @@ fn assert_request_event_facts(
         if event.operation == "RejectPersonRequest" {
             expected["request"] = json!(event.refs.record.as_ref().unwrap().id);
         }
+        let recipients = match event.kind.as_str() {
+            "knowledge.approved" | "knowledge.declined" => {
+                proposer_facts(event, asker, &mut expected)?
+            }
+            _ => recipients,
+        };
         assert_eq!(
             serde_json::to_value(&event.metadata)?,
             expected,
             "{}",
             event.kind
         );
-        if let Some(agent) = asker.agent_id()
-            && matches!(
-                event.kind.as_str(),
-                "knowledge.approved" | "knowledge.declined"
-            )
-        {
-            expected["agent"] = json!(agent);
-        }
-        // The proposer hears of each decision that was not theirs.
-        let recipients = match event.kind.as_str() {
-            "knowledge.approved" | "knowledge.declined" => {
-                let proposer = Uuid::parse_str(&asker.person_id)?;
-                let actor = event.actor.as_ref().map(|actor| actor.person_id);
-                Vec::from_iter(Some(proposer).filter(|_| actor != Some(proposer)))
-            }
-            _ => recipients,
-        };
         assert_eq!(event.recipients, recipients, "{}", event.kind);
     }
     Ok(())

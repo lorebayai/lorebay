@@ -7,10 +7,9 @@ use uuid::Uuid;
 
 use super::DeclineReason;
 use super::knowledge::display_name_or_derived;
+use super::notification_reads::{READ_BATCH, TOMBSTONE_BATCH};
 use super::person_request_list::format_decline_reason;
 use crate::entity::{space_knowledge as entry, space_knowledge_proposal as proposal};
-
-const BATCH: usize = 500;
 
 /// What a proposal's notice is about, as its event names it.
 #[derive(Clone, Copy)]
@@ -93,7 +92,7 @@ async fn load_declined(
         })
         .unzip();
     let mut declined = HashMap::new();
-    for batch in requests.into_iter().collect::<Vec<_>>().chunks(BATCH) {
+    for batch in requests.into_iter().collect::<Vec<_>>().chunks(READ_BATCH) {
         let rows = proposal::Entity::find()
             .filter(proposal::Column::RequestId.is_in(batch.iter().copied()))
             .all(connection)
@@ -112,7 +111,7 @@ async fn load_entries(
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, Entry>, DbErr> {
     let mut entries = HashMap::new();
-    for batch in ids.chunks(BATCH) {
+    for batch in ids.chunks(TOMBSTONE_BATCH) {
         let scopes: Vec<_> = batch
             .iter()
             .map(|&id| Scope::builder().kind(ScopeKind::Record).id(id).build())
