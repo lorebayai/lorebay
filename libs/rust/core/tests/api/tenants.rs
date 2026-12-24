@@ -916,7 +916,7 @@ async fn setup_link_people(
     for _ in 0..2 {
         state
             .run_write(async |write| {
-                add_person_from_setup_link(write, &caller, details.clone(), offer, None).await
+                add_person_from_setup_link(write, &caller, details.clone(), offer).await
             })
             .await?;
         {

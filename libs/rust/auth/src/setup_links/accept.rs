@@ -546,7 +546,7 @@ async fn join_person(
         .person_id(person_id)
         .details(PersonDetails::new(username, name)?)
         .new_link_role(role)
-        .setup_offer(Some((offer, link.issued_by)))
+        .setup_offer(Some(offer))
         .caller(Some(&context.caller))
         .has_link(existing.is_some())
         .build();
