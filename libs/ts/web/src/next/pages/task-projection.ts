@@ -6,6 +6,7 @@ import type {
   TaskRequestDetail,
   TaskResult,
   TaskResultVersion,
+  TaskSummary,
 } from "../../api/tasks";
 import { noticeDate } from "../../tables/notice-change";
 import { ageText } from "../../views/spaces/requests/request";
@@ -87,9 +88,10 @@ export function canCancelTask(
 }
 
 /** A returned plan keeps the agent that let it go, which may act for someone else. */
-function taskAgent(task: TaskDetail) {
+export function taskAgent(task: TaskSummary) {
   return task.state === "planned" && task.planner_agent_name !== null
     ? {
+        id: task.planner_agent_id,
         name: task.planner_agent_name,
         harness: task.planner_agent_vendor?.name,
       }

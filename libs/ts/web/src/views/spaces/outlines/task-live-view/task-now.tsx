@@ -88,7 +88,7 @@ export function TaskNow({
 }: {
   scene: TaskLiveScene;
   chapter: TaskLiveChapter;
-  actor: (name: string, harness?: string) => RoadActor;
+  actor: (name: string) => RoadActor;
   open: OpenTaskRecord;
   onDetail: () => void;
   incoming: boolean;

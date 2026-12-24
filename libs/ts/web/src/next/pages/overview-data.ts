@@ -32,6 +32,7 @@ import {
 } from "./files-data";
 import { agePast, requestPage } from "./home-data";
 import { requestView } from "./inbox-projection";
+import { taskAgent } from "./task-projection";
 
 export type OverviewContext = {
   namespace: string;
@@ -133,14 +134,14 @@ function atWork(
   task: TaskSummary,
   context: OverviewContext,
 ): AtWorkNowRecord | undefined {
-  const id = task.agent_id ?? task.planner_agent_id;
-  const name = task.agent_name ?? task.planner_agent_name;
+  const { id, name, harness } = taskAgent(task);
   if (!id || !name) return undefined;
   const record = {
     id: task.key,
     space: context.space,
     agent: {
       ...agentMark(id, name),
+      harness,
       sponsor: { id: task.person_id, name: task.person },
     },
     age: age(context, task.last_activity_at),

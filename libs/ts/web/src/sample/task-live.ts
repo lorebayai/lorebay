@@ -603,7 +603,10 @@ const sources: Partial<Record<TaskLiveState, Scene>> = {
     ...waiting,
     requests: [{ ...primaryQuestion, answerer: "Miles Carter", chat: false }],
   },
-  two: { ...waiting, requests: [primaryQuestion, amountQuestion] },
+  two: {
+    ...waiting,
+    requests: [{ ...amountQuestion, asker: "Miles Carter" }, primaryQuestion],
+  },
   held: waiting,
   answered: waiting,
   "answer-race": waiting,

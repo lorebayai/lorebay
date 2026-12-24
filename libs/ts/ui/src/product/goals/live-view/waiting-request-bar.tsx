@@ -80,13 +80,18 @@ export function WaitingRequestBar({
           <span data-request-words="">{title}</span>
         </span>
       ) : (
-        !held && (
+        !held &&
+        (taskRequest && !actor.harness && !actor.tint ? (
+          <span role="img" aria-label={actor.name}>
+            <RecordMark actor={actor} />
+          </span>
+        ) : (
           <CanvasActorTile
             actor={actor}
             size={taskRequest ? 24 : 28}
             announce
           />
-        )
+        ))
       )}
       <div className={css.requestCopy}>
         {!quiet && <strong data-request-words="">{title}</strong>}

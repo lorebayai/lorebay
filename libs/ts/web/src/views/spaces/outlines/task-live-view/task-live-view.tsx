@@ -1467,7 +1467,7 @@ function ScopedTaskLive(
                 shelf={
                   <TaskShelf
                     scene={content}
-                    actor={actor(scene.agent, scene.harness)}
+                    actor={actor(scene.agent)}
                     open={open}
                   />
                 }

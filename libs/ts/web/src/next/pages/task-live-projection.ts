@@ -1,6 +1,6 @@
 import type { AvatarStackPerson } from "@lorebay/ui/avatar";
 
-import type { TaskDetail } from "../../api/tasks";
+import type { TaskDetail, TaskSummary } from "../../api/tasks";
 import { recordKey, type Outline, type Person } from "../../live/live-outline";
 import { noticeDate } from "../../tables/notice-change";
 import type {
@@ -16,6 +16,7 @@ import { operationVerb } from "./inbox-projection";
 import {
   age,
   projectTested,
+  taskAgent,
   taskFile,
   type TaskClock,
   type TaskReading,
@@ -211,24 +212,17 @@ interface Named {
   harness?: string;
 }
 
-function liveAgent(task: TaskDetail): Named {
-  if (task.agent_name)
-    return { name: task.agent_name, harness: task.agent_vendor?.name };
-  if (task.planner_agent_name)
-    return {
-      name: task.planner_agent_name,
-      harness: task.planner_agent_vendor?.name,
-    };
-  return { name: task.person };
+function liveAgent(task: TaskSummary): Named {
+  const { name, harness } = taskAgent(task);
+  return name ? { name, harness } : { name: task.person };
 }
 
-function requester(request: OutlineRequest, agent: Named): Named {
-  const { asker, requester_agent_name: name } = request;
-  if (!name) return agent;
-  return {
-    name,
-    harness: asker?.kind === "agent" ? asker.vendor?.name : undefined,
-  };
+export function requester(
+  { asker, requester_agent_name: name }: OutlineRequest,
+  agent: Named,
+): Named {
+  if (asker?.kind === "person") return { name: asker.name ?? "Former member" };
+  return name ? { name, harness: asker?.vendor?.name } : agent;
 }
 
 function record(
@@ -265,7 +259,7 @@ function record(
       return {
         ...base,
         kind: "answer",
-        ...(by !== null && actorOf({ name: by })),
+        ...actorOf({ name: by ?? "Former member" }),
         title: answer ?? asked,
         mark,
         detail:
@@ -496,6 +490,25 @@ function questions(
   });
 }
 
+/** The agents the page names; the view draws each as a tile, anyone else as a person. */
+export function namedAgents(
+  task: TaskDetail,
+  index: Outline | null,
+  body: Outline | null,
+) {
+  const requests = [
+    ...(index?.header?.waits ?? []),
+    ...[...(index?.objects ?? []), ...(body?.objects ?? [])].flatMap((row) =>
+      row.kind === "request" ? [row.record] : [],
+    ),
+  ];
+  return [
+    taskAgent(task).name,
+    ...(index?.header?.children ?? []).map((child) => taskAgent(child).name),
+    ...requests.map((request) => request.requester_agent_name),
+  ].flatMap((name) => name ?? []);
+}
+
 /** A result's review is decided on the task, not in the live view. */
 export function isReview({ words }: OutlineRequest) {
   return Boolean(words && "version" in words);
@@ -534,8 +547,7 @@ function children(
                 ? "Done"
                 : "Working",
     chapter: String(planned.get(child.task_id) ?? ""),
-    actor: child.agent_name ?? child.person,
-    harness: child.agent_name ? child.agent_vendor?.name : undefined,
+    ...actorOf(liveAgent(child)),
     waitingOn: child.waiting_request?.waits_on?.name,
     href: taskHref(child.key),
   }));

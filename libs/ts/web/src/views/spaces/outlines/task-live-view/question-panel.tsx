@@ -77,7 +77,6 @@ function ScopedQuestion({
     submittedVersion: question.version,
     kind: "Question",
     asker: question.asker,
-    askerHarness: question.askerHarness,
     age: question.age,
     minutes: 0,
     question: question.title,
