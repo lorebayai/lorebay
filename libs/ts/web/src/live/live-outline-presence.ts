@@ -4,8 +4,6 @@ import {
   type Person,
 } from "./live-outline";
 
-type Lookup = "ids" | "members";
-
 export function outlinePresence(
   read: ReturnType<typeof outlineClient>["people"],
   show: (people: readonly Person[]) => void,
@@ -13,37 +11,24 @@ export function outlinePresence(
 ) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let active: AbortController | undefined;
-  let pending: Lookup | undefined;
-  let resolved: Set<string> | undefined;
+  let pending = false;
 
   function clear(): Person[] {
     active?.abort();
     active = undefined;
-    pending = undefined;
-    resolved = undefined;
-    people = [];
-    return people;
+    pending = false;
+    return [];
   }
 
-  let people: Person[] = [];
-  async function refresh(lookup: Lookup) {
+  async function refresh() {
     if (timer === undefined) return;
-    if (pending !== "members") pending = lookup;
+    pending = !!active;
     if (active) return;
     const request = new AbortController();
     active = request;
-    const members = pending === "members" || !resolved;
-    pending = undefined;
     try {
-      const answer = await read(members, request.signal);
+      const { people } = await read(request.signal);
       request.signal.throwIfAborted();
-      const present = new Set(answer.people);
-      people = (answer.members ?? people).filter(({ id }) => present.has(id));
-      if (members) resolved = present;
-      else if ([...present].some((id) => !resolved?.has(id)))
-        pending = "members";
-      for (const id of resolved ?? [])
-        if (!present.has(id)) resolved?.delete(id);
       show(people);
     } catch (error) {
       if (!request.signal.aborted) {
@@ -53,7 +38,7 @@ export function outlinePresence(
     } finally {
       if (active === request) {
         active = undefined;
-        if (pending) void refresh(pending);
+        if (pending) void refresh();
       }
     }
   }
@@ -63,8 +48,8 @@ export function outlinePresence(
     refresh,
     watch() {
       if (timer !== undefined) return;
-      timer = setInterval(() => void refresh("ids"), 10_000);
-      void refresh("members");
+      timer = setInterval(() => void refresh(), 10_000);
+      void refresh();
     },
     stop() {
       clearInterval(timer);

@@ -9,7 +9,7 @@ import { frameAvailability } from "../../server/frame-counts";
 import { readNamespaces } from "../../server/namespace";
 import { requestLocale } from "../../server/request-locale";
 import { browserRead } from "./browser-read";
-import { emptyResponse, privateHeaders } from "./response";
+import { busyResponse, emptyResponse } from "./response";
 
 const querySchema = z.object({
   namespace: liveSlug,
@@ -38,11 +38,8 @@ async function search(
     );
   } catch (error) {
     if (!(error instanceof WebApiError)) throw error;
-    if (error.status === 503 || error.status === 429) {
-      const headers = new Headers(privateHeaders);
-      if (error.retryAfter) headers.set("Retry-After", error.retryAfter);
-      return new Response(null, { status: error.status, headers });
-    }
+    const busy = busyResponse(error);
+    if (busy) return busy;
     // A rename leaves the page's address behind while the viewer still belongs to the org.
     if (
       namespace_id &&

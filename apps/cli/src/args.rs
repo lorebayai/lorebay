@@ -1697,7 +1697,7 @@ pub(crate) struct Page {
 #[derive(Args, Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskFilters {
-    #[arg(long, help = "Filter by assigned person username")]
+    #[arg(long, help = "Filter by assigned person ID or username")]
     pub person: Option<String>,
     #[arg(long, help = "Filter by stable named agent ID")]
     pub agent: Option<String>,

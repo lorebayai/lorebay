@@ -8,6 +8,7 @@ use sea_orm::sea_query::{
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
     EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait,
+    Select,
 };
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -742,14 +743,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     ) -> Result<Vec<(Uuid, String, String)>, DbErr> {
         use space_person::Column as Person;
 
-        let base = Entity::find()
-            .join(JoinType::InnerJoin, Relation::SpacePerson.def())
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::SpaceId.eq(space_id))
-            .filter(Column::AgentId.is_null())
-            .filter(Column::State.eq("active"))
-            .filter(Person::RemovedAt.is_null())
-            .select_only()
+        let base = active_people(tenant_id, space_id)
             .columns([Person::Id, Person::Username])
             .column(Column::Role);
         let names = usernames_lower.chunks(500).map(|batch| {
@@ -765,6 +759,32 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             people.extend(
                 base.clone()
                     .filter(filter)
+                    .into_tuple()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(people)
+    }
+
+    /// The IDs, usernames, names and roles of those in `ids` who are active members of the space.
+    pub async fn active_space_viewers(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, String, String, String)>, DbErr> {
+        use space_person::Column as Person;
+
+        let base = active_people(tenant_id, space_id)
+            .filter(Person::TenantId.eq(tenant_id))
+            .columns([Person::Id, Person::Username, Person::Name])
+            .column(Column::Role);
+        let mut people = Vec::new();
+        for batch in ids.chunks(500) {
+            people.extend(
+                base.clone()
+                    .filter(Column::AccountId.is_in(batch.iter().copied()))
                     .into_tuple()
                     .all(self.connection)
                     .await?,
@@ -1345,4 +1365,16 @@ pub(crate) fn readable_spaces_subquery(person_id: &str, agent_id: Option<Uuid>) 
         query.filter(Column::AgentId.is_null())
     };
     query.into_query()
+}
+
+/// A space's active, unremoved people, joined to their member rows, with no column selected yet.
+fn active_people(tenant_id: Uuid, space_id: Uuid) -> Select<Entity> {
+    Entity::find()
+        .join(JoinType::InnerJoin, Relation::SpacePerson.def())
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::SpaceId.eq(space_id))
+        .filter(Column::AgentId.is_null())
+        .filter(Column::State.eq("active"))
+        .filter(space_person::Column::RemovedAt.is_null())
+        .select_only()
 }
