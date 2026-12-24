@@ -4,7 +4,8 @@ import {
 } from "../../../../shell/route-navigation";
 import type { CoverHue } from "@lorebay/ui/cover";
 import type { ProvenanceActor, ProvenanceFact } from "@lorebay/ui/byline";
-import { dateLabel, elapsedDays } from "../../goals/goal-page/goal-model";
+import { formats } from "@lorebay/ui/format";
+import { elapsedDays } from "../../goals/goal-page/goal-model";
 
 type Hue = CoverHue;
 
@@ -340,7 +341,9 @@ export function searchKnowledge(
 }
 
 export function displayDate(locale: string, date: string) {
-  return /^\d{4}-\d{2}-\d{2}/.test(date) ? dateLabel(locale, date) : date;
+  return /^\d{4}-\d{2}-\d{2}/.test(date)
+    ? formats(locale, "UTC").monthDay(date)
+    : date;
 }
 
 export function provenanceFor(locale: string, entry: Entry) {

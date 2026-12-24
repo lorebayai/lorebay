@@ -145,14 +145,6 @@ export function utcDay(value: string | number) {
   return Math.floor(new Date(value).getTime() / dayMilliseconds);
 }
 
-export function dateLabel(locale: string, date: string) {
-  return new Intl.DateTimeFormat([locale, "en"], {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(date));
-}
-
 export function elapsedDays(start: string | number, end: string | number) {
   return utcDay(end) - utcDay(start);
 }
