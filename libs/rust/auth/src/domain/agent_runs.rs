@@ -21,7 +21,9 @@ use uuid::Uuid;
 use super::access::{
     AccessError, AgentTenantLock, PersonCaller, active_linked_person, lock_agent_graph,
 };
-use super::agents::{AgentError, coding_tool, resolve_agent_target, tool_vendor};
+use super::agents::{
+    AgentError, coding_tool, is_live_connection, resolve_agent_target, tool_vendor,
+};
 use super::authorization::{AuthorizationError, charge_sign_in_start, check_sign_in_cap};
 use super::caller::VerifiedCaller;
 use super::client_document::require_current_document;
@@ -161,7 +163,8 @@ async fn write_run(
         }
         Claim::Fresh(claimed) => claimed,
     };
-    let source = run_source(write.transaction(), person, run.agent).await?;
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    let source = run_source(write.transaction(), person, (run.agent, now)).await?;
     let space = run_space(write.transaction(), caller, &source.agent, run.space).await?;
     let account = require_stored_id(&person.account_id).map_err(NamedAgentError::from)?;
     check_sign_in_cap(state, write.transaction(), (account, &person.tenant_id)).await?;
@@ -209,7 +212,7 @@ async fn replayed_run(
 async fn run_source(
     transaction: &DatabaseTransaction,
     person: &PersonCaller,
-    agent: &str,
+    (agent, now): (&str, i64),
 ) -> Result<RunSource, NamedAgentError> {
     let account = require_stored_id(&person.account_id)?;
     let tenant = require_stored_id(&person.tenant_id)?;
@@ -230,17 +233,17 @@ async fn run_source(
     if agent.disconnected_at.is_some() {
         return Err(NamedAgentError::NotFound);
     }
-    let sign_in = newest_run_tool(transaction, tenant, agent.id)
+    let sign_in = newest_run_tool(transaction, (tenant, agent.id), now)
         .await?
         .ok_or(NamedAgentError::NotFound)?;
     Ok(RunSource { agent, sign_in })
 }
 
-/// The agent's newest unended sign-in from a tool that runs unattended.
+/// The agent's newest usable sign-in from a tool that runs unattended.
 async fn newest_run_tool(
     transaction: &DatabaseTransaction,
-    tenant: Uuid,
-    agent: Uuid,
+    (tenant, agent): (Uuid, Uuid),
+    now: i64,
 ) -> Result<Option<agent_sign_in::Model>, DbErr> {
     let ids = AgentSignInAgentRepository::builder()
         .connection(transaction)
@@ -261,7 +264,7 @@ async fn newest_run_tool(
         .map(|(row, _)| row)
         .filter(|row| {
             let tool = coding_tool(row.tool_code.as_deref(), &row.tool_name);
-            row.ended_at.is_none() && RUN_TOOLS.contains(&tool)
+            is_live_connection(row, now) && RUN_TOOLS.contains(&tool)
         })
         .max_by_key(|row| (row.created_at, row.id)))
 }

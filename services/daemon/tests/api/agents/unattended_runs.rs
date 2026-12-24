@@ -265,6 +265,23 @@ async fn add_run_is_refused() {
 }
 
 #[tokio::test]
+async fn add_run_is_refused_once_the_agents_tool_sign_in_expires() {
+    let sponsor = sponsor().await;
+    let path = namespace_path("/agents/Juno/sign-ins");
+    let listed = list_page(&sponsor.server, &sponsor.alice, &path, &[]).await;
+    let tool = Uuid::parse_str(listed["items"][0]["id"].as_str().unwrap()).unwrap();
+    add_run(&sponsor).await;
+    let past = (Utc::now() - TimeDelta::seconds(1)).fixed_offset();
+    let column = ("agent_sign_in", "refresh_expires_at");
+    sponsor.server.set_timestamp_by_id(column, tool, past).await;
+
+    let response = post_run(&sponsor, "Juno", &Uuid::now_v7().to_string(), json!({})).await;
+
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
 async fn unattended_run_never_relays_or_reads_personal_context() {
     let sponsor = sponsor().await;
     let server = &sponsor.server;
