@@ -1247,7 +1247,7 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         NamedAgentError::InvalidSession => {
             return lorebay_core::CallerError::InvalidSession.into();
         }
-        NamedAgentError::NameTaken => ("agent.name_taken", 409, 1),
+        NamedAgentError::NameHeld(_) | NamedAgentError::NameTaken => ("agent.name_taken", 409, 1),
         NamedAgentError::NotFound => return not_found_problem().into(),
         NamedAgentError::NotNamed(_) => ("agent.not_named", 422, 2),
         NamedAgentError::OnlyOne => ("agent_sign_in.only_one", 409, 1),
