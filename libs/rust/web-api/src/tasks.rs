@@ -925,6 +925,7 @@ pub(crate) struct TaskSummaryResponse {
     #[schema(nullable = false)]
     waiting_request: Option<TaskWaitingRequestResponse>,
     person: String,
+    person_id: String,
     #[schema(required = true)]
     agent_id: Option<String>,
     agent_name: Option<String>,
@@ -1919,6 +1920,7 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .review_request(task.review_request.map(Into::into))
             .waiting_request(task.waiting_request.map(Into::into))
             .person(task.person)
+            .person_id(task.person_id)
             .agent_id(task.agent_id)
             .agent_name(task.agent_name)
             .holder_id(task.holder_id)

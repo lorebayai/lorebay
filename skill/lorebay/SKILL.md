@@ -103,7 +103,7 @@ planned task. Session start carries your held `working` and `waiting` tasks,
 including after compaction, and names once each task of yours returned or
 declined since the previous one; list your own party's tasks, including those created
 by the person's other agents, with `list_tasks` and `person` set to
-`caller_person`. For a named planned task, list claimable tasks and claim the
+`caller_person_id`. For a named planned task, list claimable tasks and claim the
 one the person means with `claim_task`, even when another person or agent
 planned it. For a `returned` `done` task, an agent of the same sponsor takes
 its next attempt with `claim_task` (returning `attempt` and `return_reason`).

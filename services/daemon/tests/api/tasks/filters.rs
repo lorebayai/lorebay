@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 
 use crate::helpers::named_agent_id;
 use crate::helpers::{
-    Server, agent_path, assert_problem, authorize_for, done_result, list_page, list_response,
-    login, request, task_key,
+    DEVICE_A, Server, TEST_USERNAME, agent_path, api, assert_problem, authorize_for,
+    create_password_session_ok, done_result, list_page, list_response, login, request, task_key,
 };
 
 use super::helpers::{SPACE, create, read, setup, space_member, tasks_path};
@@ -29,7 +29,20 @@ async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
     assert_keys(&server, &person, &by_id, &[1]).await;
     let page = list_page(&server, &person, &tasks_path(), &[("person", "bob")]).await;
     assert_eq!(page["items"][0]["person"], "bob");
+    assert_eq!(page["items"][0]["person_id"], bob_id);
     assert_eq!(page["items"][0]["agent_name"], "Bob agent");
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let path = api(&format!("/namespaces/{TEST_USERNAME}"));
+    let personal = server
+        .internal(Method::GET, &path, "127.0.0.1")
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    let personal: Value = personal.json().await.unwrap();
+    // The caller's own person in another tenant.
+    let foreign = personal["person_id"].as_str().unwrap();
+    assert_keys(&server, &person, &[("person", foreign)], &[]).await;
     server.stop().await;
 }
 
