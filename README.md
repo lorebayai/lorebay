@@ -50,7 +50,7 @@ Every pull request must pass these jobs, then pass them again in the merge queue
 - `unit` runs workspace Rust unit tests outside the CLI when a Rust test task is affected.
 - `build` runs web `:build` tasks (`language!=rust`) and the action lockfile check.
 - `lint` passes when `lint-crates`, `lint-root` and `entities` pass: `lint-crates`
-  runs workspace Clippy on Rust changes plus `crate-layers` and `request-card`;
+  runs workspace Clippy and `ci/check-untranslated.sh` on Rust changes, plus `crate-layers` and `request-card`;
   `lint-root` runs `root:lint` (formatting, Markdown links, root ESLint, npm
   key-management SDK ban) and affected non-Rust `:lint`, `:check`, `:plugin`
   and `:stylelint` tasks; `entities` runs affected `root:entities-check-*`

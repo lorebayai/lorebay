@@ -60,6 +60,7 @@ import {
   agentTask,
   followUpPrompt,
   joinTargets,
+  pluginRequest,
   renamePrompt,
   rosterSample,
   stopPrompt,
@@ -118,6 +119,7 @@ const states: Readonly<Record<string, string>> = {
   "as-page": "moss",
   panel: "moss",
   "add-space": "moss",
+  "plugin-suggested": "moss",
   disconnect: "moss",
   "remove-space": "moss",
   "disconnect-tool": "moss",
@@ -1007,6 +1009,8 @@ function AgentStory({
       detail: toolProjection(tool),
       personalContext:
         state === "not-sponsor" ? undefined : tool.personalContext,
+      ...(state === "plugin-suggested" &&
+        tool.id === "claude-current" && { pluginRequest }),
       onOpen: () => {
         setFlow({ kind: "tool", item: tool.id });
       },

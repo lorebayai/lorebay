@@ -20,6 +20,12 @@ import {
 } from "@lorebay/ui/disclosure";
 import { Link } from "@lorebay/ui/link";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import {
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverTrigger,
+} from "@lorebay/ui/popover";
 import { Steps } from "@lorebay/ui/steps";
 import {
   Select,
@@ -38,6 +44,7 @@ import {
   useState,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
@@ -59,6 +66,8 @@ import { CopyValue } from "./copy-value";
 import styles from "./join-view.module.css";
 
 export type JoinTarget = { id: string; name: string; prompt: string };
+/** The request a person pastes into Claude Code, offered until Lorebay hears from the plugin. */
+export type PluginOffer = { request: string; onDismiss: () => void };
 type ChatTool = {
   id: string;
   label: string;
@@ -99,13 +108,20 @@ function ConnectedLine({
   label,
   words,
   status = false,
+  ref,
 }: {
   label?: string;
   words?: string;
   status?: boolean;
+  ref?: Ref<HTMLParagraphElement>;
 }) {
   return (
-    <p className={styles.connected} role={status ? "status" : undefined}>
+    <p
+      className={styles.connected}
+      role={status ? "status" : undefined}
+      ref={ref}
+      tabIndex={ref ? -1 : undefined}
+    >
       <Check size={18} aria-hidden="true" />
       {words ?? connectedWords(label)}
     </p>
@@ -124,6 +140,7 @@ export interface JoinCardProps {
   offline: boolean;
   primary?: boolean;
   phone: boolean;
+  plugin?: PluginOffer;
 }
 
 export interface JoinFlowProps extends JoinCardProps {
@@ -184,16 +201,133 @@ function SpacePicker({
   );
 }
 
+function PluginSuggestion({
+  request,
+  phone,
+  offline,
+  notNow,
+  children,
+}: {
+  request: string;
+  phone: boolean;
+  offline: boolean;
+  notNow: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={styles.plugin}>
+      <p>
+        <strong>Suggested: add the plugin.</strong> Claude Code hears what’s new
+        with every message and is reminded to keep your tasks up to date.
+      </p>
+      <div className={styles.pluginActions} data-phone={phone || undefined}>
+        <div className={styles.pluginCopy}>
+          <AgentPromptCopy
+            text={request}
+            label="Copy the request"
+            variant="secondary"
+            size={phone ? "touch" : "lg"}
+            disabled={offline}
+          />
+        </div>
+        {notNow}
+      </div>
+      <p className={styles.hint}>
+        It’s a small program on your computer that runs during your chats, with
+        each message and each tool Claude Code uses. It uses Lorebay’s sign-in.
+        Your chat isn’t sent to Lorebay. Your agent saves only what belongs to
+        your work, such as tasks, results and your own words for a decision.
+        Turn it off under /plugin, Installed.
+      </p>
+      {children}
+    </div>
+  );
+}
+
+/** The suggestion with its “Not now”, which closes it until the page loads again. */
+export function OfferedPlugin({
+  plugin,
+  phone,
+  offline,
+  returnFocus,
+}: {
+  plugin: PluginOffer;
+  phone: boolean;
+  offline: boolean;
+  returnFocus: RefObject<HTMLElement | null>;
+}) {
+  return (
+    <PluginSuggestion
+      request={plugin.request}
+      phone={phone}
+      offline={offline}
+      notNow={
+        <Button
+          size={phone ? "touch" : "lg"}
+          variant="ghost"
+          onClick={() => {
+            returnFocus.current?.focus();
+            plugin.onDismiss();
+          }}
+        >
+          Not now
+        </Button>
+      }
+    />
+  );
+}
+
+/** The same suggestion behind the tool that hasn’t run the plugin yet. */
+export function PluginHint({
+  request,
+  phone,
+  offline = false,
+}: {
+  request: string;
+  phone: boolean;
+  offline?: boolean;
+}) {
+  const size = phone ? "touch" : "sm";
+  return (
+    <Popover presentation={phone ? "sheet" : "popover"}>
+      <PopoverTrigger
+        render={<Button variant="ghost" size={size} />}
+        className={styles.pluginTrigger}
+      >
+        Suggested: add the plugin
+      </PopoverTrigger>
+      <PopoverContent aria-label="Suggested: add the plugin">
+        <PluginSuggestion
+          request={request}
+          phone={phone}
+          offline={offline}
+          notNow={
+            <PopoverClose
+              render={<Button size={phone ? "touch" : "lg"} variant="ghost" />}
+            >
+              Not now
+            </PopoverClose>
+          }
+        >
+          <p className={styles.hint}>Added it already? Start a new chat.</p>
+        </PluginSuggestion>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function JoinPrompt({
   text,
   primary = false,
   phone,
   offline,
+  plugin,
 }: {
   text: string;
   primary?: boolean;
   phone: boolean;
   offline: boolean;
+  plugin?: PluginOffer;
 }) {
   const label = useId();
   const field = useRef<HTMLQuoteElement>(null);
@@ -223,6 +357,14 @@ function JoinPrompt({
             ? "Copied. Paste it into a new chat in your tool."
             : "Paste it into a new chat in your tool."}
       </p>
+      {plugin && (
+        <OfferedPlugin
+          plugin={plugin}
+          phone={phone}
+          offline={offline}
+          returnFocus={field}
+        />
+      )}
     </div>
   );
 }
@@ -332,6 +474,7 @@ export function JoinCard(props: JoinCardProps) {
                   phone={phone}
                   primary={primary}
                   offline={offline}
+                  plugin={props.plugin}
                 />
                 <ConnectAnother
                   onClick={onConnect}
@@ -799,6 +942,7 @@ function ConnectedBlock({
         phone={phone}
         primary
         offline={offline}
+        plugin={props.plugin}
       />
       {messageTool && (
         <Button
@@ -822,9 +966,16 @@ function MessagePanel({
   ...props
 }: JoinFlowProps & { tool: Extract<Tool, { kind: "message" }> }) {
   const { target, connection, phone, offline, onCheck, onConnectStart } = props;
+  const connectedLine = useRef<HTMLParagraphElement>(null);
+  const plugin = tool.id === "claude-code" ? props.plugin : undefined;
   if (connection === "linked")
     return (
-      <ConnectedBlock {...props} label={tool.label} messageTool={tool.id} />
+      <ConnectedBlock
+        {...props}
+        plugin={plugin}
+        label={tool.label}
+        messageTool={tool.id}
+      />
     );
   const connected = connection === "connected";
   return (
@@ -843,7 +994,21 @@ function MessagePanel({
         onCopied={onConnectStart}
         status={
           connected ? (
-            <ConnectedLine status words={messageWords[tool.id].connected} />
+            <>
+              <ConnectedLine
+                status
+                words={messageWords[tool.id].connected}
+                ref={connectedLine}
+              />
+              {plugin && (
+                <OfferedPlugin
+                  plugin={plugin}
+                  phone={phone}
+                  offline={offline}
+                  returnFocus={connectedLine}
+                />
+              )}
+            </>
           ) : (
             <WaitingStatus
               label={tool.label}
@@ -959,7 +1124,7 @@ export function ClaudeConnect({
 function ChatPanel({ tool, ...props }: JoinFlowProps & { tool: ChatTool }) {
   const { connection, phone, offline } = props;
   if (connection === "connected" || connection === "linked")
-    return <ConnectedBlock {...props} label={tool.label} />;
+    return <ConnectedBlock {...props} plugin={undefined} label={tool.label} />;
   return (
     <div className={styles.stack}>
       <SpacePicker {...props} />

@@ -240,11 +240,13 @@ export function ProfileStory({
   released,
   settingsNavItems,
   pluginCommandsHref,
+  downloadRefused,
 }: {
   initial: ProfileScenario;
   released?: ReadonlySet<string>;
   settingsNavItems?: readonly NavEntry[];
   pluginCommandsHref?: string;
+  downloadRefused?: boolean;
 }) {
   const storyCompact = useMedia(settingsCompactViewport);
 
@@ -617,6 +619,7 @@ export function ProfileStory({
             onSaveField={commitField}
             onSavePhoto={savePhoto}
             exportHref={profileExportHref()}
+            downloadRefused={downloadRefused}
             deletionRefusal={
               scenario === "only-owner"
                 ? "The server’s rule holds back account deletion."

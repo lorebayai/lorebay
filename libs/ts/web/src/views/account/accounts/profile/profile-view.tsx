@@ -381,6 +381,17 @@ function ProfileContent({
         className={styles.profile}
         data-compact={compact || undefined}
       >
+        {props.downloadRefused && (
+          <Notice
+            variant="tinted"
+            tone="danger"
+            title="That download was refused"
+            role="alert"
+            className={styles.refusedDownload}
+          >
+            The export doesn’t exist, or it isn’t yours.
+          </Notice>
+        )}
         <SettingsTray
           heading="Your profile"
           icon={UserRound}

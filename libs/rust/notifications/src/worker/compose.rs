@@ -20,7 +20,7 @@ use crate::{
     Action, AddressedSend, Category, CurrentNotification, DeliveryWorker, EmailClass, EmailPace,
     EmailRule, EventPolicy, Fields, NotificationCandidate, NotificationClass, NotificationFacts,
     NotificationObject, NotificationReadKind, NotificationRefs, NotificationSource,
-    NotificationType, RenderContext, RenderedEmail, RenderedText, is_request_type,
+    NotificationType, RenderContext, RenderedEmail, RenderedText, TaskNames, is_request_type,
     one_click_unsubscribe, stored_kind_word, unsubscribe_page, unsubscribe_token,
     with_moment_facts,
 };
@@ -176,6 +176,7 @@ impl DeliveryWorker {
             space_paths: BTreeMap::new(),
             request: facts.request,
             comment: facts.comment,
+            task_names: TaskNames::Keys,
         }
     }
 

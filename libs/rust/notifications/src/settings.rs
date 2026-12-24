@@ -19,8 +19,8 @@ use lorebay_database::{begin_read, is_database_timeout};
 use lorebay_http::{
     Claim, DEFAULT_BODY_LIMIT, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
     NOT_FOUND_GENERIC, RecordedOutcome, RequestDigest, RouteCall, claim_write, feature_unsupported,
-    malformed, payload_too_large, server_internal, server_timeout, unsupported_media_type,
-    validation_failed,
+    malformed, missing_content_type, payload_too_large, server_internal, server_timeout,
+    unsupported_media_type, validation_failed,
 };
 use lorebay_problem::{ErrorCode, InvalidField, Problem};
 use sea_orm::{ActiveEnum, DatabaseTransaction, DbErr};
@@ -297,10 +297,10 @@ pub(crate) async fn read_json_map(mut request: Request) -> Result<Map<String, Va
     DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut request);
     match Json::<Map<String, Value>>::from_request(request, &()).await {
         Ok(Json(value)) => Ok(value),
-        Err(JsonRejection::MissingJsonContentType(_)) => Err(unsupported_media_type(
-            media.as_deref().unwrap_or("a body without a Content-Type"),
-        )
-        .into()),
+        Err(JsonRejection::MissingJsonContentType(_)) => Err(media
+            .as_deref()
+            .map_or_else(missing_content_type, unsupported_media_type)
+            .into()),
         Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
             Err(payload_too_large(DEFAULT_BODY_LIMIT).into())
         }

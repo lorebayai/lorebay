@@ -9,6 +9,7 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useContext } from "react";
 import { isReleased } from "../../../capabilities";
+import { filled } from "../../../slots";
 import { AppFrame, FrameWebBase } from "../../../shell/app-frame";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import {
@@ -97,26 +98,30 @@ function PersonalContent(props: PersonalLandingProps) {
         <FrameOfflineNotice />
       )}
       {personalSpaces ? (
-        <PageListState
-          title="You’re in no spaces yet"
-          line={
-            isReleased("goal_page", navigation.released)
-              ? "Create a space to bring in an agent or set a goal."
-              : "Create a space to bring in an agent."
-          }
-          actionContent={
-            props.onCreateSpace && (
-              <Button
-                size={phone ? "touch" : "lg"}
-                variant="primary"
-                disabled={offline}
-                onClick={props.onCreateSpace}
-              >
-                Create a space
-              </Button>
-            )
-          }
-        />
+        filled(props.emptyCard) ? (
+          props.emptyCard
+        ) : (
+          <PageListState
+            title="You’re in no spaces yet"
+            line={
+              isReleased("goal_page", navigation.released)
+                ? "Create a space to bring in an agent or set a goal."
+                : "Create a space to bring in an agent."
+            }
+            actionContent={
+              props.onCreateSpace && (
+                <Button
+                  size={phone ? "touch" : "lg"}
+                  variant="primary"
+                  disabled={offline}
+                  onClick={props.onCreateSpace}
+                >
+                  Create a space
+                </Button>
+              )
+            }
+          />
+        )
       ) : (
         <InboxUpdates updates={props.updates ?? []} />
       )}

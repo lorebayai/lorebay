@@ -236,6 +236,15 @@ pub(crate) struct JoinResponse {
     destination: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plugin_suggestion: Option<PluginSuggestionResponse>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PluginSuggestionResponse {
+    command: String,
+    message: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1332,7 +1341,7 @@ fn space_failure_problem(error: SpaceError) -> AuthProblem {
         SpaceError::SlugTaken { ref suggestion, .. } => Problem::builder()
             .code(SPACE_SLUG_TAKEN)
             .detail(error.to_string())
-            .suggestion(Some(suggestion.clone().into_boxed_str()))
+            .suggestion(Some(suggestion.clone().into()))
             .build()
             .into(),
         error => internal_problem(&error, "space operation failed").into(),

@@ -2,7 +2,6 @@
 
 import { Link } from "@lorebay/ui/link";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
-import type { PageWidget } from "@lorebay/ui/widget-grid";
 import {
   Activity,
   Folder,
@@ -16,6 +15,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useContext, useState, type ReactNode } from "react";
 
+import type { SpaceLayoutAnswer } from "../../api/layouts";
 import type { SpaceMemberRole } from "../../api/space-members";
 import { routePath, type RouteId } from "../../routes";
 import { FrameContext } from "../../shell/frame-context";
@@ -33,16 +33,19 @@ import {
 import { overviewWidgets, type OverviewSource } from "../../widgets";
 import { spaceActor } from "./files-data";
 import type { OverviewAnswers } from "./overview-data";
+import { drawnWidget, overviewControls, pageWidgets } from "./overview-layout";
+import { UnpinList } from "./unpin-list";
+import { useLayoutEditor } from "./use-layout-editor";
 import { usePhone } from "./use-phone";
 import { useSources } from "./use-sources";
 
-const sizes = { s: "S", m: "M", l: "L" } as const;
 const feedRows = { S: 3, M: 5, L: 8, phone: 3 };
 // The span the Deadlines widget draws.
 const deadlineDays = 28;
 const nobody = "nobody yet";
 
 export type OverviewClientProps = {
+  namespaceId: string;
   navigation: {
     namespace: string;
     released: readonly string[];
@@ -60,7 +63,7 @@ export type OverviewClientProps = {
   };
   /** The reader's person in this namespace. */
   viewer: { id: string; name: string };
-  layout: readonly { kind: string; size: "s" | "m" | "l" }[];
+  layout: SpaceLayoutAnswer;
   headline?: string;
   /** The reader's calendar day, as YYYY-MM-DD. */
   today: string;
@@ -241,30 +244,31 @@ export function OverviewClient(props: OverviewClientProps) {
   };
   const { namespace } = props.navigation;
   const params = { namespace, space: space.slug };
-  const drawn = props.layout.flatMap(({ kind, size }) => {
-    const definition = overviewWidgets[kind];
-    if (!definition || !navigation.released.has(definition.surface)) return [];
-    const fits = definition.sizes.includes(size)
-      ? size
-      : (definition.sizes.at(-1) ?? size);
-    return [{ ...definition, size: sizes[fits] }];
+  const lead = space.role === "owner" || space.role === "admin";
+  const editor = useLayoutEditor({
+    layout: props.layout,
+    namespace: props.namespaceId,
+    space: space.id,
+    released: navigation.released,
+    onEdit: () => {
+      setPanel(undefined);
+    },
   });
-  const items: PageWidget[] = drawn.map(({ view, size }, index) => ({
-    id: `${view}-${String(index)}`,
-    kind: view,
-    size,
-  }));
+  // The editor offers every widget, so its gallery and added ones need their sources.
+  const read = editor.editing
+    ? Object.keys(overviewWidgets)
+    : editor.saved.widgets.map(({ kind }) => kind);
   const readAt = new URL(
     "web/overview-data",
     new URL(webBase.replace(/\/?$/u, "/")),
   );
   const addresses = new Map<OverviewSource, string>(
-    drawn.flatMap(({ sources }) =>
-      sources.map((source) => [
+    read
+      .flatMap((kind) => drawnWidget(kind, navigation.released)?.sources ?? [])
+      .map((source) => [
         source,
         `${readAt.href}?${new URLSearchParams({ namespace, space: space.id, source }).toString()}`,
       ]),
-    ),
   );
   const { answers, unanswered, refresh } = useSources<OverviewAnswers>(
     addresses,
@@ -298,7 +302,10 @@ export function OverviewClient(props: OverviewClientProps) {
   const atWork = atWorkData(answers.tasks, answers.members ?? [], props);
   const pins = answers.pins ?? [];
   const feed = answers.feed ?? [];
-  const feedSize = drawn.find(({ view }) => view === "feed")?.size ?? "M";
+  const feedSize =
+    pageWidgets(editor.saved.widgets, navigation.released).find(
+      ({ kind }) => kind === "feed",
+    )?.size ?? "M";
   const seeFeed = { href: routePath("space_feed", params) };
   const widgets: Record<string, OverviewWidget> = {
     waiting: widget(["waiting"], {
@@ -451,6 +458,22 @@ export function OverviewClient(props: OverviewClientProps) {
           : undefined,
     });
 
+  const unpinList =
+    lead &&
+    navigation.released.has("pins") &&
+    (answers.pins ? (
+      <UnpinList
+        namespace={props.namespaceId}
+        space={space}
+        pins={answers.pins}
+        phone={phone}
+      />
+    ) : (
+      unanswered.pins === "failed" && (
+        <OutcomeLine outcome={{ kind: "failed" }} onRetry={refresh} />
+      )
+    ));
+
   return (
     <SpaceOverviewView
       navigation={navigation}
@@ -482,7 +505,8 @@ export function OverviewClient(props: OverviewClientProps) {
       }
       headline={props.headline}
       spaceBanner={props.spaceBanner}
-      layout={{ items }}
+      layout={editor.layout(unpinList)}
+      controls={overviewControls}
       widgets={widgets}
       record={record}
       onCloseRecord={() => {

@@ -50,6 +50,8 @@ export interface AgentRecord extends AgentIdentity {
   line: string;
   outcome?: string;
   signsIn: readonly AgentSignIn[];
+  /** Present while a connected Claude Code hasn’t run the plugin. */
+  pluginRequest?: string;
   disconnectedTools?: readonly (AgentSignIn & { disconnected: string })[];
   activity?: AgentActivity;
   trackRecord?: Omit<

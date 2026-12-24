@@ -19,6 +19,7 @@ use lorebay_http::{
     IdempotencyKey, NOT_FOUND_GENERIC, RecordedOutcome, RouteCall, VALIDATION_FAILED, WriteOutcome,
     idempotency_layer, server_internal, validation_failed,
 };
+use lorebay_messages::Message;
 use lorebay_problem::{ErrorCode, InvalidField, Problem, ProblemDocument};
 use lorebay_server::{Capability, HostRoute, Listener};
 use serde::{Deserialize, Serialize};
@@ -458,7 +459,7 @@ pub(super) fn require_idempotency_key(
     })
 }
 
-pub(super) fn problem(status: u16, code: &'static str, detail: impl Into<String>) -> AuthProblem {
+pub(super) fn problem(status: u16, code: &'static str, detail: impl Into<Message>) -> AuthProblem {
     with_code(
         ErrorCode {
             code,
@@ -470,7 +471,7 @@ pub(super) fn problem(status: u16, code: &'static str, detail: impl Into<String>
     )
 }
 
-fn with_code(code: ErrorCode, detail: impl Into<String>) -> AuthProblem {
+fn with_code(code: ErrorCode, detail: impl Into<Message>) -> AuthProblem {
     Problem::builder().code(code).detail(detail).build().into()
 }
 
