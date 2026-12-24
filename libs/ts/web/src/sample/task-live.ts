@@ -603,7 +603,10 @@ const sources: Partial<Record<TaskLiveState, Scene>> = {
     ...waiting,
     requests: [{ ...primaryQuestion, answerer: "Miles Carter", chat: false }],
   },
-  two: { ...waiting, requests: [primaryQuestion, amountQuestion] },
+  two: {
+    ...waiting,
+    requests: [{ ...amountQuestion, asker: "Miles Carter" }, primaryQuestion],
+  },
   held: waiting,
   answered: waiting,
   "answer-race": waiting,
@@ -805,6 +808,34 @@ function withChapterLinks(scene: Scene): Scene {
         `${scene.liveHref}?at=${encodeURIComponent(chapter.id)}`,
         sampleBases.web,
       ).href,
+    })),
+  };
+}
+
+/** Gives each sample agent's name its tool, as the server does for each record. */
+export function withHarnesses(scene: Scene): Scene {
+  const of = (name: string) => taskLiveActors[name]?.harness;
+  return {
+    ...scene,
+    harness: of(scene.agent),
+    chapters: scene.chapters.map((chapter) => ({
+      ...chapter,
+      records: chapter.records.map((entry) => ({
+        ...entry,
+        harness: of(entry.actor),
+      })),
+    })),
+    requests: scene.requests.map((ask) => ({
+      ...ask,
+      askerHarness: of(ask.asker),
+    })),
+    children: scene.children.map((child) => ({
+      ...child,
+      harness: of(child.actor),
+    })),
+    tested: scene.tested.map((item) => ({
+      ...item,
+      harness: item.who === undefined ? undefined : of(item.who),
     })),
   };
 }

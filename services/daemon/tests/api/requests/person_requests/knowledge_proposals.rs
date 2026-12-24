@@ -131,16 +131,16 @@ async fn list_knowledge_proposals_returns_create_review() {
     assert_create_proposal_fields(group, review, &agent_id);
     let own = read(&server, &owner, &request_key(1)).await;
     assert_eq!(group["request"]["short_link"], own["short_link"]);
-    assert_expired_sign_in_keeps_vendor_name(&server, &owner).await;
+    assert_expired_sign_in_keeps_vendor_code(&server, &owner).await;
 }
 
-async fn assert_expired_sign_in_keeps_vendor_name(server: &Server, owner: &Value) {
+async fn assert_expired_sign_in_keeps_vendor_code(server: &Server, owner: &Value) {
     server
         .expire_oauth_credential("agent_sign_in", "refresh_expires_at")
         .await;
     let after = list_page(server, owner, &proposals_path(), &[]).await;
     let vendor = &after["items"][0]["proposals"][0]["proposed_by"]["vendor"];
-    assert_eq!(vendor, &json!({"name": "Claude"}));
+    assert_eq!(vendor, &json!({"code": "claude", "name": "Claude"}));
 }
 
 #[tokio::test]

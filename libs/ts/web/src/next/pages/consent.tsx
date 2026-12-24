@@ -89,7 +89,7 @@ function consentRequest(record: SignInRequest): ConsentRequest | undefined {
         ? {
             kind: "add-tool",
             person: person.name,
-            agent: party(agent.name),
+            agent: { ...party(agent.name), harness: agent.vendor?.name },
             connectedTool: signIn?.name,
           }
         : undefined;

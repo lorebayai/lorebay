@@ -93,6 +93,8 @@ pub struct PersonalContextVendor {
 #[builder(field_defaults(setter(into)))]
 pub struct AgentVendorMark {
     pub vendor_name: String,
+    /// The code stored with the agent; `None` for a tool that matches no vendor.
+    pub vendor_code: Option<String>,
     pub strength: Option<VendorStrength>,
 }
 
@@ -651,7 +653,8 @@ impl LibraryState {
             .await
     }
 
-    pub(crate) async fn agent_vendor_marks(
+    /// Each listed agent's tool mark. The caller has settled that the reader may see these agents.
+    pub async fn agent_vendor_marks(
         &self,
         transaction: &DatabaseTransaction,
         tenant_id: Uuid,
