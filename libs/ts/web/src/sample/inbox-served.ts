@@ -55,6 +55,7 @@ const relayedAnswer = {
   acknowledged: null,
   hand_offs: [],
   held_space_detail: null,
+  already_holds: null,
   receipts: { picked_up_at: null, addressed: null },
   requested_by: reader.name,
   requester_agent_name: agent.name,

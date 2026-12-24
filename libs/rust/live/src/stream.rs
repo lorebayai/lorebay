@@ -48,6 +48,9 @@ pub struct StreamScopes {
     /// The account revision read before this stream opens.
     #[builder(default = 0)]
     pub initial_display_revision: i64,
+    /// How long ago the page's read can have begun; the stream first sends what it missed since.
+    #[builder(default = None)]
+    pub read_age: Option<Duration>,
     #[builder(default = StreamPresence::Announced)]
     pub presence: StreamPresence,
     pub account_id: Uuid,

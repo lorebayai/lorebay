@@ -258,6 +258,7 @@ const row = ref.extend({
   blocking: z.boolean(),
   holds_up: z.array(z.object({ id: z.string().min(1), key: z.string() })),
   words: words.nullable(),
+  already_holds: z.string().nullable(),
   fold: z.object({ id: z.string().min(1), count: positive }).nullable(),
   agent_open_count: positive.nullable(),
   hold: requestHold.nullable(),

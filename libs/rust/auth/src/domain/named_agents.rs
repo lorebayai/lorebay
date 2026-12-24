@@ -2499,6 +2499,30 @@ async fn prepare_hand_off(
     Ok((agent_caller, input))
 }
 
+/// Refuses a disconnected agent, leaving its sign-in to the authentication that read it.
+pub(crate) async fn refuse_disconnected_agent(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<(), NamedAgentError> {
+    let sign_in = caller.agent_sign_in_id.as_deref().and_then(stored_id);
+    let Some((agent_id, sign_in)) = caller.agent_id().zip(sign_in) else {
+        return Ok(());
+    };
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let disconnected = AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(tenant, &[agent_id])
+        .await?
+        .iter()
+        .any(|agent| agent.disconnected_at.is_some());
+    if disconnected {
+        let refusal = disconnected_refusal(transaction, tenant, sign_in, agent_id).await?;
+        return Err(refusal.into());
+    }
+    Ok(())
+}
+
 pub(super) async fn disconnected_refusal(
     transaction: &DatabaseTransaction,
     tenant: Uuid,

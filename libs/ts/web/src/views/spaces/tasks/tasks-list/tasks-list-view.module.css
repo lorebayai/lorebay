@@ -260,7 +260,7 @@
 }
 
 .page[data-presentation="page"]:not([data-phone]) {
-  padding: var(--space-lg);
+  padding-block: var(--space-lg);
 }
 
 .page[data-presentation="side-panel"] .toolbarRow[data-phone] {

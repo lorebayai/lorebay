@@ -1050,13 +1050,18 @@ pub(crate) enum TaskOutlineIncludeResponse {
     Preview(AgentCheckpointPreviewResponse),
 }
 
-/// A task's newest checkpoints, newest first, as many whole ones as fit in 20,000 characters.
+/// A task's newest checkpoints, newest first, as many as fit in 20,000 characters.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentCheckpointPreviewResponse {
     items: Vec<CheckpointResponse>,
-    /// The number left out: all of them, with `items` empty, when the newest alone is larger.
+    /// The number left out.
     omitted: u64,
+    /// Present when the newest checkpoint's body is cut to fit, and says how to read it whole.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    body_cut: Option<String>,
 }
 
 /// A page of a task's checkpoints, oldest first.
@@ -2128,6 +2133,7 @@ impl TryFrom<AgentCheckpointPreview> for AgentCheckpointPreviewResponse {
         Ok(Self::builder()
             .items(api_items(preview.items)?)
             .omitted(preview.omitted)
+            .body_cut(preview.body_cut)
             .build())
     }
 }

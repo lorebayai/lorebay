@@ -293,6 +293,7 @@ async fn allowed_records(
             space: None,
             person_add: None,
             new_agent: false,
+            host_kind: None,
         })
         .collect::<Vec<_>>();
     let mut decisions = Vec::with_capacity(calls.len());

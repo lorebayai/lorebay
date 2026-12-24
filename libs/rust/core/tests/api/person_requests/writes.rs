@@ -1794,12 +1794,14 @@ async fn assert_inaccessible_arrivals(
         RemovalConfirmation::Confirmed,
     )
     .await?;
-    assert!(
-        list_arrivals(&fixture.state, &fixture.agent, None)
-            .await?
-            .items
-            .is_empty()
-    );
+    let arrivals = list_arrivals(&fixture.state, &fixture.agent, None).await?;
+    let told: Vec<_> = arrivals
+        .items
+        .iter()
+        .map(|item| (item.kind.as_str(), item.request_id.as_deref()))
+        .collect();
+    let id = asked.person_request.details.id.as_str();
+    assert_eq!(told, [("withdrawal", Some(id))]);
     let current = read_person_request(
         &fixture.state,
         &dave,

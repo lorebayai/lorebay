@@ -396,6 +396,9 @@ pub struct PersonRequestListItem {
     pub agent_join: Option<crate::AgentAdmission>,
     pub decisions: Vec<RequestDecision>,
     pub words: Option<RequestWords>,
+    /// Says nothing is left to change; only the decider's read of the one open request has it.
+    #[builder(default = None)]
+    pub already_holds: Option<String>,
     pub resolution: Option<RequestResolution>,
     pub receipts: Option<RequestReceipts>,
     pub hold: Option<RequestHold>,
@@ -820,6 +823,7 @@ impl RequestProjection<'_> {
             agent_join: admission,
             decisions: self.parent_decisions(row, may_decide, &proposals),
             words: self.request_words(row)?,
+            already_holds: None,
             resolution: self.resolution(row, &proposals)?,
             receipts: Some(RequestReceipts {
                 picked_up_at: row

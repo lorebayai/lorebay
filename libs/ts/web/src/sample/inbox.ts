@@ -632,6 +632,11 @@ export function stateRequests(
         };
       if (request.id !== "R-33") return request;
       if (state === "refused") return { ...request, amount: "$1,310" };
+      if (state === "already-holds")
+        return {
+          ...request,
+          alreadyHolds: "Tidewater Print has already been paid for October.",
+        };
       if (state === "step-up")
         return {
           ...request,
@@ -1261,6 +1266,7 @@ export function inboxPreset(state: string) {
         decision: "R-33",
         "step-up": "R-33",
         refused: "R-33",
+        "already-holds": "R-33",
         "ask-before": "R-33",
         "result-review": "R-35",
         "knowledge-review": "R-34",
@@ -1294,6 +1300,7 @@ export function inboxPreset(state: string) {
     "knowledge-review",
     "step-up",
     "refused",
+    "already-holds",
     "pick-error",
     "receipt",
     "not-me-effects",
@@ -1403,6 +1410,7 @@ type BaseInboxState =
   | "knowledge-review"
   | "step-up"
   | "refused"
+  | "already-holds"
   | "pick-error"
   | "resolved"
   | "receipt"

@@ -1,5 +1,17 @@
+import type { Page } from "@playwright/test";
+
 import { expect, test } from "../fixtures";
 import * as flows from "../flows";
+
+// A card can fill a moment after its task starts, and then waits behind "new · Show".
+async function arrives(feed: Page, title: string): Promise<void> {
+  await expect(async () => {
+    const show = feed.getByRole("button", { name: /new · Show$/u });
+    if (await show.isVisible()) await show.click();
+    const card = feed.getByText(title, { exact: true });
+    await expect(card).toBeVisible({ timeout: 1_000 });
+  }).toPass();
+}
 
 test("web/catch-up/catch-up: Read every Feed card once after a refused read", async ({
   target,
@@ -40,12 +52,13 @@ test("web/catch-up/catch-up: Read every Feed card once after a refused read", as
   await start("Read before");
   const web = org.web ?? discovery.bases.web;
   await feed.goto(`${web}/${org.slug}/${space.slug}/feed`);
-  await expect(card("Read before")).toBeVisible();
+  await arrives(feed, "Read before");
   await feed.getByRole("button", { name: "Mark all seen" }).click();
   await expect(card("Read before")).toBeHidden();
   await start("Still unread");
   await feed.reload();
-  // The page refreshes once after it opens, which drops a load in flight.
+  await arrives(feed, "Still unread");
+  // A hint replayed to the opening page can refresh it once, which drops a load in flight.
   await expect(async () => {
     await feed.getByRole("button", { name: "Earlier", exact: true }).click();
     await expect(card("Read before")).toBeVisible({ timeout: 2_000 });

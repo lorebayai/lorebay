@@ -69,7 +69,7 @@ test("core/shell/addresses: Change my username and find my old address still ope
     await openInbox(session.page, web, renamed.slug, renamed.name);
   });
 
-  await test.step("my old username still opens my Personal namespace", async () => {
-    await openInbox(session.page, web, personal.slug, personal.name);
+  await test.step("my old username takes me to the new one", async () => {
+    await openInbox(session.page, web, personal.slug, personal.name, wanted);
   });
 });

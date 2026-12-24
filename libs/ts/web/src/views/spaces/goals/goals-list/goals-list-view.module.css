@@ -340,5 +340,5 @@
 }
 
 .page:not([data-space-phone]) {
-  padding: var(--space-lg);
+  padding-block: var(--space-lg);
 }

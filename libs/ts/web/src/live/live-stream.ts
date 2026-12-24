@@ -4,6 +4,7 @@ import { useEffectEvent, useLayoutEffect } from "react";
 import { z } from "zod";
 
 import { hintKinds, type HintKind } from "../routes";
+import { latestNavigation } from "./navigation-start";
 import { liveStreamAddress, type LiveScope } from "./scope";
 
 const eventScope = z.discriminatedUnion("scope", [
@@ -48,6 +49,13 @@ function eventJson(data: unknown): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** Says how long ago the page's read can have begun, so the stream sends what the page missed. */
+function withReadAge(url: string): string {
+  const age = Math.ceil(performance.now() - latestNavigation().at);
+  // The routes take a 32-bit number.
+  return `${url}&read_ms_ago=${String(Math.min(age, 2 ** 32 - 1))}`;
 }
 
 /** Observes the current scope and backs off from one to thirty seconds on reconnect. */
@@ -100,7 +108,8 @@ export function useLiveStream(
     }
 
     function connect() {
-      const current = new EventSource(url);
+      // After a dropped connection the page rereads by itself, so only a first one asks.
+      const current = new EventSource(gap ? url : withReadAge(url));
       source = current;
       let opened = false;
 

@@ -283,6 +283,31 @@ async fn mark_seen_refreshes_display_state_across_browser_sessions() -> anyhow::
     Ok(())
 }
 
+#[tokio::test]
+async fn create_home_layout_raises_display_revision() -> anyhow::Result<()> {
+    let server = Server::configured(|_| {}).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let token = browser["access_token"].as_str().unwrap();
+    let account: Uuid = decode_claims(token)["sub"].as_str().unwrap().parse()?;
+    let database = server.open_database().await;
+    let before = lorebay_auth::display_revisions_in(&database, &[account]).await?[&account];
+
+    server
+        .internal(Method::POST, &namespace_path("/home/layout"), "127.0.0.1")
+        .bearer_auth(token)
+        .send()
+        .await?
+        .error_for_status()?;
+
+    assert_eq!(
+        lorebay_auth::display_revisions_in(&database, &[account]).await?[&account],
+        before + 1
+    );
+    database.close().await?;
+    server.stop().await;
+    Ok(())
+}
+
 async fn await_unseen_task(
     server: &Server,
     browser: &Value,

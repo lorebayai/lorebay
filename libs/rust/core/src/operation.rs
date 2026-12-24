@@ -2,7 +2,7 @@ use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::take;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -455,6 +455,8 @@ pub struct LibrarySettings {
     pub agent_activity_saved_every: Duration,
     #[builder(default = crate::Config::default().kept_slugs_max)]
     pub kept_slugs_max: NonZeroU32,
+    #[builder(default = crate::Config::default().exports_at_once)]
+    pub exports_at_once: NonZeroUsize,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
@@ -723,6 +725,7 @@ impl LibraryState {
                 space: None,
                 person_add: Some(origin),
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await
@@ -943,6 +946,7 @@ impl LibraryState {
             unchanged_person: None,
             write_limit_charged: false,
             join_new_agent: false,
+            setup_link_tenant: None,
             archived_removal: None,
             pending_arrival_moves: BTreeMap::new(),
             pending_arrivals: Vec::new(),
@@ -1054,6 +1058,7 @@ impl LibraryState {
                     space: space.as_ref(),
                     person_add: None,
                     new_agent: false,
+                    host_kind: None,
                 };
                 self.allow_call(handle.transaction(), &call)
                     .await?
@@ -1159,6 +1164,7 @@ impl LibraryState {
             space: None,
             person_add: None,
             new_agent: false,
+            host_kind: None,
         };
         if allowed(self.caller_policy.allow(transaction, &call).await?).is_err() {
             return Ok(false);
@@ -1241,6 +1247,7 @@ impl LibraryState {
                 person_add: (operation == WriteOperation::AddPerson)
                     .then_some(PersonAddVia::Caller),
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await
@@ -1429,6 +1436,8 @@ pub struct Write<'a> {
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
     pub(crate) join_new_agent: bool,
+    /// The tenant of the approval whose effect may give a setup link.
+    pub(crate) setup_link_tenant: Option<String>,
     /// The archived space a Host's removal may open while it runs.
     pub(crate) archived_removal: Option<Uuid>,
     pending_arrival_moves: BTreeMap<(Uuid, Uuid, Uuid), (Uuid, String)>,
@@ -1658,6 +1667,7 @@ impl<'a> Write<'a> {
             space: None,
             person_add,
             new_agent: false,
+            host_kind: None,
         };
         if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
             return Ok(Err(refused));
@@ -1772,20 +1782,14 @@ impl<'a> Write<'a> {
             space,
             person_add,
             new_agent: false,
+            host_kind: None,
         };
         if !(matches_asked || first)
             && let Err(refused) = self.state.allow_call(self.transaction, &call).await?
         {
             return Ok(Err(refused));
         }
-        let defer_allowance = matches!(
-            operation,
-            WriteOperation::AddMember
-                | WriteOperation::ChangeSpace
-                | WriteOperation::CreateSpace
-                | WriteOperation::DeleteSpace
-                | WriteOperation::RestoreSpace
-        ) || preapproved;
+        let defer_allowance = preapproved || defers_allowance(operation);
         let space_id = space.map(|space| space.id.as_str());
         if !defer_allowance
             && let Err(refused) = self
@@ -2282,6 +2286,7 @@ impl<'a> Write<'a> {
             space,
             person_add: None,
             new_agent,
+            host_kind: None,
         };
         let allowance = self
             .state
@@ -2343,6 +2348,44 @@ impl<'a> Write<'a> {
                 caller.agent = Some(agent);
             }
         }
+    }
+
+    pub(crate) fn record_count(&self) -> usize {
+        self.records.len()
+    }
+
+    /// Adds `metadata` to every event of the records made after the first `from`.
+    pub(crate) fn add_record_metadata(
+        &mut self,
+        from: usize,
+        metadata: &BTreeMap<String, serde_json::Value>,
+    ) {
+        for record in self.records.iter_mut().skip(from) {
+            record.metadata.extend(metadata.clone());
+            for transition in &mut record.work_transitions {
+                transition.metadata.extend(metadata.clone());
+            }
+        }
+    }
+
+    /// Records a setup link a decision's effect gives, in that decision's operation, with no event.
+    pub fn record_given_setup_link(&mut self, tenant: &str, id: Uuid) -> InterfaceResult<()> {
+        self.check_gives_setup_link(tenant)?;
+        self.record(
+            WriteOperation::CreateSetupLink,
+            tenant,
+            vec![object_refs("setup_link", id, None)],
+        );
+        Ok(())
+    }
+
+    /// Refuses a setup link outside the approval of a kind that changes people, in its tenant.
+    pub fn check_gives_setup_link(&self, tenant: &str) -> InterfaceResult<()> {
+        anyhow::ensure!(
+            self.setup_link_tenant.as_deref() == Some(tenant),
+            "Only the approval of a kind that changes people gives a setup link, in its tenant"
+        );
+        Ok(())
     }
 
     /// Records callerless issuance as the transaction's only Core operation, with no event.
@@ -3106,6 +3149,17 @@ fn allowed(allowance: Allowance) -> Result<(), CallerError> {
         Allowance::Hold(_) => Err(CallerError::AgentRequired),
         Allowance::Refused(refusal) => Err(CallerError::Refused(refusal)),
     }
+}
+
+fn defers_allowance(operation: WriteOperation) -> bool {
+    matches!(
+        operation,
+        WriteOperation::AddMember
+            | WriteOperation::ChangeSpace
+            | WriteOperation::CreateSpace
+            | WriteOperation::DeleteSpace
+            | WriteOperation::RestoreSpace
+    )
 }
 
 fn person_add_origin(

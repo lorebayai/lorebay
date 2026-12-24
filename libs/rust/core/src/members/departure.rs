@@ -18,13 +18,13 @@ use crate::domain::{
 use crate::entity::{member, space_person, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
-    DepartureSpaces, GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    SpaceRepository,
+    DepartureSpaces, GoalRepository, MemberRepository, OutsideAsker, PersonRepository,
+    PersonRequestRepository, SpaceRepository,
 };
 use crate::{
     AgentRemovalPreview, Caller, LibraryState, MEMBER_LEFT, MEMBER_REMOVED, PreviewPerson,
     SpaceAccessError, SpaceEntry, SpaceRole, Write, WriteOperation, end_org_sponsored_agent_work,
-    lock_tenant_for_person_change,
+    lock_tenant_for_person_change, pending_outside_requests, withdraw_outside_requests,
 };
 
 use super::PersonMemberRoles;
@@ -264,16 +264,21 @@ pub async fn preview_person_departure(
         now,
     )
     .await?;
-    let host_joins = plan_host_join_withdrawals(
+    let mut listed = plan_host_join_withdrawals(
         transaction,
         tenant,
         require_stored_id(person)?,
         (&sponsored.ended_members, &sponsored.withdrawn),
     )
     .await?;
-    sponsored
-        .withdrawn
-        .extend(host_joins.iter().map(|row| row.id));
+    sponsored.withdrawn.extend(listed.iter().map(|row| row.id));
+    let asker = OutsideAsker::Person(require_stored_id(person)?);
+    let outside = pending_outside_requests(transaction, tenant, asker, now).await?;
+    listed.extend(
+        outside
+            .into_iter()
+            .filter(|row| sponsored.withdrawn.insert(row.id)),
+    );
     let handoffs = preview_handoffs(
         state,
         transaction,
@@ -281,7 +286,7 @@ pub async fn preview_person_departure(
         (&sponsored.withdrawn, now),
     )
     .await?;
-    let affected: Vec<_> = host_joins
+    let affected: Vec<_> = listed
         .iter()
         .filter_map(|row| row.space_id)
         .chain(handoffs.keys().copied())
@@ -289,7 +294,7 @@ pub async fn preview_person_departure(
         .into_iter()
         .collect();
     let visible = departure_space_names(transaction, tenant, caller.person_id(), &affected).await?;
-    let withdrawn_requests = render_withdrawals(&mut sponsored, &host_joins, &visible);
+    let withdrawn_requests = render_withdrawals(&mut sponsored, &listed, &visible);
     let (passing_requests, private_requests) =
         render_handoffs(transaction, tenant, handoffs, &visible).await?;
     sponsored.private_work.spaces = sponsored.private_spaces.len() as u64;
@@ -327,11 +332,11 @@ async fn departure_space_names(
 
 fn render_withdrawals(
     sponsored: &mut SponsoredDeparturePreview,
-    host_joins: &[space_person_request::Model],
+    requests: &[space_person_request::Model],
     visible: &BTreeMap<Uuid, String>,
 ) -> Vec<SpaceWithdrawnRequestsPreview> {
     let mut withdrawals = BTreeMap::<Option<Uuid>, u64>::new();
-    for request in host_joins {
+    for request in requests {
         if let Some(id) = request.space_id.filter(|id| !visible.contains_key(id)) {
             sponsored.private_spaces.insert(id);
             sponsored.private_work.requests_withdrawn += 1;
@@ -702,13 +707,9 @@ async fn pass_departed_records(
     person: &str,
     cause: &str,
 ) -> Result<(), crate::PersonError> {
-    pass_ineligible_requests(
-        write,
-        tenant,
-        spaces,
-        require_stored_id(person)?,
-        (cause, None),
-    )
-    .await?;
+    let person = require_stored_id(person)?;
+    pass_ineligible_requests(write, tenant, spaces, person, (cause, None)).await?;
+    let asker = OutsideAsker::Person(person);
+    withdraw_outside_requests(write, tenant, asker, (cause, None)).await?;
     Ok(())
 }

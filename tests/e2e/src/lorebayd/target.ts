@@ -17,7 +17,7 @@ import { webAdapters } from "./web-adapters";
 export const org = { slug: "journeys", name: "Journeys" } as const;
 
 /** People in the users file; each journey takes fresh ones. */
-export const poolSize = 48;
+export const poolSize = 128;
 
 /** The variable naming the run's folder, which the global setup writes and workers read. */
 export const folderVariable = "LOREBAY_E2E_FOLDER";

@@ -131,6 +131,7 @@ export type Request = {
     source: string;
   }[];
   heldSpaceDetail?: string;
+  alreadyHolds?: string;
   review?: DecisionReview;
   reviewError?: string;
   achievement?: {

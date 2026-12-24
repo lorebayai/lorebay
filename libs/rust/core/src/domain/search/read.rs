@@ -796,6 +796,7 @@ impl<'a> Search<'a> {
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             })
             .collect::<Vec<_>>();
         let answers = self.state.allow_caller_policy_batch(tx, &calls).await?;
