@@ -6,15 +6,22 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use axum::response::Response;
 use lorebay_auth::AuthState;
+use lorebay_core::{
+    DisplayNameChange, KnowledgeChanges, KnowledgeTarget, NewSpace, PersonRequestContent,
+    PersonRequestSource, VersionedKnowledgeTarget, create_space_as_owner, submit_person_request,
+};
 use lorebay_http::{ClientIp, ListenerKind};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
 use super::helpers::{
-    TestDatabase, aligned_now, auth_json, auth_request, auth_router, response_json, with_database,
+    TestDatabase, aligned_now, auth_json, auth_request, auth_router, response_json, token,
+    with_database,
 };
+use super::named_agents::seed_entry;
 use super::profile_sessions::{hosted_token, org_free_account, profile_account, register_browser};
+use super::tokens::token_caller;
 
 const PATH: &str = "/me/sign-in-attempts";
 const LOCAL: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -127,6 +134,109 @@ async fn create_session_ends_wait_and_resets_address_count_when_password_matches
         assert_allowed(&auth, LOCAL, "other").await
     })
     .await
+}
+
+#[tokio::test]
+async fn step_up_wrong_password_locks_with_sign_in() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth) = profile_account(db).await?;
+        let auth = harness.with_step_up(&auth)?;
+        let start = aligned_now()?;
+        harness.clock.set(start);
+        let login =
+            |password| json!({"method": "password", "login": "alice", "password": password});
+        let sessions = (Method::POST, "/me/sessions");
+        let step_ups = "/namespaces/org-a/step-ups";
+        let right = login("test-password");
+        let session = auth_json(
+            &auth,
+            sessions.clone(),
+            right.clone(),
+            None,
+            StatusCode::CREATED,
+        )
+        .await?;
+        let bearer = token(&session)?;
+        let mut body = rule_step_up_body(&auth, bearer).await?;
+        body["password"] = json!("wrong");
+        for _ in 0..3 {
+            let refused = auth_json(
+                &auth,
+                (Method::POST, step_ups),
+                body.clone(),
+                Some(bearer),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await?;
+            assert_eq!(refused["code"], "step_up.password_mismatch");
+        }
+        for _ in 0..2 {
+            let refused = auth_json(
+                &auth,
+                sessions.clone(),
+                login("wrong"),
+                None,
+                StatusCode::UNAUTHORIZED,
+            )
+            .await?;
+            assert_eq!(refused["code"], "sign_in.failed");
+        }
+        body["password"] = json!("test-password");
+        assert_password_locked(&auth, step_ups, body.clone(), Some(bearer)).await?;
+        assert_password_locked(&auth, sessions.1, right, None).await?;
+        harness.clock.set(start + Duration::from_secs(1));
+        let answer = auth_json(
+            &auth,
+            (Method::POST, step_ups),
+            body,
+            Some(bearer),
+            StatusCode::CREATED,
+        )
+        .await?;
+        assert_eq!(answer["outcome"], "done");
+        Ok(())
+    })
+    .await
+}
+
+async fn assert_password_locked(
+    auth: &AuthState,
+    path: &str,
+    payload: Value,
+    bearer: Option<&str>,
+) -> Result<()> {
+    let locked = auth_request(auth, Method::POST, path, payload, bearer).await?;
+    assert_eq!(locked.headers()["retry-after"], "1");
+    let refused = response_json(locked, StatusCode::TOO_MANY_REQUESTS).await?;
+    assert_eq!(refused["code"], "sign_in.locked");
+    Ok(())
+}
+
+async fn rule_step_up_body(auth: &AuthState, bearer: &str) -> Result<Value> {
+    let owner = token_caller(auth, bearer, "org-a").await?;
+    let space = NewSpace::new("Team".into(), None)?;
+    let space = create_space_as_owner(&auth.library, &owner, space).await?;
+    let entry = seed_entry(&auth.library, &owner, &space.id, ("guide", "Guide", "Body")).await?;
+    let target = VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(entry.key))?, 1)?;
+    let changes = KnowledgeChanges::new(None, DisplayNameChange::Keep, None, None, Some(true))?;
+    let content = PersonRequestContent::Change {
+        target,
+        changes,
+        rationale: None,
+    };
+    let source = PersonRequestSource::Space(&space.id);
+    let submitted = auth
+        .library
+        .run_write(async |write| submit_person_request(write, &owner, source, content).await)
+        .await?;
+    let details = submitted.person_request.details;
+    let proposal = &details.proposals[0];
+    Ok(json!({
+        "request": details.id,
+        "decision": "approve",
+        "proposal": proposal.id,
+        "hash": proposal.hash,
+    }))
 }
 
 #[tokio::test]
