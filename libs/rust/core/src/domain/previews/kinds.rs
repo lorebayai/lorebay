@@ -152,6 +152,21 @@ pub(super) fn takes_media(name: &str, renderer: &[PreviewKind]) -> bool {
         .is_some_and(|kind| renditions(kind, renderer).contains(&RenditionKind::Playable))
 }
 
+pub(super) fn takes_frame(name: &str, renderer: &[PreviewKind]) -> bool {
+    let Some(kind) = file_kind(name) else {
+        return false;
+    };
+    kind == PreviewFileKind::Svg || renditions(kind, renderer).contains(&RenditionKind::Scriptless)
+}
+
+pub(super) fn live_media_type(name: &str) -> Option<&'static str> {
+    match file_kind(name)? {
+        PreviewFileKind::Page => Some("text/html"),
+        PreviewFileKind::Svg => Some("image/svg+xml"),
+        _ => None,
+    }
+}
+
 pub(crate) fn rendition_name(kind: RenditionKind) -> &'static str {
     match kind {
         RenditionKind::Display => "display",
@@ -223,7 +238,7 @@ pub(super) fn source_media_type(name: &str) -> &'static str {
     }
 }
 
-fn file_kind(name: &str) -> Option<PreviewFileKind> {
+pub(super) fn file_kind(name: &str) -> Option<PreviewFileKind> {
     use PreviewFileKind::*;
     Some(match extension(name).as_str() {
         "png" | "jpg" | "jpeg" | "gif" | "webp" => Image,
@@ -247,7 +262,7 @@ fn file_kind(name: &str) -> Option<PreviewFileKind> {
 
 pub(super) fn renditions(kind: PreviewFileKind, renderer: &[PreviewKind]) -> Vec<RenditionKind> {
     use PreviewFileKind::*;
-    use RenditionKind::{Display, Listing, Pages, Playable, Sprite, Still, Text};
+    use RenditionKind::{Display, Listing, Pages, Playable, Scriptless, Sprite, Still, Text};
     let kinds: &[RenditionKind] = match kind {
         Image | Svg => &[Still, Display],
         Markdown | PlainText | Code | Json => &[Still, Text],
@@ -256,7 +271,7 @@ pub(super) fn renditions(kind: PreviewFileKind, renderer: &[PreviewKind]) -> Vec
         Document | Slides => &[Still, Pages, Text],
         Spreadsheet => &[Text],
         Video => &[Still, Sprite, Playable],
-        Page => &[Still],
+        Page => &[Still, Scriptless],
         Archive => &[Listing],
         Audio => &[Playable],
     };

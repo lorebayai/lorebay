@@ -23,7 +23,10 @@ use super::super::key::{ItemRef, KeyKind};
 use super::super::space_access::{check_active_person, check_caller_namespace};
 use super::super::stored::{require_stored_id, stored_id};
 use super::image::DISPLAY_PART;
-use super::kinds::{Planned, PreviewFileKind, Reason, plan, rendition_name, source_media_type};
+use super::kinds::{
+    PREVIEW_SIZE_LIMIT, Planned, PreviewFileKind, Reason, file_kind, live_media_type, plan,
+    rendition_name, source_media_type, takes_frame,
+};
 use super::versions::readable_versions;
 use super::{RenditionState, TEXT_PART};
 use crate::entity::{render_job, space_agent_file as file, space_agent_file_version as version};
@@ -88,6 +91,16 @@ pub struct PreviewMedia {
     pub size: u64,
     /// The bytes of the media `bytes` holds; `None` is all of them.
     pub range: Option<Range<u64>>,
+    pub bytes: ByteStream<'static>,
+}
+
+/// A live preview document's bytes, decrypted as the stream is read.
+#[derive(TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PreviewLive {
+    /// `text/html`, `text/html; charset=utf-8`, `image/jpeg`, `image/png` or `image/svg+xml`.
+    pub media_type: &'static str,
+    pub length: u64,
     pub bytes: ByteStream<'static>,
 }
 
@@ -242,6 +255,54 @@ pub async fn read_preview_media(
     Ok(Some(media.map_err(gone_since_read)?))
 }
 
+/// Reads a live version's frame document (own bytes, `scriptless`, or SVG `display`) for a browser session.
+///
+/// `None` when the caller may read the version but it has no live document in the chosen mode.
+pub async fn read_preview_live(
+    (state, streams): (&LibraryState, &FileStreams),
+    caller: &Caller,
+    version: Uuid,
+    scripts_on: bool,
+) -> Result<Option<PreviewLive>, PreviewError> {
+    require_preview_browser(state, caller)?;
+    let recorded = state
+        .run_read(
+            caller,
+            "read_preview_live",
+            CallTarget::None,
+            async |handle| recorded_live(handle, (state, caller), version, scripts_on).await,
+        )
+        .await?;
+    let Some(recorded) = recorded else {
+        return Ok(None);
+    };
+    let live =
+        match recorded {
+            RecordedLive::Display(pack) => read_image(streams, &pack, PreviewPart::Display)
+                .await
+                .map(|image| {
+                    image.map(|image| PreviewLive {
+                        media_type: image.media_type,
+                        length: image.length,
+                        bytes: image.bytes,
+                    })
+                }),
+            RecordedLive::Scriptless(pack) => read_scriptless(streams, &pack).await.map(Some),
+            RecordedLive::Source(source, media_type) => {
+                read_source(streams, &source, (media_type, None))
+                    .await
+                    .map(|media| {
+                        Some(PreviewLive {
+                            media_type: media.media_type,
+                            length: media.size,
+                            bytes: media.bytes,
+                        })
+                    })
+            }
+        };
+    Ok(live.map_err(gone_since_read)?)
+}
+
 pub(crate) fn browser_only_refusal(state: &LibraryState) -> String {
     let web = Url::parse(&state.settings().web_base).ok();
     let host = web.as_ref().map_or("this host", |url| {
@@ -262,6 +323,12 @@ struct RecordedRendition {
     location: Location,
     size: u64,
     chain: ScopeChain,
+}
+
+enum RecordedLive {
+    Display(RecordedRendition),
+    Scriptless(RecordedRendition),
+    Source(RecordedRendition, &'static str),
 }
 
 enum RecordedMedia {
@@ -347,6 +414,8 @@ const IMAGE_MEDIA_TYPES: [&str; 2] = ["image/jpeg", "image/png"];
 const SPRITE_PART: &str = "sprite";
 const PLAYABLE_MEDIA_TYPES: [&str; 2] = ["video/mp4", "audio/mp4"];
 const PLAYABLE_PART: &str = "playable";
+const SCRIPTLESS_MEDIA_TYPES: [&str; 1] = ["text/html; charset=utf-8"];
+const SCRIPTLESS_PART: &str = "scriptless";
 
 /// The live version the caller may read through a grant, and its render jobs.
 async fn readable_version(
@@ -405,6 +474,47 @@ async fn recorded_media(
     if preview_facts(&[playable], &jobs)?.plays_from_source != Some(true) {
         return Ok(Some(RecordedMedia::Copy(pack)));
     }
+    let source = source_rendition(&found)?;
+    Ok(Some(RecordedMedia::Source(
+        source,
+        source_media_type(&found.name),
+    )))
+}
+
+async fn recorded_live(
+    handle: OperationHandle<'_>,
+    (state, caller): (&LibraryState, &Caller),
+    version: Uuid,
+    scripts_on: bool,
+) -> Result<Option<RecordedLive>, PreviewError> {
+    let asked = ("read_preview_live", version);
+    let (found, jobs) = readable_version(handle, (state, caller), asked).await?;
+    let renderer = &state.settings().preview_kinds;
+    if found.size > PREVIEW_SIZE_LIMIT || !takes_frame(&found.name, renderer) {
+        return Ok(None);
+    }
+    if scripts_on {
+        let Some(media_type) = live_media_type(&found.name) else {
+            return Ok(None);
+        };
+        let source = source_rendition(&found)?;
+        return Ok(Some(RecordedLive::Source(source, media_type)));
+    }
+    let kind = match file_kind(&found.name) {
+        Some(PreviewFileKind::Svg) => RenditionKind::Display,
+        Some(PreviewFileKind::Page) => RenditionKind::Scriptless,
+        _ => return Ok(None),
+    };
+    let Some(pack) = rendition_if_recorded(&found, renderer, &jobs, kind)? else {
+        return Ok(None);
+    };
+    Ok(Some(match kind {
+        RenditionKind::Display => RecordedLive::Display(pack),
+        _ => RecordedLive::Scriptless(pack),
+    }))
+}
+
+fn source_rendition(found: &Found) -> Result<RecordedRendition, AgentFileError> {
     let location = found
         .row
         .storage_key
@@ -412,16 +522,13 @@ async fn recorded_media(
         .map(version_location)
         .transpose()?
         .flatten()
-        .ok_or_else(|| anyhow::Error::from(StorageError::Corrupt))?;
-    let source = RecordedRendition {
+        .ok_or(StorageError::Corrupt)?;
+    let chain = scope_chain(&found.row)?;
+    Ok(RecordedRendition {
         location,
         size: found.size,
-        chain: pack.chain,
-    };
-    Ok(Some(RecordedMedia::Source(
-        source,
-        source_media_type(&found.name),
-    )))
+        chain,
+    })
 }
 
 fn rendition_if_recorded(
@@ -447,7 +554,6 @@ async fn read_image(
     recorded: &RecordedRendition,
     part: PreviewPart,
 ) -> Result<Option<PreviewImage>, AgentFileError> {
-    let key = streams.keys.for_read(&recorded.chain).await?;
     let name = match part {
         PreviewPart::Display => DISPLAY_PART.to_owned(),
         PreviewPart::Still(width) => width.to_string(),
@@ -455,17 +561,49 @@ async fn read_image(
         PreviewPart::PageStrip(number) => format!("{number}/strip"),
         PreviewPart::Sprite => SPRITE_PART.to_owned(),
     };
-    let Some(found) = pack_part((streams, &key), recorded, &name).await? else {
+    let Some((media_type, length, bytes)) =
+        read_pack_part(streams, recorded, &name, &IMAGE_MEDIA_TYPES).await?
+    else {
         return Ok(None);
     };
-    let media_type = allowed_type(&found, &IMAGE_MEDIA_TYPES)?;
     Ok(Some(
         PreviewImage::builder()
             .media_type(media_type)
-            .length(found.range.end - found.range.start)
-            .bytes(stored_range((streams, &key), recorded, found.range).await?)
+            .length(length)
+            .bytes(bytes)
             .build(),
     ))
+}
+
+async fn read_scriptless(
+    streams: &FileStreams,
+    recorded: &RecordedRendition,
+) -> Result<PreviewLive, AgentFileError> {
+    let (media_type, length, bytes) =
+        read_pack_part(streams, recorded, SCRIPTLESS_PART, &SCRIPTLESS_MEDIA_TYPES)
+            .await?
+            .ok_or(StorageError::Corrupt)?;
+    Ok(PreviewLive::builder()
+        .media_type(media_type)
+        .length(length)
+        .bytes(bytes)
+        .build())
+}
+
+async fn read_pack_part(
+    streams: &FileStreams,
+    recorded: &RecordedRendition,
+    name: &str,
+    allowed: &[&'static str],
+) -> Result<Option<(&'static str, u64, ByteStream<'static>)>, AgentFileError> {
+    let key = streams.keys.for_read(&recorded.chain).await?;
+    let Some(found) = pack_part((streams, &key), recorded, name).await? else {
+        return Ok(None);
+    };
+    let media_type = allowed_type(&found, allowed)?;
+    let length = found.range.end - found.range.start;
+    let bytes = stored_range((streams, &key), recorded, found.range).await?;
+    Ok(Some((media_type, length, bytes)))
 }
 
 /// Reads the `playable` part alone, with `asked` resolved against the part's own length.
