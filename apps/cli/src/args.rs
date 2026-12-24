@@ -1453,6 +1453,8 @@ pub(crate) enum TaskCommand {
         #[arg(long, help = "Confirm cancellation without prompting")]
         yes: bool,
     },
+    /// Save a checkpoint on a task you hold, as its agent.
+    Checkpoint(CheckpointOptions),
     /// Decline a finished task's result version.
     Decline {
         #[arg(long, help = "Space containing the task")]
@@ -1620,6 +1622,12 @@ impl TaskReturnTag {
     }
 }
 
+fn parse_steps(raw: &str) -> Result<(i64, i64), String> {
+    raw.split_once('/')
+        .and_then(|(done, of)| Some((done.parse().ok()?, of.parse().ok()?)))
+        .ok_or_else(|| "Steps must be done/of, such as 3/7.".to_owned())
+}
+
 fn parse_result_version(raw: &str) -> Result<i64, String> {
     let digits = raw.strip_prefix(['v', 'V']).unwrap_or(raw);
     let version = digits
@@ -1639,6 +1647,27 @@ pub(crate) enum TaskState {
     Planned,
     Waiting,
     Working,
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct CheckpointOptions {
+    #[arg(long, help = "Space containing the task")]
+    pub space: Option<String>,
+    #[arg(help = "Task key, ID, text reference, address or short link")]
+    pub task: String,
+    #[arg(long, help = "One line on where the work stands")]
+    pub headline: String,
+    #[arg(long, conflicts_with = "body_file", help = "The checkpoint's text")]
+    pub body: Option<String>,
+    #[arg(
+        long,
+        value_name = "PATH|-",
+        help = "Read the text from a file or stdin"
+    )]
+    pub body_file: Option<PathBuf>,
+    #[arg(long, value_name = "DONE/OF", value_parser = parse_steps, help = "Such as 3/7")]
+    pub steps: Option<(i64, i64)>,
 }
 
 #[derive(Clone, Debug, Parser, TypedBuilder)]

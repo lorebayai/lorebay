@@ -4,7 +4,7 @@ use std::io::{IsTerminal, stdin};
 use typed_builder::TypedBuilder;
 
 use crate::addressing::Space;
-use crate::args::{OutputMode, Page, TaskCommand, TaskFilters};
+use crate::args::{CheckpointOptions, ContentOptions, OutputMode, Page, TaskCommand, TaskFilters};
 use crate::constants::{CLI_CONNECTION, CLI_USAGE, TASK_GROUP};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
@@ -14,7 +14,7 @@ use crate::output::{self, Field, Fields, Outcome, Render, Table};
 use super::pages::Paging;
 use super::records::{self, RecordKind};
 use super::{
-    Listing, display_field, display_value, list_page, list_page_with_total, next_page,
+    Listing, content, display_field, display_value, list_page, list_page_with_total, next_page,
     page_outcome, read_page, shown_of_total,
 };
 
@@ -32,6 +32,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             let (space, task) = task_named(store, space.as_deref(), &task_id).await?;
             cancel(&space, &task, &reason, yes).await
         }
+        TaskCommand::Checkpoint(options) => checkpoint(store, options).await,
         TaskCommand::History { space, task, page } => {
             let (space, task) = task_named(store, space.as_deref(), &task).await?;
             history(&space, &task, page).await
@@ -88,6 +89,52 @@ async fn show(
     } else {
         read(&space, &task).await
     }
+}
+
+async fn checkpoint(store: &Store, options: CheckpointOptions) -> Result<Outcome> {
+    let (space, task) = task_named(store, options.space.as_deref(), &options.task).await?;
+    let text = ContentOptions::builder()
+        .content(options.body)
+        .content_file(options.body_file)
+        .build();
+    let (text, digest) = content::read(text)?;
+    let mut request = json!({"headline": options.headline});
+    if let Some(text) = text {
+        request["body"] = json!(text);
+    }
+    if let Some((done, of)) = options.steps {
+        request["steps"] = json!({"done": done, "of": of});
+    }
+    let path = space.path(&["tasks", &task, "checkpoints"])?;
+    let target = (Method::POST, path.as_str());
+    let body = Http::new()?
+        .authorized_input(&space.session, target, Some(&request), digest.as_deref())
+        .await?;
+    Ok(checkpoint_output(body))
+}
+
+fn checkpoint_output(body: Value) -> Outcome {
+    let saved = &body["checkpoint"];
+    let task = format!(
+        "{} {}",
+        display_value(&body["key"]),
+        display_value(&body["title"])
+    );
+    let mut fields = vec![
+        Field::SingleLine("Task", task),
+        Field::SingleLine("Checkpoint", display_value(&saved["headline"])),
+    ];
+    if let Some(steps) = saved["steps"].as_object() {
+        let steps = format!("{} of {}", steps["done"], steps["of"]);
+        fields.push(Field::SingleLine("Steps", steps));
+    }
+    if let Some(text) = saved["body"].as_str() {
+        let text = multiline_indent(text.trim_end_matches('\n'));
+        fields.push(Field::Multiline("Body", text));
+    }
+    fields.push(Field::SingleLine("Saved at", display_value(&saved["at"])));
+    fields.push(Field::SingleLine("ID", display_value(&saved["id"])));
+    Outcome::new(body, Fields::builder().values(fields).build())
 }
 
 async fn task_named(store: &Store, space: Option<&str>, task: &str) -> Result<(Space, String)> {
