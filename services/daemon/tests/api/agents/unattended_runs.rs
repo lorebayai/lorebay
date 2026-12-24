@@ -565,6 +565,19 @@ async fn unattended_run_code_stops_with_account_and_returns() {
     fixture.server.stop().await;
 }
 
+async fn assert_run_refused(
+    server: &Server,
+    client: &str,
+    tokens: &Value,
+    (namespace, oauth_error, api_code): (&str, &str, &str),
+) {
+    let cred = tokens["refresh_token"].as_str().unwrap();
+    assert_oauth_error(server.refresh_oauth(client, cred).await, oauth_error).await;
+    let spaces = format!("/v1/namespaces/{namespace}/spaces");
+    let call = request(server, tokens, Method::GET, &spaces, Value::Null).await;
+    assert_problem(call, StatusCode::UNAUTHORIZED, api_code).await;
+}
+
 #[tokio::test]
 async fn unattended_run_credential_stops_with_account_and_returns() {
     let fixture = StoppedRunFixture::start().await;
@@ -573,54 +586,16 @@ async fn unattended_run_credential_stops_with_account_and_returns() {
     let personal_run = fixture.add_run("ren").await;
     let team_tok = exchanged(server, client, &team_run).await;
     let personal_tok = exchanged(server, client, &personal_run).await;
-    let team_cred = team_tok["refresh_token"].as_str().unwrap();
     let personal_cred = personal_tok["refresh_token"].as_str().unwrap();
     fixture.remove_ren().await;
 
-    assert_oauth_error(
-        server.refresh_oauth(client, team_cred).await,
-        "invalid_grant",
-    )
-    .await;
-    let team_call = request(
-        server,
-        &team_tok,
-        Method::GET,
-        &namespace_path("/spaces"),
-        Value::Null,
-    )
-    .await;
-    assert_problem(team_call, StatusCode::UNAUTHORIZED, "agent_sign_in.ended").await;
-    assert_oauth_error(
-        server.refresh_oauth(client, personal_cred).await,
-        "access_denied",
-    )
-    .await;
-    let ren_call = request(
-        server,
-        &personal_tok,
-        Method::GET,
-        "/v1/namespaces/ren/spaces",
-        Value::Null,
-    )
-    .await;
-    assert_problem(ren_call, StatusCode::UNAUTHORIZED, "caller.account_stopped").await;
+    let ended = ("team", "invalid_grant", "agent_sign_in.ended");
+    let stopped = ("ren", "access_denied", "caller.account_stopped");
+    assert_run_refused(server, client, &team_tok, ended).await;
+    assert_run_refused(server, client, &personal_tok, stopped).await;
 
     fixture.restore_ren().await;
-    assert_oauth_error(
-        server.refresh_oauth(client, team_cred).await,
-        "invalid_grant",
-    )
-    .await;
-    let team_after = request(
-        server,
-        &team_tok,
-        Method::GET,
-        &namespace_path("/spaces"),
-        Value::Null,
-    )
-    .await;
-    assert_problem(team_after, StatusCode::UNAUTHORIZED, "agent_sign_in.ended").await;
+    assert_run_refused(server, client, &team_tok, ended).await;
     let refreshed = server.refresh_oauth(client, personal_cred).await;
     assert_eq!(refreshed.status(), StatusCode::OK);
     assert_eq!(
