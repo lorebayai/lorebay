@@ -9,10 +9,13 @@ use uuid::Uuid;
 use super::stored::require_stored_id;
 use super::{
     Checkpoint, KnowledgeProposalVendor, Task, TaskLink, TaskRead, TaskResultVersion, TaskSummary,
-    VerifiedActorKind, VerifiedItem,
+    VerifiedActorKind, VerifiedItem, VerifiedOutcome,
 };
-use crate::LibraryState;
 use crate::repository::RESULT_BATCH;
+use crate::{
+    AgentFile, LatestResult, LibraryState, ResultDeliverable, TaskOutlineContent as Content,
+    TaskOutlineHeader, TaskOutlineObject,
+};
 
 /// An agent's ID beside the mark it fills. Records box it: a debug build copies a task through many frames.
 pub(super) type MarkSlot<'a> = (&'a str, &'a mut Option<Box<KnowledgeProposalVendor>>);
@@ -82,8 +85,63 @@ pub(super) fn verified_slots<'a>(
     items
         .into_iter()
         .flat_map(|item| &mut item.outcomes)
-        .filter(|outcome| outcome.by.kind == VerifiedActorKind::Agent)
-        .map(|outcome| (outcome.by.id.as_str(), &mut outcome.by.vendor))
+        .filter_map(outcome_slot)
+}
+
+pub(super) fn file_slot(file: &mut AgentFile) -> MarkSlot<'_> {
+    (&file.agent_id, &mut file.agent_vendor)
+}
+
+/// Each result's agent and the agents of its files.
+pub(super) fn latest_slots(results: &mut [LatestResult]) -> Vec<MarkSlot<'_>> {
+    let mut slots = Vec::new();
+    for result in results {
+        slots.push((result.agent_id.as_str(), &mut result.agent_vendor));
+        for deliverable in &mut result.files {
+            if let ResultDeliverable::File(file) = deliverable {
+                slots.push(file_slot(&mut file.file));
+            }
+        }
+    }
+    slots
+}
+
+/// The records of one live outline page; its task summaries and requests are read with marks.
+pub(super) fn outline_slots<'a>(
+    header: Option<&'a mut TaskOutlineHeader>,
+    objects: &'a mut [TaskOutlineObject],
+) -> Vec<MarkSlot<'a>> {
+    let mut slots = Vec::new();
+    if let Some(header) = header {
+        slots.extend(
+            header
+                .files
+                .iter_mut()
+                .map(|file| file_slot(&mut file.file)),
+        );
+        let checks = header
+            .draft
+            .iter_mut()
+            .flat_map(|draft| &mut draft.verified);
+        slots.extend(verified_slots(checks));
+    }
+    for object in objects {
+        match &mut object.content {
+            Content::Checkpoint(checkpoint) => slots.push(checkpoint_slot(checkpoint)),
+            Content::File(file) | Content::LinkStatus(file) => {
+                slots.push(file_slot(&mut file.file));
+            }
+            Content::Result(version) => slots.extend(result_slots(version)),
+            Content::VerificationOutcome(_, _, outcome) => slots.extend(outcome_slot(outcome)),
+            _ => {}
+        }
+    }
+    slots
+}
+
+fn outcome_slot(outcome: &mut VerifiedOutcome) -> Option<MarkSlot<'_>> {
+    let by = &mut outcome.by;
+    (by.kind == VerifiedActorKind::Agent).then_some((&by.id, &mut by.vendor))
 }
 
 fn task_slots(task: &mut Task) -> impl Iterator<Item = MarkSlot<'_>> {

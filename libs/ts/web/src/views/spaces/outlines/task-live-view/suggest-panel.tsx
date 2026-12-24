@@ -76,7 +76,10 @@ export function SuggestPanel({
       title={receipt ? "Suggestion" : `Suggest to ${scene.agent}`}
       context={
         <span className={css.suggestionPerson}>
-          <PersonLine name={scene.agent} actor={view.actor(scene.agent)} />
+          <PersonLine
+            name={scene.agent}
+            actor={view.actor(scene.agent, scene.harness)}
+          />
         </span>
       }
       actions={actions}
@@ -132,7 +135,7 @@ export function SuggestPanel({
                   {stage === "Declined" && receipt.note && (
                     <PersonLine
                       name={scene.agent}
-                      actor={view.actor(scene.agent)}
+                      actor={view.actor(scene.agent, scene.harness)}
                     >
                       {" "}
                       <q>{receipt.note}</q>

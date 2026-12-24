@@ -1,108 +1,144 @@
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::num::NonZeroU32;
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::{
-    ConfigDiagnostic, DiagnosticLevel, FieldPresence, Group, SectionsError, parse_whole_duration,
-};
+use lorebay_config::{Checked, DurationText, Group};
 use lorebay_types::{HashKey, Secret};
 use serde::Deserialize;
-use serde_json::Value;
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
-use crate::SignUpMode;
+use crate::rate_limit::FixedRateLimit;
+use crate::{AgentSignInTimers, DEFAULT_SIGN_IN_RETENTION, SignUpMode};
 
 /// A CLI sign-in unused for this long has ended.
 pub(crate) const CLI_INACTIVITY_SECONDS: u64 = 90 * 86_400;
 
-/// The server config's `identity` section.
+/// The server config's `identity` section, as written; `check` builds the numbers.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-#[serde(try_from = "RawConfig")]
+#[serde(default)]
 pub struct Config {
     /// Required shared HMAC key: 64 lowercase hexadecimal characters.
     #[builder(default = None)]
     pub hash_key: Option<Secret<String>>,
-    /// Clients stored, and requests refused as invalid counted apart, per client address in each window; must be positive.
-    #[builder(default = DEFAULT_REGISTRATION_RATE_LIMIT)]
-    pub registration_rate_limit: u32,
-    /// Client-registration rate window in seconds; must be positive.
-    #[builder(default = DEFAULT_REGISTRATION_RATE_WINDOW_SECONDS)]
-    pub registration_rate_window_seconds: u64,
-    /// Sign-ups with a setup link per client address, and confirm-link requests per account and per link, in each window; must be positive.
-    #[builder(default = DEFAULT_SIGN_UP_RATE_LIMIT)]
-    pub sign_up_rate_limit: u32,
-    /// Sign-up rate window in seconds; must be positive.
-    #[builder(default = DEFAULT_SIGN_UP_RATE_WINDOW_SECONDS)]
-    pub sign_up_rate_window_seconds: u64,
-    /// Access-token lifetime in seconds.
-    #[builder(default = DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS)]
-    pub access_token_lifetime_seconds: u64,
-    /// Refresh-token lifetime in seconds.
-    #[builder(default = DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS)]
-    pub refresh_token_lifetime_seconds: u64,
-    /// Maximum UTF-8 byte length of a registered client name.
-    #[builder(default = DEFAULT_REGISTRATION_CLIENT_NAME_MAX_BYTES)]
-    pub registration_client_name_max_bytes: usize,
-    /// Maximum number of redirect URIs in one client registration.
-    #[builder(default = DEFAULT_REGISTRATION_REDIRECT_URI_LIMIT)]
-    pub registration_redirect_uri_limit: usize,
-    /// Maximum UTF-8 byte length of each registered redirect URI.
-    #[builder(default = DEFAULT_REGISTRATION_REDIRECT_URI_MAX_BYTES)]
-    pub registration_redirect_uri_max_bytes: usize,
-    /// Maximum client-registration request body size in bytes.
-    #[builder(default = DEFAULT_REGISTRATION_BODY_LIMIT_BYTES)]
-    pub registration_body_limit_bytes: usize,
-    /// Time in seconds before a device sign-in request expires.
-    #[builder(default = DEFAULT_DEVICE_REQUEST_LIFETIME_SECONDS)]
-    pub device_request_lifetime_seconds: u64,
-    /// Initial device sign-in polling interval in seconds.
-    #[builder(default = DEFAULT_DEVICE_POLL_INTERVAL_SECONDS)]
-    pub device_poll_interval_seconds: u64,
-    /// Maximum device-code requests per client address in each window; must be positive.
-    #[builder(default = DEFAULT_DEVICE_RATE_LIMIT)]
-    pub device_rate_limit: u32,
-    /// Device-code request rate window in seconds.
-    #[builder(default = DEFAULT_DEVICE_RATE_WINDOW_SECONDS)]
-    pub device_rate_window_seconds: u64,
-    /// Maximum device verification attempts per client address in each window; must be positive.
-    #[builder(default = DEFAULT_DEVICE_VERIFICATION_RATE_LIMIT)]
-    pub device_verification_rate_limit: u32,
-    /// Device verification rate window in seconds.
-    #[builder(default = DEFAULT_DEVICE_VERIFICATION_RATE_WINDOW_SECONDS)]
-    pub device_verification_rate_window_seconds: u64,
-    /// Maximum age of a qualifying sign-in for a write that asks for one. Zero disables the time window.
-    #[builder(default = Duration::ZERO)]
-    pub fresh_sign_in_for: Duration,
-    /// Maximum age of a qualifying browser sign-in that can read or decide a CLI device request.
-    #[builder(default = DEFAULT_CLI_CODE_SIGN_IN_WITHIN)]
-    pub cli_code_sign_in_within: Duration,
+    /// Clients stored, and requests refused as invalid counted apart, per client address in each window; positive, 200 by default.
+    #[builder(default = None)]
+    pub registration_rate_limit: Option<u32>,
+    /// Client-registration rate window in seconds; positive, 3600 by default.
+    #[builder(default = None)]
+    pub registration_rate_window_seconds: Option<u64>,
+    /// Sign-ups with a setup link per client address, and confirm-link requests per account and per link, in each window; positive, 10 by default.
+    #[builder(default = None)]
+    pub sign_up_rate_limit: Option<u32>,
+    /// Sign-up rate window in seconds, `1` to 3650 days; 3600 by default.
+    #[builder(default = None)]
+    pub sign_up_rate_window_seconds: Option<u64>,
+    /// Access-token lifetime in seconds, `1` to 3650 days; 900 by default.
+    #[builder(default = None)]
+    pub access_token_lifetime_seconds: Option<u64>,
+    /// Refresh-token lifetime in seconds, `1` to 3650 days; 91 days by default.
+    #[builder(default = None)]
+    pub refresh_token_lifetime_seconds: Option<u64>,
+    /// Maximum UTF-8 byte length of a registered client name; positive, 256 by default.
+    #[builder(default = None)]
+    pub registration_client_name_max_bytes: Option<usize>,
+    /// Maximum number of redirect URIs in one client registration; positive, 4 by default.
+    #[builder(default = None)]
+    pub registration_redirect_uri_limit: Option<usize>,
+    /// Maximum UTF-8 byte length of each registered redirect URI; positive, 2048 by default.
+    #[builder(default = None)]
+    pub registration_redirect_uri_max_bytes: Option<usize>,
+    /// Maximum client-registration request body size in bytes; positive, 65536 by default.
+    #[builder(default = None)]
+    pub registration_body_limit_bytes: Option<usize>,
+    /// Time in seconds before a device sign-in request expires, `1` to 3650 days; 600 by default.
+    #[builder(default = None)]
+    pub device_request_lifetime_seconds: Option<u64>,
+    /// Initial device sign-in polling interval in seconds, below the request's lifetime; 5 by default.
+    #[builder(default = None)]
+    pub device_poll_interval_seconds: Option<u64>,
+    /// Maximum device-code requests per client address in each window; positive, 10 by default.
+    #[builder(default = None)]
+    pub device_rate_limit: Option<u32>,
+    /// Device-code request rate window in seconds, `1` to 3650 days; 60 by default.
+    #[builder(default = None)]
+    pub device_rate_window_seconds: Option<u64>,
+    /// Maximum device verification attempts per client address in each window; positive, 10 by default.
+    #[builder(default = None)]
+    pub device_verification_rate_limit: Option<u32>,
+    /// Device verification rate window in seconds, `1` to 3650 days; 60 by default.
+    #[builder(default = None)]
+    pub device_verification_rate_window_seconds: Option<u64>,
+    /// Maximum age of a qualifying sign-in for a write that asks for one, `0s` to `3650d`; `0s`, the default, disables the time window.
+    #[builder(default = None)]
+    pub fresh_sign_in_for: Option<DurationText>,
+    /// Maximum age of a qualifying browser sign-in that can read or decide a CLI device request, `1s` to `3650d`; `12h` by default.
+    #[builder(default = None)]
+    pub cli_code_sign_in_within: Option<DurationText>,
     /// Who may make an account: `open`, `invite_only`, `allowlist` or `closed`.
     #[builder(default = SignUpMode::InviteOnly)]
     pub sign_up: SignUpMode,
     /// Outside issuers whose tokens the server takes beside its own.
     #[builder(default = Vec::new())]
     pub issuers: Vec<IssuerConfig>,
-    /// Maximum live agent sign-ins per account per tenant; must be positive.
-    #[builder(default = DEFAULT_AGENT_SIGN_IN_LIMIT)]
-    pub agent_sign_in_limit: u32,
-    /// Maximum new agent sign-in starts per account per fixed hour; must be positive.
-    #[builder(default = DEFAULT_AGENT_SIGN_IN_RATE_LIMIT)]
-    pub agent_sign_in_rate_limit: u32,
+    /// Maximum live agent sign-ins per account per tenant; positive, 25 by default.
+    #[builder(default = None)]
+    pub agent_sign_in_limit: Option<u32>,
+    /// Maximum new agent sign-in starts per account per fixed hour; positive, 20 by default.
+    #[builder(default = None)]
+    pub agent_sign_in_rate_limit: Option<u32>,
     /// Whether apps can connect with a client metadata document, which the server reads over HTTPS.
     #[builder(default = true)]
     pub client_metadata_documents: bool,
-    /// Least time between saves of an agent sign-in's last use: whole seconds, `1s` to `3650d`.
-    #[builder(default = DEFAULT_AGENT_USE_SAVED_EVERY)]
+    /// Least time between saves of an agent sign-in's last use, `1s` to `3650d`; `1m` by default.
+    #[builder(default = None)]
+    pub agent_use_saved_every: Option<DurationText>,
+    /// Maximum spaces one setup link can name; positive, 20 by default.
+    #[builder(default = None)]
+    pub setup_link_space_limit: Option<usize>,
+}
+
+/// Auth's checked numbers, each unset one at its default.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Settings {
+    pub access_token_lifetime: Duration,
+    pub refresh_token_lifetime: Duration,
+    pub(crate) registration_window: FixedRateLimit,
+    pub(crate) sign_up_window: FixedRateLimit,
+    pub(crate) device_window: FixedRateLimit,
+    pub(crate) device_verification_window: FixedRateLimit,
+    pub registration_client_name_max_bytes: usize,
+    pub registration_redirect_uri_limit: usize,
+    pub registration_redirect_uri_max_bytes: usize,
+    pub registration_body_limit_bytes: usize,
+    pub device_request_lifetime: Duration,
+    pub device_poll_interval: Duration,
+    pub fresh_sign_in_for: Duration,
+    pub cli_code_sign_in_within: Duration,
+    pub agent_sign_in_limit: u32,
+    pub agent_sign_in_rate_limit: NonZeroU32,
     pub agent_use_saved_every: Duration,
-    /// Maximum spaces one setup link can name; must be positive.
-    #[builder(default = DEFAULT_SETUP_LINK_SPACE_LIMIT)]
     pub setup_link_space_limit: usize,
-    #[builder(default = Vec::new(), setter(skip))]
-    diagnostics: Vec<ConfigDiagnostic>,
-    #[builder(default = false, setter(skip))]
-    loaded_from_serde: bool,
+    /// From `timers`: `TimersConfig::check` sets it over the default.
+    pub oauth_client_unused: Duration,
+}
+
+/// The `timers` keys auth reads, as written; each `1s` to `3650d`.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TimersConfig {
+    #[builder(default = None)]
+    pub sign_in_unused: Option<DurationText>,
+    #[builder(default = None)]
+    pub sign_in_disconnect: Option<DurationText>,
+    #[builder(default = None)]
+    pub sign_in_retention: Option<DurationText>,
+    #[builder(default = None)]
+    pub oauth_client_unused: Option<DurationText>,
 }
 
 /// Configures trust in one outside token issuer.
@@ -151,50 +187,83 @@ pub struct ClaimsConfig {
 }
 
 impl Config {
-    /// Checks identity settings through `group` without revealing secret values.
-    pub fn check(&self, group: &mut Group<'_>) {
+    /// Checks identity settings through `group` without revealing secret values, and builds the numbers.
+    pub fn check(&self, group: &mut Group<'_>) -> Settings {
         let key = self.hash_key.as_ref().map(Secret::expose);
         if !key.is_some_and(|key| HashKey::from_hex(key).is_ok()) {
             group.refuse("hash_key", "64 lowercase hexadecimal characters");
         }
-        self.check_durations(group);
+        let [
+            fresh_sign_in_for,
+            cli_code_sign_in_within,
+            agent_use_saved_every,
+        ] = self.check_durations(group);
         self.check_issuers(group);
-        self.check_limits(group);
-    }
-
-    /// Startup diagnostics recorded when leniently defaulting omitted or invalid settings.
-    pub fn diagnostics(&self) -> &[ConfigDiagnostic] {
-        &self.diagnostics
-    }
-
-    /// Records omitted-key defaults when the entire `identity` section was absent from loaded sources.
-    pub fn record_omitted_defaults(&mut self) {
-        if !self.loaded_from_serde {
-            self.loaded_from_serde = true;
-            self.diagnostics.push(omitted_diagnostic(
-                "identity.agent_sign_in_limit",
-                DEFAULT_AGENT_SIGN_IN_LIMIT,
-            ));
-            self.diagnostics.push(omitted_diagnostic(
-                "identity.agent_sign_in_rate_limit",
-                DEFAULT_AGENT_SIGN_IN_RATE_LIMIT,
-            ));
+        let [
+            registration_window,
+            sign_up_window,
+            device_window,
+            device_verification_window,
+        ] = self.check_rate_windows(group);
+        let [access_token_lifetime, refresh_token_lifetime] = self.check_token_lifetimes(group);
+        let [
+            registration_client_name_max_bytes,
+            registration_redirect_uri_limit,
+            registration_redirect_uri_max_bytes,
+            registration_body_limit_bytes,
+            setup_link_space_limit,
+        ] = self.check_sizes(group);
+        let [device_request_lifetime, device_poll_interval] = self.check_device(group);
+        let (agent_sign_in_limit, agent_sign_in_rate_limit) = self.check_agent_limits(group);
+        Settings {
+            access_token_lifetime,
+            refresh_token_lifetime,
+            registration_window,
+            sign_up_window,
+            device_window,
+            device_verification_window,
+            registration_client_name_max_bytes,
+            registration_redirect_uri_limit,
+            registration_redirect_uri_max_bytes,
+            registration_body_limit_bytes,
+            device_request_lifetime,
+            device_poll_interval,
+            fresh_sign_in_for,
+            cli_code_sign_in_within,
+            agent_sign_in_limit,
+            agent_sign_in_rate_limit,
+            agent_use_saved_every,
+            setup_link_space_limit,
+            oauth_client_unused: DEFAULT_OAUTH_CLIENT_UNUSED,
         }
     }
 
-    fn check_durations(&self, group: &mut Group<'_>) {
-        if !FRESH_SIGN_IN_FOR.is_valid(self.fresh_sign_in_for) {
-            group.refuse("fresh_sign_in_for", "a whole duration from 0s to 3650d");
-        }
-        if !CLI_CODE_SIGN_IN_WITHIN.is_valid(self.cli_code_sign_in_within) {
-            group.refuse(
+    fn check_durations(&self, group: &mut Group<'_>) -> [Duration; 3] {
+        [
+            (
+                "fresh_sign_in_for",
+                &self.fresh_sign_in_for,
+                Duration::ZERO,
+                Duration::ZERO,
+            ),
+            (
                 "cli_code_sign_in_within",
-                "a whole duration from 1s to 3650d",
-            );
-        }
-        if !AGENT_USE_SAVED_EVERY.is_valid(self.agent_use_saved_every) {
-            group.refuse("agent_use_saved_every", "a whole duration from 1s to 3650d");
-        }
+                &self.cli_code_sign_in_within,
+                DEFAULT_CLI_CODE_SIGN_IN_WITHIN,
+                SECOND,
+            ),
+            (
+                "agent_use_saved_every",
+                &self.agent_use_saved_every,
+                DEFAULT_AGENT_USE_SAVED_EVERY,
+                SECOND,
+            ),
+        ]
+        .map(|(key, written, default, minimum)| {
+            group
+                .duration(key, written.as_ref(), default, minimum..=MAX_DURATION)
+                .value
+        })
     }
 
     fn check_issuers(&self, group: &mut Group<'_>) {
@@ -221,14 +290,9 @@ impl Config {
         }
     }
 
-    fn check_limits(&self, group: &mut Group<'_>) {
-        self.check_rate_limits(group);
-        self.check_registration_sizes(group);
-        self.check_windows_and_device(group);
-    }
-
-    fn check_rate_limits(&self, group: &mut Group<'_>) {
-        for (key, value, default) in [
+    /// The registration, sign-up, device and device-verification windows, in that order.
+    fn check_rate_windows(&self, group: &mut Group<'_>) -> [FixedRateLimit; 4] {
+        let [registration, sign_up, device, verification] = [
             (
                 "registration_rate_limit",
                 self.registration_rate_limit,
@@ -249,23 +313,65 @@ impl Config {
                 self.device_verification_rate_limit,
                 DEFAULT_DEVICE_VERIFICATION_RATE_LIMIT,
             ),
+        ]
+        .map(|(key, written, default)| group.count(key, written, default, 1..));
+        // Unlike the other three, the registration window has no upper bound.
+        let registration_seconds = group.count(
+            "registration_rate_window_seconds",
+            self.registration_rate_window_seconds,
+            DEFAULT_REGISTRATION_RATE_WINDOW_SECONDS,
+            1..,
+        );
+        let [sign_up_seconds, device_seconds, verification_seconds] = [
             (
-                "agent_sign_in_limit",
-                self.agent_sign_in_limit,
-                DEFAULT_AGENT_SIGN_IN_LIMIT,
+                "sign_up_rate_window_seconds",
+                self.sign_up_rate_window_seconds,
+                DEFAULT_SIGN_UP_RATE_WINDOW_SECONDS,
             ),
             (
-                "agent_sign_in_rate_limit",
-                self.agent_sign_in_rate_limit,
-                DEFAULT_AGENT_SIGN_IN_RATE_LIMIT,
+                "device_rate_window_seconds",
+                self.device_rate_window_seconds,
+                DEFAULT_DEVICE_RATE_WINDOW_SECONDS,
             ),
-        ] {
-            group.count(key, Some(value), default, 1..);
-        }
+            (
+                "device_verification_rate_window_seconds",
+                self.device_verification_rate_window_seconds,
+                DEFAULT_DEVICE_VERIFICATION_RATE_WINDOW_SECONDS,
+            ),
+        ]
+        .map(|(key, written, default)| {
+            group.count(key, written, default, 1..=MAX_DURATION.as_secs())
+        });
+        [
+            rate_window(&registration, &registration_seconds),
+            rate_window(&sign_up, &sign_up_seconds),
+            rate_window(&device, &device_seconds),
+            rate_window(&verification, &verification_seconds),
+        ]
     }
 
-    fn check_registration_sizes(&self, group: &mut Group<'_>) {
-        for (key, value, default) in [
+    fn check_token_lifetimes(&self, group: &mut Group<'_>) -> [Duration; 2] {
+        [
+            (
+                "access_token_lifetime_seconds",
+                self.access_token_lifetime_seconds,
+                DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS,
+            ),
+            (
+                "refresh_token_lifetime_seconds",
+                self.refresh_token_lifetime_seconds,
+                DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS,
+            ),
+        ]
+        .map(|(key, written, default)| {
+            let seconds = group.count(key, written, default, 1..=MAX_DURATION.as_secs());
+            Duration::from_secs(seconds.value)
+        })
+    }
+
+    /// The registration's four sizes and the setup link's space limit, in that order.
+    fn check_sizes(&self, group: &mut Group<'_>) -> [usize; 5] {
+        [
             (
                 "registration_client_name_max_bytes",
                 self.registration_client_name_max_bytes,
@@ -291,58 +397,22 @@ impl Config {
                 self.setup_link_space_limit,
                 DEFAULT_SETUP_LINK_SPACE_LIMIT,
             ),
-        ] {
-            group.count(key, Some(value), default, 1..);
-        }
+        ]
+        .map(|(key, written, default)| group.count(key, written, default, 1..).value)
     }
 
-    fn check_windows_and_device(&self, group: &mut Group<'_>) {
-        group.count(
-            "registration_rate_window_seconds",
-            Some(self.registration_rate_window_seconds),
-            DEFAULT_REGISTRATION_RATE_WINDOW_SECONDS,
-            1..,
-        );
-        for (key, value, default) in [
-            (
-                "access_token_lifetime_seconds",
-                self.access_token_lifetime_seconds,
-                DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS,
-            ),
-            (
-                "refresh_token_lifetime_seconds",
-                self.refresh_token_lifetime_seconds,
-                DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS,
-            ),
-            (
-                "sign_up_rate_window_seconds",
-                self.sign_up_rate_window_seconds,
-                DEFAULT_SIGN_UP_RATE_WINDOW_SECONDS,
-            ),
-            (
-                "device_rate_window_seconds",
-                self.device_rate_window_seconds,
-                DEFAULT_DEVICE_RATE_WINDOW_SECONDS,
-            ),
-            (
-                "device_verification_rate_window_seconds",
-                self.device_verification_rate_window_seconds,
-                DEFAULT_DEVICE_VERIFICATION_RATE_WINDOW_SECONDS,
-            ),
-        ] {
-            group.count(key, Some(value), default, 1..=MAX_DURATION_SECONDS);
-        }
+    fn check_device(&self, group: &mut Group<'_>) -> [Duration; 2] {
         let lifetime = group.count(
             "device_request_lifetime_seconds",
-            Some(self.device_request_lifetime_seconds),
+            self.device_request_lifetime_seconds,
             DEFAULT_DEVICE_REQUEST_LIFETIME_SECONDS,
-            1..=MAX_DURATION_SECONDS,
+            1..=MAX_DURATION.as_secs(),
         );
         let poll = group.count(
             "device_poll_interval_seconds",
-            Some(self.device_poll_interval_seconds),
+            self.device_poll_interval_seconds,
             DEFAULT_DEVICE_POLL_INTERVAL_SECONDS,
-            1..=MAX_DURATION_SECONDS,
+            1..=MAX_DURATION.as_secs(),
         );
         if poll.value >= lifetime.value {
             let allowed = match lifetime.value {
@@ -352,6 +422,63 @@ impl Config {
             };
             group.refuse_number(&poll, allowed, &[&lifetime]);
         }
+        [lifetime, poll].map(|seconds| Duration::from_secs(seconds.value))
+    }
+
+    /// The live sign-in limit and the hourly start limit.
+    fn check_agent_limits(&self, group: &mut Group<'_>) -> (u32, NonZeroU32) {
+        let live = group.count(
+            "agent_sign_in_limit",
+            self.agent_sign_in_limit,
+            DEFAULT_AGENT_SIGN_IN_LIMIT,
+            1..,
+        );
+        let starts = group.count(
+            "agent_sign_in_rate_limit",
+            self.agent_sign_in_rate_limit,
+            DEFAULT_AGENT_SIGN_IN_RATE_LIMIT,
+            1..,
+        );
+        (live.value, positive(starts.value))
+    }
+}
+
+impl TimersConfig {
+    /// Checks auth's timers through the `timers` group, sets `settings.oauth_client_unused` and builds the agent sign-in timers.
+    pub fn check(&self, group: &mut Group<'_>, settings: &mut Settings) -> AgentSignInTimers {
+        let [unused, disconnect, retention, oauth_client_unused] = [
+            (
+                "sign_in_unused",
+                &self.sign_in_unused,
+                DEFAULT_SIGN_IN_UNUSED,
+            ),
+            (
+                "sign_in_disconnect",
+                &self.sign_in_disconnect,
+                DEFAULT_SIGN_IN_DISCONNECT,
+            ),
+            (
+                "sign_in_retention",
+                &self.sign_in_retention,
+                DEFAULT_SIGN_IN_RETENTION,
+            ),
+            (
+                "oauth_client_unused",
+                &self.oauth_client_unused,
+                DEFAULT_OAUTH_CLIENT_UNUSED,
+            ),
+        ]
+        .map(|(key, written, default)| {
+            group
+                .duration(key, written.as_ref(), default, TIMER_RANGE)
+                .value
+        });
+        settings.oauth_client_unused = oauth_client_unused;
+        AgentSignInTimers::builder()
+            .unused(unused)
+            .disconnect(disconnect)
+            .retention(retention)
+            .build()
     }
 }
 
@@ -403,6 +530,12 @@ impl Default for Config {
     }
 }
 
+const SECOND: Duration = Duration::from_secs(1);
+const MAX_DURATION: Duration = Duration::from_secs(3650 * 86_400);
+const TIMER_RANGE: RangeInclusive<Duration> = SECOND..=MAX_DURATION;
+const DEFAULT_SIGN_IN_UNUSED: Duration = Duration::from_secs(45 * 86_400);
+const DEFAULT_SIGN_IN_DISCONNECT: Duration = Duration::from_secs(90 * 86_400);
+const DEFAULT_OAUTH_CLIENT_UNUSED: Duration = Duration::from_secs(7 * 86_400);
 const DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS: u64 = 900;
 const DEFAULT_AGENT_SIGN_IN_LIMIT: u32 = 25;
 const DEFAULT_AGENT_SIGN_IN_RATE_LIMIT: u32 = 20;
@@ -425,8 +558,6 @@ const DEFAULT_SIGN_UP_RATE_LIMIT: u32 = 10;
 const DEFAULT_SIGN_UP_RATE_WINDOW_SECONDS: u64 = 3600;
 const DEFAULT_CLI_CODE_SIGN_IN_WITHIN: Duration = Duration::from_secs(12 * 3600);
 const DEFAULT_AGENT_USE_SAVED_EVERY: Duration = Duration::from_secs(60);
-const MAX_DURATION_SECONDS: u64 = 315_360_000;
-const MAX_SIGN_IN_WINDOW: Duration = Duration::from_secs(3650 * 86400);
 const NONQUALIFYING_METHODS: &[&str] = &[
     "agent_sign_in",
     "anonymous",
@@ -445,238 +576,12 @@ const NONQUALIFYING_METHODS: &[&str] = &[
     "token_refresh",
     "totp",
 ];
-const FRESH_SIGN_IN_FOR: SignInWindow = SignInWindow {
-    key: "identity.fresh_sign_in_for",
-    minimum: Duration::ZERO,
-    default: Duration::ZERO,
-};
-const CLI_CODE_SIGN_IN_WITHIN: SignInWindow = SignInWindow {
-    key: "identity.cli_code_sign_in_within",
-    minimum: Duration::from_secs(1),
-    default: DEFAULT_CLI_CODE_SIGN_IN_WITHIN,
-};
-const AGENT_USE_SAVED_EVERY: SignInWindow = SignInWindow {
-    key: "identity.agent_use_saved_every",
-    minimum: Duration::from_secs(1),
-    default: DEFAULT_AGENT_USE_SAVED_EVERY,
-};
-
-struct SignInWindow {
-    key: &'static str,
-    minimum: Duration,
-    default: Duration,
+fn positive(value: u32) -> NonZeroU32 {
+    NonZeroU32::new(value).unwrap_or(NonZeroU32::MIN)
 }
 
-impl SignInWindow {
-    fn parse(&self, raw: FieldPresence) -> Result<Duration, SectionsError> {
-        match raw {
-            FieldPresence::Absent => Ok(self.default),
-            FieldPresence::Present(value) => {
-                self.check(value.as_str().and_then(parse_whole_duration))
-            }
-        }
-    }
-
-    fn is_valid(&self, duration: Duration) -> bool {
-        duration.subsec_nanos() == 0 && (self.minimum..=MAX_SIGN_IN_WINDOW).contains(&duration)
-    }
-
-    fn check(&self, duration: Option<Duration>) -> Result<Duration, SectionsError> {
-        duration
-            .filter(|value| self.is_valid(*value))
-            .ok_or_else(|| SectionsError::Invalid {
-                key: self.key.into(),
-                reason: format!(
-                    "expected a whole duration from {}s to 3650d",
-                    self.minimum.as_secs()
-                ),
-            })
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-#[serde(default)]
-struct RawConfig {
-    hash_key: Option<Secret<String>>,
-    registration_rate_limit: u32,
-    registration_rate_window_seconds: u64,
-    sign_up_rate_limit: u32,
-    sign_up_rate_window_seconds: u64,
-    access_token_lifetime_seconds: u64,
-    refresh_token_lifetime_seconds: u64,
-    registration_client_name_max_bytes: usize,
-    registration_redirect_uri_limit: usize,
-    setup_link_space_limit: usize,
-    registration_redirect_uri_max_bytes: usize,
-    registration_body_limit_bytes: usize,
-    device_request_lifetime_seconds: u64,
-    device_poll_interval_seconds: u64,
-    device_rate_limit: u32,
-    device_rate_window_seconds: u64,
-    device_verification_rate_limit: u32,
-    device_verification_rate_window_seconds: u64,
-    fresh_sign_in_for: FieldPresence,
-    cli_code_sign_in_within: FieldPresence,
-    sign_up: SignUpMode,
-    issuers: Vec<IssuerConfig>,
-    agent_sign_in_limit: FieldPresence,
-    agent_sign_in_rate_limit: FieldPresence,
-    client_metadata_documents: bool,
-    agent_use_saved_every: FieldPresence,
-}
-
-impl Default for RawConfig {
-    fn default() -> Self {
-        let base = Config::default();
-        Self {
-            hash_key: base.hash_key,
-            registration_rate_limit: base.registration_rate_limit,
-            registration_rate_window_seconds: base.registration_rate_window_seconds,
-            sign_up_rate_limit: base.sign_up_rate_limit,
-            sign_up_rate_window_seconds: base.sign_up_rate_window_seconds,
-            access_token_lifetime_seconds: base.access_token_lifetime_seconds,
-            refresh_token_lifetime_seconds: base.refresh_token_lifetime_seconds,
-            registration_client_name_max_bytes: base.registration_client_name_max_bytes,
-            registration_redirect_uri_limit: base.registration_redirect_uri_limit,
-            setup_link_space_limit: base.setup_link_space_limit,
-            registration_redirect_uri_max_bytes: base.registration_redirect_uri_max_bytes,
-            registration_body_limit_bytes: base.registration_body_limit_bytes,
-            device_request_lifetime_seconds: base.device_request_lifetime_seconds,
-            device_poll_interval_seconds: base.device_poll_interval_seconds,
-            device_rate_limit: base.device_rate_limit,
-            device_rate_window_seconds: base.device_rate_window_seconds,
-            device_verification_rate_limit: base.device_verification_rate_limit,
-            device_verification_rate_window_seconds: base.device_verification_rate_window_seconds,
-            fresh_sign_in_for: FieldPresence::Absent,
-            cli_code_sign_in_within: FieldPresence::Absent,
-            sign_up: base.sign_up,
-            issuers: base.issuers,
-            agent_sign_in_limit: FieldPresence::Absent,
-            agent_sign_in_rate_limit: FieldPresence::Absent,
-            client_metadata_documents: base.client_metadata_documents,
-            agent_use_saved_every: FieldPresence::Absent,
-        }
-    }
-}
-
-impl TryFrom<RawConfig> for Config {
-    type Error = SectionsError;
-
-    fn try_from(raw: RawConfig) -> Result<Self, Self::Error> {
-        let mut diagnostics = Vec::new();
-        let agent_sign_in_limit = parse_positive_u32(
-            "identity.agent_sign_in_limit",
-            raw.agent_sign_in_limit,
-            DEFAULT_AGENT_SIGN_IN_LIMIT,
-            &mut diagnostics,
-        );
-        let agent_sign_in_rate_limit = parse_positive_u32(
-            "identity.agent_sign_in_rate_limit",
-            raw.agent_sign_in_rate_limit,
-            DEFAULT_AGENT_SIGN_IN_RATE_LIMIT,
-            &mut diagnostics,
-        );
-        Ok(Self {
-            hash_key: raw.hash_key,
-            registration_rate_limit: raw.registration_rate_limit,
-            registration_rate_window_seconds: raw.registration_rate_window_seconds,
-            sign_up_rate_limit: raw.sign_up_rate_limit,
-            sign_up_rate_window_seconds: raw.sign_up_rate_window_seconds,
-            access_token_lifetime_seconds: raw.access_token_lifetime_seconds,
-            refresh_token_lifetime_seconds: raw.refresh_token_lifetime_seconds,
-            registration_client_name_max_bytes: raw.registration_client_name_max_bytes,
-            registration_redirect_uri_limit: raw.registration_redirect_uri_limit,
-            setup_link_space_limit: raw.setup_link_space_limit,
-            registration_redirect_uri_max_bytes: raw.registration_redirect_uri_max_bytes,
-            registration_body_limit_bytes: raw.registration_body_limit_bytes,
-            client_metadata_documents: raw.client_metadata_documents,
-            agent_use_saved_every: AGENT_USE_SAVED_EVERY.parse(raw.agent_use_saved_every)?,
-            device_request_lifetime_seconds: raw.device_request_lifetime_seconds,
-            device_poll_interval_seconds: raw.device_poll_interval_seconds,
-            device_rate_limit: raw.device_rate_limit,
-            device_rate_window_seconds: raw.device_rate_window_seconds,
-            device_verification_rate_limit: raw.device_verification_rate_limit,
-            device_verification_rate_window_seconds: raw.device_verification_rate_window_seconds,
-            fresh_sign_in_for: FRESH_SIGN_IN_FOR.parse(raw.fresh_sign_in_for)?,
-            cli_code_sign_in_within: CLI_CODE_SIGN_IN_WITHIN.parse(raw.cli_code_sign_in_within)?,
-            sign_up: raw.sign_up,
-            issuers: raw.issuers,
-            agent_sign_in_limit,
-            agent_sign_in_rate_limit,
-            diagnostics,
-            loaded_from_serde: true,
-        })
-    }
-}
-
-fn omitted_diagnostic(key: &'static str, default: u32) -> ConfigDiagnostic {
-    ConfigDiagnostic {
-        level: DiagnosticLevel::Info,
-        key,
-        message: format!("{key} is not set; using the default {default}"),
-    }
-}
-
-fn parse_positive_u32(
-    key: &'static str,
-    raw: FieldPresence,
-    default: u32,
-    diagnostics: &mut Vec<ConfigDiagnostic>,
-) -> u32 {
-    let FieldPresence::Present(value) = raw else {
-        diagnostics.push(omitted_diagnostic(key, default));
-        return default;
-    };
-    match parse_u32_value(&value) {
-        Ok(parsed) => parsed,
-        Err(reason) => {
-            diagnostics.push(ConfigDiagnostic {
-                level: DiagnosticLevel::Warn,
-                key,
-                message: format!("{key} is invalid ({reason}); using the default {default}"),
-            });
-            default
-        }
-    }
-}
-
-fn parse_u32_value(value: &Value) -> Result<u32, &'static str> {
-    match value {
-        Value::Number(number) => {
-            if let Some(unsigned) = number.as_u64() {
-                if unsigned == 0 {
-                    Err("must be >= 1")
-                } else {
-                    u32::try_from(unsigned).map_err(|_| "exceeds maximum 32-bit integer")
-                }
-            } else if number.as_i64().is_some_and(|signed| signed <= 0) {
-                Err("must be >= 1")
-            } else {
-                Err("expected a positive integer")
-            }
-        }
-        Value::String(text) => {
-            if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) {
-                let parsed = text
-                    .parse::<u32>()
-                    .map_err(|_| "exceeds maximum 32-bit integer")?;
-                if parsed == 0 {
-                    Err("must be >= 1")
-                } else {
-                    Ok(parsed)
-                }
-            } else if text
-                .strip_prefix('-')
-                .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
-            {
-                Err("must be >= 1")
-            } else {
-                Err("expected a positive integer")
-            }
-        }
-        _ => Err("expected a positive integer"),
-    }
+fn rate_window(limit: &Checked<u32>, seconds: &Checked<u64>) -> FixedRateLimit {
+    FixedRateLimit::new(Duration::from_secs(seconds.value), positive(limit.value))
 }
 
 fn validate_issuer_url(value: &str) -> Result<Url, &'static str> {

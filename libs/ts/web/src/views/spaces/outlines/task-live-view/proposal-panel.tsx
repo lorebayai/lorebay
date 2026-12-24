@@ -64,7 +64,10 @@ function ScopedProposal({ view }: { view: TaskPanelContext }) {
       view={view}
       title={proposal.title}
       context={
-        <PersonLine name={scene.agent} actor={view.actor(scene.agent)}>
+        <PersonLine
+          name={scene.agent}
+          actor={view.actor(scene.agent, scene.harness)}
+        >
           {" "}
           proposed
         </PersonLine>

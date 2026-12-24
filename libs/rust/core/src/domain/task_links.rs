@@ -122,7 +122,7 @@ async fn add_subtasks(
     // Open ones come first, so ended work never crowds them out of a short list.
     children.sort_by_key(|(number, link)| (!link.state.is_open(), *number));
     let named = if caller.is_agent() {
-        state.settings().subtasks_named.get()
+        state.settings().core.subtasks_named.get()
     } else {
         TASK_LINKS_MAX
     };

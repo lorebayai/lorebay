@@ -20,7 +20,7 @@ export function TaskDetail({
   scene: TaskLiveScene;
   chapter: TaskLiveChapter;
   compact: boolean;
-  actor: (name: string) => RoadActor;
+  actor: (name: string, harness?: string) => RoadActor;
   open: OpenTaskRecord;
   onChapter: (id: string) => void;
 }) {

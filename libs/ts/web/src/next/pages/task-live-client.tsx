@@ -32,6 +32,7 @@ import {
   decided,
   isReview,
   liveTask,
+  namedAgents,
   projectLiveScene,
   requestWording,
   waitingItem,
@@ -40,6 +41,7 @@ import { LiveRequest } from "./task-live-request";
 import {
   canActInSpace,
   projectTask,
+  requester,
   waitingHoldEntry,
   type TaskClock,
   type TaskSpaceAccess,
@@ -414,7 +416,7 @@ export function TaskLiveClient({
             ? {
                 id: request.id,
                 title: requestWording(request),
-                asker: request.requester_agent_name ?? live.agent,
+                asker: requester(request, { name: live.agent }).name,
                 outcome:
                   settledBy &&
                   [
@@ -486,9 +488,9 @@ export function TaskLiveClient({
       phone={phone}
       shortcuts
       actors={Object.fromEntries(
-        [live.agent, ...live.children.map(({ actor }) => actor)].map((name) => [
+        namedAgents(task, index, opened).map((name) => [
           name,
-          { name },
+          { name, tint: 1 },
         ]),
       )}
       availability={

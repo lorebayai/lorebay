@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { vendor } from "./decision-review";
 import { endpoint } from "./endpoint";
 
 const named = z.object({
@@ -7,11 +8,13 @@ const named = z.object({
   name: z.string().nullable(),
 });
 
+const agent = named.extend({ vendor: vendor.optional() });
+
 const person = named.extend({ former: z.boolean().optional() });
 
 const auditActor = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("person"), person }),
-  z.object({ kind: z.literal("agent"), agent: named, sponsor: person }),
+  z.object({ kind: z.literal("agent"), agent, sponsor: person }),
   z.object({ kind: z.literal("token"), person, token: named }),
   z.object({ kind: z.literal("lorebay") }),
 ]);
@@ -23,6 +26,7 @@ const auditTarget = z.object({
   name: z.string().nullish(),
   former: z.boolean().optional(),
   short_link: z.string().nullish(),
+  vendor: vendor.optional(),
 });
 
 const auditSpace = z.object({

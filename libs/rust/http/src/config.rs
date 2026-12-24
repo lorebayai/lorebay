@@ -16,17 +16,24 @@ pub struct Config {
     #[builder(default = Vec::new())]
     #[serde(deserialize_with = "trusted_proxy_list")]
     pub trusted_proxies: Vec<IpNet>,
-    /// The `Accept-Language` entries read from a request, from 1 to 100.
-    #[builder(default = DEFAULT_ACCEPT_LANGUAGE_ENTRIES)]
-    pub accept_language_entries: usize,
+    /// The `Accept-Language` entries read from a request, from 1 to 100; 10 by default.
+    #[builder(default = None)]
+    pub accept_language_entries: Option<usize>,
 }
 
 impl Config {
+    /// The `Accept-Language` entries read from a request: the number set, or the default.
+    #[must_use]
+    pub fn accept_language_entries(&self) -> usize {
+        self.accept_language_entries
+            .unwrap_or(DEFAULT_ACCEPT_LANGUAGE_ENTRIES)
+    }
+
     /// Reports a number out of its range through `group`.
     pub fn check(&self, group: &mut Group<'_>) {
         group.count(
             "accept_language_entries",
-            Some(self.accept_language_entries),
+            self.accept_language_entries,
             DEFAULT_ACCEPT_LANGUAGE_ENTRIES,
             ACCEPT_LANGUAGE_ENTRIES_RANGE,
         );

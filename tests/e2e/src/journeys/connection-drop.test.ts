@@ -1,3 +1,5 @@
+import type { Route } from "@playwright/test";
+
 import { expect, test } from "../fixtures";
 import {
   createEntry,
@@ -13,6 +15,10 @@ const sizes = {
   "on a computer": { width: 1280, height: 720 },
   "on a phone": { width: 390, height: 844 },
 };
+
+function answerForServer(route: Route) {
+  return route.fulfill({ status: 530, body: "Origin is unreachable" });
+}
 
 for (const [size, viewport] of Object.entries(sizes)) {
   test(`web/shell/not-found: Keep the entry I'm writing through a dropped connection ${size}`, async ({
@@ -77,6 +83,19 @@ for (const [size, viewport] of Object.entries(sizes)) {
       await expect(body).toHaveValue(written);
       await knowledge.submit("Publish");
       await knowledge.expectEntryText(written);
+
+      // The server restarts behind a proxy, which answers 530 for it meanwhile.
+      await context.route("**/*", answerForServer);
+      relay.cut();
+      // The second retry, so the page has acted on what the first one got.
+      for (let retry = 0; retry < 2; retry++)
+        await writer.waitForResponse("**/web/live?*");
+      const away = writer.getByText("is away for a moment.");
+      await expect(away).toBeVisible();
+      await knowledge.expectEntryText(written);
+      await context.unroute("**/*", answerForServer);
+      relay.restore();
+      await expect(away).toBeHidden({ timeout: 40_000 });
     } finally {
       relay.close();
     }

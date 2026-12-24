@@ -542,6 +542,7 @@ export function stateRequests(
   const base = dataset(worst || state === "worst-case");
   if (["empty", "first-run", "all-empty", "no-access"].includes(state))
     return [];
+  if (state === "one-question") return base.filter(({ id }) => id === "R-31");
   if (state === "folds" || state === "newcomer")
     return [
       {
@@ -1227,7 +1228,11 @@ function finished(
     position: id,
     read: false,
   };
-  return { ...listUpdateActivity(payload, sampleNow), href: task(key).href };
+  const address = { namespace: world.org.slug, space: "crew", key };
+  return {
+    ...listUpdateActivity(payload, sampleNow),
+    href: routePath("task", address),
+  };
 }
 
 /** Finished results their reader hasn't opened. */
@@ -1246,6 +1251,43 @@ export const newWork: readonly Activity[] = [
     "Launch email schedule",
     "2026-11-25T13:25:00Z",
   ),
+  finished(
+    "new-summary",
+    "Harbor",
+    "T-51",
+    "Launch week summary",
+    "2026-11-25T12:40:00Z",
+  ),
+];
+
+const finishedWork = [
+  "Refund letters",
+  "Price list",
+  "Help center article",
+  "Launch email",
+  "Support macros",
+  "Onboarding checklist",
+  "Webinar invite",
+];
+const finishedFor = ["Crew", "Fleet", "Starter", "Support"] as const;
+
+/** Thirty results, as a few days away leave them. */
+export const manyNewWork: readonly Activity[] = [
+  ...newWork,
+  ...finishedWork
+    .flatMap((work) => finishedFor.map((who) => `${work} for ${who}`))
+    .slice(0, 30 - newWork.length)
+    .map((title, index) =>
+      finished(
+        `new-${String(index)}`,
+        index % 2 ? "Lark" : "Harbor",
+        `T-${String(120 + index)}`,
+        title,
+        new Date(
+          Date.parse("2026-11-25T12:00:00Z") - index * 47 * 60_000,
+        ).toISOString(),
+      ),
+    ),
 ];
 const dayFormat = new Intl.DateTimeFormat("en-US", {
   month: "short",
@@ -1417,6 +1459,7 @@ export const askedByYou: readonly PeopleRequest[] = [
 
 type BaseInboxState =
   | "default"
+  | "one-question"
   | "held"
   | "lost"
   | "resolved-elsewhere"

@@ -71,15 +71,16 @@ pub(crate) async fn start_step(
     }
     let expires_in = u64::try_from(challenge.until() - now.timestamp())
         .unwrap_or_default()
-        .min(state.config.device_request_lifetime_seconds);
+        .min(state.settings.device_request_lifetime.as_secs());
     if expires_in == 0 {
         return Err(DeviceError::InvalidUserCode);
     }
     let expires_at = DateTime::from_timestamp(now.timestamp() + expires_in as i64, 0)
         .ok_or_else(|| anyhow::anyhow!("invalid CLI step expiry"))?;
     let interval = state
-        .config
-        .device_poll_interval_seconds
+        .settings
+        .device_poll_interval
+        .as_secs()
         .min((expires_in / 2).max(1));
     let id = primary_key();
     let codes = mint_device_codes(

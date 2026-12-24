@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
@@ -20,11 +21,12 @@ use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, PinLockRepository,
     RequestHoldRepository, TaskRepository,
 };
-use crate::{CallTarget, Caller, TextSanitizer, Write, WriteOperation};
+use crate::{ActorChannel, CallTarget, Caller, CallerError, TextSanitizer, Write, WriteOperation};
 
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
-    append_version, apply_changes, ensure_path_available, latest, next_version, readable_entries,
+    SpaceWriteLock, append_version, apply_changes, ensure_path_available, latest, next_version,
+    readable_entries,
 };
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::lock_tenant_for_write;
@@ -34,7 +36,7 @@ use super::person_requests::person_request_result;
 use super::pins::remove_entry_pins;
 use super::request_decide::{HoldAction, settle_held_voids};
 use super::request_relays::{RelayAct, RelayContext, RelayTarget, kept_from_relay};
-use super::request_routing::lock_request_space;
+use super::request_routing::lock_request_space_with_lock;
 use super::short_links::request_short_link;
 use super::space_access::{READ_ROLES, SpaceRole, check_space_membership, tenant_space};
 use super::spaces::SpaceIdentity;
@@ -105,12 +107,16 @@ pub async fn approve_person_request(
         (WriteOperation::ApprovePersonRequest, None, quote),
     )
     .await?;
-    let entry = match apply_bound_proposal(write, caller, (&parent, &model), entry, &hash).await? {
-        BoundProposalApply::Applied(entry) => entry,
-        BoundProposalApply::Waiting(wait) => {
-            return Ok(ApprovePersonRequestOutcome::Waiting(wait));
-        }
-    };
+    let (entry, spent_step_up) =
+        match apply_bound_proposal(write, caller, (&parent, &model), entry, &hash).await? {
+            BoundProposalApply::Applied {
+                entry,
+                spent_step_up,
+            } => (entry, spent_step_up),
+            BoundProposalApply::Waiting(wait) => {
+                return Ok(ApprovePersonRequestOutcome::Waiting(wait));
+            }
+        };
     let (decision, removed_words) =
         persist_approval(write, caller, (&parent, model), &entry, relay.as_ref()).await?;
     let request = finish_decision(
@@ -118,7 +124,7 @@ pub async fn approve_person_request(
         caller,
         parent,
         (WriteOperation::ApprovePersonRequest, None, decision, None),
-        relay.is_some(),
+        (relay.is_some(), spent_step_up),
     )
     .await?;
     Ok(ApprovePersonRequestOutcome::Done {
@@ -201,6 +207,7 @@ pub async fn reject_person_request(
     )
     .await?;
     let proposal_id = model.id;
+    let from_step_up_page = rejection.from_step_up_page;
     let decision = save_decision(
         write.transaction(),
         caller,
@@ -226,7 +233,7 @@ pub async fn reject_person_request(
             decision,
             rejection.reason,
         ),
-        relay.is_some(),
+        (relay.is_some(), from_step_up_page),
     )
     .await?;
     Ok(PersonRequestWrite { request, removed })
@@ -271,7 +278,7 @@ async fn finish_decision(
         (Uuid, DateTimeWithTimeZone),
         Option<super::DeclineReason>,
     ),
-    relayed: bool,
+    (relayed, from_step_up_page): (bool, bool),
 ) -> Result<PersonRequest, PersonRequestError> {
     let parent_space_id = parent
         .space_id
@@ -281,7 +288,7 @@ async fn finish_decision(
         caller,
         parent.clone(),
         decision,
-        relayed,
+        (relayed, from_step_up_page),
     )
     .await?;
     let result = person_request_result(
@@ -365,6 +372,13 @@ async fn decision_person_request(
         (&observed.id.to_string(), operation, duplicate_id),
     )
     .await?;
+    if caller.is_agent()
+        && operation == WriteOperation::ApprovePersonRequest
+        && super::knowledge_rules::is_rule_change(&locked.entry, &locked.proposal)
+        && super::step_ups::step_up_served(write.state().settings())
+    {
+        return Err(refuse_rule_relay(write, caller, &space, &locked, quote.is_some()).await);
+    }
     let relay = decision_relay(write, caller, &locked, operation, quote).await?;
     let decider_role = if relay.is_some() {
         crate::read_role(
@@ -399,6 +413,73 @@ async fn decision_person_request(
     Ok((locked, relay))
 }
 
+async fn refuse_rule_relay(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &super::space_access::AuthorizedSpace,
+    locked: &LockedProposalChild,
+    has_quote: bool,
+) -> PersonRequestError {
+    let sign_in = match super::request_relays::relay_gate(
+        write,
+        caller,
+        RelayTarget::Entry(&locked.parent, &locked.entry),
+        (has_quote, RelayAct::Approve),
+    )
+    .await
+    {
+        Ok(Some(sign_in)) => sign_in,
+        Ok(None) => return CallerError::AgentNotFound.into(),
+        Err(error) => return error,
+    };
+    let decider_role = match crate::read_role(
+        write.transaction(),
+        caller.person_id(),
+        &space.space.id.to_string(),
+    )
+    .await
+    {
+        Ok(Some(role)) => role,
+        Ok(None) => return SpaceAccessError::PermissionRequired.into(),
+        Err(error) => return error.into(),
+    };
+    if let Err(error) = check_parent_child_state(
+        write,
+        caller,
+        (space, &locked.parent, &locked.proposal, &locked.entry),
+        WriteOperation::ApprovePersonRequest,
+        decider_role,
+    )
+    .await
+    {
+        return error;
+    }
+    let names = match super::people::people_names(
+        write.transaction(),
+        &caller.tenant_id,
+        slice::from_ref(&caller.person_id),
+    )
+    .await
+    {
+        Ok(names) => names,
+        Err(error) => return error.into(),
+    };
+    let person_name = names
+        .get(&caller.person_id)
+        .map_or("its decider", String::as_str);
+    let Some(link) = request_short_link(write.state().settings(), &locked.parent.link_token) else {
+        return anyhow::anyhow!("Step-up page served without a request short link").into();
+    };
+    PersonRequestError::RuleStepUpRelay {
+        request_id: locked.parent.id,
+        tool_name: sign_in.tool_name,
+        detail: format!(
+            "The change to {} isn't approved yet. It changes a Rule, so {person_name} approves it at {link}.",
+            locked.entry.path
+        ),
+    }
+}
+
 pub(super) async fn lock_parent_child(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -426,24 +507,7 @@ pub(super) async fn lock_proposal_rows(
     item: ItemRef<'_>,
     (child, operation, duplicate_id): (&str, WriteOperation, Option<Uuid>),
 ) -> Result<(LockedProposalChild, super::space_access::AuthorizedSpace), PersonRequestError> {
-    let tx = write.transaction();
-    let proposals = KnowledgeProposalRepository::builder()
-        .connection(tx)
-        .build();
-    if matches!(
-        operation,
-        WriteOperation::ApprovePersonRequest | WriteOperation::NotMeKnowledge
-    ) && proposals.by_id(child).await?.is_some_and(|proposal| {
-        (operation == WriteOperation::ApprovePersonRequest && proposal.action == "delete")
-            || (operation == WriteOperation::NotMeKnowledge
-                && matches!(proposal.action.as_str(), "create" | "change"))
-    }) {
-        lock_delete_proposal_pins(tx, caller, space).await?;
-    }
-    let space = lock_request_space(write, caller, space, READ_ROLES).await?;
-    if space.role == SpaceRole::Viewer {
-        return Err(SpaceAccessError::PermissionRequired.into());
-    }
+    let (space, space_lock) = lock_proposal_space(write, caller, space, child, operation).await?;
     let (observed, child_observed) = observed_rows(write, space.space.id, item, child).await?;
     let batches = lock_batch_tasks(write, operation, (&observed, &child_observed)).await?;
     let (mut parents, mut entry, mut duplicate) = lock_proposal_parent(
@@ -459,6 +523,13 @@ pub(super) async fn lock_proposal_rows(
         .locked(observed.id, child)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    if operation == WriteOperation::ApprovePersonRequest
+        && child.new_rule == Some(true)
+        && !matches!(space_lock, SpaceWriteLock::Exclusive)
+    {
+        write.mark_stale_plan();
+        return Err(PersonRequestError::StalePlan);
+    }
     settle_batches(
         write,
         &mut parents,
@@ -479,6 +550,45 @@ pub(super) async fn lock_proposal_rows(
         },
         space,
     ))
+}
+
+async fn lock_proposal_space(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    child: &str,
+    operation: WriteOperation,
+) -> Result<(super::space_access::AuthorizedSpace, SpaceWriteLock), PersonRequestError> {
+    let tx = write.transaction();
+    let observed_child = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(child)
+        .await?;
+    if matches!(
+        operation,
+        WriteOperation::ApprovePersonRequest | WriteOperation::NotMeKnowledge
+    ) && observed_child.as_ref().is_some_and(|proposal| {
+        (operation == WriteOperation::ApprovePersonRequest && proposal.action == "delete")
+            || (operation == WriteOperation::NotMeKnowledge
+                && matches!(proposal.action.as_str(), "create" | "change"))
+    }) {
+        lock_delete_proposal_pins(tx, caller, space).await?;
+    }
+    let space_lock = if operation == WriteOperation::ApprovePersonRequest
+        && observed_child
+            .as_ref()
+            .is_some_and(|proposal| proposal.new_rule == Some(true))
+    {
+        SpaceWriteLock::Exclusive
+    } else {
+        SpaceWriteLock::Share
+    };
+    let space = lock_request_space_with_lock(write, caller, space, READ_ROLES, space_lock).await?;
+    if space.role == SpaceRole::Viewer {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    Ok((space, space_lock))
 }
 
 /// The batch and its proposal, read before any lock names what to lock.
@@ -536,10 +646,11 @@ async fn lock_batch_tasks(
     Ok(batches)
 }
 
-/// Whether the write stales the entry's other batches: a delete, or a taken-back approval.
+/// Whether the write sweeps the entry's other batches: a delete, a promote-to-Rule, or a taken-back approval.
 fn sweeps_entry(operation: WriteOperation, child: &proposal::Model) -> bool {
     operation == WriteOperation::NotMeKnowledge
-        || (operation == WriteOperation::ApprovePersonRequest && child.action == "delete")
+        || (operation == WriteOperation::ApprovePersonRequest
+            && (child.action == "delete" || child.new_rule == Some(true)))
 }
 
 /// The batches a sweep of the entry may settle: with an open proposal on it, or a held Not me.
@@ -707,7 +818,7 @@ async fn close_if_decided(
     caller: &Caller,
     parent: person_request::Model,
     decision: Uuid,
-    relayed: bool,
+    (relayed, from_step_up_page): (bool, bool),
 ) -> Result<bool, PersonRequestError> {
     let children = KnowledgeProposalRepository::builder()
         .connection(transaction)
@@ -717,21 +828,45 @@ async fn close_if_decided(
     if children.iter().any(|(child, _)| child.status == "pending") {
         return Ok(false);
     }
-    let (channel, device) = super::request_decide::decided_channel_and_device(caller);
+    let (channel, device, tool) =
+        resolution_channel_and_tool(transaction, caller, parent.id, (relayed, from_step_up_page))
+            .await?;
     let mut model = parent.clone().into_active_model();
     model.status = Set("resolved".to_owned());
     model.open_task_id = Set(None);
     model.decided_by = Set(Some(require_stored_id(&caller.person_id)?));
     model.decided_at = Set(Some(stored_time(now_millis()?)?));
     model.decision_id = Set(Some(decision));
-    model.decided_channel = Set(Some(if relayed { "relay" } else { channel }.into()));
-    model.decided_device = Set(if relayed { None } else { device });
+    model.decided_channel = Set(Some(channel.into()));
+    model.decided_device = Set(device);
+    model.decided_tool = Set(tool);
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()
         .update(model)
         .await?;
     Ok(true)
+}
+
+async fn resolution_channel_and_tool(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    request_id: Uuid,
+    (relayed, from_step_up_page): (bool, bool),
+) -> Result<(&'static str, Option<String>, Option<String>), PersonRequestError> {
+    if relayed {
+        return Ok(("relay", None, None));
+    }
+    if from_step_up_page && caller.channel == Some(ActorChannel::Web) {
+        let person_id = require_stored_id(caller.person_id())?;
+        if let Some(opener) =
+            super::step_ups::fresh_opener_in(transaction, request_id, person_id).await?
+        {
+            return Ok(("step_up", None, opener.tool_name));
+        }
+    }
+    let (channel, device) = super::request_decide::decided_channel_and_device(caller);
+    Ok((channel, device, None))
 }
 
 async fn apply_person_request(
@@ -787,7 +922,7 @@ async fn apply_person_request(
         },
         summary,
         body,
-        None,
+        person_request.new_rule,
     )?;
     // Checked when it was proposed; a reversal's is the entry's own earlier path.
     changes.path = person_request.new_path.clone();
@@ -913,7 +1048,10 @@ async fn apply_delete(
 }
 
 enum BoundProposalApply {
-    Applied(entry::Model),
+    Applied {
+        entry: entry::Model,
+        spent_step_up: bool,
+    },
     Waiting(StepUpWait),
 }
 
@@ -952,20 +1090,25 @@ async fn apply_bound_proposal(
         });
     }
     check_hash(write, caller, parent, model, hash).await?;
+    let mut spent_step_up = false;
     if super::knowledge_rules::is_rule_change(&entry, model) {
-        let waiting_on =
-            waiting_person_name(write.transaction(), &caller.tenant_id, parent, caller).await?;
-        write.finish_without_record();
-        return Ok(BoundProposalApply::Waiting(StepUpWait {
-            waiting_on,
-            request_id: parent.id.to_string(),
-            short_link: request_short_link(write.state().settings(), &parent.link_token),
-            detail: super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned(),
-            destination: None,
-        }));
+        if let Some(wait) = try_spend_rule_step_up(write, caller, parent, model, hash).await? {
+            return Ok(BoundProposalApply::Waiting(wait));
+        }
+        spent_step_up = true;
     }
+    let before_rule = entry.rule;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let entry = apply_person_request(write.transaction(), caller, model, entry).await?;
+    if !before_rule && entry.rule {
+        super::knowledge_rules::pass_pending_rule_parents(
+            write,
+            &caller.tenant_id,
+            &entry,
+            Some(parent.id),
+        )
+        .await?;
+    }
     if model.action == "delete" {
         stale_open_proposals(
             write,
@@ -985,7 +1128,64 @@ async fn apply_bound_proposal(
         )
         .await?;
     }
-    Ok(BoundProposalApply::Applied(entry))
+    Ok(BoundProposalApply::Applied {
+        entry,
+        spent_step_up,
+    })
+}
+
+async fn try_spend_rule_step_up(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    parent: &person_request::Model,
+    model: &proposal::Model,
+    hash: &str,
+) -> Result<Option<StepUpWait>, PersonRequestError> {
+    let served = super::step_ups::step_up_served(write.state().settings());
+    if served
+        && super::step_ups::spend_step_up(
+            write.transaction(),
+            caller,
+            super::step_ups::StepUpFor {
+                request: parent.id,
+                decision: super::step_ups::STEP_UP_APPROVE_DECISION,
+                proposal: model.id,
+                hash,
+            },
+        )
+        .await?
+    {
+        return Ok(None);
+    }
+    let waiting_on =
+        waiting_person_name(write.transaction(), &caller.tenant_id, parent, caller).await?;
+    let short_link = request_short_link(write.state().settings(), &parent.link_token);
+    let (detail, destination) = if served {
+        let key = format_key(
+            KeyKind::Request,
+            parent.number.ok_or(PersonRequestError::NotFound)?,
+        );
+        let link = short_link
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("Step-up page served without a request short link"))?;
+        (
+            format!("{key} changes a Rule, so it steps up. Approve it on the step-up page: {link}"),
+            Some(link),
+        )
+    } else {
+        (
+            super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned(),
+            None,
+        )
+    };
+    write.finish_without_record();
+    Ok(Some(StepUpWait {
+        waiting_on,
+        request_id: parent.id.to_string(),
+        short_link,
+        detail,
+        destination,
+    }))
 }
 
 async fn resolve_candidate_duplicate_id(
@@ -1123,14 +1323,16 @@ fn clean_rejection(
     mut rejection: PersonRequestRejection,
     key: &str,
 ) -> Result<(PersonRequestRejection, Vec<String>), PersonRequestError> {
+    let from_step_up_page = rejection.from_step_up_page;
     let mut sanitizer = TextSanitizer::new();
     sanitizer.clean_optional(&mut rejection.text, &format!("{key}'s decline reason"));
-    let rejection = PersonRequestRejection::new(
+    let mut rejection = PersonRequestRejection::new(
         rejection.hash,
         rejection.reason,
         rejection.duplicate_of,
         rejection.text,
     )?;
+    rejection.from_step_up_page = from_step_up_page;
     Ok((rejection, sanitizer.into_removals()))
 }
 
@@ -1187,7 +1389,7 @@ pub async fn dismiss_person_request(
         caller,
         locked.parent,
         (operation, None, decision, None),
-        false,
+        (false, false),
     )
     .await?;
     Ok(PersonRequestWrite {
