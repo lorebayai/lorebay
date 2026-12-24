@@ -1,8 +1,15 @@
 import { Button } from "@lorebay/ui/button";
 import { LoadMore } from "@lorebay/ui/load-more";
-import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { scrollContainer } from "../../../../shell/list-motion";
@@ -32,20 +39,41 @@ export function NewForYou({
   const base = useContext(FrameWebBase);
   const heading = useId();
   const section = useRef<HTMLElement>(null);
-  const [crowded, setCrowded] = useState(false);
+  // Replaced on each window change, even unchanged, so the rows are measured again.
+  const [fit, setFit] = useState({ crowded: false });
   const list = useRef<HTMLUListElement>(null);
+  const locale = useLocale();
   const t = useTranslations();
   const loaded = view.newWork ?? [];
   const rows = loaded.filter(({ id }) => view.unread.has(id));
-  const unloaded = (view.newWorkTotal ?? loaded.length) - loaded.length;
+  // Once paging ends every row is here, and the first page's total may be stale.
+  const unloaded =
+    view.newWorkOlder === "done"
+      ? 0
+      : (view.newWorkTotal ?? loaded.length) - loaded.length;
   const total = rows.length + Math.max(0, unloaded);
   const more = view.newWorkOlder && view.newWorkOlder !== "done";
   const folded = !all && total > newest;
-  const limit = crowded && view.phone ? newest - 1 : newest;
+  const limit = fit.crowded && view.phone ? newest - 1 : newest;
+
+  useEffect(() => {
+    let width = window.innerWidth;
+    function changed() {
+      const screen = section.current && scrollContainer(section.current);
+      // Browser bars and keyboards change only the height, under a reader who may be scrolled.
+      if (window.innerWidth === width && screen?.scrollTop) return;
+      width = window.innerWidth;
+      setFit({ crowded: false });
+    }
+    window.addEventListener("resize", changed);
+    return () => {
+      window.removeEventListener("resize", changed);
+    };
+  }, []);
 
   // On a short phone, or under long titles, three rows push what waits off the first screen.
   useLayoutEffect(() => {
-    if (!view.phone || !folded || crowded || !view.count) return;
+    if (!view.phone || !folded || fit.crowded || !view.count) return;
     const first =
       section.current?.parentElement?.querySelector<HTMLElement>(
         "[data-queue-row]",
@@ -54,8 +82,8 @@ export function NewForYou({
     if (!screen || screen.scrollTop) return;
     const { top, height } = first.getBoundingClientRect();
     const end = screen.getBoundingClientRect().top + screen.clientHeight;
-    if (top + height / 2 > end) setCrowded(true);
-  }, [view.phone, view.count, view.status, folded, crowded]);
+    if (top + height / 2 > end) setFit({ crowded: true });
+  }, [view.phone, view.count, view.status, folded, fit]);
   if (!rows.length && !more) return null;
 
   function showAll(keyboard: boolean) {
@@ -75,7 +103,9 @@ export function NewForYou({
     >
       <h2 id={heading} className={css.day}>
         {t("web.catchUp.newForYou")}{" "}
-        <span className={css.dayTotal}>{total}</span>
+        <span className={css.dayTotal}>
+          {new Intl.NumberFormat([locale, "en"]).format(total)}
+        </span>
       </h2>
       <ul ref={list} className={css.activityRows}>
         {(folded ? rows.slice(0, limit) : rows).map((item) => (
