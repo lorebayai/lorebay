@@ -14,6 +14,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { Input } from "../../../primitives/input";
@@ -189,6 +190,7 @@ export function AnswerOptions({
   ...props
 }: AnswerOptionsProps) {
   const labels = { ...answerOptionsLabels, ...labelOverrides };
+  const { clock } = useFormats();
   const name = typeof asker === "string" ? asker : asker?.name;
   const tint = typeof asker === "string" ? 1 : (asker?.tint ?? 1);
   const recommended = options.find(
@@ -242,11 +244,7 @@ export function AnswerOptions({
     setState({
       kind: "recorded",
       pick,
-      time: new Intl.DateTimeFormat(undefined, {
-        hour: "2-digit",
-        minute: "2-digit",
-        hourCycle: "h23",
-      }).format(new Date()),
+      time: clock(Date.now()),
       animate: true,
     });
     setAnnouncement("");

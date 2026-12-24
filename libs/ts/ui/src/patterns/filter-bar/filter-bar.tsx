@@ -3,6 +3,7 @@
 import { MenuCheckboxItem } from "@ui-sdk/react/menu";
 import { ChevronDown, ListFilter, Search, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { formats, useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { Checkbox, CheckboxIndicator } from "../../primitives/checkbox";
@@ -80,7 +81,7 @@ export interface FilterBarLabels {
 const defaultLabels: FilterBarLabels = {
   filters: "Filters",
   results: (count) =>
-    `${count.toLocaleString()} ${count === 1 ? "result" : "results"}`,
+    `${formats("en").number(count)} ${count === 1 ? "result" : "results"}`,
   shown: (results) => `${results} shown`,
   changed: "Filters changed",
   cleared: "Filters cleared",
@@ -172,6 +173,7 @@ function InlineField({
   removeLabel: string;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const { number } = useFormats();
   const trigger = useRef<HTMLButtonElement>(null);
   const active = value.length > 0;
   const first = value[0];
@@ -234,9 +236,7 @@ function InlineField({
                 >
                   <span className={styles.optionLabel}>{label}</span>
                   {count !== undefined && (
-                    <span className={styles.count}>
-                      {count.toLocaleString()}
-                    </span>
+                    <span className={styles.count}>{number(count)}</span>
                   )}
                   <MenuItemIndicator keepMounted />
                 </MenuCheckboxItem>
@@ -397,6 +397,7 @@ function StagedFilterBar({
   getResultCount,
 }: StagedProps) {
   const labels = { ...defaultLabels, ...customLabels };
+  const { number } = useFormats();
   const [open, setOpen] = useState(defaultOpen);
   const [draft, setDraft] = useState(value);
   const matches = getResultCount?.(draft);
@@ -503,7 +504,9 @@ function StagedFilterBar({
                       ({ value: option, label = option, count }) => (
                         <ChoiceChip
                           key={option}
-                          count={count?.toLocaleString()}
+                          count={
+                            count === undefined ? undefined : number(count)
+                          }
                           disabled={count === 0}
                           pressed={draft[field.id]?.includes(option) ?? false}
                           onPressedChange={(pressed) => {
@@ -539,9 +542,7 @@ function StagedFilterBar({
                         </Checkbox>
                         <span className={styles.optionLabel}>{label}</span>
                         {count !== undefined && (
-                          <span className={styles.count}>
-                            {count.toLocaleString()}
-                          </span>
+                          <span className={styles.count}>{number(count)}</span>
                         )}
                       </label>
                     ),
