@@ -20,7 +20,9 @@ its surface is released. On a phone the header shows the photo and name on one
 line with Change photo and Edit below, start-aligned and wrapping. Export my
 spaces and Delete account show at the bottom of Profile on every device. If the
 server's own rule holds the deletion back, Profile shows its refusal in the
-server's own words, and nothing is deleted.
+server's own words, and nothing is deleted. A refused export download opens
+Profile with a notice above the tray saying the export doesn't exist or isn't
+the reader's, the same for both.
 
 Stories in Storybook
 
@@ -32,6 +34,8 @@ Stories in Storybook
 - Editing a name on a phone
 - One email confirmed
 - One email confirmed on a phone
+- An export download was refused
+- An export download was refused on a phone
 - Me on a phone
 
 ```text

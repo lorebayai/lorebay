@@ -134,6 +134,9 @@ export function sessionRefusalAddress(
     case "session.fresh_sign_in_required": {
       const address = signInAddress(bases, path, "sign_in");
       address.searchParams.set("fresh", "1");
+      // The return address may be only the page that started the export.
+      if (error.operation?.startsWith("/v1/namespaces/{namespace}/exports"))
+        address.searchParams.set("for", "export");
       return address;
     }
     case "caller.account_deleted":
