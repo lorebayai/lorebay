@@ -23,7 +23,7 @@ use crate::rate_limit::RateLimitError;
 pub(super) enum OAuthError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("This account was stopped. Ask an owner or admin to add you back, or sign in again.")]
+    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
     AccountStopped,
     #[error("device sign-in request failed")]
     Device(&'static str, &'static str),
@@ -370,6 +370,6 @@ fn account_stopped_details() -> (StatusCode, &'static str, &'static str) {
     (
         StatusCode::BAD_REQUEST,
         "access_denied",
-        "This account was stopped. Ask an owner or admin to add you back, or sign in again.",
+        lorebay_core::ACCOUNT_STOPPED_SENTENCE,
     )
 }

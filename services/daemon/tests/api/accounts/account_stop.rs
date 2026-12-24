@@ -8,8 +8,7 @@ use crate::helpers::{
     create_password_session_for, list, login, namespace_path, password_session,
 };
 
-const STOPPED_DETAIL: &str =
-    "This account was stopped. Ask an owner or admin to add you back, or sign in again.";
+const STOPPED_DETAIL: &str = "This account was stopped on this server.";
 
 struct AliceCredentials {
     browser: Value,

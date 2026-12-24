@@ -179,12 +179,15 @@ pub enum CliSignInEndReason {
     Unused,
 }
 
+/// What a stopped account is told wherever it is refused.
+pub const ACCOUNT_STOPPED_SENTENCE: &str = "This account was stopped on this server.";
+
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum CallerError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("This account was stopped. Ask an owner or admin to add you back, or sign in again.")]
+    #[error("{}", ACCOUNT_STOPPED_SENTENCE)]
     AccountStopped,
     #[error("{0}")]
     AgentDisconnected(String),

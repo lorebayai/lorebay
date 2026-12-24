@@ -53,7 +53,7 @@ pub(crate) enum AuthorizationDecision {
 pub(crate) enum AuthorizationError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("This account was stopped. Ask an owner or admin to add you back, or sign in again.")]
+    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
     AccountStopped,
     #[error("Agent name must be at most {AGENT_NAME_MAX_CHARS} characters.")]
     AgentNameTooLong,

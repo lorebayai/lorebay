@@ -24,8 +24,7 @@ async fn cli_keeps_its_sign_in_while_the_account_is_stopped() -> Result<()> {
     server.enable_username_changes().await;
     assert_success(&server.run(&["person", "remove", "anna", "--yes"]).await);
 
-    let stopped =
-        "This account was stopped. Ask an owner or admin to add you back, or sign in again.";
+    let stopped = "This account was stopped on this server.";
     let live = server
         .run_as("anna", &["agent", "list", "--namespace", "anna", "--json"])
         .await;
