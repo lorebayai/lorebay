@@ -3530,7 +3530,7 @@ async fn retain_policy_refusal(
 ) -> Result<JoinAttempt, NamedAgentError> {
     let mut model = named.clone().into_active_model();
     model.refusal_code = Set(Some(refusal.code.into()));
-    model.refusal_detail = Set(Some(refusal.sentence.clone()));
+    model.refusal_detail = Set(Some(refusal.sentence.english()));
     let history = AgentSignInAgentRepository::builder()
         .connection(write.transaction())
         .build()

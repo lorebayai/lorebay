@@ -302,12 +302,7 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
             [("cli_sign_ins", json!(cli_sign_ins))],
         ));
     }
-    items.extend(
-        server
-            .lines
-            .into_iter()
-            .map(|line| PreviewItem::Line(line.into())),
-    );
+    items.extend(server.lines.into_iter().map(PreviewItem::Line));
     if let Some(refusal) = server.refusal {
         items.push(refusal.preview_item());
     }

@@ -286,10 +286,9 @@ macro_rules! __identity_store {
                     "email_unavailable" => Some(AccountChangeError::EmailUnavailable),
                     "password_unchanged" => Some(AccountChangeError::PasswordUnchanged),
                     "password_rule" => Some(AccountChangeError::PasswordRule {
-                        sentence: value["sentence"]
-                            .as_str()
-                            .unwrap_or("Password rejected.")
-                            .to_owned(),
+                        sentence: ::lorebay_messages::Message::verbatim(
+                            value["sentence"].as_str().unwrap_or("Password rejected."),
+                        ),
                     }),
                     _ => None,
                 }

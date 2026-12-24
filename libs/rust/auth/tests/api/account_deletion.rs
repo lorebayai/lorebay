@@ -2340,7 +2340,7 @@ impl Entitlements for PeopleEntitlements {
     ) -> BoxFuture<'a, Result<Preview>> {
         Box::pin(async move {
             Ok(Preview {
-                lines: vec!["The server records this departure.".to_owned()],
+                lines: vec!["The server records this departure.".into()],
                 refusal: self.refusal(connection, ask).await?,
             })
         })
@@ -2724,7 +2724,7 @@ async fn refusal_members_reach_preview_and_route_problem() -> Result<()> {
             serde_json::to_value(refusal.account_deletion_preview_item().english())?;
         assert_eq!(account_item, json!({
             "kind": "host_refusal", "status": 409, "code": refusal.code,
-            "sentence": refusal.sentence, "members": refusal.members.as_map()
+            "sentence": refusal.sentence.english(), "members": refusal.members.as_map()
         }));
         let port = Arc::new(port);
         let state = harness.with_entitlements(&state, port.clone())?;

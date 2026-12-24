@@ -3409,6 +3409,7 @@ dependencies = [
  "lorebay-core",
  "lorebay-database",
  "lorebay-http",
+ "lorebay-messages",
  "lorebay-notifications",
  "lorebay-server",
  "lorebay-storage",
