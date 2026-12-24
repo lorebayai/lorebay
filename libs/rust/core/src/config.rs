@@ -7,6 +7,8 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use typed_builder::TypedBuilder;
 
+use crate::domain::TASK_LINKS_MAX;
+
 /// The server config's `core` section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -25,6 +27,9 @@ pub struct Config {
     /// The old slugs a namespace keeps. Lowering it frees none; a namespace at or past it adds none.
     #[builder(default = DEFAULT_KEPT_SLUGS_MAX)]
     pub kept_slugs_max: NonZeroU32,
+    /// The sub-tasks an agent's read of a task names before it counts the rest: 1 to 100.
+    #[builder(default = DEFAULT_SUBTASKS_NAMED)]
+    pub subtasks_named: NonZeroUsize,
 }
 
 impl Config {
@@ -42,6 +47,12 @@ impl Config {
             Some(self.exports_at_once.get()),
             DEFAULT_EXPORTS_AT_ONCE.get(),
             1..=EXPORTS_AT_ONCE_MAX,
+        );
+        group.count(
+            "subtasks_named",
+            Some(self.subtasks_named.get()),
+            DEFAULT_SUBTASKS_NAMED.get(),
+            1..=TASK_LINKS_MAX,
         );
     }
 }
@@ -61,6 +72,7 @@ const DEFAULT_EXPORTS_AT_ONCE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1
 // A build holds about 25 MiB, so more would crowd out the rest of the server.
 const EXPORTS_AT_ONCE_MAX: usize = 16;
 const DEFAULT_KEPT_SLUGS_MAX: NonZeroU32 = NonZeroU32::MIN.saturating_add(9);
+const DEFAULT_SUBTASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 
 fn whole_duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
     let value = String::deserialize(deserializer)?;

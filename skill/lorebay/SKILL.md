@@ -82,6 +82,9 @@ into checkpoints.
 person asks to queue work for later or another agent, pass your held Working
 task's ID as `parent` to `create_task`. This plans a child in the same space.
 Never queue work for a person. A planned child is not yours until you claim it.
+`get_task` and `claim_task` list a task's `subtasks`. Before planning or
+starting a job under or beside a task you hold, read them: offer the one that
+already covers the job instead of planning or starting it again.
 
 A job gets no task when:
 

@@ -723,14 +723,17 @@ fn push_plan_fields(body: &Value, fields: &mut Vec<Field>) {
         fields.push(Field::SingleLine("Brief", brief.to_owned()));
     }
     for (label, field) in [("Blocked by", "blocked_by"), ("Blocks", "blocks")] {
-        push_plan_lines(label, &body[field], fields, |task| {
-            format!(
-                "{} · {} · {}",
-                display_value(&task["key"]),
-                display_value(&task["title"]),
-                display_value(&task["state"])
-            )
-        });
+        push_plan_lines(label, &body[field], fields, linked_task_line);
+    }
+    push_plan_lines("Sub-tasks", &body["subtasks"], fields, |task| {
+        let line = linked_task_line(task);
+        match task["agent_name"].as_str() {
+            Some(agent) => format!("{line} · {agent}"),
+            None => line,
+        }
+    });
+    if let Some(more) = body["more_subtasks"].as_str() {
+        fields.push(Field::SingleLine("More sub-tasks", more.to_owned()));
     }
     push_plan_lines("Knowledge", &body["knowledge"], fields, |entry| {
         let removed = if entry["removed"] == true {
@@ -740,6 +743,15 @@ fn push_plan_fields(body: &Value, fields: &mut Vec<Field>) {
         };
         format!("{}{removed}", display_value(&entry["path"]))
     });
+}
+
+fn linked_task_line(task: &Value) -> String {
+    format!(
+        "{} · {} · {}",
+        display_value(&task["key"]),
+        display_value(&task["title"]),
+        display_value(&task["state"])
+    )
 }
 
 fn push_plan_lines(

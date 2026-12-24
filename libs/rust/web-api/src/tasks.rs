@@ -1048,6 +1048,11 @@ pub(crate) struct TaskResponse {
     brief: Option<String>,
     blocked_by: Vec<TaskLinkResponse>,
     blocks: Vec<TaskLinkResponse>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    subtasks: Vec<TaskLinkResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    more_subtasks: Option<String>,
     knowledge: Vec<TaskKnowledgeResponse>,
     files: Vec<AgentFileResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2144,6 +2149,8 @@ impl TryFrom<TaskRead> for TaskResponse {
             .brief(task.brief.clone())
             .blocked_by(link_responses(task.blocked_by))
             .blocks(link_responses(task.blocks))
+            .subtasks(link_responses(task.subtasks))
+            .more_subtasks(task.more_subtasks)
             .knowledge(knowledge_responses(task.knowledge))
             .summary(SpaceTaskSummaryResponse::try_from(summary)?)
             .files(

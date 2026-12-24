@@ -1,8 +1,8 @@
 use lorebay_core::{
     CancelTaskInput, CreatedTask, LibraryState, NewTask, TaskCancelCode, TaskCancelReason,
-    TaskError, TaskFlagKind, TaskGroupQuery, TaskOutlineInput, TaskState, cancel_task, claim_task,
-    list_namespace_tasks, list_task_groups, plan_task, read_space, read_task, read_task_by_id,
-    read_task_outline,
+    TaskError, TaskFlagKind, TaskGroupQuery, TaskOutlineInput, TaskRead, TaskState, cancel_task,
+    claim_task, list_namespace_tasks, list_task_groups, plan_task, read_space, read_task,
+    read_task_by_id, read_task_outline,
 };
 use lorebay_storage::{Scope, ScopeKind};
 
@@ -27,6 +27,81 @@ async fn read_task_drops_linked_tasks_when_erased() {
 async fn cancel_task_refuses_unreadable_duplicate() {
     with_postgres(assert_refused_cancel).await;
     with_sqlite(async |fixture, _| assert_refused_cancel(fixture).await).await;
+}
+
+#[tokio::test]
+async fn claim_task_names_sub_tasks_planned_under_it() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let parent = fixture.task("Parent").await;
+        let taken = plan(fixture, &parent, "Draft the replies").await;
+        plan(fixture, &parent, "Check the quotes").await;
+        claim(fixture, &taken).await;
+
+        let task = claim(fixture, &parent).await.task;
+
+        let named: Vec<_> = task
+            .subtasks
+            .iter()
+            .map(|link| (link.title.as_str(), link.state, link.agent_name.is_some()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("Draft the replies", TaskState::Working, true),
+                ("Check the quotes", TaskState::Planned, false),
+            ]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn read_task_counts_sub_tasks_past_ten_for_agents_only() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let parent = fixture.task("Parent").await;
+        for number in 1..=11 {
+            plan(fixture, &parent, &format!("Part {number}")).await;
+        }
+        for (reader, named, more) in [
+            (&fixture.agent, 10, Some("and 1 more")),
+            (&fixture.person, 11, None),
+        ] {
+            let task = read_task(&fixture.state, reader, SPACE, &parent.key, None)
+                .await
+                .unwrap()
+                .task;
+            assert_eq!(task.subtasks.len(), named);
+            assert_eq!(task.more_subtasks.as_deref(), more);
+        }
+    })
+    .await;
+}
+
+async fn plan(fixture: &Fixture, parent: &CreatedTask, name: &str) -> CreatedTask {
+    fixture
+        .state
+        .run_write(async |w| {
+            plan_task(
+                w,
+                &fixture.agent,
+                SPACE,
+                parent.task_id.expose(),
+                title(name),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+}
+
+async fn claim(fixture: &Fixture, task: &CreatedTask) -> TaskRead {
+    fixture
+        .state
+        .run_write(async |w| claim_task(w, &fixture.agent, target(task)).await)
+        .await
+        .unwrap()
 }
 
 async fn assert_reader_policy(fixture: &Fixture) {
