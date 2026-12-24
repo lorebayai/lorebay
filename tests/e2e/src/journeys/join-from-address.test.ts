@@ -20,7 +20,6 @@ test("web/spaces/spaces: Follow a shared address into an Open space, join it and
       { discovery, page, org },
       ...signInNeeds,
       "surface.web_api",
-      "surface.namespace_page",
       "surface.space_pages",
     ))
   ) {
