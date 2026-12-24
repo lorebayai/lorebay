@@ -231,11 +231,6 @@ function mapDecision(
   };
 }
 
-function sameDayInZone(iso: string, timeZone: string, nowMs: number): boolean {
-  const format = new Intl.DateTimeFormat("en-CA", { timeZone });
-  return format.format(new Date(iso)) === format.format(new Date(nowMs));
-}
-
 function withdrawalClock(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat("en-US", {
     hour: "2-digit",
@@ -279,9 +274,10 @@ function mapWithdrawal(
   // Manual withdrawals store the sponsor's person_id in decided_by even when the agent called withdraw_request; match Core's actor naming.
   const by = cause ? (rawActor ?? "Lorebay") : (agent ?? rawActor ?? requester);
   const clock = at ? withdrawalClock(at, timeZone) : undefined;
+  const format = formats(locale, timeZone);
   const date =
-    at && !sameDayInZone(at, timeZone, nowMs)
-      ? formats(locale, timeZone).date(at, nowMs)
+    at && format.isoDay(at) !== format.isoDay(nowMs)
+      ? format.date(at, nowMs)
       : undefined;
   const wholeRequest = !item || req.proposals.length <= 1;
   return {

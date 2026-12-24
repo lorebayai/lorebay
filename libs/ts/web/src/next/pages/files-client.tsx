@@ -4,7 +4,7 @@ import { useLocale, useTranslations } from "#translator";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import { Tag } from "@lorebay/ui/tag";
-import { useFormats } from "@lorebay/ui/format";
+import { formats, useFormats } from "@lorebay/ui/format";
 import {
   Archive,
   AudioLines,
@@ -38,7 +38,6 @@ import { FilesPageView } from "../../views/spaces/files/files-page/files-page-vi
 import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
 import { widgets } from "../../widgets";
 import {
-  calendarDayInZone,
   countFileItems,
   countFilesSummary,
   duplicateStoredFileNames,
@@ -367,7 +366,7 @@ export function FilesClient({
         waitsOnId: result.waits_on_you ? reader : undefined,
         age: format.age(minutes),
         ageMinutes: minutes,
-        deliveredOn: calendarDayInZone(result.delivered_at, timeZone),
+        deliveredOn: formats(locale, timeZone).isoDay(result.delivered_at),
       },
     ];
   });
@@ -381,10 +380,7 @@ export function FilesClient({
     canActInSpace(space) && spaceHref
       ? `Add a file to a task in ${space.name}: ${spaceHref}`
       : undefined;
-  const today = calendarDayInZone(
-    new Date(current.now).toISOString(),
-    timeZone,
-  );
+  const today = formats(locale, timeZone).isoDay(current.now);
 
   const titleCounts = new Map<string, number>();
   for (const { task } of current.groups) {

@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from "#translator";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
+import { formats } from "@lorebay/ui/format";
 import {
   useEffect,
   useEffectEvent,
@@ -1710,12 +1711,7 @@ export function InboxClient({
   const eligible = focusedRow?.deciders ?? [];
   const days = timeZone
     ? Array.from({ length: 7 }, (_, index) => {
-        const currentDay = new Intl.DateTimeFormat("sv-SE", {
-          timeZone,
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        }).format(new Date(time));
+        const currentDay = formats(locale, timeZone).isoDay(time);
         return new Date(
           Date.parse(currentDay + "T00:00:00Z") + index * 86_400_000,
         )

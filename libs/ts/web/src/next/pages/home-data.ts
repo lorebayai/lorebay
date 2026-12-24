@@ -85,13 +85,9 @@ export function homeContext({
   };
 }
 
-function dayIn(timeZone: string, at: number): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone }).format(at);
-}
-
 /** Home's data before any source has answered. */
 export function emptyData(context: HomeContext): HomeSecondaryData {
-  const date = dayIn(context.timeZone, context.nowMs);
+  const date = formats(context.locale, context.timeZone).isoDay(context.nowMs);
   return {
     today: date,
     asOf: context.nowMs,
@@ -457,7 +453,9 @@ function resultCard(
     ageMinutes: minutes,
     age: formats(context.locale).age(minutes),
     reviewer: result.waits_on_you,
-    deliveredOn: dayIn(context.timeZone, Date.parse(result.delivered_at)),
+    deliveredOn: formats(context.locale, context.timeZone).isoDay(
+      result.delivered_at,
+    ),
     file: file.title,
     version: file.version ? `v${String(file.version)}` : undefined,
   };
@@ -477,13 +475,14 @@ function doneWeeks(
   figure: DoneLatelyFigure,
 ): HomeSecondaryData["done"]["weeks"] {
   const zone = figure.window.time_zone;
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
+  // A calendar day reads the same in every language.
+  const { isoDay } = formats("en", zone);
   return figure.items.flatMap(({ refs, points }) => {
     const space = refs[0];
     return space
       ? points.map((point) => ({
           spaceId: space.id,
-          weekOf: day.format(new Date(point.start)),
+          weekOf: isoDay(point.start),
           goalsAchieved: 0,
           resultsAccepted: point.accepted,
         }))

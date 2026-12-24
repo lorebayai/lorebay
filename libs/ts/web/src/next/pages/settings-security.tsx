@@ -43,15 +43,6 @@ const systemLabels: Readonly<Record<string, string>> = {
   windows: "Windows",
 };
 
-function dayKey(date: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone,
-  }).format(date);
-}
-
 function yesterdayKey(today: string): string | null {
   const [year, month, day] = today.split("-").map(Number);
   if (
@@ -77,16 +68,13 @@ function formatLastSignIn(
 ): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  try {
-    const today = dayKey(new Date(nowMs), timeZone);
-    const yesterday = yesterdayKey(today);
-    const target = dayKey(date, timeZone);
-    if (target === today) return "today";
-    if (yesterday !== null && target === yesterday) return "yesterday";
-    return formats(locale, timeZone).date(iso, nowMs);
-  } catch {
-    return formats(locale, "UTC").date(iso, nowMs);
-  }
+  const format = formats(locale, timeZone);
+  const today = format.isoDay(nowMs);
+  const yesterday = yesterdayKey(today);
+  const target = format.isoDay(date);
+  if (target === today) return "today";
+  if (yesterday !== null && target === yesterday) return "yesterday";
+  return format.date(iso, nowMs);
 }
 
 function deviceName(device: SessionDevice): string {

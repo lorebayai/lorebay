@@ -22,7 +22,6 @@ import {
 } from "../../views/spaces/tasks/task-page/files-model";
 import { changeIds, type OverviewSource } from "../../widgets";
 import {
-  calendarDayInZone,
   fileVersionHref,
   resultState,
   spaceActor,
@@ -121,7 +120,7 @@ async function readWaiting(context: OverviewContext) {
       due:
         row.due && Date.parse(row.due) > nowMs
           ? {
-              day: calendarDayInZone(row.due, timeZone),
+              day: formats(context.locale, timeZone).isoDay(row.due),
               time: clock.format(new Date(row.due)),
             }
           : undefined,
@@ -268,7 +267,9 @@ async function readResults(context: OverviewContext) {
       waitsOnId: result.waits_on_you ? context.personId : undefined,
       age: delivered.label,
       ageMinutes: delivered.minutes,
-      deliveredOn: calendarDayInZone(result.delivered_at, timeZone),
+      deliveredOn: formats(context.locale, timeZone).isoDay(
+        result.delivered_at,
+      ),
     };
   });
   return { rows, complete: !next_cursor };
