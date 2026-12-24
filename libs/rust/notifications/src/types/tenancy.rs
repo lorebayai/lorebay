@@ -120,7 +120,7 @@ impl TypeHandler for TenancyNotice {
         };
         let mut line = words;
         if *self == Self::Removed
-            && let Some(note) = canceled_note(&canceled_keys(fields))
+            && let Some(note) = canceled_note(&canceled_keys(fields), &context.task_names)
         {
             line.push_str(&note);
         }

@@ -118,6 +118,8 @@ interface InboxContentProps {
   head?: { alsoDecide?: number; resolved?: number };
   /** Delivered results of Done tasks the reader hasn't opened, newest first. */
   newWork?: readonly Activity[];
+  /** How many tasks New for you held at its first page; unset when `newWork` is all. */
+  newWorkTotal?: number;
   filterChoices?: readonly InboxFilterChoices[];
   /** The newest visible update code, in the caller’s authorized order. */
   markThrough?: string;

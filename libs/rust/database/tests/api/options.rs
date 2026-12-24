@@ -9,7 +9,14 @@ use lorebay_database::{Backend, Database, DatabaseError, DatabaseOptions};
 use lorebay_testkit::database::sqlite;
 #[cfg(not(feature = "postgres"))]
 use sea_orm::DbErr;
+use sea_orm::sea_query::{Alias, Query};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseConnection, EntityTrait, Schema, Set, TryGetable,
+};
 use tokio::fs;
+use uuid::Uuid;
+
+use crate::helpers::parent;
 
 #[cfg(not(feature = "postgres"))]
 #[tokio::test]
@@ -75,6 +82,73 @@ async fn connect_refuses_url_of_other_database() {
         Backend::Postgres,
         "both Postgres spellings select the same backend"
     );
+}
+
+#[tokio::test]
+async fn connect_writes_ahead_when_sqlite_runtime_pool_is_writable() {
+    let file = sqlite().expect("a fresh path isolates the new database");
+    let url = format!("sqlite://{}?mode=rwc", file.path().display());
+    let options = DatabaseOptions::from_url(url.into()).expect("the URL selects SQLite");
+    let database = Database::connect(&options)
+        .await
+        .expect("the runtime can open a fresh SQLite database");
+
+    let connection = database.connection();
+    assert_eq!(journal_mode(connection).await, "wal");
+    let synchronous: i32 = pragma(connection, "synchronous").await;
+    assert_eq!(synchronous, 1, "1 is SQLite's NORMAL");
+}
+
+#[tokio::test]
+async fn connect_keeps_data_when_existing_sqlite_database_uses_rollback_journal() {
+    let file = sqlite().expect("a fresh path isolates the new database");
+    let url = format!("sqlite://{}", file.path().display());
+    let options = DatabaseOptions::from_url(url.into()).expect("the URL selects SQLite");
+    let id = create_rollback_journal_database(&options).await;
+
+    let database = Database::connect(&options)
+        .await
+        .expect("an existing database opens without manual steps");
+
+    let row = parent::Entity::find_by_id(id)
+        .one(database.connection())
+        .await
+        .expect("the existing table stays readable");
+    assert!(row.is_some(), "the stored row survives the change of mode");
+    assert_eq!(journal_mode(database.connection()).await, "wal");
+    for suffix in ["-wal", "-shm"] {
+        let mut companion = file.path().as_os_str().to_owned();
+        companion.push(suffix);
+        assert_private_file(Path::new(&companion)).await;
+    }
+}
+
+#[tokio::test]
+async fn connect_keeps_journal_mode_when_sqlite_database_opens_read_only() {
+    let file = sqlite().expect("a fresh path isolates the new database");
+    let path = file.path().display();
+    let url = format!("sqlite://{path}");
+    let options = DatabaseOptions::from_url(url.into()).expect("the URL selects SQLite");
+    create_rollback_journal_database(&options).await;
+
+    for url in [
+        format!("sqlite://{path}?mode=ro"),
+        format!("sqlite://{path}?immutable=true"),
+        format!("sqlite:file:{path}%3Fmode=ro"),
+        format!("sqlite:file:{path}%3Fimmutable=1"),
+    ] {
+        let options = DatabaseOptions::from_url(url.into()).expect("the URL selects SQLite");
+        let database = Database::connect(&options)
+            .await
+            .expect("a read-only runtime pool opens an existing database");
+        assert_eq!(journal_mode(database.connection()).await, "delete");
+        database
+            .connection()
+            .clone()
+            .close()
+            .await
+            .expect("closing the pool releases the file");
+    }
 }
 
 #[tokio::test]
@@ -314,6 +388,52 @@ async fn connect_refuses_missing_file_when_sqlite_uri_requests_existing_database
         open_only,
         "open-only URLs must refuse a connection and leave the file missing"
     );
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "the scenario needs a stored row in a database the runtime never opened"
+)]
+async fn create_rollback_journal_database(options: &DatabaseOptions) -> Uuid {
+    let admin = options
+        .connect_for_migrations()
+        .await
+        .expect("migration pools keep SQLite's rollback journal");
+    let schema = Schema::new(admin.get_database_backend());
+    admin
+        .execute(&schema.create_table_from_entity(parent::Entity))
+        .await
+        .expect("the database needs a table");
+    let id = Uuid::now_v7();
+    parent::ActiveModel { id: Set(id) }
+        .insert(&admin)
+        .await
+        .expect("the database needs a row");
+    assert_eq!(journal_mode(&admin).await, "delete");
+    admin.close().await.expect("closing releases the file");
+    id
+}
+
+async fn journal_mode(connection: &DatabaseConnection) -> String {
+    pragma(connection, "journal_mode").await
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "every SQLite connection reports its pragmas"
+)]
+async fn pragma<T: TryGetable>(connection: &DatabaseConnection, name: &str) -> T {
+    let query = Query::select()
+        .column(Alias::new(name))
+        .from(Alias::new(format!("pragma_{name}")))
+        .to_owned();
+    connection
+        .query_one(&query)
+        .await
+        .expect("the pragma table can be read")
+        .expect("the pragma has one row")
+        .try_get("", name)
+        .expect("the pragma column has its documented type")
 }
 
 #[expect(

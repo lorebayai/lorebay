@@ -258,6 +258,7 @@ pub(super) enum Session {
     RecoveryHash,
     RecoveryKey,
     RefreshTokenHash,
+    RequestLink,
     SecondStepPassedAt,
     SignedInAt,
     Table,

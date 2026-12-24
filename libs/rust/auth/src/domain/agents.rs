@@ -698,6 +698,7 @@ pub(super) fn coding_tool(code: Option<&str>, name: &str) -> &'static str {
         "cursor" => "cursor",
         "copilot cli" => "copilot-cli",
         "gemini cli" => "gemini-cli",
+        "antigravity" | "google antigravity" => "antigravity",
         _ => "other",
     }
 }

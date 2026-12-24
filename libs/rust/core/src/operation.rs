@@ -95,6 +95,8 @@ pub struct PersonalContextVendor {
 #[builder(field_defaults(setter(into)))]
 pub struct AgentVendorMark {
     pub vendor_name: String,
+    /// The code stored with the agent; `None` for a tool that matches no vendor.
+    pub vendor_code: Option<String>,
     pub strength: Option<VendorStrength>,
 }
 
@@ -426,6 +428,7 @@ pub trait DatabaseTransactions: Send + Sync {
 pub const PERSONAL_SPACES_SURFACE: Surface = Surface("personal_spaces");
 pub const INBOX_SURFACE: Surface = Surface("inbox");
 pub const SHORT_LINKS_SURFACE: Surface = Surface("short_links");
+pub const STEP_UP_SURFACE: Surface = Surface("step_up");
 pub const COMMENTS_SURFACE: Surface = Surface("comments");
 pub const PINS_SURFACE: Surface = Surface("pins");
 pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
@@ -450,6 +453,9 @@ pub struct DecisionPages {
     /// The Inbox, with the request open.
     #[builder(default = true)]
     pub inbox: bool,
+    /// The step-up page for Rule changes.
+    #[builder(default = false)]
+    pub step_up: bool,
 }
 
 impl Default for DecisionPages {
@@ -656,7 +662,8 @@ impl LibraryState {
             .await
     }
 
-    pub(crate) async fn agent_vendor_marks(
+    /// Each listed agent's tool mark. The caller has settled that the reader may see these agents.
+    pub async fn agent_vendor_marks(
         &self,
         transaction: &DatabaseTransaction,
         tenant_id: Uuid,
@@ -3043,6 +3050,7 @@ pub enum WriteOperation {
     CreateSession,
     CreateSetupLink,
     CreateSpace,
+    CreateStepUp,
     CreateTask,
     CreateTenant,
     DeclineAgent,
@@ -3091,6 +3099,7 @@ pub enum WriteOperation {
     PursueGoal,
     RecordRequestPickup,
     RecordSpaceContextDelivery,
+    RecordStepUpOpener,
     RefuseAgentFile,
     RegisterAgentFile,
     RejectPersonRequest,

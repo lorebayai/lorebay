@@ -18,6 +18,7 @@ import {
   useOptimistic,
   useRef,
   useState,
+  useTransition,
   type ReactNode,
 } from "react";
 import { z } from "zod";
@@ -37,6 +38,7 @@ import {
 import { routeIsVisible } from "../../shell/route-navigation";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
 import { useRecordSearch } from "./record-search";
+import { MoveHeld, StartMove } from "./moved-address";
 import { DropMovedNotice } from "./space-moved";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
@@ -75,10 +77,12 @@ import {
   AppRefreshScope,
   noteChange,
   refreshPage,
+  whenStayed,
 } from "../../shell/navigation";
 import {
   CountOfflineNotice,
   FrameOfflineRetry,
+  ServerAway,
 } from "../../shell/offline-retry";
 import { OfflineNotice } from "../../shell/state-view";
 import { SignOutForm } from "../../shell/sign-out-form";
@@ -335,13 +339,15 @@ export default function FrameRoute({
   const [singleKeyShortcuts, showSingleKeyShortcuts] = useOptimistic(
     frame.singleKeyShortcuts,
   );
-  const [offline, setOffline] = useState(false);
+  const [offline, setOffline] = useState<false | "offline" | "away">(false);
   // Leaving for a page the server can't send ends on the browser's error page, so ask first.
   const askServer = useCallback(async (url: URL, signal?: AbortSignal) => {
     const response = await fetch(url, { signal }).catch(() => undefined);
     const answer =
       response && !isUnansweredStatus(response.status) ? response : undefined;
-    if (!signal?.aborted) setOffline(!answer);
+    // Only an answer made for the server shows it's away; none at all may be the network.
+    if (!signal?.aborted)
+      setOffline(answer ? false : response ? "away" : "offline");
     return answer;
   }, []);
   // A refresh also drops the pages Next keeps for Back and Forward, so only a later hint ages one.
@@ -359,7 +365,7 @@ export default function FrameRoute({
   // Losing the network can leave the live stream open for minutes; the browser knows at once.
   useEffect(() => {
     const lost = () => {
-      setOffline(true);
+      setOffline("offline");
     };
     window.addEventListener("offline", lost);
     window.addEventListener("online", refresh);
@@ -382,6 +388,8 @@ export default function FrameRoute({
   const leavingNamespace = useRef<string | undefined>(undefined);
   const pendingPost = useRef<Promise<void>>(Promise.resolve());
   const pendingNavigation = useRef<() => void>(undefined);
+  const [following, setFollowing] = useState(0);
+  const [moving, startMove] = useTransition();
   // The stream outlives a navigation, so the new page can have been read before a hint arrives.
   const drawn = useRef(latestNavigation());
   type Shows = (page: typeof entry, at: typeof match) => boolean;
@@ -464,27 +472,44 @@ export default function FrameRoute({
       const opensAlone =
         (destination?.id === "task" || destination?.id === "file") &&
         destination.params.space !== openSpace;
+      // Held from the click, so a field emptied for this navigation can't set off a reload first.
+      setFollowing((count) => count + 1);
+      const letGo = () => {
+        setFollowing((count) => count - 1);
+      };
       return pendingPost.current.then(async () => {
-        if (signingOut.current) return;
-        if (offline && !(await askServer(countsAddress(base, namespace))))
+        if (
+          signingOut.current ||
+          (offline && !(await askServer(countsAddress(base, namespace))))
+        ) {
+          letGo();
           return;
-        if (opensAlone) {
+        }
+        // A page that loads whole stays held, since a reload would cancel the load.
+        if (opensAlone || !withinNamespace) {
+          whenStayed(letGo);
           window.location.assign(target.href);
           return;
         }
         const pushOptions =
-          destination?.id === "agent" || destination?.id === "file"
+          destination.id === "agent" || destination.id === "file"
             ? { scroll: false }
             : undefined;
-        if (withinNamespace && target.pathname !== window.location.pathname) {
-          return new Promise<void>((finish) => {
-            pendingNavigation.current?.();
-            pendingNavigation.current = finish;
+        const push = () => {
+          startMove(() => {
             router.push(target.href, pushOptions);
           });
+          letGo();
+        };
+        if (target.pathname === window.location.pathname) {
+          push();
+          return;
         }
-        if (withinNamespace) router.push(target.href, pushOptions);
-        else window.location.assign(target.href);
+        return new Promise<void>((finish) => {
+          pendingNavigation.current?.();
+          pendingNavigation.current = finish;
+          push();
+        });
       });
     },
     [
@@ -1025,8 +1050,12 @@ export default function FrameRoute({
     <PageRoutesContext.Provider value={pages}>
       <AppNavigateScope.Provider value={navigate}>
         <AppRefreshScope.Provider value={refresh}>
-          <DropMovedNotice />
-          {shell}
+          <StartMove value={startMove}>
+            <MoveHeld value={offline !== false || following > 0 || moving}>
+              <DropMovedNotice />
+              <ServerAway value={offline === "away"}>{shell}</ServerAway>
+            </MoveHeld>
+          </StartMove>
         </AppRefreshScope.Provider>
       </AppNavigateScope.Provider>
     </PageRoutesContext.Provider>

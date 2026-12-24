@@ -1,12 +1,14 @@
 import { host } from "@host";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { createHomeLayout, getHomeLayout } from "../../api/home";
 import { listPeople } from "../../api/people";
 import { isMemberSpace } from "../../api/spaces";
 import { isReleased } from "../../capabilities";
+import type { HostContext } from "../../host";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
+import { readDiscovery } from "../../server/discovery";
 import {
   readAllSpaces,
   readFrameProjection,
@@ -14,11 +16,13 @@ import {
   readSpaceDirectory,
 } from "../../server/frame";
 import { gate } from "../../server/gate";
-import { pageNamespace } from "../../server/namespace";
+import { pageNamespace, type PageNamespace } from "../../server/namespace";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
+import { filled, slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
+import { readConnect } from "./connect-ai-data";
 import { HomeClient } from "./home-client";
 import {
   attempt,
@@ -68,6 +72,22 @@ async function readContact(address: string, namespace: string) {
   return admin && { name: admin.name, username: admin.username };
 }
 
+/** The card a person in no space starts at, with the Host's line. */
+async function readStart(
+  address: string,
+  namespace: PageNamespace,
+  ctx: HostContext,
+) {
+  const connect = await readConnect(address, namespace);
+  // The states after these speak for the Inbox.
+  if (connect?.state.kind !== "card" && connect?.state.kind !== "next")
+    return undefined;
+  const line = await attempt(address, connect.state.kind === "card", async () =>
+    host.slots.inboxEmpty?.(ctx),
+  );
+  return { connect, inboxEmpty: line.ok ? line.value : undefined };
+}
+
 async function readPage(address: string) {
   const admission = await gate("home");
   if (admission.kind === "notice" || !admission.viewer) return null;
@@ -107,6 +127,31 @@ async function readPage(address: string) {
     mode === "no-space" && !directory.length
       ? await readContact(address, namespace.slug)
       : undefined;
+  const ctx = slotContext(
+    await readDiscovery(),
+    namespace,
+    null,
+    await getLocale(),
+  );
+  // A Host's banner may resolve to nothing, so only the resolved value says whether one shows.
+  const banner = await attempt(address, true, async () =>
+    host.slots.inboxBanner?.(ctx),
+  );
+  const inboxBanner =
+    banner.ok && filled(banner.value) ? banner.value : undefined;
+  // An unread banner may hold an invitation, which the card alone would pass over.
+  // A personal Home without personal spaces lists Inbox updates, with no place for the card.
+  const start =
+    banner.ok &&
+    (mode === "no-space" ||
+      (mode === "personal" && isReleased("personal_spaces", frame.released)))
+      ? await readStart(address, namespace, ctx)
+      : undefined;
+  const homeEmpty = await attempt(
+    address,
+    mode === "personal" && !start,
+    async () => host.slots.homeEmpty?.(ctx),
+  );
   return {
     namespace: {
       id: namespace.id,
@@ -126,6 +171,9 @@ async function readPage(address: string) {
     canBrowseSpaces:
       directory.length > 0 && isReleased("namespace_page", frame.released),
     owner,
+    inboxBanner,
+    homeEmpty: homeEmpty.ok ? homeEmpty.value : undefined,
+    ...start,
   };
 }
 
@@ -150,7 +198,8 @@ async function HomePage() {
     <>
       <DrawnNamespace id={namespace.id} address={address} />
       <HomeClient
-        key={namespace.id}
+        // A first space arrives on a refresh; Home takes its state from props once.
+        key={`${namespace.id}:${mode}`}
         namespace={namespace}
         webBase={host.bases.web}
         attention={viewer ? "changes" : "waiting"}

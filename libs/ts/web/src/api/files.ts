@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { vendor } from "./decision-review";
 import { endpoint } from "./endpoint";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
@@ -85,6 +86,7 @@ export const spaceFileSummarySchema = z.object({
   text: z.string().optional(),
   agent_id: z.string(),
   agent_name: z.string(),
+  agent_vendor: vendor.optional(),
   size: z.number().int().nonnegative().optional(),
   scanned: z.boolean().optional(),
   version: z.number().int().positive().optional(),
@@ -221,7 +223,11 @@ const latestResultSchema = z.object({
   review: z.string(),
   to_review: z.boolean(),
   waits_on_you: z.boolean(),
-  agent: z.object({ id: z.string(), name: z.string() }),
+  agent: z.object({
+    id: z.string(),
+    name: z.string(),
+    vendor: vendor.optional(),
+  }),
   files: z.array(spaceFileSummarySchema).readonly(),
 });
 

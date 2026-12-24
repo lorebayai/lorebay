@@ -20,6 +20,8 @@ clap = { version = "4.6.7", features = ["derive"] }
 config = { version = "0.15.27", default-features = false, features = ["json"] }
 csv-core = "0.1.13"
 encoding_rs = "0.8.44"
+fluent-bundle = "0.16.0"
+fluent-syntax = "0.12.0"
 fluent-uri = "0.4.1"
 futures-util = "0.3.34"
 getrandom = "0.4.3"
@@ -33,6 +35,7 @@ hyper = { version = "1.12.0", features = ["http1", "server"] }
 hyper-rustls = { version = "0.27.10", default-features = false }
 hyper-util = { version = "0.1.21", features = ["service", "tokio"] }
 icu_casemap = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_locale = { version = "2.4.1", default-features = false, features = ["compiled_data"] }
 image = { version = "0.25.10", default-features = false }
 ipnet = { version = "2.12.2", features = ["serde"] }
 jiff = { version = "1.1.0", default-features = false, features = ["tzdb-bundle-always"] }
@@ -47,6 +50,7 @@ lorebay-http = { path = "libs/rust/http" }
 lorebay-jobs = { path = "libs/rust/jobs" }
 lorebay-live = { path = "libs/rust/live" }
 lorebay-mcp = { path = "libs/rust/mcp" }
+lorebay-messages = { path = "libs/rust/messages" }
 lorebay-notifications = { path = "libs/rust/notifications" }
 lorebay-problem = { path = "libs/rust/problem" }
 lorebay-renderer = { path = "libs/rust/renderer" }
@@ -96,6 +100,7 @@ tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json"] }
 two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 typed-builder = "0.24.0"
+unic-langid = "0.9.6"
 unicode-general-category = "1.1.0"
 unicode-normalization = "0.1.26"
 url = "2.5.9"
