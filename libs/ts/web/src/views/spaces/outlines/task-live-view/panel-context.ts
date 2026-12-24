@@ -13,7 +13,7 @@ export type TaskPanelContext = TaskLiveViewProps & {
   open: (target: TaskLiveSelection) => void;
   close: () => void;
   openChapter: (id: string) => void;
-  actor: (name: string) => RoadActor;
+  actor: (name: string, harness?: string) => RoadActor;
   returnFocus: () => HTMLElement | null;
   lifecycle?: OverlayLifecycle;
   records: ReadonlyMap<

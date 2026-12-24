@@ -60,6 +60,7 @@ pub fn assert_actor_variants_and_nulls(first_page: &Value, expected: &ExpectedEv
         .expect("alice agent task");
     assert_eq!(agent_task["actor"]["kind"], "agent");
     assert_eq!(agent_task["actor"]["agent"]["name"], "Scout");
+    assert_eq!(agent_task["actor"]["agent"]["vendor"]["name"], "Scout");
     assert!(agent_task["actor"]["agent"]["id"].as_str().is_some());
     assert_eq!(agent_task["actor"]["sponsor"]["name"], "alice");
 }
@@ -144,7 +145,8 @@ pub fn assert_targets_and_links(first_page: &Value, expected: &ExpectedEvents, w
     }
     assert!(items.iter().any(|item| item["target"]["kind"] == "space"));
     assert!(items.iter().any(|item| item["target"]["kind"] == "tenant"));
-    assert!(items.iter().any(|item| item["target"]["kind"] == "agent"));
+    assert!(items.iter().any(|item| item["target"]["kind"] == "agent"
+        && item["target"]["vendor"]["name"] == item["target"]["name"]));
     assert!(items.iter().any(|item| item["target"]["kind"] == "person"));
     assert!(items.iter().any(|item| {
         item["target"]["kind"] == "knowledge"

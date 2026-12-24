@@ -325,7 +325,7 @@ export function FilesClient({
       0,
       Math.floor((current.now - Date.parse(result.delivered_at)) / 60_000),
     );
-    const actor = spaceActor(chosen.agent_name);
+    const actor = spaceActor(result.agent.name);
     const kindLabel = spaceFileKindLabel(chosen.kind);
     const facts =
       chosen.size !== undefined ? sizeText(locale, chosen.size) : "";
@@ -339,7 +339,12 @@ export function FilesClient({
         href,
         space: { id: result.space.id, name: space.name },
         goal: "",
-        agent: { name: actor.name, letter: actor.letter, tone: actor.tone },
+        agent: {
+          name: actor.name,
+          letter: actor.letter,
+          tone: actor.tone,
+          harness: result.agent.vendor?.name,
+        },
         file: {
           name: chosen.title,
           kind: kindLabel,

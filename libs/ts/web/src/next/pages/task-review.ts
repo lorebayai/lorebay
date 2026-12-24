@@ -1,6 +1,7 @@
 import type {
   TaskDeclineReason,
   TaskDetail,
+  TaskSummary,
   TaskResult,
   TaskResultVersion,
   TaskReturnTag,
@@ -63,13 +64,18 @@ export function standingVerdict(
 }
 
 /** The agent that has the task, or else the one that planned it. */
-export function latestAgent(task: TaskDetail) {
+export function latestAgent(task: TaskSummary) {
   return task.agent_name === null
     ? {
+        id: task.planner_agent_id,
         name: task.planner_agent_name,
         harness: task.planner_agent_vendor?.name,
       }
-    : { name: task.agent_name, harness: task.agent_vendor?.name };
+    : {
+        id: task.agent_id,
+        name: task.agent_name,
+        harness: task.agent_vendor?.name,
+      };
 }
 
 export function returnedSponsorAsk(
