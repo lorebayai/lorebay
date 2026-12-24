@@ -226,6 +226,10 @@ export function HomeClient({
   const [served, setServed] = useState(layout);
   const [editing, setEditing] = useState<Editing>();
   const [showSetup, setShowSetup] = useState(setupLine);
+  const [hadCard, setHadCard] = useState(false);
+  if (!hadCard && connect?.state.kind === "card") setHadCard(true);
+  // With a space, a tool signed in earlier leaves Home to Get started.
+  const start = mode !== "ready" || hadCard ? connect : undefined;
   if (served !== layout) {
     setServed(layout);
     if (layout.revision > saved.revision) setSaved(layout);
@@ -502,15 +506,18 @@ export function HomeClient({
       inboxBanner={inboxBanner}
       homeEmpty={homeEmpty}
       emptyCard={
-        connect && (
+        start && (
           <ConnectAi
-            data={connect}
+            data={start}
             webBase={webBase}
             released={frame.released}
             phone={phone}
             route="home"
             line={inboxEmpty}
-            secondary={Boolean(inboxBanner)}
+            secondary={
+              Boolean(inboxBanner) ||
+              (mode === "ready" && reads.queue.length > 0)
+            }
           />
         )
       }

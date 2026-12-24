@@ -72,7 +72,7 @@ async function readContact(address: string, namespace: string) {
   return admin && { name: admin.name, username: admin.username };
 }
 
-/** The card a person in no space starts at, with the Host's line. */
+/** The card that connects the reader's AI, or its next step, with the Host's line. */
 async function readStart(
   address: string,
   namespace: PageNamespace,
@@ -139,11 +139,15 @@ async function readPage(address: string) {
   );
   const inboxBanner =
     banner.ok && filled(banner.value) ? banner.value : undefined;
+  const viewer =
+    spaces.length > 0 && spaces.every(({ role }) => role === "viewer");
   // An unread banner may hold an invitation, which the card alone would pass over.
+  // With a space, a shown invitation keeps Get started in the card's place.
   // A personal Home without personal spaces lists Inbox updates, with no place for the card.
   const start =
     banner.ok &&
     (mode === "no-space" ||
+      (mode === "ready" && !viewer && !inboxBanner) ||
       (mode === "personal" && isReleased("personal_spaces", frame.released)))
       ? await readStart(address, namespace, ctx)
       : undefined;
@@ -166,7 +170,7 @@ async function readPage(address: string) {
     mode,
     data: emptyData(context),
     personalUpdates: personalUpdates?.ok ? personalUpdates.value : undefined,
-    viewer: spaces.length > 0 && spaces.every(({ role }) => role === "viewer"),
+    viewer,
     knownSpaces: [...spaces, ...archived].map(({ id }) => id),
     canBrowseSpaces:
       directory.length > 0 && isReleased("namespace_page", frame.released),

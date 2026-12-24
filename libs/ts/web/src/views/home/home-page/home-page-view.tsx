@@ -224,7 +224,7 @@ export interface HomePageViewProps {
   hostWidget?: Readonly<Record<string, ReactNode>>;
   setupCardLine?: ReactNode;
   homeEmpty?: ReactNode;
-  /** For a person in no space, in place of the page's own next step. */
+  /** In place of the page's own next step: of Get started, once the person has a space. */
   emptyCard?: ReactNode;
   /** The Host's banner, such as a waiting invitation, above the page's content. */
   inboxBanner?: ReactNode;
@@ -280,6 +280,36 @@ function PagedRows<T>({
       )}
     </>
   );
+}
+
+const connectSlot = "connect-ai";
+
+/** Puts the card where Get started stands, below what waits on the person. */
+function withConnectCard(
+  items: readonly LayoutItem[],
+  waitingFirst: boolean,
+): readonly LayoutItem[] {
+  const rest = items.filter(({ kind }) => kind !== "start");
+  const at = waitingFirst && rest[0]?.kind === "waiting" ? 1 : 0;
+  const card = widget("start", "M", connectSlot);
+  return [...rest.slice(0, at), card, ...rest.slice(at)];
+}
+
+/** The card keeps to one column: moving to the other would close its open steps. */
+function withCardLane(...args: Parameters<typeof widgetLanes>) {
+  const [items, ...rest] = args;
+  const lanes = widgetLanes(
+    items.filter(({ id }) => id !== connectSlot),
+    ...rest,
+  );
+  const [left = [], right = []] = lanes.columns;
+  return {
+    ...lanes,
+    columns: [
+      items.filter((item) => item.id === connectSlot || left.includes(item)),
+      right,
+    ],
+  };
 }
 
 function frontWaiting(items: readonly LayoutItem[]) {
@@ -388,7 +418,7 @@ function arrangement(
   }
   if (phone || items.length < 2)
     return <div className={css.stack}>{items.map(slot)}</div>;
-  const { columns, tracks } = widgetLanes(items, template, quiet, viewer);
+  const { columns, tracks } = withCardLane(items, template, quiet, viewer);
   return (
     <div className={css.columns} style={{ gridTemplateColumns: tracks }}>
       {columns.map((column, index) => (
@@ -2430,8 +2460,11 @@ function HomePageContent({
             ) : (
               arrangement(
                 phone,
-                renderItems,
-                renderWidget,
+                filled(emptyCard)
+                  ? withConnectCard(renderItems, waitingFirst)
+                  : renderItems,
+                (item) =>
+                  item.id === connectSlot ? emptyCard : renderWidget(item),
                 layout.trackTemplate ?? layout.id,
                 !waitingFirst,
                 viewer,
