@@ -79,15 +79,13 @@ async function readStart(
   ctx: HostContext,
 ) {
   const connect = await readConnect(address, namespace);
-  return (
-    connect && {
-      connect,
-      inboxEmpty:
-        connect.state.kind === "card"
-          ? host.slots.inboxEmpty?.(ctx)
-          : undefined,
-    }
+  // The states after these speak for the Inbox.
+  if (connect?.state.kind !== "card" && connect?.state.kind !== "next")
+    return undefined;
+  const line = await attempt(address, connect.state.kind === "card", async () =>
+    host.slots.inboxEmpty?.(ctx),
   );
+  return { connect, inboxEmpty: line.ok ? line.value : undefined };
 }
 
 async function readPage(address: string) {
@@ -136,13 +134,25 @@ async function readPage(address: string) {
     await getLocale(),
   );
   // A Host's banner may resolve to nothing, so only the resolved value says whether one shows.
-  const banner = await host.slots.inboxBanner?.(ctx);
-  const inboxBanner = filled(banner) ? banner : undefined;
-  // An invitation comes first, so the card stays away while the banner shows.
+  const banner = await attempt(address, true, async () =>
+    host.slots.inboxBanner?.(ctx),
+  );
+  const inboxBanner =
+    banner.ok && filled(banner.value) ? banner.value : undefined;
+  // An invitation comes first, and an unread banner may hold one, so neither has the card.
+  // A personal Home without personal spaces lists Inbox updates, with no place for the card.
   const start =
-    mode === "ready" || inboxBanner
-      ? undefined
-      : await readStart(address, namespace, ctx);
+    banner.ok &&
+    !inboxBanner &&
+    (mode === "no-space" ||
+      (mode === "personal" && isReleased("personal_spaces", frame.released)))
+      ? await readStart(address, namespace, ctx)
+      : undefined;
+  const homeEmpty = await attempt(
+    address,
+    mode === "personal" && !start,
+    async () => host.slots.homeEmpty?.(ctx),
+  );
   return {
     namespace: {
       id: namespace.id,
@@ -163,8 +173,7 @@ async function readPage(address: string) {
       directory.length > 0 && isReleased("namespace_page", frame.released),
     owner,
     inboxBanner,
-    homeEmpty:
-      mode === "personal" && !start ? host.slots.homeEmpty?.(ctx) : undefined,
+    homeEmpty: homeEmpty.ok ? homeEmpty.value : undefined,
     ...start,
   };
 }

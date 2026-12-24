@@ -9,6 +9,7 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useContext } from "react";
 import { isReleased } from "../../../capabilities";
+import { filled } from "../../../slots";
 import { AppFrame, FrameWebBase } from "../../../shell/app-frame";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import {
@@ -98,7 +99,9 @@ function PersonalContent(props: PersonalLandingProps) {
       )}
       {props.inboxBanner}
       {personalSpaces ? (
-        (props.emptyCard ?? (
+        filled(props.emptyCard) ? (
+          props.emptyCard
+        ) : (
           <PageListState
             title="You’re in no spaces yet"
             line={
@@ -120,7 +123,7 @@ function PersonalContent(props: PersonalLandingProps) {
               )
             }
           />
-        ))
+        )
       ) : (
         <InboxUpdates updates={props.updates ?? []} />
       )}

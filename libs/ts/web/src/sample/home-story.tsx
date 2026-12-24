@@ -481,14 +481,15 @@ function HomeScenario({
       waiting: current.filter((request) => request.target.spaceId === space.id)
         .length,
     })),
-    namespace:
-      state === "personal-empty"
-        ? {
-            name: world.me.name,
-            initial: world.me.initial,
-            href: routePath("namespace", { namespace: world.me.personal }),
-          }
-        : sharedFrame.namespace,
+    namespace: ["personal-empty", "connect-ai", "invited-personal"].includes(
+      state,
+    )
+      ? {
+          name: world.me.name,
+          initial: world.me.initial,
+          href: routePath("namespace", { namespace: world.me.personal }),
+        }
+      : sharedFrame.namespace,
     viewer: data.viewer
       ? {
           name: "Dana Brooks",
