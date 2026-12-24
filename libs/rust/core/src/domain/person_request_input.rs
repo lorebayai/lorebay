@@ -397,6 +397,7 @@ impl PersonRequestError {
             Self::InvalidHash => message!(messages, "core-validation-failed-proposal-hash"),
             Self::InvalidPageSize(error) => error.message(),
             Self::InvalidProposal => message!(messages, "core-validation-failed-invalid-proposal"),
+            Self::Space(error) => error.message(),
             Self::Task(error) => error.message(),
             Self::AlreadyDecided(_)
             | Self::AlreadyStale(_)
