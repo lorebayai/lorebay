@@ -3,6 +3,7 @@ import { z } from "zod";
 import { goalTerms } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 import { erasedVersionSchema, fileVersionSelector } from "./files";
+import { knowledgeProvenance } from "./knowledge";
 import { spaceRole } from "./space-members";
 import { spaceAccessRecord } from "./space-settings";
 import { foundSpace, memberSpace, openSpace } from "./spaces";
@@ -152,8 +153,7 @@ export const getKnowledge = {
     space: space.optional(),
     version: z.number().int().nullish(),
     kind: z.enum(["content", "deletion"]).nullish(),
-    applied_by: z.string().nullish(),
-    applied_at: z.string().nullish(),
+    provenance: knowledgeProvenance.nullish(),
   }),
   surface: "web_api",
   caller: "web_session",

@@ -33,6 +33,12 @@ pub(crate) const WAITING_KEY: &str = "requests.waiting";
 /// The key of the type that emails the reminder of a request still waiting.
 pub(crate) const REMINDER_KEY: &str = "requests.reminder";
 
+/// Words as an email body quotes them, on one line and cut; `None` when they are blank.
+pub fn email_quote(words: &str) -> Option<String> {
+    let words = one_line(words);
+    (!words.is_empty()).then(|| format_email_quote(&words, BODY_WORDS_LIMIT))
+}
+
 // TODO(#447): register request.resolved for the relay copy and the asker's Reply update.
 pub(super) fn types() -> [NotificationType; 2] {
     let class = NotificationClass::Activity {

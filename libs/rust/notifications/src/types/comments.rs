@@ -60,7 +60,7 @@ impl TypeHandler for Mentioned {
         let facts = context.comment.as_ref()?;
         let key = fields.text("record_key")?;
         let record = match fields.text("record_kind")? {
-            "result" => format!("{key}'s result"),
+            "result" => format!("{}'s result", context.task_names.name(key)?),
             "proposal" => format!(
                 "a change to {key} ({})",
                 fields.text("proposal_request_key")?

@@ -25,6 +25,7 @@ use lorebay_http::{
     DatabaseRateLimitStore, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome,
     RequestDigest, RouteCall,
 };
+use lorebay_problem::ExitCodes;
 use lorebay_storage::BlobStore;
 use lorebay_types::SystemClock;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -725,7 +726,7 @@ async fn assert_delete_and_zero_events(fixture: &Fixture, h: &Harness) {
     let problem = unconfirmed.problem().unwrap();
     assert_eq!(problem.code.code, "validation.failed");
     assert_eq!(problem.detail, "Review the deletion before continuing.");
-    let preview = to_value(problem.preview.unwrap()).unwrap();
+    let preview = to_value(problem.document(ExitCodes::Omit).preview.unwrap()).unwrap();
     assert_eq!(preview[0]["space"], "Team");
     assert_eq!(
         preview[0]["effect"],
