@@ -42,7 +42,8 @@ type State =
   | "several-agents";
 
 const tools = joinTools(agentServer);
-const address = `https://${agentServer}${routePath("inbox")}?namespace=01981c3e-7b10-7cc2-9f0e-4a7d2b6c8e15`;
+// An organization's person has a Personal namespace too, so their address names one.
+const organizationAddress = `${agentServer}${routePath("inbox")}?namespace=${world.org.slug}`;
 
 function toolOf(state: State): JoinTool | undefined {
   const id = {
@@ -151,7 +152,7 @@ function Empty({ state, phone }: { state: State; phone: boolean }) {
         organization={state === "organization" ? world.org.name : undefined}
         tools={tools}
         phone={phone}
-        address={address}
+        address={state === "organization" ? organizationAddress : agentServer}
         onChoose={() => undefined}
         line={<SlotPlaceholder name="inboxEmpty" layout="block" />}
       />
