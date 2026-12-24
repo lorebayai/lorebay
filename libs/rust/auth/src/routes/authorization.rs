@@ -541,15 +541,7 @@ async fn hand_off_response(
         .begin()
         .await
         .map_err(|error| internal_problem(&error, "consent read"))?;
-    let (sign_in, client) = crate::repository::agent_sign_in::AgentSignInRepository::builder()
-        .connection(&transaction)
-        .build()
-        .by_ids_with_client(row.tenant_id, &[row.agent_sign_in_id])
-        .await
-        .map_err(|error| internal_problem(&error, "consent read"))?
-        .into_iter()
-        .find(|(connection, _)| connection.ended_at.is_none())
-        .ok_or_else(not_found_problem)?;
+    let (sign_in, client) = hand_off_sign_in(&transaction, row).await?;
     let tenant_id = row.tenant_id.to_string();
     let tenant = lorebay_core::tenants_by_id(&transaction, from_ref(&tenant_id))
         .await?
@@ -594,6 +586,22 @@ async fn hand_off_response(
         agent,
         existing_tool,
     ))
+}
+
+async fn hand_off_sign_in(
+    transaction: &sea_orm::DatabaseTransaction,
+    row: &consent_hand_off::Model,
+) -> Result<(agent_sign_in::Model, Option<oauth_client::Model>), AuthProblem> {
+    let found = crate::repository::agent_sign_in::AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids_with_client(row.tenant_id, &[row.agent_sign_in_id])
+        .await
+        .map_err(|error| internal_problem(&error, "consent read"))?
+        .into_iter()
+        .find(|(connection, _)| connection.ended_at.is_none())
+        .ok_or_else(not_found_problem)?;
+    Ok(found)
 }
 
 async fn hand_off_existing_tool(
