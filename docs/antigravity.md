@@ -121,7 +121,7 @@ means no sign-in.
 To update, run `agy plugin install` again with the new `<ref>`. It replaces the
 installed plugin and keeps the saved choices.
 
-To remove the plugin, run `agy plugin uninstall lorebay`. The files in
-`plugin_data/lorebay/` stay; delete that folder to remove them.
+To remove the plugin, run `agy plugin uninstall lorebay`. `agy` also deletes
+`plugin_data/lorebay/`, saved choices included, by its next start.
 
 To disconnect, sign out under `/mcp`, then run `agy mcp remove lorebay`.
