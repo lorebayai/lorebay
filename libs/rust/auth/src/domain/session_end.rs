@@ -33,10 +33,7 @@ pub(crate) struct EndSessionInput {
     pub target: Option<Uuid>,
 }
 
-// Outside tokens time a sign-in in whole seconds, so one just after an ending can read as older.
-const ISSUER_TIME_STEP: Duration = Duration::from_secs(1);
-
-/// Returns at the first whole second from `ended_at` on; at once without an outside issuer.
+/// Waits for the first whole second from `ended_at` on; not at all without an outside issuer.
 pub(crate) async fn wait_for_next_second(state: &AuthState, ended_at: SystemTime) {
     if state.identity.outside_tokens.issuers().next().is_none() {
         return;
@@ -46,10 +43,11 @@ pub(crate) async fn wait_for_next_second(state: &AuthState, ended_at: SystemTime
     };
     let seconds = ended.as_secs() + u64::from(ended.subsec_nanos() > 0);
     let until = UNIX_EPOCH + Duration::from_secs(seconds);
-    // The wall clock can lag the sleep, so it is read again; set back a whole step, the wait ends.
+    let too_long = until.duration_since(ended_at).unwrap_or_default() + ISSUER_TIME_STEP;
+    // Read again after each sleep; a clock a whole step or more before `ended_at` ends the wait.
     while let Ok(left) = until.duration_since(state.clock.now())
         && !left.is_zero()
-        && left < ISSUER_TIME_STEP
+        && left < too_long
     {
         sleep(left).await;
     }
@@ -240,3 +238,6 @@ pub(crate) async fn sign_out_metadata(
     );
     Ok(metadata)
 }
+
+// Outside tokens time a sign-in in whole seconds, so one just after an ending can read as older.
+const ISSUER_TIME_STEP: Duration = Duration::from_secs(1);

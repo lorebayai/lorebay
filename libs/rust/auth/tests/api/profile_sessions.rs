@@ -135,7 +135,8 @@ async fn end_others_answers_after_next_second_starts_when_sign_in_is_hosted() ->
             Some(current.expose()),
             StatusCode::OK,
         );
-        answer_after(ending, || harness.clock.set(next_second)).await?;
+        let event = (auth.database.connection(), "account.signed_out_elsewhere");
+        answer_after(ending, event, || harness.clock.set(next_second)).await?;
 
         let again = hosted_token(&account, 0).await?;
         register_browser(auth, again.expose()).await?;

@@ -1370,9 +1370,18 @@ pub(super) async fn wait_for_events(
 /// The answer to an ending, which must not arrive until `move_clock` has run.
 pub(super) async fn answer_after<T>(
     ending: impl Future<Output = Result<T>>,
+    (database, event): (&DatabaseConnection, &str),
     move_clock: impl FnOnce(),
 ) -> Result<T> {
     let mut ending = pin!(ending);
+    // The event shows the ending committed, so a slow write cannot use up the wait below.
+    tokio::select! {
+        biased;
+        _ = &mut ending => bail!("answered while the clock stood still"),
+        committed = wait_for_events(database, 1, |found| found.kind == event) => {
+            committed?;
+        }
+    }
     // Waiting real time is safe: a correct server cannot answer while the clock stands still.
     let early = timeout(Duration::from_millis(500), &mut ending).await;
     ensure!(early.is_err(), "answered while the clock stood still");

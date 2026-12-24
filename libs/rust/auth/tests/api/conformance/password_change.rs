@@ -281,7 +281,9 @@ async fn change_password_answers_after_next_second_starts_when_recovery_is_hoste
         let recovery = recover(&driver, "alice").await?;
 
         let ending = change(&driver, &recovery, PASSWORD, IdempotencyKey::mint());
-        let done = answer_after(ending, || driver.set_time(next_second)).await?;
+        let database = driver.state().database.connection();
+        let event = (database, "account.password_changed");
+        let done = answer_after(ending, event, || driver.set_time(next_second)).await?;
 
         response_json(done, StatusCode::OK).await?;
         driver.finish().await
