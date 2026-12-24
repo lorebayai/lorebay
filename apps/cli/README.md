@@ -23,7 +23,7 @@ cargo run -p lorebay-cli -- goal drop G-1 --reason "Partner pulled out" --space 
 cargo run -p lorebay-cli -- goal check G-1 C-1 --reading '117 ms' --evidence https://ci.example.com/runs/4821 --wording-version 1 --space acme/team
 cargo run -p lorebay-cli -- goal release G-1 --reason "Wrong goal" --space acme/team
 cargo run -p lorebay-cli -- space list --visibility open --json
-cargo run -p lorebay-cli -- space create Team --visibility private
+cargo run -p lorebay-cli -- space create Team --slug team --visibility private
 cargo run -p lorebay-cli -- space change acme/team --visibility open --joining-role viewer
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
 cargo run -p lorebay-cli -- space join acme/team
