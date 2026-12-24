@@ -18,6 +18,7 @@ pub const CORE_REQUEST_KINDS: &[&str] = &[
     "knowledge",
     "proposal",
     "result",
+    "achievement",
 ];
 
 /// Callbacks run inside Core's decision transaction and may touch only the host's rows.
