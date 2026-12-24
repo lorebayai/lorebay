@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { vendor } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 import type { RequestWriteResult } from "./inbox-decisions";
 import { getPersonRequest, type PersonRequestDetail } from "./requests";
@@ -107,10 +108,12 @@ const taskSummaryFields = {
   agent_id: z.string().nullable(),
   holder_id: z.string().nullable().optional(),
   agent_name: z.string().nullable(),
+  agent_vendor: vendor.optional(),
   holder: z.string().nullable().optional(),
   planner: z.string().nullable(),
   planner_agent_id: z.string().nullable().optional(),
   planner_agent_name: z.string().nullable(),
+  planner_agent_vendor: vendor.optional(),
   last_activity_at: z.string(),
   review_request: taskWaitingRequest.nullable(),
   flags: taskFlags,

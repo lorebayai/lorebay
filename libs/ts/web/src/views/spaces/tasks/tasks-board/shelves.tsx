@@ -353,6 +353,10 @@ export function Shelves({
           const assigned = records.filter((task) => task.agent === agent);
           const [lead] = assigned;
           if (!lead) return null;
+          // Agents of one name share a rack, so it shows a tool only if all run on it.
+          const oneTool = assigned.every(
+            (task) => task.agentInfo?.harness === lead.agentInfo?.harness,
+          );
           const agentTasks = allTasks.filter((task) => task.agent === agent);
           const context =
             groupBy === "goal"
@@ -389,7 +393,15 @@ export function Shelves({
                 label={
                   <span className={shelves.rackHead}>
                     <span className={shelves.rackIdentity}>
-                      <CardAgent name={agent} info={lead.agentInfo} />
+                      <CardAgent
+                        name={agent}
+                        info={{
+                          ...lead.agentInfo,
+                          harness: oneTool
+                            ? lead.agentInfo?.harness
+                            : undefined,
+                        }}
+                      />
                       <span className={shelves.sponsor}>
                         <Face name={sponsor} size="sm" /> {sponsor}
                       </span>
