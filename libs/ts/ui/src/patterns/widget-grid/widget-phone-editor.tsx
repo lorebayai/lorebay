@@ -187,6 +187,7 @@ export function WidgetPhoneEditor<
             ref={save}
             loading={saving}
             disabled={saveDisabled}
+            focusableWhenDisabled={saveDisabled}
             onClick={onSave}
           >
             {labels.save}
@@ -207,6 +208,7 @@ export function WidgetPhoneEditor<
       <div
         ref={root}
         className={css.board}
+        inert={saving}
         onPointerMove={movePointer}
         onPointerUp={(event) => {
           endPointer(event, true);

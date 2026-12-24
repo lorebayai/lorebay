@@ -68,6 +68,8 @@ export function useLayoutEditor({
   const [templatesOpen, setTemplatesOpen] = useState(false);
   // A Save nobody answered goes again under the same key, so it can't apply twice.
   const attempt = useRef<{ payload: string; key: string }>(null);
+  // A ref, so that a second press in the same frame already meets a running save.
+  const inFlight = useRef(false);
 
   const change = (next: Partial<Editing>) => {
     setEditing((current) => current && { ...current, ...next });
@@ -79,7 +81,7 @@ export function useLayoutEditor({
     replaced: boolean,
     conflict?: Editing["conflict"],
   ) {
-    if (!editing || editing.saving) return;
+    if (!editing || inFlight.current) return;
     const { base } = editing;
     const picked = replaced
       ? overviewTemplates.find(({ id }) => id === template)
@@ -98,6 +100,7 @@ export function useLayoutEditor({
         ? attempt.current.key
         : newIdempotencyKey();
     attempt.current = { payload, key };
+    inFlight.current = true;
     change({ saving: true, error: undefined });
     let result;
     try {
@@ -107,6 +110,8 @@ export function useLayoutEditor({
     } catch (error) {
       change({ saving: false, conflict: undefined, error: unsaved });
       throw error;
+    } finally {
+      inFlight.current = false;
     }
     if (result.ok || result.code !== "unavailable") attempt.current = null;
     if (result.ok) {
@@ -130,7 +135,7 @@ export function useLayoutEditor({
     saving: editing.saving,
     saveDisabled: editing.locked,
     cancel: () => {
-      setEditing(undefined);
+      if (!inFlight.current) setEditing(undefined);
     },
     save: (draft, template, replaced) => {
       void submit(draft, template, replaced);
@@ -138,11 +143,11 @@ export function useLayoutEditor({
     conflict: editing.conflict && {
       title: editing.conflict.title,
       dismiss: () => {
-        change({ conflict: undefined });
+        if (!inFlight.current) change({ conflict: undefined });
       },
       latest: () => {
         const theirs = editing.conflict?.theirs;
-        if (!theirs || editing.saving) return;
+        if (!theirs || inFlight.current) return;
         setSaved(newest(theirs));
         setEditing({ session: editing.session + 1, base: theirs });
       },
