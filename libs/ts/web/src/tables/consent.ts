@@ -7,7 +7,9 @@ type ConsentWords = {
   prompt: {
     connectHeading: (tool: string) => string;
     connectNamespace: (namespace: string) => string;
-    addToolHeading: (tool: string, agent: string) => string;
+    continueHeading: (agent: string) => string;
+    keeps: (agent: string, namespace: string) => string;
+    continueAs: (agent: string) => string;
     addAgentHeading: (tool: string, agent: string) => string;
     connect: (tool: string) => string;
     connecting: string;
@@ -100,8 +102,10 @@ export const consentWords = {
   prompt: {
     connectHeading: (tool) => `${tool} wants to act for`,
     connectNamespace: (namespace) => `in ${namespace}`,
-    addToolHeading: (tool, agent) =>
-      `Add this ${tool} to ${agent}'s connected tools?`,
+    continueHeading: (agent) => `Continue as ${agent}?`,
+    keeps: (agent, namespace) =>
+      `It keeps ${agent}'s tasks and spaces in ${namespace}.`,
+    continueAs: (agent) => `Continue as ${agent}`,
     addAgentHeading: (tool, agent) =>
       `Add a second agent, ${agent}, to this ${tool}?`,
     connect: (tool) => `Connect ${tool}`,

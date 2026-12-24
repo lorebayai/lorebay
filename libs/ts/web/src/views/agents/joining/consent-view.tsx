@@ -149,6 +149,11 @@ export type ConsentViewProps =
 
 const words = consentWords.prompt;
 
+function confirmLabel(request: ConsentRequest, tool: string) {
+  if (request.kind === "add-tool") return words.continueAs(request.agent.name);
+  return request.kind === "add-agent" ? words.add : words.connect(tool);
+}
+
 function tileParty({ name, initial, tone }: ConsentParty) {
   return { name, mark: <Tile letter={initial} tone={tone} size="lg" /> };
 }
@@ -163,7 +168,7 @@ function ConsentHeading({
   org?: string;
 }) {
   if (request.kind === "add-tool")
-    return words.addToolHeading(tool, request.agent.name);
+    return words.continueHeading(request.agent.name);
   if (request.kind === "add-agent")
     return words.addAgentHeading(tool, request.agent.name);
   return (
@@ -533,6 +538,7 @@ function Prompt({
       }
       primaryAction={
         <Button
+          className={styles.confirm}
           variant="primary"
           size="lg"
           disabled={!org || offline}
@@ -541,7 +547,9 @@ function Prompt({
           name={form ? "decision" : undefined}
           value={form ? "connect" : undefined}
           loading={busy}
-          loadingLabel={connect ? words.connecting : words.adding}
+          loadingLabel={
+            request.kind === "add-agent" ? words.adding : words.connecting
+          }
           onClick={
             form
               ? undefined
@@ -550,7 +558,7 @@ function Prompt({
                 }
           }
         >
-          {connect ? words.connect(tool.name) : words.add}
+          {confirmLabel(request, tool.name)}
         </Button>
       }
       secondaryAction={
@@ -578,6 +586,11 @@ function Prompt({
         </form>
       )}
       <ToolWarning tool={tool} />
+      {request.kind === "add-tool" && org && (
+        <FocusedPageLead className={styles.breakable}>
+          {words.keeps(request.agent.name, org.name)}
+        </FocusedPageLead>
+      )}
       {namespacePick &&
         (namespacePick.review && form ? (
           <NamespaceReview

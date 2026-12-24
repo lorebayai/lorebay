@@ -42,11 +42,12 @@ that declares it posts in shared channels shows the question with that
 answer, which can't be changed. A tool that declares it posts privately
 isn't asked about.
 
-Adding Claude Code to Harbor, already on Claude, and adding Tide as a
-second agent keep the rows and use Cancel and Add. Their last line reads
-"Disconnect the agent, or this tool alone, any time on My agents." Where the
-server doesn't offer My agents, every page ends "Ask your agent to
-disconnect it any time."
+Connecting Claude Code to Harbor, already on Claude, asks "Continue as
+Harbor?" over the line "It keeps Harbor's tasks and spaces in Rowanfield.",
+with "Continue as Harbor" and Cancel. Adding Tide as a second agent uses Add
+and Cancel. Both keep the rows, and their last line reads "Disconnect the
+agent, or this tool alone, any time on My agents." Where the server doesn't
+offer My agents, every page ends "Ask your agent to disconnect it any time."
 
 A browser signed in to an account that isn't in the org sees neither the
 rows nor the org's name, and an org that doesn't exist looks the same. The

@@ -8,6 +8,11 @@
   display: contents;
 }
 
+/* An agent's name can be 100 characters with no space to break at. */
+.confirm {
+  --button-label-wrap: anywhere;
+}
+
 .review {
   display: grid;
   gap: 6px;
