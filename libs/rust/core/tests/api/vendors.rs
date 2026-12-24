@@ -19,6 +19,13 @@ fn derive_vendor_mark_returns_expected_marks_across_strengths() {
             "declared",
         ),
         (
+            "Google Antigravity",
+            None,
+            vec!["https://antigravity.google.com/oauth-callback".to_owned()],
+            expected_mark(Some("antigravity"), "Antigravity", VendorStrength::Verified),
+            "verified",
+        ),
+        (
             "Mixed Redirect ChatGPT",
             Some("chatgpt"),
             vec![
