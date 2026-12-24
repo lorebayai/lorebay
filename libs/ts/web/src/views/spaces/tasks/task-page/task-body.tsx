@@ -37,7 +37,7 @@ export function TaskBody({
     return (
       <>
         <ResultPage view={view} />
-        <Subtasks view={view} />
+        {!view.historyRequest && !view.compareOpen && <Subtasks view={view} />}
         {view.historyRequest && <TaskHistory view={view} />}
       </>
     );

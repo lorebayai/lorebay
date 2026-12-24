@@ -303,11 +303,7 @@ variants["sub-task"] = {
       id: "parent",
       label: "Part of",
       value: "T-47",
-      href: routePath("task", {
-        namespace: "rowanfield",
-        space: "research",
-        key: "T-47",
-      }),
+      href: sampleTask("T-47"),
     },
   ],
 };
@@ -573,8 +569,8 @@ const failedPreview: FailedContent = {
   next: "Make the preview from the deck, then check it against the plan sheet",
 };
 
-function sampleTask(key: string) {
-  return routePath("task", { namespace: "rowanfield", space: "ops", key });
+function sampleTask(key: string, space = "ops") {
+  return routePath("task", { namespace: "rowanfield", space, key });
 }
 
 function sampleEntry(path: string) {
@@ -759,18 +755,18 @@ const lifecycleSamples: Partial<Record<string, TaskPageViewProps["content"]>> =
         items: [
           {
             label: "Draft replies for the dispatcher interviews",
-            href: sampleTask("T-72"),
+            href: sampleTask("T-72", "research"),
             state: "Planned",
           },
           {
             label: "Check every quote against the interview notes",
-            href: sampleTask("T-73"),
+            href: sampleTask("T-73", "research"),
             agent: "Quill",
             state: "Working",
           },
           {
             label: "Collect the open questions for Miles",
-            href: sampleTask("T-74"),
+            href: sampleTask("T-74", "research"),
             agent: "Scout",
             state: "Done",
           },

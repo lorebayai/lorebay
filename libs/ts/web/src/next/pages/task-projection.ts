@@ -546,6 +546,10 @@ function subtaskContent(task: TaskDetail, hrefs: TaskLinkHrefs | undefined) {
   };
 }
 
+function subtaskAgents(task: TaskDetail) {
+  return task.subtasks?.map(({ agent_name }) => agent_name) ?? [];
+}
+
 function parentFacts(
   task: TaskDetail,
   hrefs: TaskLinkHrefs | undefined,
@@ -912,6 +916,7 @@ export function projectTask(
       selectedRow ? null : task.state_changed_agent_name,
       ...checkpoints.map(({ agent }) => agent.name),
       ...verifiedAgents,
+      ...subtaskAgents(task),
     ].filter((name) => name !== null);
     const actors: Record<string, TaskActor> = Object.fromEntries(
       agents.map((name) => [name, { agent: true }]),
@@ -1061,6 +1066,7 @@ export function projectTask(
     task.planner_agent_name,
     task.state_changed_agent_name,
     ...checkpoints.map(({ agent }) => agent.name),
+    ...subtaskAgents(task),
   ].filter((name) => name !== null);
   const actors: Record<string, TaskActor> = Object.fromEntries(
     agents.map((name) => [name, { agent: true }]),
