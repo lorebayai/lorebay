@@ -1,16 +1,18 @@
 use reqwest::{Method, Response, StatusCode};
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use crate::accounts::database_accounts::{join_ren, restart_on_database_accounts, sign_in_ren};
 use crate::accounts::device_sign_in::{codes, decide, exchange};
 use crate::accounts::oauth_token::assert_oauth_error;
 use crate::helpers::{
     DEVICE_A, NAMESPACE, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem,
-    create_password_session_for, list, login, namespace_path, password_session,
+    create_password_session_for, list, namespace_path,
 };
 
+const PERSONAL: &str = "ren";
 const STOPPED_DETAIL: &str = "This account was stopped on this server.";
 
-struct AliceCredentials {
+struct Credentials {
     browser: Value,
     org_cli: Value,
     personal_cli: Value,
@@ -21,21 +23,28 @@ struct AliceCredentials {
 
 #[tokio::test]
 async fn removed_person_account_is_stopped_everywhere() {
-    let server = Server::configured_with_users(
-        &[("survivor", TEST_PASSWORD), (TEST_USERNAME, TEST_PASSWORD)],
-        |_| {},
-    )
-    .await;
-    let alice = issue_alice_credentials(&server).await;
+    let server = Server::start().await;
+    let alice = server.tokens().await;
     let directory = server.stop().await;
-    let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
+    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
+    let (browser, ren_id) = join_ren(&server).await;
+    let ren = issue_credentials(&server, browser).await;
 
-    assert_alice_person_refused(&server, &alice).await;
-    assert_alice_agent_refused(&server, &alice).await;
-    let survivor = login(&server, "survivor").await;
-    let people = list(&server, &survivor, &namespace_path("/people")).await;
+    let removed = server
+        .json(
+            Method::DELETE,
+            &namespace_path(&format!("/people/{ren_id}")),
+            json!({"confirm": true}),
+            alice["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+
+    assert_person_refused(&server, &ren).await;
+    assert_agent_refused(&server, &ren).await;
+    let people = list(&server, &alice, &namespace_path("/people")).await;
     assert_eq!(people.as_array().unwrap().len(), 1);
-    assert_eq!(people[0]["username"], "survivor");
+    assert_eq!(people[0]["username"], TEST_USERNAME);
     server.stop().await;
 }
 
@@ -46,7 +55,8 @@ async fn adding_a_former_member_back_lifts_the_stop() {
         |_| {},
     )
     .await;
-    let personal_cli = cli_login_in(&server, TEST_USERNAME, TEST_USERNAME).await;
+    let session = create_password_session_for(&server, TEST_USERNAME, DEVICE_A).await;
+    let personal_cli = cli_login_in(&server, &session, TEST_USERNAME).await;
     let ended_browser = create_password_session_for(&server, TEST_USERNAME, DEVICE_A).await;
 
     let directory = server.stop().await;
@@ -99,14 +109,13 @@ async fn adding_a_former_member_back_lifts_the_stop() {
     server.stop().await;
 }
 
-async fn issue_alice_credentials(server: &Server) -> AliceCredentials {
-    let browser = create_password_session_for(server, TEST_USERNAME, DEVICE_A).await;
-    let org_cli = cli_login_in(server, TEST_USERNAME, NAMESPACE).await;
-    let personal_cli = cli_login_in(server, TEST_USERNAME, TEST_USERNAME).await;
+async fn issue_credentials(server: &Server, browser: Value) -> Credentials {
+    let org_cli = cli_login_in(server, &browser, NAMESPACE).await;
+    let personal_cli = cli_login_in(server, &browser, PERSONAL).await;
     let client_id = server.register_client("stop test agent").await;
     let org_agent = agent_tokens_in(server, &client_id, &browser, NAMESPACE).await;
-    let personal_agent = agent_tokens_in(server, &client_id, &browser, TEST_USERNAME).await;
-    AliceCredentials {
+    let personal_agent = agent_tokens_in(server, &client_id, &browser, PERSONAL).await;
+    Credentials {
         browser,
         org_cli,
         personal_cli,
@@ -116,47 +125,39 @@ async fn issue_alice_credentials(server: &Server) -> AliceCredentials {
     }
 }
 
-async fn assert_alice_person_refused(server: &Server, alice: &AliceCredentials) {
+async fn assert_person_refused(server: &Server, ren: &Credentials) {
     assert_problem(
-        server
-            .create_session(
-                "127.0.0.1",
-                Some(DEVICE_A),
-                None,
-                password_session(TEST_USERNAME, TEST_PASSWORD),
-            )
-            .await,
+        sign_in_ren(server).await,
         StatusCode::UNAUTHORIZED,
         "sign_in.failed",
     )
     .await;
     let profile = server
         .internal(Method::GET, "/v1/me/profile", "127.0.0.1")
-        .bearer_auth(alice.browser["access_token"].as_str().unwrap())
+        .bearer_auth(ren.browser["access_token"].as_str().unwrap())
         .send()
         .await
         .unwrap();
     assert_stopped_problem(profile).await;
     let refreshed = server
-        .refresh(alice.browser["refresh_token"].as_str().unwrap())
+        .refresh(ren.browser["refresh_token"].as_str().unwrap())
         .await;
     assert_stopped_problem(refreshed).await;
-    assert_alice_cli_refused(server, alice).await;
+    assert_cli_refused(server, ren).await;
 }
 
-async fn assert_alice_cli_refused(server: &Server, alice: &AliceCredentials) {
-    let people_path = format!("/v1/namespaces/{TEST_USERNAME}/people");
+async fn assert_cli_refused(server: &Server, ren: &Credentials) {
     let people = server
         .json(
             Method::GET,
-            &people_path,
+            &format!("/v1/namespaces/{PERSONAL}/people"),
             Value::Null,
-            alice.personal_cli["access_token"].as_str(),
+            ren.personal_cli["access_token"].as_str(),
         )
         .await;
     assert_stopped_problem(people).await;
-    let personal_refresh = alice.personal_cli["refresh_token"].as_str().unwrap();
-    let org_refresh = alice.org_cli["refresh_token"].as_str().unwrap();
+    let personal_refresh = ren.personal_cli["refresh_token"].as_str().unwrap();
+    let org_refresh = ren.org_cli["refresh_token"].as_str().unwrap();
     assert_oauth_error(
         server.refresh_oauth("lorebay-cli", personal_refresh).await,
         "access_denied",
@@ -169,12 +170,21 @@ async fn assert_alice_cli_refused(server: &Server, alice: &AliceCredentials) {
     .await;
 }
 
-async fn assert_alice_agent_refused(server: &Server, alice: &AliceCredentials) {
+async fn assert_agent_refused(server: &Server, ren: &Credentials) {
+    let spaces = server
+        .json(
+            Method::GET,
+            &format!("/v1/namespaces/{PERSONAL}/spaces"),
+            Value::Null,
+            ren.personal_agent["access_token"].as_str(),
+        )
+        .await;
+    assert_stopped_problem(spaces).await;
     assert_oauth_error(
         server
             .refresh_oauth(
-                &alice.agent_client_id,
-                alice.personal_agent["refresh_token"].as_str().unwrap(),
+                &ren.agent_client_id,
+                ren.personal_agent["refresh_token"].as_str().unwrap(),
             )
             .await,
         "access_denied",
@@ -183,8 +193,8 @@ async fn assert_alice_agent_refused(server: &Server, alice: &AliceCredentials) {
     assert_oauth_error(
         server
             .refresh_oauth(
-                &alice.agent_client_id,
-                alice.org_agent["refresh_token"].as_str().unwrap(),
+                &ren.agent_client_id,
+                ren.org_agent["refresh_token"].as_str().unwrap(),
             )
             .await,
         "invalid_grant",
@@ -196,7 +206,7 @@ async fn assert_alice_agent_refused(server: &Server, alice: &AliceCredentials) {
                 Method::GET,
                 &namespace_path("/spaces"),
                 Value::Null,
-                alice.org_agent["access_token"].as_str(),
+                ren.org_agent["access_token"].as_str(),
             )
             .await,
         StatusCode::UNAUTHORIZED,
@@ -217,10 +227,9 @@ async fn assert_stopped_problem(response: Response) {
     assert_eq!(body["detail"], STOPPED_DETAIL);
 }
 
-async fn cli_login_in(server: &Server, username: &str, namespace: &str) -> Value {
-    let session = create_password_session_for(server, username, DEVICE_A).await;
+async fn cli_login_in(server: &Server, session: &Value, namespace: &str) -> Value {
     let codes = codes(server).await;
-    let decision = decide(server, &codes, &session, "confirm", Some(namespace)).await;
+    let decision = decide(server, &codes, session, "confirm", Some(namespace)).await;
     assert_eq!(decision.status(), StatusCode::OK);
     let tokens = exchange(server, "lorebay-cli", &codes).await;
     assert_eq!(tokens.status(), StatusCode::OK);

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{DEVICE_A, Server, assert_problem};
+use crate::helpers::{DEVICE_A, Directory, Server, assert_problem};
 
 #[tokio::test]
 async fn database_accounts_are_the_store_without_a_users_file() {
@@ -95,13 +95,7 @@ async fn removed_member_returns_and_signs_in_on_database_accounts() {
         .unwrap()
         .to_owned();
     let directory = server.stop().await;
-    let server = Server::restart_configured(directory, |config| {
-        config.as_object_mut().unwrap().remove("users_file");
-        config["server_admins"] = json!([]);
-        config["identity"]["sign_up"] = json!("invite_only");
-        config["release"]["sign_up"] = json!(true);
-    })
-    .await;
+    let server = restart_on_database_accounts(directory, &[]).await;
     let ren_id = join_and_remove_ren(&server, &alice).await;
     assert_problem(
         sign_in_ren(&server).await,
@@ -147,7 +141,24 @@ async fn removed_member_returns_and_signs_in_on_database_accounts() {
     server.stop().await;
 }
 
-async fn sign_in_ren(server: &Server) -> Response {
+pub(super) async fn restart_on_database_accounts(
+    directory: Directory,
+    server_admins: &[&str],
+) -> Server {
+    let server_admins: Vec<Value> = server_admins
+        .iter()
+        .map(|admin| json!({"name": admin, "username": admin}))
+        .collect();
+    Server::restart_configured(directory, |config| {
+        config.as_object_mut().unwrap().remove("users_file");
+        config["server_admins"] = json!(server_admins);
+        config["identity"]["sign_up"] = json!("invite_only");
+        config["release"]["sign_up"] = json!(true);
+    })
+    .await
+}
+
+pub(super) async fn sign_in_ren(server: &Server) -> Response {
     server
         .internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
         .header("Lorebay-Device", DEVICE_A)
@@ -161,21 +172,19 @@ async fn sign_in_ren(server: &Server) -> Response {
         .unwrap()
 }
 
-async fn join_and_remove_ren(server: &Server, alice: &str) -> String {
+/// Signs Ren up through a setup link and joins them to Team; answers the browser session and person ID.
+pub(super) async fn join_ren(server: &Server) -> (Value, String) {
     use crate::helpers::namespace_path;
 
     let link = seed_link(server, "team").await;
     let ren_session = create_account(server, Some(&link.code)).await;
     assert_eq!(ren_session.status(), StatusCode::CREATED);
-    let ren_token = ren_session.json::<Value>().await.unwrap()["access_token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let ren_session: Value = ren_session.json().await.unwrap();
     let people_path = namespace_path("/people");
     let body = json!({"setup_link": link.id, "revision": 1, "code": link.code});
     let joined = server
         .internal(Method::POST, &people_path, "127.0.0.1")
-        .bearer_auth(&ren_token)
+        .bearer_auth(ren_session["access_token"].as_str().unwrap())
         .json(&body)
         .send()
         .await
@@ -185,6 +194,13 @@ async fn join_and_remove_ren(server: &Server, alice: &str) -> String {
         .as_str()
         .unwrap()
         .to_owned();
+    (ren_session, ren_id)
+}
+
+async fn join_and_remove_ren(server: &Server, alice: &str) -> String {
+    use crate::helpers::namespace_path;
+
+    let (_, ren_id) = join_ren(server).await;
     let space = json!({"name": "Room", "slug": "room", "visibility": "private"});
     let created = server
         .json(Method::POST, &namespace_path("/spaces"), space, Some(alice))
@@ -203,7 +219,7 @@ async fn join_and_remove_ren(server: &Server, alice: &str) -> String {
     let removed = server
         .json(
             Method::DELETE,
-            &format!("{people_path}/{ren_id}"),
+            &namespace_path(&format!("/people/{ren_id}")),
             json!({"confirm": true}),
             Some(alice),
         )
