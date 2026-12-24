@@ -140,7 +140,7 @@ async fn inbox_new_work_refuses_other_callers_and_shapes() -> Result<()> {
 }
 
 /// A task `username`'s agent finished in the space named after them; returns its public ID.
-async fn finished_task(
+pub(super) async fn finished_task(
     harness: &InboxHarness,
     username: &str,
     reviewer: Option<ReviewerRef>,

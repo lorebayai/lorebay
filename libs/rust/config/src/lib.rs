@@ -1,7 +1,9 @@
 //! Typed and sectioned config from files and prefixed environment variables.
 
+pub use checks::*;
 pub use sections::*;
 
+mod checks;
 mod sections;
 
 use std::time::Duration;

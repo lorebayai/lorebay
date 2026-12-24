@@ -13,6 +13,9 @@ use crate::repository::consent_hand_off::ConsentHandOffRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 
+pub(super) const ORG_DELETED_SENTENCE: &str =
+    "This tool's connection ended because its org was deleted. It can't work there now.";
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentEnding {

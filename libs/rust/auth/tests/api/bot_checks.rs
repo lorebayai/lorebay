@@ -45,7 +45,8 @@ fn bot_config_disables_checks_when_settings_are_invalid() {
                 .json_file(Some(config_file.clone()))
                 .build(),
         )
-        .unwrap();
+        .unwrap()
+        .settings;
         let subscriber = tracing_subscriber::fmt()
             .with_ansi(false)
             .with_writer(File::create(&log_file).unwrap())

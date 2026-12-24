@@ -59,6 +59,9 @@
   "decision": {
     "unavailable": "{brand} couldn’t record that decision. Try again."
   },
+  "read": {
+    "unavailable": "{brand} couldn’t load this request. Try again."
+  },
   "stepUp": {
     "channel": "on the step-up page",
     "channelFrom": "on the step-up page, opened from {from}"

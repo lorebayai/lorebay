@@ -28,20 +28,11 @@ export function Opening({
     space,
     mark: { kind: "open", object, request: request ?? null },
   });
-  const posted = useRef(new Set<string>());
-  useEffect(() => {
-    if (!available || !base || posted.current.has(body)) return;
-    posted.current.add(body);
-    void fetch(`${base}/web/seen-marks`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Lorebay-Request": "1",
-      },
-      body,
-      keepalive: true,
-    }).catch(() => undefined);
-  }, [available, base, body]);
+  useWhenShown(
+    available && base ? `${base}/web/seen-marks` : undefined,
+    body,
+    postSeenMark,
+  );
   return null;
 }
 
@@ -58,23 +49,51 @@ export function OpenedSignal({
   const available =
     released !== undefined && isReleased("opened_signal", released);
   const body = JSON.stringify({ namespace, request, task });
+  useWhenShown(
+    available && base ? `${base}/web/openings` : undefined,
+    body,
+    sendOpening,
+  );
+  return null;
+}
+
+/** Posts each body once, when the page is on screen: one loaded in a background tab isn't yet. */
+function useWhenShown(
+  url: string | undefined,
+  body: string,
+  post: (url: string, body: string) => void,
+) {
   const sent = useRef(new Set<string>());
   useEffect(() => {
-    if (!available || !base) return;
-    // A page loaded in a background tab is not on screen until it is shown.
+    if (!url) return;
     const send = () => {
       if (document.visibilityState !== "visible" || sent.current.has(body))
         return;
       sent.current.add(body);
-      void postOpening(`${base}/web/openings`, body, newIdempotencyKey());
+      post(url, body);
     };
     send();
     document.addEventListener("visibilitychange", send);
     return () => {
       document.removeEventListener("visibilitychange", send);
     };
-  }, [available, base, body]);
-  return null;
+  }, [url, body, post]);
+}
+
+function postSeenMark(url: string, body: string) {
+  void fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Lorebay-Request": "1",
+    },
+    body,
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
+function sendOpening(url: string, body: string) {
+  void postOpening(url, body, newIdempotencyKey());
 }
 
 async function postOpening(url: string, body: string, key: string) {

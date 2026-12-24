@@ -9,6 +9,7 @@ pub use client_document::*;
 pub use config::*;
 pub use database_accounts::*;
 pub use domain::account_deletion::account_is_live;
+pub use messages::*;
 
 pub use domain::{
     access::{AgentCaller, PersonCaller, PersonSignIn},
@@ -30,6 +31,7 @@ pub use domain::{
     password::hash_password,
     people_admin::{OrgPersonChange, change_org_person_checked_in, change_org_person_in},
     person_sign_in::Identity,
+    plugin_offer::{plugin_suggested, plugin_suggestion_due},
     profile::{ProfileChange, ProfileError, change_profile, person_time_zone},
     session::parse_client_agent,
     tenant_deletion::{
@@ -97,6 +99,7 @@ mod hosted;
 mod inbound;
 mod jobs;
 mod me;
+mod messages;
 mod migration;
 mod notification_reads;
 mod oauth;

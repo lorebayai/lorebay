@@ -69,7 +69,7 @@ export interface AppShellProps {
   scrollDesktopNavigation?: boolean;
   hideDesktopHeader?: boolean;
   phoneWorkspaceFooter?: ReactNode;
-  /** Hides the shell's phone header and space sections for a page that draws its own. */
+  /** Hides the shell's phone header and space sections where the page draws, or is loading, its own header. */
   phonePage?: "full";
 }
 

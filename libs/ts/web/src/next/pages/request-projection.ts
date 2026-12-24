@@ -12,8 +12,13 @@ import {
 } from "../../tables/request-name";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { hasReview } from "../../tables/review-decision";
+import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
-import { basedRouteHref } from "../../shell/route-navigation";
+import {
+  basedRouteHref,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../shell/route-navigation";
 import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
 import {
   ageText,
@@ -338,6 +343,23 @@ export function isSupportedFocusedRequest(
   if (req.kind === "question") return true;
   if (req.kind !== "approval") return false;
   return !isAgentJoinRequest(req);
+}
+
+/** Whether a request opens beside its space's Overview. The space's page and the request's page both ask this, so neither sends a reader back to the other. */
+export function opensOnOverview(
+  req: PersonRequestDetail,
+  navigation: Pick<RouteNavigation, "released" | "restrictedTo" | "pageRoutes">,
+): boolean {
+  return (
+    isReleased("focused_view", navigation.released) &&
+    isReleased("overview", navigation.released) &&
+    routeIsVisible(navigation, "space") &&
+    req.space !== null &&
+    !req.target &&
+    !req.task &&
+    req.proposals.length === 0 &&
+    isSupportedFocusedRequest(req)
+  );
 }
 
 export function projectFocusedRequest(

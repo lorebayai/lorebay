@@ -12,6 +12,13 @@ export class FocusedRequestPage {
     return at(this.web, `${org}/${space}/requests/${key}`);
   }
 
+  /** Where a request opens beside its space's Overview. */
+  overviewRequestAddress(org: string, space: string, key: string): URL {
+    const url = at(this.web, `${org}/${space}`);
+    url.searchParams.set("request", key);
+    return url;
+  }
+
   namespaceRequestAddress(org: string, requestRef: string): URL {
     const url = at(this.web, org);
     url.searchParams.set("request", requestRef);

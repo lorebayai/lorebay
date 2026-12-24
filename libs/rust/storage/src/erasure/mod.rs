@@ -82,6 +82,7 @@ pub struct Tombstone {
     pub scope: Scope,
     pub cause: ErasureCause,
     pub class: PurgeClass,
+    pub created_at: DateTimeWithTimeZone,
 }
 
 impl ErasureCause {

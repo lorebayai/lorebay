@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shlex
 import sys
+import tomllib
 import urllib.parse
 
 errors = []
@@ -82,8 +83,15 @@ for path, manifest in ((claude_path, claude), (codex_path, codex)):
         errors.append(f"{path}: is not the plugin lorebay with ./lorebay first and required command skills")
     if manifest.get("hooks") != "./hooks/hooks.json":
         errors.append(f"{path}: hooks is not ./hooks/hooks.json")
-    if "version" in manifest:
-        errors.append(f"{path}: has version")
+
+# Anthropic's directory requires a version; Claude Code updates an install only when it changes.
+release = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
+if claude.get("version") != release:
+    errors.append(f"{claude_path}: version is not the workspace version {release}")
+if "version" in codex:
+    errors.append(f"{codex_path}: has version")
+if not Path("skill/.claude-plugin/icon.png").is_file():
+    errors.append("skill/.claude-plugin/icon.png: missing")
 
 listed_skills = claude.get("skills") if isinstance(claude.get("skills"), list) else []
 for skill_rel in listed_skills:

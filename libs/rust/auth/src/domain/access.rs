@@ -6,6 +6,7 @@ use lorebay_core::{
     Tenant, TenantError, TenantKind, lock_tenant_for_write, namespace_name, person_by_id,
     person_matches_identity, require_live_tenant, tenants_by_id,
 };
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -14,7 +15,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account_deletion::refuse_deleted_account;
-use super::agent_ending::sign_in_ended_sentence;
+use super::agent_ending::{ORG_DELETED_SENTENCE, sign_in_ended_sentence};
 use super::named_agents::{NamedAgentError, live_agent_in_connection};
 use super::person_sign_in::Identity;
 use super::token::{Claims, TokenKind};
@@ -212,13 +213,19 @@ pub(crate) async fn verify_agent(
 ) -> Result<AgentCaller, AccessError> {
     let (account_id, sign_in_id) = agent_token_ids(&claims)?;
     let snapshot = lorebay_database::begin_read(database.connection()).await?;
-    let sign_in = AgentSignInRepository::builder()
+    let Some(sign_in) = AgentSignInRepository::builder()
         .connection(&snapshot)
         .build()
         .read_by_id(sign_in_id)
         .await?
-        .filter(|sign_in| sign_in.account_id == account_id)
-        .ok_or(AccessError::Unauthorized)?;
+    else {
+        let tenant = claims.tenant_id.as_deref();
+        let refusal = missing_sign_in_error(&snapshot, account_id, tenant, ctx.timers, ctx.clock);
+        return Err(refusal.await?);
+    };
+    if sign_in.account_id != account_id {
+        return Err(AccessError::Unauthorized);
+    }
     accept_agent_sign_in(database, snapshot, sign_in, ctx).await
 }
 
@@ -747,6 +754,47 @@ pub(crate) async fn ended_sign_in_error(
             })
         }
     }
+}
+
+/// Why a signed token's sign-in has no row: its org's deletion removed it, or nothing is known.
+pub(super) async fn missing_sign_in_error(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    tenant_id: Option<&str>,
+    timers: &AgentSignInTimers,
+    clock: &dyn Clock,
+) -> Result<AccessError, AccessError> {
+    let Some(tenant_id) = tenant_id.and_then(stored_id) else {
+        return Ok(AccessError::Unauthorized);
+    };
+    let tenant = Scope {
+        kind: ScopeKind::Tenant,
+        id: tenant_id,
+    };
+    let Some(deletion) = covering_tombstones(transaction, &[tenant])
+        .await
+        .map_err(anyhow::Error::from)?
+        .into_iter()
+        .find(|tombstone| tombstone.cause == ErasureCause::Deletion)
+    else {
+        return Ok(AccessError::Unauthorized);
+    };
+    refuse_deleted_account(transaction, account_id).await?;
+    let account = AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(account_id)
+        .await?;
+    // A Personal namespace's token must never hear that an org was deleted.
+    if account.is_none_or(|account| account.namespace_tenant_id == tenant_id)
+        || wire_time(deletion.created_at) < timers.retention_cutoff(clock)?
+    {
+        return Ok(AccessError::Unauthorized);
+    }
+    Ok(AccessError::AgentEnded {
+        reason: "org_deleted".into(),
+        sentence: ORG_DELETED_SENTENCE.into(),
+    })
 }
 
 pub(super) async fn departed_sponsor(

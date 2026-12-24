@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useContext, useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 
 import type { Home, HomeLayoutAnswer, HomeWidgetAnswer } from "../../api/home";
 import { matchRoute } from "../../routes";
@@ -42,6 +42,8 @@ import {
   saveHomeAction,
   type HomeWriteResult,
 } from "../actions/home";
+import { ConnectAi } from "./connect-ai-client";
+import type { Connect } from "./connect-ai-data";
 import type { HomeAnswers } from "./home-data";
 import { homeSources, joinHome, neededSources } from "./home-reads";
 import { usePhone } from "./use-phone";
@@ -104,6 +106,10 @@ export interface HomeClientProps {
   canBrowseSpaces: boolean;
   /** The admin a person in no space is told to ask. */
   owner?: { name: string; username: string };
+  /** What a person in no space starts at, where it applies. */
+  connect?: Connect;
+  /** The server's line under the Connect your AI card. */
+  inboxEmpty?: ReactNode;
 }
 
 function same(a: HomeWidgetAnswer, b: HomeWidgetAnswer): boolean {
@@ -200,6 +206,8 @@ export function HomeClient({
   knownSpaces,
   canBrowseSpaces,
   owner,
+  connect,
+  inboxEmpty,
 }: HomeClientProps) {
   const frameContext = useContext(FrameContext);
   if (!frameContext) {
@@ -485,6 +493,18 @@ export function HomeClient({
       }}
       phone={phone}
       mode={mode}
+      emptyCard={
+        connect && (
+          <ConnectAi
+            data={connect}
+            webBase={webBase}
+            released={frame.released}
+            phone={phone}
+            route="home"
+            line={inboxEmpty}
+          />
+        )
+      }
       personal={{
         state: "ready",
         updates: personalUpdates,

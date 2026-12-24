@@ -246,7 +246,9 @@ fn client_ip_trusted_proxies_load_networks_and_bare_addresses() {
             "10.0.0.0/8, 192.0.2.7".to_owned(),
         )]))
         .build();
-    let settings: Settings = load_sections(&sources).expect("the proxy networks are valid");
+    let settings: Settings = load_sections(&sources)
+        .expect("the proxy networks are valid")
+        .settings;
     assert_eq!(
         settings.http.trusted_proxies,
         [proxy_network("10.0.0.0/8"), proxy_network("192.0.2.7/32")]

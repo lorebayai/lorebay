@@ -79,6 +79,7 @@ mod turned_down;
 pub use previews::*;
 mod pins;
 pub use pins::*;
+pub use plugin_suggestion::*;
 mod record_deletion;
 pub use record_deletion::record_deletion_purge_functions;
 mod request_ask;
@@ -369,6 +370,7 @@ mod waiting_requests;
 mod account_join_prompt;
 mod agent_members;
 mod join_prompt_connect;
+mod plugin_suggestion;
 
 mod agent_departure;
 pub(crate) mod agent_departure_notice;

@@ -12,7 +12,8 @@
 }
 
 .join h1,
-.about {
+.about,
+.offer {
   max-inline-size: 100%;
   margin: 0;
   overflow-wrap: anywhere;
@@ -26,6 +27,11 @@
 .about {
   font: var(--type-body-md);
   text-wrap: pretty;
+}
+
+.offer {
+  margin-block-start: var(--space-sm);
+  font: var(--type-label-md);
 }
 
 .facts {

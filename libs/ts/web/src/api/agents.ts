@@ -100,6 +100,7 @@ const agentSignIn = z.object({
   posts: z.boolean(),
   posts_set_by: z.string().nullable(),
   receives_personal_context: z.boolean().optional(),
+  plugin_request: z.string().optional(),
   agents: z.array(carriedAgent),
   created_at: timestamp,
   first_used_at: timestamp.nullable(),

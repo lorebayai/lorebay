@@ -21,6 +21,7 @@ import { inboxAddress } from "./notice-namespace";
 import { guardedRead } from "./read-guard";
 import {
   isSupportedFocusedRequest,
+  opensOnOverview,
   projectFocusedRequest,
 } from "./request-projection";
 import { noteMovedSpace, readSpacePage, SpacePageFailure } from "./space-page";
@@ -110,6 +111,11 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
       );
       target.searchParams.set("request", requestKey);
     }
+  }
+
+  if (!target && opensOnOverview(req, page.navigation)) {
+    target = webAddress(host.bases, routePath("space", scope));
+    target.searchParams.set("request", requestKey);
   }
 
   // The request page draws questions and approvals only.
