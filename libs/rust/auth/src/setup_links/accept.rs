@@ -194,15 +194,9 @@ async fn read_context(
         .await
         .map_err(tenant_error)?;
     let tenant_id = require_stored_id(&tenant.id)?;
-    // A slug is public. An ID answers like a missing one unless the link is one of its own.
+    // By ID, a namespace answers an outsider as a missing one does.
     if matches!(Reference::parse(namespace), Reference::Id(_)) {
-        SetupLinkRepository {
-            connection: &transaction,
-        }
-        .by_id(acceptance.link)
-        .await?
-        .filter(|link| link.tenant_id == tenant_id)
-        .ok_or(SetupLinkError::NotFound)?;
+        check_named_by_id(state, &transaction, (account_id, tenant_id), acceptance).await?;
     }
     let request = SetupLinkAcceptance::builder()
         .account_id(account_id)
@@ -215,6 +209,43 @@ async fn read_context(
     let context = read_context_in(state, &transaction, &request).await?;
     transaction.commit().await?;
     Ok(context)
+}
+
+/// Passes a current person of the namespace, or a caller with proof of the link they send.
+async fn check_named_by_id(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    (account_id, tenant_id): (Uuid, Uuid),
+    acceptance: &Acceptance,
+) -> Result<(), SetupLinkError> {
+    if let Some(own) = account_link(transaction, account_id, tenant_id).await?
+        && person_by_id(
+            transaction,
+            &tenant_id.to_string(),
+            &own.person_id.to_string(),
+        )
+        .await
+        .map_err(tenant_error)?
+        .is_some_and(|person| person.removed_at.is_none())
+    {
+        return Ok(());
+    }
+    let link = SetupLinkRepository {
+        connection: transaction,
+    }
+    .by_id(acceptance.link)
+    .await?
+    .filter(|link| link.tenant_id == tenant_id)
+    .ok_or(SetupLinkError::NotFound)?;
+    let account = AccountRepository {
+        connection: transaction,
+    }
+    .by_id(account_id)
+    .await?
+    .ok_or(SetupLinkError::NotFound)?;
+    let proof = (acceptance.code.as_ref(), ProofAccess::Read);
+    acceptance_proof(transaction, state, &link, proof, &account).await?;
+    Ok(())
 }
 
 pub(super) async fn read_context_in(

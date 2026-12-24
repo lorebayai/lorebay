@@ -3,8 +3,8 @@ use std::future::Future;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    Caller, OrgRole, Person, PersonDetails, PersonError, TenantSlug, active_person_by_username,
-    resolve_tenant,
+    Caller, OrgRole, Person, PersonDetails, PersonError, TenantError, TenantSlug,
+    active_person_by_username, resolve_tenant,
 };
 use sea_orm::DatabaseTransaction;
 use thiserror::Error;
@@ -36,7 +36,7 @@ pub enum InviteOrgPersonError {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct OrgPersonInvitation {
-    /// The org's current slug.
+    /// The org's ID, or its current or a former slug.
     pub namespace: String,
     pub actor_account_id: Uuid,
     pub email: String,
@@ -105,7 +105,7 @@ async fn prepare_invitation(
         .await
         .map_err(AddOrgPersonError::from)?;
     if invitation.caller.tenant_id != tenant.id {
-        return Err(AddOrgPersonError::NotFound.into());
+        return Err(AddOrgPersonError::Tenant(TenantError::NotFound).into());
     }
     let key = address_key(&state.identity.hash_key, &invitation.email);
     let account = AccountRepository {
