@@ -42,8 +42,9 @@ The same Overview on a phone: the counts, then Edit layout under the counts
 for leads, then the same widgets in the same order, each in its compact
 form. Goals leads
 with health counts for the whole space and shows the one goal with the
-worst health. The row of the question waiting on Elena opens it full
-screen, where she answers it, with the chat hint under the choices.
+worst health. Waiting on people gives its counts. Its See all list has
+the question waiting on Elena, and the row opens it full screen, where she
+answers it, with the chat hint under the choices.
 
 ## A new space's Overview
 
