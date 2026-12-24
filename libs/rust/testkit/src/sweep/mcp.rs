@@ -25,7 +25,6 @@ pub const TOOLS: &[&str] = &[
     "decline_knowledge",
     "not_me_request",
     "answer_request",
-    "approve_request",
     "decline_request",
     "finish_task",
     "get_file",
@@ -255,7 +254,7 @@ fn request_arguments(name: &str, target: &Target) -> Option<Value> {
         "answer_request" => {
             json!({"request_id":target.request["id"],"text":"Yes","quote":"Please do that."})
         }
-        "approve_request" | "decline_request" => {
+        "decline_request" => {
             json!({"request_id":target.request["id"],"quote":"Please do that."})
         }
         "withdraw_request" | "get_request" => json!({"request_id":target.request["id"]}),

@@ -437,6 +437,24 @@ pub const UPLOADS_SURFACE: Surface = Surface("uploads");
 // Searches that may run at once: SQLite serves every read and write on one connection.
 const SEARCH_SLOTS: usize = 2;
 
+/// The pages this server shows on which a person approves an Approval.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DecisionPages {
+    /// A request's own page, among its space's pages.
+    #[builder(default = true)]
+    pub space: bool,
+    /// The Inbox, with the request open.
+    #[builder(default = true)]
+    pub inbox: bool,
+}
+
+impl Default for DecisionPages {
+    fn default() -> Self {
+        Self::builder().build()
+    }
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[non_exhaustive]
@@ -466,6 +484,9 @@ pub struct LibrarySettings {
     pub widget_kinds: crate::WidgetKinds,
     #[builder(default = Released::builder().surfaces(HashSet::from([SHORT_LINKS_SURFACE])).build())]
     pub released: Released,
+    /// Where an Approval can be approved; with neither page, an ask for one is refused.
+    #[builder(default = DecisionPages::default())]
+    pub decision_pages: DecisionPages,
     pub public_url: String,
     pub web_base: String,
     pub mcp_path: String,
