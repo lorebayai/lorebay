@@ -179,6 +179,14 @@ impl TaskResultInput {
         self.headline.as_deref()
     }
 
+    pub(super) fn open(&self) -> &[OpenNoteInput] {
+        &self.open
+    }
+
+    pub(super) fn open_mut(&mut self) -> &mut [OpenNoteInput] {
+        &mut self.open
+    }
+
     pub(super) fn into_draft(self) -> TaskResultDraft {
         TaskResultDraft {
             headline: self.headline,
@@ -238,19 +246,39 @@ fn validate_draft_items(draft: &TaskResultDraft) -> Result<(), TaskError> {
                     detail: "Send passage only on notes.".into(),
                 });
             }
-            if passage.version < 1 || passage.start < 1 || passage.end < 1 {
+            if passage.version.is_some_and(|version| version < 1) {
                 return Err(TaskError::Validation {
                     field: "result.open",
                     code: "invalid",
                     detail: "A passage's version and lines count from 1.".into(),
                 });
             }
-            if passage.start > passage.end {
-                return Err(TaskError::Validation {
-                    field: "result.open",
-                    code: "invalid",
-                    detail: "A passage's lines.start must not be past its lines.end.".into(),
-                });
+            match (passage.start, passage.end) {
+                (Some(start), Some(end)) => {
+                    if start < 1 || end < 1 {
+                        return Err(TaskError::Validation {
+                            field: "result.open",
+                            code: "invalid",
+                            detail: "A passage's version and lines count from 1.".into(),
+                        });
+                    }
+                    if start > end {
+                        return Err(TaskError::Validation {
+                            field: "result.open",
+                            code: "invalid",
+                            detail: "A passage's lines.start must not be past its lines.end."
+                                .into(),
+                        });
+                    }
+                }
+                (None, None) => {}
+                _ => {
+                    return Err(TaskError::Validation {
+                        field: "result.open",
+                        code: "invalid",
+                        detail: "Send both lines.start and lines.end, or leave lines out.".into(),
+                    });
+                }
             }
             validate_nonempty_no_nul(&passage.file, "result.open")?;
         }

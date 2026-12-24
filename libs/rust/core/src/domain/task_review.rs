@@ -97,10 +97,11 @@ impl ReviewerRef {
     }
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ReviewTaskInput {
-    pub reviewer: ReviewerRef,
+    #[builder(default = None)]
+    pub reviewer: Option<ReviewerRef>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -152,7 +153,9 @@ pub async fn review_task(
     target: TaskTarget<'_>,
     input: ReviewTaskInput,
 ) -> Result<ReviewTaskResult, TaskError> {
-    validate_reviewer_ref(&input.reviewer, true)?;
+    if let Some(reviewer) = input.reviewer.as_ref() {
+        validate_reviewer_ref(reviewer, true)?;
+    }
     write
         .begin_operation(caller, WriteOperation::ReviewTask, target.into())
         .await??;
@@ -164,7 +167,7 @@ pub async fn review_task(
     let outcome = ask_task_review(
         write,
         caller,
-        (&task, Some(&input.reviewer)),
+        (&task, input.reviewer.as_ref()),
         WriteOperation::ReviewTask,
         now,
     )

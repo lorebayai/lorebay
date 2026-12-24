@@ -26,9 +26,9 @@ use lorebay_core::{
     decode_task_id, encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
     read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
     read_task_outline, read_task_verdict, read_verified_item, record_task_opening_if_needed,
-    return_task as core_return_task, review_task, verify_task,
+    resolve_result_passages, return_task as core_return_task, review_task, verify_task,
 };
-use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
+use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, find_repeat, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, malformed, validation_failed};
@@ -382,8 +382,9 @@ pub(crate) struct FinishTaskRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReviewTaskRequest {
+    /// Person ID or username. Leave it out to rotate among outside space leads.
     #[serde(default, deserialize_with = "present")]
-    #[schema(required = true, nullable = false)]
+    #[schema(nullable = false)]
     reviewer: Option<String>,
 }
 
@@ -1601,18 +1602,21 @@ impl TryFrom<NotePassageRequest> for NotePassageInput {
             ApiProblem::invalid(
                 "result.open",
                 "required",
-                "A passage needs file, version, lines.start, lines.end and quote.",
+                "A passage needs file and quote, and both lines.start and lines.end when lines is sent.",
             )
         };
         let file = passage.file.ok_or_else(missing)?;
-        let version = passage.version.ok_or_else(missing)?;
         let quote = passage.quote.ok_or_else(missing)?;
-        let lines = passage.lines.ok_or_else(missing)?;
-        let start = lines.start.ok_or_else(missing)?;
-        let end = lines.end.ok_or_else(missing)?;
+        let (start, end) = match passage.lines {
+            Some(lines) => (
+                Some(lines.start.ok_or_else(missing)?),
+                Some(lines.end.ok_or_else(missing)?),
+            ),
+            None => (None, None),
+        };
         Ok(Self::builder()
             .file(file)
-            .version(version)
+            .version(passage.version)
             .start(start)
             .end(end)
             .quote(quote)
@@ -2592,7 +2596,7 @@ pub(crate) async fn read_by_id<S: WebApiState>(
         (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range; task.passage_quote_missing; task.passage_ambiguous", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2607,7 +2611,7 @@ pub(crate) async fn change<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ChangeTaskRequest>,
 ) -> Result<Json<TaskWriteResponse>, ApiProblem> {
-    let changes: TaskChanges = request.clone().try_into()?;
+    let mut changes: TaskChanges = request.clone().try_into()?;
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
         "PATCH",
@@ -2625,6 +2629,7 @@ pub(crate) async fn change<S: WebApiState>(
         path_space: Some(&space),
         task_id: &task_id,
     };
+    resolve_passages_if_fresh(&state, &call, target, changes.result.as_mut()).await?;
     let written = write_once(state.library(), call, async |write| {
         let task = change_task(write, &caller, target, changes).await?;
         let outcome = RecordedOutcome {
@@ -2651,6 +2656,23 @@ pub(crate) async fn change<S: WebApiState>(
         },
     };
     Ok(Json(task.try_into()?))
+}
+
+async fn resolve_passages_if_fresh<S: WebApiState>(
+    state: &S,
+    call: &WriteCall<'_>,
+    target: TaskTarget<'_>,
+    result: Option<&mut TaskResultInput>,
+) -> Result<(), ApiProblem> {
+    if let Some(result) = result
+        && find_repeat::<ApiProblem>(state.library(), call)
+            .await?
+            .is_none()
+    {
+        let streams = state.file_streams();
+        resolve_result_passages(state.library(), streams, call.caller, target, result).await?;
+    }
+    Ok(())
 }
 
 #[utoipa::path(
@@ -2930,7 +2952,7 @@ pub(crate) async fn outline<S: WebApiState>(
         (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range; task.passage_quote_missing; task.passage_ambiguous", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2945,7 +2967,7 @@ pub(crate) async fn finish<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<FinishTaskRequest>,
 ) -> Result<Json<TaskWriteResponse>, ApiProblem> {
-    let changes: TaskFinishInput = request.clone().try_into()?;
+    let mut changes: TaskFinishInput = request.clone().try_into()?;
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
         "POST",
@@ -2963,6 +2985,7 @@ pub(crate) async fn finish<S: WebApiState>(
         path_space: Some(&space),
         task_id: &task_id,
     };
+    resolve_passages_if_fresh(&state, &call, target, changes.result.as_mut()).await?;
     let written = write_once(state.library(), call, async |write| {
         let task = finish_task(write, &caller, target, changes).await?;
         let outcome = RecordedOutcome {
@@ -3561,15 +3584,8 @@ impl TryFrom<ReviewTaskRequest> for ReviewTaskInput {
     type Error = ApiProblem;
 
     fn try_from(request: ReviewTaskRequest) -> Result<Self, Self::Error> {
-        let reviewer = request.reviewer.ok_or_else(|| {
-            ApiProblem::invalid(
-                "reviewer",
-                "required",
-                "Name an active Owner, Admin, or Contributor in this space.",
-            )
-        })?;
         Ok(Self {
-            reviewer: ReviewerRef::IdOrUsername(reviewer),
+            reviewer: request.reviewer.map(ReviewerRef::IdOrUsername),
         })
     }
 }

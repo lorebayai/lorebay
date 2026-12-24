@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 
 use crate::agents::agent_files::records::erase_version;
 use crate::helpers::{
-    Server, assert_problem, call, done_result, list_page, namespace_space_path, request, task_key,
+    Server, assert_problem, call, call_error, done_result, list_page, namespace_space_path,
+    request, task_key,
 };
 
 use super::helpers::{SPACE, create, read, setup, tasks_path};
@@ -300,4 +301,118 @@ async fn change(server: &Server, agent: &Value, task: &Value, body: Value) -> Va
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     done_result(response.json::<Value>().await.unwrap())
+}
+
+#[tokio::test]
+async fn finish_task_resolves_passage_from_file_and_quote() {
+    let (server, _person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Quote only passage").await;
+    let content = "<!--note-->\r\nUsers: 25\r\nTeams: 3\n";
+    let file = upload_deliverable(&server, &agent, &task, ("requested", "faq.md", content)).await;
+    let finished = call(
+        &server,
+        &agent,
+        "finish_task",
+        json!({
+            "task_id": task["task_id"],
+            "state": "done",
+            "result": {
+                "headline": "Quote resolved",
+                "open": [{
+                    "kind": "note",
+                    "text": "Check the user count",
+                    "passage": {"file": file["id"], "quote": "Users: 25"}
+                }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(
+        finished["result"]["open"][0]["passage"],
+        json!({
+            "file": {"id": file["id"], "key": "F-1", "name": "T-1/faq.md"},
+            "version": 1,
+            "lines": {"start": 2, "end": 2},
+            "quote": "Users: 25"
+        })
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn change_task_refuses_missing_passage_quote_without_writing() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Missing quote").await;
+    let file = upload_deliverable(&server, &agent, &task, ("requested", "faq.md", "a\nb\n")).await;
+    change(
+        &server,
+        &agent,
+        &task,
+        json!({"result": {"headline": "Baseline"}}),
+    )
+    .await;
+    let baseline = read(&server, &person, &task_key(1)).await;
+    let problem = call_error(
+        &server,
+        &agent,
+        "change_task",
+        json!({
+            "task_id": task["task_id"],
+            "result": {
+                "headline": "Should not save",
+                "open": [{
+                    "kind": "note",
+                    "text": "Missing",
+                    "passage": {"file": file["id"], "quote": "absent"}
+                }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(problem["code"], "task.passage_quote_missing");
+    assert_eq!(read(&server, &person, &task_key(1)).await, baseline);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn change_task_refuses_ambiguous_passage_quote_without_writing() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Ambiguous quote").await;
+    let file = upload_deliverable(
+        &server,
+        &agent,
+        &task,
+        ("requested", "dup.md", "repeat\nmiddle\nrepeat\n"),
+    )
+    .await;
+    change(
+        &server,
+        &agent,
+        &task,
+        json!({"result": {"headline": "Baseline"}}),
+    )
+    .await;
+    let baseline = read(&server, &person, &task_key(1)).await;
+    let problem = call_error(
+        &server,
+        &agent,
+        "change_task",
+        json!({
+            "task_id": task["task_id"],
+            "result": {
+                "headline": "Should not save",
+                "open": [{
+                    "kind": "note",
+                    "text": "Ambiguous",
+                    "passage": {"file": file["id"], "quote": "repeat"}
+                }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(problem["code"], "task.passage_ambiguous");
+    let detail = problem["detail"].as_str().unwrap();
+    assert!(detail.contains("1, 3"), "{detail}");
+    assert_eq!(read(&server, &person, &task_key(1)).await, baseline);
+    server.stop().await;
 }

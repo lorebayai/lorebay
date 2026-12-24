@@ -88,7 +88,9 @@ task as `done` (with optional `review` or `reviewer`) or `failed`, and
 `cancel_task` records cancellation with an agent reason. Creation and updates
 return the committed task projection with `outcome: done` and `task_title`.
 `verify_task` records an outcome on one Verified item, and `review_task` asks for
-review on a Done task. `accept_task`, `return_task` and `decline_task` record
+review on a Done task (leaving `reviewer` out rotates among outside space leads).
+A note in `open` may carry `passage` with `file` and `quote`, leaving `version`
+and `lines` out for Lorebay to resolve the current version and matching line. `accept_task`, `return_task` and `decline_task` record
 review verdicts (agents never give a verdict of their own, and relay their
 person's only with that person's exact words in `quote`), `list_tasks` exposes
 the `returned` group, and `claim_task` lets the same sponsor claim a returned
