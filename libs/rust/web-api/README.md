@@ -5,7 +5,9 @@ Core's `LibraryState`, a `CallerResolver` accepting person and agent sign-ins,
 and shared `FileStreams` and `UploadSlots`. `routes()` exports paths relative
 to the host's API prefix. `file_routes()` serves authenticated namespace
 upload and content routes under `/v1` with streaming limits and download
-security headers.
+security headers. They take a bearer token, and a part of an agent's store also
+takes the key in its `upload` address, where the Host's `CallerResolver` answers
+`signed_in_agent_in_transaction`.
 `comment_routes()` serves people’s comment threads on files, Knowledge proposals,
 and task results. `routes()` also serves Knowledge entry threads by `K-n` key.
 People can read comment threads in archived spaces. Adding, editing, or

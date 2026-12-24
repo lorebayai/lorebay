@@ -1,8 +1,6 @@
 use std::collections::HashSet;
 
-use lorebay_storage::{
-    ErasureCause, Scope as ErasureScope, ScopeKind, covering_tombstones, guard_tombstones,
-};
+use lorebay_storage::{Scope as ErasureScope, ScopeKind};
 
 use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
@@ -19,7 +17,9 @@ use super::save::{new_widget, save};
 use super::target::Targets;
 use super::templates::{BALANCED, FOLLOW_ALONG, HomeTemplate, template};
 use super::{Home, HomeError, HomeFilters, HomePinKind, invalid, kinds, require_home};
-use crate::domain::display_caller::lock_display_caller;
+use crate::domain::display_caller::{
+    guard_display_scopes, hint_display_account, lock_display_caller,
+};
 use crate::domain::id::primary_key;
 use crate::domain::space_access::check_caller_namespace;
 use crate::domain::stored::{require_stored_id, stored_time};
@@ -29,7 +29,7 @@ use crate::entity::{
     space_goal as goal,
 };
 use crate::repository::SpaceRepository;
-use crate::{CallTarget, Caller, CallerError, Hint, Scope, Write, WriteOperation};
+use crate::{CallTarget, Caller, CallerError, Write, WriteOperation};
 
 pub(in crate::domain) const MAX_WIDGETS: usize = 50;
 const MAX_PINS: usize = 100;
@@ -439,28 +439,15 @@ impl Actor {
         tx: &DatabaseTransaction,
         mut scopes: Vec<ErasureScope>,
     ) -> Result<(), HomeError> {
-        let account = ErasureScope {
+        scopes.push(ErasureScope {
             kind: ScopeKind::Account,
             id: self.account,
-        };
-        scopes.push(account);
+        });
         scopes.push(ErasureScope {
             kind: ScopeKind::Tenant,
             id: self.tenant,
         });
-        guard_tombstones(tx, scopes.iter().copied())
-            .await
-            .map_err(anyhow::Error::from)?;
-        let erased: Vec<_> = covering_tombstones(tx, &scopes)
-            .await
-            .map_err(anyhow::Error::from)?
-            .into_iter()
-            .filter(|row| row.cause != ErasureCause::Removal)
-            .collect();
-        if erased.iter().any(|row| row.scope == account) {
-            return Err(CallerError::AccountDeleted.into());
-        }
-        if !erased.is_empty() {
+        if !guard_display_scopes::<HomeError>(tx, &scopes).await? {
             return Err(HomeError::NotFound);
         }
         Ok(())
@@ -472,22 +459,8 @@ impl Actor {
         write: &mut Write<'_>,
         scopes: Vec<ErasureScope>,
     ) -> Result<(), HomeError> {
-        let (state, tx) = (write.state(), write.transaction());
-        self.guard(tx, scopes).await?;
-        let revision = state
-            .display_accounts()
-            .raise_display_revision_in_transaction(tx, self.account)
-            .await?;
-        if let Some(bus) = &state.live_bus {
-            let hint = Hint {
-                scope: Scope::Account {
-                    account_id: self.account,
-                },
-                kinds: ["display".into()].into(),
-            }
-            .with_display_revision(revision);
-            bus.publish(tx, &[hint]).await?;
-        }
+        self.guard(write.transaction(), scopes).await?;
+        hint_display_account(write, self.account).await?;
         write.finish_without_record();
         Ok(())
     }

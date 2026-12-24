@@ -300,6 +300,18 @@ pub trait CallerResolver: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// The caller `agent` is under its live agent sign-in `sign_in`, checked as that sign-in's token is.
+    /// Refuses by default; a Host's upload addresses work only once its resolver answers.
+    fn signed_in_agent_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _sign_in: Uuid,
+        _agent: Uuid,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Reads the current sign-in's audience in the operation's transaction.
     /// Defaults to direct answers. Hosts supporting shared-channel sign-ins must
     /// override this using trusted sign-in state to suppress request details.
@@ -433,6 +445,7 @@ pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
 pub const SEARCH_BY_NAME_SURFACE: Surface = Surface("search_by_name");
 pub const HOME_SURFACE: Surface = Surface("home");
 pub const OVERVIEW_SURFACE: Surface = Surface("overview");
+pub const SUGGESTIONS_SURFACE: Surface = Surface("suggestions");
 pub const FIGURES_SURFACE: Surface = Surface("figures");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
@@ -520,6 +533,14 @@ pub struct LibraryState {
     rate_limits: Arc<dyn RateLimitStore>,
     hash_key: HashKey,
     pub(crate) search_slots: Arc<Semaphore>,
+    departures: Departures,
+}
+
+/// What a read does with an agent's waiting departure notice.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Departures {
+    Deliver,
+    Keep,
 }
 
 enum ReadFailure<E> {
@@ -588,6 +609,7 @@ impl LibraryState {
             rate_limits,
             hash_key,
             search_slots: Arc::new(Semaphore::new(SEARCH_SLOTS)),
+            departures: Departures::Deliver,
             settings: Arc::new(settings),
             caller: interfaces.caller,
             caller_policy: interfaces.caller_policy,
@@ -688,8 +710,33 @@ impl LibraryState {
         self.hash_key.keyed_digest("task_outline", "v1")
     }
 
+    pub(crate) fn upload_address_mac(&self, store: Uuid, sign_in: Uuid) -> [u8; 32] {
+        self.hash_key
+            .keyed_digest("upload_address", &format!("{store}:{sign_in}"))
+    }
+
+    pub(crate) async fn signed_in_agent(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        sign_in: Uuid,
+        agent: Uuid,
+    ) -> InterfaceResult<Option<Caller>> {
+        self.caller
+            .signed_in_agent_in_transaction(transaction, tenant_id, sign_in, agent)
+            .await
+    }
+
     pub fn settings(&self) -> &LibrarySettings {
         &self.settings
+    }
+
+    /// This state for a request the agent may not read: no read delivers its departure notice.
+    pub fn keeping_departures(&self) -> Self {
+        Self {
+            departures: Departures::Keep,
+            ..self.clone()
+        }
     }
 
     /// Reads the Host's namespace permissions in an existing transaction, without opening another one.
@@ -1087,7 +1134,8 @@ impl LibraryState {
                 read(handle, prepared).await.map_err(ReadFailure::Operation)
             })
             .await;
-        if caller.agent.is_some()
+        if self.departures == Departures::Deliver
+            && caller.agent.is_some()
             && !no_space_exempt(operation)
             && matches!(
                 &result,
@@ -3058,11 +3106,13 @@ pub enum WriteOperation {
     DisconnectAgent,
     DisconnectSignIn,
     DismissKnowledge,
+    DismissSetupCard,
     DropGoal,
     EditComment,
     EndAbandonedStores,
     FinishTask,
     HideHomeSuggestion,
+    HideSetupCard,
     JoinGoal,
     JoinSpace,
     JoinSpaceAsOwner,

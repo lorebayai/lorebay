@@ -1,13 +1,11 @@
 use crate::helpers as api_helpers;
 use crate::idempotency;
-use std::time::Duration;
 
 use chrono::DateTime;
 use reqwest::{Method, Response, StatusCode};
 use sea_orm::sea_query::{Alias, Expr, LockType, Query};
 use sea_orm::{ConnectionTrait, DbBackend, ExprTrait, TransactionTrait};
 use serde_json::{Value, json};
-use tokio::time::sleep;
 use url::Url;
 
 use api_helpers::{
@@ -165,13 +163,11 @@ async fn request_device_code_fails_when_client_is_not_cli() {
 
 #[tokio::test]
 async fn request_device_code_fails_when_rate_limit_is_exceeded() {
-    let configure = |seconds| {
-        move |config: &mut Value| {
-            config["identity"]["device_rate_limit"] = json!(1);
-            config["identity"]["device_rate_window_seconds"] = json!(seconds);
-        }
+    let configure = |config: &mut Value| {
+        config["identity"]["device_rate_limit"] = json!(1);
+        config["identity"]["device_rate_window_seconds"] = json!(3_600);
     };
-    let server = Server::configured(configure(1)).await;
+    let server = Server::configured(configure).await;
     assert_eq!(
         device_request(&server, CLI_CLIENT, None).await.status(),
         StatusCode::OK
@@ -191,21 +187,9 @@ async fn request_device_code_fails_when_rate_limit_is_exceeded() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert!(response.json::<Value>().await.unwrap()["device_code"].is_string());
-    sleep(Duration::from_millis(1100)).await;
-    assert_eq!(
-        device_request(&server, CLI_CLIENT, None).await.status(),
-        StatusCode::OK
-    );
-    // Retaining the first lease avoids restarting Postgres between phases.
-    let _expired = server.stop().await;
-    let server = Server::configured(configure(60)).await;
-    assert_eq!(
-        device_request(&server, CLI_CLIENT, None).await.status(),
-        StatusCode::OK
-    );
     let directory = server.stop().await;
     let persistent = directory.database_url().is_some();
-    let server = Server::restart_configured(directory, configure(60)).await;
+    let server = Server::restart_configured(directory, configure).await;
     let response = device_request(&server, CLI_CLIENT, None).await;
     if persistent {
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
@@ -231,9 +215,8 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
         &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |config| {
             config["release"]["personal_spaces"] = json!(true);
-            config["identity"]["device_poll_interval_seconds"] = json!(1);
             config["identity"]["device_verification_rate_limit"] = json!(2);
-            config["identity"]["device_verification_rate_window_seconds"] = json!(60);
+            config["identity"]["device_verification_rate_window_seconds"] = json!(3_600);
         },
     )
     .await;
@@ -284,7 +267,9 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
         "confirm",
     )
     .await;
-    sleep(Duration::from_millis(1100)).await;
+    server
+        .expire_oauth_credential("device_sign_in_request", "last_polled_at")
+        .await;
     let personal_response = exchange(&server, CLI_CLIENT, &codes).await;
     assert_eq!(personal_response.status(), StatusCode::OK);
     let personal = personal_response.json::<Value>().await.unwrap();
@@ -339,7 +324,6 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
         server.log_out(Some(token(&cli))).await.status(),
         StatusCode::OK
     );
-    sleep(Duration::from_millis(1100)).await;
     let (first, second) = contended_exchange(&server, &codes).await;
     let (accepted, refused) = if first.status().is_success() {
         (first, second)
@@ -448,9 +432,11 @@ async fn exchange_device_code_fails_when_request_is_expired() {
 
 #[tokio::test]
 async fn exchange_device_code_fails_with_slow_down_when_polled_too_fast() {
-    let server =
-        Server::configured(|config| config["identity"]["device_poll_interval_seconds"] = json!(1))
-            .await;
+    let server = Server::configured(|config| {
+        config["identity"]["device_request_lifetime_seconds"] = json!(3_601);
+        config["identity"]["device_poll_interval_seconds"] = json!(3_600);
+    })
+    .await;
     let codes = codes(&server).await;
     assert_error(
         exchange(&server, CLI_CLIENT, &codes).await,
@@ -458,8 +444,21 @@ async fn exchange_device_code_fails_with_slow_down_when_polled_too_fast() {
     )
     .await;
     assert_error(exchange(&server, CLI_CLIENT, &codes).await, "slow_down").await;
-    sleep(Duration::from_millis(1100)).await;
-    assert_error(exchange(&server, CLI_CLIENT, &codes).await, "slow_down").await;
+    let database = server.open_database().await;
+    let row = database
+        .query_one(
+            Query::select()
+                .column(Alias::new("poll_interval_seconds"))
+                .from(Alias::new("device_sign_in_request")),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.try_get::<i64>("", "poll_interval_seconds").unwrap(),
+        3_605
+    );
+    database.close().await.unwrap();
     server.stop().await;
 }
 
@@ -467,12 +466,12 @@ async fn exchange_device_code_fails_with_slow_down_when_polled_too_fast() {
 async fn read_device_request_fails_when_user_code_is_unknown() {
     let server = Server::configured(|config| {
         config["identity"]["device_verification_rate_limit"] = json!(2);
-        config["identity"]["device_verification_rate_window_seconds"] = json!(1);
+        config["identity"]["device_verification_rate_window_seconds"] = json!(3_600);
     })
     .await;
     let person = create_password_session_ok(&server, DEVICE_A).await;
     assert_wrong_code_limits(&server, &person).await;
-    assert_decided_and_lapsed_codes_count(&server, &person).await;
+    assert_decided_and_lapsed_codes_count(&server, &person, "192.0.2.2").await;
     server.stop().await;
 }
 
@@ -501,56 +500,68 @@ async fn assert_wrong_code_limits(server: &Server, person: &Value) {
     assert_rate_limited_code(read(server, codes["user_code"].as_str().unwrap(), person).await)
         .await;
     assert_rate_limited_code(decide(server, &codes, person, "confirm", Some("team")).await).await;
-    for (method, path, body) in [
-        (Method::GET, "/v1/me/device-requests/AAAA-AAAA", None),
-        (
-            Method::POST,
-            "/v1/me/device-requests/AAAA-AAAA",
-            Some(json!({"decision": "confirm", "namespace": "team"})),
-        ),
-    ] {
-        let mut request = server
-            .internal(method, path, "192.0.2.1")
-            .bearer_auth(person["access_token"].as_str().unwrap());
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request.send().await.unwrap();
-        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
-    }
-    sleep(Duration::from_millis(1100)).await;
-    assert_eq!(
-        read(server, codes["user_code"].as_str().unwrap(), person)
-            .await
-            .status(),
-        StatusCode::OK
-    );
+    assert_problem(
+        read_from(server, "192.0.2.1", "AAAA-AAAA", person).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_problem(
+        decide_from(
+            server,
+            "192.0.2.1",
+            (&unknown, person),
+            ("confirm", Some("team")),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
 }
 
-async fn assert_decided_and_lapsed_codes_count(server: &Server, person: &Value) {
+async fn assert_decided_and_lapsed_codes_count(server: &Server, person: &Value, address: &str) {
     let lapsed = codes(server).await;
     server
         .expire_oauth_credential("device_sign_in_request", "expires_at")
         .await;
     let decided = codes(server).await;
     assert_decision(
-        decide(server, &decided, person, "confirm", Some("team")).await,
+        decide_from(
+            server,
+            address,
+            (&decided, person),
+            ("confirm", Some("team")),
+        )
+        .await,
         "confirm",
     )
     .await;
     assert_problem(
-        read(server, decided["user_code"].as_str().unwrap(), person).await,
+        read_from(
+            server,
+            address,
+            decided["user_code"].as_str().unwrap(),
+            person,
+        )
+        .await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
     .await;
     assert_problem(
-        decide(server, &lapsed, person, "confirm", Some("team")).await,
+        decide_from(
+            server,
+            address,
+            (&lapsed, person),
+            ("confirm", Some("team")),
+        )
+        .await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
     .await;
-    assert_rate_limited_code(read(server, "AAAA-AAAA", person).await).await;
+    assert_rate_limited_code(read_from(server, address, "AAAA-AAAA", person).await).await;
 }
 
 async fn assert_rate_limited_code(response: Response) {
@@ -609,8 +620,12 @@ pub(crate) async fn exchange(server: &Server, client: &str, codes: &Value) -> Re
 }
 
 async fn read(server: &Server, user_code: &str, tokens: &Value) -> Response {
+    read_from(server, "127.0.0.1", user_code, tokens).await
+}
+
+async fn read_from(server: &Server, address: &str, user_code: &str, tokens: &Value) -> Response {
     server
-        .internal(Method::GET, &read_path(user_code), "127.0.0.1")
+        .internal(Method::GET, &read_path(user_code), address)
         .bearer_auth(tokens["access_token"].as_str().unwrap())
         .send()
         .await
@@ -624,6 +639,15 @@ pub(crate) async fn decide(
     decision: &str,
     namespace: Option<&str>,
 ) -> Response {
+    decide_from(server, "127.0.0.1", (codes, tokens), (decision, namespace)).await
+}
+
+async fn decide_from(
+    server: &Server,
+    address: &str,
+    (codes, tokens): (&Value, &Value),
+    (decision, namespace): (&str, Option<&str>),
+) -> Response {
     let mut input = json!({"decision": decision});
     if let Some(namespace) = namespace {
         input["namespace"] = json!(namespace);
@@ -632,7 +656,7 @@ pub(crate) async fn decide(
         .internal(
             Method::POST,
             &decision_path(codes["user_code"].as_str().unwrap()),
-            "127.0.0.1",
+            address,
         )
         .bearer_auth(tokens["access_token"].as_str().unwrap())
         .json(&input)

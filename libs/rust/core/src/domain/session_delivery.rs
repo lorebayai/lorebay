@@ -36,8 +36,8 @@ use crate::caller_policy::target_space_row;
 use crate::entity::{member, space, space_agent_delivery, space_person};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
-    DeliveryKey, MemberRepository, PersonRepository, SpaceAgentDeliveryRepository, SpaceRepository,
-    delivery_active_update, pair_columns,
+    DeliveryKey, GoalRepository, MemberRepository, PersonRepository, SpaceAgentDeliveryRepository,
+    SpaceRepository, delivery_active_update, pair_columns,
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, DeliveryAgentCheck, IneligibleReason,
@@ -244,6 +244,7 @@ pub async fn session_namespace(
 }
 
 /// Delivers session start after a committed join, omitting it if a caller check refuses.
+/// It asks for a first goal where the space has none.
 pub async fn deliver_join_session(
     state: &LibraryState,
     caller: &Caller,
@@ -252,8 +253,23 @@ pub async fn deliver_join_session(
 ) -> Result<Option<SessionDelivery>, DeliveryError> {
     match deliver_session(state, caller, target, request).await {
         Err(error) if error.is_caller_refusal() => Ok(None),
+        // Asked on every join answer, so a replayed key answers as the first call did.
+        Ok(Some(SessionDelivery::Start(mut start))) => {
+            ask_for_first_goal(state, &mut start).await?;
+            Ok(Some(SessionDelivery::Start(start)))
+        }
         result => result,
     }
+}
+
+/// Adds to the opening of a session start, once, a request for the space's first goal.
+pub async fn ask_for_first_goal(
+    state: &LibraryState,
+    start: &mut SessionStart,
+) -> Result<(), DeliveryError> {
+    state
+        .run_server_read(async |handle| add_first_goal_ask(handle.transaction(), start).await)
+        .await
 }
 
 /// Delivers authorized session start or space-switch Part 5 after the main call completes.
@@ -307,6 +323,25 @@ pub async fn deliver_session(
     run_delivery_write(state, &selected_caller, (&request, ids, &tagged_key), plan).await
 }
 
+async fn add_first_goal_ask(
+    tx: &DatabaseTransaction,
+    start: &mut SessionStart,
+) -> Result<(), DeliveryError> {
+    let goals = GoalRepository::builder().connection(tx).build();
+    let ask = format!("No goals yet. Ask {} what to work on.", start.sponsor.name);
+    let text = start.text.expose();
+    // A join right after a lead's OK is asked by both, so look before adding.
+    if text.contains(&ask) || goals.any_in_space(parse_id(&start.space_id)?).await? {
+        return Ok(());
+    }
+    let text = match text.split_once("\n\n") {
+        Some((opening, rest)) => format!("{opening} {ask}\n\n{rest}"),
+        None => format!("{text} {ask}"),
+    };
+    start.text = Secret::from(text);
+    Ok(())
+}
+
 const SESSION_SPACE_PAGE_SIZE: u64 = 100;
 
 #[derive(Clone, Copy)]
@@ -351,6 +386,25 @@ fn tagged_session_key(session: Option<&str>, sign_in_id: &str) -> String {
         Some(plugin) => format!("p:{plugin}"),
         None => format!("s:{sign_in_id}"),
     }
+}
+
+/// Says who the agent is and what waits, for an agent that has no plugin to say it.
+fn session_opening(
+    (agent, person, space): (&str, &str, &str),
+    waiting: &AgentWaiting,
+    rules: usize,
+) -> String {
+    let waiting = match waiting.elsewhere + waiting.more + waiting.items.len() as u64 {
+        0 => format!("Nothing is waiting on {person}."),
+        1 => format!("1 request is waiting on {person}."),
+        count => format!("{count} requests are waiting on {person}."),
+    };
+    let rules = match rules {
+        0 => String::new(),
+        1 => " Rules: 1 entry.".to_owned(),
+        count => format!(" Rules: {count} entries."),
+    };
+    format!("You are {agent}, {person}'s agent in {space}. {waiting}{rules}")
 }
 
 fn parse_id(raw: &str) -> Result<Uuid, DeliveryError> {
@@ -722,7 +776,12 @@ async fn finish_delivery_write(
         write,
         caller,
         (deliver_start, locked.space.id, &locked.person),
-        (agent, posts, personal_context),
+        (
+            agent,
+            posts,
+            personal_context,
+            locked.agent_member.session_start_due,
+        ),
     )
     .await?;
     let mutated = persist_delivery_mutation(
@@ -749,7 +808,12 @@ async fn build_delivery_result(
     write: &mut Write<'_>,
     caller: &Caller,
     (deliver_start, space_id, sponsor): (bool, Uuid, &space_person::Model),
-    (agent, posts, personal_context): (&AgentIdentity, bool, Option<PersonalContextDelivery>),
+    (agent, posts, personal_context, first): (
+        &AgentIdentity,
+        bool,
+        Option<PersonalContextDelivery>,
+        bool,
+    ),
 ) -> Result<SessionDelivery, DeliveryError> {
     let tx = write.transaction();
     let state = write.state();
@@ -771,9 +835,12 @@ async fn build_delivery_result(
         }
         return Ok(SessionDelivery::Context(Box::new(part5)));
     }
-    let start =
+    let mut start =
         assemble_session_start_in(state, read_handle, caller, (agent, sponsor, posts), part5)
             .await?;
+    if first {
+        add_first_goal_ask(tx, &mut start).await?;
+    }
     record_session_start_floor_in(
         write,
         caller,
@@ -886,13 +953,17 @@ async fn assemble_session_start_in(
         read_agent_session_start_tasks_in(state, handle, caller, (db_now, others_in)).await?;
     let waiting = read_agent_waiting_in(state, handle, caller, posts, db_now).await?;
     let binding = session_binding(caller, &agent.id)?;
-    let tail = part5.text.expose();
-    let text = match (part2.text.is_empty(), tail.is_empty()) {
-        (true, true) => String::new(),
-        (false, true) => part2.text,
-        (true, false) => tail.to_owned(),
-        (false, false) => format!("{}\n\n{tail}", part2.text),
-    };
+    let opening = session_opening(
+        (&agent.name, &sponsor.name, &part5.space.name),
+        &waiting,
+        part5.rules.len(),
+    );
+    let text = [&opening, &part2.text, part5.text.expose()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n\n");
     Ok(SessionStart {
         agent: agent.clone(),
         namespace: session_namespace(handle.transaction(), caller).await?,

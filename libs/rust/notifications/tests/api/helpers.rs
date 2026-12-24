@@ -37,6 +37,7 @@ use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
 use lorebay_live::InProcessLiveBus;
+use lorebay_messages::AccountLanguage;
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, Channel, CurrentNotification, Delivery, DeliverySettings,
     DeliveryWorker, EmailClass, IdenticalAsk, NoDigestSections, NoNotifier, NotificationCandidate,
@@ -1168,6 +1169,12 @@ impl RecipientDirectory for TestNotificationDirectory {
         a: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
         Box::pin(async move { Ok(account_time_zones_in(tx, a).await?) })
+    }
+    fn languages<'a>(
+        &'a self,
+        _: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountLanguage>>> {
+        Box::pin(async { Ok(HashMap::new()) })
     }
     fn email_accounts<'a>(
         &'a self,

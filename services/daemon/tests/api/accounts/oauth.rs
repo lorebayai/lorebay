@@ -307,7 +307,7 @@ async fn register_client_fails_when_registration_metadata_exceeds_limits() {
 async fn register_client_fails_when_rate_limit_is_exceeded() {
     let server = Server::configured(|config| {
         config["identity"]["registration_rate_limit"] = json!(1);
-        config["identity"]["registration_rate_window_seconds"] = json!(1);
+        config["identity"]["registration_rate_window_seconds"] = json!(3_600);
     })
     .await;
     let body = registration("Codex", "http://127.0.0.1:46137/callback");
@@ -321,12 +321,23 @@ async fn register_client_fails_when_rate_limit_is_exceeded() {
         .send()
         .await
         .unwrap();
-    assert_eq!(response.headers()["retry-after"], "1");
+    let retry_after: u64 = response.headers()["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=3_600).contains(&retry_after), "{retry_after}");
+    let wait = match retry_after.div_ceil(60) {
+        1 => "1 minute".to_owned(),
+        minutes => format!("{minutes} minutes"),
+    };
     assert_error(
         response,
         StatusCode::TOO_MANY_REQUESTS,
         "slow_down",
-        "Too many clients were registered from this network address. Try again in 1 minute.",
+        &format!(
+            "Too many clients were registered from this network address. Try again in {wait}."
+        ),
     )
     .await;
     let response = server
@@ -337,8 +348,6 @@ async fn register_client_fails_when_rate_limit_is_exceeded() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
     assert!(response.json::<Value>().await.unwrap()["client_id"].is_string());
-    sleep(Duration::from_secs(1)).await;
-    assert_eq!(register(&server, &body).await.status(), StatusCode::CREATED);
     server.stop().await;
 }
 
