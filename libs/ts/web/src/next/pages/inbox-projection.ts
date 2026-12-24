@@ -1,4 +1,3 @@
-import { agentNameForReader } from "@lorebay/ui/agent-name";
 import type { Translate } from "@lorebay/ui/messages";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { DecisionReview } from "../../api/decision-review";
@@ -208,39 +207,11 @@ function isAgentJoin(row: InboxRequest) {
   );
 }
 
-function askerLabel(
-  t: Translate,
-  row: InboxRequest,
-  readerId: string | undefined,
-) {
-  const bare = row.asker.name ?? "";
-  if (row.asker.kind !== "agent" || !bare) return bare;
-  return agentNameForReader(
-    t,
-    bare,
-    { id: row.asker.sponsor, name: row.requested_by },
-    readerId ? { id: readerId } : undefined,
-  );
-}
-
-function shownTitle(
-  t: Translate,
-  row: InboxRequest,
-  readerId: string | undefined,
-) {
+function shownTitle(t: Translate, row: InboxRequest) {
   if (row.target) return row.target.title;
-  const requesterName = askerLabel(t, row, readerId);
-  if (isAgentJoin(row))
-    return agentJoinName(t, {
-      ...row,
-      requester_agent_name: requesterName || null,
-    });
+  if (isAgentJoin(row)) return agentJoinName(t, row);
   if (row.kind === "proposal")
-    return knowledgeProposalName(t, {
-      ...row,
-      requester_agent_name: requesterName || null,
-      target: null,
-    });
+    return knowledgeProposalName(t, { ...row, target: null });
   return undefined;
 }
 
@@ -250,7 +221,6 @@ export function requestView(
   scope: InboxScope,
   now: number,
   focus?: Extract<InboxDetail, { kind: "request" }>,
-  readerId: string | undefined = scope.viewer,
 ): Request {
   const words = (row.words ?? {}) as NonNullable<InboxRequest["words"]>;
   const kind = (
@@ -272,7 +242,7 @@ export function requestView(
             ? words.ask
             : "needs" in words
               ? words.needs
-              : (shownTitle(t, row, readerId) ?? "");
+              : (shownTitle(t, row) ?? "");
   const minutes = (now - Date.parse(row.asked_at)) / minute;
   const focusTarget = focus?.target;
   const space = row.space;
@@ -297,31 +267,22 @@ export function requestView(
         decision.operation !== "not_yet_goal" && requiresInboxHandoff(decision),
     );
   const askingPerson = row.asker.kind === "person";
-  const bareAsker = row.asker.name ?? "";
-  const asker = askerLabel(t, row, readerId);
   const target: Target =
     !row.target && row.kind !== "proposal" && !isAgentJoin(row)
-      ? spaceOnlyTarget(t, space?.id ?? "", asker, kind)
+      ? spaceOnlyTarget(t, space?.id ?? "", row.asker.name ?? "", kind)
       : {
           spaceId: space?.id ?? "",
           section,
-          title: shownTitle(t, row, readerId) ?? "",
+          title: shownTitle(t, row) ?? "",
           href,
           objectKey: row.target?.key ?? undefined,
         };
   return {
     id: row.id,
     kind,
-    asker,
-    askerSponsor:
-      row.asker.kind === "agent" && row.asker.sponsor !== readerId
-        ? row.requested_by
-        : undefined,
+    asker: row.asker.name ?? "",
+    askerSponsor: row.asker.kind === "agent" ? row.asker.sponsor : undefined,
     askerId: row.asker.kind === "agent" ? row.asker.id : undefined,
-    askerInitial:
-      row.asker.kind === "agent" && bareAsker
-        ? Array.from(bareAsker.trim())[0]
-        : undefined,
     askerHarness:
       row.asker.kind === "agent" ? row.asker.vendor?.name : undefined,
     assignedTo: row.waits_on?.name ?? "",

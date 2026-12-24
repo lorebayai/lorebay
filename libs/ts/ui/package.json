@@ -278,7 +278,6 @@
     "./connected-tools": "./src/product/widgets/connected-tools/index.ts",
     "./slot-placeholder": "./src/primitives/slot-placeholder/index.ts",
     "./manual-copy": "./src/product/shared/manual-copy/index.ts",
-    "./agent-name": "./src/product/shared/agent-name.ts",
     "./outcome-line": "./src/patterns/outcome-line/index.ts",
     "./load-more": "./src/patterns/load-more/index.ts",
     "./capability-line": "./src/patterns/capability-line/index.ts"

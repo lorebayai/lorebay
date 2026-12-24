@@ -1,6 +1,5 @@
 "use client";
 
-import { useTranslations } from "#translator";
 import { ChevronRight, Info, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Icon } from "../../../icon";
@@ -24,7 +23,6 @@ import { Tile, type TileProps } from "../../../primitives/tile";
 import { cx } from "../../../styles/cx";
 import { nativeFocusOriginProps } from "../../../styles/focus-origin";
 import { AgentMark } from "../../shared/agent-mark";
-import { agentNameForReader } from "../../shared/agent-name";
 import { HarnessLogo } from "../harness-logo";
 import styles from "./connected-tool-row.module.css";
 
@@ -109,12 +107,6 @@ function SignInRow({
   timing,
   actions,
 }: SignInProps) {
-  const t = useTranslations();
-  const keepYou = agent.sponsorLabel === "you";
-  const displayName =
-    agent.sponsorLabel && !keepYou
-      ? agentNameForReader(t, agent.name, agent.sponsorLabel)
-      : agent.name;
   return (
     <div className={styles.signIn} data-variant="sign-in">
       <Tile
@@ -125,7 +117,7 @@ function SignInRow({
       <div className={styles.main}>
         <div className={styles.signInByline}>
           <span>
-            <b>{displayName}</b>
+            <b>{agent.name}</b>
             {agent.harness && (
               <>
                 {" "}
@@ -135,7 +127,7 @@ function SignInRow({
                 />
               </>
             )}
-            {keepYou && <> for you</>}
+            {agent.sponsorLabel && <> for {agent.sponsorLabel}</>}
           </span>
           <span className={styles.signInTool}>{name}</span>
         </div>

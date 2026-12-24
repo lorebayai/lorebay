@@ -1,6 +1,5 @@
 "use client";
 
-import { agentNameForReader } from "@lorebay/ui/agent-name";
 import { useLocale, useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
@@ -558,13 +557,12 @@ function ProposedBy({
   at,
 }: {
   author: ReactNode;
-  person?: string;
+  person: string;
   at: string;
 }) {
   return (
     <p className={css.muted}>
-      Proposed by {author}
-      {person ? ` for ${person}` : ""}
+      Proposed by {author} for {person}
       {keepTogether(" · ")}
       <RelativeTime dateTime={at} />
     </p>
@@ -798,17 +796,8 @@ export function KnowledgeProposal({
             <>
               {actText(t, act)}
               {keepTogether(" · ")}
-              {proposer.kind === "agent" && proposer.vendor ? (
-                <AgentAuthor
-                  name={agentNameForReader(t, proposer.name, proposer.for)}
-                  tool={proposer.vendor.name}
-                />
-              ) : proposer.kind === "agent" ? (
-                agentNameForReader(t, proposer.name, proposer.for)
-              ) : (
-                proposalAuthor(proposer)
-              )}
-              {proposer.kind === "lorebay" && ` for ${proposer.for.name}`}
+              {proposalAuthor(proposer)}
+              {proposer.kind !== "person" && ` for ${proposer.for.name}`}
               {keepTogether(" · ")}
               <RelativeTime dateTime={proposer.at} />
             </>
@@ -1198,7 +1187,6 @@ export function GoalProposal({
   showPreview?: boolean;
 }) {
   const locale = useLocale();
-  const t = useTranslations();
   const Title = headingTags[headingLevel];
   const Sub = headingTags[headingLevel === 2 ? 3 : 4];
   if (review.kind === "goal-terms") {
@@ -1297,12 +1285,8 @@ export function GoalProposal({
         {keepTogether(`${change.title} · version ${String(change.version)}`)}
       </Title>
       <ProposedBy
-        author={
-          <AgentAuthor
-            name={agentNameForReader(t, agent.name, person)}
-            tool={agent.vendor.name}
-          />
-        }
+        author={<AgentAuthor name={agent.name} tool={agent.vendor.name} />}
+        person={person.name}
         at={at}
       />
       <p>

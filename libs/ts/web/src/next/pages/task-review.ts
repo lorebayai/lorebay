@@ -1,5 +1,3 @@
-import { agentNameForReader } from "@lorebay/ui/agent-name";
-import type { Translate } from "@lorebay/ui/messages";
 import type {
   TaskDeclineReason,
   TaskDetail,
@@ -66,24 +64,17 @@ export function standingVerdict(
 }
 
 /** The agent that has the task, or else the one that planned it. */
-export function latestAgent(task: TaskSummary, t?: Translate, reader?: string) {
-  const isHolder = task.agent_name !== null;
-  const raw = isHolder ? task.agent_name : task.planner_agent_name;
-  const sponsor = isHolder
-    ? (task.agent_sponsor ?? { id: task.person_id, name: task.person })
-    : (task.planner_agent_sponsor ??
-      (task.planner ? { name: task.planner } : undefined));
-  const name =
-    raw && t
-      ? agentNameForReader(t, raw, sponsor, reader ? { id: reader } : undefined)
-      : raw;
-  return isHolder
-    ? { id: task.agent_id, name, bare: raw, harness: task.agent_vendor?.name }
-    : {
+export function latestAgent(task: TaskSummary) {
+  return task.agent_name === null
+    ? {
         id: task.planner_agent_id,
-        name,
-        bare: raw,
+        name: task.planner_agent_name,
         harness: task.planner_agent_vendor?.name,
+      }
+    : {
+        id: task.agent_id,
+        name: task.agent_name,
+        harness: task.agent_vendor?.name,
       };
 }
 
@@ -94,7 +85,6 @@ export function returnedSponsorAsk(
   isCurrentSelection: boolean,
   clock: TaskReading,
   taskHref?: string,
-  reader?: string,
 ): Ask | undefined {
   if (
     !isCurrentSelection ||
@@ -103,7 +93,7 @@ export function returnedSponsorAsk(
     !isSponsor
   )
     return undefined;
-  const { name: agent, harness } = latestAgent(task, clock.t, reader);
+  const { name: agent, harness } = latestAgent(task);
   const target = taskHref ? `${task.key}: ${taskHref}` : task.key;
   const tagKey = task.return_tag ?? standing?.tag;
   const tag = tagKey ? RETURN_TAG_LABELS[tagKey] : undefined;
@@ -289,15 +279,8 @@ export function projectCompletedReview(
 ): CompletedReviewProjection {
   const version = selected ? selected.version : task.result_version;
   const attempt = selected ? selected.version : task.attempt;
-  const latest = latestAgent(task, clock.t, reader);
-  const maker = selected
-    ? agentNameForReader(
-        clock.t,
-        selected.agent_name,
-        selected.agent_sponsor ?? { name: selected.person },
-        reader ? { id: reader } : undefined,
-      )
-    : (latest.name ?? task.person);
+  const latest = latestAgent(task);
+  const maker = selected ? selected.agent_name : (latest.name ?? task.person);
   const makerHarness = selected ? selected.agent_vendor?.name : latest.harness;
   const result = selected ? selected.result : task.result;
   const review = selected ? selected.review : task.review;
@@ -363,7 +346,6 @@ export function projectCompletedReview(
         !selected,
         clock,
         taskHref,
-        reader,
       ),
       status: {
         kind: "delivered",

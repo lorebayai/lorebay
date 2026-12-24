@@ -362,14 +362,8 @@ export function projectFocusedRequest(
   const age = ageText(t, minutes);
 
   const requesterName = req.requester_agent_name ?? req.requested_by;
-  const sponsorId = req.asker?.kind === "agent" ? req.asker.sponsor : undefined;
   const actor: KindActor = req.requester_agent_id
-    ? {
-        name: requesterName,
-        initial: Array.from(requesterName.trim())[0],
-        type: "agent",
-        tint: 1,
-      }
+    ? { name: requesterName, type: "agent", tint: 1 }
     : { name: requesterName, type: "person" };
 
   const harness =
@@ -382,8 +376,6 @@ export function projectFocusedRequest(
           harness: harness ? { harness } : undefined,
           forName:
             req.requested_by !== requesterName ? req.requested_by : undefined,
-          forId: sponsorId,
-          viewerId: ctx.reader,
         },
       ]
     : [{ kind: "text", text: requesterName }];

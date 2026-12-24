@@ -1,4 +1,3 @@
-import { agentNameForReader } from "@lorebay/ui/agent-name";
 import type { Translate } from "@lorebay/ui/messages";
 import type {
   TaskCheckpoint,
@@ -89,43 +88,23 @@ export function canCancelTask(
 }
 
 /** A returned plan keeps the agent that let it go, which may act for someone else. */
-export function taskAgent(task: TaskSummary, t?: Translate, reader?: string) {
-  if (task.state === "planned" && task.planner_agent_name !== null) {
-    const raw = task.planner_agent_name;
-    const sponsor =
-      task.planner_agent_sponsor ??
-      (task.planner ? { name: task.planner } : undefined);
-    const name = t
-      ? agentNameForReader(t, raw, sponsor, reader ? { id: reader } : undefined)
-      : raw;
-    return {
-      id: task.planner_agent_id,
-      name,
-      bare: raw,
-      harness: task.planner_agent_vendor?.name,
-    };
-  }
-  return latestAgent(task, t, reader);
+export function taskAgent(task: TaskSummary) {
+  return task.state === "planned" && task.planner_agent_name !== null
+    ? {
+        id: task.planner_agent_id,
+        name: task.planner_agent_name,
+        harness: task.planner_agent_vendor?.name,
+      }
+    : latestAgent(task);
 }
 
-function stateActor(task: TaskDetail, t?: Translate, reader?: string) {
-  if (task.state_changed_agent_name === null)
-    return { name: task.state_changed_by, harness: undefined };
-  const sponsor =
-    task.state_changed_agent_sponsor ??
-    (task.state_changed_by ? { id: task.state_changed_by } : undefined);
-  const name = t
-    ? agentNameForReader(
-        t,
-        task.state_changed_agent_name,
-        sponsor,
-        reader ? { id: reader } : undefined,
-      )
-    : task.state_changed_agent_name;
-  return {
-    name,
-    harness: task.state_changed_agent_vendor?.name,
-  };
+function stateActor(task: TaskDetail) {
+  return task.state_changed_agent_name === null
+    ? { name: task.state_changed_by, harness: undefined }
+    : {
+        name: task.state_changed_agent_name,
+        harness: task.state_changed_agent_vendor?.name,
+      };
 }
 
 export function age(at: string, { t, now }: TaskReading) {
@@ -211,7 +190,7 @@ function taskFacts(
   requestHref?: (key: string) => string | undefined,
   primaryRequestId?: string,
 ): Fact[] {
-  const { name: agent, harness } = taskAgent(task, clock.t, reader);
+  const { name: agent, harness } = taskAgent(task);
   const extraWaits = extraWaitingRequests(task, primaryRequestId);
   return [
     ...(agent
@@ -405,8 +384,7 @@ export function taskFile(
 
 function taskChapter(
   checkpoint: TaskCheckpoint,
-  { locale, timeZone, now, t }: TaskReading,
-  reader?: string,
+  { locale, timeZone, now }: TaskClock,
 ): HistoryChapter {
   const clock = new Intl.DateTimeFormat("en-US", {
     hour: "2-digit",
@@ -414,18 +392,12 @@ function taskChapter(
     hourCycle: "h23",
     timeZone,
   }).format(new Date(checkpoint.at));
-  const author = agentNameForReader(
-    t,
-    checkpoint.agent.name,
-    checkpoint.agent_sponsor,
-    reader ? { id: reader } : undefined,
-  );
   return {
     number: checkpoint.chapter,
     headline: checkpoint.headline,
     when: `${noticeDate(locale, checkpoint.at, timeZone, now)}, ${clock}`,
     dateTime: checkpoint.at,
-    author,
+    author: checkpoint.agent.name,
     harness: checkpoint.agent_vendor?.name,
     body: checkpoint.body ?? undefined,
     steps: checkpoint.steps ?? undefined,
@@ -436,21 +408,12 @@ function taskChapter(
 function latestCheckpoint(
   { latest_checkpoint: latest }: TaskDetail,
   checkpoints: readonly TaskCheckpoint[],
-  t: Translate,
-  reader?: string,
 ): Pick<NowContent, "headline" | "headlineBy" | "headlineByHarness" | "steps"> {
   if (!latest) return {};
   const loaded = checkpoints.find(({ at }) => at === latest.at);
   return {
     headline: latest.headline,
-    headlineBy: loaded
-      ? agentNameForReader(
-          t,
-          loaded.agent.name,
-          loaded.agent_sponsor,
-          reader ? { id: reader } : undefined,
-        )
-      : null,
+    headlineBy: loaded?.agent.name ?? null,
     headlineByHarness: loaded?.agent_vendor?.name,
     steps: loaded?.steps
       ? { current: loaded.steps.done, total: loaded.steps.of }
@@ -563,61 +526,30 @@ function blockedStatus({ flags }: TaskDetail) {
     : first.words;
 }
 
-function linkAgent(
-  link: TaskDetail["blocked_by"][number],
-  t?: Translate,
-  reader?: string,
-) {
-  if (!link.agent_name) return undefined;
-  return t
-    ? agentNameForReader(
-        t,
-        link.agent_name,
-        link.agent_sponsor,
-        reader ? { id: reader } : undefined,
-      )
-    : link.agent_name;
-}
-
 function taskReference(
   link: TaskDetail["blocked_by"][number],
   hrefs: TaskLinkHrefs | undefined,
-  t?: Translate,
-  reader?: string,
 ) {
   return {
     label: link.title,
     href: hrefs?.task(link.key) ?? "",
-    agent: linkAgent(link, t, reader),
+    agent: link.agent_name ?? undefined,
     harness: link.agent_vendor?.name,
     state: stylesFor[link.state].word,
   };
 }
 
 /** The page's Sub-tasks section, absent while the task has none. */
-function subtaskContent(
-  task: TaskDetail,
-  hrefs: TaskLinkHrefs | undefined,
-  t?: Translate,
-  reader?: string,
-) {
+function subtaskContent(task: TaskDetail, hrefs: TaskLinkHrefs | undefined) {
   if (!task.subtasks) return undefined;
   return {
-    items: task.subtasks.map((link) => taskReference(link, hrefs, t, reader)),
+    items: task.subtasks.map((link) => taskReference(link, hrefs)),
     more: task.more_subtasks,
   };
 }
 
-function subtaskAgents(
-  task: TaskDetail,
-  t?: Translate,
-  reader?: string,
-): [string, string][] {
-  return (task.subtasks ?? []).flatMap((link) => {
-    if (!link.agent_name) return [];
-    const display = linkAgent(link, t, reader) ?? link.agent_name;
-    return [[display, link.agent_name]];
-  });
+function subtaskAgents(task: TaskDetail) {
+  return task.subtasks?.map(({ agent_name }) => agent_name) ?? [];
 }
 
 function parentFacts(
@@ -631,16 +563,11 @@ function parentFacts(
   ];
 }
 
-function plannedContent(
-  task: TaskDetail,
-  hrefs: TaskLinkHrefs | undefined,
-  t?: Translate,
-  reader?: string,
-) {
+function plannedContent(task: TaskDetail, hrefs: TaskLinkHrefs | undefined) {
   const references = (links: TaskDetail["blocked_by"]) =>
     links.map((link) => ({
-      ...taskReference(link, hrefs, t, reader),
-      agent: linkAgent(link, t, reader) ?? "Agent",
+      ...taskReference(link, hrefs),
+      agent: link.agent_name ?? "Agent",
     }));
   return {
     brief: task.brief ?? undefined,
@@ -658,27 +585,17 @@ function plannedContent(
 function taskContent(
   task: TaskDetail,
   checkpoints: readonly TaskCheckpoint[],
-  {
-    result,
-    hrefs,
-    clock,
-    reader,
-  }: {
-    result?: string;
-    hrefs?: TaskLinkHrefs;
-    clock: TaskReading;
-    reader?: string;
-  },
+  { result, hrefs }: { result?: string; hrefs?: TaskLinkHrefs },
 ): TaskPageViewProps["content"] {
-  const actor = stateActor(task, clock.t, reader);
+  const actor = stateActor(task);
   switch (task.state) {
     case "planned":
-      return { planned: plannedContent(task, hrefs, clock.t, reader) };
+      return { planned: plannedContent(task, hrefs) };
     case "working":
     case "waiting":
       return {
         now: {
-          ...latestCheckpoint(task, checkpoints, clock.t, reader),
+          ...latestCheckpoint(task, checkpoints),
           result,
           drafts: task.files.map((file) => {
             const record = taskFile(file, task);
@@ -730,29 +647,11 @@ export function requester(
   {
     asker,
     requester_agent_name: name,
-    requested_by,
-  }: Pick<TaskRequestDetail, "asker" | "requester_agent_name" | "requested_by">,
+  }: Pick<TaskRequestDetail, "asker" | "requester_agent_name">,
   agent: { name: string; harness?: string },
-  t?: Translate,
-  reader?: string,
 ): { name: string; harness?: string } {
   if (asker?.kind === "person") return { name: asker.name ?? "Former member" };
-  if (!name) return agent;
-  const sponsor =
-    asker?.kind === "agent"
-      ? { id: asker.sponsor, name: requested_by }
-      : undefined;
-  return {
-    name: t
-      ? agentNameForReader(
-          t,
-          name,
-          sponsor,
-          reader ? { id: reader } : undefined,
-        )
-      : name,
-    harness: asker?.vendor?.name,
-  };
+  return name ? { name, harness: asker?.vendor?.name } : agent;
 }
 
 function waitingAsk(
@@ -767,16 +666,11 @@ function waitingAsk(
   if (!waitingItem) return undefined;
   const isReader = Boolean(reader && request.waits_on?.id === reader);
   const { words } = request;
-  const agent = taskAgent(task, clock.t, reader);
-  const { name: who, harness } = requester(
-    request,
-    {
-      name: agent.name ?? task.person,
-      harness: agent.harness,
-    },
-    clock.t,
-    reader,
-  );
+  const agent = taskAgent(task);
+  const { name: who, harness } = requester(request, {
+    name: agent.name ?? task.person,
+    harness: agent.harness,
+  });
   const askedAge = age(waitingItem.asked_at, clock);
   const answerer = request.waits_on?.name ?? undefined;
   const requestLink =
@@ -854,10 +748,9 @@ function failedRetryAsk(
   isSponsor: boolean,
   clock: TaskReading,
   taskHref?: string,
-  reader?: string,
 ): Ask | undefined {
   if (task.state !== "failed" || !isSponsor) return undefined;
-  const { name: agent, harness } = taskAgent(task, clock.t, reader);
+  const { name: agent, harness } = taskAgent(task);
   const target = taskHref ? `${task.key}: ${taskHref}` : task.key;
   const nextStep = task.failure?.next?.trim();
   const needs = task.failure?.needs?.trim();
@@ -1017,72 +910,22 @@ export function projectTask(
       review.standing?.id,
       clock,
     );
-    const verifiedAgents: [string, string][] =
+    const verifiedAgents =
       completedResult?.verified.flatMap((item) =>
         item.outcomes
           .filter((outcome) => outcome.by.kind === "agent")
-          .map((outcome): [string, string] => [
-            agentNameForReader(
-              clock.t,
-              outcome.by.name,
-              outcome.by.sponsor,
-              reader ? { id: reader } : undefined,
-            ),
-            outcome.by.name,
-          ]),
+          .map((outcome) => outcome.by.name),
       ) ?? [];
-    const bareMaker = selectedRow
-      ? selectedRow.agent_name
-      : (latestAgent(task).bare ?? task.person);
-    const plannerPair: [string, string][] =
-      !selectedRow && task.planner_agent_name
-        ? [
-            [
-              agentNameForReader(
-                clock.t,
-                task.planner_agent_name,
-                task.planner_agent_sponsor ??
-                  (task.planner ? { name: task.planner } : undefined),
-                reader ? { id: reader } : undefined,
-              ),
-              task.planner_agent_name,
-            ],
-          ]
-        : [];
-    const changerPair: [string, string][] =
-      !selectedRow && task.state_changed_agent_name
-        ? [
-            [
-              stateActor(task, clock.t, reader).name ??
-                task.state_changed_agent_name,
-              task.state_changed_agent_name,
-            ],
-          ]
-        : [];
-    const checkpointPairs: [string, string][] = checkpoints.map(
-      (checkpoint) => [
-        agentNameForReader(
-          clock.t,
-          checkpoint.agent.name,
-          checkpoint.agent_sponsor,
-          reader ? { id: reader } : undefined,
-        ),
-        checkpoint.agent.name,
-      ],
-    );
-    const agents: [string, string][] = [
-      [review.maker, bareMaker],
-      ...plannerPair,
-      ...changerPair,
-      ...checkpointPairs,
+    const agents = [
+      review.maker,
+      selectedRow ? null : task.planner_agent_name,
+      selectedRow ? null : task.state_changed_agent_name,
+      ...checkpoints.map(({ agent }) => agent.name),
       ...verifiedAgents,
-      ...subtaskAgents(task, clock.t, reader),
-    ];
+      ...subtaskAgents(task),
+    ].filter((name) => name !== null);
     const actors: Record<string, TaskActor> = Object.fromEntries(
-      agents.map(([display, bare]) => [
-        display,
-        { agent: true, initials: Array.from(bare.trim())[0] },
-      ]),
+      agents.map((name) => [name, { agent: true }]),
     );
     const facts: Fact[] = [
       {
@@ -1161,9 +1004,9 @@ export function projectTask(
                 ),
               }
             : {},
-        subtasks: subtaskContent(task, linkHrefs, clock.t, reader),
+        subtasks: subtaskContent(task, linkHrefs),
         history: checkpoints.map((checkpoint) =>
-          taskChapter(checkpoint, clock, reader),
+          taskChapter(checkpoint, clock),
         ),
       },
       files: resultFiles,
@@ -1173,7 +1016,6 @@ export function projectTask(
             review.maker,
             clock,
             review.makerHarness,
-            reader,
           )
         : [],
       verifiedCount: completedResult?.verified_count,
@@ -1199,11 +1041,11 @@ export function projectTask(
     };
   }
 
-  const { name, bare: bareAgent, harness } = taskAgent(task, clock.t, reader);
+  const { name, harness } = taskAgent(task);
   const agent = name ?? task.person;
   const ask =
     waitingAsk(task, reader, clock, waitingRequest, requestHref) ??
-    failedRetryAsk(task, isSponsor, clock, taskHref, reader);
+    failedRetryAsk(task, isSponsor, clock, taskHref);
   const scene: Scene = {
     id: task.task_id,
     spaceId: task.space.id,
@@ -1226,60 +1068,15 @@ export function projectTask(
     claimLapsed: task.flags.some(({ kind }) => kind === "claim_lapsed"),
     comments: 0,
   };
-  const agentEntries: [string, string][] = [
-    ...(task.agent_name
-      ? [
-          [
-            agentNameForReader(
-              clock.t,
-              task.agent_name,
-              task.agent_sponsor ?? { id: task.person_id, name: task.person },
-              reader ? { id: reader } : undefined,
-            ),
-            task.agent_name,
-          ] as [string, string],
-        ]
-      : []),
-    ...(task.planner_agent_name
-      ? [
-          [
-            agentNameForReader(
-              clock.t,
-              task.planner_agent_name,
-              task.planner_agent_sponsor ??
-                (task.planner ? { name: task.planner } : undefined),
-              reader ? { id: reader } : undefined,
-            ),
-            task.planner_agent_name,
-          ] as [string, string],
-        ]
-      : []),
-    ...(task.state_changed_agent_name
-      ? [
-          [
-            stateActor(task, clock.t, reader).name ??
-              task.state_changed_agent_name,
-            task.state_changed_agent_name,
-          ] as [string, string],
-        ]
-      : []),
-    ...(bareAgent ? [[agent, bareAgent] as [string, string]] : []),
-    ...checkpoints.map((checkpoint): [string, string] => [
-      agentNameForReader(
-        clock.t,
-        checkpoint.agent.name,
-        checkpoint.agent_sponsor,
-        reader ? { id: reader } : undefined,
-      ),
-      checkpoint.agent.name,
-    ]),
-    ...subtaskAgents(task, clock.t, reader),
-  ];
+  const agents = [
+    task.agent_name,
+    task.planner_agent_name,
+    task.state_changed_agent_name,
+    ...checkpoints.map(({ agent }) => agent.name),
+    ...subtaskAgents(task),
+  ].filter((name) => name !== null);
   const actors: Record<string, TaskActor> = Object.fromEntries(
-    agentEntries.map(([display, bare]) => [
-      display,
-      { agent: true, initials: Array.from(bare.trim())[0] },
-    ]),
+    agents.map((name) => [name, { agent: true }]),
   );
   const activeRework = task.state === "working" || task.state === "waiting";
   return {
@@ -1310,13 +1107,9 @@ export function projectTask(
       ...taskContent(task, checkpoints, {
         result: resultText(result),
         hrefs: linkHrefs,
-        clock,
-        reader,
       }),
-      subtasks: subtaskContent(task, linkHrefs, clock.t, reader),
-      history: checkpoints.map((checkpoint) =>
-        taskChapter(checkpoint, clock, reader),
-      ),
+      subtasks: subtaskContent(task, linkHrefs),
+      history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
     files: files.map((file) => taskFile(file, task, fileOptions)),
     tested: [] as readonly Tested[],
@@ -1491,21 +1284,9 @@ function decidingOutcome(item: TaskResult["verified"][number]) {
 export function projectTested(
   verified: TaskResult["verified"],
   fallbackAgent: string,
-  clock: TaskReading,
+  clock: TaskClock,
   fallbackHarness?: string,
-  reader?: string,
 ): Tested[] {
-  const actorName = (
-    by: TaskResult["verified"][number]["outcomes"][number]["by"],
-  ) =>
-    by.kind === "agent"
-      ? agentNameForReader(
-          clock.t,
-          by.name,
-          by.sponsor,
-          reader ? { id: reader } : undefined,
-        )
-      : by.name;
   return verified.map((item) => {
     const outcome = decidingOutcome(item);
     const state =
@@ -1526,7 +1307,7 @@ export function projectTested(
       claimHarness: fallbackHarness,
       evidence: item.evidence ?? undefined,
       who:
-        (outcome ? actorName(outcome.by) : undefined) ??
+        outcome?.by.name ??
         (item.state === "not_run" ? undefined : fallbackAgent),
       harness: outcome ? outcome.by.vendor?.name : fallbackHarness,
       words: outcome?.note ?? undefined,
@@ -1534,11 +1315,7 @@ export function projectTested(
       outcomes: item.outcomes.map((entry) => ({
         id: entry.id,
         pass: entry.pass,
-        by: {
-          ...entry.by,
-          name: actorName(entry.by),
-          harness: entry.by.vendor?.name,
-        },
+        by: { ...entry.by, harness: entry.by.vendor?.name },
         at: day(entry.at, clock),
         evidence: entry.evidence ?? undefined,
         note: entry.note ?? undefined,

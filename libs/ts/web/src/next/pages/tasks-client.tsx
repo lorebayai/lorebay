@@ -1,9 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { agentNameForReader } from "@lorebay/ui/agent-name";
 import type { FilterField, FilterOption } from "@lorebay/ui/filter-bar";
-import type { Translate } from "@lorebay/ui/messages";
 import { useParams, useRouter } from "next/navigation";
 import {
   startTransition,
@@ -132,32 +130,13 @@ function withChosen(
 }
 
 function taskFilters(
-  t: Translate,
   rows: readonly TaskSummary[],
   person: FilterField,
   query: TasksQuery,
-  readerId?: string,
 ): FilterField[] {
   const agents = new Map<string, string>();
-  const reader = readerId ? { id: readerId } : undefined;
-  for (const {
-    agent_id,
-    agent_name,
-    agent_sponsor,
-    person_id,
-    person: owner,
-  } of rows) {
-    if (agent_id && agent_name) {
-      agents.set(
-        agent_id,
-        agentNameForReader(
-          t,
-          agent_name,
-          agent_sponsor ?? { id: person_id, name: owner },
-          reader,
-        ),
-      );
-    }
+  for (const { agent_id, agent_name } of rows) {
+    if (agent_id && agent_name) agents.set(agent_id, agent_name);
   }
   return [
     {
@@ -349,13 +328,13 @@ export function TasksClient({
   const fresh = new Set(unopened.map(({ task_id }) => task_id));
   const tasks = [
     ...unopened.map((summary) => ({
-      ...taskRow(t, summary, scene.spaceId, now, readerId),
+      ...taskRow(t, summary, scene.spaceId, now),
       unopened: true,
       pastDone: summary.group === null,
     })),
     ...rows
       .filter(({ task_id }) => !fresh.has(task_id))
-      .map((summary) => taskRow(t, summary, scene.spaceId, now, readerId)),
+      .map((summary) => taskRow(t, summary, scene.spaceId, now)),
   ];
   const inboxBase = moreUnopened && basedRouteHref(webBase, "inbox");
   const inbox = inboxBase
@@ -419,7 +398,7 @@ export function TasksClient({
           void onMore(group);
         },
       }}
-      filterFields={taskFilters(t, rows, personField, optimistic, readerId)}
+      filterFields={taskFilters(rows, personField, optimistic)}
       address={address}
       keptTask={keptRecord}
       onAddress={onAddress}

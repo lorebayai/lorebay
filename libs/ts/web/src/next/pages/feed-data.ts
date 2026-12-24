@@ -295,9 +295,7 @@ export async function readFeed(
           kind: "agent",
           id: selectedAgent.id,
           name: selectedAgent.name,
-          sponsor: selectedAgent.sponsor_name
-            ? { id: selectedAgent.sponsor, name: selectedAgent.sponsor_name }
-            : null,
+          sponsor: null,
         },
       ],
     });

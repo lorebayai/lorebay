@@ -96,8 +96,6 @@ export type Request = {
   asker: string;
   /** The asking agent's ID; `asker` is only its name. */
   askerId?: string;
-  /** The asking agent's bare tile letter when `asker` includes its person. */
-  askerInitial?: string;
   askerHarness?: string;
   age: string;
   minutes: number;

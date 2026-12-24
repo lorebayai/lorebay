@@ -52,7 +52,7 @@ export type Task = {
   goal?: string;
   goalId?: string;
   href?: string;
-  agentInfo?: { harness?: string; tint?: 1 | 2 | 3; letter?: string };
+  agentInfo?: { harness?: string; tint?: 1 | 2 | 3 };
   mayReview?: boolean;
   mayAccept?: boolean;
   goalLabel?: string;

@@ -142,11 +142,7 @@ export function CardAgent({
     agent?.tint === 2 ? "tint-2" : agent?.tint === 3 ? "tint-3" : "tint-1";
   return (
     <span className={css.cardAgent}>
-      <Tile
-        size="sm"
-        tone={tone}
-        letter={info?.letter ?? Array.from(name)[0] ?? "?"}
-      />
+      <Tile size="sm" tone={tone} letter={Array.from(name)[0] ?? "?"} />
       <span className={css.agentName} dir="auto">
         {name}
       </span>

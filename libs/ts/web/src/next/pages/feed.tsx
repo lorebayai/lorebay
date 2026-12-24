@@ -99,7 +99,6 @@ async function FeedPage({
       discovery,
       seen,
       viewerId: admission.viewer.userId,
-      readerId: namespace.person_id,
     };
   });
 
@@ -128,7 +127,6 @@ async function FeedPage({
     discovery,
     seen,
     viewerId,
-    readerId,
   } = result.value;
   const locale = await getLocale();
   return (
@@ -144,7 +142,6 @@ async function FeedPage({
         webBase={host.bases.web}
         timeZone={timeZone}
         viewerId={viewerId}
-        readerId={readerId}
         spaceBanner={
           space && (
             <>

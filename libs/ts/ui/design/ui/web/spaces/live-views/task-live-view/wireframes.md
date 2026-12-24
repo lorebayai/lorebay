@@ -21,7 +21,7 @@ Stories in Storybook
 ```text
 Tasks › T-41                             Copy link · Outline | Canvas · Pause live view · Comments 3
 T-41  Refunds batch 3                                                      ▌ Working · 47 min
-Harbor (Claude) · G-3 Vendor payments · started 9:58
+Harbor (Claude) for you · G-3 Vendor payments · started 9:58
 Now  4 "Refunding order #4821" · 6 min in · last change 2 min ago · Harbor's steps · 5 of 7 · (Dana)(Sam) here
 So far  Tested ●●◐◐✕ · 2 of 5 checked · ◌ 1 change waiting
 Since you looked 1 h ago  1 question · 1 answer · 1 change  [ Step through ]  Mark all seen

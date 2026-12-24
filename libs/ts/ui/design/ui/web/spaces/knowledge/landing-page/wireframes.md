@@ -44,7 +44,7 @@ Changed lately gives its three counts. Decks | List switches to rows.
 │ Knowledge               [ Search Knowledge  / ]  [ New entry ]  [ Personal context ] │
 │ 312 entries · ◉ 7 changed since you looked · ◌ 4 waiting · ⚑ 3 flagged               │
 │ ┌ Waiting on you ──────────────────────────────────────────────────────────────────┐ │
-│ │ T-5 Refund policy cleanup · Priya's Quill (Codex) · 3 changes · 2 h [ Review ]   │ │
+│ │ T-5 Refund policy cleanup · Quill (Codex) for Priya · 3 changes · 2 h [ Review ] │ │
 │ └──────────────────────────────────────────────────────────────────────────────────┘ │
 │ Folders                                                           Decks | List   A–Z │
 │ ┌ Brand voice      9 ┐  ┌ Orders & shipping   41 ┐  ┌ Pricing                24 ┐    │

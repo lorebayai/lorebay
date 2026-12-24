@@ -906,15 +906,17 @@ export function FocusedReview({
     <span className={css.byline}>
       {proposal.person && !reversing ? (
         <ActorMark actor={{ kind: "person", ...proposal.person }} />
-      ) : reversing ? (
+      ) : (
         <>
-          Lorebay by rule{" "}
+          {reversing ? (
+            "Lorebay by rule"
+          ) : (
+            <AgentMark name={proposal.agent} harness={proposal.harness} />
+          )}{" "}
           <span>
             for <bdi>{proposal.sponsor}</bdi>
           </span>
         </>
-      ) : (
-        <AgentMark name={proposal.agent} harness={proposal.harness} />
       )}
     </span>
   );
