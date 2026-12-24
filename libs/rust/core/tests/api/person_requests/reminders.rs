@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, OTHER_TENANT_ID, Pause, Records, SPACE, change_space_member_role,
+    Fixture, Gates, OTHER_TENANT_ID, Pause, Records, SPACE, browser, change_space_member_role,
     wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
@@ -498,7 +498,7 @@ async fn typical_wait(fixture: &Fixture) -> anyhow::Result<()> {
             .run_write(async |w| {
                 approve_request(
                     w,
-                    &bob,
+                    &browser(&bob),
                     SPACE,
                     &a.request.details.id,
                     RequestApproval::default(),
@@ -548,7 +548,7 @@ async fn typical_wait(fixture: &Fixture) -> anyhow::Result<()> {
             .run_write(async |w| {
                 approve_request_in_namespace(
                     w,
-                    &bob,
+                    &browser(&bob),
                     &h.request.details.id,
                     RequestApproval::default(),
                 )

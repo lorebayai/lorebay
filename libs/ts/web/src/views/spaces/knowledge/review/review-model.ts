@@ -56,6 +56,8 @@ export interface ReviewChange {
   withdrawn?: ProposalWithdrawal;
   revision?: string;
   stepUp?: { href?: string };
+  /** This server offers no way to approve the change. */
+  unapprovable?: boolean;
 }
 
 export interface ReviewProposal {

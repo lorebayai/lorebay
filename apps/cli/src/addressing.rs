@@ -14,7 +14,7 @@ use crate::output;
 pub(crate) struct Space {
     pub session: Session,
     pub slug: String,
-    /// Set for the kept space, whose slug another space can claim.
+    /// Set where the space is known by ID, since another space can claim its slug.
     #[builder(default = None)]
     pub id: Option<String>,
 }

@@ -541,6 +541,7 @@ pub(super) const LOSE_PERSON_REMOVE: u8 = 74;
 pub(super) const REFUSE_SIGN_IN_END: u8 = 75;
 pub(super) const HOLD_SIGN_IN_END: u8 = 76;
 pub(super) const LOSE_COMMENT_ADD: u8 = 77;
+pub(super) const SPACE_LESS_REQUEST: u8 = 78;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -1100,6 +1101,12 @@ fn server_error_response(fault: &AtomicU8) -> Option<Vec<u8>> {
 
 fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
     let response = knowledge_response(state, headers, response)?;
+    let path = headers.lines().next().unwrap_or_default();
+    if state.fault.load(Ordering::SeqCst) == SPACE_LESS_REQUEST
+        && (path.contains("/links/") || path.contains("/requests/"))
+    {
+        return space_less_response(&response);
+    }
     let agents = headers.starts_with(&format!("GET /api{}", agents_path("team")));
     if agents && take_fault(&state.fault, AGENT_IMPOSSIBLE_TOTAL) {
         return rewrite_json(response, |body| body["total"] = json!(1));
@@ -1193,6 +1200,24 @@ fn knowledge_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> i
     }
     let body = entry.to_string();
     Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+/// Answers as for a request in no space, which no server without a request kind of its own holds.
+fn space_less_response(response: &[u8]) -> io::Result<Vec<u8>> {
+    let start = response
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+    let head = String::from_utf8_lossy(&response[..start]);
+    let status = head.lines().next().unwrap_or_default();
+    let mut answer: Value = serde_json::from_slice(&response[start + 4..])?;
+    for field in ["space", "key"] {
+        if let Some(value) = answer.get_mut(field) {
+            *value = Value::Null;
+        }
+    }
+    let body = answer.to_string();
+    Ok(format!("{status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
 
 fn discovery_response(state: &ProxyState, response: Vec<u8>) -> io::Result<Vec<u8>> {

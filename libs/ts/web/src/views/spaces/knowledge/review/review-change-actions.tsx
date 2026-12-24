@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { ActorMark } from "@lorebay/ui/actor-mark";
 import { Button } from "@lorebay/ui/button";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { Ref } from "react";
 import {
@@ -31,6 +32,15 @@ export interface FormDraft {
   decline?: ReasonFieldValue;
   /** Set when the reader opens the form and cleared when Comments moves it, so only opening takes focus. */
   focus: boolean;
+}
+
+export function UnapprovableRule() {
+  return (
+    <CapabilityLine cause="unsupported">
+      Nobody can approve a Rule change on this server yet: it takes a step-up,
+      which this server doesn’t offer. It can still be declined.
+    </CapabilityLine>
+  );
 }
 
 export function ReviewChangeActions({
@@ -131,6 +141,7 @@ export function ReviewChangeActions({
   const canEdit =
     editOnApprove &&
     !ownParty &&
+    !change.unapprovable &&
     !(rule && change.stepUp) &&
     kind !== "remove" &&
     (kind !== "move" || folders.length > 0);
@@ -194,7 +205,8 @@ export function ReviewChangeActions({
 
   return (
     <div className={css.actions}>
-      {!ownParty && (
+      {change.unapprovable && <UnapprovableRule />}
+      {!ownParty && !change.unapprovable && (
         <Button
           size={actionSize}
           variant={single || phone ? "primary" : "secondary"}
