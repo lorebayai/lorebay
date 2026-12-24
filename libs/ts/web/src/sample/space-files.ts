@@ -256,7 +256,6 @@ export function fileFixtures(state: string): FileViewRecord[] {
         href: sampleFileAddress(previewFile),
         task: taskPreview,
         goal,
-        preview: "unsupported",
         versions: [
           {
             number: 1,

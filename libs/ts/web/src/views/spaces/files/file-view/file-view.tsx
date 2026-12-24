@@ -1382,6 +1382,11 @@ function FileRecordView({
       </div>
     );
   };
+  const extension = file.filename.match(/\.[^.]+$/u)?.[0];
+  const noPreview = previewMoment(
+    "No preview",
+    `${file.kind} (${extension ?? file.detail ?? file.filename}, ${copy.size}). No preview for this kind.`,
+  );
   if (commentRecord?.unavailableLink) {
     return (
       <AddressStateView
@@ -1445,11 +1450,7 @@ function FileRecordView({
       true,
     );
   } else if (file.preview === "unsupported") {
-    const extension = file.filename.match(/\.[^.]+$/u)?.[0];
-    preview = previewMoment(
-      "No preview",
-      `${file.kind} (${extension ?? file.detail ?? file.filename}, ${copy.size}). No preview for this kind.`,
-    );
+    preview = noPreview;
   } else if (comparing && comparingImages)
     preview = sideBySide ? (
       <div className={css.picturePair}>
@@ -1543,6 +1544,7 @@ function FileRecordView({
       />
     );
   else if (file.text !== undefined) preview = textPreview(file.text);
+  else preview = noPreview;
 
   const taskBackHref = routeHref(tasksHref, "tasks") ?? taskHref;
   const backHref =
