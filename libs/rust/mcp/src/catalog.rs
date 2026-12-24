@@ -225,100 +225,88 @@ pub(crate) fn tool_target(
     }
 }
 
-/// The operation and target that determine `space_id` when the call omits it.
+pub(crate) struct SpaceTarget {
+    pub(crate) operation: CallOperation,
+    pub(crate) object: Option<(TargetKind, String)>,
+}
+
+/// The operation and optional object target that determine `space_id` when the call omits it.
 pub(crate) fn space_target(
     tool: &RegisteredTool,
     arguments: Option<&JsonObject>,
-) -> Result<Option<(CallOperation, OwnedCallTarget)>, ToolError> {
+) -> Result<Option<SpaceTarget>, ToolError> {
     let ToolHandler::Core(name) = tool.handler else {
         return Ok(None);
     };
     if arguments.is_some_and(|map| map.contains_key("space_id")) {
         return Ok(None);
     }
-    let arg = |key: &str| tool_argument(arguments, key);
-    let object_or_none =
-        |key: &str, kind: TargetKind| OwnedCallTarget::from_optional(arg(key).map(|id| (kind, id)));
-    let (operation, target) = match name {
-        ToolName::GetSpace => (CallOperation::Read("get_space"), OwnedCallTarget::None),
-        ToolName::ListMembers => (CallOperation::Read("list_members"), OwnedCallTarget::None),
-        ToolName::ListKnowledge => (CallOperation::Read("list_knowledge"), OwnedCallTarget::None),
-        ToolName::ListPersonRequests => {
-            (CallOperation::Read("list_requests"), OwnedCallTarget::None)
+    if name == ToolName::GetKnowledge
+        && (tool_argument(arguments, "entry_id").is_some()
+            || tool_argument(arguments, "path").is_none())
+    {
+        return Ok(None);
+    }
+    let Some(operation) = space_operation(name) else {
+        return Ok(None);
+    };
+    Ok(Some(SpaceTarget {
+        operation,
+        object: space_object(name, arguments)?,
+    }))
+}
+
+fn space_operation(name: ToolName) -> Option<CallOperation> {
+    Some(match name {
+        ToolName::GetSpace => CallOperation::Read("get_space"),
+        ToolName::ListMembers => CallOperation::Read("list_members"),
+        ToolName::ListKnowledge => CallOperation::Read("list_knowledge"),
+        ToolName::ListPersonRequests => CallOperation::Read("list_requests"),
+        ToolName::GetPersonalContext => CallOperation::Read("get_personal_context"),
+        ToolName::SetPersonalContext => CallOperation::Write(WriteOperation::SetPersonalContext),
+        ToolName::ProposePersonalContext => {
+            CallOperation::Write(WriteOperation::ProposePersonalContext)
         }
-        ToolName::GetPersonalContext => (
-            CallOperation::Read("get_personal_context"),
-            OwnedCallTarget::None,
-        ),
-        ToolName::SetPersonalContext => (
-            CallOperation::Write(WriteOperation::SetPersonalContext),
-            OwnedCallTarget::None,
-        ),
-        ToolName::ProposePersonalContext => (
-            CallOperation::Write(WriteOperation::ProposePersonalContext),
-            OwnedCallTarget::None,
-        ),
+        ToolName::ListTasks => CallOperation::Read("list_tasks"),
+        ToolName::StartTask => CallOperation::Write(WriteOperation::StartTask),
+        ToolName::ListFiles => CallOperation::Read("list_files"),
+        ToolName::AskQuestion => CallOperation::Write(WriteOperation::AskQuestion),
+        ToolName::AskApproval => CallOperation::Write(WriteOperation::AskApproval),
+        ToolName::CreateTask => CallOperation::Write(WriteOperation::CreateTask),
+        ToolName::ApproveKnowledge => CallOperation::Write(WriteOperation::ApprovePersonRequest),
+        ToolName::DeclineKnowledge => CallOperation::Write(WriteOperation::RejectPersonRequest),
+        ToolName::NotMeKnowledge => CallOperation::Write(WriteOperation::NotMeKnowledge),
+        ToolName::GetKnowledge => CallOperation::Read("get_knowledge"),
+        _ => return None,
+    })
+}
+
+fn space_object(
+    name: ToolName,
+    arguments: Option<&JsonObject>,
+) -> Result<Option<(TargetKind, String)>, ToolError> {
+    let arg = |key: &str| tool_argument(arguments, key);
+    let object = |key: &str, kind: TargetKind| arg(key).map(|id| (kind, id));
+    Ok(match name {
         ToolName::ListTasks | ToolName::StartTask => {
             let allow_unfiled = name == ToolName::ListTasks;
             let goal = arguments
                 .and_then(|map| map.get("goal_id"))
                 .map(|value| parse_goal_id(value, allow_unfiled))
                 .transpose()?;
-            let target = match goal {
-                Some(goal) if allow_unfiled && goal == "unfiled" => OwnedCallTarget::None,
-                Some(goal) => OwnedCallTarget::Object(TargetKind::Goal, goal),
-                None => OwnedCallTarget::None,
-            };
-            let operation = if allow_unfiled {
-                CallOperation::Read("list_tasks")
-            } else {
-                CallOperation::Write(WriteOperation::StartTask)
-            };
-            (operation, target)
+            goal.filter(|id| !(allow_unfiled && id == "unfiled"))
+                .map(|id| (TargetKind::Goal, id))
         }
-        ToolName::ListFiles => (
-            CallOperation::Read("list_files"),
-            object_or_none("task_id", TargetKind::Task),
-        ),
-        ToolName::AskQuestion => (
-            CallOperation::Write(WriteOperation::AskQuestion),
-            object_or_none("task_id", TargetKind::Task),
-        ),
-        ToolName::AskApproval => (
-            CallOperation::Write(WriteOperation::AskApproval),
-            object_or_none("task_id", TargetKind::Task),
-        ),
-        ToolName::CreateTask => (
-            CallOperation::Write(WriteOperation::CreateTask),
-            object_or_none("parent", TargetKind::Task),
-        ),
-        ToolName::ApproveKnowledge => (
-            CallOperation::Write(WriteOperation::ApprovePersonRequest),
-            object_or_none("proposal_id", TargetKind::KnowledgeProposal),
-        ),
-        ToolName::DeclineKnowledge => (
-            CallOperation::Write(WriteOperation::RejectPersonRequest),
-            object_or_none("proposal_id", TargetKind::KnowledgeProposal),
-        ),
-        ToolName::NotMeKnowledge => (
-            CallOperation::Write(WriteOperation::NotMeKnowledge),
-            object_or_none("entry_id", TargetKind::KnowledgeEntry),
-        ),
-        ToolName::GetKnowledge if arg("entry_id").is_none() && arg("path").is_some() => {
-            (CallOperation::Read("get_knowledge"), OwnedCallTarget::None)
+        ToolName::ListFiles | ToolName::AskQuestion | ToolName::AskApproval => {
+            object("task_id", TargetKind::Task)
         }
-        _ => return Ok(None),
-    };
-    Ok(Some((operation, target)))
-}
-
-impl OwnedCallTarget {
-    fn from_optional(target: Option<(TargetKind, String)>) -> Self {
-        match target {
-            Some((kind, id)) => Self::Object(kind, id),
-            None => Self::None,
+        ToolName::CreateTask => object("parent", TargetKind::Task),
+        ToolName::ApproveKnowledge | ToolName::DeclineKnowledge => {
+            object("proposal_id", TargetKind::KnowledgeProposal)
         }
-    }
+        ToolName::NotMeKnowledge => object("entry_id", TargetKind::KnowledgeEntry),
+        _ => None,
+    })
 }
 
 fn tool_argument(arguments: Option<&JsonObject>, key: &str) -> Option<String> {

@@ -1617,3 +1617,51 @@ async fn start_task_without_space_id_refuses_active_and_pending_spaces() {
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn start_task_without_space_id_with_only_waiting_join_reports_waiting() {
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    let created = request(
+        &server,
+        &person,
+        Method::POST,
+        &namespace_path("/spaces"),
+        json!({"name": "Ops", "visibility": "private", "agent_ok": true}),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let ops: Value = created.json().await.unwrap();
+    let ops_slug = ops["slug"].as_str().unwrap();
+    let prompt = list_page(
+        &server,
+        &person,
+        &format!("{}/join-prompt?tool=other", namespace_space_path(ops_slug)),
+        &[],
+    )
+    .await;
+    let client = server.register_client("Echo").await;
+    let code = server.approve_code(&client).await;
+    let agent: Value = server
+        .exchange_code(&client, &code)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let joined = call(
+        &server,
+        &agent,
+        "join_space",
+        json!({"name": "Echo", "code": prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(joined["join"], "pending");
+    let error = call_error(&server, &agent, "start_task", json!({"title": "Waiting"})).await;
+    assert_eq!(error["code"], "agent.join_waiting");
+    let detail = error["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("Echo") && detail.contains("Ops"),
+        "{detail}"
+    );
+    server.stop().await;
+}

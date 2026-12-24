@@ -461,10 +461,14 @@ impl McpServer {
         caller: &Caller,
         arguments: Option<&JsonObject>,
     ) -> Result<Option<String>, ToolError> {
-        let Some((operation, target)) = catalog::space_target(tool, arguments)? else {
+        let Some(space_target) = catalog::space_target(tool, arguments)? else {
             return Ok(None);
         };
-        let resolved = resolve_agent_space(&self.state, caller, operation, target.as_ref())
+        let target = space_target
+            .object
+            .as_ref()
+            .map(|(kind, id)| (*kind, id.as_str()));
+        let resolved = resolve_agent_space(&self.state, caller, space_target.operation, target)
             .await
             .map_err(|error| ToolError::from_space_error(&error))?;
         match resolved {

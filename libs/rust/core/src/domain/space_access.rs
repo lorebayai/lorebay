@@ -303,47 +303,64 @@ pub async fn resolve_agent_space(
     state: &LibraryState,
     caller: &Caller,
     operation: CallOperation,
-    target: CallTarget<'_>,
+    target: Option<(TargetKind, &str)>,
 ) -> Result<AgentSpace, SpaceAccessError> {
-    state
-        .run_read(caller, operation, target, async |handle| {
+    let call_target = target.map_or(CallTarget::None, |(kind, id)| CallTarget::Object(kind, id));
+    let result = state
+        .run_read(caller, operation, call_target, async |handle| {
             let transaction = handle.transaction();
-            match target {
-                CallTarget::Object(kind, _) => {
-                    return Ok(
-                        match target_space_for_agent(transaction, caller, target).await? {
-                            Some(id) => AgentSpace::Found(id),
-                            None => AgentSpace::MissingTarget(kind),
-                        },
-                    );
-                }
-                CallTarget::Space(space) | CallTarget::AgentJoin { space, .. } => {
-                    return Ok(AgentSpace::Found(space.to_owned()));
-                }
-                CallTarget::ShortLink(_) => return Ok(AgentSpace::Ambiguous(Vec::new())),
-                CallTarget::None => {}
+            if let Some((kind, _)) = target {
+                return Ok(
+                    match target_space_for_agent(transaction, caller, call_target).await? {
+                        Some(id) => AgentSpace::Found(id),
+                        None => AgentSpace::MissingTarget(kind),
+                    },
+                );
             }
-            let agent = caller.agent()?;
-            let spaces = MemberRepository::builder()
-                .connection(transaction)
-                .build()
-                .agent_spaces(&caller.tenant_id, caller.person_id(), agent)
-                .await?;
-            Ok(match spaces.as_slice() {
-                [] => AgentSpace::Ambiguous(Vec::new()),
-                [(id, _, _)] => AgentSpace::Found(id.to_string()),
-                many => AgentSpace::Ambiguous(
-                    many.iter()
-                        .map(|(id, name, state)| AgentSpaceChoice {
-                            id: id.to_string(),
-                            name: name.clone(),
-                            waiting: state == "pending",
-                        })
-                        .collect(),
-                ),
-            })
+            agent_space_choice(transaction, caller).await
         })
-        .await
+        .await;
+    match result {
+        Err(SpaceAccessError::Caller(CallerError::AgentNoSpace(detail))) if target.is_none() => {
+            let choice = state
+                .run_server_read(async |handle| {
+                    agent_space_choice(handle.transaction(), caller).await
+                })
+                .await?;
+            match choice {
+                AgentSpace::Ambiguous(choices) if choices.is_empty() => {
+                    Err(SpaceAccessError::Caller(CallerError::AgentNoSpace(detail)))
+                }
+                other => Ok(other),
+            }
+        }
+        other => other,
+    }
+}
+
+async fn agent_space_choice(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<AgentSpace, SpaceAccessError> {
+    let agent = caller.agent()?;
+    let spaces = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .agent_spaces(&caller.tenant_id, caller.person_id(), agent)
+        .await?;
+    Ok(match spaces.as_slice() {
+        [] => AgentSpace::Ambiguous(Vec::new()),
+        [(id, _, _)] => AgentSpace::Found(id.to_string()),
+        many => AgentSpace::Ambiguous(
+            many.iter()
+                .map(|(id, name, state)| AgentSpaceChoice {
+                    id: id.to_string(),
+                    name: name.clone(),
+                    waiting: state == "pending",
+                })
+                .collect(),
+        ),
+    })
 }
 
 async fn target_space_for_agent(

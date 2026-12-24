@@ -329,6 +329,7 @@ async fn request_actions_clean_text_and_preserve_refusal_order_with_keys() {
     .await;
     assert_eq!(missing_to["errors"][0]["field"], "to");
     for input in [
+        json!({"to":null,"question":"Null person"}),
         json!({"to":to,"question":"\u{200b}"}),
         json!({"to":to,"question":"Which?","options":[{"label":"East"},{"label":"E\u{200b}ast"}]}),
         json!({"to":to,"question":"Which?","options":null}),
