@@ -3731,8 +3731,8 @@ layout, so they read as the same product.
 
 - Email uses the light color roles only and declares `color-scheme: light`.
   It stays legible when a client darkens it: no text but the logo's is set
-  in an image, and the logo sits on its own small plate in the light page
-  color, which a client that darkens the page leaves as it is.
+  in an image, and the logo has a transparent background with a thin edge in
+  the light page color, so it stands out on a darkened page.
 - The layout is one column, at most `dialog-max` wide, centered on `surface`.
   The content sits on `surface-raised` with an `outline-subtle` border,
   `lg` corners and `lg` padding. Layout uses tables and inline styles,
