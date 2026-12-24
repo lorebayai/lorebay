@@ -546,6 +546,13 @@ export function FeedClient({
   const [opened, setOpened] = useState(0);
   const loadRequest = useRef<AbortController>(undefined);
   const refreshRequest = useRef<AbortController>(undefined);
+  const shownMidRefresh = useRef<{
+    data: FeedData;
+    shown: Row[];
+    head?: FeedCard;
+    bulk?: string;
+    recoverBulk: boolean;
+  }>(undefined);
   const reading = view.source !== data || Boolean(view.awaitingBulkRead);
   const allowed = (card: FeedCard) => access.has(card.space.id);
   const retained = view.shown.filter(({ card }) => allowed(card));
@@ -690,6 +697,20 @@ export function FeedClient({
       moreFailed = true;
     }
     if (signal.aborted) return;
+    const afterShow =
+      shownMidRefresh.current?.data === data
+        ? shownMidRefresh.current
+        : undefined;
+    shownMidRefresh.current = undefined;
+    if (afterShow) {
+      const kept = new Map(afterShow.shown.map((row) => [row.card.id, row]));
+      previous.clear();
+      for (const [id, row] of kept) {
+        previous.set(id, row);
+        held.delete(id);
+      }
+    }
+    const head = afterShow ? afterShow.head : view.head;
     const ready: Row[] = [];
     const earlier: FeedCard[] = [];
     const staged: Row[] = [];
@@ -708,10 +729,7 @@ export function FeedClient({
         (live || bulkReading) &&
         (old
           ? updated
-          : bulkReading ||
-            held.has(card.id) ||
-            !view.head ||
-            order(card, view.head) < 0);
+          : bulkReading || held.has(card.id) || !head || order(card, head) < 0);
       if ((row.unseen || !data.asOf) && (arrival || !sealed)) {
         if (sealed) staged.push(row);
         else withheld.push(row);
@@ -807,9 +825,12 @@ export function FeedClient({
     const failed = moreFailed || results.some((batch) => !batch);
     const lostAccess =
       [...view.access].some(([id, archived]) => access.get(id) !== archived) ||
-      shown.some(({ card }) => !resolved.has(card.id));
+      (afterShow?.shown ?? shown).some(({ card }) => !resolved.has(card.id));
     const recoverBulk = Boolean(
-      data.asOf && (view.recoverBulk || lostAccess || stalePosition),
+      data.asOf &&
+      ((afterShow ? afterShow.recoverBulk : view.recoverBulk) ||
+        lostAccess ||
+        stalePosition),
     );
     const nextBulk =
       stalePosition || withheld.length || failed ? undefined : at.bulk;
@@ -829,11 +850,13 @@ export function FeedClient({
       ...at,
       shown: nextShown,
       staged: combine(staged, []),
-      head: view.head ?? (staged.length ? undefined : at.head),
+      head: head ?? (staged.length ? undefined : at.head),
       bulk: recoverBulk
         ? undefined
         : staged.length || withheld.length
-          ? view.bulk
+          ? afterShow
+            ? afterShow.bulk
+            : view.bulk
           : nextBulk,
       nextBulk,
       recoverBulk,
@@ -920,7 +943,13 @@ export function FeedClient({
   async function markAll() {
     const position = view.bulk;
     const sender = marks.current;
-    if (!sender || !position || !applied || reading || optimistic.has("all"))
+    if (
+      !sender ||
+      !position ||
+      !applied ||
+      view.awaitingBulkRead ||
+      optimistic.has("all")
+    )
       return;
     cancelLoad();
     setOptimistic((before) => new Set([...before, "all"]));
@@ -1282,7 +1311,8 @@ export function FeedClient({
             void markAll();
           }
         : undefined,
-    markAllDisabled: !applied || reading || optimistic.has("all"),
+    markAllDisabled:
+      !applied || Boolean(view.awaitingBulkRead) || optimistic.has("all"),
     pending:
       pending.length ||
       (view.recoverBulk && view.nextBulk && shown.some(unseen))
@@ -1291,14 +1321,27 @@ export function FeedClient({
               ? `${pending.length.toString()} new · Show`
               : "Show",
             recovery: Boolean(view.recoverBulk),
-            disabled: !applied || reading || optimistic.has("all"),
+            disabled:
+              !applied ||
+              Boolean(view.awaitingBulkRead) ||
+              optimistic.has("all"),
             show: () => {
-              if (!applied || reading || optimistic.has("all")) return;
+              if (!applied || view.awaitingBulkRead || optimistic.has("all"))
+                return;
               cancelLoad();
               let unseenCount = 0;
               const next = combine(pending, shown).filter(
                 (row) => space || !row.unseen || ++unseenCount <= 50,
               );
+              const refreshing = view.source !== data;
+              if (refreshing)
+                shownMidRefresh.current = {
+                  data,
+                  shown: next,
+                  head: next[0]?.card,
+                  bulk: view.nextBulk,
+                  recoverBulk: false,
+                };
               draw({
                 ...view,
                 shown: next,
@@ -1306,9 +1349,12 @@ export function FeedClient({
                 head: next[0]?.card,
                 bulk: view.nextBulk,
                 recoverBulk: false,
-                relatedIds: data.relatedIds.filter((id) => access.has(id)),
+                relatedIds: (refreshing
+                  ? view.relatedIds
+                  : data.relatedIds
+                ).filter((id) => access.has(id)),
               });
-              if (data.asOf && !view.nextBulk) refresh();
+              if (!refreshing && data.asOf && !view.nextBulk) refresh();
             },
           }
         : undefined,
