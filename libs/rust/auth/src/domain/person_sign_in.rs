@@ -168,7 +168,7 @@ impl Identity {
         self.hash_key.clone()
     }
 
-    /// Opens or creates the wrapped token-signing key and validates the sign-in rate limits.
+    /// Opens or creates the wrapped token-signing key; `parts` holds the checked [`Settings`].
     pub async fn new(
         config: &Config,
         issuer: &str,
