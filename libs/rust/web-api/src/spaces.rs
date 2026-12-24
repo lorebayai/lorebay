@@ -198,6 +198,10 @@ pub(crate) struct CreatedSpaceResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(ignore)]
     session_start: Option<Value>,
+    /// On an agent's answer: the person already had this space, so nothing was created.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    existing: Option<bool>,
 }
 
 type CreateAnswer = (StatusCode, Json<WriteResult<CreatedSpaceResponse>>);
@@ -400,16 +404,22 @@ impl TryFrom<CreateSpaceRequest> for NewSpace {
             request.agent_ok.flatten().unwrap_or(false),
             agent_role(request.agent_role.flatten().as_deref())?.unwrap_or(SpaceRole::Contributor),
         )?;
-        let visibility = request
-            .visibility
-            .as_deref()
-            .map(SpaceVisibility::try_from)
-            .transpose()?;
-        Ok(match visibility {
-            Some(visibility) => input.with_visibility(visibility),
-            None => input,
-        })
+        with_visibility(input, request.visibility.as_deref())
     }
+}
+
+/// An agent's create: a name that sets no slug is not refused.
+fn agent_input(request: CreateSpaceRequest) -> Result<NewSpace, ApiProblem> {
+    let input = NewSpace::for_agent(request.name, request.slug)?;
+    with_visibility(input, request.visibility.as_deref())
+}
+
+fn with_visibility(input: NewSpace, visibility: Option<&str>) -> Result<NewSpace, ApiProblem> {
+    let visibility = visibility.map(SpaceVisibility::try_from).transpose()?;
+    Ok(match visibility {
+        Some(visibility) => input.with_visibility(visibility),
+        None => input,
+    })
 }
 
 impl TryFrom<ChangeSpaceRequest> for SpaceChanges {
@@ -648,7 +658,7 @@ pub(crate) async fn create<S: WebApiState>(
             read_space(state.library(), &caller, &outcome.result_ids[0].to_string()).await?
         }
     };
-    created(space, None, None)
+    created(space, (None, None), None)
 }
 
 async fn create_as_agent<S: WebApiState>(
@@ -675,25 +685,26 @@ async fn create_as_agent<S: WebApiState>(
         return Err(validation_failed(refused).into());
     }
     let (created_space, session_start) = state
-        .create_space_as_agent(caller, request.try_into()?, keyed)
+        .create_space_as_agent(caller, agent_input(request)?, keyed)
         .await
         .map_err(|problem| ApiProblem::from(*problem))?;
     created(
         created_space.space,
-        Some(created_space.address),
+        (Some(created_space.address), Some(created_space.existing)),
         Some(session_start),
     )
 }
 
 fn created(
     space: Space,
-    address: Option<String>,
+    (address, existing): (Option<String>, Option<bool>),
     session_start: Option<Value>,
 ) -> Result<CreateAnswer, ApiProblem> {
     let response = CreatedSpaceResponse::builder()
         .space(SpaceResponse::try_from(space)?)
         .address(address)
         .session_start(session_start)
+        .existing(existing)
         .build();
     Ok((StatusCode::CREATED, Json(WriteResult::done(response))))
 }

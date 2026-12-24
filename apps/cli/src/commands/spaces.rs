@@ -50,10 +50,14 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
         }
         SpaceCommand::Create {
             name,
+            slug,
             agent_ok,
             agent_role,
             visibility,
-        } => create(store, new_space(name, (agent_ok, agent_role), visibility)).await,
+        } => {
+            let request = new_space(name, slug, (agent_ok, agent_role), visibility);
+            create(store, request).await
+        }
         SpaceCommand::Join { space } => join(store, &space).await,
         SpaceCommand::JoinAsOwner { space, yes } => join_as_owner(store, &space, yes, mode).await,
         SpaceCommand::JoinPrompt {
@@ -104,13 +108,16 @@ pub(super) async fn space_name(space: &Space) -> String {
     {
         return name;
     }
-    if let Some(body) = best_effort_get(space, space.path(&[])).await
-        && let Some(cached) = cached_space_from_value(&body)
-    {
-        let _ = store.cache_spaces(id, slice::from_ref(&cached)).await;
-        return cached.space_name.unwrap_or_else(|| space.slug.clone());
-    }
-    space.slug.clone()
+    let Some(body) = best_effort_get(space, space.path(&[])).await else {
+        return space.slug.clone();
+    };
+    // A space read without a role in it has a name too, and is not saved as the reader's.
+    let Some(cached) = cached_space_from_value(&body) else {
+        let name = body["name"].as_str().map(str::to_owned);
+        return name.unwrap_or_else(|| space.slug.clone());
+    };
+    let _ = store.cache_spaces(id, slice::from_ref(&cached)).await;
+    cached.space_name.unwrap_or_else(|| space.slug.clone())
 }
 
 pub(super) async fn best_effort_get(space: &Space, path: Result<String>) -> Option<Value> {
@@ -325,10 +332,15 @@ async fn create(store: &Store, request: Value) -> Result<Outcome> {
 
 fn new_space(
     name: String,
+    slug: Option<String>,
     agents: (Option<bool>, Option<AddedRole>),
     visibility: Option<SpaceVisibility>,
 ) -> Value {
-    space_request(Some(name), None, agents, (visibility, None, None))
+    let mut request = space_request(Some(name), None, agents, (visibility, None, None));
+    if let Some(slug) = slug {
+        request["slug"] = json!(slug);
+    }
+    request
 }
 
 fn space_request(

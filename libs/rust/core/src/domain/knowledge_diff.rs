@@ -1,3 +1,5 @@
+use serde::Serialize;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::knowledge::display_name_or_derived;
@@ -13,6 +15,16 @@ const MIN_FOLD_WORDS: usize = 8;
 const UNFOLD_CHANGED_WORD_LIMIT: usize = 200;
 
 pub(super) const KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS: usize = KNOWLEDGE_CONTENT_MAX_CHARACTERS * 2;
+
+/// The entry in force that a proposal changes or removes.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeProposalBefore {
+    pub name: String,
+    pub path: String,
+    pub summary: String,
+    pub rule: bool,
+}
 
 enum DiffOp<'a> {
     Delete(&'a [&'a str]),
@@ -40,20 +52,41 @@ pub(super) fn proposal_difference(
     rows
 }
 
+/// The rows, or their size over the budget, and whether the last one compares the text.
 pub(super) fn proposal_difference_within_budget(
     child: &proposal::Model,
     entry: &entry::Model,
     versions: &[version::Model],
-) -> Result<Vec<String>, (usize, usize)> {
+) -> (Result<Vec<String>, (usize, usize)>, bool) {
     let (mut rows, body_diff) = build_difference(child, entry, versions);
+    let compares_text = body_diff.is_some();
     if let Some((old, new, rule_change)) = body_diff {
         let (row, body_chars) = diff_body_measured(old, new, rule_change);
         if body_chars > KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS {
-            return Err((body_chars, KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS));
+            let over = (body_chars, KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS);
+            return (Err(over), compares_text);
         }
         rows.push(row);
     }
-    Ok(rows)
+    (Ok(rows), compares_text)
+}
+
+/// Nothing for a new entry, which has nothing in force.
+pub(super) fn proposal_before(
+    child: &proposal::Model,
+    entry: &entry::Model,
+    versions: &[version::Model],
+) -> Option<KnowledgeProposalBefore> {
+    if child.action == "create" {
+        return None;
+    }
+    let old = change_baseline(child, entry, versions);
+    Some(KnowledgeProposalBefore {
+        name: display_name_or_derived(old.path, old.display_name),
+        path: old.path.to_owned(),
+        summary: old.summary.to_owned(),
+        rule: old.rule,
+    })
 }
 
 fn build_difference<'a>(

@@ -10,7 +10,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::{GrantPurpose, GrantRequest, IssueItem, RenewItem, UploadSlots};
+use crate::{ClientHints, GrantPurpose, GrantRequest, IssueItem, RenewItem, UploadSlots};
 
 /// What a live preview token stands for: its person now, one version and one purpose.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -79,6 +79,7 @@ pub trait WebApiState: Clone + Send + Sync + 'static {
         caller: &'a Caller,
         namespace: &'a str,
         items: &'a [GrantRequest],
+        client_hints: Option<&'a ClientHints>,
     ) -> BoxFuture<'a, Result<Vec<IssueItem>, PreviewError>>;
 
     /// Renews existing browser preview grants against the caller's own session.

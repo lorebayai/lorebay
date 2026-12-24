@@ -5,6 +5,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 
 use super::agent_names::agent_names;
+use super::task_marks::{add_agent_marks, checkpoint_slot};
 use super::tasks::{checkpoint_page, named_checkpoint, readable_task, task_in_space};
 use super::{Checkpoint, PageOptions, PageSizeError, TaskError, TaskTarget};
 use crate::entity::space_task;
@@ -87,7 +88,11 @@ pub async fn read_task_history(
                 Some(space) => task_in_space(handle, caller, space, target.task_id).await?,
                 None => readable_task(handle, caller, target.task_id).await?,
             };
-            history_page(handle.transaction(), caller, &task, &page).await
+            let tx = handle.transaction();
+            let mut history = history_page(tx, caller, &task, &page).await?;
+            let slots = history.items.iter_mut().map(checkpoint_slot).collect();
+            add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
+            Ok(history)
         })
         .await
 }

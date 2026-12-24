@@ -57,15 +57,15 @@ plugin marketplace upgrade lorebay`. To switch tags, remove the marketplace (`cl
 marketplace remove lorebay` or `codex plugin marketplace remove lorebay`) and reinstall.
 Claude Code takes a new copy only when the version in its manifest changes.
 
-Sign in and confirm the tool connection in the browser. Give the agent the
-`lorebay space join-prompt <space> --prompt-only` output; it calls `join_space` (another
-connection or agent asks for sponsor consent via browser link). Space and Host approvals
-must pass before work starts. Each repo or folder's agent, space and server live in
-`${CLAUDE_PLUGIN_DATA}/choices.json` (fallback `$CLAUDE_CONFIG_DIR/lorebay-choices.json`)
-for Claude Code and `$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders
-inherit the repo entry unless overridden. Use `/lorebay:status`, `/lorebay:choose`,
-`/lorebay:clear-choice` (`$lorebay:…` in Codex; `--folder` for one folder); `choices.json`
-is editable.
+Sign in and confirm the tool connection in the browser. Ask the agent to make a space, or
+give it the `lorebay space join-prompt <space> --prompt-only` output for `join_space`
+(another connection or agent asks for sponsor consent via a browser link). Space and Host
+approvals must pass before work starts. Each repo or folder's agent, space and server live
+in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
+`$CLAUDE_CONFIG_DIR/lorebay-choices.json`) for Claude Code and
+`$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit the repo
+entry unless overridden. Use `/lorebay:status`, `/lorebay:choose`, `/lorebay:clear-choice`
+(`$lorebay:…` in Codex; `--folder` for one folder); `choices.json` is editable.
 
 In Claude Code and Codex the plugin's hooks run one Python script, which also runs `git`
 and background claim renewals; no hook approves a tool call. They take your address from
