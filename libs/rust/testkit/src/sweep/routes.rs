@@ -43,6 +43,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/checks/{check}/findings",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/rounds",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     (
@@ -797,6 +801,10 @@ pub(super) fn finding_body() -> Value {
     json!({"verdict":"pass", "evidence":"https://example.com/sweep", "wording_version":1})
 }
 
+pub(super) fn round_body() -> Value {
+    json!({"headline":"foreign round"})
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one body per swept route keeps every payload explicit"
@@ -859,6 +867,8 @@ fn namespace_payload(
         request.json(&json!({"reason":"foreign release"}))
     } else if template.ends_with("/findings") {
         request.json(&finding_body())
+    } else if template.ends_with("/rounds") {
+        request.json(&round_body())
     } else if *method == Method::POST && template.ends_with("/goals") {
         request.json(&goal_body())
     } else if *method == Method::POST && template.ends_with("/pins") {

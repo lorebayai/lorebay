@@ -2982,6 +2982,7 @@ pub enum WriteOperation {
     AddPin,
     AddRenditions,
     AddRequestReminders,
+    AddRound,
     AnswerRequest,
     ApprovePersonRequest,
     ApprovePersonalContextProposal,

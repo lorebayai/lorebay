@@ -648,6 +648,19 @@ impl crate::GoalError {
                     .detail(detail.clone())
                     .build(),
             ]),
+            Self::RoundFinding { index, source } => {
+                let mut problem = source.problem()?;
+                if problem.errors.is_empty() {
+                    problem.errors.push(
+                        InvalidField::builder()
+                            .field(format!("findings.{index}"))
+                            .code(problem.code.code)
+                            .detail(problem.detail.clone())
+                            .build(),
+                    );
+                }
+                problem
+            }
             _ => {
                 let (code, status, title) = self.conflict()?;
                 refusal(code, status, title, 1, self.to_string())

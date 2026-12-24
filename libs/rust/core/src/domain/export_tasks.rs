@@ -18,7 +18,7 @@ use super::spaces::space_identity;
 use super::task_leases::{TaskTimers, agent_silent_flag, task_episodes_since};
 use super::task_links::load_task_links;
 use super::task_results::{ResultVersionContext, hydrate_results_for_tasks, result_version};
-use super::task_review::{TaskReviewContext, apply_task_review};
+use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
 use super::task_verdicts::{VerdictResultMeta, build_verdicts_by_result};
 use super::tasks::{
     apply_returned_task_reason, current_result_versions, goals_for, name_task_state_changer,
@@ -391,6 +391,7 @@ impl TaskResults {
         let latest = self.latest_verdicts.get(&row.id);
         if task.state == TaskState::Done {
             task.verdicts = self.verdicts.get(&row.id).cloned().unwrap_or_default();
+            let used_by = used_by_name(row.used_by_agent_id, &context.names)?;
             apply_task_review(
                 task,
                 TaskReviewContext {
@@ -398,6 +399,7 @@ impl TaskResults {
                     open_result: open_result.cloned(),
                     latest_verdict: latest,
                     last_accepted_version: last_accepted,
+                    used_by,
                     space_name: Some(&context.space_name),
                     settings: context.settings,
                 },

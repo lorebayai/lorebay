@@ -1114,8 +1114,16 @@ fn required_field(name: &str) -> InvalidField {
 
 // Tools take the ID alone, so an ordinary slug or a key is emptied and finds nothing.
 // A slug shaped like a UUID still passes: Core tries an ID that names no space as a slug.
-fn id_only(value: String) -> String {
+pub(crate) fn id_only(value: String) -> String {
     if canonical_uuid(&value).is_some() {
+        value
+    } else {
+        String::new()
+    }
+}
+
+pub(crate) fn task_id_only(value: String) -> String {
+    if decode_task_id(&value).is_some() {
         value
     } else {
         String::new()

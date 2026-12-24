@@ -63,7 +63,7 @@ pub enum ResultSection {
     Confidence,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct DecisionInput {
     pub choice: String,

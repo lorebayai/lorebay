@@ -69,4 +69,7 @@ home_pin
 home_open
 space_layout
 space_goal_finding
+space_goal_round
+space_goal_round_decision
+space_goal_round_found
 space_goal_verifier

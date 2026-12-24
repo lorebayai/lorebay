@@ -21,15 +21,17 @@ use crate::domain::key::{KeyKind, format_key};
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::{AuthorizedSpace, READ_ROLES, check_space};
 use crate::domain::stored::{require_stored_id, stored_id};
-use crate::entity::{space_goal, space_goal_finding, space_goal_pursuit, space_goal_term_check};
+use crate::entity::{
+    space_goal, space_goal_check, space_goal_finding, space_goal_pursuit, space_goal_term_check,
+};
 use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPursuitRepository, GoalRepository,
     GoalTermCheckRepository, GoalVerifierRepository,
 };
 use crate::{
-    CallTarget, Caller, LibraryState, OperationAccess, OperationHandle, TargetKind, Write,
-    WriteOperation,
+    CallTarget, Caller, FINDING_ADDED, LibraryState, OperationAccess, OperationHandle, TargetKind,
+    Write, WriteOperation,
 };
 
 /// Records one finding on a check, from a person or an agent that pursues or verifies the goal.
@@ -50,12 +52,43 @@ pub async fn add_finding(
         .filter(|pursuit| pursuit.ended_at.is_none());
     require_role(write, caller, &row, pursuer).await?;
     let draft = draft(write, &row).await?;
-    let (number, worded) = find_check(write, &row, &draft, check).await?;
-    require_wording(caller, &row, (number, worded), input.wording_version)?;
-    let finding = new_finding(write, caller, &row, (number, worded), input).await?;
-    let (finding, before) = insert_finding(write, finding).await?;
+    let identities = GoalCheckRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_goal(row.id)
+        .await?;
+    // The check is part of the address, so an unknown one is a missing record.
+    let (number, worded) = check_by_reference(&row, &draft, &identities, check, "check")
+        .map_err(|_| GoalError::NotFound)?;
+    let finding = record_finding(
+        write,
+        caller,
+        (&row, pursuer, WriteOperation::AddFinding),
+        (number, worded),
+        (input, None),
+    )
+    .await?;
     let updated = update_goal(write, &row, pursuit.as_ref(), health::now(write)?).await?;
-    record(write, caller, &row, (&finding, worded, &before));
+    let at = (write.transaction(), write.state());
+    recorded(at, caller, updated, &space, finding).await
+}
+
+/// Validates, inserts and records one finding; callers run `update_goal` once after all findings.
+pub(super) async fn record_finding(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (row, pursuer, operation): (
+        &space_goal::Model,
+        Option<&space_goal_pursuit::Model>,
+        WriteOperation,
+    ),
+    (number, worded): (i64, &space_goal_term_check::Model),
+    (input, round_id): (NewFinding, Option<Uuid>),
+) -> Result<space_goal_finding::Model, GoalError> {
+    require_wording(caller, row, (number, worded), input.wording_version)?;
+    let finding = new_finding(write, caller, (row, number, worded), (input, round_id)).await?;
+    let (finding, before) = insert_finding(write, finding).await?;
+    record(write, caller, row, (&finding, worded, &before), operation);
     if before != finding.state
         && let Some(pursuit) = pursuer.filter(|p| caller.agent_id() != Some(p.agent_id))
     {
@@ -67,8 +100,7 @@ pub async fn add_finding(
         );
         write.queue_arrival(row.tenant_id, arrival);
     }
-    let at = (write.transaction(), write.state());
-    recorded(at, caller, updated, &space, finding).await
+    Ok(finding)
 }
 
 /// Reads a recorded finding with its check as it stands, as a repeated write answers.
@@ -124,7 +156,7 @@ pub async fn goal_check_id(
         .await
 }
 
-async fn readable_goal(
+pub(super) async fn readable_goal(
     handle: OperationHandle<'_>,
     caller: &Caller,
     goal: &str,
@@ -184,25 +216,19 @@ async fn independent(write: &Write<'_>, caller: &Caller, goal: Uuid) -> Result<b
 }
 
 /// The current check a key or ID names, with its number.
-async fn find_check<'a>(
-    write: &Write<'_>,
+pub(super) fn check_by_reference<'a>(
     row: &space_goal::Model,
     draft: &'a Draft,
+    identities: &[space_goal_check::Model],
     reference: &str,
+    field: &'static str,
 ) -> Result<(i64, &'a space_goal_term_check::Model), GoalError> {
-    let identities = GoalCheckRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .for_goal(row.id)
-        .await?;
-    // The check is part of the address, so an unknown one is a missing record.
-    let index = check_index(row, draft, &identities, reference, "check")
-        .map_err(|_| GoalError::NotFound)?;
+    let index = check_index(row, draft, identities, reference, field)?;
     let check = &draft.checks[index];
     let number = identities
         .iter()
         .find(|identity| identity.id == check.check_id)
-        .ok_or(GoalError::NotFound)?
+        .ok_or_else(|| invalid(field, format!("{} has no {reference}.", goal_key(row))))?
         .number;
     Ok((number, check))
 }
@@ -354,9 +380,8 @@ async fn sets_state(
 async fn new_finding(
     write: &Write<'_>,
     caller: &Caller,
-    row: &space_goal::Model,
-    (number, check): (i64, &space_goal_term_check::Model),
-    input: NewFinding,
+    (row, number, check): (&space_goal::Model, i64, &space_goal_term_check::Model),
+    (input, round_id): (NewFinding, Option<Uuid>),
 ) -> Result<space_goal_finding::Model, GoalError> {
     let (verdict, reading) = judge(number, check, input.verdict, input.reading)?;
     let (evidence_link, evidence_note) = evidence(caller, input.evidence, input.note)?;
@@ -381,6 +406,7 @@ async fn new_finding(
         state_finding_id: None,
         failures: 0,
         failing_since: None,
+        round_id,
         created_at: health::now(write)?.fixed_offset(),
     })
 }
@@ -416,6 +442,7 @@ fn record(
         &space_goal_term_check::Model,
         &str,
     ),
+    operation: WriteOperation,
 ) {
     let mut metadata = BTreeMap::from([
         ("check_id".into(), json!(finding.check_id)),
@@ -429,16 +456,19 @@ fn record(
     if let Some(value) = finding.reading_value {
         metadata.insert("reading_value".into(), json!(value));
     }
-    write.record_metadata(
-        WriteOperation::AddFinding,
+    write.record_kind_metadata(
+        operation,
+        FINDING_ADDED,
         &caller.tenant_id,
-        vec![object_refs("goal", row.id, Some(row.space_id))],
-        metadata,
+        (
+            vec![object_refs("goal", row.id, Some(row.space_id))],
+            metadata,
+        ),
     );
 }
 
 /// Renders a stored finding, its check and the sentence about it.
-async fn recorded(
+pub(super) async fn recorded(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     caller: &Caller,
     row: space_goal::Model,

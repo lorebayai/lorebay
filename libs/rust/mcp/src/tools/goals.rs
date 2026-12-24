@@ -1,12 +1,15 @@
 use lorebay_core::{
-    CallTarget, Caller, Goal, GoalError, GoalQuery, LibraryState, NewFinding, PursuitTarget,
-    TargetKind, Write, WriteOperation, get_goal_by_id, join_goal, list_goals, list_namespace_goals,
-    pursue_goal, read_finding, release_goal,
+    CallTarget, Caller, DecisionInput, Goal, GoalError, GoalQuery, LibraryState, NewFinding,
+    NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, PursuitTarget, TargetKind, Write,
+    WriteOperation, get_goal_by_id, join_goal, list_goals, list_namespace_goals, pursue_goal,
+    read_finding, read_round, release_goal,
 };
 use lorebay_http::WriteResult;
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::{Arguments, ToolError, Written, first_id, recorded, value, write_once};
+use crate::arguments::{id_only, task_id_only};
 
 pub(super) async fn list(
     state: &LibraryState,
@@ -101,6 +104,81 @@ pub(super) async fn add_finding(
         }
     };
     value(WriteResult::done(finding))
+}
+
+#[derive(Deserialize)]
+struct RoundArguments {
+    headline: String,
+    #[serde(default)]
+    decisions: Vec<DecisionInput>,
+    #[serde(default)]
+    found: Vec<NewRoundFound>,
+    #[serde(default)]
+    findings: Vec<RoundFindingArguments>,
+    #[serde(default)]
+    used: Vec<RoundUsedArguments>,
+}
+
+#[derive(Deserialize)]
+struct RoundFindingArguments {
+    check_id: String,
+    #[serde(flatten)]
+    finding: NewFinding,
+}
+
+#[derive(Deserialize)]
+struct RoundUsedArguments {
+    task_id: String,
+    version: i64,
+}
+
+pub(super) async fn add_round(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    let parsed = args.ask_input::<RoundArguments>()?;
+    let input = NewRound {
+        headline: parsed.headline,
+        decisions: parsed.decisions,
+        found: parsed.found,
+        findings: parsed
+            .findings
+            .into_iter()
+            .map(|item| NewRoundFinding {
+                check: id_only(item.check_id),
+                finding: item.finding,
+            })
+            .collect(),
+        used: parsed
+            .used
+            .into_iter()
+            .map(|item| NewRoundUsed {
+                task: task_id_only(item.task_id),
+                version: item.version,
+            })
+            .collect(),
+    };
+    let target = CallTarget::Object(TargetKind::Goal, &goal_id);
+    let call = args.write_call(caller, WriteOperation::AddRound, target);
+    let written = write_once(state, call, async |write| {
+        let goal = PursuitTarget {
+            path_space: None,
+            goal_id: &goal_id,
+        };
+        let round = Box::pin(lorebay_core::add_round(write, caller, goal, input.clone())).await?;
+        let outcome = recorded(round.id);
+        Ok::<_, ToolError>((round, outcome))
+    })
+    .await?;
+    let round = match written {
+        Written::First(round) => round,
+        Written::Repeated(outcome) => {
+            read_round(state, caller, &goal_id, first_id(&outcome)?).await?
+        }
+    };
+    value(WriteResult::done(round))
 }
 
 async fn write_goal(

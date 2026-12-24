@@ -23,6 +23,7 @@ cargo run -p lorebay-cli -- goal drop G-1 --reason "Partner pulled out" --space 
 cargo run -p lorebay-cli -- goal check G-1 C-1 --reading '117 ms' --evidence https://ci.example.com/runs/4821 --wording-version 1 --space acme/team
 cargo run -p lorebay-cli -- goal join G-1 --space acme/team
 cargo run -p lorebay-cli -- goal release G-1 --reason "Wrong goal" --space acme/team
+cargo run -p lorebay-cli -- goal round G-1 --headline "Drafting launch email" --space acme/team
 cargo run -p lorebay-cli -- space list --visibility open --json
 cargo run -p lorebay-cli -- space create Team --slug team --visibility private
 cargo run -p lorebay-cli -- space change acme/team --visibility open --joining-role viewer
@@ -80,9 +81,7 @@ cargo run -p lorebay-cli -- logout # or: logout --device sam-laptop
 Sign in per server/namespace (`--namespace`) via device code; `login` alone uses the last server or asks. A fresh sign-in opens the browser; signing in again on a device ends the sign-in it replaces. In Claude Code and Codex shells, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`. `request approve` takes Knowledge proposals and joins (opening the browser for joins; `--no-wait` exits 5), while an Approval is approved only in the browser (exit 5 with its link); `decline` declines any of them. `answer` uses `--proposal-id`.
-Record targets take refs (`acme/team#T-1`) or URLs. Without `--space`, people act in the
-`space use` space and agents name keys in their session space; `request list` and `agent ok` cover the
-namespace, and request IDs need no space. `open` checks requests first.
+Record targets take refs (`acme/team#T-1`) or URLs. Without `--space`, people act in the `space use` space and agents name keys in their session space; `request list` and `agent ok` cover the namespace, and request IDs need no space. `open` checks requests first.
 Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser. Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
 `disconnect`/`--sponsor` need manage.
 `space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected. Omit the tool to select a live one or prompt in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste. Nothing is remembered.

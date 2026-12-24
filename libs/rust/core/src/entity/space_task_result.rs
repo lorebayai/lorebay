@@ -31,6 +31,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub review_state: String,
     pub review_changed_at: Option<DateTimeWithTimeZone>,
+    pub used_by_agent_id: Option<Uuid>,
+    pub used_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

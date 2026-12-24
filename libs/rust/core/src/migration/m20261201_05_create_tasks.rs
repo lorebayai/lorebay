@@ -575,6 +575,14 @@ fn add_task_result_confidence_and_meta(statement: &mut TableCreateStatement) {
                 .eq("unreviewed")
                 .eq(Expr::col(SpaceTaskResult::ReviewChangedAt).is_null()),
         ))
+        .col(uuid_null(SpaceTaskResult::UsedByAgentId))
+        .col(timestamp_with_time_zone_null(SpaceTaskResult::UsedAt))
+        .check((
+            "space_task_result_used_check",
+            Expr::col(SpaceTaskResult::UsedByAgentId)
+                .is_null()
+                .eq(Expr::col(SpaceTaskResult::UsedAt).is_null()),
+        ))
         .col(timestamp_with_time_zone(SpaceTaskResult::CreatedAt))
         .col(timestamp_with_time_zone(SpaceTaskResult::UpdatedAt));
     task_result_keys(statement);

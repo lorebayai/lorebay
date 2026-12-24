@@ -1,0 +1,492 @@
+use std::collections::{BTreeMap, HashMap};
+
+use chrono::{DateTime, Utc};
+use sea_orm::Set;
+use serde_json::json;
+use uuid::Uuid;
+
+use super::change::{draft, goal_key, require_state};
+use super::findings::{check_by_reference, readable_goal, record_finding, recorded};
+use super::health;
+use super::input::invalid;
+use super::pursuit::{Pursuit, PursuitTarget, enter, latest_pursuit, update_goal};
+use super::{GoalError, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, RecordedRound};
+use crate::domain::agent_file_links::LinkAddress;
+use crate::domain::format_count;
+use crate::domain::id::primary_key;
+use crate::domain::key::{KeyKind, format_key};
+use crate::domain::stored::require_stored_id;
+use crate::domain::task_access::resolve_task;
+use crate::domain::task_input::{CHECKPOINT_HEADLINE_MAX_CHARACTERS, validate_one_line};
+use crate::domain::task_result_sections::{DecisionInput, RESULT_SECTION_MAX_CHARACTERS};
+use crate::entity::{
+    space, space_goal, space_goal_finding, space_goal_pursuit, space_goal_round,
+    space_goal_round_decision, space_goal_round_found, space_task,
+};
+use crate::operation::object_refs;
+use crate::repository::{
+    GoalCheckRepository, GoalFindingRepository, GoalRoundDecisionRepository,
+    GoalRoundFoundRepository, GoalRoundRepository, TaskRepository, TaskResultRepository,
+};
+use crate::{CallTarget, Caller, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation};
+
+struct CleanedRound {
+    headline: String,
+    decisions: Vec<DecisionInput>,
+    found: Vec<NewRoundFound>,
+}
+
+/// Records one round of work on an active goal from its current pursuing agent.
+pub async fn add_round(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: PursuitTarget<'_>,
+    input: NewRound,
+) -> Result<RecordedRound, GoalError> {
+    let (space, row) = enter(write, caller, target, WriteOperation::AddRound).await?;
+    require_state(write, &row).await?;
+    let pursuit = require_pursuer(write, caller, &row).await?;
+    let number = GoalRoundRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .latest_number(row.id)
+        .await?
+        + 1;
+    let cleaned = clean_round(&row, number, input.headline, input.decisions, input.found)?;
+    let used_results = resolve_used(write, caller, (&row, &space.space), &input.used).await?;
+    let now = health::now(write)?;
+    let round = insert_round(write, caller, (&row, &pursuit.row, number), cleaned, now).await?;
+    let findings = record_findings(
+        write,
+        caller,
+        (&row, &pursuit.row),
+        round.id,
+        input.findings,
+    )
+    .await?;
+    mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
+    let updated = update_goal(write, &row, Some(&pursuit.row), now).await?;
+    record_round_event(write, caller, &row, &round, (&findings, &used_results));
+    let mut rendered = Vec::with_capacity(findings.len());
+    for finding in findings {
+        let at = (write.transaction(), write.state());
+        rendered.push(recorded(at, caller, updated.clone(), &space, finding).await?);
+    }
+    Ok(RecordedRound {
+        id: round.id,
+        number: round.number,
+        findings: rendered,
+    })
+}
+
+/// Reads a recorded round with its findings as they stand, as a repeated write answers.
+pub async fn read_round(
+    state: &LibraryState,
+    caller: &Caller,
+    goal: &str,
+    round: Uuid,
+) -> Result<RecordedRound, GoalError> {
+    state
+        .run_read(
+            caller,
+            "get_goal",
+            CallTarget::Object(TargetKind::Goal, goal),
+            async |handle| {
+                let tx = handle.transaction();
+                let (row, space) = readable_goal(handle, caller, goal).await?;
+                let round = GoalRoundRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .by_id(round)
+                    .await?
+                    .filter(|round| round.goal_id == row.id)
+                    .ok_or(GoalError::NotFound)?;
+                let findings = GoalFindingRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .for_round(round.id)
+                    .await?;
+                let mut rendered = Vec::with_capacity(findings.len());
+                for finding in findings {
+                    rendered
+                        .push(recorded((tx, state), caller, row.clone(), &space, finding).await?);
+                }
+                Ok(RecordedRound {
+                    id: round.id,
+                    number: round.number,
+                    findings: rendered,
+                })
+            },
+        )
+        .await
+}
+
+async fn require_pursuer(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+) -> Result<Pursuit, GoalError> {
+    let key = goal_key(row);
+    let at = (write.transaction(), write.state());
+    let pursuit = latest_pursuit(at, &caller.tenant_id, row.id)
+        .await?
+        .filter(|pursuit| pursuit.row.ended_at.is_none())
+        .ok_or_else(|| GoalError::NotPursuer(format!("No agent is working on {key}.")))?;
+    if caller.agent_id() != Some(pursuit.row.agent_id) {
+        return Err(GoalError::NotPursuer(format!(
+            "{} is working on {key}; only {} records its rounds.",
+            pursuit.agent.name, pursuit.agent.name
+        )));
+    }
+    Ok(pursuit)
+}
+
+fn clean_round(
+    row: &space_goal::Model,
+    number: i64,
+    headline: String,
+    decisions: Vec<DecisionInput>,
+    found: Vec<NewRoundFound>,
+) -> Result<CleanedRound, GoalError> {
+    let mut sanitizer = TextSanitizer::new();
+    let headline = clean_headline(headline, &mut sanitizer)?;
+    let mut total_chars = headline.chars().count();
+    let decisions = clean_decisions(decisions, &mut total_chars, &mut sanitizer)?;
+    let found = clean_found(found, &mut total_chars, &mut sanitizer)?;
+    if total_chars > RESULT_SECTION_MAX_CHARACTERS {
+        return Err(invalid(
+            "round",
+            format!(
+                "{}'s round {number} is {} characters; the limit is {}. Store the rest as a file.",
+                goal_key(row),
+                format_count(total_chars),
+                format_count(RESULT_SECTION_MAX_CHARACTERS),
+            ),
+        ));
+    }
+    Ok(CleanedRound {
+        headline,
+        decisions,
+        found,
+    })
+}
+
+fn clean_headline(
+    mut headline: String,
+    sanitizer: &mut TextSanitizer,
+) -> Result<String, GoalError> {
+    if headline.contains('\0') {
+        return Err(invalid("headline", "Must not contain NUL bytes."));
+    }
+    sanitizer.clean(&mut headline, "headline");
+    if headline.trim().is_empty() {
+        return Err(invalid("headline", "A round needs a headline."));
+    }
+    validate_one_line(&headline, CHECKPOINT_HEADLINE_MAX_CHARACTERS)
+        .map_err(|error| invalid("headline", error.to_string()))?;
+    Ok(headline)
+}
+
+fn clean_decisions(
+    items: Vec<DecisionInput>,
+    total_chars: &mut usize,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Vec<DecisionInput>, GoalError> {
+    let mut cleaned = Vec::with_capacity(items.len());
+    for (idx, item) in items.into_iter().enumerate() {
+        let choice = clean_round_text(item.choice, format!("decisions.{idx}.choice"), sanitizer)?;
+        let reason =
+            clean_optional_round_text(item.reason, format!("decisions.{idx}.reason"), sanitizer)?;
+        let alternatives_ruled_out = clean_optional_round_text(
+            item.alternatives_ruled_out,
+            format!("decisions.{idx}.alternatives_ruled_out"),
+            sanitizer,
+        )?;
+        let dead_ends = clean_optional_round_text(
+            item.dead_ends,
+            format!("decisions.{idx}.dead_ends"),
+            sanitizer,
+        )?;
+        *total_chars += choice.chars().count()
+            + char_len(reason.as_deref())
+            + char_len(alternatives_ruled_out.as_deref())
+            + char_len(dead_ends.as_deref());
+        cleaned.push(DecisionInput {
+            choice,
+            reason,
+            alternatives_ruled_out,
+            dead_ends,
+        });
+    }
+    Ok(cleaned)
+}
+
+fn clean_found(
+    items: Vec<NewRoundFound>,
+    total_chars: &mut usize,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Vec<NewRoundFound>, GoalError> {
+    let mut cleaned = Vec::with_capacity(items.len());
+    for (idx, item) in items.into_iter().enumerate() {
+        let words = clean_round_text(item.words, format!("found.{idx}.words"), sanitizer)?;
+        let evidence_link = item
+            .evidence_link
+            .map(|link| {
+                LinkAddress::try_from(link)
+                    .map(String::from)
+                    .map_err(|error| {
+                        invalid(format!("found.{idx}.evidence_link"), error.to_string())
+                    })
+            })
+            .transpose()?;
+        *total_chars += words.chars().count() + char_len(evidence_link.as_deref());
+        cleaned.push(NewRoundFound {
+            words,
+            evidence_link,
+        });
+    }
+    Ok(cleaned)
+}
+
+fn clean_round_text(
+    mut value: String,
+    field: String,
+    sanitizer: &mut TextSanitizer,
+) -> Result<String, GoalError> {
+    if value.contains('\0') {
+        return Err(invalid(field, "Must not contain NUL bytes."));
+    }
+    sanitizer.clean(&mut value, &field);
+    if value.trim().is_empty() {
+        return Err(invalid(field, "Must not be empty."));
+    }
+    Ok(value)
+}
+
+fn clean_optional_round_text(
+    value: Option<String>,
+    field: String,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Option<String>, GoalError> {
+    value
+        .map(|text| clean_round_text(text, field, sanitizer))
+        .transpose()
+}
+
+fn char_len(text: Option<&str>) -> usize {
+    text.map_or(0, |value| value.chars().count())
+}
+
+async fn resolve_used(
+    write: &Write<'_>,
+    caller: &Caller,
+    (row, space): (&space_goal::Model, &space::Model),
+    used: &[NewRoundUsed],
+) -> Result<Vec<Uuid>, GoalError> {
+    if used.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tx = write.transaction();
+    let goal = goal_key(row);
+    let mut resolved = Vec::with_capacity(used.len());
+    for (idx, item) in used.iter().enumerate() {
+        let task = resolve_task(tx, caller, Some(space), &item.task)
+            .await
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+            .filter(|task| task.space_id == space.id)
+            .ok_or_else(|| {
+                invalid(
+                    format!("used.{idx}.task"),
+                    format!("{} isn't a planned task of {goal}.", item.task),
+                )
+            })?;
+        resolved.push(task.id);
+    }
+    let locked: HashMap<Uuid, space_task::Model> = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_no_key_update(&resolved)
+        .await?
+        .into_iter()
+        .map(|task| (task.id, task))
+        .collect();
+    let result_repo = TaskResultRepository::builder().connection(tx).build();
+    let mut result_ids = Vec::with_capacity(used.len());
+    for (idx, (item, task_id)) in used.iter().zip(resolved).enumerate() {
+        let task = locked.get(&task_id).ok_or(GoalError::NotFound)?;
+        let task_key = format_key(KeyKind::Task, task.number);
+        if task.goal_id != Some(row.id) || task.planner_person_id.is_none() {
+            return Err(invalid(
+                format!("used.{idx}.task"),
+                format!("{task_key} isn't a planned task of {goal}."),
+            ));
+        }
+        if item.version < 1 {
+            return Err(invalid(
+                format!("used.{idx}.version"),
+                format!("{task_key} has no result v{}.", item.version),
+            ));
+        }
+        let result = result_repo
+            .by_task_version(task.id, item.version)
+            .await?
+            .ok_or_else(|| {
+                invalid(
+                    format!("used.{idx}.version"),
+                    format!("{task_key} has no result v{}.", item.version),
+                )
+            })?;
+        result_ids.push(result.id);
+    }
+    Ok(result_ids)
+}
+
+async fn insert_round(
+    write: &Write<'_>,
+    caller: &Caller,
+    (row, pursuit, number): (&space_goal::Model, &space_goal_pursuit::Model, i64),
+    cleaned: CleanedRound,
+    now: DateTime<Utc>,
+) -> Result<space_goal_round::Model, GoalError> {
+    let tx = write.transaction();
+    let round = GoalRoundRepository::builder()
+        .connection(tx)
+        .build()
+        .insert(space_goal_round::ActiveModel {
+            id: Set(primary_key()),
+            tenant_id: Set(row.tenant_id),
+            goal_id: Set(row.id),
+            number: Set(number),
+            pursuit_id: Set(pursuit.id),
+            agent_id: Set(pursuit.agent_id),
+            person_id: Set(require_stored_id(caller.person_id())?),
+            headline: Set(cleaned.headline),
+            created_at: Set(now.fixed_offset()),
+        })
+        .await?;
+    let decisions: Vec<_> = cleaned
+        .decisions
+        .into_iter()
+        .enumerate()
+        .map(|(position, item)| space_goal_round_decision::ActiveModel {
+            round_id: Set(round.id),
+            position: Set(position as i32),
+            tenant_id: Set(row.tenant_id),
+            choice: Set(item.choice),
+            reason: Set(item.reason),
+            alternatives_ruled_out: Set(item.alternatives_ruled_out),
+            dead_ends: Set(item.dead_ends),
+        })
+        .collect();
+    GoalRoundDecisionRepository::builder()
+        .connection(tx)
+        .build()
+        .insert_many(decisions)
+        .await?;
+    let found: Vec<_> = cleaned
+        .found
+        .into_iter()
+        .enumerate()
+        .map(|(position, item)| space_goal_round_found::ActiveModel {
+            round_id: Set(round.id),
+            position: Set(position as i32),
+            tenant_id: Set(row.tenant_id),
+            words: Set(item.words),
+            evidence_link: Set(item.evidence_link),
+        })
+        .collect();
+    GoalRoundFoundRepository::builder()
+        .connection(tx)
+        .build()
+        .insert_many(found)
+        .await?;
+    Ok(round)
+}
+
+async fn record_findings(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (row, pursuit): (&space_goal::Model, &space_goal_pursuit::Model),
+    round_id: Uuid,
+    items: Vec<NewRoundFinding>,
+) -> Result<Vec<space_goal_finding::Model>, GoalError> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let draft = draft(write, row).await?;
+    let identities = GoalCheckRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_goal(row.id)
+        .await?;
+    let mut findings = Vec::with_capacity(items.len());
+    for (idx, item) in items.into_iter().enumerate() {
+        let (number, worded) = check_by_reference(row, &draft, &identities, &item.check, "check")
+            .map_err(|err| round_finding_error(idx, err))?;
+        let finding = record_finding(
+            write,
+            caller,
+            (row, Some(pursuit), WriteOperation::AddRound),
+            (number, worded),
+            (item.finding, Some(round_id)),
+        )
+        .await
+        .map_err(|err| round_finding_error(idx, err))?;
+        findings.push(finding);
+    }
+    Ok(findings)
+}
+
+fn round_finding_error(index: usize, error: GoalError) -> GoalError {
+    match error {
+        GoalError::Validation { field, detail } => GoalError::Validation {
+            field: format!("findings.{index}.{field}"),
+            detail,
+        },
+        other => GoalError::RoundFinding {
+            index,
+            source: Box::new(other),
+        },
+    }
+}
+
+async fn mark_used_results(
+    write: &Write<'_>,
+    agent_id: Uuid,
+    result_ids: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<(), GoalError> {
+    if result_ids.is_empty() {
+        return Ok(());
+    }
+    let repo = TaskResultRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let at = now.fixed_offset();
+    for &id in result_ids {
+        repo.mark_used(id, agent_id, at).await?;
+    }
+    Ok(())
+}
+
+fn record_round_event(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    round: &space_goal_round::Model,
+    (findings, used_results): (&[space_goal_finding::Model], &[Uuid]),
+) {
+    let metadata = BTreeMap::from([
+        ("round_id".into(), json!(round.id)),
+        ("number".into(), json!(round.number)),
+        ("headline".into(), json!(round.headline)),
+        ("findings".into(), json!(findings.len())),
+        ("used".into(), json!(used_results.len())),
+    ]);
+    write.record_metadata(
+        WriteOperation::AddRound,
+        &caller.tenant_id,
+        vec![object_refs("goal", row.id, Some(row.space_id))],
+        metadata,
+    );
+}

@@ -1,4 +1,5 @@
 pub(crate) mod findings;
+pub(crate) mod rounds;
 pub(crate) mod writes;
 
 use axum::extract::State;
@@ -55,6 +56,7 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(writes::release::<S>),
         )
         .route(findings::FINDINGS_ROUTE, post(findings::add::<S>))
+        .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
         .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))
         .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}",

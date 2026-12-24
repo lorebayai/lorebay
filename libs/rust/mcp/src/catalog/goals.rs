@@ -77,3 +77,21 @@ pub(super) fn add_finding() -> (ToolName, Tool) {
         false,
     )
 }
+
+pub(super) fn add_round() -> (ToolName, Tool) {
+    let reading = json!({"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string"}},"required":["value","unit"],"additionalProperties":false});
+    tool(
+        ToolName::AddRound,
+        "Record one round of pursuit on a goal you pursue, by goal_id, with a headline and optional decisions, found facts, check findings (using check_id) and used task results (using task_id and version). Returns outcome done with the round id, number and recorded findings.",
+        json!({
+            "goal_id":{"type":"string"},
+            "headline":{"type":"string","minLength":1,"maxLength":200},
+            "decisions":{"type":"array","items":{"type":"object","properties":{"choice":{"type":"string"},"reason":{"type":"string"},"alternatives_ruled_out":{"type":"string"},"dead_ends":{"type":"string"}},"required":["choice"],"additionalProperties":false}},
+            "found":{"type":"array","items":{"type":"object","properties":{"words":{"type":"string"},"evidence_link":{"type":"string"}},"required":["words"],"additionalProperties":false}},
+            "findings":{"type":"array","items":{"type":"object","properties":{"check_id":{"type":"string"},"verdict":{"type":"string","enum":["pass","fail"]},"reading":reading,"evidence":{"type":"string"},"wording_version":{"type":"integer","minimum":1}},"required":["check_id"],"additionalProperties":false}},
+            "used":{"type":"array","items":{"type":"object","properties":{"task_id":{"type":"string"},"version":{"type":"integer","minimum":1}},"required":["task_id","version"],"additionalProperties":false}}
+        }),
+        &["goal_id", "headline"],
+        false,
+    )
+}

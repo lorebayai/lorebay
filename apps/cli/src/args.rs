@@ -204,6 +204,8 @@ pub(crate) enum GoalCommand {
     },
     /// Reopen a dropped or achieved goal.
     Reopen(GoalReference),
+    /// Record one pursuit round on a goal.
+    Round(GoalRound),
     /// Set a goal with its checks and deadline.
     Set(GoalSet),
     /// Read a goal at its current or selected terms version.
@@ -274,6 +276,21 @@ pub(crate) struct GoalChange {
     pub evidence: Vec<String>,
     #[arg(long, help = "Check key or ID to remove; repeat for more checks")]
     pub remove: Vec<String>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalRound {
+    #[command(flatten)]
+    pub target: GoalReference,
+    #[arg(long, help = "One-line summary of what this round did")]
+    pub headline: String,
+    #[arg(
+        long,
+        value_name = "PATH|-",
+        help = "JSON file with decisions, found, findings and used, or - for stdin"
+    )]
+    pub body_file: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]

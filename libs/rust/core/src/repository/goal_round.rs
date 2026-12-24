@@ -1,0 +1,40 @@
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::entity::space_goal_round::{ActiveModel, Column, Entity, Model};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalRoundRepository<'a, C> {
+    pub connection: &'a C,
+}
+
+impl<C: ConnectionTrait> GoalRoundRepository<'_, C> {
+    pub async fn insert(&self, row: ActiveModel) -> Result<Model, DbErr> {
+        row.insert(self.connection).await
+    }
+
+    pub async fn by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
+    pub async fn latest_number(&self, goal: Uuid) -> Result<i64, DbErr> {
+        Ok(Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .order_by_desc(Column::Number)
+            .one(self.connection)
+            .await?
+            .map_or(0, |row| row.number))
+    }
+
+    pub async fn latest_for_pursuit(&self, pursuit: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::PursuitId.eq(pursuit))
+            .order_by_desc(Column::Number)
+            .one(self.connection)
+            .await
+    }
+}

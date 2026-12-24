@@ -29,8 +29,8 @@ use crate::repository::{
     MemberRepository, PersonRequestRepository, TaskResultRepository, TaskVerdictRepository,
 };
 use crate::{
-    CallTarget, Caller, EventKind, LibrarySettings, LibraryState, RequestWordClass, TargetKind,
-    Write, WriteOperation, lock_tenant_for_write,
+    AgentIdentity, CallTarget, Caller, EventKind, LibrarySettings, LibraryState, RequestWordClass,
+    TargetKind, Write, WriteOperation, lock_tenant_for_write,
 };
 
 pub const TASK_REVIEW_ASKED: EventKind = EventKind {
@@ -345,6 +345,7 @@ pub(super) struct TaskReviewContext<'a> {
     pub open_result: Option<space_person_request::Model>,
     pub latest_verdict: Option<&'a space_task_verdict::Model>,
     pub last_accepted_version: Option<i64>,
+    pub used_by: Option<&'a str>,
     pub space_name: Option<&'a str>,
     pub settings: &'a LibrarySettings,
 }
@@ -357,6 +358,27 @@ pub(super) fn unreviewed_to_review_words(version: i64, last_accepted: Option<i64
     } else {
         format!("v{version} to review")
     }
+}
+
+pub(super) fn append_used_by(words: String, used_by: Option<&str>) -> String {
+    match used_by {
+        Some(agent) => format!("{words} · used by {agent}"),
+        None => words,
+    }
+}
+
+pub(super) fn used_by_name(
+    used_by_agent_id: Option<Uuid>,
+    names: &HashMap<String, String>,
+) -> Result<Option<&str>, DbErr> {
+    used_by_agent_id
+        .map(|id| {
+            names
+                .get(&id.to_string())
+                .map(String::as_str)
+                .ok_or_else(|| DbErr::Type("Missing used_by agent display name".into()))
+        })
+        .transpose()
 }
 
 pub(super) fn apply_task_review(
@@ -375,9 +397,23 @@ pub(super) fn apply_task_review(
         .unwrap_or(TaskReviewState::Unreviewed);
     task.review = Some(state);
     task.review_revision = Some(context.latest_verdict.map_or(0, |verdict| verdict.sequence));
+    task.used_by = match (
+        context.result_row.and_then(|row| row.used_by_agent_id),
+        context.used_by,
+    ) {
+        (Some(id), Some(name)) => Some(AgentIdentity {
+            id: id.to_string(),
+            name: name.to_owned(),
+        }),
+        (Some(_), None) => return Err(DbErr::Type("Missing used_by agent display name".into())),
+        (None, _) => None,
+    };
     match state {
         TaskReviewState::Accepted | TaskReviewState::Declined => {
-            task.review_words = Some(state.group_words().to_owned());
+            task.review_words = Some(append_used_by(
+                state.group_words().to_owned(),
+                context.used_by,
+            ));
             task.review_reason = None;
             task.review_request = None;
         }
@@ -385,26 +421,18 @@ pub(super) fn apply_task_review(
             if grouped {
                 task.group = Some(super::TaskGroup::Returned);
             }
-            task.review_words = Some(state.group_words().to_owned());
+            task.review_words = Some(append_used_by(
+                state.group_words().to_owned(),
+                context.used_by,
+            ));
             task.review_reason = context
                 .latest_verdict
                 .and_then(|verdict| verdict.reason.clone());
             task.review_request = None;
         }
         TaskReviewState::Unreviewed => {
-            let no_reviewer_yet = context.result_row.is_some_and(|row| row.no_reviewer_yet);
-            apply_unreviewed_review(
-                task,
-                (
-                    context.open_result,
-                    no_reviewer_yet,
-                    context.last_accepted_version,
-                    context.space_name,
-                    context.settings,
-                ),
-                names,
-                grouped,
-            )?;
+            let open_result = context.open_result.clone();
+            apply_unreviewed_review(task, open_result, &context, names, grouped)?;
         }
     }
     Ok(())
@@ -412,23 +440,25 @@ pub(super) fn apply_task_review(
 
 fn apply_unreviewed_review(
     task: &mut Task,
-    (open_result, no_reviewer_yet, last_accepted, space_name, settings): (
-        Option<space_person_request::Model>,
-        bool,
-        Option<i64>,
-        Option<&str>,
-        &LibrarySettings,
-    ),
+    open_result: Option<space_person_request::Model>,
+    context: &TaskReviewContext<'_>,
     names: &HashMap<String, String>,
     grouped: bool,
 ) -> Result<(), DbErr> {
+    let no_reviewer_yet = context.result_row.is_some_and(|row| row.no_reviewer_yet);
+    let (last_accepted, used_by, space_name, settings) = (
+        context.last_accepted_version,
+        context.used_by,
+        context.space_name,
+        context.settings,
+    );
     if let Some(request) = open_result {
         if grouped {
             task.group = Some(super::TaskGroup::ToReview);
         }
-        task.review_words = Some(unreviewed_to_review_words(
-            task.result_version,
-            last_accepted,
+        task.review_words = Some(append_used_by(
+            unreviewed_to_review_words(task.result_version, last_accepted),
+            used_by,
         ));
         task.review_reason = None;
         task.review_request = Some(super::tasks::waiting_request_record(
@@ -437,7 +467,7 @@ fn apply_unreviewed_review(
     } else if no_reviewer_yet {
         let space = space_name
             .ok_or_else(|| DbErr::Type("Missing space name for No reviewer yet".into()))?;
-        task.review_words = Some("No reviewer yet".to_owned());
+        task.review_words = Some(append_used_by("No reviewer yet".to_owned(), used_by));
         task.review_reason = Some(no_reviewer_yet_reason(&task.person, space));
         task.review_request = None;
     } else if let Some(planner) = task
@@ -445,11 +475,17 @@ fn apply_unreviewed_review(
         .as_deref()
         .or(task.planner.as_deref())
     {
-        task.review_words = Some(format!("for {planner}"));
+        task.review_words = Some(used_by.map_or_else(
+            || format!("for {planner}"),
+            |agent| format!("used by {agent}"),
+        ));
         task.review_reason = None;
         task.review_request = None;
     } else {
-        task.review_words = Some(format!("Delivered to {}", task.person));
+        task.review_words = Some(append_used_by(
+            format!("Delivered to {}", task.person),
+            used_by,
+        ));
         task.review_reason = None;
         task.review_request = None;
     }

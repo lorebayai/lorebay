@@ -46,6 +46,14 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
             .await
     }
 
+    pub async fn for_round(&self, round: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::RoundId.eq(round))
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     /// The standing of each check of the given goal terms, in check order.
     pub async fn states_at(&self, pairs: &[(Uuid, i64)]) -> Result<Vec<CheckStanding>, DbErr> {
         if pairs.is_empty() {

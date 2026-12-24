@@ -18,13 +18,30 @@ impl MigrationTrait for Migration {
         manager.create_table(term_check()).await?;
         manager.create_table(pursuit()).await?;
         create_pursuit_indexes(manager).await?;
+        manager.create_table(round()).await?;
+        manager.create_table(round_decision()).await?;
+        manager.create_table(round_found()).await?;
         manager.create_table(finding()).await?;
         manager.create_table(verifier()).await?;
+        manager
+            .create_index(index(
+                "space_goal_round_pursuit_id_number_idx",
+                SpaceGoalRound::Table,
+                [SpaceGoalRound::PursuitId, SpaceGoalRound::Number],
+            ))
+            .await?;
         manager
             .create_index(index(
                 "space_goal_finding_goal_id_idx",
                 SpaceGoalFinding::Table,
                 [SpaceGoalFinding::GoalId],
+            ))
+            .await?;
+        manager
+            .create_index(index(
+                "space_goal_finding_round_id_idx",
+                SpaceGoalFinding::Table,
+                [SpaceGoalFinding::RoundId],
             ))
             .await?;
         manager
@@ -342,6 +359,13 @@ fn pursuit() -> TableCreateStatement {
 fn pursuit_constraints(table: &mut TableCreateStatement) {
     use SpaceGoalPursuit::*;
     table
+        .index(
+            Index::create()
+                .name("space_goal_pursuit_tenant_id_id_key")
+                .unique()
+                .col(TenantId)
+                .col(Id),
+        )
         .foreign_key(&mut composite_fk(
             "space_goal_pursuit_tenant_id_space_id_goal_id_fkey",
             SpaceGoalPursuit::Table,
@@ -422,6 +446,146 @@ async fn create_pursuit_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr
         .await
 }
 
+fn round() -> TableCreateStatement {
+    use SpaceGoalRound::*;
+    TableBuilder::create()
+        .table(Table)
+        .col(uuid(Id).primary_key())
+        .col(uuid(TenantId))
+        .col(uuid(GoalId))
+        .col(big_integer(Number))
+        .col(uuid(PursuitId))
+        .col(uuid(AgentId))
+        .col(uuid(PersonId))
+        .col(text(Headline))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .index(
+            Index::create()
+                .name("space_goal_round_goal_id_number_key")
+                .unique()
+                .col(GoalId)
+                .col(Number),
+        )
+        .index(
+            Index::create()
+                .name("space_goal_round_tenant_id_id_key")
+                .unique()
+                .col(TenantId)
+                .col(Id),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_round_tenant_id_goal_id_fkey",
+            SpaceGoalRound::Table,
+            (TenantId, GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_round_tenant_id_pursuit_id_fkey",
+            SpaceGoalRound::Table,
+            (TenantId, PursuitId),
+            SpaceGoalPursuit::Table,
+            (SpaceGoalPursuit::TenantId, SpaceGoalPursuit::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_round_tenant_id_person_id_fkey",
+            SpaceGoalRound::Table,
+            (TenantId, PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .check(("space_goal_round_number_check", Expr::col(Number).gte(1)))
+        .check((
+            "space_goal_round_headline_check",
+            length(Headline).between(1, LINE_CEILING),
+        ))
+        .to_owned()
+}
+
+fn round_decision() -> TableCreateStatement {
+    use SpaceGoalRoundDecision::*;
+    TableBuilder::create()
+        .table(Table)
+        .col(uuid(RoundId))
+        .col(integer(Position))
+        .col(uuid(TenantId))
+        .col(text(Choice))
+        .col(text_null(Reason))
+        .col(text_null(AlternativesRuledOut))
+        .col(text_null(DeadEnds))
+        .primary_key(
+            Index::create()
+                .name("space_goal_round_decision_pkey")
+                .col(RoundId)
+                .col(Position),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_round_decision_tenant_id_round_id_fkey",
+            SpaceGoalRoundDecision::Table,
+            (TenantId, RoundId),
+            SpaceGoalRound::Table,
+            (SpaceGoalRound::TenantId, SpaceGoalRound::Id),
+        ))
+        .check((
+            "space_goal_round_decision_position_check",
+            Expr::col(Position).gte(0),
+        ))
+        .check((
+            "space_goal_round_decision_choice_check",
+            length(Choice).between(1, TEXT_CEILING),
+        ))
+        .check((
+            "space_goal_round_decision_reason_check",
+            length(Reason).between(1, TEXT_CEILING),
+        ))
+        .check((
+            "space_goal_round_decision_alternatives_ruled_out_check",
+            length(AlternativesRuledOut).between(1, TEXT_CEILING),
+        ))
+        .check((
+            "space_goal_round_decision_dead_ends_check",
+            length(DeadEnds).between(1, TEXT_CEILING),
+        ))
+        .to_owned()
+}
+
+fn round_found() -> TableCreateStatement {
+    use SpaceGoalRoundFound::*;
+    TableBuilder::create()
+        .table(Table)
+        .col(uuid(RoundId))
+        .col(integer(Position))
+        .col(uuid(TenantId))
+        .col(text(Words))
+        .col(text_null(EvidenceLink))
+        .primary_key(
+            Index::create()
+                .name("space_goal_round_found_pkey")
+                .col(RoundId)
+                .col(Position),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_round_found_tenant_id_round_id_fkey",
+            SpaceGoalRoundFound::Table,
+            (TenantId, RoundId),
+            SpaceGoalRound::Table,
+            (SpaceGoalRound::TenantId, SpaceGoalRound::Id),
+        ))
+        .check((
+            "space_goal_round_found_position_check",
+            Expr::col(Position).gte(0),
+        ))
+        .check((
+            "space_goal_round_found_words_check",
+            length(Words).between(1, TEXT_CEILING),
+        ))
+        .check((
+            "space_goal_round_found_evidence_link_check",
+            byte_length(EvidenceLink).between(1, LINK_CEILING),
+        ))
+        .to_owned()
+}
+
 fn finding() -> TableCreateStatement {
     use SpaceGoalFinding::*;
     let mut table = TableBuilder::create()
@@ -446,6 +610,7 @@ fn finding() -> TableCreateStatement {
         .col(uuid_null(StateFindingId))
         .col(big_integer(Failures))
         .col(timestamp_with_time_zone_null(FailingSince))
+        .col(uuid_null(RoundId))
         .col(timestamp_with_time_zone(CreatedAt))
         .to_owned();
     finding_constraints(&mut table);
@@ -483,6 +648,13 @@ fn finding_constraints(table: &mut TableCreateStatement) {
             (TenantId, PersonId),
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_finding_tenant_id_round_id_fkey",
+            SpaceGoalFinding::Table,
+            (TenantId, RoundId),
+            SpaceGoalRound::Table,
+            (SpaceGoalRound::TenantId, SpaceGoalRound::Id),
         ));
 }
 

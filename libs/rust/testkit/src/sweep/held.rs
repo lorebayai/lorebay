@@ -244,6 +244,7 @@ async fn refused_mcp(
         ("join_space", "JoinSpace"),
         ("change_task", "ChangeTask"),
         ("add_finding", "AddFinding"),
+        ("add_round", "AddRound"),
         ("join_goal", "JoinGoal"),
         ("pursue_goal", "PursueGoal"),
         ("release_goal", "ReleaseGoal"),

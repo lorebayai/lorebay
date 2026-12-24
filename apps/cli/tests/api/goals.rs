@@ -1,7 +1,9 @@
 use reqwest::Method;
 use serde_json::{Value, json};
+use std::fs;
 use std::process::Output;
 
+use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use crate::helpers::{
     SECOND_USERNAME, Server, assert_json_error, assert_success, body, create, knowledge_context,
     list_items, space_path, task_context,
@@ -790,4 +792,66 @@ async fn post_task(server: &Server, space: &str, token: Option<&str>, body: Valu
             token,
         )
         .await
+}
+
+#[tokio::test]
+async fn goal_round_records_from_the_terminal_and_prints_doing_now() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    assert_success(&set(&server, &space, &["--check", "The export opens"]).await);
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let choice = (Some(agent_id.as_str()), Some(space.as_str()));
+    let env = agent_shell(&server, Some(&tokens), choice, "r1").await;
+    assert_success(&run_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+
+    let file = server.directory.path().join("round.json");
+    let payload = json!({
+        "decisions": [{"choice": "Ship launch email"}],
+        "found": [{"words": "Staging passed"}],
+        "findings": [{"check": "C-1", "verdict": "pass", "evidence": "https://ci.example.com/1"}]
+    });
+    fs::write(&file, payload.to_string()).unwrap();
+    let args = [
+        "goal",
+        "round",
+        "G-1",
+        "--headline",
+        "Drafting launch email",
+    ];
+    let file_flag = ["--body-file", file.to_str().unwrap()];
+    let r1 = run_shell(&server, &env, &[&args[..], &file_flag[..]].concat()).await;
+    assert_success(&r1);
+    let out1 = String::from_utf8_lossy(&r1.stdout);
+    assert!(out1.contains("Round 1"), "{out1}");
+    assert!(out1.contains("Harbor says C-1 passes"), "{out1}");
+
+    let r2_args = [
+        "goal",
+        "round",
+        "G-1",
+        "--headline",
+        "Second pass",
+        "--json",
+    ];
+    let r2 = run_shell(&server, &env, &r2_args).await;
+    assert_success(&r2);
+    assert_eq!(body(&r2)["number"], 2);
+    assert_cli_doing_now(&server, &space).await;
+}
+
+async fn assert_cli_doing_now(server: &Server, space: &str) {
+    let shown = server.run(&["goal", "show", "G-1", "--space", space]).await;
+    assert_success(&shown);
+    let shown_text = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        shown_text.contains("Doing now: Second pass (just now)"),
+        "{shown_text}"
+    );
+    let web_goal = get(server, &format!("{}/goals/G-1", space_path(space))).await;
+    let shown_json = server
+        .run(&["goal", "show", "G-1", "--space", space, "--json"])
+        .await;
+    assert_success(&shown_json);
+    assert_eq!(body(&shown_json)["doing_now"], web_goal["doing_now"]);
 }

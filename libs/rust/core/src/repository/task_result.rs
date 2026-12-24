@@ -95,6 +95,23 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn mark_used(
+        &self,
+        id: Uuid,
+        agent_id: Uuid,
+        at: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::UsedByAgentId, Expr::value(agent_id))
+            .col_expr(Column::UsedAt, Expr::value(at))
+            .col_expr(Column::UpdatedAt, Expr::value(at))
+            .filter(Column::Id.eq(id))
+            .filter(Column::UsedByAgentId.is_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn latest_for_tasks(&self, task_ids: &[Uuid]) -> Result<HashMap<Uuid, Model>, DbErr> {
         if task_ids.is_empty() {
             return Ok(HashMap::new());

@@ -16,6 +16,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::AskQuestion
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddFinding
+        | WriteOperation::AddRound
         | WriteOperation::JoinGoal
         | WriteOperation::CancelTask
         | WriteOperation::ChangeTask

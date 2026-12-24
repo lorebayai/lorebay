@@ -1,0 +1,523 @@
+use lorebay_core::{
+    Caller, CreatedTask, DecisionInput, GoalCheckKind, GoalDirection, GoalError, GoalHealthValue,
+    GoalRead, GoalVerdict, LibraryState, NewFinding, NewGoalCheck, NewGoalReading, NewGoalTarget,
+    NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, NewTask, PageOptions, RecordedRound,
+    ReviewTaskInput, ReviewerRef, SpaceRole, TaskEnding, TaskFinishInput, TaskResultDraft,
+    TaskResultInput, add_round, claim_task, create_task, finish_task, get_goal, plan_task,
+    read_person_request, read_task, read_task_results, review_task, set_goal,
+};
+
+use super::findings::{Team, pass_fail, start, team};
+use super::pursuit::{assert_refused, at, drop_key, pursue, release};
+use super::{databases, input, member};
+use crate::helpers::{Fixture, SPACE, TestCallerResolver, org_member, target, title};
+
+const EVIDENCE: &str = "https://ci.example.com/runs/4821";
+
+async fn read(state: &LibraryState, caller: &Caller, key: &str) -> GoalRead {
+    get_goal(state, caller, SPACE, key, None).await.unwrap()
+}
+
+fn round_input(headline: &str) -> NewRound {
+    NewRound {
+        headline: headline.to_owned(),
+        ..NewRound::default()
+    }
+}
+
+async fn send_round(
+    state: &LibraryState,
+    caller: &Caller,
+    goal: &str,
+    round: NewRound,
+) -> Result<RecordedRound, GoalError> {
+    state
+        .run_write(async |write| add_round(write, caller, at(goal), round.clone()).await)
+        .await
+}
+
+#[tokio::test]
+async fn round_answers_its_number_and_get_goal_gives_doing_now_headline_and_age() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Launch email sent")]).await;
+        assert!(read(&t.state, &t.sam, "G-1").await.doing_now.is_none());
+        let first = send_round(&t.state, &t.quill, "G-1", round_input("Drafting email"))
+            .await
+            .unwrap();
+        assert_eq!(first.number, 1);
+        let doing = read(&t.state, &t.sam, "G-1").await.doing_now.unwrap();
+        assert_eq!(doing.headline, "Drafting email");
+        assert_eq!(doing.age, "just now");
+
+        t.clock.advance(75 * 60);
+        let line = "Drafting launch email v2 with Legal's notes";
+        let second = send_round(&t.state, &t.quill, "G-1", round_input(line))
+            .await
+            .unwrap();
+        assert_eq!(second.number, 2);
+        t.clock.advance(25 * 60);
+        let doing = read(&t.state, &t.sam, "G-1").await.doing_now.unwrap();
+        assert_eq!(doing.headline, line);
+        assert_eq!(doing.age, "25 min ago");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn doing_now_is_null_after_release_and_stays_null_until_new_pursuer_round() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Launch email sent")]).await;
+        let ledger = f.agent_named(&t.ana, "Ledger").await;
+        send_round(&t.state, &t.quill, "G-1", round_input("Quill's step"))
+            .await
+            .unwrap();
+        assert!(read(&t.state, &t.sam, "G-1").await.doing_now.is_some());
+
+        release(&t.state, &t.quill, "G-1", "Done for now")
+            .await
+            .unwrap();
+        assert!(read(&t.state, &t.sam, "G-1").await.doing_now.is_none());
+
+        pursue(&t.state, &ledger, "G-1").await.unwrap();
+        assert!(read(&t.state, &t.sam, "G-1").await.doing_now.is_none());
+
+        let next = send_round(&t.state, &ledger, "G-1", round_input("Ledger's step"))
+            .await
+            .unwrap();
+        assert_eq!(next.number, 2);
+        let doing = read(&t.state, &t.sam, "G-1").await.doing_now.unwrap();
+        assert_eq!(doing.headline, "Ledger's step");
+    })
+    .await;
+}
+
+fn target_check(wording: &str) -> NewGoalCheck {
+    NewGoalCheck {
+        wording: Some(wording.to_owned()),
+        evidence_needed: None,
+        kind: Some(GoalCheckKind::Target),
+        target: Some(NewGoalTarget {
+            name: "Load time".into(),
+            unit: "ms".into(),
+            direction: GoalDirection::AtMost,
+            baseline: 180.0,
+            baseline_unit: Some("ms".into()),
+            target: 120.0,
+        }),
+        decider: None,
+    }
+}
+
+#[tokio::test]
+async fn round_findings_set_check_states_and_health_atomically() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(
+            f,
+            &t,
+            vec![pass_fail("Email sent"), target_check("Latency")],
+        )
+        .await;
+        let round = NewRound {
+            headline: "Initial sweep".into(),
+            findings: vec![
+                NewRoundFinding {
+                    check: "C-1".into(),
+                    finding: NewFinding {
+                        verdict: Some(GoalVerdict::Pass),
+                        evidence: Some(EVIDENCE.into()),
+                        ..NewFinding::default()
+                    },
+                },
+                NewRoundFinding {
+                    check: "C-2".into(),
+                    finding: NewFinding {
+                        reading: Some(NewGoalReading {
+                            value: Some(150.0),
+                            unit: Some("ms".into()),
+                        }),
+                        ..NewFinding::default()
+                    },
+                },
+            ],
+            ..NewRound::default()
+        };
+        let recorded = send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
+        assert_eq!((recorded.number, recorded.findings.len()), (1, 2));
+        let goal = read(&t.state, &t.sam, "G-1").await;
+        assert_eq!(goal.goal.health.health, Some(GoalHealthValue::OffTrack));
+        assert_finding_rollback(&t).await;
+    })
+    .await;
+}
+
+async fn assert_finding_rollback(t: &Team) {
+    let valid_first = NewRoundFinding {
+        check: "C-1".into(),
+        finding: NewFinding {
+            verdict: Some(GoalVerdict::Pass),
+            evidence: Some(EVIDENCE.into()),
+            ..NewFinding::default()
+        },
+    };
+    let bad = NewRound {
+        headline: "Bad round".into(),
+        findings: vec![
+            valid_first.clone(),
+            NewRoundFinding {
+                check: "C-9".into(),
+                ..NewRoundFinding::default()
+            },
+        ],
+        ..NewRound::default()
+    };
+    let err = send_round(&t.state, &t.quill, "G-1", bad)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, GoalError::Validation { ref field, ref detail } if field == "findings.1.check" && detail == "G-1 has no C-9."),
+        "{err:?}"
+    );
+    let wrong_unit = NewRound {
+        headline: "Wrong unit".into(),
+        findings: vec![
+            valid_first,
+            NewRoundFinding {
+                check: "C-2".into(),
+                finding: NewFinding {
+                    reading: Some(NewGoalReading {
+                        value: Some(1.0),
+                        unit: Some("s".into()),
+                    }),
+                    ..NewFinding::default()
+                },
+            },
+        ],
+        ..NewRound::default()
+    };
+    let err = send_round(&t.state, &t.quill, "G-1", wrong_unit)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, GoalError::RoundFinding { index: 1, .. }),
+        "{err:?}"
+    );
+    let goal = read(&t.state, &t.sam, "G-1").await;
+    assert_eq!(goal.doing_now.unwrap().headline, "Initial sweep");
+    assert_eq!(goal.goal.terms.checks[0].findings.len(), 1);
+    let next = send_round(&t.state, &t.quill, "G-1", round_input("After error"))
+        .await
+        .unwrap();
+    assert_eq!(next.number, 2);
+}
+
+#[tokio::test]
+async fn add_round_refuses_invalid_callers_goals_and_limits() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Launch email sent")]).await;
+        assert_round_refusals(f, &t).await;
+    })
+    .await;
+}
+
+async fn assert_round_refusals(f: &Fixture, t: &Team) {
+    let other_agent = f.agent_named(&t.ana, "Ledger").await;
+    let viewer = member(f, "vic", SpaceRole::Viewer).await;
+    let (outsider, _) = org_member(
+        &f.state,
+        &TestCallerResolver::default(),
+        &f.person,
+        "out",
+        &[],
+    )
+    .await;
+    t.state
+        .run_write(async |write| set_goal(write, &f.person, SPACE, input()).await)
+        .await
+        .unwrap();
+    drop_key(&t.state, &f.person, "G-2").await;
+
+    for (label, caller, goal, round, check) in refusal_cases(t, &other_agent, &viewer, &outsider) {
+        let result = send_round(&t.state, caller, goal, round).await;
+        match check {
+            "not_pursuer" => {
+                assert!(
+                    matches!(result, Err(GoalError::NotPursuer(_))),
+                    "{label}: {result:?}"
+                );
+            }
+            "state_invalid" => {
+                assert!(
+                    matches!(result, Err(GoalError::StateInvalid(_))),
+                    "{label}: {result:?}"
+                );
+            }
+            "role" => assert_refused(result, "access.role_not_allowed", ""),
+            "not_found" => assert_refused(result, "not_found.generic", ""),
+            expected => assert!(
+                matches!(&result, Err(GoalError::Validation { field, .. }) if field == expected),
+                "{label}: expected {expected}, got {result:?}"
+            ),
+        }
+    }
+    release(&t.state, &t.quill, "G-1", "Pause").await.unwrap();
+    let nobody = send_round(&t.state, &t.quill, "G-1", round_input("Hi"))
+        .await
+        .unwrap_err();
+    assert!(matches!(nobody, GoalError::NotPursuer(_)), "{nobody:?}");
+}
+
+fn refusal_cases<'a>(
+    t: &'a Team,
+    other_agent: &'a Caller,
+    viewer: &'a Caller,
+    outsider: &'a Caller,
+) -> Vec<(
+    &'static str,
+    &'a Caller,
+    &'static str,
+    NewRound,
+    &'static str,
+)> {
+    let too_long_round = NewRound {
+        headline: "Step".into(),
+        decisions: vec![
+            DecisionInput::builder()
+                .choice("Ship")
+                .reason(Some("x".repeat(20_000)))
+                .build(),
+        ],
+        ..NewRound::default()
+    };
+    let too_long_link = NewRound {
+        headline: "Step".into(),
+        found: vec![NewRoundFound {
+            words: "Link".into(),
+            evidence_link: Some(format!("https://example.com/{}", "a".repeat(2040))),
+        }],
+        ..NewRound::default()
+    };
+    vec![
+        (
+            "other agent",
+            other_agent,
+            "G-1",
+            round_input("Hi"),
+            "not_pursuer",
+        ),
+        ("person", &t.sam, "G-1", round_input("Hi"), "not_pursuer"),
+        (
+            "no headline",
+            &t.quill,
+            "G-1",
+            round_input("   "),
+            "headline",
+        ),
+        (
+            "headline > 200",
+            &t.quill,
+            "G-1",
+            round_input(&"h".repeat(201)),
+            "headline",
+        ),
+        (
+            "link > 2048",
+            &t.quill,
+            "G-1",
+            too_long_link,
+            "found.0.evidence_link",
+        ),
+        ("round > 20k", &t.quill, "G-1", too_long_round, "round"),
+        (
+            "dropped goal",
+            &t.quill,
+            "G-2",
+            round_input("Hi"),
+            "state_invalid",
+        ),
+        ("viewer", viewer, "G-1", round_input("Hi"), "role"),
+        ("outsider", outsider, "G-1", round_input("Hi"), "not_found"),
+    ]
+}
+
+async fn goal_parent(state: &LibraryState, caller: &Caller, name: &str) -> CreatedTask {
+    let mut item = NewTask::builder().title(title(name)).build();
+    item.goal = Some("G-1".to_owned());
+    state
+        .run_write(async |write| create_task(write, caller, SPACE, item).await)
+        .await
+        .unwrap()
+}
+
+async fn finish_planned_task(
+    state: &LibraryState,
+    planner: &Caller,
+    parent: &CreatedTask,
+    name: &str,
+) -> CreatedTask {
+    let item = NewTask::builder().title(title(name)).build();
+    let created = state
+        .run_write(async |write| {
+            plan_task(write, planner, SPACE, parent.task_id.expose(), item).await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| claim_task(write, planner, target(&created)).await)
+        .await
+        .unwrap();
+    let result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some(format!("{name} done")))
+            .build(),
+    )
+    .unwrap();
+    let finish = TaskFinishInput::builder()
+        .ending(TaskEnding::Done)
+        .result(Some(result))
+        .build();
+    state
+        .run_write(async |write| finish_task(write, planner, target(&created), finish).await)
+        .await
+        .unwrap();
+    created
+}
+
+#[tokio::test]
+async fn used_results_show_used_by_agent_and_keep_review_request_open() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Launch email sent")]).await;
+        let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
+        let plain = finish_planned_task(&t.state, &t.quill, &parent, "Plain step").await;
+        let req_task = finish_planned_task(&t.state, &t.quill, &parent, "Reviewed step").await;
+        let rev = ReviewTaskInput::builder()
+            .reviewer(ReviewerRef::Id(t.ana.person_id().to_owned()))
+            .build();
+        let asked = t
+            .state
+            .run_write(async |write| review_task(write, &t.sam, target(&req_task), rev).await)
+            .await
+            .unwrap();
+        let plain_before = read_task(&t.state, &t.sam, SPACE, &plain.key, None)
+            .await
+            .unwrap();
+        assert_eq!(plain_before.task.review_words.as_deref(), Some("for Quill"));
+
+        let round = NewRound {
+            headline: "Used outputs".into(),
+            used: vec![
+                NewRoundUsed {
+                    task: plain.key.clone(),
+                    version: 1,
+                },
+                NewRoundUsed {
+                    task: req_task.key.clone(),
+                    version: 1,
+                },
+            ],
+            ..NewRound::default()
+        };
+        send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
+        let req_key = asked.request.unwrap().details.key.unwrap();
+        assert_used_task_views(&t, &plain.key, &req_task.key, &req_key).await;
+    })
+    .await;
+}
+
+async fn assert_used_task_views(t: &Team, plain_key: &str, req_key: &str, req_ref: &str) {
+    let plain_after = read_task(&t.state, &t.sam, SPACE, plain_key, None)
+        .await
+        .unwrap();
+    let req_after = read_task(&t.state, &t.sam, SPACE, req_key, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        plain_after.task.review_words.as_deref(),
+        Some("used by Quill")
+    );
+    assert_eq!(
+        req_after.task.review_words.as_deref(),
+        Some("to review · used by Quill")
+    );
+    assert_eq!(plain_after.task.used_by.unwrap().name, "Quill");
+    assert!(req_after.task.review_request.is_some());
+
+    let goal = read(&t.state, &t.sam, "G-1").await;
+    let words: Vec<_> = goal
+        .work
+        .results
+        .iter()
+        .map(|r| (r.key.as_str(), r.review.as_str()))
+        .collect();
+    assert!(words.contains(&(plain_key, "used by Quill")), "{words:?}");
+    assert!(
+        words.contains(&(req_key, "to review · used by Quill")),
+        "{words:?}"
+    );
+
+    let versions = read_task_results(
+        &t.state,
+        &t.sam,
+        SPACE,
+        req_key,
+        PageOptions::new(None, None).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(versions.items[0].used_by.as_ref().unwrap().name, "Quill");
+    let open_req = read_person_request(&t.state, &t.ana, SPACE, req_ref)
+        .await
+        .unwrap();
+    assert!(open_req.decided_at.is_none());
+}
+
+#[tokio::test]
+async fn used_refuses_version_zero_missing_version_and_non_planned_task_without_recording_round() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Launch email sent")]).await;
+        let parent = goal_parent(&t.state, &t.quill, "Parent").await;
+        let planned = finish_planned_task(&t.state, &t.quill, &parent, "Planned").await;
+        let standalone = f
+            .state
+            .run_write(async |write| {
+                let mut item = NewTask::builder().title(title("Standalone")).build();
+                item.goal = Some("G-1".into());
+                create_task(write, &t.quill, SPACE, item).await
+            })
+            .await
+            .unwrap();
+
+        for (task, version, expected_field) in [
+            (planned.key.as_str(), 0, "used.0.version"),
+            (planned.key.as_str(), 3, "used.0.version"),
+            (standalone.key.as_str(), 1, "used.0.task"),
+        ] {
+            let round = NewRound {
+                headline: "Should fail".into(),
+                used: vec![NewRoundUsed {
+                    task: task.to_owned(),
+                    version,
+                }],
+                ..NewRound::default()
+            };
+            let err = send_round(&t.state, &t.quill, "G-1", round)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, GoalError::Validation { ref field, .. } if field == expected_field),
+                "{err:?}"
+            );
+        }
+        assert!(read(&t.state, &t.sam, "G-1").await.doing_now.is_none());
+        let ok = send_round(&t.state, &t.quill, "G-1", round_input("Clean round"))
+            .await
+            .unwrap();
+        assert_eq!(ok.number, 1);
+    })
+    .await;
+}

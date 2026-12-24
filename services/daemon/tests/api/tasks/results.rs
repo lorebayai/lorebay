@@ -263,6 +263,7 @@ fn assert_result_history(history: &Value, finished: &Value) {
                 "review": "unreviewed",
                 "review_words": "Delivered to alice",
                 "review_revision": 0,
+                "used_by": null,
                 "verdicts": []
             }
         ])

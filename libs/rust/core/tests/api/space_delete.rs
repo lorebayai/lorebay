@@ -5,13 +5,14 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentIdentity, AgentListFactsRequest, AgentStorage, Caller, ChangeConsumer,
-    Entitlements, Event, EventLog, EventWake, GoalChanges, GoalDrop, GoalVerdict, LibraryState,
-    LinkAddress, NewAgentFileLink, NewFinding, NewKnowledgeEntry, NewSpace, NewTask,
-    PersonRequestRevision, PersonStorage, PursuitTarget, SPACE_DELETED, Space, SpaceAccessError,
-    SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, StorageTotals, TaskAccessError,
-    TaskError, TaskTarget, add_finding, archive_space, change_goal, change_space,
-    change_space_template, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
-    decide_agent_join, delete_space, drop_goal, get_personal_context, join_goal, link_agent_file,
+    DecisionInput, Entitlements, Event, EventLog, EventWake, GoalChanges, GoalDrop, GoalVerdict,
+    LibraryState, LinkAddress, NewAgentFileLink, NewFinding, NewKnowledgeEntry, NewRound,
+    NewRoundFinding, NewRoundFound, NewSpace, NewTask, PersonRequestRevision, PersonStorage,
+    PursuitTarget, SPACE_DELETED, Space, SpaceAccessError, SpaceChanges, SpaceError,
+    SpaceHoldScope, SpaceInputError, StorageTotals, TaskAccessError, TaskError, TaskTarget,
+    add_finding, add_round, archive_space, change_goal, change_space, change_space_template,
+    claim_task, create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join,
+    delete_space, drop_goal, get_personal_context, join_goal, link_agent_file,
     list_namespace_tasks, load_agent_list_facts, plan_task, pursue_goal, read_agent_admissions,
     read_person_request, read_space, read_space_link, read_task, remove_agent, restore_space,
     revise_person_request, set_goal, space_storage_in,
@@ -566,6 +567,7 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
         .run_write(async |write| pursue_goal(write, &f.agent, at).await)
         .await
         .unwrap();
+    seed_round(f, at).await;
     let verifier = f.agent_named(&f.person, "Scout").await;
     f.state
         .run_write(async |write| join_goal(write, &verifier, at).await)
@@ -596,6 +598,31 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
     };
     f.state
         .run_write(async |write| drop_goal(write, &f.person, SPACE, "G-1", drop).await)
+        .await
+        .unwrap();
+}
+
+async fn seed_round(f: &Fixture, at: PursuitTarget<'_>) {
+    let round = NewRound {
+        headline: "Checked launch steps".into(),
+        decisions: vec![DecisionInput::builder().choice("Hold launch email").build()],
+        found: vec![NewRoundFound {
+            words: "Staging passed smoke check".into(),
+            evidence_link: None,
+        }],
+        findings: vec![NewRoundFinding {
+            check: "C-1".into(),
+            finding: NewFinding {
+                verdict: Some(GoalVerdict::Pass),
+                evidence: Some("https://example.com/smoke".into()),
+                wording_version: Some(1),
+                ..NewFinding::default()
+            },
+        }],
+        used: Vec::new(),
+    };
+    f.state
+        .run_write(async |write| add_round(write, &f.agent, at, round).await)
         .await
         .unwrap();
 }
@@ -809,40 +836,40 @@ async fn assert_retained_short_link(f: &Fixture, space: &Space) {
     let token = address.rsplit('/').next().unwrap();
     let link = read_space_link(&f.state, &f.person, token).await;
     missing(link.unwrap_err());
+    let space_id = uid(&space.id);
+    let tenant_id = uid(&f.person.tenant_id);
     for (table, column, value, present) in [
-        ("space", "id", Expr::val(uid(&space.id)), false),
-        ("space_task", "space_id", Expr::val(uid(&space.id)), false),
+        ("space", "id", Expr::val(space_id), false),
+        ("space_task", "space_id", Expr::val(space_id), false),
+        ("space_search_name", "space_id", Expr::val(space_id), false),
+        ("space_goal", "space_id", Expr::val(space_id), false),
+        ("space_goal_pursuit", "space_id", Expr::val(space_id), false),
+        ("space_goal_round", "tenant_id", Expr::val(tenant_id), false),
         (
-            "space_search_name",
-            "space_id",
-            Expr::val(uid(&space.id)),
+            "space_goal_round_decision",
+            "tenant_id",
+            Expr::val(tenant_id),
             false,
         ),
-        ("space_goal", "space_id", Expr::val(uid(&space.id)), false),
         (
-            "space_goal_pursuit",
-            "space_id",
-            Expr::val(uid(&space.id)),
+            "space_goal_round_found",
+            "tenant_id",
+            Expr::val(tenant_id),
             false,
         ),
         (
             "space_goal_verifier",
             "space_id",
-            Expr::val(uid(&space.id)),
+            Expr::val(space_id),
             false,
         ),
         (
             "space_goal_finding",
             "tenant_id",
-            Expr::val(uid(&f.person.tenant_id)),
+            Expr::val(tenant_id),
             false,
         ),
-        (
-            "agent_arrival",
-            "space_id",
-            Expr::val(uid(&space.id)),
-            false,
-        ),
+        ("agent_arrival", "space_id", Expr::val(space_id), false),
         ("short_link", "token", Expr::val(token), true),
     ] {
         let query = Query::select()

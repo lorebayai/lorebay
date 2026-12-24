@@ -599,3 +599,71 @@ async fn assert_dropped_goal_task_refusal(
         "task.goal_not_in_force"
     );
 }
+
+#[tokio::test]
+async fn rounds_answer_the_same_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let goal_id = goal["id"].as_str().unwrap();
+    let check_id = goal["terms"]["checks"][0]["id"].as_str().unwrap();
+    call(&server, &agent, "pursue_goal", json!({"goal_id":goal_id})).await;
+
+    assert_web_round_parity(&server, &person, &agent, goal_id).await;
+    let mcp_key = Uuid::now_v7().to_string();
+    let mcp_args = json!({
+        "goal_id": goal_id,
+        "headline": "MCP round",
+        "findings": [{"check_id": check_id, "verdict": "fail"}],
+        "idempotency_key": mcp_key
+    });
+    let mcp_round = call(&server, &agent, "add_round", mcp_args.clone()).await;
+    assert_eq!(mcp_round["outcome"], "done");
+    assert_eq!(mcp_round["number"], 2);
+    assert_eq!(
+        call(&server, &agent, "add_round", mcp_args).await,
+        mcp_round
+    );
+    let refused = call_error(
+        &server,
+        &agent,
+        "add_round",
+        json!({"goal_id": goal_id, "headline": "Bad key", "findings": [{"check_id": "C-1", "verdict": "fail"}]}),
+    )
+    .await;
+    assert_eq!(refused["code"], "validation.failed", "{refused}");
+}
+
+async fn assert_web_round_parity(server: &Server, person: &Value, agent: &Value, goal_id: &str) {
+    let key = Uuid::now_v7().to_string();
+    let path = format!("{GOALS}/G-1/rounds");
+    let body = json!({
+        "headline": "Web round",
+        "findings": [{"check": "C-1", "verdict": "pass", "evidence": "https://ci.example.com/1", "wording_version": 1}]
+    });
+    let first_resp = send(server, agent, (Method::POST, &path, &key), body.clone()).await;
+    assert_eq!(first_resp.status(), StatusCode::CREATED);
+    let first: Value = first_resp.json().await.unwrap();
+    assert_eq!(first["number"], 1);
+    let repeat_resp = send(server, agent, (Method::POST, &path, &key), body).await;
+    assert_eq!(repeat_resp.status(), StatusCode::CREATED);
+    assert_eq!(first, repeat_resp.json::<Value>().await.unwrap());
+
+    let web_goal: Value = request(
+        server,
+        person,
+        Method::GET,
+        &format!("{GOALS}/G-1"),
+        json!(null),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let mcp_goal = call(server, agent, "get_goal", json!({"goal_id":goal_id})).await;
+    assert_eq!(web_goal["doing_now"]["headline"], "Web round");
+    assert_eq!(web_goal["doing_now"], mcp_goal["doing_now"]);
+}
