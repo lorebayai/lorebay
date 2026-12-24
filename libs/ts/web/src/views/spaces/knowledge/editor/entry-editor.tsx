@@ -150,7 +150,7 @@ function ConflictSection({
           <p>
             You both changed the{" "}
             {new Intl.ListFormat("en-US").format(lostWords)}. Keeping your draft
-            leaves out what’s marked below.
+            makes the change below.
           </p>
           <DiffView
             path={draft.folder}

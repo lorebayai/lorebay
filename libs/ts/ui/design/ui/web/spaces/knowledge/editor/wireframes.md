@@ -24,7 +24,7 @@ Contributor's editor does the same.
 
 Before the choice, the conflict says what Keep my draft does with the newer
 changes. Where both changed a part, it reads "You both changed the text. Keeping
-your draft leaves out what's marked below.", naming the parts, with the
+your draft makes the change below.", naming the parts, with the
 difference from the latest version to the draft for those parts alone. Where
 they didn't, it reads "Keeping your draft keeps Dana Brooks’s changes too."
 Nothing merges two texts.
