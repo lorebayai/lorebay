@@ -927,6 +927,7 @@ impl LibraryState {
             progress: WriteProgress::Empty,
             caller: None,
             caller_policy_asked: None,
+            setup_link_joiner: None,
             person_removal_allowed: None,
             tenant_deletion_allowed: None,
             task_operation: None,
@@ -1423,6 +1424,8 @@ pub struct Write<'a> {
     records: Vec<OperationWriteRecord>,
     caller: Option<Caller>,
     caller_policy_asked: Option<AskedCall>,
+    /// The person the caller policy approved to accept a setup link in this write.
+    setup_link_joiner: Option<Caller>,
     person_removal_allowed: Option<(Caller, String)>,
     tenant_deletion_allowed: Option<(Caller, String)>,
     task_operation: Option<WriteOperation>,
@@ -1644,8 +1647,13 @@ impl<'a> Write<'a> {
         caller: &Caller,
         origin: PersonAddVia,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        self.ask_policy(caller, WriteOperation::AddPerson, Some(origin))
-            .await
+        let asked = self
+            .ask_policy(caller, WriteOperation::AddPerson, Some(origin))
+            .await?;
+        self.setup_link_joiner = (asked.is_ok()
+            && matches!(origin, PersonAddVia::SetupLink { .. }))
+        .then(|| caller.clone());
+        Ok(asked)
     }
 
     async fn ask_policy(
@@ -2218,6 +2226,27 @@ impl<'a> Write<'a> {
     ) -> InterfaceResult<Allowance> {
         self.begin_named_join(caller, space, (name, new_agent), JoinPass::Repeat)
             .await
+    }
+
+    /// Begins one `AddMember` as the approved joiner where the write has begun no operation.
+    pub(crate) fn begin_setup_link_spaces(&mut self) -> InterfaceResult<()> {
+        let joiner = self.setup_link_joiner()?.clone();
+        if self.operations > 0 {
+            anyhow::ensure!(
+                self.caller.as_ref() == Some(&joiner),
+                "A setup link's spaces are added by the person who accepts it"
+            );
+            return Ok(());
+        }
+        self.begin(Some(&joiner))?;
+        self.current_operation = Some(WriteOperation::AddMember);
+        Ok(())
+    }
+
+    pub(crate) fn setup_link_joiner(&self) -> InterfaceResult<&Caller> {
+        self.setup_link_joiner
+            .as_ref()
+            .context("A setup link's spaces need the caller policy's approval of that link")
     }
 
     /// Begins a hand-off cancellation with caller attribution and no policy or entitlement check.

@@ -655,6 +655,25 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    /// Every person membership of these accounts in these spaces, whatever its state.
+    pub async fn people_in_spaces(
+        &self,
+        tenant: Uuid,
+        spaces: &[Uuid],
+        accounts: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if spaces.is_empty() || accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::AccountId.is_in(accounts.iter().copied()))
+            .filter(Column::AgentId.is_null())
+            .all(self.connection)
+            .await
+    }
+
     pub async fn removed_people_in_spaces(
         &self,
         spaces: &[Uuid],

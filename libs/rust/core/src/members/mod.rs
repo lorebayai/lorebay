@@ -68,6 +68,11 @@ mod join;
 mod person_roles;
 mod reach;
 mod rules;
+mod setup_link;
+pub use setup_link::{
+    SetupLinkGiver, SetupLinkSpace, SetupLinkSpaceOffer, add_setup_link_spaces_in,
+    are_tenant_spaces, givable_setup_link_spaces, held_setup_link_spaces,
+};
 
 mod departure;
 pub(crate) use departure::{

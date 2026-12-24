@@ -1,0 +1,387 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use sea_orm::{DatabaseTransaction, DbErr};
+use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::rules::save_person_member;
+use super::{PersonMemberRoles, SpaceMemberError, check_space_member_add_role, parse_role};
+use crate::domain::{stored_adders, stored_joining_role, stored_visibility};
+use crate::entity::{member, space, space_person};
+use crate::operation::object_refs;
+use crate::repository::{
+    MemberRepository, PersonRepository, SpaceRepository, SpaceSlugRepository, active_space_holds,
+};
+use crate::{
+    Caller, CallerError, LibraryState, SpaceAccessError, SpaceEntry, SpaceRole, SpaceVisibility,
+    Write, WriteAsk, WriteOperation, WriteSubject, open_space,
+};
+
+/// A space a setup link offers, as the link stores it.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SetupLinkSpaceOffer {
+    pub space_id: Uuid,
+    pub role: SpaceRole,
+    /// The person who offered it; none makes it a default, given only while the space is Open.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_by: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SetupLinkSpace {
+    pub id: Uuid,
+    pub slug: String,
+    pub name: String,
+    pub visibility: Option<SpaceVisibility>,
+    pub role: SpaceRole,
+    /// Who offered it, while they are in the organization.
+    #[builder(default = None)]
+    pub given_by: Option<SetupLinkGiver>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SetupLinkGiver {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// Whether every offer names a space of this tenant.
+pub async fn are_tenant_spaces(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    offers: &[SetupLinkSpaceOffer],
+) -> Result<bool, DbErr> {
+    let spaces = tenant_spaces(tx, tenant, offers).await?;
+    Ok(offers
+        .iter()
+        .all(|offer| spaces.contains_key(&offer.space_id)))
+}
+
+/// The offered spaces an acceptance would add now, in the link's order.
+/// `joiner` is the person who would get them; with none, no membership, cap or entitlement is read.
+pub async fn givable_setup_link_spaces(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    offers: &[SetupLinkSpaceOffer],
+    joiner: Option<&Caller>,
+) -> Result<Vec<SetupLinkSpace>, SpaceMemberError> {
+    let person = joiner.and_then(|caller| Uuid::parse_str(&caller.person_id).ok());
+    let offered = Offered::load(tx, tenant, offers, person).await?;
+    let mut spaces = Vec::new();
+    for grant in offered.grants(offers)? {
+        if let Some(joiner) = joiner {
+            let space = grant.space.id.to_string();
+            let ask = WriteAsk {
+                operation: WriteOperation::AddMember,
+                caller: Some(joiner),
+                space_id: Some(&space),
+                subject: Some(WriteSubject::Person(&joiner.person_id)),
+            };
+            // Entitlements rule on one space at a time, and a link names few.
+            if state
+                .preview_entitlements(tx, &ask)
+                .await?
+                .refusal
+                .is_some()
+            {
+                continue;
+            }
+        }
+        let role = grant.role.capped(offered.cap);
+        spaces.push(offered.describe(grant.space, role, grant.given_by)?);
+    }
+    Ok(spaces)
+}
+
+/// The offered spaces the person is in, in the link's order, with the role they hold.
+pub async fn held_setup_link_spaces(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    offers: &[SetupLinkSpaceOffer],
+    person: Uuid,
+) -> Result<Vec<SetupLinkSpace>, SpaceAccessError> {
+    let offered = Offered::load(tx, tenant, offers, Some(person)).await?;
+    let mut spaces = Vec::new();
+    for offer in offers {
+        if let (Some(space), Some(held)) = (
+            offered.spaces.get(&offer.space_id),
+            offered.roles.get(&(offer.space_id, person)),
+        ) {
+            spaces.push(offered.describe(space, parse_role(held)?, offer.given_by)?);
+        }
+    }
+    Ok(spaces)
+}
+
+/// Adds the accepting person to each offered space that can still be given, and returns those added.
+/// Refused unless this write asked the caller policy about a setup link; it asks no further one,
+/// and begins `AddMember` where the write began no operation.
+pub async fn add_setup_link_spaces_in(
+    write: &mut Write<'_>,
+    offers: &[SetupLinkSpaceOffer],
+) -> Result<Vec<Uuid>, SpaceMemberError> {
+    let caller = write.setup_link_joiner()?.clone();
+    let tenant = Uuid::parse_str(&caller.tenant_id).map_err(anyhow::Error::from)?;
+    let tx = write.transaction();
+    let person = PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_active_by_id(&caller.tenant_id, caller.person_id())
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    // Archiving locks member rows before the space, so take every member row at once and no space row.
+    MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_spaces(&space_ids(offers))
+        .await?;
+    let offered = Offered::load(tx, tenant, offers, Some(person.id)).await?;
+    let grants = offered.grants(offers)?;
+    if grants.is_empty() {
+        return Ok(Vec::new());
+    }
+    write.begin_setup_link_spaces()?;
+    let mut added = Vec::new();
+    for grant in grants {
+        let lapsed = offered.lapsed.get(&grant.space.id).cloned();
+        if add_to_space(write, &person, &grant, lapsed).await? {
+            added.push(grant.space.id);
+        }
+    }
+    if added.is_empty() {
+        write.finish_without_record();
+    }
+    Ok(added)
+}
+
+/// An offered space the person isn't in and may be given.
+struct Grant<'a> {
+    space: &'a space::Model,
+    role: SpaceRole,
+    given_by: Option<Uuid>,
+}
+
+/// What the rule reads, loaded once for all of a link's offers.
+struct Offered {
+    spaces: HashMap<Uuid, space::Model>,
+    held: HashSet<Uuid>,
+    slugs: HashMap<Uuid, String>,
+    givers: HashMap<Uuid, space_person::Model>,
+    /// The active role by space and person, for the givers and the joining person.
+    roles: HashMap<(Uuid, Uuid), String>,
+    person: Option<Uuid>,
+    cap: Option<SpaceRole>,
+    /// The joining person's ended memberships, by space.
+    lapsed: HashMap<Uuid, member::Model>,
+}
+
+impl Offered {
+    async fn load(
+        tx: &DatabaseTransaction,
+        tenant: Uuid,
+        offers: &[SetupLinkSpaceOffer],
+        person: Option<Uuid>,
+    ) -> Result<Self, DbErr> {
+        let spaces = tenant_spaces(tx, tenant, offers).await?;
+        let ids: Vec<_> = spaces.keys().copied().collect();
+        let held = active_space_holds(tx, ids.iter().map(|space| (tenant, *space))).await?;
+        let slugs = SpaceSlugRepository::builder()
+            .connection(tx)
+            .build()
+            .current_of(&ids)
+            .await?;
+        let givers: BTreeSet<_> = offers.iter().filter_map(|offer| offer.given_by).collect();
+        let accounts: Vec<_> = givers.iter().copied().chain(person).collect();
+        let members = MemberRepository::builder()
+            .connection(tx)
+            .build()
+            .people_in_spaces(tenant, &ids, &accounts)
+            .await?;
+        let mut roles = HashMap::new();
+        let mut lapsed = HashMap::new();
+        for row in members {
+            if row.state == "active" {
+                roles.insert((row.space_id, row.account_id), row.role);
+            } else if Some(row.account_id) == person {
+                lapsed.insert(row.space_id, row);
+            }
+        }
+        let accounts: Vec<_> = accounts.iter().map(Uuid::to_string).collect();
+        let people: HashMap<_, _> = PersonRepository::builder()
+            .connection(tx)
+            .build()
+            .by_ids(&tenant.to_string(), &accounts)
+            .await?
+            .into_iter()
+            // A removed person's cap is cleared when they return.
+            .filter(|row| row.removed_at.is_none())
+            .map(|row| (row.id, row))
+            .collect();
+        let cap = person
+            .and_then(|id| people.get(&id))
+            .and_then(|row| row.space_role_cap.as_deref())
+            .map(parse_role)
+            .transpose()?;
+        Ok(Self {
+            spaces,
+            held: held.into_keys().collect(),
+            slugs: slugs
+                .into_iter()
+                .map(|row| (row.space_id, row.slug))
+                .collect(),
+            givers: people
+                .into_iter()
+                .filter(|(id, _)| givers.contains(id))
+                .collect(),
+            roles,
+            person,
+            cap,
+            lapsed,
+        })
+    }
+
+    /// The offers that may be given now, which reads and the acceptance share.
+    fn grants<'a>(
+        &'a self,
+        offers: &[SetupLinkSpaceOffer],
+    ) -> Result<Vec<Grant<'a>>, SpaceAccessError> {
+        let mut grants = Vec::new();
+        for offer in offers {
+            let Some(space) = self.spaces.get(&offer.space_id) else {
+                continue;
+            };
+            let in_it = self
+                .person
+                .is_some_and(|person| self.roles.contains_key(&(space.id, person)));
+            if in_it || space.state == "archived" || self.held.contains(&space.id) {
+                continue;
+            }
+            if let Some(role) = self.role_for(space, offer)? {
+                grants.push(Grant {
+                    space,
+                    role,
+                    given_by: offer.given_by,
+                });
+            }
+        }
+        Ok(grants)
+    }
+
+    /// The role the offer still gives in a live space, if whoever stands behind it still may.
+    fn role_for(
+        &self,
+        space: &space::Model,
+        offer: &SetupLinkSpaceOffer,
+    ) -> Result<Option<SpaceRole>, SpaceAccessError> {
+        let removed_by_lead = self
+            .lapsed
+            .get(&space.id)
+            .is_some_and(|row| row.removed_cause.as_deref() == Some("lead_removed"));
+        let Some(giver) = offer.given_by else {
+            let open =
+                stored_visibility(space.visibility.as_deref())? == Some(SpaceVisibility::Open);
+            return Ok((open && !removed_by_lead)
+                .then(|| stored_joining_role(&space.joining_role))
+                .transpose()?);
+        };
+        let held = self
+            .roles
+            .get(&(space.id, giver))
+            .filter(|_| self.givers.contains_key(&giver));
+        let Some(held) = held else {
+            return Ok(None);
+        };
+        let held = parse_role(held)?;
+        let leads = matches!(held, SpaceRole::Owner | SpaceRole::Admin);
+        let may_add =
+            check_space_member_add_role(held, stored_adders(&space.adders)?, offer.role).is_ok();
+        Ok((may_add && (leads || !removed_by_lead)).then_some(offer.role))
+    }
+
+    fn describe(
+        &self,
+        space: &space::Model,
+        role: SpaceRole,
+        given_by: Option<Uuid>,
+    ) -> Result<SetupLinkSpace, SpaceAccessError> {
+        let slug = self
+            .slugs
+            .get(&space.id)
+            .ok_or(SpaceAccessError::NotFound)?;
+        let giver = given_by.and_then(|id| self.givers.get(&id)).map(|person| {
+            SetupLinkGiver::builder()
+                .id(person.id)
+                .name(person.name.clone())
+                .build()
+        });
+        Ok(SetupLinkSpace::builder()
+            .id(space.id)
+            .slug(slug.clone())
+            .name(space.name.clone())
+            .visibility(stored_visibility(space.visibility.as_deref())?)
+            .role(role)
+            .given_by(giver)
+            .build())
+    }
+}
+
+fn space_ids(offers: &[SetupLinkSpaceOffer]) -> Vec<Uuid> {
+    offers.iter().map(|offer| offer.space_id).collect()
+}
+
+/// The offered spaces that are live and belong to the tenant.
+async fn tenant_spaces(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    offers: &[SetupLinkSpaceOffer],
+) -> Result<HashMap<Uuid, space::Model>, DbErr> {
+    let ids = space_ids(offers).iter().map(Uuid::to_string).collect();
+    let spaces = SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .live_by_ids(ids)
+        .await?;
+    Ok(spaces
+        .into_iter()
+        .filter(|space| space.tenant_id == tenant)
+        .map(|space| (space.id, space))
+        .collect())
+}
+
+/// Adds or restores the person's membership, or answers false where the server's entitlements refuse.
+async fn add_to_space(
+    write: &mut Write<'_>,
+    person: &space_person::Model,
+    grant: &Grant<'_>,
+    lapsed: Option<member::Model>,
+) -> Result<bool, SpaceMemberError> {
+    let caller = write.setup_link_joiner()?.clone();
+    let space = grant.space.id;
+    open_space(write, space, SpaceEntry::Other).await?;
+    let asked = write
+        .allow_write(
+            &caller,
+            WriteOperation::AddMember,
+            Some(&space.to_string()),
+            Some(WriteSubject::Person(caller.person_id())),
+        )
+        .await?;
+    match asked {
+        Err(CallerError::Refused(_)) => return Ok(false),
+        asked => asked?,
+    }
+    let roles = PersonMemberRoles::of(person, grant.role)?;
+    save_person_member(write, lapsed, (person.tenant_id, space, person.id), roles).await?;
+    write.record(
+        WriteOperation::AddMember,
+        &caller.tenant_id,
+        vec![object_refs("person", person.id, Some(space))],
+    );
+    Ok(true)
+}
