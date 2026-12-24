@@ -226,15 +226,22 @@ impl OutlineRead<'_> {
             return Ok(Vec::new());
         }
         let children = self.repo().children().await?;
-        for row in &children {
-            extras.children_meta.insert(row.id, row.clone());
-        }
         let targets = children
-            .into_iter()
+            .iter()
             .filter(|row| records.contains(wire_time(row.created_at)))
             .map(|row| Target::Task(row.id, row.random_id));
-        let visible = self.visible(targets).await?;
-        Ok(visible.into_iter().map(Target::id).collect())
+        let visible: BTreeSet<Uuid> = self
+            .visible(targets)
+            .await?
+            .into_iter()
+            .map(Target::id)
+            .collect();
+        for row in children {
+            if visible.contains(&row.id) {
+                extras.children_meta.insert(row.id, row);
+            }
+        }
+        Ok(visible.into_iter().collect())
     }
 
     async fn visible_summary_requests(

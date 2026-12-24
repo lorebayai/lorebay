@@ -12,9 +12,12 @@ use super::{
     OutlineRead, Records, TaskError, TaskOutlineContent as Content, TaskOutlineHeaderField as Field,
 };
 use crate::domain::stored::stored_id;
+use crate::entity::space_person_request;
 use crate::events::{
-    EVENT_RETENTION, Event, FILE_LINKED, FILE_VERSION_DELETED, Position, REQUEST_DECISION_VOIDED,
-    REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, backfill_position, outline_event_id, read_events,
+    EVENT_RETENTION, Event, FILE_LINKED, FILE_VERSION_DELETED, KNOWLEDGE_APPROVED,
+    KNOWLEDGE_EDITED, KNOWLEDGE_REMOVED, KNOWLEDGE_RESTORED, KNOWLEDGE_RULE_CHANGED,
+    KNOWLEDGE_TAKEN_BACK, Position, REQUEST_DECISION_VOIDED, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK,
+    TASK_PLANNED, backfill_position, outline_event_id, read_events,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
 use crate::{Allowance, CallContext, CallOperation, CallTarget};
@@ -130,35 +133,12 @@ impl Changes {
         if base.position == through {
             return Ok(Self::default());
         }
-        let events = read_events(tx, base.position, EVENT_LIMIT + 1)
-            .await
-            .map_err(anyhow::Error::from)?;
-        let mut events = events
-            .into_iter()
-            .take_while(|event| event.position <= through)
-            .collect::<Vec<_>>();
-        if events.len() as u64 > EVENT_LIMIT
-            || events.last().is_none_or(|event| event.position != through)
-        {
-            return Err(reset());
-        }
-        // A held Not me is its holder's alone: nothing in the outline changes until it settles.
-        events.retain(|event| {
-            ![REQUEST_HELD.name, REQUEST_HOLD_TAKEN_BACK.name].contains(&event.kind.as_str())
-        });
+        let events = load_outline_events(read, base.position, Some(through), "since").await?;
         Self::select(read, events).await
     }
 
-    async fn select(read: &OutlineRead<'_>, mut events: Vec<Event>) -> Result<Self, TaskError> {
-        events.retain(|event| event.tenant_id == Some(read.task.tenant_id));
-        if events.iter().any(|event| resets_context(read, event)) {
-            return Err(reset());
-        }
+    async fn select(read: &OutlineRead<'_>, events: Vec<Event>) -> Result<Self, TaskError> {
         let count_reader = request_count_reader(read, &events);
-        events.retain(|event| {
-            event.refs.space_id == Some(read.task.space_id)
-                && !OUTSIDE_OUTLINE.contains(&event.kind.as_str())
-        });
         let requests = request_tasks(read, &events).await?;
         let mut changes = Self::default();
         let mut other = BTreeSet::new();
@@ -169,20 +149,7 @@ impl Changes {
                 continue;
             };
             let request = request_id(event);
-            let task = match (request, record.kind.as_str()) {
-                (Some(id), _) => requests
-                    .get(&id)
-                    .copied()
-                    .or_else(|| event.metadata.get("task_id")?.as_str()?.parse().ok()),
-                (_, "task") => Some(record.id),
-                (_, "checkpoint" | "file") => event
-                    .refs
-                    .outermost
-                    .as_ref()
-                    .filter(|outer| outer.kind == "task")
-                    .map(|outer| outer.id),
-                _ => None,
-            };
+            let task = event_task(event, request, &requests);
             if task == Some(read.task.id) {
                 let (kind, id) =
                     request.map_or((record.kind.as_str(), record.id), |id| ("request", id));
@@ -191,7 +158,7 @@ impl Changes {
                     && matches!(event.operation.as_str(), "ChangeTask" | "FinishTask");
             } else if let Some(task) = task {
                 other.insert(task);
-                if event.kind == "task.planned" {
+                if event.kind == TASK_PLANNED.name {
                     planned.insert(task);
                 }
             }
@@ -213,31 +180,15 @@ impl Changes {
         refresh_titles: bool,
         count_reader: Option<Uuid>,
     ) -> Result<(), TaskError> {
-        let knowledge_changes = events
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event.kind.as_str(),
-                    "knowledge.approved"
-                        | "knowledge.edited"
-                        | "knowledge.removed"
-                        | "knowledge.restored"
-                        | "knowledge.rule_changed"
-                        | "knowledge.taken_back"
-                )
-            })
-            .collect::<Vec<_>>();
-        if !refresh_titles && count_reader.is_none() && knowledge_changes.is_empty() {
+        let knowledge = knowledge_events(events, None);
+        if !refresh_titles && count_reader.is_none() && knowledge.is_empty() {
             return Ok(());
         }
-        for row in read.repo().requests().await? {
-            if row.kind == "knowledge"
-                && knowledge_changes.iter().any(|event| {
-                    event.kind == "knowledge.taken_back" || request_id(event) != Some(row.id)
-                })
-            {
-                return Err(reset());
-            }
+        let rows = read.repo().requests().await?;
+        if has_knowledge_conflict(&rows, &knowledge, None) {
+            return Err(reset());
+        }
+        for row in rows {
             if (refresh_titles && matches!(row.kind.as_str(), "question" | "approval" | "result"))
                 || (row.status == "pending"
                     && row.requester_agent_id.is_some()
@@ -250,16 +201,7 @@ impl Changes {
     }
 
     fn task_event(&mut self, event: &Event, record: &str, id: Uuid) -> Result<(), TaskError> {
-        if event.kind == FILE_VERSION_DELETED.name
-            || event.operation == "DeleteTask"
-            || event.kind == REQUEST_DECISION_VOIDED.name
-            || (event.kind == FILE_LINKED.name
-                && event
-                    .metadata
-                    .get("created")
-                    .and_then(serde_json::Value::as_bool)
-                    != Some(true))
-        {
+        if is_unrebuildable_base(event) {
             return Err(reset());
         }
         match record {
@@ -306,6 +248,106 @@ impl Changes {
     }
 }
 
+pub(super) async fn load_outline_events(
+    read: &OutlineRead<'_>,
+    after: Position,
+    through: Option<Position>,
+    field: &'static str,
+) -> Result<Vec<Event>, TaskError> {
+    let mut events = read_events(read.handle.transaction(), after, EVENT_LIMIT + 1)
+        .await
+        .map_err(anyhow::Error::from)?;
+    if let Some(through) = through {
+        events.retain(|event| event.position <= through);
+        if events.len() as u64 > EVENT_LIMIT
+            || events.last().is_none_or(|event| event.position != through)
+        {
+            return Err(reset_for(field));
+        }
+    } else if events.len() as u64 > EVENT_LIMIT {
+        return Err(reset_for(field));
+    }
+    // A held Not me is its holder's alone: nothing in the outline changes until it settles.
+    events.retain(|event| {
+        ![REQUEST_HELD.name, REQUEST_HOLD_TAKEN_BACK.name].contains(&event.kind.as_str())
+            && event.tenant_id == Some(read.task.tenant_id)
+    });
+    if events.iter().any(|event| resets_context(read, event)) {
+        return Err(reset_for(field));
+    }
+    events.retain(|event| {
+        event.refs.space_id == Some(read.task.space_id)
+            && !OUTSIDE_OUTLINE.contains(&event.kind.as_str())
+    });
+    Ok(events)
+}
+
+pub(super) fn event_task(
+    event: &Event,
+    request: Option<Uuid>,
+    requests: &HashMap<Uuid, Uuid>,
+) -> Option<Uuid> {
+    let record = event.refs.record.as_ref()?;
+    match (request, record.kind.as_str()) {
+        (Some(id), _) => requests
+            .get(&id)
+            .copied()
+            .or_else(|| event.metadata.get("task_id")?.as_str()?.parse().ok()),
+        (_, "task") => Some(record.id),
+        (_, "checkpoint" | "file") => event
+            .refs
+            .outermost
+            .as_ref()
+            .filter(|outer| outer.kind == "task")
+            .map(|outer| outer.id),
+        _ => None,
+    }
+}
+
+pub(super) fn is_unrebuildable_base(event: &Event) -> bool {
+    event.kind == FILE_VERSION_DELETED.name
+        || event.operation == "DeleteTask"
+        || event.kind == REQUEST_DECISION_VOIDED.name
+        || (event.kind == FILE_LINKED.name
+            && event
+                .metadata
+                .get("created")
+                .and_then(serde_json::Value::as_bool)
+                != Some(true))
+}
+
+pub(super) fn knowledge_events<'a>(events: &'a [Event], extra: Option<&str>) -> Vec<&'a Event> {
+    events
+        .iter()
+        .filter(|event| {
+            let k = event.kind.as_str();
+            k == KNOWLEDGE_APPROVED.name
+                || k == KNOWLEDGE_EDITED.name
+                || k == KNOWLEDGE_REMOVED.name
+                || k == KNOWLEDGE_RESTORED.name
+                || k == KNOWLEDGE_RULE_CHANGED.name
+                || k == KNOWLEDGE_TAKEN_BACK.name
+                || extra.is_some_and(|e| k == e)
+        })
+        .collect()
+}
+
+pub(super) fn has_knowledge_conflict(
+    rows: &[space_person_request::Model],
+    events: &[&Event],
+    extra: Option<&str>,
+) -> bool {
+    !events.is_empty()
+        && rows.iter().any(|row| {
+            row.kind == "knowledge"
+                && events.iter().any(|event| {
+                    event.kind == KNOWLEDGE_TAKEN_BACK.name
+                        || extra.is_some_and(|e| event.kind == e)
+                        || request_id(event) != Some(row.id)
+                })
+        })
+}
+
 pub(super) fn resets_context(read: &OutlineRead<'_>, event: &Event) -> bool {
     let space = event.refs.space_id;
     // A rename updates agent memberships across the tenant in one write.
@@ -346,7 +388,7 @@ fn request_count_reader(read: &OutlineRead<'_>, events: &[Event]) -> Option<Uuid
     stored_id(read.caller.person_id())
 }
 
-async fn changed_children(
+pub(super) async fn changed_children(
     read: &OutlineRead<'_>,
     other: BTreeSet<Uuid>,
     planned: &BTreeSet<Uuid>,
@@ -459,8 +501,12 @@ impl Guard {
 }
 
 pub(super) fn reset() -> TaskError {
+    reset_for("since")
+}
+
+pub(super) fn reset_for(field: &'static str) -> TaskError {
     TaskError::Validation {
-        field: "since",
+        field,
         code: "invalid",
         detail: "Read the outline again.".into(),
     }

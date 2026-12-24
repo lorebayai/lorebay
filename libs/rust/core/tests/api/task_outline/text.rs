@@ -1,12 +1,14 @@
 use lorebay_core::{
-    AskQuestion, Caller, CheckpointBody, CheckpointHeadline, CreatedTask, DecisionInput,
-    NewCheckpoint, NewKnowledgeEntry, NewTask, PageArgument, PersonRequestContent,
-    PersonRequestSource, PersonRequestTarget, REQUEST_CREATED, REQUEST_WITHDRAWN, RequestAnswer,
-    TASK_CHANGED, TASK_CHECKPOINT_ADDED, TaskChanges, TaskEnding, TaskError, TaskFinishInput,
-    TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput, TaskResultDraft,
-    TaskResultInput, TaskTarget, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput,
-    add_checkpoint, answer_request, approve_person_request, ask_question, change_task, claim_task,
-    finish_task, plan_task, read_person_request_by_proposal_id, read_task_outline_text,
+    AcceptTaskInput, AskQuestion, Caller, CheckpointBody, CheckpointHeadline, CreatedTask,
+    DecisionInput, NewCheckpoint, NewKnowledgeEntry, NewTask, OpenNoteInput, PageArgument,
+    PersonRequestContent, PersonRequestSource, PersonRequestTarget, REQUEST_CREATED,
+    REQUEST_WITHDRAWN, RequestAnswer, ReturnTaskInput, ReviewTaskInput, ReviewerRef, TASK_ACCEPTED,
+    TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_PLANNED, TASK_RETURNED, TaskChanges, TaskEnding,
+    TaskError, TaskFinishInput, TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput,
+    TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskTarget, TaskTitle,
+    VerifiedAgentOutcome, VerifiedItemInput, accept_task, add_checkpoint, answer_request,
+    approve_person_request, ask_question, change_task, claim_task, finish_task, plan_task,
+    read_person_request_by_proposal_id, read_task_outline_text, return_task, review_task,
     submit_person_request, withdraw_person_request,
 };
 
@@ -127,6 +129,10 @@ async fn assert_reader_marks(fixture: &Fixture) {
                     .what("cargo test passes")
                     .outcome(VerifiedAgentOutcome::Pass)
                     .build(),
+                VerifiedItemInput::builder()
+                    .what("clippy check")
+                    .outcome(VerifiedAgentOutcome::Fail)
+                    .build(),
             ])
             .build(),
     )
@@ -154,6 +160,7 @@ async fn verify_reader_views(fixture: &Fixture, second: &Caller, task: &CreatedT
         .await
         .unwrap();
 
+    let holder_name = &fixture.agent.agent.as_ref().unwrap().name;
     assert_eq!(person_view.kind, "task");
     assert_eq!(person_view.part, 1);
     assert_eq!(person_view.parts, 1);
@@ -164,8 +171,18 @@ async fn verify_reader_views(fixture: &Fixture, second: &Caller, task: &CreatedT
     assert_ne!(holder_view.text, person_view.text);
     assert!(holder_view.text.contains(" (you)"));
     assert!(holder_view.text.contains("you say it passes"));
+    assert!(
+        holder_view
+            .text
+            .contains(&format!("failure reported by {holder_name} (you)"))
+    );
+    assert!(!person_view.text.contains("(v0)"), "{}", person_view.text);
+    assert!(
+        person_view.text.contains("(so far)"),
+        "{}",
+        person_view.text
+    );
 
-    let holder_name = &fixture.agent.agent.as_ref().unwrap().name;
     let stripped = holder_view.text.replace(" (you)", "").replace(
         "you say it passes",
         &format!("{holder_name} says it passes"),
@@ -586,4 +603,319 @@ async fn apply_later_chapter_events(
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn read_task_outline_text_ignores_unrelated_task_and_drops_planned_child() {
+    with_postgres(async |fixture| assert_unrelated_and_planned_child(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_unrelated_and_planned_child(fixture).await).await;
+}
+
+async fn assert_unrelated_and_planned_child(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Main task").await;
+    let unrelated = fixture.task("Unrelated task").await;
+    save_checkpoint(fixture, &fixture.agent, &task, "Main step", Some("Ready")).await;
+    let before = read_text(fixture, &fixture.agent, &task, empty_input())
+        .await
+        .unwrap();
+    save_checkpoint(
+        fixture,
+        &fixture.agent,
+        &unrelated,
+        "Other step",
+        Some("Noise"),
+    )
+    .await;
+    plan_child_task(fixture, &task, "Child planned after rev").await;
+    wait_kind(fixture, 2, TASK_CHECKPOINT_ADDED.name).await;
+    wait_kind(fixture, 1, TASK_PLANNED.name).await;
+
+    let at_rev = read_text(
+        fixture,
+        &fixture.agent,
+        &task,
+        part_input(1, Some(&before.revision)),
+    )
+    .await
+    .unwrap();
+    assert!(
+        !at_rev.text.contains("Child planned after rev"),
+        "{}",
+        at_rev.text
+    );
+    assert_eq!(at_rev.text, before.text);
+}
+
+#[tokio::test]
+async fn read_task_outline_text_drops_verdict_resolving_review_request() {
+    with_postgres(async |fixture| assert_verdict_on_review_request(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_verdict_on_review_request(fixture).await).await;
+}
+
+async fn assert_verdict_on_review_request(fixture: &Fixture) {
+    fixture.space().await;
+    let accepted = finish_and_ask_review(fixture, "Accept review task").await;
+    let before_accept = read_text(fixture, &fixture.agent, &accepted, empty_input())
+        .await
+        .unwrap();
+    let accept_in = AcceptTaskInput::builder().version(1).build();
+    fixture
+        .state
+        .run_write(async |w| {
+            accept_task(w, &fixture.person, key_target(&accepted), accept_in).await
+        })
+        .await
+        .unwrap();
+    wait_kind(fixture, 1, TASK_ACCEPTED.name).await;
+    let at_rev = read_text(
+        fixture,
+        &fixture.agent,
+        &accepted,
+        part_input(1, Some(&before_accept.revision)),
+    )
+    .await
+    .unwrap();
+    assert!(!at_rev.text.contains("Verdict on v1"), "{}", at_rev.text);
+
+    let returned = finish_and_ask_review(fixture, "Return review task").await;
+    let before_return = read_text(fixture, &fixture.agent, &returned, empty_input())
+        .await
+        .unwrap();
+    let return_in = ReturnTaskInput::builder()
+        .version(1)
+        .tag(TaskReturnTag::Incomplete)
+        .reason(TaskReason::try_from("Needs more checks".to_owned()).unwrap())
+        .build();
+    fixture
+        .state
+        .run_write(async |w| {
+            return_task(w, &fixture.person, key_target(&returned), return_in).await
+        })
+        .await
+        .unwrap();
+    wait_kind(fixture, 1, TASK_RETURNED.name).await;
+    let err = read_text(
+        fixture,
+        &fixture.agent,
+        &returned,
+        part_input(1, Some(&before_return.revision)),
+    )
+    .await
+    .unwrap_err();
+    assert_revision_reset(err);
+}
+
+async fn finish_and_ask_review(fixture: &Fixture, title: &str) -> CreatedTask {
+    let task = fixture.task(title).await;
+    let result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Done work".to_owned()))
+            .build(),
+    )
+    .unwrap();
+    let finish_in = TaskFinishInput::builder()
+        .result(result)
+        .ending(TaskEnding::Done)
+        .build();
+    fixture
+        .state
+        .run_write(async |w| finish_task(w, &fixture.agent, key_target(&task), finish_in).await)
+        .await
+        .unwrap();
+    let rev_in = ReviewTaskInput::builder()
+        .reviewer(ReviewerRef::IdOrUsername(fixture.person.person_id.clone()))
+        .build();
+    fixture
+        .state
+        .run_write(async |w| review_task(w, &fixture.agent, key_target(&task), rev_in).await)
+        .await
+        .unwrap();
+    task
+}
+
+#[tokio::test]
+async fn read_task_outline_text_splits_oversized_waiting_request_without_loss() {
+    with_postgres(async |fixture| assert_oversized_split_and_caps(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_oversized_split_and_caps(fixture).await).await;
+}
+
+async fn assert_oversized_split_and_caps(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Oversized request task").await;
+    save_checkpoint(fixture, &fixture.agent, &task, "Work", Some("Initial")).await;
+    let border = "边界🚀".repeat(2_650);
+    let q_body = format!("{}\n\n{}\n{}", "a".repeat(3_500), "b".repeat(3_500), border,);
+    ask_on_task(fixture, &task, &q_body, true).await;
+
+    let whole = read_all_parts(fixture, &task, None).await;
+    assert!(whole.len() >= 2, "{}", whole.len());
+    for part in &whole {
+        assert!(
+            part.text.chars().count() <= 8_000,
+            "{}",
+            part.text.chars().count()
+        );
+    }
+    let joined_whole = rejoin_parts(&whole);
+    assert!(
+        joined_whole.contains(&q_body),
+        "whole lost chars around split"
+    );
+
+    let ch2 = read_all_chapter_parts(fixture, &task, 2).await;
+    assert!(ch2.len() >= 2, "{}", ch2.len());
+    for part in &ch2 {
+        assert!(
+            part.text.chars().count() <= 8_000,
+            "{}",
+            part.text.chars().count()
+        );
+    }
+    let joined_ch2 = rejoin_parts(&ch2);
+    assert!(
+        joined_ch2.contains(&q_body),
+        "chapter lost chars around split"
+    );
+}
+
+async fn read_all_chapter_parts(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    chapter: i64,
+) -> Vec<TaskOutlineText> {
+    let ch_arg = Some(PageArgument::Text(chapter.to_string()));
+    let first = read_text(
+        fixture,
+        &fixture.agent,
+        task,
+        TaskOutlineTextInput::builder()
+            .chapter(ch_arg.clone())
+            .build(),
+    )
+    .await
+    .unwrap();
+    let mut parts = vec![first.clone()];
+    for part_num in 2..=first.parts {
+        let next = read_text(
+            fixture,
+            &fixture.agent,
+            task,
+            TaskOutlineTextInput::builder()
+                .chapter(ch_arg.clone())
+                .part(PageArgument::Text(part_num.to_string()))
+                .revision(PageArgument::Text(first.revision.clone()))
+                .build(),
+        )
+        .await
+        .unwrap();
+        parts.push(next);
+    }
+    parts
+}
+
+fn rejoin_parts(parts: &[TaskOutlineText]) -> String {
+    parts
+        .iter()
+        .enumerate()
+        .map(|(idx, p)| {
+            let mut s = p
+                .text
+                .split_once("\n\n")
+                .map_or(p.text.as_str(), |(_, rest)| rest);
+            if idx + 1 < parts.len() {
+                s = s.rsplit_once("\n\n").map_or(s, |(head, _)| head);
+            }
+            s.replace("\n(continued in next part)", "")
+                .replace("(continued from previous part)\n", "")
+        })
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+#[tokio::test]
+async fn read_task_outline_text_caps_whole_outline_with_multiple_waiting_chapters() {
+    with_postgres(async |fixture| assert_multi_chapter_waiting_cap(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_multi_chapter_waiting_cap(fixture).await).await;
+}
+
+async fn assert_multi_chapter_waiting_cap(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task(&format!("Multi {}", "t".repeat(190))).await;
+    let mut questions = Vec::new();
+    for idx in 1..=9 {
+        let headline = format!("Step {idx} {}", "h".repeat(180));
+        save_checkpoint(fixture, &fixture.agent, &task, &headline, None).await;
+        let q = format!("Q{idx}: {}", "w".repeat(380));
+        ask_on_task(fixture, &task, &q, false).await;
+        questions.push(q);
+    }
+    let parts = read_all_parts(fixture, &task, None).await;
+    for part in &parts {
+        assert!(
+            part.text.chars().count() <= 8_000,
+            "{}",
+            part.text.chars().count()
+        );
+    }
+    for q in &questions {
+        assert!(parts.iter().any(|p| p.text.contains(q)));
+    }
+}
+
+#[tokio::test]
+async fn read_task_outline_text_keeps_section_order_headers_and_single_chapter_heading() {
+    with_postgres(async |fixture| assert_section_order_and_headers(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_section_order_and_headers(fixture).await).await;
+}
+
+async fn assert_section_order_and_headers(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Section ordering task").await;
+    save_checkpoint(fixture, &fixture.agent, &task, "Work step", Some("Done")).await;
+    let long_note = format!("Drop first note {}", "n".repeat(4_200));
+    let kept_note = format!("Keep second note {}", "m".repeat(4_200));
+    let result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Finished result".to_owned()))
+            .open(vec![
+                OpenNoteInput::builder().text(long_note).build(),
+                OpenNoteInput::builder().text(kept_note).build(),
+            ])
+            .build(),
+    )
+    .unwrap();
+    let finish_in = TaskFinishInput::builder()
+        .result(result)
+        .ending(TaskEnding::Done)
+        .build();
+    fixture
+        .state
+        .run_write(async |w| finish_task(w, &fixture.agent, key_target(&task), finish_in).await)
+        .await
+        .unwrap();
+    let rev_in = ReviewTaskInput::builder()
+        .reviewer(ReviewerRef::IdOrUsername(fixture.person.person_id.clone()))
+        .build();
+    fixture
+        .state
+        .run_write(async |w| review_task(w, &fixture.agent, key_target(&task), rev_in).await)
+        .await
+        .unwrap();
+
+    let whole = read_text(fixture, &fixture.agent, &task, empty_input())
+        .await
+        .unwrap();
+    assert!(whole.text.chars().count() <= 8_000, "{}", whole.text.len());
+    assert_eq!(
+        whole.text.matches("Chapter 2 · Work step").count(),
+        1,
+        "{}",
+        whole.text
+    );
+    let asked_pos = whole.text.find("Asked and decided:").unwrap();
+    let notes_pos = whole.text.find("Notes:\n").unwrap();
+    assert!(asked_pos < notes_pos, "{}", whole.text);
+    assert!(whole.text.contains("Keep second note"));
+    assert!(!whole.text.contains("Drop first note"));
 }

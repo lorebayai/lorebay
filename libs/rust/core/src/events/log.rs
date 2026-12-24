@@ -201,14 +201,8 @@ pub(crate) async fn outline_event_by_id(
 pub(crate) async fn head_event(
     tx: &impl ConnectionTrait,
 ) -> Result<Option<(Position, Uuid)>, DbErr> {
-    let query = Query::select()
-        .columns([Column::Xid, Column::Seq, Column::Id])
-        .from(Entity)
-        .cond_where(committed_prefix(tx.get_database_backend()))
-        .order_by(Column::Xid, Order::Desc)
-        .order_by(Column::Seq, Order::Desc)
-        .limit(1)
-        .to_owned();
+    let mut query = prefix_edge(tx.get_database_backend(), Order::Desc);
+    query.column(Column::Id);
     tx.query_one(&query)
         .await?
         .map(|row| {

@@ -208,12 +208,28 @@ impl OutlineRead<'_> {
         }
     }
 
-    fn chapter_at(chapters: &[Chapter], at: i64) -> i64 {
+    pub(super) fn chapter_at(chapters: &[Chapter], at: i64) -> i64 {
         STARTING_CHAPTER
             + chapters
                 .get(STARTING_CHAPTER as usize..)
                 .unwrap_or_default()
                 .partition_point(|chapter| chapter.heading.at < at) as i64
+    }
+
+    pub(super) async fn load_checkpoints(
+        &self,
+        ids: Vec<Uuid>,
+    ) -> Result<HashMap<Uuid, Checkpoint>, TaskError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let names = agent_names(self.handle.transaction(), &[self.task.space_id]).await?;
+        self.repo()
+            .checkpoints(ids)
+            .await?
+            .into_iter()
+            .map(|row| Ok((row.id, named_checkpoint(&names, row)?)))
+            .collect()
     }
 
     async fn chapters(&self) -> Result<Vec<Chapter>, TaskError> {
@@ -224,33 +240,25 @@ impl OutlineRead<'_> {
         };
         let mut rows = vec![(self.task.id, STARTING_CHAPTER, STARTING.into(), started)];
         rows.extend(self.repo().headings().await?);
-        let mut rows = rows.into_iter().peekable();
-        let running = matches!(self.task.state.as_str(), "working" | "waiting");
-        let mut chapters = Vec::new();
-        while let Some((id, number, headline, at)) = rows.next() {
-            let next = rows.peek().map(|row| row.3);
-            let live = next.is_none() && running;
-            let state = if live {
-                TaskOutlineChapterState::Live
-            } else {
-                TaskOutlineChapterState::Closed
-            };
-            chapters.push(Chapter {
+        let mut chapters = rows
+            .into_iter()
+            .map(|(id, number, headline, at)| Chapter {
                 id,
                 heading: TaskOutlineChapter {
                     number,
                     headline,
                     at: wire_time(at),
-                    closed_at: if live {
-                        None
-                    } else {
-                        next.or(self.task.ended_at).map(wire_time)
-                    },
-                    state,
+                    closed_at: None,
+                    state: TaskOutlineChapterState::Closed,
                     count: 0,
                 },
-            });
-        }
+            })
+            .collect::<Vec<_>>();
+        assign_chapter_states(
+            &mut chapters,
+            matches!(self.task.state.as_str(), "working" | "waiting"),
+            self.task.ended_at.map(wire_time),
+        );
         if self
             .chapter
             .is_some_and(|number| !chapters.iter().any(|c| c.heading.number == number))
@@ -340,23 +348,21 @@ impl OutlineRead<'_> {
         keys: Vec<Position>,
         mut records: Records,
     ) -> Result<Vec<TaskOutlineObject>, TaskError> {
-        let checkpoints = keys
+        let checkpoints: Vec<Uuid> = keys
+            .iter()
+            .filter(|key| key.1 == OutlineOrder::Checkpoint as u8)
+            .map(|key| key.3)
+            .collect();
+        let positions: HashMap<Uuid, Position> = keys
             .iter()
             .filter(|key| key.1 == OutlineOrder::Checkpoint as u8)
             .map(|key| (key.3, *key))
-            .collect::<HashMap<_, _>>();
-        if !checkpoints.is_empty() {
-            let names = agent_names(self.handle.transaction(), &[self.task.space_id]).await?;
-            for row in self
-                .repo()
-                .checkpoints(checkpoints.keys().copied().collect())
-                .await?
-            {
-                records.insert(
-                    checkpoints[&row.id],
-                    TaskOutlineContent::Checkpoint(Box::new(named_checkpoint(&names, row)?)),
-                );
-            }
+            .collect();
+        for (id, checkpoint) in self.load_checkpoints(checkpoints).await? {
+            records.insert(
+                positions[&id],
+                TaskOutlineContent::Checkpoint(Box::new(checkpoint)),
+            );
         }
         Ok(keys
             .into_iter()
@@ -374,6 +380,20 @@ impl OutlineRead<'_> {
                 })
             })
             .collect())
+    }
+}
+
+fn assign_chapter_states(chapters: &mut [Chapter], running: bool, ended_at: Option<i64>) {
+    let len = chapters.len();
+    for idx in 0..len {
+        let next_at = chapters.get(idx + 1).map(|next| next.heading.at);
+        let live = idx + 1 == len && running;
+        chapters[idx].heading.state = if live {
+            TaskOutlineChapterState::Live
+        } else {
+            TaskOutlineChapterState::Closed
+        };
+        chapters[idx].heading.closed_at = if live { None } else { next_at.or(ended_at) };
     }
 }
 
