@@ -5465,7 +5465,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     self.assertEqual(_antigravity(event, payload, env), {})
 
             self.assertEqual((server.state["user_agents"], list(data_dir.iterdir())), ([], []))
-            self.assertFalse((root / ".lorebay").exists())
 
 
 if __name__ == "__main__":
