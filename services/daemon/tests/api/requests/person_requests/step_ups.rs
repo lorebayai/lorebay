@@ -278,15 +278,14 @@ async fn lead_approves_rule_change_with_step_up() {
     .await;
     assert_eq!(approved["status"], "resolved");
     assert_eq!(approved["resolution"]["channel"], APPROVED_CHANNEL);
-    assert_eq!(
-        entry(
-            &team.server,
-            &team.sam,
-            req["target"]["key"].as_str().unwrap()
-        )
-        .await["rule"],
-        true
-    );
+    let updated = entry(
+        &team.server,
+        &team.sam,
+        req["target"]["key"].as_str().unwrap(),
+    )
+    .await;
+    assert_eq!(updated["rule"], true);
+    assert_eq!(updated["provenance"]["channel"], APPROVED_CHANNEL);
     team.server.stop().await;
 }
 
@@ -647,6 +646,13 @@ async fn assert_read_opener_and_channel(
     )
     .await;
     assert_eq!(approved["resolution"]["channel"], expected_channel);
+    let updated = entry(
+        &team.server,
+        &team.sam,
+        req["target"]["key"].as_str().unwrap(),
+    )
+    .await;
+    assert_eq!(updated["provenance"]["channel"], expected_channel);
 }
 
 #[tokio::test]
@@ -797,6 +803,35 @@ async fn approving_promote_to_rule_reroutes_pending_contributor_request() {
 }
 
 #[tokio::test]
+async fn step_up_checks_approval_right_before_password() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let req = propose_rule_via_mcp(&team, "Auth before password").await;
+    let bob_web = create_password_session_for(&team.server, "bob", DEVICE_A).await;
+    for _ in 0..5 {
+        let resp = post_step_up(
+            &team.server,
+            &bob_web,
+            "192.0.2.52",
+            None,
+            step_up_body(&req, 0, Some("wrong-password")),
+        )
+        .await;
+        assert_problem(resp, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
+    let sign_in = team
+        .server
+        .create_session(
+            "192.0.2.52",
+            Some(DEVICE_A),
+            None,
+            password_session("bob", TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(sign_in.status(), StatusCode::CREATED);
+    team.server.stop().await;
+}
+
+#[tokio::test]
 async fn step_up_refuses_stale_hash_without_consuming_request_link() {
     let team = RuleTeam::start(RuleMode::StepUp).await;
     let req = propose_rule_via_mcp(&team, "Stale hash").await;
@@ -830,34 +865,5 @@ async fn step_up_refuses_stale_hash_without_consuming_request_link() {
     )
     .await;
     assert_eq!(fresh.status(), StatusCode::CREATED);
-    team.server.stop().await;
-}
-
-#[tokio::test]
-async fn step_up_checks_approval_right_before_password() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
-    let req = propose_rule_via_mcp(&team, "Auth before password").await;
-    let bob_web = create_password_session_for(&team.server, "bob", DEVICE_A).await;
-    for _ in 0..5 {
-        let resp = post_step_up(
-            &team.server,
-            &bob_web,
-            "192.0.2.52",
-            None,
-            step_up_body(&req, 0, Some("wrong-password")),
-        )
-        .await;
-        assert_problem(resp, StatusCode::NOT_FOUND, "not_found.generic").await;
-    }
-    let sign_in = team
-        .server
-        .create_session(
-            "192.0.2.52",
-            Some(DEVICE_A),
-            None,
-            password_session("bob", TEST_PASSWORD),
-        )
-        .await;
-    assert_eq!(sign_in.status(), StatusCode::CREATED);
     team.server.stop().await;
 }
