@@ -117,6 +117,14 @@ export const overviewWidgets: Readonly<
   },
 };
 
+const overviewCodes = new Map(
+  Object.entries(overviewWidgets).map(([code, { view }]) => [view, code]),
+);
+
+export function overviewWidgetCode(view: string): string | undefined {
+  return overviewCodes.get(view);
+}
+
 // The counts read's kinds, in the order Since you looked draws them.
 /** The view's name for each kind of change the Web API counts. */
 export const changeIds = {
