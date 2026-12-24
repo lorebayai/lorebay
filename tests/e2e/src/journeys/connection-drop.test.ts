@@ -52,7 +52,10 @@ for (const [size, viewport] of Object.entries(sizes)) {
       const body = await knowledge.startEntry("Drop notes", written);
       const offline = writer.getByText("You’re offline.");
 
-      relay.cut();
+      // Someone else's change makes the page read itself again, and the drop lands in that read.
+      const dropped = relay.cutNextRead(new URL(writer.url()).pathname);
+      await createEntry(session, space, "about.md", "About", "Added at first.");
+      await dropped;
       await expect(offline).toBeVisible();
       // `toBeVisible` passes under a full-screen view; a trial click doesn't.
       await writer
