@@ -2592,7 +2592,8 @@ async fn save_agent_membership(
         agent_id: Set(Some(agent)),
         agent_name: Set(Some(input.agent.name.clone())),
         agent_admission: Set(Some(Uuid::now_v7())),
-        session_start_due: Set(false),
+        // A new member's first session start is due, as it is after a lead's OK.
+        session_start_due: Set(state == "active"),
         context_revision: Set(None),
         role: Set(role.as_str().into()),
         own_role: Set(role.as_str().into()),

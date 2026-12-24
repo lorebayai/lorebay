@@ -144,7 +144,10 @@ async function readMyAgents(
     memberSpaces.length === 0 &&
     namespace.kind !== "personal" &&
     isReleased("namespace_page", projection.frame.released) &&
-    (await readSpaceDirectory(namespace.slug)).length > 0;
+    // Of the spaces a person isn't in, only those they may join carry counts.
+    (await readSpaceDirectory(namespace.slug)).some(
+      (space) => "counts" in space,
+    );
   // Only a person in no space is offered it here; the rest have the setup card.
   const connect =
     memberSpaces.length === 0 && initialPage.items.length === 0

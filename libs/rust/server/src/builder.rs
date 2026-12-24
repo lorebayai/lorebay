@@ -80,7 +80,7 @@ use crate::refusals::{
 use crate::release_gates::released;
 use crate::router::Routers;
 use crate::{
-    AllowlistAction, AppState, HostRoute, MigrationRefusal, OrgDirectory, OssMigrator, ServerAdmin,
+    AllowlistAction, AppState, HostRoute, MigrationRefusal, OrgDirectory, OssMigrator,
     ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
 };
 use crate::{discovery, server_setting};
@@ -131,7 +131,7 @@ impl Server {
         parts.insert(default_org_directory(&config.org));
         parts.insert(default_rate_limit_store());
         parts.insert(default_sign_up_policy(&config.identity));
-        parts.insert(default_server_words(&config.server_admins));
+        parts.insert(default_server_words(&config));
         parts.insert(default_sign_in_methods());
         parts.insert(if config.users_file.is_some() {
             PeopleSource::UsersFile
@@ -1136,19 +1136,28 @@ fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
 }
 
 /// Names the Server admins, who add a departed person back.
-fn default_server_words(admins: &[ServerAdmin]) -> ServerWords {
-    if admins.is_empty() {
+fn default_server_words(config: &ServerConfig) -> ServerWords {
+    // Admins are accounts of the users file, so without one the setting names nobody.
+    if config.users_file.is_none() || config.server_admins.is_empty() {
         return ServerWords::default();
     }
-    let names = admins
+    let names: Vec<_> = config
+        .server_admins
         .iter()
         .map(|admin| admin.name.as_str())
-        .collect::<Vec<_>>()
-        .join(" or ");
+        .collect();
+    let names = or_list(&names);
     ServerWords::default().entry(ServerWordPlace::DepartedSponsorBringBack, move |input| {
         let person = &input.sponsor;
         Some(format!("a Server admin, {names}, can add {person} back."))
     })
+}
+
+fn or_list(names: &[&str]) -> String {
+    match names {
+        [init @ .., last] if !init.is_empty() => format!("{} or {last}", init.join(", ")),
+        _ => names.concat(),
+    }
 }
 
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
@@ -1315,6 +1324,22 @@ fn allowlist_message(change: AllowlistChange, changed: bool, address: &str) -> S
         }
         (AllowlistChange::Remove, false) => {
             format!("{address} was not on the sign-up allowlist.")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::or_list;
+
+    #[test]
+    fn or_list_puts_or_before_last_name_only() {
+        for (names, expected) in [
+            (&["Kim"][..], "Kim"),
+            (&["Kim", "Lee"], "Kim or Lee"),
+            (&["Kim", "Lee", "Raj"], "Kim, Lee or Raj"),
+        ] {
+            assert_eq!(or_list(names), expected);
         }
     }
 }

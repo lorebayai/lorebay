@@ -247,10 +247,6 @@ pub async fn deliver_join_session(
 ) -> Result<Option<SessionDelivery>, DeliveryError> {
     match deliver_session(state, caller, target, request).await {
         Err(error) if error.is_caller_refusal() => Ok(None),
-        Ok(Some(SessionDelivery::Start(mut start))) => {
-            ask_for_first_goal(state, &mut start).await?;
-            Ok(Some(SessionDelivery::Start(start)))
-        }
         result => result,
     }
 }
@@ -307,19 +303,11 @@ pub async fn deliver_session(
 }
 
 async fn ask_for_first_goal(
-    state: &LibraryState,
+    tx: &DatabaseTransaction,
     start: &mut SessionStart,
 ) -> Result<(), DeliveryError> {
-    let space = parse_id(&start.space_id)?;
-    let has_goals = state
-        .run_server_read(async |handle| {
-            let goals = GoalRepository::builder()
-                .connection(handle.transaction())
-                .build();
-            Ok::<_, DeliveryError>(goals.any_in_space(space).await?)
-        })
-        .await?;
-    if has_goals {
+    let goals = GoalRepository::builder().connection(tx).build();
+    if goals.any_in_space(parse_id(&start.space_id)?).await? {
         return Ok(());
     }
     let ask = format!("No goals yet. Ask {} what to work on.", start.sponsor.name);
@@ -766,7 +754,12 @@ async fn finish_delivery_write(
         write,
         caller,
         (deliver_start, locked.space.id, &locked.person),
-        (agent, posts, personal_context),
+        (
+            agent,
+            posts,
+            personal_context,
+            locked.agent_member.session_start_due,
+        ),
     )
     .await?;
     let mutated = persist_delivery_mutation(
@@ -793,7 +786,12 @@ async fn build_delivery_result(
     write: &mut Write<'_>,
     caller: &Caller,
     (deliver_start, space_id, sponsor): (bool, Uuid, &space_person::Model),
-    (agent, posts, personal_context): (&AgentIdentity, bool, Option<PersonalContextDelivery>),
+    (agent, posts, personal_context, first): (
+        &AgentIdentity,
+        bool,
+        Option<PersonalContextDelivery>,
+        bool,
+    ),
 ) -> Result<SessionDelivery, DeliveryError> {
     let tx = write.transaction();
     let state = write.state();
@@ -812,9 +810,12 @@ async fn build_delivery_result(
     if !deliver_start {
         return Ok(SessionDelivery::Context(Box::new(part5)));
     }
-    let start =
+    let mut start =
         assemble_session_start_in(state, read_handle, caller, (agent, sponsor, posts), part5)
             .await?;
+    if first {
+        ask_for_first_goal(tx, &mut start).await?;
+    }
     record_session_start_floor_in(
         write,
         caller,
