@@ -46,9 +46,7 @@ function applyApproved(
         : {}),
     ...(change.kind === "new" ? { proposed: false } : {}),
     ...(destination ? { canonicalPath: destination } : {}),
-    ...(movesEntry(change) && change.destinationSlug
-      ? { slug: change.destinationSlug }
-      : {}),
+    ...(change.destinationSlug ? { slug: change.destinationSlug } : {}),
   };
 }
 
