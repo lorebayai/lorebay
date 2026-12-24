@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use lorebay_http::{NOT_FOUND_GENERIC, SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
+use lorebay_messages::Message;
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
 use serde_json::{Value, json};
 
 use crate::{
-    AgentMembershipError, CallerError, CommentError, HomeError, KnowledgeError,
+    AgentMembershipError, CallerError, CommentError, HomeError, KnowledgeError, PassingGoalPreview,
     PersonalContextError, PersonalContextSharePreview, PinError, Refusal, RefusalKind, SearchError,
     SpaceAccessError, SpaceLayoutError, SpaceRoleCapError, SpaceRoleCapPreview, TenantError,
 };
@@ -152,6 +153,26 @@ impl Refusal {
     }
 }
 
+impl PassingGoalPreview {
+    /// The `goal` record of a confirmation preview: the goal and who takes it.
+    pub fn preview_record(&self) -> BTreeMap<String, Value> {
+        BTreeMap::from([
+            ("kind".into(), json!("goal")),
+            ("goal_id".into(), json!(self.goal_id)),
+            ("key".into(), json!(self.key)),
+            ("title".into(), json!(self.title)),
+            (
+                "recipient".into(),
+                json!({
+                    "id": self.recipient.id,
+                    "username": self.recipient.username,
+                    "name": self.recipient.name,
+                }),
+            ),
+        ])
+    }
+}
+
 impl CommentError {
     /// The common comment refusal document. Database failures use the host's error mapper.
     pub fn problem(&self) -> Option<Problem> {
@@ -163,7 +184,7 @@ impl CommentError {
                 let mut problem = join_validation("confirm", "required", detail);
                 problem.preview = Some(vec![PreviewItem::Line(format!(
                     "The text of comment {number} on {label} will be removed, and can't be brought back."
-                ))]);
+                ).into())]);
                 problem
             }
             Self::TextRemoved { .. } => Problem::builder()
@@ -384,7 +405,7 @@ impl AgentMembershipError {
                 SpaceAccessError::PermissionRequired
                     .problem()
                     .map(|mut problem| {
-                        problem.detail = self.to_string();
+                        problem.detail = self.to_string().into();
                         problem
                     })
             }
@@ -531,6 +552,11 @@ fn render_space_role_cap_preview(preview: &SpaceRoleCapPreview) -> Vec<PreviewIt
             ("to".into(), json!(space.to)),
             ("new_owners".into(), json!(new_owners)),
         ])));
+        items.extend(space.goals.iter().map(|goal| {
+            let mut record = goal.preview_record();
+            record.insert("space_id".into(), json!(space.space_id));
+            PreviewItem::Record(record)
+        }));
         items.extend(space.agents.iter().map(|agent| {
             PreviewItem::Record(BTreeMap::from([
                 ("kind".into(), json!("agent")),
@@ -555,14 +581,15 @@ fn render_space_role_cap_preview(preview: &SpaceRoleCapPreview) -> Vec<PreviewIt
             })),
         ]))));
     }
-    items.extend(preview.lines.iter().cloned().map(PreviewItem::Line));
+    items.extend(preview.lines.iter().map(preview_line));
     if let Some(refusal) = &preview.refusal {
         items.push(refusal.preview_item());
     }
     items
 }
 
-fn join_validation(field: &'static str, code: &'static str, detail: String) -> Problem {
+fn join_validation(field: &'static str, code: &'static str, detail: impl Into<Message>) -> Problem {
+    let detail = detail.into();
     let mut problem = refusal(
         "validation.failed",
         422,
@@ -580,10 +607,14 @@ fn join_validation(field: &'static str, code: &'static str, detail: String) -> P
     problem
 }
 
-fn held_problem(reason: &str, detail: String) -> Problem {
+fn held_problem(reason: &str, detail: impl Into<Message>) -> Problem {
     let mut problem = refusal("space.held", 409, "Space held", 1, detail);
     problem.reason = Some(reason.into());
     problem
+}
+
+fn preview_line(line: &String) -> PreviewItem {
+    PreviewItem::Line(line.into())
 }
 
 fn refusal(
@@ -591,13 +622,13 @@ fn refusal(
     status: u16,
     title: &'static str,
     exit_code: u8,
-    detail: String,
+    detail: impl Into<Message>,
 ) -> Problem {
     // Generic absence must not reveal which lookup or access check failed.
     let detail = if code == "not_found.generic" {
-        "It doesn't exist or you don't have access.".to_owned()
+        "It doesn't exist or you don't have access.".into()
     } else {
-        detail
+        detail.into()
     };
     Problem::builder()
         .code(ErrorCode {
@@ -610,13 +641,13 @@ fn refusal(
         .build()
 }
 
-fn withdrawn_request(detail: &str) -> Problem {
+fn withdrawn_request(detail: impl Into<Message>) -> Problem {
     refusal(
         "request.already_withdrawn",
         409,
         "Already withdrawn",
         1,
-        detail.to_owned(),
+        detail,
     )
 }
 
@@ -638,7 +669,7 @@ impl crate::GoalError {
                         .detail(self.to_string())
                         .build(),
                 ]);
-                problem.preview = Some(preview.iter().cloned().map(PreviewItem::Line).collect());
+                problem.preview = Some(preview.iter().map(preview_line).collect());
                 problem
             }
             Self::Validation { field, detail } => lorebay_http::validation_failed(vec![
@@ -681,7 +712,7 @@ impl crate::PersonRequestError {
         match self {
             Self::ConfirmRequired { preview, .. } => {
                 let mut problem = join_validation("confirm", "required", self.to_string());
-                problem.preview = Some(preview.iter().cloned().map(PreviewItem::Line).collect());
+                problem.preview = Some(preview.iter().map(preview_line).collect());
                 Some(problem)
             }
             Self::PreviewChanged { preview, .. } => {
@@ -692,7 +723,7 @@ impl crate::PersonRequestError {
                     1,
                     self.to_string(),
                 );
-                problem.preview = Some(preview.iter().cloned().map(PreviewItem::Line).collect());
+                problem.preview = Some(preview.iter().map(preview_line).collect());
                 Some(problem)
             }
             _ => None,

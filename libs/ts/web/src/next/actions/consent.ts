@@ -122,12 +122,12 @@ export async function consentAction(
     if (result.redirect) {
       const href = documentAddress(result.redirect, true);
       return href
-        ? { ok: true, value: { kind, href } }
+        ? { ok: true, value: { kind, href }, namespace }
         : { ok: false, code: "unavailable", draft };
     }
     if (typeof options.request !== "string")
       return { ok: false, code: "unavailable", namespace, draft };
-    return { ok: true, value: { kind } };
+    return { ok: true, value: { kind }, namespace };
   } catch (error) {
     endSessionOnRefusal(error, address);
     const refusal =

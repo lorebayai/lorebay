@@ -6,6 +6,7 @@ pub use command::*;
 pub use config::*;
 pub use host_route::*;
 pub use listeners::*;
+pub use messages::*;
 pub use migration::*;
 pub use migrations::*;
 pub use org_directory::*;
@@ -23,6 +24,7 @@ mod confirm_link;
 mod consumers;
 mod data_directory;
 mod delivery;
+mod digest_sections;
 mod discovery;
 #[expect(
     clippy::arbitrary_source_item_ordering,
@@ -35,6 +37,7 @@ mod host_route;
 mod jobs;
 mod library;
 mod listeners;
+mod messages;
 mod migration;
 mod migrations;
 mod notification_directory;

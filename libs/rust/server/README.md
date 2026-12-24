@@ -61,7 +61,7 @@ moon run root:entities-check-server
 | `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
 | `bases.previews` | None | Separate-domain base for `/previews/…` paths; omission uses the web base, and sharing another base's origin refuses start. `{token}/still/{width}`, `/display`, `/pages/{n}[/strip]` and `/sprite` serve a grant's images (501 with `previews` off), and `/media` and `/live` its media and isolated frame (501 with `rich_previews` off); `/tab` paths answer 501 |
 | `users_file`, `server_admins` | None, `[]` | Optional YAML or JSON users file; without one, the default store keeps accounts in the database. With one, each start joins or promotes each `server_admins` username, which the file must hold, as an org admin, and demotes no one |
-| `help_email` | None | Email address for help, given by discovery to anyone who reaches the server; the web's "Email us" writes to it and isn't shown without it. Any other value refuses start |
+| `help_email`, `default_language` | None, `en` | Email address for help, given by discovery to anyone who reaches the server; the web's "Email us" writes to it and isn't shown without it. Any other value refuses start. `default_language` is an offered language that discovery gives, for pages whose browser asks for none; an unoffered one refuses start |
 | `org.name`, `org.slug` | `Our organization`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
 | `identity` | 900s access tokens, 7862400s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits. A CLI sign-in ends after 90 days unused. The renewal lifetime is a day longer by default, so that rule decides while access tokens live less than a day; a shorter renewal lifetime ends an unused sign-in sooner |
@@ -84,7 +84,7 @@ segments and overlapping bases (except root web) before directory or database ef
 Duplicate job or lease keys among known jobs are refused before setup; collisions
 with the purge job or orphan scan are checked after the store opens.
 `release.<surface>` takes `true` or `false`, quoted or not, from JSON, dotenv or the environment; other values refuse loading with the full key.
-`.release(&[Surface("host_surface")])` adds host surfaces, on by default.
+`.release(&[Surface("host_surface")])` adds host surfaces, on by default. `.catalogs(…)` adds a Host's messages.
 Core defaults remain fixed; config overrides apply to both tables. Routes and jobs read `lorebay_types::Released` from state or `Parts`.
 
 `HostRoute.listener` selects `Public` or `Internal`; unsigned Public `/v1/` entries also
