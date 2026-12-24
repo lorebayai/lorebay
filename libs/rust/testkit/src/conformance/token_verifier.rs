@@ -80,7 +80,7 @@ macro_rules! conformance_token_verifier {
                     assert!(driver.verify(&rotated).await?.is_some());
                     assert_eq!(hosted.requests(), before + 1);
                     assert!(driver.verify(&prior).await?.is_some(), "a previously accepted token stays valid after its key leaves JWKS");
-                    let retention = Duration::from_secs(driver.state().config.access_token_lifetime_seconds)
+                    let retention = driver.state().settings.access_token_lifetime
                         .saturating_add(JWKS_CACHE_TTL);
                     let before_expiry = before_record + retention - RETENTION_MARGIN;
                     pause();

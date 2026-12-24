@@ -103,8 +103,7 @@ async fn deleted_account_has_no_password() {
 #[tokio::test]
 async fn password_sign_in_succeeds_when_host_supplies_default_account_store() {
     let (fixture, serving, internal, auth) =
-        start(|builder, config| builder.account_store(default_account_store(&config.identity)))
-            .await;
+        start(|builder, _| builder.account_store(default_account_store())).await;
     create_account(&auth).await;
     let client = Client::builder().no_proxy().build().unwrap();
     let response = sign_in(&client, internal, "alice", PASSWORD, 1).await;
@@ -443,7 +442,7 @@ async fn check_host_sign_up(client: &Client) {
     let mut fixture = Fixture::new().await;
     fixture.config.web_process_url = Some(origin);
     fixture.config.http.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
-    fixture.config.identity.sign_up_rate_limit = 3;
+    fixture.config.identity.sign_up_rate_limit = Some(3);
     let (fixture, serving, (public, api, _), auth) = start_fixture(fixture, |builder, _| {
         builder.sign_up_policy(Arc::new(HostPolicy))
     })

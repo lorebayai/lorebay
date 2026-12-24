@@ -218,7 +218,7 @@ async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Res
     let (other, private) = agent_in_space((public, internal), &bob, "Private").await?;
     let question = json!({"space_id":private,"to":bob_id,"question":"Acquire Globex?"});
     tool(public, &other, "ask_question", question).await?;
-    send_digests_to(&auth, "alice", fixture.config.timers.digest).await?;
+    send_digests_to(&auth, "alice", Duration::from_secs(1)).await?;
 
     let mail = wait_for(|| async {
         let digest = stub.messages().into_iter().filter_map(|mail| mail.text);
@@ -308,8 +308,7 @@ impl AchievementDigest {
     async fn send(&self) -> Result<String> {
         let (builder, received) = capture_auth(users_file_builder(self.fixture.config.clone()));
         let (serving, _) = serve(builder).await;
-        let timer = self.fixture.config.timers.digest;
-        send_digests_to(&received.recv()?, "alice", timer).await?;
+        send_digests_to(&received.recv()?, "alice", Duration::from_secs(1)).await?;
         let mail = wait_for(|| async {
             let mut digests = self
                 .stub
@@ -343,7 +342,7 @@ fn configure_digest_email(cfg: &mut ServerConfig) {
     cfg.notifier.activity_key = Some(Secret::from("act-key".to_owned()));
     let unsubscribe = Secret::from("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc".to_owned());
     cfg.notifications.unsubscribe_keys = BTreeMap::from([(1_u8, unsubscribe)]);
-    cfg.timers.digest = Duration::from_secs(1);
+    cfg.timers.digest = Some("1s".into());
 }
 
 /// Has the person's own agent join a new space; returns its token and the space's ID.
@@ -522,7 +521,7 @@ async fn verify_berlin_slot_and_mixed_batch(
     cfg.notifier.activity_key = Some(Secret::from("act-key".to_owned()));
     let uk = Secret::from("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc".to_owned());
     cfg.notifications.unsubscribe_keys = BTreeMap::from([(1_u8, uk)]);
-    cfg.timers.digest = Duration::from_secs(3);
+    cfg.timers.digest = Some("3s".into());
     let request_id = seed_short_digest_and_mixed_batch(&cfg, account).await?;
     sleep(Duration::from_millis(3100)).await;
 
@@ -607,7 +606,8 @@ async fn seed_short_digest_and_mixed_batch(cfg: &ServerConfig, account: Uuid) ->
         .quiet_days(QuietDays::Send)
         .zone(TimeZone::get("Europe/Berlin")?)
         .build();
-    set_digest_setting(&auth.database, &ds, auth.clock.as_ref(), cfg.timers.digest).await?;
+    let digest = Duration::from_secs(3);
+    set_digest_setting(&auth.database, &ds, auth.clock.as_ref(), digest).await?;
     AccountInbound::new(auth.clone())
         .change_account_email(account, "alice-d@example.com", Utc::now())
         .await?;

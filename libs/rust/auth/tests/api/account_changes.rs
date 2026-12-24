@@ -1007,7 +1007,7 @@ async fn verify_join_profile_lock_fence(
         waiting[0].contains("\"account\"")
             && !waiting[0].contains("account_change")
             && !waiting[0].contains("account_person")
-            && waiting[0].contains("FOR SHARE")
+            && waiting[0].contains("FOR NO KEY UPDATE")
     })
     .await?;
     assert!(!join.is_finished());

@@ -100,7 +100,7 @@ async fn read_agent_session_start_tasks_unlocked(
         &query,
         &spaces,
         db_now,
-        state.settings().task_timers.claim_lease,
+        state.settings().core.task_timers.claim_lease,
     )
     .await?;
     let repository = TaskRepository::builder()
@@ -127,7 +127,7 @@ async fn read_agent_session_start_tasks_unlocked(
         handle,
         (state, caller),
         records,
-        (now, db_now, &state.settings().task_timers),
+        (now, db_now, &state.settings().core.task_timers),
     )
     .await?;
     Ok(pack_sent_back(items, &listed, total))

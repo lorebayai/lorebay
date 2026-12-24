@@ -176,7 +176,7 @@ impl Schedule<'_> {
 
     async fn fill(&mut self) {
         while !self.context.is_stopping()
-            && self.builds.len() < self.state.settings().exports_at_once.get()
+            && self.builds.len() < self.state.settings().core.exports_at_once.get()
         {
             let running = self.builds.len();
             match self.next_waiting().await {

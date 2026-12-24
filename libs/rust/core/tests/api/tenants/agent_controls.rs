@@ -31,19 +31,8 @@ use crate::helpers::{
 };
 
 pub(super) async fn check(fixture: &Fixture) -> Result<()> {
-    let (other, peer, canceled) = removal_preview_and_repeat(fixture).await?;
+    let other = removal_preview_and_repeat(fixture).await?;
     assert_departure_once(fixture, &other).await?;
-    assert_concurrent_last_two_space_removal(fixture).await?;
-    if fixture.database.get_database_backend() == DbBackend::Postgres {
-        assert_reclaimed_slug_removal_race(fixture).await?;
-    }
-    assert_first_join_removal_race(fixture).await?;
-    assert_sponsor_departure_words(fixture, &canceled).await?;
-    fixture.join_agent(&peer, SPACE).await;
-    let demotion = pending_join_before_demotion(fixture, &peer).await?;
-    cancel_pending_join(fixture, &demotion.joiner).await?;
-    removed_join_requests_refuse_access(fixture).await?;
-    pending_join_survives_demotion(fixture, &demotion).await?;
     Ok(())
 }
 
@@ -64,14 +53,12 @@ struct RemovalWork {
     before: [Value; 4],
 }
 
-async fn removal_preview_and_repeat(fixture: &Fixture) -> Result<(String, Caller, Vec<String>)> {
+async fn removal_preview_and_repeat(fixture: &Fixture) -> Result<String> {
     let work = removal_work(fixture).await?;
     let preview = preview_removal(fixture, &work).await?;
     remove_control_work(fixture, &work, &preview).await?;
     assert_control_isolation_and_repeat(fixture, &work).await?;
-    let mut canceled = vec![work.unrelated.key, work.shared.key];
-    canceled.sort();
-    Ok((work.other, work.peer, canceled))
+    Ok(work.other)
 }
 
 async fn removal_work(fixture: &Fixture) -> Result<RemovalWork> {
@@ -417,7 +404,6 @@ async fn planned_assignment(
 #[builder(field_defaults(setter(into)))]
 struct PendingDemotion {
     owner: Caller,
-    joiner: Caller,
     request: String,
     taskless: String,
     held: CreatedTask,
@@ -443,7 +429,13 @@ async fn demotion_owner(fixture: &Fixture) -> Result<Caller> {
         .await?;
     add_space_member(state, &fixture.person, SPACE, "bob", SpaceRole::Contributor).await?;
     change_space_member_role(state, &fixture.person, SPACE, "bob", SpaceRole::Owner).await?;
-    state
+    require_join_approval(fixture).await?;
+    Ok(bob)
+}
+
+async fn require_join_approval(fixture: &Fixture) -> Result<()> {
+    fixture
+        .state
         .run_write(async |write| {
             change_space(
                 write,
@@ -454,7 +446,7 @@ async fn demotion_owner(fixture: &Fixture) -> Result<Caller> {
             .await
         })
         .await?;
-    Ok(bob)
+    Ok(())
 }
 
 async fn assert_declined_join_unchanged(fixture: &Fixture, owner: &Caller) -> Result<()> {
@@ -520,7 +512,6 @@ async fn pending_join_before_demotion(fixture: &Fixture, peer: &Caller) -> Resul
     Ok(PendingDemotion::builder()
         .owner(bob)
         .held(held)
-        .joiner(pending)
         .request(request)
         .taskless(taskless.person_request.details.id)
         .build())
@@ -1997,4 +1988,107 @@ async fn listed_joined_at(
     Ok(agents
         .find(|row| row.agent.id == agent)
         .map(|row| row.joined_at))
+}
+
+async fn run_sponsor_departure_words(fixture: &Fixture) -> Result<()> {
+    fixture.space().await;
+    let task = fixture.task("Sponsor departure work").await;
+    let other = create_space_as_owner(
+        &fixture.state,
+        &fixture.person,
+        NewSpace::new("Agent-owned work".into(), None)?,
+    )
+    .await?;
+    fixture.join_agent(&fixture.agent, &other.slug).await;
+    assert_sponsor_departure_words(fixture, &[task.key]).await
+}
+
+async fn run_pending_demotion(fixture: &Fixture) -> Result<()> {
+    fixture.space().await;
+    let peer = fixture.agent_named(&fixture.person, "Other agent").await;
+    let demotion = pending_join_before_demotion(fixture, &peer).await?;
+    pending_join_survives_demotion(fixture, &demotion).await
+}
+
+async fn run_cancel_pending_join(fixture: &Fixture) -> Result<()> {
+    fixture.space().await;
+    require_join_approval(fixture).await?;
+    cancel_pending_join(fixture, &fixture.agent).await
+}
+
+async fn run_removed_join_requests_refuse_access(fixture: &Fixture) -> Result<()> {
+    fixture.space().await;
+    require_join_approval(fixture).await?;
+    removed_join_requests_refuse_access(fixture).await
+}
+
+#[tokio::test]
+async fn concurrent_last_two_space_removal_sends_one_departure_notice() {
+    super::with_postgres(async |fixture| {
+        assert_concurrent_last_two_space_removal(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+    super::with_sqlite(async |fixture, _| {
+        assert_concurrent_last_two_space_removal(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reclaimed_slug_removal_race_removes_original_space() {
+    super::with_postgres(async |fixture| {
+        assert_reclaimed_slug_removal_race(fixture).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn first_join_removal_race_settles_pending_admission() {
+    super::with_postgres(async |fixture| {
+        assert_first_join_removal_race(fixture).await.unwrap();
+    })
+    .await;
+    super::with_sqlite(async |fixture, _| {
+        assert_first_join_removal_race(fixture).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn withdraw_pending_agent_join_hides_request_and_removes_admission() {
+    super::with_postgres(async |fixture| run_cancel_pending_join(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| run_cancel_pending_join(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn sponsor_departure_words_compare_leave_and_removal() {
+    super::with_postgres(async |fixture| run_sponsor_departure_words(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| run_sponsor_departure_words(fixture).await.unwrap())
+        .await;
+}
+
+#[tokio::test]
+async fn sponsor_demotion_settles_work_and_keeps_pending_join() {
+    super::with_postgres(async |fixture| run_pending_demotion(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| run_pending_demotion(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn removed_agent_join_requests_refuse_access() {
+    super::with_postgres(async |fixture| {
+        run_removed_join_requests_refuse_access(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+    super::with_sqlite(async |fixture, _| {
+        run_removed_join_requests_refuse_access(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
 }

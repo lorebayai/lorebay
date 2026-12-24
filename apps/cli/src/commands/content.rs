@@ -27,7 +27,7 @@ pub(super) fn read_private(text: Option<String>, body_file: Option<PathBuf>) -> 
     text.ok_or_else(|| Failure::local(CLI_USAGE, "Supply --text or --body-file."))
 }
 
-fn read_source(path: &Path) -> Result<String> {
+pub(super) fn read_source(path: &Path) -> Result<String> {
     let result = if path == Path::new("-") {
         let mut content = String::new();
         io::stdin().read_to_string(&mut content).map(|_| content)

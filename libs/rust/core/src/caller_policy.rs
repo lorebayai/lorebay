@@ -296,6 +296,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ConfirmGoal
             | WriteOperation::NotYetGoal
             | WriteOperation::AddFinding
+            | WriteOperation::AddRound
             | WriteOperation::JoinGoal
             | WriteOperation::PursueGoal
             | WriteOperation::ReleaseGoal

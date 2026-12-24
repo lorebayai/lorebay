@@ -1,4 +1,5 @@
 pub(crate) mod findings;
+pub(crate) mod rounds;
 pub(crate) mod writes;
 
 use axum::extract::State;
@@ -6,7 +7,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    CallTarget, Goal, GoalCheckKind, GoalDirection, GoalPage, GoalQuery, GoalRead, NewGoal,
+    CallTarget, Caller, Goal, GoalCheckKind, GoalDirection, GoalPage, GoalQuery, GoalRead, NewGoal,
     NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget, WriteCall, WriteOperation, Written,
     write_once,
 };
@@ -63,6 +64,7 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(writes::release::<S>),
         )
         .route(findings::FINDINGS_ROUTE, post(findings::add::<S>))
+        .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
         .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))
         .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}",
@@ -260,6 +262,30 @@ impl From<GateRequest> for NewGoalGate {
             person: value.person,
         }
     }
+}
+
+/// A keyed call names the space and goal by ID, so a repeat matches however they were named.
+pub(super) async fn keyed_goal_path<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    space: &str,
+    goal: &str,
+) -> Result<(GoalPath, Vec<Uuid>), ApiProblem> {
+    let space = lorebay_core::read_space(state.library(), caller, space)
+        .await?
+        .id;
+    let goal = lorebay_core::get_goal(state.library(), caller, &space, goal, None)
+        .await?
+        .goal;
+    let ids = vec![
+        Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+        goal.id,
+    ];
+    let path = GoalPath {
+        space,
+        goal: goal.id.to_string(),
+    };
+    Ok((path, ids))
 }
 
 #[utoipa::path(

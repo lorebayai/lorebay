@@ -33,6 +33,7 @@ pub struct Model {
     pub state_finding_id: Option<Uuid>,
     pub failures: i64,
     pub failing_since: Option<DateTimeWithTimeZone>,
+    pub round_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
 }
 
@@ -55,6 +56,14 @@ pub enum Relation {
     )]
     SpaceGoalCheck,
     #[sea_orm(
+        belongs_to = "super::space_goal_round::Entity",
+        from = "(Column::TenantId, Column::RoundId)",
+        to = "(super::space_goal_round::Column::TenantId, super::space_goal_round::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceGoalRound,
+    #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::PersonId)",
         to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
@@ -73,6 +82,12 @@ impl Related<super::space_goal::Entity> for Entity {
 impl Related<super::space_goal_check::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalCheck.def()
+    }
+}
+
+impl Related<super::space_goal_round::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalRound.def()
     }
 }
 

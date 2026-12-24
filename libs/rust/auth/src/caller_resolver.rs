@@ -45,8 +45,8 @@ use crate::token_verifier::{
     is_own_passkey,
 };
 use crate::{
-    AccountFeature, AccountStore, AgentSignInTimers, AuthState, Config, Identity, OrgTenant,
-    SecondStep, VerifiedCaller,
+    AccountFeature, AccountStore, AgentSignInTimers, AuthState, Identity, OrgTenant, SecondStep,
+    Settings, VerifiedCaller,
 };
 
 /// Agents' tokens whose audiences include the MCP base may call this surface.
@@ -129,7 +129,7 @@ impl Debug for CallerAccess<'_> {
 
 /// Accepts tokens whose audiences include the Web API or MCP base, with browser sessions on Internal and only agent sign-ins on MCP.
 /// Requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, `Arc<dyn Clock>`, `AgentSignInTimers` and `Arc<Identity>` in `Parts`.
-/// Fresh sign-in checks also use `Config` and the hash key from `Arc<Identity>`.
+/// Fresh sign-in checks also use `Settings` and the hash key from `Arc<Identity>`.
 pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn CallerResolver>> {
     ensure!(
         matches!(surface, MCP_SURFACE | WEB_API_SURFACE),
@@ -162,10 +162,10 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
                     .context("missing AgentSignInTimers")?,
             )
             .server_words(parts.get::<ServerWords>().unwrap_or_default())
-            .fresh_config(
+            .fresh_settings(
                 parts
-                    .get::<Config>()
-                    .map(|config| (config, identity.hash_key())),
+                    .get::<Settings>()
+                    .map(|settings| (settings, identity.hash_key())),
             )
             .surface(surface)
             .build(),
@@ -411,7 +411,7 @@ struct SignInResolver {
     clock: Arc<dyn Clock>,
     agent_timers: AgentSignInTimers,
     server_words: ServerWords,
-    fresh_config: Option<(Config, HashKey)>,
+    fresh_settings: Option<(Settings, HashKey)>,
     surface: Surface,
 }
 
@@ -485,7 +485,7 @@ impl CallerResolver for SignInResolver {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let refused = || CallerError::FreshSignInRequired { challenge: None };
-            let (config, hash_key) = self.fresh_config.as_ref().ok_or_else(refused)?;
+            let (settings, hash_key) = self.fresh_settings.as_ref().ok_or_else(refused)?;
             let account_id = caller
                 .account_id
                 .as_deref()
@@ -511,8 +511,8 @@ impl CallerResolver for SignInResolver {
             };
             let parts = FreshParts {
                 hash_key,
-                window: config.fresh_sign_in_for,
-                cli_code_window: config.cli_code_sign_in_within,
+                window: settings.fresh_sign_in_for,
+                cli_code_window: settings.cli_code_sign_in_within,
                 clock: self.clock.as_ref(),
             };
             let caller = FreshCaller {
