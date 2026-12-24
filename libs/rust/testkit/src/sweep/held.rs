@@ -162,6 +162,9 @@ async fn refused_person_writes(
                 | "AddPin"
                 | "MovePin"
                 | "RemovePin"
+                | "ChangeSpaceLayout"
+                | "ChangeSpaceTemplate"
+                | "RestoreSpaceLayout"
                 | "NotMeKnowledge"
                 | "DismissKnowledge"
                 | "SetGoal"
@@ -222,7 +225,10 @@ async fn refused_http(
 async fn assert_hold_refusal(response: Response) -> Result<()> {
     let refusal = problem(response, StatusCode::CONFLICT, "space.held").await?;
     ensure!(
-        refusal["detail"] == SENTENCE && refusal["reason"] == REASON && refusal["exit_code"] == 1,
+        refusal["detail"] == SENTENCE
+            && refusal["reason"] == REASON
+            // Internal-only routes leave the exit code out.
+            && (refusal["exit_code"] == 1 || refusal["exit_code"].is_null()),
         "{refusal}"
     );
     Ok(())

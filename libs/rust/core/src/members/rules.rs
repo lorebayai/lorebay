@@ -31,10 +31,10 @@ use crate::repository::{
     TenantRepository,
 };
 use crate::{
-    AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallContext, CallTarget,
-    Caller, CallerError, FactName, HOST_WORDS_FACT, HostReason, LibraryState, OperationHandle,
-    PERSON_REQUEST_REASON_MAX_CHARACTERS, PageOptions, PageSizeError, Preview, Refs,
-    SpaceAccessError, SpaceAdders, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap,
+    AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallContext, CallOperation,
+    CallTarget, Caller, CallerError, FactName, HOST_WORDS_FACT, HostReason, LibraryState,
+    OperationHandle, PERSON_REQUEST_REASON_MAX_CHARACTERS, PageOptions, PageSizeError, Preview,
+    Refs, SpaceAccessError, SpaceAdders, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap,
     SpaceVisibility, TargetSpace, TaskKeyword, TenantError, TenantKind, TextSanitizer, Write,
     WriteAsk, WriteOperation, WriteSubject, agent_work_reason, end_agent_work,
     end_locked_space_sponsored_agent_work, lock_tenant_for_person_change, lock_tenant_for_write,
@@ -177,6 +177,7 @@ pub enum SpaceMemberKind {
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceMemberFilters {
+    /// Matches a person's role under their cap.
     pub role: Option<SpaceRole>,
     pub kind: Option<SpaceMemberKind>,
     pub q: Option<TaskKeyword>,
@@ -324,6 +325,66 @@ pub fn check_space_member_add_role(
         }
         _ => Err(SpaceAccessError::PermissionRequired),
     }
+}
+
+/// Whether the caller, or an agent's sponsor, may add people to the space now; an agent must be in it.
+pub(crate) async fn may_add_people_to(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    reference: &str,
+) -> Result<bool, SpaceMemberError> {
+    match check_people_adder(state, handle, caller, reference).await {
+        Ok(()) => Ok(true),
+        Err(
+            SpaceMemberError::Caller(_)
+            | SpaceMemberError::Access(
+                SpaceAccessError::AgentDeclined { .. }
+                | SpaceAccessError::AgentDisconnected { .. }
+                | SpaceAccessError::AgentJoinWaiting { .. }
+                | SpaceAccessError::Archived { .. }
+                | SpaceAccessError::Caller(_)
+                | SpaceAccessError::Held { .. }
+                | SpaceAccessError::NotFound
+                | SpaceAccessError::PermissionRequired
+                | SpaceAccessError::SponsorRemoved(_)
+                | SpaceAccessError::Tenant(TenantError::NotFound),
+            ),
+        ) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+async fn check_people_adder(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    reference: &str,
+) -> Result<(), SpaceMemberError> {
+    let person = Caller {
+        agent: None,
+        agent_sign_in_id: None,
+        agent_session_key: None,
+        ..caller.clone()
+    };
+    // Viewer is the lowest role, so anyone who may add at all may add it.
+    let space = member_add_space(handle, &person, reference, Some(SpaceRole::Viewer)).await?;
+    let tx = handle.transaction();
+    if caller.is_agent() {
+        if role_in_space(tx, caller, &space.checked.id)
+            .await?
+            .is_none()
+        {
+            return Err(SpaceAccessError::NotFound.into());
+        }
+        let read = CallContext::builder()
+            .caller(caller)
+            .operation(CallOperation::Read("list_people"))
+            .target(CallTarget::Space(&space.checked.id))
+            .build();
+        state.allow_caller_policy(tx, &read).await??;
+    }
+    space.ask_policy(state, tx, &person, reference).await
 }
 
 /// Adds a person, restarting the whole write if its admission facts change.

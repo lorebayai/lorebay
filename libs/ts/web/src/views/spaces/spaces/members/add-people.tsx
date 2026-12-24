@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
+import { FactList } from "@lorebay/ui/fact-list";
 import { Field, FieldLabel } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
@@ -19,6 +20,7 @@ import { useId, useState, type ReactNode, type SubmitEvent } from "react";
 import type { AddPeopleForm } from "../../../../slots";
 import {
   roleDescriptions,
+  withinCap,
   type AddPersonCandidate,
   type RosterPerson,
   type SpaceRole,
@@ -35,7 +37,6 @@ function FormSelect({
   onChange,
   phone,
   placeholder,
-  note,
 }: {
   label: string;
   context?: string;
@@ -49,7 +50,6 @@ function FormSelect({
   onChange: (value: string) => void;
   phone: boolean;
   placeholder?: string;
-  note?: string;
 }) {
   return (
     <Select
@@ -98,7 +98,6 @@ function FormSelect({
             </SelectItem>
           ))}
         </SelectList>
-        {note && <p className={css.roleNote}>{note}</p>}
       </SelectContent>
     </Select>
   );
@@ -151,12 +150,14 @@ export function AddPeople({
     (matched.length === 1 ? matched[0] : undefined);
   const already =
     selected && current.some((person) => person.id === selected.id);
-  const available = selected?.capped
-    ? availableRoles.filter((role) => role === "Viewer")
+  const cap = selected?.cap;
+  const available = cap
+    ? availableRoles.filter((role) => withinCap(role, cap.role))
     : availableRoles;
   const effectiveRole =
     available.find((option) => option === (role ?? defaultRole)) ??
     available[0];
+  const roleLabel = `Role in ${space}`;
   const outside = normalized && matched.length === 0;
   const canAdd = Boolean(selected && !already && effectiveRole);
 
@@ -203,6 +204,7 @@ export function AddPeople({
             onChange={(event) => {
               setName(event.target.value);
               setId("");
+              setRole(undefined);
             }}
             placeholder={searchLabel ?? "Name or email address"}
           />
@@ -211,7 +213,10 @@ export function AddPeople({
           <FormSelect
             label="Person"
             value={id}
-            onChange={setId}
+            onChange={(next) => {
+              setId(next);
+              setRole(undefined);
+            }}
             phone={phone}
             placeholder="Choose a person"
             options={matched.map((person) => ({
@@ -245,28 +250,52 @@ export function AddPeople({
           </>
         )}
         {!already && selected && effectiveRole && (
-          <FormSelect
-            label={`Role in ${space}`}
-            value={effectiveRole}
-            phone={phone}
-            onChange={(next) => {
-              const selectedRole = available.find((option) => option === next);
-              if (selectedRole)
-                setRole(
-                  selectedRole === defaultRole ? undefined : selectedRole,
-                );
-            }}
-            options={available.map((value) => ({
-              value,
-              label: value,
-              description: roleDescriptions[value],
-            }))}
-            note={
-              selected.capped
-                ? `${firstName(selected.name)} is read-only in ${org}, so Viewer is the only role available.`
-                : undefined
-            }
-          />
+          <>
+            {available.length === 1 ? (
+              <FactList
+                variant="columns"
+                valueStyle="plain"
+                facts={[{ label: roleLabel, value: effectiveRole }]}
+              />
+            ) : (
+              <FormSelect
+                label={roleLabel}
+                value={effectiveRole}
+                phone={phone}
+                onChange={(next) => {
+                  const selectedRole = available.find(
+                    (option) => option === next,
+                  );
+                  if (selectedRole)
+                    setRole(
+                      selectedRole === defaultRole ? undefined : selectedRole,
+                    );
+                }}
+                options={available.map((value) => ({
+                  value,
+                  label: value,
+                  description: roleDescriptions[value],
+                }))}
+              />
+            )}
+            {cap && available.length < availableRoles.length && (
+              <Notice>
+                {cap.role === "Viewer" && cap.setBy === org ? (
+                  <>
+                    <bdi>{firstName(selected.name)}</bdi> is read-only in{" "}
+                    <bdi>{org}</bdi>, so Viewer is the only role available.
+                  </>
+                ) : (
+                  <>
+                    {cap.role === "Viewer"
+                      ? "Viewer is the only role available"
+                      : `${cap.role} is the highest role available`}
+                    , set by <bdi>{cap.setBy}</bdi>.
+                  </>
+                )}
+              </Notice>
+            )}
+          </>
         )}
       </form>
     </Modal>

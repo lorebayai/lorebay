@@ -9,7 +9,7 @@ use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     Caller, OPENED_SIGNAL_SURFACE, WriteOperation, check_comment_namespace, check_pin_call,
-    resolve_caller_namespace as read_namespace,
+    require_space_layouts, resolve_caller_namespace as read_namespace,
 };
 use lorebay_http::{DEFAULT_BODY_LIMIT, malformed, payload_too_large, unsupported_media_type};
 use serde::de::DeserializeOwned;
@@ -25,6 +25,10 @@ pub(crate) struct NamespaceCaller(pub Caller);
 /// A verified person in the named namespace.
 #[derive(Clone, Debug)]
 pub(crate) struct CommentCaller(pub Caller);
+
+/// A [`NamespaceCaller`] who may use space layouts; a CLI or agent is refused before the namespace.
+#[derive(Clone, Debug)]
+pub(crate) struct LayoutCaller(pub Caller);
 
 /// A verified person in the named namespace.
 #[derive(Clone, Debug)]
@@ -49,23 +53,21 @@ impl<S: WebApiState> FromRequestParts<S> for NamespaceCaller {
         let ApiCaller(caller) = ApiCaller::from_request_parts(parts, state)
             .await
             .map_err(IntoResponse::into_response)?;
-        let Ok(Path(params)) =
-            Path::<HashMap<String, String>>::from_request_parts(parts, state).await
-        else {
-            return Err(ApiProblem::not_found().into_response());
-        };
-        let slug = params
-            .get("namespace")
-            .ok_or_else(|| ApiProblem::not_found().into_response())?;
-        read_namespace(state.library(), &caller, slug)
+        require_namespace(parts, state, &caller).await?;
+        Ok(Self(caller))
+    }
+}
+
+impl<S: WebApiState> FromRequestParts<S> for LayoutCaller {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
+        let ApiCaller(caller) = ApiCaller::from_request_parts(parts, state)
             .await
+            .map_err(IntoResponse::into_response)?;
+        require_space_layouts(state.library(), &caller)
             .map_err(|error| ApiProblem::from(error).into_response())?;
-        if let Some(notice) = lorebay_core::consume_departure_notice(state.library(), &caller)
-            .await
-            .map_err(|error| ApiProblem::internal(error.as_ref()).into_response())?
-        {
-            return Err(ApiProblem::from(notice.into_refusal()).into_response());
-        }
+        require_namespace(parts, state, &caller).await?;
         Ok(Self(caller))
     }
 }
@@ -190,4 +192,29 @@ pub(crate) fn opening_id<S: WebApiState>(
         Ok(id) if id.get_version_num() == 7 => Ok(Some(id)),
         _ => Err(malformed().into()),
     }
+}
+
+/// Refuses a caller outside the path's namespace, then one still owed a departure notice.
+async fn require_namespace<S: WebApiState>(
+    parts: &mut Parts,
+    state: &S,
+    caller: &Caller,
+) -> Result<(), Response> {
+    let Ok(Path(params)) = Path::<HashMap<String, String>>::from_request_parts(parts, state).await
+    else {
+        return Err(ApiProblem::not_found().into_response());
+    };
+    let slug = params
+        .get("namespace")
+        .ok_or_else(|| ApiProblem::not_found().into_response())?;
+    read_namespace(state.library(), caller, slug)
+        .await
+        .map_err(|error| ApiProblem::from(error).into_response())?;
+    if let Some(notice) = lorebay_core::consume_departure_notice(state.library(), caller)
+        .await
+        .map_err(|error| ApiProblem::internal(error.as_ref()).into_response())?
+    {
+        return Err(ApiProblem::from(notice.into_refusal()).into_response());
+    }
+    Ok(())
 }

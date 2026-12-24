@@ -1468,6 +1468,7 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         lorebay_core::SHORT_LINKS_SURFACE,
         lorebay_core::COMMENTS_SURFACE,
         lorebay_core::PINS_SURFACE,
+        lorebay_core::OVERVIEW_SURFACE,
         lorebay_core::SEARCH_BY_KEY_SURFACE,
         lorebay_core::SEARCH_BY_NAME_SURFACE,
     ]);

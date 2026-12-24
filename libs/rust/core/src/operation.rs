@@ -2,7 +2,7 @@ use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::take;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -428,6 +428,7 @@ pub const PINS_SURFACE: Surface = Surface("pins");
 pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
 pub const SEARCH_BY_NAME_SURFACE: Surface = Surface("search_by_name");
 pub const HOME_SURFACE: Surface = Surface("home");
+pub const OVERVIEW_SURFACE: Surface = Surface("overview");
 pub const FIGURES_SURFACE: Surface = Surface("figures");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
@@ -455,6 +456,8 @@ pub struct LibrarySettings {
     pub agent_activity_saved_every: Duration,
     #[builder(default = crate::Config::default().kept_slugs_max)]
     pub kept_slugs_max: NonZeroU32,
+    #[builder(default = crate::Config::default().exports_at_once)]
+    pub exports_at_once: NonZeroUsize,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
@@ -2949,7 +2952,9 @@ pub enum WriteOperation {
     ChangeSession,
     ChangeSpace,
     ChangeSpaceHold,
+    ChangeSpaceLayout,
     ChangeSpaceRoleCap,
+    ChangeSpaceTemplate,
     ChangeTask,
     ChangeTenant,
     ClaimTask,
@@ -3022,6 +3027,7 @@ pub enum WriteOperation {
     ReopenGoal,
     RestoreHomeLayout,
     RestoreSpace,
+    RestoreSpaceLayout,
     ReturnTask,
     ReviewTask,
     RevisePersonRequest,
