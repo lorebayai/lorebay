@@ -1,5 +1,6 @@
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{FromRef, Path, Query, State};
@@ -22,6 +23,7 @@ use lorebay_problem::{InvalidField, ProblemDocument};
 use lorebay_types::Surface;
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
+use tokio::time::Instant;
 use typed_builder::TypedBuilder;
 use utoipa::openapi::OpenApi as Document;
 use utoipa::{OpenApi, ToSchema};
@@ -43,6 +45,7 @@ struct WatchPath {
 struct WatchQuery {
     live_view: Option<String>,
     switcher: Option<String>,
+    read_ms_ago: Option<u32>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -122,7 +125,7 @@ pub fn openapi() -> Document {
     document
 }
 
-#[utoipa::path(get, path = "/v1/namespaces/{namespace}/changes", params(("namespace" = String, Path), ("switcher" = Option<String>, Query)), responses((status = 200, content_type = "text/event-stream"),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+#[utoipa::path(get, path = "/v1/namespaces/{namespace}/changes", params(("namespace" = String, Path), ("switcher" = Option<String>, Query), ("read_ms_ago" = Option<u32>, Query)), responses((status = 200, content_type = "text/event-stream"),(status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -141,7 +144,7 @@ async fn namespace_changes(
     watch(auth, live, caller, path, query).await
 }
 
-#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/changes", params(("namespace" = String, Path), ("space" = String, Path), ("live_view" = Option<String>, Query), ("switcher" = Option<String>, Query)), responses((status = 200, content_type = "text/event-stream"),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/changes", params(("namespace" = String, Path), ("space" = String, Path), ("live_view" = Option<String>, Query), ("switcher" = Option<String>, Query), ("read_ms_ago" = Option<u32>, Query)), responses((status = 200, content_type = "text/event-stream"),(status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -167,6 +170,7 @@ async fn watch(
     path: WatchPath,
     query: WatchQuery,
 ) -> Result<Response, AuthProblem> {
+    let arrived = Instant::now();
     caller.person()?;
     let person = caller.web_session(&auth.bases.web)?;
     let core = caller.library_caller();
@@ -201,16 +205,12 @@ async fn watch(
         .tenant_id(Some(parse_id(&person.tenant_id)?))
         .space_id(open.space_id)
         .live_view(view)
-        .switcher(
+        .switcher(switcher_ids(query.switcher.as_deref()))
+        // Resolving the page took time that the browser's number leaves out.
+        .read_age(
             query
-                .switcher
-                .map(|list| {
-                    list.split(',')
-                        .take(SWITCHER_LIMIT)
-                        .map(|id| Uuid::parse_str(id).unwrap_or_else(|_| Uuid::nil()))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default(),
+                .read_ms_ago
+                .map(|ms| Duration::from_millis(ms.into()) + arrived.elapsed()),
         )
         .presence(if live.released.contains(Surface("presence")) {
             StreamPresence::Announced
@@ -315,6 +315,14 @@ fn viewer_ids(uri: &Uri) -> Option<String> {
     } else {
         first
     })
+}
+
+fn switcher_ids(list: Option<&str>) -> Vec<Uuid> {
+    list.into_iter()
+        .flat_map(|list| list.split(','))
+        .take(SWITCHER_LIMIT)
+        .map(|id| Uuid::parse_str(id).unwrap_or_else(|_| Uuid::nil()))
+        .collect()
 }
 
 fn parse_id(id: &str) -> Result<Uuid, AuthProblem> {

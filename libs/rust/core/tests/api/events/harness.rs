@@ -29,7 +29,7 @@ use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::{sleep, timeout};
-use uuid::Uuid;
+use uuid::{NoContext, Timestamp, Uuid};
 
 pub const RECOVERY_WAIT: Duration = Duration::from_secs(8);
 pub const WAIT: Duration = Duration::from_secs(60);
@@ -441,6 +441,15 @@ pub fn event(kind: &str, occurred_at: DateTime<Utc>) -> Event {
         .occurred_at(occurred_at)
         .tenant_id(Uuid::from_u128(1))
         .build()
+}
+
+/// An event waiting since `at`: a skip reads the age from the ID.
+pub fn backlog_event(kind: &str, at: DateTime<Utc>) -> Event {
+    let seconds = at.timestamp().unsigned_abs();
+    let time = Timestamp::from_unix(NoContext, seconds, at.timestamp_subsec_nanos());
+    let mut waiting = event(kind, at);
+    waiting.id = Uuid::new_v7(time);
+    waiting
 }
 
 pub async fn append(

@@ -391,6 +391,7 @@ async fn allow_session_start_space(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await?

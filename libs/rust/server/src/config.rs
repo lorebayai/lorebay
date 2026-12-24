@@ -145,6 +145,7 @@ impl ServerConfig {
     pub fn validate(&self) -> Result<(), SectionsError> {
         let backend = self.validate_database_url()?;
         self.identity.validate()?;
+        self.live.validate()?;
         self.core.validate()?;
         self.validate_org()?;
         if self.roles.is_empty() {

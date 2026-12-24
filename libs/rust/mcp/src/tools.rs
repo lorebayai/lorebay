@@ -1,12 +1,13 @@
 use lorebay_core::{
     AcceptTaskInput, CallTarget, Caller, DEFAULT_PAGE_SIZE, DeclineTaskInput, FileStreams,
-    LibraryState, ListedDirectoryPerson, NewTask, Page, PersonAccess, ReturnTaskInput, TaskError,
-    TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskVerdictOutcome, TaskWrite, Write,
-    WriteOperation, accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task,
-    decline_task, decode_task_id, encode_task_id, finish_task, list_arrivals,
-    list_directory_people, list_space_members, list_spaces_filtered, list_task_groups, plan_task,
-    read_checkpoint, read_review_outcome, read_space, read_task_by_id, read_task_history,
-    read_task_verdict, read_verified_item, return_task, review_task, verify_task,
+    LibraryState, ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput,
+    SpaceRoleCap, SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle,
+    TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task,
+    change_task, claim_task, create_task, decline_task, decode_task_id, encode_task_id,
+    finish_task, list_arrivals, list_directory_people, list_space_members, list_spaces_filtered,
+    list_task_groups, plan_task, read_checkpoint, read_review_outcome, read_space, read_task_by_id,
+    read_task_history, read_task_verdict, read_verified_item, return_task, review_task,
+    verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
@@ -107,9 +108,15 @@ async fn people(
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
     let page = list_directory_people(state, caller, arguments.people()?).await?;
+    let caps = page.space_role_caps;
+    let items = page
+        .items
+        .into_iter()
+        .map(|item| PersonListItemResponse::new(item, caps))
+        .collect::<Vec<_>>();
     value(
         PeopleListResponse::builder()
-            .items(page.items.into_iter().map(Into::into).collect::<Vec<_>>())
+            .items(items)
             .total(page.total)
             .next_cursor(page.next_cursor)
             .build(),
@@ -136,12 +143,14 @@ struct PersonListItemResponse {
     left: Option<bool>,
     agents: u64,
     photo: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    space_role_cap: Option<Option<SpaceRoleCap>>,
     #[serde(flatten)]
-    access: Option<PersonAccess>,
+    grants: Option<PersonGrants>,
 }
 
-impl From<ListedDirectoryPerson> for PersonListItemResponse {
-    fn from(item: ListedDirectoryPerson) -> Self {
+impl PersonListItemResponse {
+    fn new(item: ListedDirectoryPerson, caps: SpaceRoleCaps) -> Self {
         Self::builder()
             .id(item.person.id)
             .username(item.person.username)
@@ -152,7 +161,8 @@ impl From<ListedDirectoryPerson> for PersonListItemResponse {
             .left(item.person.removed_at.map(|_| item.person.left))
             .agents(item.agents)
             .photo(None)
-            .access(item.access)
+            .space_role_cap(caps.field(item.person.space_role_cap))
+            .grants(item.grants)
             .build()
     }
 }

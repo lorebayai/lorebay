@@ -5,6 +5,7 @@ import { endpoint, type Endpoint } from "./endpoint";
 
 const scope = z.object({
   namespace: z.string(),
+  read_ms_ago: z.number().int().nonnegative().optional(),
   switcher: z
     .array(z.string())
     .max(100)

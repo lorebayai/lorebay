@@ -409,6 +409,8 @@ pub(crate) struct PersonRequestListItemResponse {
     #[schema(required = true)]
     words: Option<RequestWords>,
     #[schema(required = true)]
+    already_holds: Option<String>,
+    #[schema(required = true)]
     resolution: Option<RequestResolution>,
     #[schema(required = true)]
     receipts: Option<RequestReceipts>,
@@ -911,6 +913,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             }),
             decisions: item.decisions,
             words: item.words,
+            already_holds: item.already_holds,
             resolution: item.resolution,
             hold: item.hold,
             receipts: item.receipts,

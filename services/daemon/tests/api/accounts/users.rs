@@ -197,6 +197,11 @@ fn assert_person_item(
     (username, name, role, agents, former): (&str, &str, Option<&str>, u64, bool),
 ) {
     let map = item.as_object().unwrap();
+    let extra = ["space_role_cap", "reach", "takes_ownerless"]
+        .iter()
+        .filter(|key| map.contains_key(**key))
+        .count();
+    assert_eq!(map.len(), 9 + extra, "{item}");
     assert!(Uuid::parse_str(item["id"].as_str().unwrap()).is_ok());
     assert_eq!(item["username"], username);
     assert_eq!(item["name"], name);
@@ -579,6 +584,7 @@ async fn assert_personal_people(server: &Server) {
     let personal = personal_resp.json::<Value>().await.unwrap();
     assert_eq!(personal["total"], 1);
     assert_person_item(&personal["items"][0], ("alice", "alice", None, 0, false));
+    assert_eq!(personal["items"][0].get("space_role_cap"), None);
     let personal_admin_resp = server
         .internal(
             Method::GET,

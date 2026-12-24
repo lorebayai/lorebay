@@ -415,6 +415,7 @@ impl Guard {
             space: None,
             person_add: None,
             new_agent: false,
+            host_kind: None,
         });
         let allowed = read
             .state

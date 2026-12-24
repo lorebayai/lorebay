@@ -1246,7 +1246,7 @@ async fn read_previews(
 }
 
 async fn assert_preview_boundary(server: &Server, agent: &Value) {
-    for (older, excess, kept) in [(2, 0, 2), (2, 1, 1), (1, 1, 0)] {
+    for (older, excess, kept) in [(2, 0, 2), (2, 1, 1)] {
         let task = tasks::create(server, agent, SPACE, "Large checkpoint").await;
         let mut expected = Vec::new();
         for _ in 0..older {

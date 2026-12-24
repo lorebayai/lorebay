@@ -5,12 +5,14 @@ import { removeBasePath } from "next/dist/client/remove-base-path";
 import {
   usePathname,
   useRouter,
+  useSearchParams,
   useSelectedLayoutSegments,
 } from "next/navigation";
 import {
   startTransition,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useOptimistic,
@@ -39,6 +41,8 @@ import { DropMovedNotice } from "./space-moved";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
+import { latestNavigation } from "../../live/navigation-start";
+import { liveStreamAddress } from "../../live/scope";
 import {
   useLiveOutline,
   type LiveOutlinePage,
@@ -331,15 +335,18 @@ export default function FrameRoute({
     if (!signal?.aborted) setOffline(!answer);
     return answer;
   }, []);
+  // A refresh also drops the pages Next keeps for Back and Forward, so only a later hint ages one.
+  const hinted = useRef(false);
+  const reread = useCallback(() => {
+    hinted.current = false;
+    router.refresh();
+  }, [router]);
   const refresh = useCallback(() => {
     const change = noteChange();
     void askServer(countsAddress(base, namespace)).then((response) => {
-      if (response)
-        refreshPage(() => {
-          router.refresh();
-        }, change);
+      if (response) refreshPage(reread, change);
     });
-  }, [askServer, base, namespace, router]);
+  }, [askServer, base, namespace, reread]);
   // Losing the network can leave the live stream open for minutes; the browser knows at once.
   useEffect(() => {
     const lost = () => {
@@ -366,7 +373,23 @@ export default function FrameRoute({
   const leavingNamespace = useRef<string | undefined>(undefined);
   const pendingPost = useRef<Promise<void>>(Promise.resolve());
   const pendingNavigation = useRef<() => void>(undefined);
+  // The stream outlives a navigation, so the new page can have been read before a hint arrives.
+  const drawn = useRef(latestNavigation());
+  type Shows = (page: typeof entry, at: typeof match) => boolean;
+  // Keyed by hint, since a navigation that keeps the path never draws a route to clear them.
+  const missed = useRef(new Map<string, [during: object, shows: Shows]>());
+  const refreshIfMissed = useEffectEvent(() => {
+    drawn.current = latestNavigation();
+    const stale = [...missed.current.values()].some(
+      ([during, shows]) =>
+        during === drawn.current &&
+        (shows(entry, match) || shows(panelEntry, panelMatch)),
+    );
+    missed.current.clear();
+    if (stale) refresh();
+  });
   useLayoutEffect(() => {
+    refreshIfMissed();
     pendingNavigation.current?.();
     pendingNavigation.current = undefined;
     return () => {
@@ -545,13 +568,14 @@ export default function FrameRoute({
     onRefused: onLiveRefused,
   });
 
+  const liveScope = {
+    namespace: live ? namespace.slug : "",
+    space: currentSpace ? openSpace : undefined,
+    liveView: liveOutline.snapshot.visible ? livePage?.key : undefined,
+    switcher,
+  };
   useLiveStream(
-    {
-      namespace: live ? namespace.slug : "",
-      space: currentSpace ? openSpace : undefined,
-      liveView: liveOutline.snapshot.visible ? livePage?.key : undefined,
-      switcher,
-    },
+    liveScope,
     (hint) => {
       const kind = hint.kind === "scope_lost" ? "resync" : hint.kind;
       function showingNamespace() {
@@ -565,6 +589,7 @@ export default function FrameRoute({
       if (!showingNamespace()) return;
       const consumed = liveOutline.session?.onHint(hint) ?? false;
       if (kind === "open" || (hint.kind === "scope_lost" && consumed)) return;
+      hinted.current = true;
       const resync = kind === "resync";
       const reconcileSeen =
         seenState &&
@@ -608,6 +633,12 @@ export default function FrameRoute({
                 structuralSwitcherHints[shownMatch.id]?.includes(hint) ===
                   true)),
         );
+      const during = latestNavigation();
+      if (during !== drawn.current)
+        missed.current.set(JSON.stringify([kind, scopes]), [
+          during,
+          (page, at) => resync || accessChanged || shows(kind, page, at),
+        ]);
       const pageShowsHint =
         !openingFailed &&
         !resync &&
@@ -644,10 +675,7 @@ export default function FrameRoute({
         return countsScope.current === active && showingNamespace();
       }
       function finish() {
-        if (stillActive() && refreshAfterCounts)
-          refreshPage(() => {
-            router.refresh();
-          }, change);
+        if (stillActive() && refreshAfterCounts) refreshPage(reread, change);
       }
 
       void askServer(url)
@@ -711,6 +739,23 @@ export default function FrameRoute({
     basePath,
     reader,
   );
+
+  const streamAddress = liveStreamAddress(liveScope);
+  // Pages also change the query through `history`, so each navigation counts once.
+  const left = useRef<[address: string, navigation: object]>(undefined);
+  const query = useSearchParams().toString();
+  const rereadKeptPage = useEffectEvent(() => {
+    const [address, counted] = left.current ?? [];
+    const arrived = latestNavigation();
+    left.current = [streamAddress, arrived];
+    // A new stream rereads by itself; one that stayed already sent what a kept page lacks.
+    const returned = arrived.kept && arrived !== counted;
+    if (live && returned && address === streamAddress && hinted.current)
+      refresh();
+  });
+  useLayoutEffect(() => {
+    rereadKeptPage();
+  }, [pathname, query, streamAddress]);
 
   const navigation = {
     released: frame.released,

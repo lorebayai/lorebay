@@ -761,8 +761,9 @@ impl ServerBuilder {
             .context("missing ErasureRegistry")?;
         self.build_jobs(blobs, &erasure, root.clone(), (&bus, &directory))?;
         let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
+        let revisions = Arc::new(database.clone());
         self.parts.insert(
-            Hub::start_with_revisions(bus, wake, hub_stop.clone(), Arc::new(database.clone()))
+            Hub::start_with_revisions(bus, wake, hub_stop.clone(), revisions, &self.config.live)
                 .await?,
         );
         Ok(erasure)
@@ -1059,6 +1060,7 @@ impl ServerBuilder {
         settings.check_findings_shown = self.config.core.check_findings_shown;
         settings.agent_activity_saved_every = self.config.core.agent_activity_saved_every;
         settings.kept_slugs_max = self.config.core.kept_slugs_max;
+        settings.exports_at_once = self.config.core.exports_at_once;
         settings.server_words = self
             .parts
             .get::<lorebay_core::ServerWords>()

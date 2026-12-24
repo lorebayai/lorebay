@@ -2,8 +2,10 @@ use sea_orm::Set;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
-use super::request_ask::{clean_text, invalid, space_request_destination, space_task_destination};
-use super::{CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination};
+use super::request_ask::{
+    clean_text, inbox_with_request, invalid, space_request_destination, space_task_destination,
+};
+use super::{CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination, people_names};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_knowledge, space_person_request, space_request_relay, space_task};
 use crate::repository::{
@@ -274,14 +276,17 @@ async fn refusal_destination(
             )
             .await
         }
-        RelayTarget::Request(parent) if parent.space_id.is_none() => Ok(agent_join_destination(
-            write.transaction(),
-            base,
-            &caller.tenant_id,
-            &parent.id.to_string(),
-        )
-        .await
-        .map_err(anyhow::Error::from)?),
+        RelayTarget::Request(parent) if parent.space_id.is_none() => {
+            let inbox = agent_join_destination(
+                write.transaction(),
+                base,
+                &caller.tenant_id,
+                &parent.id.to_string(),
+            )
+            .await
+            .map_err(anyhow::Error::from)?;
+            Ok(inbox_with_request(&inbox, parent.id))
+        }
         RelayTarget::Entry(parent, _)
         | RelayTarget::Request(parent)
         | RelayTarget::Result {
@@ -485,9 +490,14 @@ pub(super) async fn kept_for_web(
 ) -> Result<PersonRequestError, PersonRequestError> {
     let target = RelayTarget::Request(row);
     let words = refusal_words(write, caller, target, RelayAct::Decide).await?;
+    let waits_on = row.waits_on.map(|id| id.to_string());
+    let names = people_names(write.transaction(), &caller.tenant_id, waits_on.as_slice()).await?;
+    let person = waits_on
+        .and_then(|id| names.get(&id))
+        .map_or("its decider", String::as_str);
     Ok(PersonRequestError::RelayNotAllowed(format!(
-        "{} Only the step-up page takes this decision, so {} decides it at {}.",
-        words.prefix, words.person, words.link
+        "{} Only {person} can decide this, at {}. Give {person} this link; a yes in chat doesn't count.",
+        words.prefix, words.link,
     )))
 }
 

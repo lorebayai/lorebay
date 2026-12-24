@@ -266,12 +266,16 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
         &self,
         now: DateTime<Utc>,
         skipped: Vec<Uuid>,
+        busy: Vec<Uuid>,
     ) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(running())
             .filter(Column::RetainUntil.gt(now.fixed_offset()));
         if !skipped.is_empty() {
             query = query.filter(Column::Id.is_not_in(skipped));
+        }
+        if !busy.is_empty() {
+            query = query.filter(Column::TenantId.is_not_in(busy));
         }
         query
             .order_by_asc(Column::StartedAt)

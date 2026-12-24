@@ -18,6 +18,7 @@ use super::key::{KeyKind, format_key};
 use super::notification_reads::format_month_day;
 use super::person_request_list::person as named_person;
 use super::request_arrivals::ArrivalItem;
+use super::request_ask::{inbox_destination, inbox_with_request};
 use super::request_decide::{decision_channel, decision_outcome};
 use super::request_relays::relay_channel;
 use super::spaces::space_address;
@@ -70,16 +71,16 @@ pub(super) fn format_handoff(
     let key = request
         .number
         .map(|number| format_key(KeyKind::Request, number));
-    let address = request_web_address(lookups, request.space_id, key.as_deref());
+    let address = request_web_address(lookups, request, key.as_deref());
     let shared = lookups.audience == RequestAudience::SharedChannel;
+    let label = request_name(request);
     let waits_on = person_if_private(shared, assignment.to_person_id, lookups.names)?;
     let from = person_if_private(shared, assignment.from_person_id, lookups.names)?;
     let words = if shared {
         format!("A request is waiting · open in Lorebay: {address}")
     } else {
-        let key_label = key.as_deref().unwrap_or("The request");
         passing_words(
-            key_label,
+            label.as_deref().unwrap_or("The request"),
             from.as_ref(),
             waits_on.as_ref(),
             &assignment.cause,
@@ -98,6 +99,71 @@ pub(super) fn format_handoff(
             .waits_on(waits_on)
             .build(),
     ))
+}
+
+/// What words call a request: its key, else a server request's own words in quotation marks.
+pub(super) fn request_name(request: &space_person_request::Model) -> Option<String> {
+    if let Some(number) = request.number {
+        return Some(format_key(KeyKind::Request, number));
+    }
+    request.host_kind.as_ref()?;
+    let words = request.prompt.as_deref()?;
+    Some(format!("\u{201c}{words}\u{201d}"))
+}
+
+/// Why a request was withdrawn, as a sentence's end; none where its asker withdrew it.
+pub(super) fn withdrawal_reason(
+    request: &space_person_request::Model,
+    task_key: Option<&str>,
+) -> Option<String> {
+    let cause = request.cause.as_deref()?;
+    let reason = match &request.reason {
+        Some(reason) => reason.clone(),
+        None if cause == "task_ended" => {
+            task_key.map_or_else(|| "task ended".to_owned(), |task| format!("{task} ended"))
+        }
+        None => cause.replace('_', " "),
+    };
+    let stop = if reason.ends_with(['.', '!', '?']) {
+        ""
+    } else {
+        "."
+    };
+    Some(format!("{reason}{stop}"))
+}
+
+pub(super) fn format_withdrawal(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let request = lookups.requests.get(&row.request_id?)?;
+    let task = request.from_task_id.and_then(|id| lookups.tasks.get(&id));
+    let key = request
+        .number
+        .map(|number| format_key(KeyKind::Request, number));
+    let address = request_web_address(lookups, request, key.as_deref());
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A request was withdrawn · open in Lorebay: {address}")
+    } else {
+        let label = request_name(request);
+        let label = label.as_deref().unwrap_or("The request");
+        let task_key = task.map(|task| format_key(KeyKind::Task, task.number));
+        let reason = withdrawal_reason(request, task_key.as_deref())?;
+        format!("{label} was withdrawn: {reason}")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("withdrawal")
+            .request_id(Some(request.id.to_string()))
+            .task_id(task.map(|task| encode_task_id(task.random_id)))
+            .key((!shared).then_some(key).flatten())
+            .address(Some(address))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
 }
 
 fn person_if_private(
@@ -124,12 +190,12 @@ pub(super) fn format_answer(
     let key = request
         .number
         .map(|number| format_key(KeyKind::Request, number));
-    let address = request_web_address(lookups, request.space_id, key.as_deref());
+    let address = request_web_address(lookups, request, key.as_deref());
     let shared = lookups.audience == RequestAudience::SharedChannel;
     let words = if shared {
         format!("A request was decided · open in Lorebay: {address}")
     } else {
-        answer_words(row, request, key.as_deref(), lookups)
+        answer_words(row, request, lookups)
     };
     Some(
         ArrivalItem::builder()
@@ -537,10 +603,10 @@ pub(super) fn passing_words(
 fn answer_words(
     row: &agent_arrival::Model,
     request: &space_person_request::Model,
-    key: Option<&str>,
     lookups: &ArrivalLookups<'_>,
 ) -> String {
-    let label = key.unwrap_or("The request");
+    let name = request_name(request);
+    let label = name.as_deref().unwrap_or("The request");
     match request.kind.as_str() {
         "knowledge" => knowledge_answer_words(row, request, label, lookups),
         "question" => voided_relay_words(row, request, label, lookups).unwrap_or_else(|| {
@@ -703,11 +769,15 @@ fn relayed_words(relay: &space_request_relay::Model, lookups: &ArrivalLookups<'_
 
 fn request_web_address(
     lookups: &ArrivalLookups<'_>,
-    space_id: Option<Uuid>,
+    request: &space_person_request::Model,
     key: Option<&str>,
 ) -> String {
     let words = lookups.words_input;
-    if let (Some(space_id), Some(key)) = (space_id, key)
+    if request.space_id.is_none() {
+        let inbox = inbox_destination(&words.host, &words.namespace);
+        return inbox_with_request(&inbox, request.id);
+    }
+    if let (Some(space_id), Some(key)) = (request.space_id, key)
         && let Some(slug) = lookups.space_slugs.get(&space_id)
     {
         return format!(

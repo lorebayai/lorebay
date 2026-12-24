@@ -161,6 +161,7 @@ async fn authorize_audit_caller(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await?

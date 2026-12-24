@@ -18,11 +18,8 @@ const personResponse = z.object({
 const person = personResponse.extend({
   added_at: timestamp,
   agents: z.number().int().nonnegative(),
-  // The server sends these three to an org's admins and their agents only.
-  space_role_cap: z
-    .object({ role: spaceRole, set_by: z.string() })
-    .nullable()
-    .optional(),
+  space_role_cap: z.object({ role: spaceRole, set_by: z.string() }).nullish(),
+  // The server sends these two to an org's admins and their agents only.
   reach: z.boolean().optional(),
   takes_ownerless: z.enum(["first", "fallback"]).nullable().optional(),
 });
@@ -60,6 +57,7 @@ export const listPeople = endpoint({
     role: role.optional(),
     sort: z.enum(["name", "role"]).optional(),
     person_id: z.array(z.string()).optional(),
+    space: z.string().optional(),
   }),
   answer: z.object({
     items: z.array(person),

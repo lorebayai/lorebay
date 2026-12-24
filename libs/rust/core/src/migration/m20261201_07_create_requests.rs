@@ -1338,6 +1338,7 @@ fn arrival_checks(table: &mut TableCreateStatement) {
                 "pursuit_released",
                 "upstream_canceled",
                 "check_flipped",
+                "withdrawal",
             ]),
         ))
         .check((
