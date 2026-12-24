@@ -21,7 +21,8 @@ use crate::domain::caller::VerifiedCaller;
 use crate::domain::step_up::{StepUpInput, create_step_up as create_domain_step_up};
 use crate::oauth::no_store_headers;
 use crate::problem::{
-    AuthProblem, field_problem, internal_problem, not_found_problem, read_json, require_non_empty,
+    AuthProblem, empty_field_message, field_problem, internal_problem, not_found_problem,
+    read_json, require_non_empty,
 };
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
@@ -141,11 +142,11 @@ fn parse_input(
 fn required_text_field(field: &str, value: Option<&Value>) -> Result<String, AuthProblem> {
     match value {
         None | Some(Value::Null) => {
-            Err(field_problem(field, "required", "Must not be empty.").into())
+            Err(field_problem(field, "required", empty_field_message()).into())
         }
         Some(Value::String(value)) => {
             if value.trim().is_empty() {
-                Err(field_problem(field, "required", "Must not be empty.").into())
+                Err(field_problem(field, "required", empty_field_message()).into())
             } else {
                 Ok(value.clone())
             }

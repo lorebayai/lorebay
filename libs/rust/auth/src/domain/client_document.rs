@@ -84,17 +84,13 @@ impl AppRefusal {
                 messages,
                 "sign-in-app-refused-redirect-uri-not-listed-no-host"
             ),
-            (Self::Response, Some(host)) => message!(
-                messages,
-                "sign-in-app-refused-response",
-                host = site(host)
-            ),
+            (Self::Response, Some(host)) => {
+                message!(messages, "sign-in-app-refused-response", host = site(host))
+            }
             (Self::Response, None) => message!(messages, "sign-in-app-refused-response-no-host"),
-            (Self::TooLarge, Some(host)) => message!(
-                messages,
-                "sign-in-app-refused-too-large",
-                host = site(host)
-            ),
+            (Self::TooLarge, Some(host)) => {
+                message!(messages, "sign-in-app-refused-too-large", host = site(host))
+            }
             (Self::TooLarge, None) => message!(messages, "sign-in-app-refused-too-large-no-host"),
             (Self::Unreachable, Some(host)) => message!(
                 messages,

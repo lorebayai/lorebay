@@ -98,7 +98,9 @@ pub(crate) enum DeviceError {
 impl DeviceError {
     pub(crate) fn message(&self) -> Message {
         match self {
-            Self::NamespaceRequired => message!(messages, "auth-validation-failed-namespace-required"),
+            Self::NamespaceRequired => {
+                message!(messages, "auth-validation-failed-namespace-required")
+            }
             Self::NamespaceUnexpected => {
                 message!(messages, "auth-validation-failed-namespace-unexpected")
             }

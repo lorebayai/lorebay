@@ -172,9 +172,7 @@ fn request_problem(error: PersonRequestError) -> AuthProblem {
         PersonRequestError::InvalidProposal => {
             field_problem("proposal", "invalid", error.message()).into()
         }
-        PersonRequestError::InvalidHash => {
-            field_problem("hash", "invalid", error.message()).into()
-        }
+        PersonRequestError::InvalidHash => field_problem("hash", "invalid", error.message()).into(),
         PersonRequestError::Validation { field, detail } => {
             field_problem(field, "invalid", detail).into()
         }
