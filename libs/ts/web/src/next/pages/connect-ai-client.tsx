@@ -1,0 +1,246 @@
+"use client";
+
+import { Spinner } from "@lorebay/ui/spinner";
+import { useEffect, useState, type ReactNode } from "react";
+
+import {
+  toolConnectAnswer,
+  type JoinPromptTool,
+  type ToolConnectAnswer,
+} from "../../api/space-settings";
+import { isReleased } from "../../capabilities";
+import type { RouteId } from "../../routes";
+import { useAppRefresh } from "../../shell/navigation";
+import { basedRouteHref } from "../../shell/route-navigation";
+import {
+  AgentsAtWork,
+  ConnectAiCard,
+  ConnectAiFailed,
+  ConnectAiSteps,
+  ConnectedNextCard,
+  ConnectedNextStep,
+} from "../../views/agents/connect-ai/connect-ai";
+import { ConnectMessage } from "../../views/agents/join-prompt/connect-message";
+import {
+  AddressStep,
+  ClaudeConnect,
+} from "../../views/agents/join-prompt/join-view";
+import type { Connect } from "./connect-ai-data";
+import { joinTool, joinToolCatalog, joinToolLabel } from "./join-tools";
+
+const tools = joinToolCatalog.map(({ code, label }) => ({
+  id: code,
+  label,
+  kind:
+    code === "claude-app"
+      ? ("chat" as const)
+      : code === "claude-code" || code === "codex"
+        ? ("message" as const)
+        : ("other" as const),
+}));
+
+type Read = {
+  tool: JoinPromptTool;
+  answer?: ToolConnectAnswer;
+  failed?: true;
+};
+
+export type ConnectAiProps = {
+  data: Connect;
+  webBase: string;
+  released: ReadonlySet<string>;
+  phone: boolean;
+  /** The page a phone's person opens on their computer. */
+  route: Extract<RouteId, "inbox" | "my_agents">;
+  line?: ReactNode;
+};
+
+/** The reader goes to their tool and comes back, so the page reads again on return. */
+function useReadOnReturn(watching: boolean, read: () => void) {
+  useEffect(() => {
+    if (!watching) return;
+    const look = () => {
+      if (document.visibilityState === "visible") read();
+    };
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      window.removeEventListener("focus", look);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [read, watching]);
+}
+
+export function ConnectAi({
+  data: { namespace, state },
+  webBase,
+  released,
+  phone,
+  route,
+  line,
+}: ConnectAiProps) {
+  const refresh = useAppRefresh();
+  const [chosen, setChosen] = useState<Read>();
+  const [admin, setAdmin] = useState(false);
+  const connecting = state.kind === "card" || state.kind === "next";
+  useReadOnReturn(connecting, refresh);
+  // The steps close themselves when the card goes; a later card must not reopen them.
+  if (!connecting && chosen) setChosen(undefined);
+  const space = state.kind === "card" ? state.space : undefined;
+
+  async function read(tool: JoinPromptTool) {
+    setChosen({ tool });
+    setAdmin(false);
+    const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
+    url.searchParams.set("namespace", namespace.id);
+    if (space) url.searchParams.set("space", space.id);
+    url.searchParams.set("tool", tool);
+    url.searchParams.set("connect_step", "true");
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      if (response.status === 401) {
+        window.location.reload();
+        return;
+      }
+      if (!response.ok) {
+        settle({ tool, failed: true });
+        return;
+      }
+      const answer = toolConnectAnswer.parse(await response.json());
+      const answered = space
+        ? answer.space?.id === space.id
+        : answer.namespace?.id === namespace.id;
+      // The right to create a space can end after the card is drawn, which leaves no words to give.
+      const empty =
+        tool === "claude-code" || tool === "codex"
+          ? !answer.connect_message
+          : tool === "claude-app" && !answer.prompt;
+      if (!answered || empty) {
+        settle({ tool, failed: true });
+        refresh();
+        return;
+      }
+      settle({ tool, answer });
+      if (answer.connected_tool === tool) refresh();
+    } catch {
+      settle({ tool, failed: true });
+    }
+  }
+
+  // A slower read for a tool chosen earlier must not replace the one chosen since.
+  function settle(next: Read) {
+    setChosen((now) => (now?.tool === next.tool ? next : now));
+  }
+
+  function close() {
+    setChosen(undefined);
+    refresh();
+  }
+
+  function steps({ tool, answer, failed }: Read) {
+    const label = joinToolLabel(tool);
+    if (state.kind === "next" && state.tool === tool)
+      return <ConnectedNextStep {...state} label={label} phone={phone} />;
+    if (failed)
+      return <ConnectAiFailed phone={phone} onRetry={() => void read(tool)} />;
+    if (!answer) return <Spinner size="md" label="Getting the steps…" />;
+    const shown = joinTool(tool, answer, {
+      namespaceSlug: namespace.slug,
+      webBase,
+    });
+    if (shown.kind === "message")
+      return (
+        <ConnectMessage
+          tool={shown.id}
+          space={space?.name}
+          message={shown.message}
+          byHand={shown.byHand}
+          phone={phone}
+          offline={false}
+        />
+      );
+    const navigation = { namespace: namespace.slug, released };
+    if (shown.kind === "chat")
+      return (
+        <ClaudeConnect
+          tool={shown}
+          prompt={answer.prompt ?? ""}
+          server=""
+          connection={admin ? "admin" : "ready"}
+          phone={phone}
+          offline={false}
+          navigation={navigation}
+          onConnectStart={() => undefined}
+          onAdmin={() => {
+            setAdmin(true);
+          }}
+          onCheck={refresh}
+        />
+      );
+    return (
+      <AddressStep
+        tool={shown}
+        phone={phone}
+        offline={false}
+        navigation={navigation}
+        onConnectStart={() => undefined}
+      />
+    );
+  }
+
+  const href = basedRouteHref(webBase, route) ?? webBase;
+  return (
+    <>
+      {state.kind === "card" && (
+        <ConnectAiCard
+          organization={namespace.kind === "org" ? namespace.name : undefined}
+          tools={tools}
+          phone={phone}
+          address={`${href}?namespace=${namespace.id}`}
+          onChoose={(id) => void read(id as JoinPromptTool)}
+          line={line}
+        />
+      )}
+      {state.kind === "next" && (
+        <ConnectedNextCard
+          {...state}
+          label={joinToolLabel(state.tool)}
+          phone={phone}
+        />
+      )}
+      {state.kind === "works" && (
+        <AgentsAtWork
+          agent={state.agent}
+          space={state.space.name}
+          href={
+            isReleased("space_pages", released)
+              ? basedRouteHref(webBase, "space", {
+                  namespace: namespace.slug,
+                  space: state.space.slug,
+                })
+              : undefined
+          }
+        />
+      )}
+      {state.kind === "agents" && (
+        <AgentsAtWork
+          href={
+            isReleased("my_agents", released)
+              ? basedRouteHref(webBase, "my_agents")
+              : undefined
+          }
+        />
+      )}
+      {chosen && (
+        <ConnectAiSteps
+          label={joinToolLabel(chosen.tool)}
+          phone={phone}
+          open
+          onClose={close}
+        >
+          {steps(chosen)}
+        </ConnectAiSteps>
+      )}
+    </>
+  );
+}

@@ -227,7 +227,7 @@ function JoinPrompt({
   );
 }
 
-function JoinPromptPreview({
+export function JoinPromptPreview({
   previewRef,
   labelledBy,
   children,
@@ -476,14 +476,23 @@ function ConnectionCopy({
   );
 }
 
-function ToolList({
+export function ToolList({
   tools,
   tool,
   phone,
   offline,
+  rows = false,
   onToolChange,
-}: JoinFlowProps) {
-  const choice = (item: Tool) => (
+}: {
+  /** One full-width row per tool. */
+  rows?: boolean;
+  tools: readonly Pick<Tool, "id" | "label" | "kind">[];
+  tool?: Pick<Tool, "id" | "kind">;
+  phone: boolean;
+  offline: boolean;
+  onToolChange: (id: string) => void;
+}) {
+  const choice = (item: Pick<Tool, "id" | "label">) => (
     <Button
       key={item.id}
       size={phone ? "touch" : "lg"}
@@ -512,7 +521,7 @@ function ToolList({
   );
   const more = tools.filter((item) => item.kind === "other");
   return (
-    <div className={styles.stack}>
+    <div className={styles.stack} data-phone={rows || undefined}>
       <div className={styles.toolOptions}>
         {tools.filter((item) => item.kind !== "other").map(choice)}
       </div>

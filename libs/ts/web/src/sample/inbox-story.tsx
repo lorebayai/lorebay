@@ -151,6 +151,7 @@ export type Scenario = {
   alsoQuestion?: boolean;
   initialRequest?: string;
   inboxBanner?: ReactNode;
+  emptyCard?: ReactNode;
   notificationGroups?: NotificationGroup | null;
   readerId?: string;
   onMarkThrough?: (subject: InboxSubject) => void;
@@ -361,6 +362,7 @@ export function InboxStory({
   alsoQuestion,
   initialRequest,
   inboxBanner,
+  emptyCard,
   notificationGroups,
   onMarkThrough,
   onDecisionAttempt,
@@ -464,7 +466,9 @@ export function InboxStory({
       ? "loading"
       : state === "older-error"
         ? "error"
-        : "idle",
+        : emptyCard
+          ? "done"
+          : "idle",
   );
   const [status, setStatus] = useState<InboxStatus>(
     state === "loading" || state === "list-error" || state === "no-access"
@@ -1083,6 +1087,7 @@ export function InboxStory({
     <div onClick={observeLink}>
       <InboxView
         inboxBanner={inboxBanner}
+        emptyCard={emptyCard}
         phone={phone}
         allTab={allTab}
         frame={mountedStoryFrame(
