@@ -3,7 +3,7 @@
 import { MenuCheckboxItem } from "@ui-sdk/react/menu";
 import { ChevronDown, ListFilter, Search, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { formats, useFormats } from "../../format";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { Checkbox, CheckboxIndicator } from "../../primitives/checkbox";
@@ -78,10 +78,8 @@ export interface FilterBarLabels {
   noMatches: string;
 }
 
-const defaultLabels: FilterBarLabels = {
+const defaultLabels: Omit<FilterBarLabels, "results"> = {
   filters: "Filters",
-  results: (count) =>
-    `${formats("en").number(count)} ${count === 1 ? "result" : "results"}`,
   shown: (results) => `${results} shown`,
   changed: "Filters changed",
   cleared: "Filters cleared",
@@ -261,6 +259,16 @@ function InlineField({
   );
 }
 
+function useLabels(custom?: Partial<FilterBarLabels>): FilterBarLabels {
+  const { number } = useFormats();
+  return {
+    ...defaultLabels,
+    results: (count) =>
+      `${number(count)} ${count === 1 ? "result" : "results"}`,
+    ...custom,
+  };
+}
+
 function InlineFilterBar({
   className,
   fields,
@@ -272,7 +280,7 @@ function InlineFilterBar({
   children,
   onOpenChange,
 }: InlineProps) {
-  const labels = { ...defaultLabels, ...customLabels };
+  const labels = useLabels(customLabels);
   const input = useRef<HTMLInputElement>(null);
   const [announcement, setAnnouncement] = useState("");
   const hasSearch = search !== undefined;
@@ -396,7 +404,7 @@ function StagedFilterBar({
   onOpenChange,
   getResultCount,
 }: StagedProps) {
-  const labels = { ...defaultLabels, ...customLabels };
+  const labels = useLabels(customLabels);
   const { number } = useFormats();
   const [open, setOpen] = useState(defaultOpen);
   const [draft, setDraft] = useState(value);
