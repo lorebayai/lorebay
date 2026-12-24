@@ -22,7 +22,7 @@ import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { filled, slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
-import { readConnect } from "./connect-ai-data";
+import { tryReadConnect } from "./connect-ai-data";
 import { HomeClient } from "./home-client";
 import {
   attempt,
@@ -77,8 +77,10 @@ async function readStart(
   address: string,
   namespace: PageNamespace,
   ctx: HostContext,
+  spaces: Parameters<typeof tryReadConnect>[2],
 ) {
-  const connect = await readConnect(address, namespace);
+  const connect = await tryReadConnect(address, namespace, spaces);
+  if (connect === "unread") return { connectUnread: true };
   // The states after these speak for the Inbox.
   if (connect?.state.kind !== "card" && connect?.state.kind !== "next")
     return undefined;
@@ -113,9 +115,6 @@ async function readPage(address: string) {
     : namespace.kind === "personal"
       ? ("personal" as const)
       : ("no-space" as const);
-  // A first Home takes its template from the person's spaces, so none is made without one.
-  const { layout, setupLine, templates, firstVisit } =
-    mode === "ready" ? await readLayout(namespace.slug) : noLayout;
   const inboxUpdates =
     mode === "personal" &&
     !isReleased("personal_spaces", frame.released) &&
@@ -133,27 +132,35 @@ async function readPage(address: string) {
     null,
     await getLocale(),
   );
-  // A Host's banner may resolve to nothing, so only the resolved value says whether one shows.
-  const banner = await attempt(address, true, async () =>
-    host.slots.inboxBanner?.(ctx),
-  );
-  const inboxBanner =
-    banner.ok && filled(banner.value) ? banner.value : undefined;
   const viewer =
     spaces.length > 0 && spaces.every(({ role }) => role === "viewer");
+  // A personal Home without personal spaces lists Inbox updates, with no place for the card.
+  const offersCard =
+    mode === "no-space" ||
+    (mode === "ready" && !viewer) ||
+    (mode === "personal" && isReleased("personal_spaces", frame.released));
+  const [{ layout, setupLine, templates, firstVisit }, banner, read] =
+    await Promise.all([
+      // A first Home takes its template from the person's spaces, so none is made without one.
+      mode === "ready" ? readLayout(namespace.slug) : noLayout,
+      // A Host's banner may resolve to nothing, so only the resolved value says whether one shows.
+      attempt(address, true, async () => host.slots.inboxBanner?.(ctx)),
+      offersCard ? readStart(address, namespace, ctx, spaces) : undefined,
+    ]);
+  const inboxBanner =
+    banner.ok && filled(banner.value) ? banner.value : undefined;
   // An unread banner may hold an invitation, which the card alone would pass over.
   // With a space, a shown invitation keeps Get started in the card's place.
-  // A personal Home without personal spaces lists Inbox updates, with no place for the card.
-  const start =
-    banner.ok &&
-    (mode === "no-space" ||
-      (mode === "ready" && !viewer && !inboxBanner) ||
-      (mode === "personal" && isReleased("personal_spaces", frame.released)))
-      ? await readStart(address, namespace, ctx)
-      : undefined;
+  const start = !banner.ok
+    ? offersCard
+      ? { connectUnread: true }
+      : undefined
+    : mode === "ready" && inboxBanner
+      ? undefined
+      : read;
   const homeEmpty = await attempt(
     address,
-    mode === "personal" && !start,
+    mode === "personal" && !(start && "connect" in start),
     async () => host.slots.homeEmpty?.(ctx),
   );
   return {

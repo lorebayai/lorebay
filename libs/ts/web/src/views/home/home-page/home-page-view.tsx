@@ -287,10 +287,10 @@ const connectSlot = "connect-ai";
 /** Puts the card where Get started stands, below what waits on the person. */
 function withConnectCard(
   items: readonly LayoutItem[],
-  waitingFirst: boolean,
+  waits: boolean,
 ): readonly LayoutItem[] {
   const rest = items.filter(({ kind }) => kind !== "start");
-  const at = waitingFirst && rest[0]?.kind === "waiting" ? 1 : 0;
+  const at = waits && rest[0]?.kind === "waiting" ? 1 : 0;
   const card = widget("start", "M", connectSlot);
   return [...rest.slice(0, at), card, ...rest.slice(at)];
 }
@@ -416,16 +416,23 @@ function arrangement(
       </div>
     );
   }
-  if (phone || items.length < 2)
-    return <div className={css.stack}>{items.map(slot)}</div>;
+  if (phone) return <div className={css.stack}>{items.map(slot)}</div>;
   const { columns, tracks } = withCardLane(items, template, quiet, viewer);
+  // The first column stays mounted as items come and go, so what is open there stays open.
+  const paired = columns.every((column) => column.length > 0);
   return (
-    <div className={css.columns} style={{ gridTemplateColumns: tracks }}>
-      {columns.map((column, index) => (
-        <div key={index} data-column-lane={index}>
-          {column.map(slot)}
-        </div>
-      ))}
+    <div
+      className={css.columns}
+      style={{ gridTemplateColumns: paired ? tracks : "minmax(0, 1fr)" }}
+    >
+      {columns.map(
+        (column, index) =>
+          column.length > 0 && (
+            <div key={index} data-column-lane={index}>
+              {column.map(slot)}
+            </div>
+          ),
+      )}
     </div>
   );
 }
@@ -2461,7 +2468,8 @@ function HomePageContent({
               arrangement(
                 phone,
                 filled(emptyCard)
-                  ? withConnectCard(renderItems, waitingFirst)
+                  ? // Not while the queue only loads: the card would move once it answers empty.
+                    withConnectCard(renderItems, hadWaiting)
                   : renderItems,
                 (item) =>
                   item.id === connectSlot ? emptyCard : renderWidget(item),
