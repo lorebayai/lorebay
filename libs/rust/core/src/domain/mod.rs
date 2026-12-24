@@ -281,7 +281,7 @@ impl CallerError {
                 messages,
                 "agent-too-many-writes",
                 agent = Value::Text(agent.clone()),
-                limit = Value::Count(i64::try_from(AGENT_WRITE_LIMIT).unwrap_or(i64::MAX)),
+                limit = Value::Count(i64::from(AGENT_WRITE_LIMIT)),
                 retry_at = Value::Time {
                     at: retry_at.0,
                     zone: None,
