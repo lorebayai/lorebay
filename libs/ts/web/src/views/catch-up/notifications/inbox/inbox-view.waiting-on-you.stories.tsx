@@ -1,9 +1,9 @@
 import { world } from "@lorebay/ui/story-data";
 import { routePath } from "../../../../routes";
-import { expect } from "storybook/test";
+import { expect, within } from "storybook/test";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { newWork, requests } from "../../../../sample/inbox";
+import { manyNewWork, newWork, requests } from "../../../../sample/inbox";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { InboxStoryState } from "../../../../sample/inbox";
 import { InboxStory } from "../../../../sample/inbox-story";
@@ -46,6 +46,38 @@ export const NewForYouPhone: Story = {
   ...scenario("default", true),
   name: "New for you on a phone",
   args: { state: "default", phone: true, newWork },
+};
+
+export const NewForYouMany: Story = {
+  name: "New for you with 30 results",
+  args: { state: "one-question", newWork: manyNewWork },
+};
+
+export const NewForYouManyPhone: Story = {
+  ...scenario("one-question", true),
+  name: "New for you with 30 results on a phone",
+  args: { state: "one-question", phone: true, newWork: manyNewWork },
+};
+
+export const NewForYouShowAll: Story = {
+  name: "New for you, then show all",
+  args: { state: "one-question", newWork: manyNewWork },
+  play: async ({ canvas, userEvent }) => {
+    const results = () =>
+      within(
+        canvas.getByRole("region", { name: "New for you 30" }),
+      ).getAllByRole("listitem");
+    await expect(results()).toHaveLength(3);
+    canvas.getByRole("button", { name: "Show all 30" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect(results()).toHaveLength(30);
+    await expect(results()[3]).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    await userEvent.click(canvas.getByRole("tab", { name: "All" }));
+    await userEvent.click(canvas.getByRole("tab", { name: /Waiting on you/ }));
+    await expect(results()).toHaveLength(30);
+  },
 };
 
 export const Held = { ...scenario("held"), name: "Held pick" };

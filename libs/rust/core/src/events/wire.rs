@@ -552,6 +552,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
+        WriteOperation::RecordStepUpOpener => "RecordStepUpOpener",
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
         WriteOperation::AddPin => "AddPin",
@@ -606,6 +607,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::CreateSetupLink => "CreateSetupLink",
         WriteOperation::CreateConfirmLink => "CreateConfirmLink",
         WriteOperation::CreateSpace => "CreateSpace",
+        WriteOperation::CreateStepUp => "CreateStepUp",
         WriteOperation::CreateTask => "CreateTask",
         WriteOperation::CreateTenant => "CreateTenant",
         WriteOperation::DeclineAgent => "DeclineAgent",
@@ -693,6 +695,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
+        WriteOperation::RecordStepUpOpener => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
         WriteOperation::AddPin => Some(PIN_ADDED),
         WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
@@ -737,7 +740,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::CreateKnowledgeEntry => Some(KNOWLEDGE_WRITTEN),
         WriteOperation::CreateSession
         | WriteOperation::CreateSetupLink
-        | WriteOperation::CreateConfirmLink => None,
+        | WriteOperation::CreateConfirmLink
+        | WriteOperation::CreateStepUp => None,
         WriteOperation::CreateSpace => Some(SPACE_CREATED),
         WriteOperation::CreateTask => Some(TASK_PLANNED),
         WriteOperation::CreateTenant => Some(TENANT_CREATED),
@@ -940,6 +944,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::CreateSetupLink
         | WriteOperation::CreateConfirmLink
         | WriteOperation::CreateSpace
+        | WriteOperation::CreateStepUp
         | WriteOperation::CreateTask
         | WriteOperation::CreateTenant
         | WriteOperation::DeclinePersonalContextProposal
@@ -990,6 +995,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
+        | WriteOperation::RecordStepUpOpener
         | WriteOperation::RefuseAgentFile
         | WriteOperation::RegisterAgentFile
         | WriteOperation::RejectPersonRequest

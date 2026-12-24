@@ -1,5 +1,6 @@
 {
   "newForYou": "New for you",
+  "showAllFinished": "Show all {count, number}",
   "moreFinished": "Load more finished tasks",
   "loadingFinished": "Loading more finished tasks",
   "finishedFailed": "Couldn’t load more finished tasks.",

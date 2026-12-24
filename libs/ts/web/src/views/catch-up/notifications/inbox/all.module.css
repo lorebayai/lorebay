@@ -24,6 +24,9 @@
 }
 
 .day {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
   position: sticky;
   inset-block-start: 0;
   z-index: 2;
@@ -33,6 +36,23 @@
   background: var(--color-surface);
   color: var(--color-on-surface);
   font: var(--type-headline-sm);
+}
+
+.dayTotal {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+}
+
+.showAll {
+  display: grid;
+  justify-items: center;
+  padding-block: var(--space-sm);
+}
+
+@media (width <= 640px) {
+  .showAll {
+    justify-items: stretch;
+  }
 }
 
 .activityRows {

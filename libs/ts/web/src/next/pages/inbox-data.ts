@@ -61,6 +61,7 @@ export type InboxData = {
   items: InboxItem[];
   /** New for you, read with the Waiting on you tab. */
   newWork?: Update[];
+  newWorkTotal?: number;
   newWorkCursor?: string;
   unread: number;
   readAt: number;
@@ -215,6 +216,7 @@ async function readNewWork(
     invalidProjection();
   return {
     newWork: page.items,
+    newWorkTotal: page.total,
     newWorkCursor: page.next_cursor ?? undefined,
   };
 }

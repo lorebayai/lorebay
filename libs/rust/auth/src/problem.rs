@@ -863,7 +863,7 @@ struct AuthProblemInner {
     notice: Option<String>,
 }
 
-fn account_deleted() -> Problem {
+pub(crate) fn account_deleted() -> Problem {
     CallerError::AccountDeleted.problem()
 }
 
