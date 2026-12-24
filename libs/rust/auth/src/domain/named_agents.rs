@@ -1527,7 +1527,11 @@ async fn name_first_agent(
         .for_agents(named.tenant_id, &[named.id])
         .await?;
     // Only its person's click brings back a disconnected agent.
-    if named.refusal_code.is_none() || named.disconnected_at.is_some() || !history.is_empty() {
+    if named.refusal_code.is_none()
+        || named.disconnected_at.is_some()
+        || !history.is_empty()
+        || !same_tool_name(&named, sign_in)
+    {
         return Err(create_name_held(transaction, connection, &named.name).await?);
     }
     reactivate_named_agent(transaction, &named, now).await?;
@@ -3122,6 +3126,11 @@ fn same_vendor(agent: &agent::Model, connection: &agent_sign_in::Model) -> bool 
     }
 }
 
+// A bracketed part is ignored only to offer continuing: attaching with no click takes the exact name.
+fn same_tool_name(agent: &agent::Model, connection: &agent_sign_in::Model) -> bool {
+    agent.vendor_code.is_some() || agent.vendor_name == connection.vendor_name
+}
+
 async fn finish_join(
     write: &mut Write<'_>,
     caller: &AgentCaller,
@@ -3302,9 +3311,7 @@ async fn continue_named_join(
         .build()
         .for_agents(named.tenant_id, &[named.id])
         .await?;
-    // A bracketed part is ignored only to offer continuing: attaching with no click takes the exact name.
-    let exact = named.vendor_code.is_some() || named.vendor_name == connection.vendor_name;
-    if named.refusal_code.is_some() && history.is_empty() && exact {
+    if named.refusal_code.is_some() && history.is_empty() && same_tool_name(&named, connection) {
         if carried.is_empty() {
             if !matches!(intent.allowance, Allowance::Refused(_)) {
                 write

@@ -1116,8 +1116,7 @@ async fn assert_stale_role_control_refusals(
 
 const HIDDEN_NAME: &str =
     "An agent's name can't hold hidden characters or line breaks. Send it again without them.";
-const PERSON_NAME: &str =
-    "An agent can't be named Lorebay or after a person. Choose another name, such as \"Claude 2\".";
+const PERSON_NAME: &str = "An agent can't be named Lorebay or after a person. Choose a name that says what this agent is for.";
 
 #[tokio::test]
 async fn join_and_rename_refuse_name_with_hidden_characters() -> Result<()> {
@@ -1160,8 +1159,6 @@ async fn join_and_rename_refuse_lorebay_and_person_names() -> Result<()> {
                 assert_name_refused(&auth, bearer, &prompt.space.id, body, PERSON_NAME).await?;
             }
         }
-        seed_joined_agent(&auth, &prompt, &fresh, "Claude 2").await?;
-
         store_agent_name(&harness, &alpha, "Lorebay").await?;
         for rename_of in [None, Some(&alpha)] {
             let body = json!({"name":"Lorebay","code":prompt.join_code,"rename_of":rename_of});
@@ -1580,6 +1577,28 @@ async fn create_space_as_named_keeps_disconnected_agent_disconnected() -> Result
         let sponsor = verified(&auth, token(&alice)?).await?;
         lorebay_auth::disconnect_agent(&auth, &sponsor, helper, true).await?;
         let second = connection(&auth, token(&alice)?, "Creator").await?;
+        let unnamed = verified(&auth, token(&second)?).await?.library_caller();
+        let input = NewSpace::new("Second".into(), None)?;
+        let refused = create_named(&auth, &unnamed, input, None).await;
+        assert!(matches!(refused, Err(NamedAgentError::CreateNameHeld(_))));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_as_named_leaves_refused_agent_when_tool_name_differs_in_bracket() -> Result<()>
+{
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let first = connection(&auth, token(&alice)?, "Claude Code").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let limited = harness.with_policy(&auth, Arc::new(JoinLimit::Join))?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let status = StatusCode::PAYMENT_REQUIRED;
+        join_new_agent(&limited, token(&first)?, target, "Helper", status).await?;
+        let second = connection(&auth, token(&alice)?, "Claude Code (x)").await?;
         let unnamed = verified(&auth, token(&second)?).await?.library_caller();
         let input = NewSpace::new("Second".into(), None)?;
         let refused = create_named(&auth, &unnamed, input, None).await;
