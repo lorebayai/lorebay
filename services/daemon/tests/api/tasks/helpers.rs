@@ -495,17 +495,18 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {
         ),
         (
             "CheckpointAddedResponse",
-            vec!["outcome", "task_id", "key", "title", "checkpoint"],
+            vec!["outcome", "task_id", "key", "title", "checkpoint", "lacks"],
         ),
     ] {
         let schema = &schemas[name];
-        let optional = matches!(
-            name,
-            "AgentCheckpointPreviewResponse" | "CheckpointResponse" | "CheckpointAddedResponse"
-        );
+        let optional = match name {
+            "AgentCheckpointPreviewResponse" | "CheckpointAddedResponse" => 1,
+            "CheckpointResponse" => 2,
+            _ => 0,
+        };
         assert_eq!(
             schema["properties"].as_object().unwrap().len(),
-            fields.len() + usize::from(optional)
+            fields.len() + optional
         );
         for field in fields {
             assert!(

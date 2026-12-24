@@ -198,7 +198,8 @@ Write checkpoints with `add_checkpoint`:
   person asks for this time, including a check they ask for, and each further
   step the plan names. A task of one step gets this checkpoint too; the result
   does not replace it. Continuing a task is no exception: the correction or
-  further work is a step, with its checkpoint before the result.
+  further work is a step, with its checkpoint before the result. When a step
+  changed the result, give the result with the checkpoint.
 - **No closing checkpoint:** the conclusion goes in the result.
 
 Keep private edits, proposals and their contents out of the plan, checkpoints,

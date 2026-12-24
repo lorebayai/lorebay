@@ -6424,6 +6424,7 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
                             .map_err(anyhow::Error::from)?,
                         body: None,
                         steps: None,
+                        result: None,
                     },
                 )
                 .await
@@ -6464,6 +6465,7 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
                                 .map_err(anyhow::Error::from)?,
                             body: None,
                             steps: None,
+                            result: None,
                         },
                     )
                     .await
@@ -7781,6 +7783,7 @@ async fn add_task_checkpoint(
                     headline,
                     body: None,
                     steps: None,
+                    result: None,
                 },
             )
             .await

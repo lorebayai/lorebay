@@ -565,6 +565,7 @@ pub(super) enum SpaceTask {
 #[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceTaskResult {
     AgentId,
+    CheckpointId,
     ConfidenceLevel,
     ConfidenceReason,
     CreatedAt,

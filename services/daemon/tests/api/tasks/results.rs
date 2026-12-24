@@ -2613,3 +2613,66 @@ async fn assert_two_attempt_structured_sections(
     assert_eq!(v1["result"]["confidence"]["level"], "medium");
     assert_eq!(v1["result"]["empty_sections"], json!([]));
 }
+
+#[tokio::test]
+async fn checkpoint_returns_lacks_and_refreshes_outline_draft() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Checkpoint result route").await;
+    let path = format!("{}/{}", tasks_path(), task["key"].as_str().unwrap());
+    let outline = format!("{path}/outline");
+    let saved = read_settled_outline(&server, &person, &outline).await;
+
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{path}/checkpoints"),
+        json!({"headline": "Plan"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let first: Value = response.json().await.unwrap();
+    assert!(first["checkpoint"].get("result").is_none());
+    assert_eq!(
+        first["lacks"],
+        json!([
+            {"section": "headline", "name": "Headline"},
+            {"section": "deliverables", "name": "Deliverables"},
+            {"section": "decisions", "name": "Decisions"},
+            {"section": "verified", "name": "Verified"},
+            {"section": "open", "name": "Open"},
+            {"section": "next", "name": "Next"},
+            {"section": "confidence", "name": "Confidence"}
+        ])
+    );
+
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{path}/checkpoints"),
+        json!({"headline": "Step 1", "result": {"headline": "Draft from checkpoint"}}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let second: Value = response.json().await.unwrap();
+    assert_eq!(
+        second["checkpoint"]["result"]["result"]["headline"],
+        "Draft from checkpoint"
+    );
+    assert_eq!(second["lacks"].as_array().unwrap().len(), 6);
+
+    let changed = wait_for_outline_changes(
+        &server,
+        &person,
+        (&outline, saved["revision"].as_str().unwrap()),
+        "checkpoint draft refresh",
+        |page| page["header"]["draft"]["headline"] == "Draft from checkpoint",
+    )
+    .await;
+    assert_eq!(
+        changed["header"]["draft"]["headline"],
+        "Draft from checkpoint"
+    );
+    server.stop().await;
+}

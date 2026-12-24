@@ -617,7 +617,7 @@ pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
 ) -> Result<HashMap<Uuid, Vec<ResultDeliverable>>, TaskError> {
     let drafts = results
         .iter()
-        .filter(|row| row.version == 0)
+        .filter(|row| row.version == 0 && row.checkpoint_id.is_none())
         .collect::<Vec<_>>();
     let mut map = load_draft_deliverables(
         connection,
@@ -629,7 +629,7 @@ pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
     .await?;
     let done = results
         .iter()
-        .filter(|row| row.version > 0)
+        .filter(|row| row.version > 0 || row.checkpoint_id.is_some())
         .collect::<Vec<_>>();
     map.extend(
         load_done_deliverables(

@@ -405,8 +405,9 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         let latest = Relation::SpaceTaskResult
             .def()
             .on_condition(|task, result| {
-                Expr::col((result, task_result::Column::Version))
+                Expr::col((result.clone(), task_result::Column::Version))
                     .equals((task, Column::ResultVersion))
+                    .and(Expr::col((result, task_result::Column::CheckpointId)).is_null())
                     .into_condition()
             });
         let mut rows = Vec::new();
@@ -1413,6 +1414,9 @@ fn result_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
             .and_where(
                 Expr::col((task_result::Entity, task_result::Column::TaskId))
                     .equals((Entity, Column::Id)),
+            )
+            .and_where(
+                Expr::col((task_result::Entity, task_result::Column::CheckpointId)).is_null(),
             )
             .cond_where(result_matches)
             .to_owned(),

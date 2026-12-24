@@ -245,6 +245,7 @@ impl TaskResults {
         let task_numbers: HashMap<_, _> = tasks.iter().map(|row| (row.id, row.number)).collect();
         let rows = result::Entity::find()
             .filter(result::Column::TaskId.is_in(tasks.iter().map(|row| row.id)))
+            .filter(result::Column::CheckpointId.is_null())
             .filter(exportable(
                 ScopeKind::Version,
                 Expr::col((result::Entity, result::Column::Id)),

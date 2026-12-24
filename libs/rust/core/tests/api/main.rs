@@ -48,6 +48,11 @@ mod agent_file_stores;
 )]
 mod catch_up;
 #[expect(
+    clippy::unwrap_used,
+    reason = "checkpoint snapshot scenario assertions must fail the test"
+)]
+mod checkpoint_results;
+#[expect(
     clippy::panic,
     clippy::unwrap_used,
     reason = "assertion failures fail the comment scenario"
@@ -373,6 +378,7 @@ async fn add_checkpoint_fails_when_task_ends_concurrently() {
                         headline: "After closure".to_owned().try_into().unwrap(),
                         body: None,
                         steps: None,
+                        result: None,
                     };
                     add_checkpoint(write, &writer, target(&appending), content).await
                 })

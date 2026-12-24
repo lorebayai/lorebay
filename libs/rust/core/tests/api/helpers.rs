@@ -1340,6 +1340,7 @@ pub async fn append(
         headline: content.to_owned().try_into().unwrap(),
         body: None,
         steps: None,
+        result: None,
     };
     state
         .run_write(async |write| add_checkpoint(write, caller, target(task), content).await)

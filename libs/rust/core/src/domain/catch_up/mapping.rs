@@ -339,6 +339,7 @@ impl Versions {
             versions.results = result::Entity::find()
                 .select_only()
                 .columns([R::TaskId, R::Version, R::Id])
+                .filter(R::CheckpointId.is_null())
                 .filter(key_filter(R::TaskId, R::Version, results))
                 .into_tuple::<(Uuid, i64, Uuid)>()
                 .all(db)
