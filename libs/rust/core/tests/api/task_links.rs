@@ -2,11 +2,11 @@ use lorebay_core::{
     CancelTaskInput, CreatedTask, LibraryState, NewTask, TaskCancelCode, TaskCancelReason,
     TaskError, TaskFlagKind, TaskGroupQuery, TaskOutlineInput, TaskState, cancel_task, claim_task,
     list_namespace_tasks, list_task_groups, plan_task, read_space, read_task, read_task_by_id,
-    read_task_outline, resolve_task_viewer,
+    read_task_outline,
 };
 use lorebay_storage::{Scope, ScopeKind};
 
-use super::declined_duplicates::refused_state;
+use super::declined_duplicates::{refused_state, task_id};
 use super::helpers::{Fixture, SPACE, filters, page, target, title, with_postgres, with_sqlite};
 use super::pins::{space_id, tombstone};
 use super::space_target;
@@ -94,16 +94,7 @@ async fn assert_blocker_reads(fixture: &Fixture, (parent, blocker): (&CreatedTas
 
 async fn assert_erased_links(fixture: &Fixture) {
     let (t1, t2, t3) = setup_links(fixture).await;
-    let id = resolve_task_viewer(
-        &fixture.state,
-        &fixture.person,
-        ("team", SPACE),
-        &t1.key,
-        |_| Vec::new(),
-    )
-    .await
-    .unwrap()
-    .0;
+    let id = task_id(fixture, &t1.key).await;
     tombstone(
         fixture,
         space_id(fixture).await,
@@ -139,16 +130,7 @@ async fn assert_refused_cancel(fixture: &Fixture) {
         assert_invalid_duplicate(&error);
         assert_eq!(error.to_string(), missing.to_string());
     }
-    let id = resolve_task_viewer(
-        &fixture.state,
-        &fixture.person,
-        ("team", SPACE),
-        &t1.key,
-        |_| Vec::new(),
-    )
-    .await
-    .unwrap()
-    .0;
+    let id = task_id(fixture, &t1.key).await;
     tombstone(
         fixture,
         space_id(fixture).await,

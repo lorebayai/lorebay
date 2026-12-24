@@ -61,6 +61,14 @@ impl CallerPolicy for RefuseReadTarget {
     }
 }
 
+pub(super) async fn task_id(fixture: &Fixture, reference: &str) -> Uuid {
+    let (state, person) = (&fixture.state, &fixture.person);
+    resolve_task_viewer(state, person, ("team", SPACE), reference, |_| Vec::new())
+        .await
+        .unwrap()
+        .0
+}
+
 #[tokio::test]
 async fn decline_task_names_duplicate_only_to_its_readers() {
     with_postgres(assert_reader_policy).await;
@@ -102,16 +110,7 @@ async fn assert_reader_policy(fixture: &Fixture) {
 
 async fn assert_erased_duplicate(fixture: &Fixture) {
     let (bob, t1, t2, req_key, verdict_id) = setup_declined_duplicate(fixture).await;
-    let t1_id = resolve_task_viewer(
-        &fixture.state,
-        &fixture.person,
-        ("team", SPACE),
-        &t1.key,
-        |_| Vec::new(),
-    )
-    .await
-    .unwrap()
-    .0;
+    let t1_id = task_id(fixture, &t1.key).await;
     let space = read_space(&fixture.state, &fixture.person, SPACE)
         .await
         .unwrap();
@@ -164,16 +163,7 @@ async fn assert_refused_decline(fixture: &Fixture) {
         assert_invalid_decline_duplicate(&error);
         assert_eq!(error.to_string(), missing.to_string());
     }
-    let t1_id = resolve_task_viewer(
-        &fixture.state,
-        &fixture.person,
-        ("team", SPACE),
-        &t1.key,
-        |_| Vec::new(),
-    )
-    .await
-    .unwrap()
-    .0;
+    let t1_id = task_id(fixture, &t1.key).await;
     tombstone(
         fixture,
         uid(&space),
