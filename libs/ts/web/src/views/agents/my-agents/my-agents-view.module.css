@@ -282,24 +282,6 @@
   font: var(--type-headline-sm);
 }
 
-.sampleSection {
-  display: grid;
-  gap: var(--space-xs);
-  min-inline-size: 0;
-}
-
-.sampleHeading {
-  padding-inline: var(--space-sm);
-  color: var(--color-on-surface-muted);
-  font: var(--type-label-md);
-}
-
-.sampleCard {
-  border-style: dashed;
-  border-color: var(--color-outline-strong);
-  background: var(--color-surface);
-}
-
 .loadingRow {
   display: grid;
   grid-template-columns: var(--space-control-lg) minmax(0, 1fr) minmax(0, 72px);

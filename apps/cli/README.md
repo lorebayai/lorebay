@@ -24,7 +24,7 @@ cargo run -p lorebay-cli -- goal check G-1 C-1 --reading '117 ms' --evidence htt
 cargo run -p lorebay-cli -- goal join G-1 --space acme/team
 cargo run -p lorebay-cli -- goal release G-1 --reason "Wrong goal" --space acme/team
 cargo run -p lorebay-cli -- space list --visibility open --json
-cargo run -p lorebay-cli -- space create Team --visibility private
+cargo run -p lorebay-cli -- space create Team --slug team --visibility private
 cargo run -p lorebay-cli -- space change acme/team --visibility open --joining-role viewer
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
 cargo run -p lorebay-cli -- space join acme/team
@@ -40,7 +40,7 @@ cargo run -p lorebay-cli -- member change alice --role contributor --space acme/
 cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --goal G-1 --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team --results
-cargo run -p lorebay-cli -- task history T-1 --space acme/team
+cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # as its agent
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file list --space acme/team

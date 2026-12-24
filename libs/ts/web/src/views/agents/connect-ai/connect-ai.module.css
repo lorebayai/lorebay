@@ -1,0 +1,54 @@
+.wrap {
+  display: grid;
+  gap: var(--space-md);
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.card.card {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  padding: var(--space-md);
+  overflow-wrap: anywhere;
+}
+
+.card p,
+.next p {
+  margin: 0;
+}
+
+.title {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
+.hint {
+  color: var(--color-on-surface-muted);
+}
+
+.next {
+  display: grid;
+  gap: var(--space-sm);
+  justify-items: start;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.connected {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: baseline;
+}
+
+.connected svg {
+  flex: none;
+  align-self: center;
+  color: var(--color-success);
+}
+
+.body {
+  container-type: inline-size;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}

@@ -182,7 +182,7 @@ async fn dispatch_records_nothing_when_version_is_erased_mid_render() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
         fixture.space().await;
-        let kinds = vec![PreviewKind::Page];
+        let kinds = vec![PreviewKind::Archive];
         let state = fixture.state_on(
             &fixture.database,
             Gates {
@@ -192,7 +192,7 @@ async fn dispatch_records_nothing_when_version_is_erased_mid_render() {
             },
         );
         let task = new_task(&state, &fixture.agent, "Erased mid-render").await;
-        let file = uploaded_named(store, &task, "page.html", b"<p>Page</p>").await;
+        let file = uploaded_named(store, &task, "archive.zip", b"PK").await;
         make_render_jobs_for(store, &file, &kinds).await;
         let (sender, mut calls) = mpsc::unbounded_channel();
         let mut parts = job_parts(store, &state);
@@ -225,15 +225,15 @@ async fn dispatch_keeps_job_pending_while_renderer_is_down() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
         fixture.space().await;
-        let state = renders_pages(fixture);
+        let state = renders_archives(fixture);
         let task = new_task(&state, &fixture.agent, "Renderer down").await;
         for (name, url) in [
-            ("gateway.html", gateway.uri()),
-            ("sidecar.html", sidecar.uri()),
-            ("refused.html", "http://127.0.0.1:1".to_owned()),
+            ("gateway.zip", gateway.uri()),
+            ("sidecar.zip", sidecar.uri()),
+            ("refused.zip", "http://127.0.0.1:1".to_owned()),
         ] {
-            let file = uploaded_named(store, &task, name, b"<p>Page</p>").await;
-            make_render_jobs_for(store, &file, &[PreviewKind::Page]).await;
+            let file = uploaded_named(store, &task, name, b"PK").await;
+            make_render_jobs_for(store, &file, &[PreviewKind::Archive]).await;
             // One more than a job's attempts.
             for _ in 0..4 {
                 run_one_try(store, &state, &url).await;
@@ -262,12 +262,12 @@ async fn dispatch_takes_plain_job_first_when_files_wait_for_renderer() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
         fixture.space().await;
-        let state = renders_pages(fixture);
+        let state = renders_archives(fixture);
         let task = new_task(&state, &fixture.agent, "Renderer backlog").await;
         for number in 0..5 {
-            let name = format!("{number}.html");
-            let page = uploaded_named(store, &task, &name, b"<p>Page</p>").await;
-            make_render_jobs_for(store, &page, &[PreviewKind::Page]).await;
+            let name = format!("{number}.zip");
+            let archive = uploaded_named(store, &task, &name, b"PK").await;
+            make_render_jobs_for(store, &archive, &[PreviewKind::Archive]).await;
         }
         let (sender, mut calls) = mpsc::unbounded_channel();
         let runner = dispatch_with(store, &state, HeldRenderer(sender)).await;
@@ -343,16 +343,16 @@ async fn backfill_goes_on_after_a_restart() {
             &fixture.database,
             Gates {
                 previews: true,
-                renderer_kinds: vec![PreviewKind::Page],
+                renderer_kinds: vec![PreviewKind::Archive],
                 ..Gates::default()
             },
         );
         let task = new_task(&state, &fixture.agent, "Earlier previews").await;
-        uploaded_named(store, &task, "p1.html", b"1").await;
+        uploaded_named(store, &task, "p1.zip", b"1").await;
         // Equal completion times fall back to random ID order, which could put p1 ahead of p2.
         wait_until_after(now_millis()).await;
         for size in 2..=4 {
-            uploaded_named(store, &task, &format!("p{size}.html"), &vec![b'p'; size]).await;
+            uploaded_named(store, &task, &format!("p{size}.zip"), &vec![b'p'; size]).await;
         }
         let (sender, mut calls) = mpsc::unbounded_channel();
         let mut parts = job_parts(store, &state);
@@ -431,12 +431,12 @@ fn released(fixture: &Fixture) -> LibraryState {
     )
 }
 
-fn renders_pages(fixture: &Fixture) -> LibraryState {
+fn renders_archives(fixture: &Fixture) -> LibraryState {
     fixture.state_on(
         &fixture.database,
         Gates {
             previews: true,
-            renderer_kinds: vec![PreviewKind::Page],
+            renderer_kinds: vec![PreviewKind::Archive],
             ..Gates::default()
         },
     )
@@ -498,7 +498,7 @@ async fn dispatch_with(
 /// Starts dispatch afresh, as a restart clears its pause, and waits until its try at `url` has ended.
 async fn run_one_try(store: &StoreFixture, state: &LibraryState, url: &str) {
     let (sender, mut calls) = mpsc::unbounded_channel();
-    let client = RendererClient::new(url.parse().unwrap(), vec![PreviewKind::Page]).unwrap();
+    let client = RendererClient::new(url.parse().unwrap(), vec![PreviewKind::Archive]).unwrap();
     let runner = dispatch_with(store, state, Relay(client, sender)).await;
     let request = calls.recv().await.unwrap();
     let ended = async || {
@@ -611,7 +611,7 @@ impl PreviewRenderer for Relay {
     }
 }
 
-/// A Page renderer that answers each call once the test lets it.
+/// An Archive renderer that answers each call once the test lets it.
 struct HeldRenderer(mpsc::UnboundedSender<(RenderRequest, oneshot::Sender<()>)>);
 
 impl PreviewRenderer for HeldRenderer {
@@ -622,7 +622,7 @@ impl PreviewRenderer for HeldRenderer {
     }
 
     fn kinds(&self) -> Vec<PreviewKind> {
-        vec![PreviewKind::Page]
+        vec![PreviewKind::Archive]
     }
 
     fn render<'a>(

@@ -195,9 +195,9 @@ async fn backfill_makes_missing_previews_when_renderer_is_added() {
     let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let page = store_inline(&server, &agent, &task, "page.html", HTML).await;
+    let archive = store_inline(&server, &agent, &task, "archive.zip", b"PK").await;
     let document = store_inline(&server, &agent, &task, "notes.docx", b"PK").await;
-    let ids = [&document, &page].map(|file| file["id"].as_str().unwrap().to_owned());
+    let ids = [&document, &archive].map(|file| file["id"].as_str().unwrap().to_owned());
     for id in &ids {
         let body = ready_state(&server, &browser, id).await;
         assert_eq!(body["reason"], "no_preview");
@@ -209,7 +209,7 @@ async fn backfill_makes_missing_previews_when_renderer_is_added() {
     let directory = server.stop_gracefully().await;
     let server =
         Server::restart_configured(directory, |settings| renderer.configure(settings)).await;
-    // A text job for the unscanned document would be the third pending one, ahead of the page's.
+    // A text job for the unscanned document would be the third pending one, ahead of the archive's.
     let calls = [
         renderer.call().await,
         renderer.call().await,
@@ -221,15 +221,18 @@ async fn backfill_makes_missing_previews_when_renderer_is_added() {
     });
     sent.sort_unstable();
     let expected = [
+        r#""archive" "listing""#,
         r#""document" "pages""#,
         r#""document" "still""#,
-        r#""page" "still""#,
     ];
     assert_eq!(sent, expected);
     for call in calls {
-        let pages = call.request["rendition_kind"] == "pages";
-        let parts = if pages { PAGES } else { STILL };
-        call.answer(rendered(pack(PNG, parts), json!({"pages":2})));
+        let (mime, parts): (_, &[_]) = match call.request["rendition_kind"].as_str().unwrap() {
+            "pages" => (PNG, PAGES),
+            "listing" => (JSON, &[("listing", b"{}")]),
+            _ => (PNG, STILL),
+        };
+        call.answer(rendered(pack(mime, parts), json!({"pages":2})));
     }
     let body = ready_state(&server, &browser, &ids[0]).await;
     assert_eq!(
@@ -285,7 +288,7 @@ async fn render_preview_reads_ready_when_renderer_was_busy() {
     let server = renderer.lorebayd().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let file = store_inline(&server, &agent, &task, "index.html", HTML).await;
+    let file = store_inline(&server, &agent, &task, "archive.zip", b"PK").await;
     for _ in 0..4 {
         let call = renderer.call().await;
         call.answer(refusal(Answer::SERVICE_UNAVAILABLE, "render.busy", None));
@@ -293,7 +296,7 @@ async fn render_preview_reads_ready_when_renderer_was_busy() {
     renderer
         .call()
         .await
-        .answer(rendered(pack(PNG, STILL), json!({})));
+        .answer(rendered(pack(JSON, &[("listing", b"{}")]), json!({})));
     let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
     assert_eq!(body["state"], "ready");
     server.stop().await;
@@ -342,7 +345,7 @@ async fn render_preview_reads_failed_when_call_breaks_off() {
     .await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let file = store_inline(&server, &agent, &task, "index.html", HTML).await;
+    let file = store_inline(&server, &agent, &task, "archive.zip", b"PK").await;
     for _ in 0..3 {
         let accepted = timeout(TEST_TIMEOUT, listener.accept()).await;
         let (mut socket, _) = accepted.unwrap().unwrap();
@@ -363,7 +366,7 @@ async fn read_render_source_refuses_grant_of_ended_attempt() {
     let server = renderer.lorebayd().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let file = store_inline(&server, &agent, &task, "index.html", HTML).await;
+    let file = store_inline(&server, &agent, &task, "archive.zip", b"PK").await;
     let first = renderer.call().await;
     let (ended_source, ended) = (first.source().to_owned(), first.grant().to_owned());
     first.answer(refusal(
@@ -389,8 +392,8 @@ async fn read_render_source_refuses_grant_of_ended_attempt() {
     }
     let response = read(&server, &source, Some(&grant)).await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.bytes().await.unwrap(), HTML);
-    second.answer(rendered(pack(PNG, STILL), json!({})));
+    assert_eq!(response.bytes().await.unwrap(), b"PK".as_slice());
+    second.answer(rendered(pack(JSON, &[("listing", b"{}")]), json!({})));
     let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
     assert_eq!(body["state"], "ready");
     assert_refused(&server, &source, Some(&grant)).await;
@@ -403,22 +406,22 @@ async fn render_preview_reads_failed_when_rendition_is_too_long_or_short() {
     let server = renderer.lorebayd().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    // A still stops at 4 MB.
-    let long = pack(PNG, &[("240", &vec![0; 4_000_000])]);
-    let mut short = pack(PNG, STILL);
+    // A listing stops at 8 MB.
+    let long = pack(JSON, &[("listing", &vec![0; 8_000_000])]);
+    let mut short = pack(JSON, &[("listing", b"{}")]);
     short.pop();
     let cases = [
-        ("long.html", long),
-        ("short.htm", short),
+        ("long.zip", long),
+        ("short.tar", short),
         // No bytes, and no facts saying the source plays.
         ("empty.mp3", Vec::new()),
     ];
     // The files go up together, so their attempts run at once.
     let mut files = Vec::new();
     for (name, _) in &cases {
-        files.push(store_inline(&server, &agent, &task, name, HTML).await);
+        files.push(store_inline(&server, &agent, &task, name, b"PK").await);
     }
-    // One attempt for the still past its bound, three for each of the others.
+    // One attempt for the listing past its bound, three for each of the others.
     for _ in 0..7 {
         let call = renderer.call().await;
         let sent = &call.request["extension"];

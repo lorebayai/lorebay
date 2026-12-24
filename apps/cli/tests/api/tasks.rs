@@ -1834,3 +1834,21 @@ async fn assert_goal_task_list_and_show(server: &Server, space: &str) {
         assert!(String::from_utf8_lossy(&shown.stdout).contains(expected));
     }
 }
+
+#[tokio::test]
+async fn task_checkpoint_refuses_bad_steps_and_missing_headline() {
+    let server = Server::start().await;
+    for (flags, named) in [
+        (
+            ["--headline", "Drafted", "--steps", "3"].as_slice(),
+            "Steps must be done/of, such as 3/7.",
+        ),
+        (["--steps", "3/7"].as_slice(), "--headline <HEADLINE>"),
+    ] {
+        let arguments = [["task", "checkpoint", "T-1", "--json"].as_slice(), flags].concat();
+        let refused = server.run(&arguments).await;
+        assert_usage(&refused);
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert!(error.contains(named), "{error}");
+    }
+}

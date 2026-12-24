@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::super::agent_file_stores::version_scopes;
 use super::super::space_access::{READ_ROLES, check_caller_namespace, readable_space_roles};
 use super::super::stored::{require_stored_id, stored_id};
-use super::kinds::{takes_media, takes_rendition};
+use super::kinds::{takes_frame, takes_media, takes_rendition};
 use super::read::{FilePreview, PreviewError, file_preview, require_preview_browser, stored_size};
 use crate::entity::space_agent_file_version as version;
 use crate::repository::{
@@ -28,8 +28,9 @@ pub struct PreviewVersion {
     pub task_id: Uuid,
     pub file_id: Uuid,
     pub version_id: Uuid,
-    pub takes_rendition: bool,
+    pub takes_frame: bool,
     pub takes_media: bool,
+    pub takes_rendition: bool,
     pub preview: Option<FilePreview>,
 }
 
@@ -224,8 +225,9 @@ async fn build_results(
                 task_id: row.task_id,
                 file_id: row.file_id,
                 version_id: row.id,
-                takes_rendition: takes_rendition(&name, renderer),
+                takes_frame: takes_frame(&name, renderer),
                 takes_media: takes_media(&name, renderer),
+                takes_rendition: takes_rendition(&name, renderer),
                 preview,
             },
         );

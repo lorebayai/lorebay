@@ -1256,7 +1256,9 @@ async fn assert_rule_permissions(server: &Server, owner: &Value, bob: &Value, pa
     assert_eq!(first["status"], "pending");
     assert_eq!(first["waits_on"]["name"], "alice");
     let say = first["say"].as_str().unwrap();
-    assert!(say.contains("step-up") && !say.contains("http") && !say.contains("/r/"));
+    assert!(
+        say.contains("can't be approved here") && !say.contains("http") && !say.contains("/r/")
+    );
     let proposal = &first["proposals"][0];
     assert_eq!(proposal["action"], "change");
     assert_eq!(proposal["rule_change"], true);

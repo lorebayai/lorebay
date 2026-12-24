@@ -717,7 +717,12 @@ fn normalize_device_name(raw: Option<&str>) -> Result<String, DeviceError> {
 }
 
 fn normalize_user_code(code: &Secret<String>) -> Secret<String> {
-    code.expose().replace('-', "").to_ascii_uppercase().into()
+    code.expose()
+        .chars()
+        .filter(|&char| char != '-' && !char.is_whitespace())
+        .collect::<String>()
+        .to_ascii_uppercase()
+        .into()
 }
 
 fn display_user_code(normalized: &Secret<String>) -> Secret<String> {

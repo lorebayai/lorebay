@@ -409,18 +409,16 @@ impl McpServer {
         let (agent, session) = selectors(tool, caller, request.arguments.as_ref())?;
         lorebay_core::validate_agent_session_key(session)
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
-        if caller.is_agent() && request.name.as_ref() != "join_space" {
-            let selected = self
-                .state
-                .select_agent(caller, agent, session)
-                .await
-                .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
-            if request.name.as_ref() != "get_session_start" {
-                selected
-                    .agent()
-                    .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
-            }
-            *caller = selected;
+        // Before anything is selected, recorded or told, as a refused namespace writes nothing.
+        self.check_created_namespace(caller, &request).await?;
+        // A create that names its agent may come from a sign-in carrying none by that name yet.
+        if caller.is_agent()
+            && request.name.as_ref() != "join_space"
+            && (create_argument(&request, "agent_name").is_none() || agent.is_some())
+        {
+            *caller = self
+                .selected_caller(caller, &request, (agent, session))
+                .await?;
         }
         if !matches!(request.name.as_ref(), "get_session_start" | "join_space") {
             lorebay_core::record_agent_call(&self.state, caller)
@@ -449,6 +447,50 @@ impl McpServer {
                 None => Err(error),
             },
         }
+    }
+
+    async fn check_created_namespace(
+        &self,
+        caller: &Caller,
+        request: &CallToolRequestParams,
+    ) -> Result<(), ToolError> {
+        let Some(asked) = create_argument(request, "namespace") else {
+            return Ok(());
+        };
+        let refused = lorebay_core::created_namespace_refusal(&self.state, caller, asked)
+            .await
+            .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
+        match refused {
+            Some(detail) => Err(ToolError::validation_fields(vec![
+                InvalidField::builder()
+                    .field("namespace")
+                    .code("other_namespace")
+                    .detail(detail)
+                    .build(),
+            ])),
+            None => Ok(()),
+        }
+    }
+
+    async fn selected_caller(
+        &self,
+        caller: &Caller,
+        request: &CallToolRequestParams,
+        (agent, session): (Option<&str>, Option<&str>),
+    ) -> Result<Caller, ToolError> {
+        let tool = request.name.as_ref();
+        let selected = self
+            .state
+            .select_agent(caller, agent, session)
+            .await
+            .map_err(|error| ToolError::from_host(tool, &error))?;
+        // A create takes a sign-in with no agent or several: it names one, or says how to.
+        if !matches!(tool, "get_session_start" | "create_space") {
+            selected
+                .agent()
+                .map_err(|error| ToolError::from_host(tool, &error.into()))?;
+        }
+        Ok(selected)
     }
 
     async fn departure_notice(
@@ -505,6 +547,14 @@ impl McpServer {
             }
         }
     }
+}
+
+/// A text argument of `create_space`.
+fn create_argument<'a>(request: &'a CallToolRequestParams, name: &str) -> Option<&'a str> {
+    if request.name != "create_space" {
+        return None;
+    }
+    request.arguments.as_ref()?.get(name)?.as_str()
 }
 
 fn delivery_eligible(result: &CallToolResult) -> bool {

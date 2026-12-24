@@ -1,19 +1,58 @@
 use axum::Router;
 use axum::body::Body;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, State};
+use axum::extract::{Extension, Path, State};
+use axum::http::header::{HeaderName, InvalidHeaderValue};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use lorebay_core::{PreviewError, PreviewPart, read_preview_media, read_preview_rendition};
+use lorebay_core::{
+    PreviewError, PreviewPart, read_preview_live, read_preview_media, read_preview_rendition,
+};
 use lorebay_problem::ErrorCode;
+use lorebay_types::Bases;
 
 use crate::files::content::range;
 use crate::files::headers::range_headers;
+use crate::live_mode::{list_header, single_header};
 use crate::preview_grants::{GRANT_REFUSED_CODE, GRANT_REFUSED_DETAIL};
 use crate::previews::refusal;
 use crate::problems::ApiProblem;
-use crate::{GrantPurpose, OpenedGrant, WebApiState};
+use crate::{GrantPurpose, OpenedGrant, WebApiState, live_scripts_on};
+
+/// Settings `/previews/{token}/live` needs from the host's base URLs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LiveSettings {
+    has_preview_base: bool,
+    scripts_on_csp: HeaderValue,
+    scripts_off_csp: HeaderValue,
+}
+
+impl LiveSettings {
+    /// Builds the two live content policies from the configured bases.
+    pub fn from_bases(bases: &Bases) -> Result<Self, InvalidHeaderValue> {
+        let ancestors = match &bases.previews {
+            Some(previews) => format!(
+                "{} {}",
+                bases.web.origin().ascii_serialization(),
+                previews.origin().ascii_serialization()
+            ),
+            None => bases.web.origin().ascii_serialization(),
+        };
+        let policy = |sandbox, script_src| {
+            HeaderValue::from_str(&format!(
+                "{sandbox}; default-src 'none'; script-src {script_src}; style-src 'unsafe-inline'; \
+                 img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; \
+                 base-uri 'none'; webrtc 'block'; frame-ancestors {ancestors}"
+            ))
+        };
+        Ok(Self {
+            has_preview_base: bases.previews.is_some(),
+            scripts_on_csp: policy("sandbox allow-scripts", "'unsafe-inline' 'unsafe-eval'")?,
+            scripts_off_csp: policy("sandbox", "'none'")?,
+        })
+    }
+}
 
 /// The image addresses a preview grant's token opens, with no other sign-in.
 pub fn preview_image_routes<S: WebApiState>() -> Router<S> {
@@ -23,6 +62,13 @@ pub fn preview_image_routes<S: WebApiState>() -> Router<S> {
         .route("/previews/{token}/pages/{n}", get(page::<S>))
         .route("/previews/{token}/pages/{n}/strip", get(page_strip::<S>))
         .route("/previews/{token}/sprite", get(sprite::<S>))
+}
+
+/// The live-document address a `frame` preview grant's token opens, with no other sign-in.
+pub fn preview_live_routes<S: WebApiState>(settings: LiveSettings) -> Router<S> {
+    Router::new()
+        .route("/previews/{token}/live", get(live::<S>))
+        .layer(Extension(settings))
 }
 
 /// The media address a preview grant's token opens, with no other sign-in.
@@ -146,6 +192,60 @@ async fn media<S: WebApiState>(
     let status = range_headers(&mut headers, media.range.as_ref(), media.size)
         .map_err(|error| ApiProblem::internal(&error).into_response())?;
     Ok((status, headers, Body::from_stream(media.bytes)).into_response())
+}
+
+async fn live<S: WebApiState>(
+    State(state): State<S>,
+    Extension(settings): Extension<LiveSettings>,
+    asked: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Response, Response> {
+    if single_header(&asked, "sec-fetch-dest") != Some("iframe") {
+        return Err(not_found());
+    }
+    let Path(token) = path.map_err(|_| refused())?;
+    let grant = opened(&state, &token).await?;
+    if grant.purpose != GrantPurpose::Frame {
+        return Err(not_found());
+    }
+    let ua = list_header(&asked, "sec-ch-ua");
+    let ua_platform = single_header(&asked, "sec-ch-ua-platform");
+    let scripts = live_scripts_on(settings.has_preview_base, ua.as_deref(), ua_platform);
+    let document = read_preview_live(
+        (state.library(), state.file_streams()),
+        &grant.caller,
+        grant.version_id,
+        scripts,
+    )
+    .await
+    .map_err(hidden)?
+    .ok_or_else(not_found)?;
+    let policy = if scripts {
+        settings.scripts_on_csp
+    } else {
+        settings.scripts_off_csp
+    };
+    let headers = [
+        (
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(document.media_type),
+        ),
+        (header::CONTENT_LENGTH, HeaderValue::from(document.length)),
+        (header::CONTENT_SECURITY_POLICY, policy),
+        (
+            HeaderName::from_static("connection-allowlist"),
+            HeaderValue::from_static("()"),
+        ),
+        (
+            HeaderName::from_static("x-dns-prefetch-control"),
+            HeaderValue::from_static("off"),
+        ),
+        (
+            header::VARY,
+            HeaderValue::from_static("Sec-CH-UA, Sec-CH-UA-Platform"),
+        ),
+    ];
+    Ok((headers, Body::from_stream(document.bytes)).into_response())
 }
 
 async fn opened<S: WebApiState>(state: &S, token: &str) -> Result<OpenedGrant, Response> {
