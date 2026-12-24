@@ -19,7 +19,6 @@ import {
   routeIsVisible,
   type RouteNavigation,
 } from "../../shell/route-navigation";
-import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
 import {
   ageText,
   spaceOnlyTarget,
@@ -28,6 +27,7 @@ import {
   type Request,
   type Target,
 } from "../../views/spaces/requests/request";
+import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
 import { activityTime, operationVerb } from "./inbox-projection";
 
 const minute = 60_000;
@@ -91,27 +91,6 @@ function requestKind(kind: string): Request["kind"] {
     default:
       return "Approval";
   }
-}
-
-// Stored decisions keep "Lorebay CLI", the name an unnamed computer had before.
-const unnamedCli = [
-  "cli",
-  `cli, ${unnamedComputer.toLowerCase()}`,
-  "cli, lorebay cli",
-];
-
-/** The way a decision came in, as the messages select it; `custom` is one they have no words for. */
-function decisionChannel(stated: string | null | undefined) {
-  const trimmed = stated?.trim() ?? "";
-  const lower = trimmed.toLowerCase();
-  const values = { channel: "cli", device: "", custom: "" };
-  if (lower === "web" || lower === "on the web") values.channel = "web";
-  else if (!trimmed || unnamedCli.includes(lower)) return values;
-  else if (lower.startsWith("cli, ")) {
-    values.device = trimmed.slice(5).trim();
-    if (values.device) values.channel = "cliDevice";
-  } else return { ...values, channel: "other", custom: trimmed };
-  return values;
 }
 
 const decisionCodes = {

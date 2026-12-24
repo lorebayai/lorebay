@@ -75,6 +75,7 @@ async function inboxPage(query: Search) {
       namespaceId: namespace.id,
       viewer: viewer.userId,
     },
+    reader: namespace.person_id,
     data,
     frame,
     spacesComplete,

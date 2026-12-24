@@ -15,6 +15,7 @@ import {
   GoalProposal,
   KnowledgeProposal,
   ResultReview,
+  TermWords,
 } from "../waiting-on-you/review-evidence";
 import {
   allowedRouteHref,
@@ -25,7 +26,7 @@ import {
 } from "../../../../shell/route-navigation";
 import type {
   GoalConfirmation,
-  ReviewEvidence,
+  GoalEvidence,
 } from "../../../../api/goal-confirmation";
 import {
   goalChangeFor,
@@ -177,10 +178,10 @@ function proofEvidence(
   base: string,
   navigation: RouteNavigation,
   spaceId: string,
-  evidence: ReviewEvidence,
+  evidence: GoalEvidence,
 ) {
-  const link = proofSource(base, navigation, spaceId, evidence.href);
-  return { ...evidence, link, eligible: evidence.href === null || !!link };
+  const link = proofSource(base, navigation, spaceId, evidence.url);
+  return { ...evidence, link, eligible: evidence.url === null || !!link };
 }
 
 export function ProofCheck({
@@ -216,17 +217,19 @@ export function ProofCheck({
       </span>
       <div>
         <strong>
-          {check.key} · {check.wording}
+          {check.key} · <TermWords value={check.wording} />
           <VisuallyHidden>
             {passed ? ". Passed" : ". Claimed pass"}
           </VisuallyHidden>
         </strong>
         <div className={css.checkDetails}>
           <div className={css.checkSource}>
-            {keepTogether(`${check.state_line} · ${check.source}`)}
+            <bdi>{keepTogether(check.state_line)}</bdi>
+            {"\u00a0·\u00a0"}
+            <bdi>{keepTogether(check.source)}</bdi>
           </div>
           {"corroboration" in check && check.corroboration && (
-            <p>{check.corroboration}</p>
+            <p dir="auto">{check.corroboration}</p>
           )}
           {!evidence.length && <div>no evidence linked</div>}
           {evidence.map(({ label, link, attached }, index) => {
@@ -247,12 +250,17 @@ export function ProofCheck({
                         : undefined
                     }
                   >
-                    {label}
+                    <bdi>{label}</bdi>
                   </Link>
                 ) : (
-                  label
+                  <bdi>{label}</bdi>
                 )}
-                {attached && keepTogether(` · ${attached}`)}
+                {attached && (
+                  <>
+                    {"\u00a0·\u00a0"}
+                    <bdi>{keepTogether(attached)}</bdi>
+                  </>
+                )}
               </div>
             );
           })}

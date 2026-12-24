@@ -45,6 +45,7 @@ import type {
 } from "../../views/catch-up/notifications/inbox/inbox-model";
 import { InboxView } from "../../views/catch-up/notifications/inbox/inbox-view";
 import { TakeBackDialog } from "../../views/catch-up/notifications/inbox/take-back-dialog";
+import { goalOutcome } from "../../views/spaces/requests/goal-outcome";
 import {
   type DecisionDetails,
   type HeldPick,
@@ -353,6 +354,7 @@ type Preview = {
 
 export function InboxClient({
   scope,
+  reader,
   data,
   frame,
   spacesComplete,
@@ -369,6 +371,8 @@ export function InboxClient({
   notificationGroups,
 }: {
   scope: InboxScope;
+  /** The reader's person ID in this namespace, which a resolution names. */
+  reader?: string;
   data: InboxData;
   frame: FrameData;
   spacesComplete: boolean;
@@ -1258,10 +1262,17 @@ export function InboxClient({
       }
       const hold = value.hold;
       const verb = operationVerb(intent.operation) ?? "Recorded";
-      const outcome: Outcome = {
-        verb,
-        answer: hold?.kind === "pick" ? hold.option.label : answer,
-      };
+      const outcome: Outcome =
+        intent.operation === "not_yet_goal"
+          ? goalOutcome(t, intent.operation, {
+              you: true,
+              channel: "web",
+              reason: raw,
+            })
+          : {
+              verb,
+              answer: hold?.kind === "pick" ? hold.option.label : answer,
+            };
       if (hold?.kind === "pick") {
         const held = {
           outcome,
@@ -1271,7 +1282,9 @@ export function InboxClient({
         applied = held;
         setLocalDecision((before) => ({ ...before, [subject.id]: held }));
       } else {
-        const terminal = { outcome: { ...outcome, message: value.detail } };
+        const terminal = {
+          outcome: { ...outcome, message: outcome.message ?? value.detail },
+        };
         if (
           intent.operation === "approve_knowledge" ||
           intent.operation === "decline_knowledge" ||
@@ -1497,6 +1510,7 @@ export function InboxClient({
       time,
       focusedRequest?.row.id === raw.id ? focusedRequest : undefined,
     );
+  const outcomeOf = (row: InboxRequest) => resolutionOutcome(t, row, reader);
   const actualRow = (raw: InboxRequest) =>
     focusedRequest?.row.id === raw.id ? focusedRequest.row : raw;
   const outcomes: Record<string, Outcome | undefined> = {};
@@ -1587,7 +1601,13 @@ export function InboxClient({
     const canReverse =
       focusedRequest?.row.id === row.id && focusedRequest.canDecide;
     return withReversal(
-      requestRowActivity(actual, viewRow(row), time, canReverse),
+      requestRowActivity(
+        actual,
+        viewRow(row),
+        time,
+        canReverse,
+        outcomeOf(actual),
+      ),
       actual.resolution?.not_me,
       canReverse,
     );
@@ -1616,12 +1636,12 @@ export function InboxClient({
   );
   const resolvedRows = resolved.map((row) => {
     const actual = actualRow(row);
-    outcomes[row.id] = resolutionOutcome(actual);
+    outcomes[row.id] = outcomeOf(actual);
     return showRequest(row);
   });
   for (const item of allRows)
     if ("row" in item && item.row.state === "resolved")
-      outcomes[item.row.id] = resolutionOutcome(actualRow(item.row));
+      outcomes[item.row.id] = outcomeOf(actualRow(item.row));
   const focusedRow = focusedRequest?.row;
   const history =
     focusedRow &&
@@ -1750,7 +1770,7 @@ export function InboxClient({
   )
     unread.add(focusedActivity.id);
   if (focusedRequest?.row.state === "resolved")
-    outcomes[focusedRequest.row.id] = resolutionOutcome(focusedRequest.row);
+    outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
   const receiptTrails = Object.fromEntries(
     [
       ...rows.flatMap((item) => ("row" in item ? [item.row] : [])),

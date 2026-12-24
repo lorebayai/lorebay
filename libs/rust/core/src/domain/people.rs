@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use icu_casemap::CaseMapper;
 use lorebay_database::begin_read;
+use lorebay_messages::{Message, message};
 use lorebay_storage::{ErasureRegistry, PurgeClass};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::SelectStatement;
@@ -20,7 +21,7 @@ use crate::operation::object_refs;
 use crate::repository::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, OperationHandle, OrgRole, PersonAddOffer,
-    PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject,
+    PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject, messages,
 };
 
 use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
@@ -35,6 +36,7 @@ use super::time::now_millis;
 pub const MAX_PEOPLE_FILTER_IDS: usize = 100;
 
 #[derive(Debug, Error)]
+#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum PersonError {
     #[error(transparent)]
@@ -43,30 +45,21 @@ pub enum PersonError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("Person ID is already in use")]
     IdTaken,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Invalid cursor")]
     InvalidCursor,
-    #[error("{detail}")]
     InvalidFilter {
         field: &'static str,
-        detail: &'static str,
+        detail: Message,
     },
-    #[error("Grants require an org person and takes_ownerless first, fallback or none.")]
     InvalidGrants,
-    #[error(
-        "Username and name must be nonempty without NUL bytes or leading or trailing whitespace"
-    )]
     InvalidName,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
-    #[error("Person not found")]
     NotFound,
     #[error(transparent)]
     Tenant(#[from] TenantError),
-    #[error("Username is already in use")]
     UsernameTaken,
 }
 
@@ -83,6 +76,24 @@ impl PersonError {
             Self::NotFound => "person.not_found",
             Self::Tenant(error) => error.code(),
             Self::UsernameTaken => "person.username_taken",
+        }
+    }
+
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::IdTaken => message!(messages, "person-id-taken"),
+            Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
+            Self::InvalidFilter { detail, .. } => detail.clone(),
+            Self::InvalidGrants => message!(messages, "request-invalid-body-person-grants"),
+            Self::InvalidName => message!(messages, "request-invalid-body-person-name"),
+            Self::InvalidPageSize(error) => error.message(),
+            Self::NotFound => message!(messages, "person-not-found"),
+            Self::Tenant(error) => error.message(),
+            Self::UsernameTaken => message!(messages, "core-person-username-taken"),
         }
     }
 }
@@ -642,7 +653,7 @@ fn prepare_people_page(
     {
         return Err(PersonError::InvalidFilter {
             field: "person_id",
-            detail: "Send at most 100 `person_id` values.",
+            detail: message!(messages, "core-validation-failed-people-filter-ids"),
         });
     }
     let find = options

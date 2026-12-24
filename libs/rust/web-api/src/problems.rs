@@ -15,8 +15,10 @@ use lorebay_http::{
     AUTH_UNAUTHORIZED, NOT_FOUND_GENERIC, ProblemResponse, invalid_cursor, invalid_limit,
     server_internal, server_timeout, validation_failed,
 };
-use lorebay_messages::Message;
+use lorebay_messages::{Message, message};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem};
+
+use crate::messages;
 
 pub(crate) const ACCESS_ROLE_NOT_ALLOWED: ErrorCode = ErrorCode {
     code: "access.role_not_allowed",
@@ -220,13 +222,16 @@ impl ApiProblem {
     }
 
     pub(crate) fn unauthorized() -> Self {
-        Self::new(AUTH_UNAUTHORIZED, "Sign in to continue.")
+        Self::new(
+            AUTH_UNAUTHORIZED,
+            message!(messages, "web-api-auth-unauthorized"),
+        )
     }
 
     pub(crate) fn not_found() -> Self {
         Self::new(
             NOT_FOUND_GENERIC,
-            "It doesn't exist or you don't have access.",
+            message!(messages, "web-api-not-found-generic"),
         )
     }
 
@@ -335,7 +340,7 @@ impl From<TenantError> for ApiProblem {
             TenantError::NotFound => Self::not_found(),
             TenantError::PersonalNamespace { .. }
             | TenantError::PersonalNamespaceDeletion { .. } => {
-                Self::new(TENANT_PERSONAL_NAMESPACE, error.to_string())
+                Self::new(TENANT_PERSONAL_NAMESPACE, error.message())
             }
             error => Self::internal(&error),
         }
@@ -369,7 +374,7 @@ impl From<lorebay_core::AgentMembershipError> for ApiProblem {
 
 impl From<SpaceInputError> for ApiProblem {
     fn from(error: SpaceInputError) -> Self {
-        Self::invalid(error.field(), error.field_code(), error.to_string())
+        Self::invalid(error.field(), error.field_code(), error.message())
     }
 }
 
@@ -398,11 +403,12 @@ impl From<lorebay_core::ExportError> for ApiProblem {
 
 impl From<SpaceError> for ApiProblem {
     fn from(error: SpaceError) -> Self {
+        let detail = error.message();
         match error {
             SpaceError::Access(error) => error.into(),
             SpaceError::ArchiveConfirm(preview) => {
                 let mut problem = validation_failed(Vec::new());
-                problem.detail = "Review the archive before continuing.".into();
+                problem.detail = detail;
                 let record = BTreeMap::from([
                     (
                         "agents_disconnected".into(),
@@ -421,10 +427,10 @@ impl From<SpaceError> for ApiProblem {
                 problem.preview = Some(vec![PreviewItem::Record(record)]);
                 problem.into()
             }
-            SpaceError::DeleteConfirm(preview) => delete_space_preview(preview),
+            SpaceError::DeleteConfirm(preview) => delete_space_preview(preview, detail),
             SpaceError::NotArchived => Problem::builder()
                 .code(SPACE_NOT_ARCHIVED)
-                .detail(error.to_string())
+                .detail(detail)
                 .build()
                 .into(),
             SpaceError::Caller(error) => error.into(),
@@ -432,12 +438,19 @@ impl From<SpaceError> for ApiProblem {
             SpaceError::Input(error) => error.into(),
             SpaceError::InvalidCursor => invalid_cursor().into(),
             SpaceError::InvalidPageSize(_) => invalid_limit().into(),
-            SpaceError::SlugTaken { ref suggestion, .. } => Problem::builder()
-                .code(SPACE_SLUG_TAKEN)
-                .detail(error.to_string())
-                .suggestion(Some(suggestion.clone().into()))
-                .build()
-                .into(),
+            SpaceError::SlugTaken { ref suggestion, .. } => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the suggestion is a space slug, not a sentence"
+                )]
+                let suggestion = Message::verbatim(suggestion.clone());
+                Problem::builder()
+                    .code(SPACE_SLUG_TAKEN)
+                    .detail(detail)
+                    .suggestion(Some(suggestion))
+                    .build()
+                    .into()
+            }
             SpaceError::FeatureUnsupported => {
                 lorebay_http::feature_unsupported("personal_spaces").into()
             }
@@ -493,21 +506,20 @@ impl From<SpaceMemberError> for ApiProblem {
 
 impl From<TaskAccessError> for ApiProblem {
     fn from(error: TaskAccessError) -> Self {
+        let detail = error.message();
         match error {
             TaskAccessError::Held(_) | TaskAccessError::HeldByAnotherParty(_) => {
-                Self::new(TASK_HELD, error.to_string())
+                Self::new(TASK_HELD, detail)
             }
-            TaskAccessError::ClaimLapsed(_) => Self::new(TASK_CLAIM_LAPSED, error.to_string()),
-            TaskAccessError::Canceled(_) => Self::new(TASK_CANCELED, error.to_string()),
-            TaskAccessError::Failed(_) => Self::new(TASK_FAILED, error.to_string()),
+            TaskAccessError::ClaimLapsed(_) => Self::new(TASK_CLAIM_LAPSED, detail),
+            TaskAccessError::Canceled(_) => Self::new(TASK_CANCELED, detail),
+            TaskAccessError::Failed(_) => Self::new(TASK_FAILED, detail),
             TaskAccessError::NotFound => Self::not_found(),
-            TaskAccessError::NotHolder(_) => Self::new(TASK_NOT_HOLDER, error.to_string()),
-            TaskAccessError::PermissionRequired => {
-                Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string())
-            }
+            TaskAccessError::NotHolder(_) => Self::new(TASK_NOT_HOLDER, detail),
+            TaskAccessError::PermissionRequired => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),
             TaskAccessError::Space(error) => error.into(),
             TaskAccessError::StateInvalid(_) | TaskAccessError::StateOperationInvalid { .. } => {
-                Self::new(TASK_STATE_INVALID, error.to_string())
+                Self::new(TASK_STATE_INVALID, detail)
             }
             error => Self::internal(&error),
         }
@@ -641,6 +653,9 @@ impl From<KnowledgeError> for ApiProblem {
 
 impl From<PersonRequestError> for ApiProblem {
     fn from(error: PersonRequestError) -> Self {
+        if let Some(code) = person_request_code(&error) {
+            return Self::new(code, error.message());
+        }
         match error {
             error @ (PersonRequestError::ConfirmRequired { .. }
             | PersonRequestError::PreviewChanged { .. }
@@ -648,28 +663,6 @@ impl From<PersonRequestError> for ApiProblem {
                 .problem()
                 .map(Into::into)
                 .unwrap_or_else(|| Self::internal(&error)),
-            PersonRequestError::AlreadyDecided(_) | PersonRequestError::Decided => {
-                Self::new(REQUEST_ALREADY_DECIDED, error.to_string())
-            }
-            PersonRequestError::AlreadyStale(_) => {
-                Self::new(REQUEST_ALREADY_STALE, error.to_string())
-            }
-            PersonRequestError::Withdrawn(_) => {
-                Self::new(REQUEST_ALREADY_WITHDRAWN, error.to_string())
-            }
-            PersonRequestError::NotDecider(_) => Self::new(REQUEST_NOT_DECIDER, error.to_string()),
-            PersonRequestError::RelayNotAllowed(_) => {
-                Self::new(REQUEST_RELAY_NOT_ALLOWED, error.to_string())
-            }
-            PersonRequestError::VersionChanged(_) => {
-                Self::new(REQUEST_VERSION_CHANGED, error.to_string())
-            }
-            PersonRequestError::BrowserOnly | PersonRequestError::NeedsClick(_) => {
-                Self::new(lorebay_http::CALLER_BROWSER_ONLY, error.to_string())
-            }
-            PersonRequestError::NoApprovalPage(_) => {
-                Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, error.to_string())
-            }
             PersonRequestError::Access(error) => error.into(),
             PersonRequestError::StalePlan => Self(server_timeout().into(), true),
             PersonRequestError::Caller(error) => error.into(),
@@ -687,21 +680,33 @@ impl From<PersonRequestError> for ApiProblem {
             | PersonRequestError::InvalidHash
             | PersonRequestError::InvalidDuplicateOf) => invalid_request_input(error),
             PersonRequestError::Knowledge(error) => error.into(),
-            PersonRequestError::NameTaken => Self::new(KNOWLEDGE_PATH_TAKEN, error.to_string()),
             PersonRequestError::NotFound => Self::not_found(),
-            PersonRequestError::Outdated { .. } => {
-                Self::new(KNOWLEDGE_PROPOSAL_OUT_OF_DATE, error.to_string())
-            }
-            PersonRequestError::OwnParty { .. } => {
-                Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string())
-            }
-            PersonRequestError::ProposalStale => {
-                Self::new(KNOWLEDGE_PROPOSAL_STALE, error.to_string())
-            }
             PersonRequestError::Task(error) => error.into(),
             error => Self::internal(&error),
         }
     }
+}
+
+fn person_request_code(error: &PersonRequestError) -> Option<ErrorCode> {
+    Some(match error {
+        PersonRequestError::AlreadyDecided(_) | PersonRequestError::Decided => {
+            REQUEST_ALREADY_DECIDED
+        }
+        PersonRequestError::AlreadyStale(_) => REQUEST_ALREADY_STALE,
+        PersonRequestError::Withdrawn(_) => REQUEST_ALREADY_WITHDRAWN,
+        PersonRequestError::NotDecider(_) => REQUEST_NOT_DECIDER,
+        PersonRequestError::RelayNotAllowed(_) => REQUEST_RELAY_NOT_ALLOWED,
+        PersonRequestError::VersionChanged(_) => REQUEST_VERSION_CHANGED,
+        PersonRequestError::BrowserOnly | PersonRequestError::NeedsClick(_) => {
+            lorebay_http::CALLER_BROWSER_ONLY
+        }
+        PersonRequestError::NoApprovalPage(_) => lorebay_http::SERVER_FEATURE_UNSUPPORTED,
+        PersonRequestError::NameTaken => KNOWLEDGE_PATH_TAKEN,
+        PersonRequestError::Outdated { .. } => KNOWLEDGE_PROPOSAL_OUT_OF_DATE,
+        PersonRequestError::OwnParty { .. } => ACCESS_ROLE_NOT_ALLOWED,
+        PersonRequestError::ProposalStale => KNOWLEDGE_PROPOSAL_STALE,
+        _ => return None,
+    })
 }
 
 pub(crate) fn text_problem(field: &str, error: TaskTextError) -> ApiProblem {
@@ -758,15 +763,18 @@ const REQUEST_VERSION_CHANGED: ErrorCode = ErrorCode {
     exit_code: 1,
 };
 
-fn delete_space_preview(preview: lorebay_core::DeletePreview) -> ApiProblem {
+fn delete_space_preview(preview: lorebay_core::DeletePreview, detail: Message) -> ApiProblem {
     let mut problem = validation_failed(vec![
         InvalidField::builder()
             .field("confirm")
             .code("required")
-            .detail("Confirm this deletion.")
+            .detail(message!(
+                messages,
+                "web-api-validation-failed-delete-confirm"
+            ))
             .build(),
     ]);
-    problem.detail = "Review what will be deleted before continuing.".into();
+    problem.detail = detail;
     problem.preview = Some(vec![PreviewItem::Record(BTreeMap::from([
         ("goals".into(), preview.goals.into()),
         ("tasks".into(), preview.tasks.into()),
@@ -789,7 +797,7 @@ fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
         PersonRequestError::EmptyBatch => ("proposals", "required"),
         _ => return ApiProblem::internal(&error),
     };
-    ApiProblem::invalid(field, code, error.to_string())
+    ApiProblem::invalid(field, code, error.message())
 }
 
 fn confirm_member_change(detail: &'static str, preview: Vec<PreviewItem>) -> ApiProblem {
