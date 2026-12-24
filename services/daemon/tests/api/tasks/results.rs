@@ -15,7 +15,8 @@ use crate::helpers::{
 use crate::space_members;
 
 use super::helpers::{
-    SPACE, append, assert_task_space, create, read, setup, space_member, tasks_path,
+    SPACE, append, assert_task_space, checkpoint_request, create, read, setup, space_member,
+    tasks_path,
 };
 use super::{
     assert_outline_reset_after_write, outline_files, outline_has_object, outline_objects,
@@ -2618,18 +2619,12 @@ async fn assert_two_attempt_structured_sections(
 async fn checkpoint_returns_lacks_and_refreshes_outline_draft() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Checkpoint result route").await;
-    let path = format!("{}/{}", tasks_path(), task["key"].as_str().unwrap());
+    let key = task["key"].as_str().unwrap();
+    let path = format!("{}/{key}", tasks_path());
     let outline = format!("{path}/outline");
     let saved = read_settled_outline(&server, &person, &outline).await;
 
-    let response = request(
-        &server,
-        &agent,
-        Method::POST,
-        &format!("{path}/checkpoints"),
-        json!({"headline": "Plan"}),
-    )
-    .await;
+    let response = checkpoint_request(&server, &agent, SPACE, key, "Plan").await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let first: Value = response.json().await.unwrap();
     assert!(first["checkpoint"].get("result").is_none());
@@ -2662,7 +2657,7 @@ async fn checkpoint_returns_lacks_and_refreshes_outline_draft() {
     );
     assert_eq!(second["lacks"].as_array().unwrap().len(), 6);
 
-    let changed = wait_for_outline_changes(
+    wait_for_outline_changes(
         &server,
         &person,
         (&outline, saved["revision"].as_str().unwrap()),
@@ -2670,9 +2665,5 @@ async fn checkpoint_returns_lacks_and_refreshes_outline_draft() {
         |page| page["header"]["draft"]["headline"] == "Draft from checkpoint",
     )
     .await;
-    assert_eq!(
-        changed["header"]["draft"]["headline"],
-        "Draft from checkpoint"
-    );
     server.stop().await;
 }

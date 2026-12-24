@@ -1,18 +1,116 @@
 use lorebay_core::{
-    CheckpointAdded, CheckpointLack, CheckpointResult, CheckpointResultAdded, ConfidenceLevel,
-    CreatedTask, DecisionInput, HistoryPageInput, LinkAddress, NewAgentFileLink, NewCheckpoint,
-    OpenNoteInput, OpenNoteKind, ResultConfidence, ResultDeliverable, ResultSection, TaskChanges,
-    TaskInclude, TaskResultDraft, TaskResultInput, VerifiedAgentOutcome, VerifiedItemInput,
-    add_checkpoint, change_task, link_agent_file, read_task, read_task_history,
-    read_task_results,
+    AgentFileName, AgentFileStore, AgentFileSummary, AskQuestion, CheckpointAdded, CheckpointLack,
+    CheckpointResult, CheckpointResultAdded, ConfidenceLevel, CreatedTask, DecisionInput,
+    HistoryPageInput, LinkAddress, NewAgentFile, NewAgentFileLink, NewAgentFileStore,
+    NewCheckpoint, NotePassageInput, OpenNoteInput, OpenNoteKind, PersonRequestStatus,
+    ResultConfidence, ResultDeliverable, ResultSection, TaskChanges, TaskInclude, TaskResultDraft,
+    TaskResultInput, TaskState, VerifiedAgentOutcome, VerifiedItemInput, add_checkpoint,
+    ask_question, change_task, link_agent_file, read_person_request, read_task, read_task_history,
+    read_task_results, start_agent_file_store,
 };
+use serde_json::json;
 
-use super::helpers::{Fixture, SPACE, page, target, with_postgres, with_sqlite};
+use super::helpers::{self, Fixture, SPACE, page, target, with_postgres, with_sqlite};
 
 #[tokio::test]
 async fn checkpoints_keep_result_snapshots_and_report_lacks() {
     with_sqlite(async |fixture, _| verify_checkpoint_snapshots(fixture).await).await;
     with_postgres(verify_checkpoint_snapshots).await;
+}
+
+#[tokio::test]
+async fn complete_checkpoint_result_reports_empty_lacks() {
+    with_sqlite(async |fixture, _| verify_complete_lacks(fixture).await).await;
+    with_postgres(verify_complete_lacks).await;
+}
+
+#[tokio::test]
+async fn checkpoint_with_result_stales_open_request() {
+    with_sqlite(async |fixture, _| verify_checkpoint_stales_open_request(fixture).await).await;
+    with_postgres(verify_checkpoint_stales_open_request).await;
+}
+
+#[tokio::test]
+async fn deleted_file_tombstones_snapshot_deliverable_and_drops_passage() {
+    with_sqlite(async |fixture, _| verify_deleted_file_in_snapshot(fixture).await).await;
+    with_postgres(verify_deleted_file_in_snapshot).await;
+}
+
+async fn verify_complete_lacks(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Complete checkpoint").await;
+    link(fixture, &task, "https://example.com/complete").await;
+    let added = checkpoint_with(fixture, &task, "All done", complete_result()).await;
+    assert!(added.lacks.is_empty());
+}
+
+async fn verify_checkpoint_stales_open_request(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Stale request").await;
+    checkpoint_with(fixture, &task, "First draft", result_c()).await;
+    let question: AskQuestion = serde_json::from_value(json!({
+        "to": fixture.person.person_id,
+        "task_id": task.task_id,
+        "wait": true,
+        "question": "Which route?",
+        "options": [{"label": "East"}]
+    }))
+    .unwrap();
+    let asked = fixture
+        .state
+        .run_write(async |write| ask_question(write, &fixture.agent, SPACE, question).await)
+        .await
+        .unwrap();
+    assert_eq!(fixture.read(&task).await.task.state, TaskState::Waiting);
+
+    checkpoint_with(fixture, &task, "Result update", result_c()).await;
+    let request = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &asked.request.details.id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(request.details.status, PersonRequestStatus::Stale);
+    assert_eq!(fixture.read(&task).await.task.state, TaskState::Working);
+}
+
+async fn verify_deleted_file_in_snapshot(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Deleted snapshot file").await;
+    let file = upload_markdown(fixture, &task).await;
+    let first = checkpoint_with(fixture, &task, "With passage", passage_result(&file.key)).await;
+    assert!(
+        first.checkpoint.result.as_ref().unwrap().result.open[0]
+            .passage
+            .is_some()
+    );
+    helpers::delete(&fixture.state, &fixture.person, target(&task), &file.key)
+        .await
+        .unwrap();
+    let history = read_task_history(
+        &fixture.state,
+        &fixture.person,
+        target(&task),
+        HistoryPageInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    let snap = &history.items[0].result.as_ref().unwrap().result;
+    let tombstones: Vec<_> = snap
+        .deliverables
+        .iter()
+        .filter_map(|item| match item {
+            ResultDeliverable::Tombstone(tombstone) => Some(tombstone),
+            ResultDeliverable::File(_) => None,
+        })
+        .collect();
+    assert_eq!(tombstones.len(), 1);
+    assert_eq!(tombstones[0].name, "notes.md");
+    assert!(tombstones[0].tombstone.starts_with("deleted by "));
+    assert_eq!(snap.open[0].text, "Check line 2");
+    assert_eq!(snap.open[0].passage, None);
 }
 
 async fn verify_checkpoint_snapshots(fixture: &Fixture) {
@@ -356,4 +454,87 @@ fn deliverable_links(deliverables: &[ResultDeliverable]) -> Vec<&str> {
             ResultDeliverable::Tombstone(_) => None,
         })
         .collect()
+}
+
+fn complete_result() -> TaskResultInput {
+    TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Complete".to_owned()))
+            .decisions(vec![DecisionInput::builder().choice("Choice").build()])
+            .verified(vec![
+                VerifiedItemInput::builder()
+                    .what("Check")
+                    .outcome(VerifiedAgentOutcome::Pass)
+                    .evidence(Some("Passed".to_owned()))
+                    .build(),
+            ])
+            .open(vec![OpenNoteInput::builder().text("Open").build()])
+            .next(Some("Next".to_owned()))
+            .confidence(Some(
+                ResultConfidence::builder()
+                    .level(ConfidenceLevel::High)
+                    .reason("Ready")
+                    .build(),
+            ))
+            .build(),
+    )
+    .unwrap()
+}
+
+fn passage_result(file_key: &str) -> TaskResultInput {
+    TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("With passage".to_owned()))
+            .open(vec![
+                OpenNoteInput::builder()
+                    .text("Check line 2")
+                    .passage(Some(
+                        NotePassageInput::builder()
+                            .file(file_key.to_owned())
+                            .version(1)
+                            .start(2)
+                            .end(2)
+                            .quote("b")
+                            .build(),
+                    ))
+                    .build(),
+            ])
+            .build(),
+    )
+    .unwrap()
+}
+
+async fn upload_markdown(fixture: &Fixture, task: &CreatedTask) -> AgentFileStore {
+    let content = b"a\nb\nc\n";
+    let file = fixture
+        .state
+        .run_write(async |write| {
+            start_agent_file_store(
+                write,
+                &fixture.streams,
+                &fixture.agent,
+                target(task),
+                NewAgentFileStore {
+                    file: NewAgentFile::builder()
+                        .file_name(AgentFileName::try_from("notes.md".to_owned()).unwrap())
+                        .summary(AgentFileSummary::try_from("Notes".to_owned()).unwrap())
+                        .build(),
+                    size: content.len() as u64,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    helpers::put(fixture, &file, content).await;
+    helpers::complete(
+        &fixture.state,
+        &fixture.streams,
+        &fixture.agent,
+        target(task),
+        &file.id,
+    )
+    .await
+    .unwrap();
+    file
 }
