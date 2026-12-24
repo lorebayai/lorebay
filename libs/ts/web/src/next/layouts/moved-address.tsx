@@ -3,15 +3,15 @@
 import { useEffect } from "react";
 
 const typedIn = new Set<EventTarget>();
+function note({ target }: Event) {
+  if (target) typedIn.add(target);
+}
 // Listens from the shell's first load, so it knows what was typed before a move is known.
-if (typeof document !== "undefined")
-  document.addEventListener(
-    "input",
-    ({ target }) => {
-      if (target) typedIn.add(target);
-    },
-    true,
-  );
+if (typeof document !== "undefined") {
+  document.addEventListener("input", note, true);
+  // A paste handler may write into the field itself, with no `input` event.
+  document.addEventListener("paste", note, true);
+}
 
 function holdsText(field: EventTarget) {
   if (!(field instanceof HTMLElement) || !field.isConnected) return false;

@@ -11,15 +11,22 @@ export const readDirectorySpace = cache((namespace: string, space: string) =>
   call(getSpace, { namespace, space }),
 );
 
+// An open tab keeps a former address for now: redirected, it would drop what is typed in it.
+async function asAsked<T extends { id: string; slug: string }>(
+  record: T,
+  asked: string,
+) {
+  const former = asked !== record.slug && asked.toLowerCase() !== record.id;
+  return former && isPageRead(await headers())
+    ? { ...record, slug: asked, moved: true }
+    : record;
+}
+
 export const readSpace = cache(async (namespace: string, space: string) => {
   const record = await readDirectorySpace(namespace, space);
   if (!("caller_person" in record))
     throw new WebApiError(404, "not_found.generic", "problem");
-  // An open tab keeps a former address for now: redirected, it would drop what is typed in it.
-  const former = space !== record.slug && space.toLowerCase() !== record.id;
-  if (former && isPageRead(await headers()))
-    return { ...record, slug: space, moved: true };
-  return record;
+  return asAsked(record, space);
 });
 
 export function isBareSpaceRoute(
@@ -36,6 +43,7 @@ export async function readSpaceAddress(
 ) {
   if (!bare) return readSpace(namespace, space);
   const record = await readDirectorySpace(namespace, space);
-  if ("caller_person" in record || "joinable" in record) return record;
+  if ("caller_person" in record || "joinable" in record)
+    return asAsked(record, space);
   throw new WebApiError(404, "not_found.generic", "problem");
 }

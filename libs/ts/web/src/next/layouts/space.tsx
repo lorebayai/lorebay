@@ -80,7 +80,13 @@ async function SpaceLayout({
       ) : (
         <SpacePanel panel={panel}>{children}</SpacePanel>
       )}
-      <MovedAddress moved={read !== undefined && "moved" in read.record} />
+      <MovedAddress
+        moved={Boolean(
+          read?.match &&
+          read.match.params.space === read.space &&
+          "moved" in read.record,
+        )}
+      />
     </>
   );
 }
