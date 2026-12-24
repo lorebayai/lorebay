@@ -201,6 +201,14 @@ export const InvitedPersonalPhone: Story = {
   ...story("invited-personal", true),
   name: "No space yet · Invitation waiting on a phone",
 };
+export const InvitedConnected: Story = {
+  ...story("invited-connected"),
+  name: "No space yet · Codex connected, invitation waiting",
+};
+export const InvitedConnectedPhone: Story = {
+  ...story("invited-connected", true),
+  name: "No space yet · Codex connected, invitation waiting on a phone",
+};
 export const Templates: Story = { ...story("templates"), name: "Templates" };
 export const TemplatesPhone: Story = {
   ...story("templates", true),

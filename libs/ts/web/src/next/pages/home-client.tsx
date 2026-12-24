@@ -510,6 +510,7 @@ export function HomeClient({
             phone={phone}
             route="home"
             line={inboxEmpty}
+            secondary={Boolean(inboxBanner)}
           />
         )
       }

@@ -35,6 +35,8 @@ type State =
   | "claude-code-connected"
   | "codex-connected"
   | "other-connected"
+  | "invited"
+  | "invited-connected"
   | "one-agent"
   | "several-agents";
 
@@ -123,13 +125,14 @@ function Empty({ state, phone }: { state: State; phone: boolean }) {
         }
       />
     );
-  if (state === "codex-connected")
+  if (state === "codex-connected" || state === "invited-connected")
     return (
       <ConnectedNextCard
         {...ways}
         tool="codex"
         label="Codex"
         message={firstSpace.message("Codex")}
+        secondary={state === "invited-connected"}
       />
     );
   if (state === "other-connected")
@@ -178,6 +181,11 @@ function ConnectStory({
     <InboxStory
       state="first-run"
       phone={phone}
+      inboxBanner={
+        state.startsWith("invited") ? (
+          <SlotPlaceholder name="inboxBanner" layout="block" />
+        ) : undefined
+      }
       emptyCard={<Empty state={state} phone={phone} />}
     />
   );
@@ -262,6 +270,24 @@ export const OtherConnected = scenario(
 export const OtherConnectedPhone = scenario(
   "Another tool connected on a phone",
   "other-connected",
+  true,
+);
+export const Invited = scenario(
+  "Connect your AI with an invitation waiting",
+  "invited",
+);
+export const InvitedPhone = scenario(
+  "Connect your AI with an invitation waiting on a phone",
+  "invited",
+  true,
+);
+export const InvitedConnected = scenario(
+  "Codex connected with an invitation waiting",
+  "invited-connected",
+);
+export const InvitedConnectedPhone = scenario(
+  "Codex connected with an invitation waiting on a phone",
+  "invited-connected",
   true,
 );
 export const OneAgent = scenario("One agent at work", "one-agent");

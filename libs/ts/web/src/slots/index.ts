@@ -78,7 +78,7 @@ export interface Slots {
   readonly membersFooter?: (ctx: HostContext) => ReactNode;
   /** After a space's members. */
   readonly spaceMembersEnd?: (ctx: HostContext) => ReactNode;
-  /** Above the Inbox and on Home. Anything it resolves to hides the Connect your AI card on both; resolve to null for none. */
+  /** Above the Inbox and on Home, over the Connect your AI card, whose main button turns secondary; resolve to null for none. */
   readonly inboxBanner?: (ctx: HostContext) => ReactNode;
   /** Below the Connect your AI card, on an empty Inbox and on Home. */
   readonly inboxEmpty?: (ctx: HostContext) => ReactNode;

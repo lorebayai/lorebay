@@ -81,6 +81,7 @@ export const states = {
   "connect-ai-org": "No space yet · Connect your AI to an organization",
   invited: "Invitation waiting",
   "invited-personal": "No space yet · Invitation waiting",
+  "invited-connected": "No space yet · Codex connected, invitation waiting",
 
   suggested: "Suggested template",
   "suggested-widget": "Suggested widget",
@@ -275,6 +276,7 @@ const noActionStates = [
   "connect-ai",
   "connect-ai-org",
   "invited-personal",
+  "invited-connected",
   "loading",
 ];
 export const initialEdit = [
@@ -392,6 +394,7 @@ export function sampleHomeData(state: keyof typeof states) {
     "connect-ai",
     "connect-ai-org",
     "invited-personal",
+    "invited-connected",
   ].includes(state);
   const accessibleSpaces = spaces
     .filter(

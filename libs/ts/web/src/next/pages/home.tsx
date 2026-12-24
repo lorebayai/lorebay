@@ -139,11 +139,10 @@ async function readPage(address: string) {
   );
   const inboxBanner =
     banner.ok && filled(banner.value) ? banner.value : undefined;
-  // An invitation comes first, and an unread banner may hold one, so neither has the card.
+  // An unread banner may hold an invitation, which the card alone would pass over.
   // A personal Home without personal spaces lists Inbox updates, with no place for the card.
   const start =
     banner.ok &&
-    !inboxBanner &&
     (mode === "no-space" ||
       (mode === "personal" && isReleased("personal_spaces", frame.released)))
       ? await readStart(address, namespace, ctx)

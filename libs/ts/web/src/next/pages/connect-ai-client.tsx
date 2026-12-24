@@ -53,6 +53,8 @@ export type ConnectAiProps = {
   /** The page a phone's person opens on their computer. */
   route: Extract<RouteId, "home" | "inbox" | "my_agents">;
   line?: ReactNode;
+  /** A banner above holds the page's primary action. */
+  secondary?: boolean;
 };
 
 /** The reader goes to their tool and comes back, so the page reads again on return. */
@@ -78,6 +80,7 @@ export function ConnectAi({
   phone,
   route,
   line,
+  secondary,
 }: ConnectAiProps) {
   const refresh = useAppRefresh();
   const [chosen, setChosen] = useState<Read>();
@@ -227,7 +230,7 @@ export function ConnectAi({
           line={line}
         />
       )}
-      {next && <ConnectedNextCard {...next} />}
+      {next && <ConnectedNextCard {...next} secondary={secondary} />}
       {state.kind === "works" && (
         <AgentsAtWork
           agent={state.agent}

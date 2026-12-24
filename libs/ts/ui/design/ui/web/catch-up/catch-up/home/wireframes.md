@@ -109,8 +109,7 @@ Stories in Storybook
 
 ## In no space yet
 
-A person who may create a space, with no invitation waiting and no tool
-signed in, gets the
+A person who may create a space, with no tool signed in, gets the
 [Connect your AI card](../../../spaces/requests/waiting-on-you/wireframes.md#connect-your-ai)
 in place of the lines below, with the server's line under it, on their own
 Home or an org's. On a phone the card gives Home's address to open on the
@@ -133,10 +132,10 @@ Stories in Storybook
 ## Invitation waiting
 
 Where the server shows a banner, such as a waiting invitation, Home draws it
-above its content, in its `inboxBanner` place, and the Connect your AI card
-stays away. In no space, Create a space or Browse is then a secondary button. In
-the person's own namespace with no space and no card, the server's own content
-may follow below, in its `homeEmpty` place.
+above its content, in its `inboxBanner` place. The Connect your AI card or its
+next step stays below it, with its main button secondary, and Create a space or
+Browse is secondary too. In the person's own namespace with no space and no
+card, the server's own content may follow below, in its `homeEmpty` place.
 
 Stories in Storybook
 
@@ -144,6 +143,8 @@ Stories in Storybook
 - Invitation waiting on a phone
 - No space yet · Invitation waiting
 - No space yet · Invitation waiting on a phone
+- No space yet · Codex connected, invitation waiting
+- No space yet · Codex connected, invitation waiting on a phone
 
 ## Phone, Home
 

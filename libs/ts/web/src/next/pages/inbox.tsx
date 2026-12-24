@@ -18,7 +18,7 @@ import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
 } from "../../server/session";
-import { filled, slotContext } from "../../slots";
+import { slotContext } from "../../slots";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import {
@@ -162,10 +162,9 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
   // A Host's banner may be async and resolve to nothing: only the resolved value says whether one shows.
   const banner = await host.slots.inboxBanner?.(ctx);
   // Home starts a new person where it is released; the Inbox does it elsewhere.
-  const connect =
-    filled(banner) || isReleased("home", releasedSurfaces(discovery))
-      ? undefined
-      : await readConnect(address, namespace);
+  const connect = isReleased("home", releasedSurfaces(discovery))
+    ? undefined
+    : await readConnect(address, namespace);
 
   return (
     <>

@@ -5,8 +5,11 @@ import { matchRoute, routePath } from "../routes";
 import { FrameWebBase } from "../shell/app-frame";
 
 import { useSampleMe } from "./me-navigation";
-import { agentServer, joinTools } from "./people";
-import { ConnectAiCard } from "../views/agents/connect-ai/connect-ai";
+import { agentServer, firstSpace, joinTools } from "./people";
+import {
+  ConnectAiCard,
+  ConnectedNextCard,
+} from "../views/agents/connect-ai/connect-ai";
 
 import type { WidgetKind } from "../views/home/home-page/catalog";
 import { widget, widgetKind } from "../views/home/home-page/catalog";
@@ -256,6 +259,13 @@ function without<T>(values: Readonly<Record<string, T>>, key: string) {
   );
 }
 
+const personalStates = [
+  "personal-empty",
+  "connect-ai",
+  "invited-personal",
+  "invited-connected",
+];
+
 function accountMode(state: State): HomeMode {
   if (state === "loading") return "loading";
   if (state === "offline" || state === "offline-populated") return "offline";
@@ -263,8 +273,7 @@ function accountMode(state: State): HomeMode {
     ["no-space", "ask-owner", "ask-long-name", "connect-ai-org"].includes(state)
   )
     return "no-space";
-  if (["personal-empty", "connect-ai", "invited-personal"].includes(state))
-    return "personal";
+  if (personalStates.includes(state)) return "personal";
   if (state === "unknown-address") return "unknown";
   if (state === "forbidden-address") return "no-access";
   return "ready";
@@ -481,9 +490,7 @@ function HomeScenario({
       waiting: current.filter((request) => request.target.spaceId === space.id)
         .length,
     })),
-    namespace: ["personal-empty", "connect-ai", "invited-personal"].includes(
-      state,
-    )
+    namespace: personalStates.includes(state)
       ? {
           name: world.me.name,
           initial: world.me.initial,
@@ -711,17 +718,29 @@ function HomeScenario({
         }
       }
       inboxBanner={
-        (state === "invited" || state === "invited-personal") && (
+        state.startsWith("invited") && (
           <SlotPlaceholder name="inboxBanner" layout="block" />
         )
       }
       homeEmpty={
-        state === "invited-personal" && (
+        state === "personal-empty" && (
           <SlotPlaceholder name="homeEmpty" layout="block" />
         )
       }
       emptyCard={
-        state === "connect-ai" || state === "connect-ai-org" ? (
+        state === "invited-connected" ? (
+          <ConnectedNextCard
+            tool="codex"
+            label="Codex"
+            message={firstSpace.message("Codex")}
+            phone={phone}
+            tools={joinTools(agentServer)}
+            onChoose={() => undefined}
+            secondary
+          />
+        ) : ["connect-ai", "connect-ai-org", "invited-personal"].includes(
+            state,
+          ) ? (
           <ConnectAiCard
             organization={
               state === "connect-ai-org" ? world.org.name : undefined

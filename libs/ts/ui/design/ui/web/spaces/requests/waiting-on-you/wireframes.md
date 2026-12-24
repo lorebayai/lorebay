@@ -121,10 +121,11 @@ in gets the Connect your AI card in place of "Nothing is waiting on you". Where
 Home is released, a person in no space gets it on
 [Home](../../../catch-up/catch-up/home/wireframes.md#in-no-space-yet). It
 shows with no filter set, nothing waiting and nothing resolved today, to
-someone who may write in a space or create one. Where the server shows a
-banner above the Inbox, such as an invitation, the banner shows and the card
-doesn't. In an organization the card's title names the organization. A server
-may put one line under the card, in its `inboxEmpty` place.
+someone who may write in a space or create one. A banner the server shows
+above the Inbox, such as an invitation, stands above the card, and the card's
+main button is secondary while it shows. In an organization the card's title
+names the organization. A server may put one line under the card, in its
+`inboxEmpty` place.
 
 The card offers Claude, Claude Code and Codex, with the rest under More. A
 choice opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
@@ -164,6 +165,10 @@ Stories in Storybook
 - Codex connected on a phone
 - Another tool connected
 - Another tool connected on a phone
+- Connect your AI with an invitation waiting
+- Connect your AI with an invitation waiting on a phone
+- Codex connected with an invitation waiting
+- Codex connected with an invitation waiting on a phone
 - One agent at work
 - One agent at work on a phone
 - Several agents at work
