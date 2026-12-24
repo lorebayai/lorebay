@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use lorebay_config::{
-    ConfigDiagnostic, DiagnosticLevel, FieldPresence, SectionsError, parse_whole_duration,
+    ConfigDiagnostic, DiagnosticLevel, FieldPresence, Group, parse_whole_duration,
 };
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
@@ -55,7 +55,7 @@ impl Default for Timers {
 }
 
 impl Timers {
-    pub(crate) fn validate(&self) -> Result<(), SectionsError> {
+    pub(crate) fn check(&self, group: &mut Group<'_>) {
         for (name, value) in [
             ("claim_lease", self.claim_lease),
             ("quiet", self.quiet),
@@ -68,14 +68,12 @@ impl Timers {
             ("sign_in_retention", self.sign_in_retention),
             ("oauth_client_unused", self.oauth_client_unused),
         ] {
-            if !(Duration::from_secs(1)..=Duration::from_secs(MAX_SECONDS)).contains(&value) {
-                return Err(SectionsError::Invalid {
-                    key: format!("timers.{name}"),
-                    reason: "must be between 1 second and 3650 days".into(),
-                });
+            if value.subsec_nanos() != 0
+                || !(Duration::from_secs(1)..=Duration::from_secs(MAX_SECONDS)).contains(&value)
+            {
+                group.refuse(name, "a whole duration from 1s to 3650d");
             }
         }
-        Ok(())
     }
 
     pub(crate) fn diagnostics(&self) -> &[ConfigDiagnostic] {

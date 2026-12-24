@@ -3,7 +3,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
 use lorebay_config::{
-    ConfigDiagnostic, DiagnosticLevel, FieldPresence, SectionsError, parse_whole_duration,
+    ConfigDiagnostic, DiagnosticLevel, FieldPresence, Group, SectionsError, parse_whole_duration,
 };
 use lorebay_types::{HashKey, Secret};
 use serde::Deserialize;
@@ -108,7 +108,6 @@ pub struct Config {
 /// Configures trust in one outside token issuer.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
 pub struct IssuerConfig {
     /// The `iss` its tokens carry, exactly.
     pub issuer: String,
@@ -129,7 +128,7 @@ pub struct IssuerConfig {
 /// Maps outside token claims to the session and authentication methods.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct ClaimsConfig {
     /// The claim naming the platform's session.
     #[builder(default = "sid".to_owned())]
@@ -152,66 +151,15 @@ pub struct ClaimsConfig {
 }
 
 impl Config {
-    /// Checks the shared hash key and outside issuer settings without revealing their values.
-    pub fn validate(&self) -> Result<(), SectionsError> {
+    /// Checks identity settings through `group` without revealing secret values.
+    pub fn check(&self, group: &mut Group<'_>) {
         let key = self.hash_key.as_ref().map(Secret::expose);
         if !key.is_some_and(|key| HashKey::from_hex(key).is_ok()) {
-            return Err(SectionsError::Invalid {
-                key: "identity.hash_key".into(),
-                reason: "a shared key of 64 lowercase hexadecimal characters is required".into(),
-            });
+            group.refuse("hash_key", "64 lowercase hexadecimal characters");
         }
-        FRESH_SIGN_IN_FOR.check(Some(self.fresh_sign_in_for))?;
-        CLI_CODE_SIGN_IN_WITHIN.check(Some(self.cli_code_sign_in_within))?;
-        AGENT_USE_SAVED_EVERY.check(Some(self.agent_use_saved_every))?;
-
-        let mut issuers = HashSet::new();
-        for (index, issuer) in self.issuers.iter().enumerate() {
-            let invalid = |field, reason: &str| SectionsError::Invalid {
-                key: format!("identity.issuers[{index}].{field}"),
-                reason: reason.into(),
-            };
-            let url =
-                validate_issuer_url(&issuer.issuer).map_err(|reason| invalid("issuer", reason))?;
-            if url.query().is_some() {
-                return Err(invalid("issuer", "must omit the URL query"));
-            }
-            validate_issuer_url(&issuer.jwks_uri).map_err(|reason| invalid("jwks_uri", reason))?;
-            for (field, value) in [
-                ("audience", &issuer.audience),
-                ("claims.session", &issuer.claims.session),
-                ("claims.amr", &issuer.claims.amr),
-            ] {
-                if value.is_empty() {
-                    return Err(invalid(field, "must be nonempty"));
-                }
-            }
-            for (field, path) in [
-                ("claims.name", &issuer.claims.name),
-                ("claims.username", &issuer.claims.username),
-            ] {
-                if path.is_empty() || path.iter().any(String::is_empty) {
-                    return Err(invalid(field, "must be nonempty"));
-                }
-            }
-            issuer
-                .claims
-                .validate_fresh_methods()
-                .map_err(|reason| invalid("claims.fresh_methods", reason))?;
-            if !issuers.insert(issuer.issuer.as_str()) {
-                return Err(invalid("issuer", "must be unique among outside issuers"));
-            }
-        }
-        require_positive("identity.agent_sign_in_limit", self.agent_sign_in_limit > 0)?;
-        require_positive(
-            "identity.agent_sign_in_rate_limit",
-            self.agent_sign_in_rate_limit > 0,
-        )?;
-        require_positive(
-            "identity.setup_link_space_limit",
-            self.setup_link_space_limit > 0,
-        )?;
-        Ok(())
+        self.check_durations(group);
+        self.check_issuers(group);
+        self.check_limits(group);
     }
 
     /// Startup diagnostics recorded when leniently defaulting omitted or invalid settings.
@@ -233,6 +181,178 @@ impl Config {
             ));
         }
     }
+
+    fn check_durations(&self, group: &mut Group<'_>) {
+        if !FRESH_SIGN_IN_FOR.is_valid(self.fresh_sign_in_for) {
+            group.refuse("fresh_sign_in_for", "a whole duration from 0s to 3650d");
+        }
+        if !CLI_CODE_SIGN_IN_WITHIN.is_valid(self.cli_code_sign_in_within) {
+            group.refuse(
+                "cli_code_sign_in_within",
+                "a whole duration from 1s to 3650d",
+            );
+        }
+        if !AGENT_USE_SAVED_EVERY.is_valid(self.agent_use_saved_every) {
+            group.refuse("agent_use_saved_every", "a whole duration from 1s to 3650d");
+        }
+    }
+
+    fn check_issuers(&self, group: &mut Group<'_>) {
+        let mut issuers = HashSet::new();
+        for (index, issuer) in self.issuers.iter().enumerate() {
+            let mut item = group.group(&format!("issuers[{index}]"));
+            match validate_issuer_url(&issuer.issuer) {
+                Ok(url) if url.query().is_some() => {
+                    item.refuse("issuer", "a URL without a query");
+                }
+                Ok(_) => {}
+                Err(reason) => item.refuse("issuer", reason),
+            }
+            if !issuers.insert(issuer.issuer.as_str()) {
+                item.refuse("issuer", "unique among outside issuers");
+            }
+            if let Err(reason) = validate_issuer_url(&issuer.jwks_uri) {
+                item.refuse("jwks_uri", reason);
+            }
+            if issuer.audience.is_empty() {
+                item.refuse("audience", "nonempty");
+            }
+            issuer.claims.check(&mut item.group("claims"));
+        }
+    }
+
+    fn check_limits(&self, group: &mut Group<'_>) {
+        self.check_rate_limits(group);
+        self.check_registration_sizes(group);
+        self.check_windows_and_device(group);
+    }
+
+    fn check_rate_limits(&self, group: &mut Group<'_>) {
+        for (key, value, default) in [
+            (
+                "registration_rate_limit",
+                self.registration_rate_limit,
+                DEFAULT_REGISTRATION_RATE_LIMIT,
+            ),
+            (
+                "sign_up_rate_limit",
+                self.sign_up_rate_limit,
+                DEFAULT_SIGN_UP_RATE_LIMIT,
+            ),
+            (
+                "device_rate_limit",
+                self.device_rate_limit,
+                DEFAULT_DEVICE_RATE_LIMIT,
+            ),
+            (
+                "device_verification_rate_limit",
+                self.device_verification_rate_limit,
+                DEFAULT_DEVICE_VERIFICATION_RATE_LIMIT,
+            ),
+            (
+                "agent_sign_in_limit",
+                self.agent_sign_in_limit,
+                DEFAULT_AGENT_SIGN_IN_LIMIT,
+            ),
+            (
+                "agent_sign_in_rate_limit",
+                self.agent_sign_in_rate_limit,
+                DEFAULT_AGENT_SIGN_IN_RATE_LIMIT,
+            ),
+        ] {
+            group.count(key, Some(value), default, 1..);
+        }
+    }
+
+    fn check_registration_sizes(&self, group: &mut Group<'_>) {
+        for (key, value, default) in [
+            (
+                "registration_client_name_max_bytes",
+                self.registration_client_name_max_bytes,
+                DEFAULT_REGISTRATION_CLIENT_NAME_MAX_BYTES,
+            ),
+            (
+                "registration_redirect_uri_limit",
+                self.registration_redirect_uri_limit,
+                DEFAULT_REGISTRATION_REDIRECT_URI_LIMIT,
+            ),
+            (
+                "registration_redirect_uri_max_bytes",
+                self.registration_redirect_uri_max_bytes,
+                DEFAULT_REGISTRATION_REDIRECT_URI_MAX_BYTES,
+            ),
+            (
+                "registration_body_limit_bytes",
+                self.registration_body_limit_bytes,
+                DEFAULT_REGISTRATION_BODY_LIMIT_BYTES,
+            ),
+            (
+                "setup_link_space_limit",
+                self.setup_link_space_limit,
+                DEFAULT_SETUP_LINK_SPACE_LIMIT,
+            ),
+        ] {
+            group.count(key, Some(value), default, 1..);
+        }
+    }
+
+    fn check_windows_and_device(&self, group: &mut Group<'_>) {
+        group.count(
+            "registration_rate_window_seconds",
+            Some(self.registration_rate_window_seconds),
+            DEFAULT_REGISTRATION_RATE_WINDOW_SECONDS,
+            1..,
+        );
+        for (key, value, default) in [
+            (
+                "access_token_lifetime_seconds",
+                self.access_token_lifetime_seconds,
+                DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS,
+            ),
+            (
+                "refresh_token_lifetime_seconds",
+                self.refresh_token_lifetime_seconds,
+                DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS,
+            ),
+            (
+                "sign_up_rate_window_seconds",
+                self.sign_up_rate_window_seconds,
+                DEFAULT_SIGN_UP_RATE_WINDOW_SECONDS,
+            ),
+            (
+                "device_rate_window_seconds",
+                self.device_rate_window_seconds,
+                DEFAULT_DEVICE_RATE_WINDOW_SECONDS,
+            ),
+            (
+                "device_verification_rate_window_seconds",
+                self.device_verification_rate_window_seconds,
+                DEFAULT_DEVICE_VERIFICATION_RATE_WINDOW_SECONDS,
+            ),
+        ] {
+            group.count(key, Some(value), default, 1..=MAX_DURATION_SECONDS);
+        }
+        let lifetime = group.count(
+            "device_request_lifetime_seconds",
+            Some(self.device_request_lifetime_seconds),
+            DEFAULT_DEVICE_REQUEST_LIFETIME_SECONDS,
+            1..=MAX_DURATION_SECONDS,
+        );
+        let poll = group.count(
+            "device_poll_interval_seconds",
+            Some(self.device_poll_interval_seconds),
+            DEFAULT_DEVICE_POLL_INTERVAL_SECONDS,
+            1..=MAX_DURATION_SECONDS,
+        );
+        if poll.value >= lifetime.value {
+            let allowed = if lifetime.value <= 1 {
+                "less than 1".to_owned()
+            } else {
+                format!("1 to {}", lifetime.value - 1)
+            };
+            group.refuse_number(&poll, allowed, &[&lifetime]);
+        }
+    }
 }
 
 impl Default for ClaimsConfig {
@@ -242,9 +362,27 @@ impl Default for ClaimsConfig {
 }
 
 impl ClaimsConfig {
+    fn check(&self, group: &mut Group<'_>) {
+        if self.session.is_empty() {
+            group.refuse("session", "nonempty");
+        }
+        if self.amr.is_empty() {
+            group.refuse("amr", "nonempty");
+        }
+        if self.name.is_empty() || self.name.iter().any(String::is_empty) {
+            group.refuse("name", "nonempty");
+        }
+        if self.username.is_empty() || self.username.iter().any(String::is_empty) {
+            group.refuse("username", "nonempty");
+        }
+        if let Err(reason) = self.validate_fresh_methods() {
+            group.refuse("fresh_methods", reason);
+        }
+    }
+
     fn validate_fresh_methods(&self) -> Result<(), &'static str> {
         if self.fresh_auth_time && self.fresh_methods.is_empty() {
-            return Err("must list methods when fresh_auth_time is enabled");
+            return Err("listed methods when fresh_auth_time is enabled");
         }
         if self.fresh_methods.iter().any(|name| {
             name.is_empty()
@@ -253,7 +391,7 @@ impl ClaimsConfig {
                     .iter()
                     .any(|excluded| name.eq_ignore_ascii_case(excluded))
         }) {
-            return Err("must name only qualifying first-factor methods of 1 to 64 bytes");
+            return Err("qualifying first-factor methods of 1 to 64 bytes");
         }
         Ok(())
     }
@@ -287,6 +425,7 @@ const DEFAULT_SIGN_UP_RATE_LIMIT: u32 = 10;
 const DEFAULT_SIGN_UP_RATE_WINDOW_SECONDS: u64 = 3600;
 const DEFAULT_CLI_CODE_SIGN_IN_WITHIN: Duration = Duration::from_secs(12 * 3600);
 const DEFAULT_AGENT_USE_SAVED_EVERY: Duration = Duration::from_secs(60);
+const MAX_DURATION_SECONDS: u64 = 315_360_000;
 const MAX_SIGN_IN_WINDOW: Duration = Duration::from_secs(3650 * 86400);
 const NONQUALIFYING_METHODS: &[&str] = &[
     "agent_sign_in",
@@ -338,11 +477,13 @@ impl SignInWindow {
         }
     }
 
+    fn is_valid(&self, duration: Duration) -> bool {
+        duration.subsec_nanos() == 0 && (self.minimum..=MAX_SIGN_IN_WINDOW).contains(&duration)
+    }
+
     fn check(&self, duration: Option<Duration>) -> Result<Duration, SectionsError> {
         duration
-            .filter(|value| {
-                value.subsec_nanos() == 0 && (self.minimum..=MAX_SIGN_IN_WINDOW).contains(value)
-            })
+            .filter(|value| self.is_valid(*value))
             .ok_or_else(|| SectionsError::Invalid {
                 key: self.key.into(),
                 reason: format!(
@@ -469,16 +610,6 @@ impl TryFrom<RawConfig> for Config {
     }
 }
 
-fn require_positive(key: &'static str, positive: bool) -> Result<(), SectionsError> {
-    if positive {
-        return Ok(());
-    }
-    Err(SectionsError::Invalid {
-        key: key.into(),
-        reason: "must be positive".into(),
-    })
-}
-
 fn omitted_diagnostic(key: &'static str, default: u32) -> ConfigDiagnostic {
     ConfigDiagnostic {
         level: DiagnosticLevel::Info,
@@ -549,8 +680,8 @@ fn parse_u32_value(value: &Value) -> Result<u32, &'static str> {
 }
 
 fn validate_issuer_url(value: &str) -> Result<Url, &'static str> {
-    let url = Url::parse(value).map_err(|_| "must be a valid URL")?;
-    let host = url.host().ok_or("must have a host")?;
+    let url = Url::parse(value).map_err(|_| "a valid URL")?;
+    let host = url.host().ok_or("a URL with a host")?;
     let loopback = match host {
         Host::Domain("localhost") => true,
         Host::Ipv4(address) => address == Ipv4Addr::LOCALHOST,
@@ -558,13 +689,13 @@ fn validate_issuer_url(value: &str) -> Result<Url, &'static str> {
         _ => false,
     };
     if !(url.scheme() == "https" || url.scheme() == "http" && loopback) {
-        return Err("must use HTTPS or HTTP with a loopback host (127.0.0.1, ::1, or localhost)");
+        return Err("HTTPS or HTTP with a loopback host (127.0.0.1, ::1, or localhost)");
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("must omit the URL username and password");
+        return Err("a URL without a username or password");
     }
     if url.fragment().is_some() {
-        return Err("must omit the URL fragment");
+        return Err("a URL without a fragment");
     }
     Ok(url)
 }

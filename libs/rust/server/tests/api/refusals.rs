@@ -10,7 +10,7 @@ use axum::http::{Request, StatusCode};
 use axum::routing::get;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{AuthState, default_account_store};
-use lorebay_config::SectionsError;
+use lorebay_config::{Checks, SectionSources, SectionsError, load_sections};
 use lorebay_core::{
     HostRequestKind, KindDecision, KindDecisionAsk, Refusal, RequestForm, RouteAsk, Write,
     moment_fact_purge_functions, personal_context_purge_function,
@@ -26,7 +26,7 @@ use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, host_job, write_users_file};
+use crate::helpers::{Fixture, TEST_HASH_KEY, host_job, write_users_file};
 
 const MOUNTED_PATHS: &[&str] = &[
     "/v1/discovery",
@@ -549,8 +549,12 @@ async fn base_that_is_not_https_fails_startup_with_its_key() {
             config.database_url = fixture.config.database_url.clone();
             config.data_directory = fixture.directory.path().join("refused");
             let error = Server::builder(config).build().await.unwrap_err();
+            let expected = format!("bases.{key}");
             assert!(
-                matches!(error.downcast_ref::<SectionsError>(), Some(SectionsError::Invalid { key: actual, .. }) if actual == &format!("bases.{key}")),
+                matches!(
+                    error.downcast_ref::<SectionsError>(),
+                    Some(SectionsError::Problems(problems)) if problems.iter().any(|p| p.key() == expected)
+                ),
                 "{key}: {value}: {error}"
             );
             assert!(!fixture.directory.path().join("refused").exists());
@@ -581,8 +585,13 @@ async fn base_prefix_outside_reserved_roots_fails_startup_with_its_key() {
             config.database_url = fixture.config.database_url.clone();
             config.data_directory = fixture.directory.path().join("refused");
             let error = Server::builder(config).build().await.unwrap_err();
+            let expected = format!("bases.{key}");
             assert!(
-                matches!(error.downcast_ref::<SectionsError>(), Some(SectionsError::Invalid { key: actual, .. }) if actual == &format!("bases.{key}"))
+                matches!(
+                    error.downcast_ref::<SectionsError>(),
+                    Some(SectionsError::Problems(problems)) if problems.iter().any(|p| p.key() == expected)
+                ),
+                "{expected}: {error}"
             );
             assert!(!fixture.directory.path().join("refused").exists());
         }
@@ -671,9 +680,12 @@ async fn assert_discovery_mcp_collision(fixture: &Fixture) {
     config.data_directory = fixture.directory.path().join("refused");
     let error = Server::builder(config).build().await.unwrap_err();
     assert!(
-        matches!(error.downcast_ref::<SectionsError>(),
-        Some(SectionsError::Invalid { key, reason })
-            if key == "bases.mcp" && reason.contains("/v1/discovery")),
+        matches!(
+            error.downcast_ref::<SectionsError>(),
+            Some(SectionsError::Problems(problems))
+                if problems.iter().any(|p| p.key() == "bases.mcp")
+                    && error.to_string().contains("/v1/discovery")
+        ),
         "{error}"
     );
     assert!(!fixture.directory.path().join("refused").exists());
@@ -826,27 +838,110 @@ async fn invalid_preview_setting_fails_startup_with_its_key() {
     let fixture = Fixture::new().await;
     let secret = "not-a-valid-grant-key-secret";
     let address = "http://lorebay.test/with-a-path";
-    for (key, value) in [
-        ("grant_key", secret),
-        ("grant_key_previous", secret),
-        ("renderer_url", address),
-        ("render_source_url", address),
+    for (section, key, value) in [
+        ("previews", "grant_key", secret),
+        ("previews", "grant_key_previous", secret),
+        ("previews", "renderer_url", address),
+        ("previews", "render_source_url", address),
+        ("identity", "hash_key", secret),
     ] {
         let mut config: ServerConfig =
-            serde_json::from_value(json!({"previews": {key: value}})).unwrap();
-        config.identity.hash_key = fixture.config.identity.hash_key.clone();
+            serde_json::from_value(json!({section: {key: value}})).unwrap();
+        if section != "identity" {
+            config.identity.hash_key = fixture.config.identity.hash_key.clone();
+        }
         config.database_url = fixture.config.database_url.clone();
         config.data_directory = fixture.directory.path().join("refused");
         let error = Server::builder(config).build().await.unwrap_err();
+        let expected = format!("{section}.{key}");
         assert!(
             matches!(
                 error.downcast_ref::<SectionsError>(),
-                Some(SectionsError::Invalid { key: actual, .. }) if actual == &format!("previews.{key}")
+                Some(SectionsError::Problems(problems)) if problems.iter().any(|p| p.key() == expected)
             ),
-            "{key}: {error}"
+            "{expected}: {error}"
         );
         assert!(!error.to_string().contains(value));
         assert!(!fixture.directory.path().join("refused").exists());
     }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("config.json");
+    let database_url = fixture.config.database_url.as_ref().unwrap().expose();
+    fs::write(
+        &file,
+        json!({
+            "database_url": database_url,
+            "identity": {
+                "hash_key": TEST_HASH_KEY,
+                "device_request_lifetime_seconds": 600,
+                "device_poll_interval_seconds": 900,
+            },
+            "live": {"replay_seconds": 0},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .environment(BTreeMap::from([(
+            "LOREBAY__TELEMETRY__EXPORT_INTERVAL_MS".to_owned(),
+            "0".to_owned(),
+        )]))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    for line in [
+        "identity.device_poll_interval_seconds is 900. Allowed: 1 to 599, because identity.device_request_lifetime_seconds is 600.",
+        "live.replay_seconds is 0. Allowed: 1 or more.",
+        "telemetry.export_interval_ms is 0. Allowed: 1 or more.",
+    ] {
+        assert!(message.contains(line), "{message}");
+    }
+
+    let config = load_sections::<ServerConfig>(&sources).unwrap().settings;
+    let mut checks = Checks::new(Vec::new());
+    config.check(&mut checks.root().group("server"));
+    let prefixed = checks.finish().unwrap_err().to_string();
+    for line in [
+        "server.identity.device_poll_interval_seconds is 900. Allowed: 1 to 599, because server.identity.device_request_lifetime_seconds is 600.",
+        "server.live.replay_seconds is 0. Allowed: 1 or more.",
+        "server.telemetry.export_interval_ms is 0. Allowed: 1 or more.",
+    ] {
+        assert!(prefixed.contains(line), "{prefixed}");
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn empty_file_builds_with_database_url_and_hash_key() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("empty.json");
+    fs::write(&file, "{}").unwrap();
+    let database_url = fixture
+        .config
+        .database_url
+        .as_ref()
+        .unwrap()
+        .expose()
+        .clone();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .environment(BTreeMap::from([
+            ("LOREBAY__DATABASE_URL".to_owned(), database_url),
+            (
+                "LOREBAY__IDENTITY__HASH_KEY".to_owned(),
+                TEST_HASH_KEY.to_owned(),
+            ),
+        ]))
+        .build();
+    let mut config = ServerConfig::load(&sources).unwrap();
+    config.data_directory = fixture.directory.path().to_owned();
+    drop(Server::builder(config).build().await.unwrap());
     fixture.close().await;
 }
