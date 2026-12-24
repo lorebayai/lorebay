@@ -63,6 +63,15 @@ export const WrongPhone: Story = {
   name: "Wrong password on a phone",
 };
 
+export const Ended: Story = {
+  ...story("sign-in:ended"),
+  name: "Sign-in ended",
+};
+export const EndedPhone: Story = {
+  ...story("sign-in:ended", true),
+  name: "Sign-in ended on a phone",
+};
+
 export const UsesGoogle: Story = {
   ...story("sign-in:uses-google"),
   name: "Uses Google (reads the same)",
@@ -201,7 +210,12 @@ export const WorstCasePhone: Story = {
 function SignInMethodsStory({
   recovery,
   ...props
-}: Pick<SignInViewProps, "providers" | "methods"> & { recovery?: boolean }) {
+}: Pick<
+  SignInViewProps,
+  "providers" | "methods" | "emailOnly" | "forExport"
+> & {
+  recovery?: boolean;
+}) {
   return (
     <SignInView
       {...props}
@@ -225,6 +239,50 @@ const phone = { value: "phone", isRotated: false };
 export const PasswordOnly: Story = {
   name: "Password only",
   render: () => <SignInMethodsStory providers={[]} methods={passwordOnly} />,
+};
+
+export const ForExport: Story = {
+  name: "Sign in again to export",
+  render: () => (
+    <SignInMethodsStory
+      providers={[accountProviders.google]}
+      methods={passwordOnly}
+      forExport="again"
+    />
+  ),
+};
+export const ForExportPhone: Story = {
+  ...ForExport,
+  name: "Sign in again to export on a phone",
+  globals: { viewport: phone },
+};
+
+export const ForDownload: Story = {
+  name: "Sign in to download an export",
+  render: () => (
+    <SignInMethodsStory
+      providers={[accountProviders.google]}
+      methods={passwordOnly}
+      forExport="download"
+    />
+  ),
+};
+export const ForDownloadPhone: Story = {
+  ...ForDownload,
+  name: "Sign in to download an export on a phone",
+  globals: { viewport: phone },
+};
+
+export const EmailAlone: Story = {
+  name: "Email and password alone",
+  render: () => (
+    <SignInMethodsStory providers={[]} methods={passwordOnly} emailOnly />
+  ),
+};
+export const EmailAlonePhone: Story = {
+  ...EmailAlone,
+  name: "Email and password alone on a phone",
+  globals: { viewport: phone },
 };
 
 export const EmailLinkOnly: Story = {

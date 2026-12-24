@@ -55,6 +55,9 @@ const plannedLaunchTask = {
 
 const provider = "lorebay.example.com";
 export const agentServer = provider;
+/** What the server words for a person to paste into Claude Code. */
+export const pluginRequest =
+  "Please add Lorebay's plugin to Claude Code. First tell me what it runs, and wait for my yes. Then run: `claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#main`. If that is refused, tell me and don't try another way.";
 const addressFor = () => agentsHref;
 const codes = { crew: "crew-48q", research: "research-92m", ops: "ops-13r" };
 export function joinTargets(name?: string) {
@@ -68,6 +71,19 @@ export const namespaceTarget: JoinTarget = {
   id: "",
   name: world.org.name,
   prompt: `Join ${world.org.name} through ${addressFor()}. Keep ${world.org.name}’s material out of other organizations.`,
+};
+
+const keep = `Keep what you learn there out of other organizations.`;
+
+/** What a person in no space is given to paste. */
+export const firstSpace = {
+  prompt: `Please make my first Lorebay space in ${world.org.slug}. Ask me what I want to work on, then call create_space of the Lorebay connection at ${agentServer}. ${keep}`,
+  message: (label: string) =>
+    [
+      `Please connect ${label} to Lorebay and make my first space. Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, https://${agentServer}.`,
+      "1. Add the connection.",
+      `2. When I've signed in, ask me what I want to work on and call create_space. ${keep}`,
+    ].join("\n\n"),
 };
 
 function messageTool(
@@ -380,12 +396,6 @@ export function spaceAgentMembers(spaceId: string) {
 }
 
 export const crewAgentMembers = spaceAgentMembers("crew");
-export const sampleAgent: AgentRecord = {
-  ...moss,
-  name: "Your agent",
-  line: "Drafting the launch email",
-};
-
 const lastRead: Record<string, string> = {
   crew: "Crew launch notes\u00a0· 1\u00a0h\u00a0ago",
   research: "Customer interview notes\u00a0· 2\u00a0h\u00a0ago",

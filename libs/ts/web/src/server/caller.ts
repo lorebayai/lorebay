@@ -36,6 +36,8 @@ export class WebApiError extends Error {
   readonly retryAt?: string;
   readonly members?: Record<string, unknown>;
   readonly #challenge?: string;
+  /** The path template of the operation the Web API refused. */
+  operation?: string;
 
   get challenge(): string | undefined {
     return this.#challenge;
@@ -282,7 +284,7 @@ async function send(
           ([name]) => !reservedProblemMembers.has(name),
         ),
       );
-      throw new WebApiError(
+      const refused = new WebApiError(
         response.status,
         problem.data.code,
         "problem",
@@ -295,6 +297,8 @@ async function send(
         members,
         problem.data.retry_at,
       );
+      refused.operation = endpoint.path;
+      throw refused;
     }
     throw new WebApiError(
       response.status,

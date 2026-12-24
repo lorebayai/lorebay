@@ -325,11 +325,14 @@ async function readPins(context: OverviewContext) {
       cursor,
     }),
   );
-  return items.flatMap(({ target, version, newer }): PinnedRecord | never[] => {
+  type Pin = PinnedRecord & { pinnedBy: string };
+  return items.flatMap((item): Pin | never[] => {
+    const { target, version, newer } = item;
     const record = {
       id: target.id,
       title: target.name,
       access: "open" as const,
+      pinnedBy: item.pinned_by.name,
     };
     if (target.kind === "entry")
       return target.path

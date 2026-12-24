@@ -21,12 +21,13 @@ use axum::http::{Method, StatusCode, header};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, ApproveRequestOutcome, AskHostRequest, CallContext,
-    CallOperation, CallTarget, Caller, CallerPolicy, ChangeConsumer, DecidedRequest, Event,
-    HeldJoin, HostRequestKind, HostRequestWords, IneligibleReason, KindDecision, KindDecisionAsk,
-    KindOperation, KnowledgeTarget, NewKnowledgeEntry, NewSpace, OrgRole, PageOptions,
-    PersonRequestContent, PersonRequestSource, PersonRequestStatus, PersonalContextAccess,
-    RequestApproval, RequestForm, RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole,
-    SpaceVisibility, VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation,
+    CallOperation, CallTarget, Caller, CallerError, CallerPolicy, ChangeConsumer,
+    CreatedAgentSpace, DecidedRequest, Event, HeldJoin, HostRequestKind, HostRequestWords,
+    IneligibleReason, KindDecision, KindDecisionAsk, KindOperation, KnowledgeTarget,
+    NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent, PersonRequestSource,
+    PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm, RequestKinds,
+    RouteAsk, SpaceAccessError, SpaceJoinPrompt, SpaceRole, SpaceVisibility,
+    VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation,
     approve_request_in_namespace, ask_request, create_knowledge_entry, create_space_as_owner,
     get_space_join_prompt, list_waiting_requests, read_person_request_by_id, read_space,
     remove_person, rotate_space_join_code, rule_knowledge, submit_person_request,
@@ -43,11 +44,11 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, OAUTH_REDIRECT, TestDatabase, UNVERIFIED, aligned_now, assert_personal_access,
-    auth_json, auth_request, auth_request_with_headers, change_space_member_role, cli_sign_in,
-    create_browser_session, hold_row, join_agent_setup, past_org_id, register_and_authorize,
-    register_and_authorize_with, resolve_agent, response_json, token, token_sid, verify_token,
-    wait_for_database_lock_waiters, wait_for_events, with_database,
+    AuthHarness, OAUTH_REDIRECT, TestDatabase, UNVERIFIED, aligned_now, assert_agent_ended_detail,
+    assert_personal_access, auth_json, auth_request, auth_request_with_headers,
+    change_space_member_role, cli_sign_in, create_browser_session, hold_row, join_agent_setup,
+    past_org_id, register_and_authorize, register_and_authorize_with, resolve_agent, response_json,
+    token, token_sid, verify_token, wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
 
@@ -1115,8 +1116,7 @@ async fn assert_stale_role_control_refusals(
 
 const HIDDEN_NAME: &str =
     "An agent's name can't hold hidden characters or line breaks. Send it again without them.";
-const PERSON_NAME: &str =
-    "An agent can't be named Lorebay or after a person. Choose another name, such as \"Claude 2\".";
+const PERSON_NAME: &str = "An agent can't be named Lorebay or after a person. Choose a name that says what this agent is for.";
 
 #[tokio::test]
 async fn join_and_rename_refuse_name_with_hidden_characters() -> Result<()> {
@@ -1159,8 +1159,6 @@ async fn join_and_rename_refuse_lorebay_and_person_names() -> Result<()> {
                 assert_name_refused(&auth, bearer, &prompt.space.id, body, PERSON_NAME).await?;
             }
         }
-        seed_joined_agent(&auth, &prompt, &fresh, "Claude 2").await?;
-
         store_agent_name(&harness, &alpha, "Lorebay").await?;
         for rename_of in [None, Some(&alpha)] {
             let body = json!({"name":"Lorebay","code":prompt.join_code,"rename_of":rename_of});
@@ -1234,7 +1232,10 @@ async fn store_agent_name(harness: &AuthHarness, agent: &str, name: &str) -> Res
     Ok(())
 }
 
-async fn agent_org(db: &TestDatabase, people: &[&str]) -> Result<(AuthHarness, AuthState, Parts)> {
+pub(super) async fn agent_org(
+    db: &TestDatabase,
+    people: &[&str],
+) -> Result<(AuthHarness, AuthState, Parts)> {
     let harness = AuthHarness::new(db).await?;
     let org = past_org_id(1);
     harness.create_org(org, "org-a").await?;
@@ -1242,7 +1243,7 @@ async fn agent_org(db: &TestDatabase, people: &[&str]) -> Result<(AuthHarness, A
     Ok((harness, auth, parts))
 }
 
-async fn team_prompt(auth: &AuthState, person: &Value) -> Result<SpaceJoinPrompt> {
+pub(super) async fn team_prompt(auth: &AuthState, person: &Value) -> Result<SpaceJoinPrompt> {
     let owner = token_caller(auth, token(person)?, "org-a").await?;
     let team =
         create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
@@ -1373,6 +1374,299 @@ async fn create_space_refuses_sponsor_demoted_while_write_waits() -> Result<()> 
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn create_space_as_named_names_agent_and_makes_person_owner() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        let unnamed = verified(&auth, token(&tool)?).await?.library_caller();
+        let input = NewSpace::for_agent("春のキャンペーン".into(), None)?;
+        let (created, ..) = create_named(&auth, &unnamed, input, None).await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let space = read_space(&auth.library, &owner, &created.space.id).await?;
+        assert_eq!(
+            (space.name.as_str(), space.slug.as_str(), space.role),
+            ("春のキャンペーン", "space", SpaceRole::Owner)
+        );
+        let named = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("caller")?;
+        assert_eq!(named.agent.context("named agent")?.name, "Helper");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_as_named_creates_nothing_when_agent_name_is_taken() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let first = connection(&auth, token(&alice)?, "Creator").await?;
+        join_agent_setup(&auth, token(&alice)?, (&first, "helper")).await?;
+        let second = connection(&auth, token(&alice)?, "Creator").await?;
+        let unnamed = verified(&auth, token(&second)?).await?.library_caller();
+        let input = NewSpace::new("Second".into(), None)?;
+        let refused = create_named(&auth, &unnamed, input, None).await;
+        assert!(matches!(refused, Err(NamedAgentError::CreateNameHeld(_))));
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        assert!(read_space(&auth.library, &owner, "second").await.is_err());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_as_named_leaves_no_agent_when_new_agent_is_held() -> Result<()> {
+    with_database(async |db| {
+        let (harness, mut auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        auth.library = join_hold_state(&harness, &owner.person_id, None, "Waits.")?;
+        let unnamed = verified(&auth, token(&tool)?).await?.library_caller();
+        let input = NewSpace::new("Held".into(), None)?;
+        let refused = create_named(&auth, &unnamed, input, None).await;
+        assert!(matches!(
+            refused,
+            Err(NamedAgentError::Space(
+                SpaceAccessError::AgentJoinWaiting { .. }
+            ))
+        ));
+        let caller = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("caller")?;
+        assert_eq!(caller.agent, None);
+        assert!(read_space(&auth.library, &owner, "held").await.is_err());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_as_named_answers_its_key_again() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        let unnamed = verified(&auth, token(&tool)?).await?.library_caller();
+        let key = lorebay_auth::named_space_key(
+            &unnamed,
+            &json!({"name":"Campaign"}),
+            lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("UUIDv7")?,
+            lorebay_http::RouteCall::builder()
+                .method("tools/call")
+                .route("create_space")
+                .tenant_id(Some(Uuid::parse_str(&unnamed.tenant_id)?))
+                .build(),
+            auth.clock.now(),
+        )?;
+        let input = NewSpace::new("Campaign".into(), None)?;
+        let (first, ..) = create_named(&auth, &unnamed, input.clone(), Some(key.clone())).await?;
+        let (again, ..) = create_named(&auth, &unnamed, input, Some(key)).await?;
+        assert_eq!((again.space.id, again.existing), (first.space.id, false));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_returns_existing_space_when_name_repeats() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        join_agent_setup(&auth, token(&alice)?, (&tool, "Creator")).await?;
+        let agent = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("creator")?;
+        let input = NewSpace::new("Campaign".into(), None)?;
+        let (first, _) =
+            lorebay_auth::create_space_for_agent(&auth, &agent, input.clone(), None).await?;
+        let (again, _) = lorebay_auth::create_space_for_agent(&auth, &agent, input, None).await?;
+        assert_eq!((again.space.id, again.existing), (first.space.id, true));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_as_named_refuses_other_name_when_space_exists() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        join_agent_setup(&auth, token(&alice)?, (&tool, "Creator")).await?;
+        let agent = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("creator")?;
+        let input = NewSpace::new("Campaign".into(), None)?;
+        lorebay_auth::create_space_for_agent(&auth, &agent, input.clone(), None).await?;
+        let unnamed = verified(&auth, token(&tool)?).await?.library_caller();
+        let refused = create_named(&auth, &unnamed, input, None).await;
+        assert!(matches!(refused, Err(NamedAgentError::SignInHasAgent(_))));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_refuses_existing_space_when_agent_join_is_refused() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        join_agent_setup(&auth, token(&alice)?, (&tool, "Creator")).await?;
+        let agent = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("creator")?;
+        let input = NewSpace::new("Campaign".into(), None)?;
+        lorebay_auth::create_space_for_agent(&auth, &agent, input.clone(), None).await?;
+        let limited = harness.with_policy(&auth, Arc::new(JoinLimit::Join))?;
+        let refused = lorebay_auth::create_space_for_agent(&limited, &agent, input, None).await;
+        assert!(matches!(
+            refused,
+            Err(NamedAgentError::Caller(CallerError::Refused(_)))
+        ));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_as_named_answers_departure_notice_after_refusing_other_case() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        join_agent_setup(&auth, token(&alice)?, (&tool, "Helper")).await?;
+        let named = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("caller")?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let space = format!("agent-setup-{}", owner.person_id);
+        lorebay_core::remove_agent(&auth.library, &owner, &space, named.agent()?, true).await?;
+        let unnamed = verified(&auth, token(&tool)?).await?.library_caller();
+        let input = NewSpace::new("Second".into(), None)?;
+        let other = input.clone();
+        let refused =
+            lorebay_auth::create_space_as_named(&auth, &unnamed, "helper", other, None).await;
+        assert!(refused.is_err());
+        let (_, _, notice) = create_named(&auth, &unnamed, input, None).await?;
+        assert!(notice.is_some());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_as_named_keeps_disconnected_agent_disconnected() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let first = connection(&auth, token(&alice)?, "Creator").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let limited = harness.with_policy(&auth, Arc::new(JoinLimit::Join))?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let status = StatusCode::PAYMENT_REQUIRED;
+        join_new_agent(&limited, token(&first)?, target, "Helper", status).await?;
+        let agents = (Method::GET, "/namespaces/org-a/agents");
+        let person = Some(token(&alice)?);
+        let listed = auth_json(&auth, agents, Value::Null, person, StatusCode::OK).await?;
+        let helper = listed["items"][0]["id"].as_str().context("refused agent")?;
+        let sponsor = verified(&auth, token(&alice)?).await?;
+        lorebay_auth::disconnect_agent(&auth, &sponsor, helper, true).await?;
+        let second = connection(&auth, token(&alice)?, "Creator").await?;
+        let unnamed = verified(&auth, token(&second)?).await?.library_caller();
+        let input = NewSpace::new("Second".into(), None)?;
+        let refused = create_named(&auth, &unnamed, input, None).await;
+        assert!(matches!(refused, Err(NamedAgentError::CreateNameHeld(_))));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_as_named_leaves_refused_agent_when_tool_name_differs_in_bracket() -> Result<()>
+{
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let first = connection(&auth, token(&alice)?, "Claude Code").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let limited = harness.with_policy(&auth, Arc::new(JoinLimit::Join))?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let status = StatusCode::PAYMENT_REQUIRED;
+        join_new_agent(&limited, token(&first)?, target, "Helper", status).await?;
+        let second = connection(&auth, token(&alice)?, "Claude Code (x)").await?;
+        let unnamed = verified(&auth, token(&second)?).await?.library_caller();
+        let input = NewSpace::new("Second".into(), None)?;
+        let refused = create_named(&auth, &unnamed, input, None).await;
+        assert!(matches!(refused, Err(NamedAgentError::CreateNameHeld(_))));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_as_named_refuses_name_of_another_agent_than_selected() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        join_agent_setup(&auth, token(&alice)?, (&tool, "Alpha")).await?;
+        let alpha = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("alpha")?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let status = StatusCode::ACCEPTED;
+        let waiting = join_new_agent(&auth, token(&tool)?, target, "Beta", status).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let confirmed = confirm(&auth, token(&browser)?, &waiting, "connect").await?;
+        let beta = confirmed["join"]["agent"]["id"].as_str().context("beta")?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        lorebay_core::remove_agent(&auth.library, &owner, &prompt.space.id, beta, true).await?;
+        let input = NewSpace::new("Campaign".into(), None)?;
+        let other = input.clone();
+        let refused = lorebay_auth::create_space_as_named(&auth, &alpha, "Beta", other, None).await;
+        assert!(matches!(refused, Err(NamedAgentError::AgentsDisagree)));
+        let unnamed = verified(&auth, token(&tool)?).await?.library_caller();
+        let (_, _, notice) =
+            lorebay_auth::create_space_as_named(&auth, &unnamed, "Beta", input, None).await?;
+        assert!(notice.is_some());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_as_named_refuses_persons_name_as_join_does() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        let unnamed = verified(&auth, token(&tool)?).await?.library_caller();
+        let input = NewSpace::new("Campaign".into(), None)?;
+        let refused =
+            lorebay_auth::create_space_as_named(&auth, &unnamed, "alice", input, None).await;
+        assert!(matches!(refused, Err(NamedAgentError::InvalidName(_))));
+        Ok(())
+    })
+    .await
+}
+
+/// A create by a sign-in that names its agent Helper.
+async fn create_named(
+    auth: &AuthState,
+    caller: &Caller,
+    input: NewSpace,
+    keyed: Option<lorebay_http::KeyedWrite>,
+) -> Result<(CreatedAgentSpace, Caller, Option<String>), NamedAgentError> {
+    lorebay_auth::create_space_as_named(auth, caller, "Helper", input, keyed).await
 }
 
 #[tokio::test]
@@ -4177,7 +4471,7 @@ async fn vendor_continuations(
     Ok(())
 }
 
-async fn declared_connection(
+pub(super) async fn declared_connection(
     auth: &lorebay_auth::AuthState,
     bearer: &str,
     name: &str,
@@ -4490,6 +4784,33 @@ fn long_lived_auth_config() -> lorebay_auth::Config {
         .refresh_token_lifetime_seconds(90_u64 * 86_400)
         .agent_sign_in_rate_limit(50_u32)
         .build()
+}
+
+#[tokio::test]
+async fn deleted_org_agent_call_names_deletion_until_retention() -> Result<()> {
+    with_database(async |db| {
+        let one_hour = Duration::from_secs(3_600);
+        let org = past_org_id(1);
+        let (harness, auth) = setup_retention_org_with_window(db, org, "org-a", one_hour).await?;
+        // The deletion is stamped by the database's clock, so the test clock starts at real time.
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let person = cli_sign_in(&auth, "alice").await?;
+        let (_, tool) = connect_client_for_retention(&auth, token(&person)?, "Gone").await?;
+        lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
+        assert_eq!(
+            assert_agent_ended_detail(&harness.parts, token(&tool)?).await?,
+            "This tool's connection ended because its org was deleted. It can't work there now."
+        );
+        harness.clock.set(t0 + Duration::from_secs(7_200));
+        assert!(
+            resolve_agent(&harness.parts, token(&tool)?)
+                .await?
+                .is_none()
+        );
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

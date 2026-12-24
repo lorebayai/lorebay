@@ -78,6 +78,11 @@ export function signUpDrawn(discovery: AccountDiscovery, setup: boolean) {
   );
 }
 
+/** A hosted account store signs a person in by their email address alone. */
+export function emailSignInOnly(discovery: AccountDiscovery) {
+  return discovery.capabilities.flow_modes.session_token === "hosted";
+}
+
 export function entryMethods(discovery: AccountDiscovery) {
   const { sign_in_methods: methods } = discovery.capabilities;
   const released = releasedSurfaces(discovery);

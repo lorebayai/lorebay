@@ -169,7 +169,7 @@ fn load_bot_check_fallback(fixture: &Fixture) -> Result<ServerConfig> {
         let unknown = configuration_sources(fixture, input);
         assert!(matches!(
             ServerConfig::load(&unknown),
-            Err(SectionsError::UnknownKey { key }) if key == expected_key
+            Err(SectionsError::Problems(problems)) if problems.iter().any(|p| p.key() == expected_key)
         ));
     }
     let invalid = configuration_sources(fixture, json!({"bot_check":false}));

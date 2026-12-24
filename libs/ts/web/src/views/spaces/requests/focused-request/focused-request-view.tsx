@@ -15,7 +15,7 @@ import { Notice } from "@lorebay/ui/notice";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import { PhonePane } from "@lorebay/ui/request-pane";
 import { ArrowLeft, X } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode, type Ref } from "react";
 import {
   followRouteLink,
   type RouteNavigation,
@@ -57,6 +57,8 @@ export interface FocusedRequestViewProps {
   readOnlyHint?: string;
   knowledgeReview?: KnowledgeReviewActions;
   settled?: Settled;
+  /** A selector for where the drawer returns focus, if not to what had it. */
+  finalFocus?: string;
 }
 
 const emptySettled: Settled = {};
@@ -96,6 +98,121 @@ export function FocusedRequestRecovery({
   );
 }
 
+/** The panel a request opens in: an end drawer on a computer, the whole screen on a phone. */
+function RequestDrawerFrame({
+  phone,
+  open,
+  title,
+  keyLabel,
+  back = "Back",
+  onClose,
+  bodyRef,
+  finalFocus,
+  children,
+}: {
+  phone: boolean;
+  open: boolean;
+  title: string;
+  keyLabel?: string;
+  back?: string;
+  onClose: () => void;
+  bodyRef?: Ref<HTMLDivElement>;
+  finalFocus?: string;
+  children: ReactNode;
+}) {
+  const drawerTitle = useRef<HTMLHeadingElement>(null);
+  // The row may be gone, answered or never drawn; the Overview behind takes focus then.
+  const returnFocus =
+    finalFocus &&
+    (() =>
+      document.querySelector<HTMLElement>(finalFocus) ??
+      document.querySelector<HTMLElement>("[data-overview-root]"));
+  if (phone) {
+    return (
+      <PhonePane
+        open={open}
+        title={title}
+        keyLabel={keyLabel}
+        back={back}
+        close={onClose}
+        bodyRef={bodyRef}
+        finalFocus={returnFocus}
+      >
+        {children}
+      </PhonePane>
+    );
+  }
+  return (
+    <Drawer
+      side="end"
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DrawerBackdrop />
+      <DrawerContent
+        className={css.sheet}
+        initialFocus={() => drawerTitle.current}
+        finalFocus={returnFocus}
+      >
+        <header className={css.header}>
+          <DrawerTitle
+            ref={drawerTitle}
+            className={css.title}
+            tabIndex={-1}
+            inlineActions
+          >
+            {title}
+          </DrawerTitle>
+          <IconButton icon={X} label="Close" onClick={onClose} />
+        </header>
+        <div ref={bodyRef} className={css.drawerBody}>
+          {children}
+        </div>
+      </DrawerContent>
+    </Drawer>
+  );
+}
+
+/** The panel of a request that couldn't be read. */
+export function FailedRequestDrawer({
+  phone,
+  open,
+  detail,
+  back,
+  onClose,
+  onRetry,
+  finalFocus,
+}: {
+  finalFocus?: string;
+  phone: boolean;
+  open: boolean;
+  detail: string;
+  back?: string;
+  onClose: () => void;
+  onRetry: () => void;
+}) {
+  return (
+    <RequestDrawerFrame
+      phone={phone}
+      open={open}
+      title="Request"
+      back={back}
+      onClose={onClose}
+      finalFocus={finalFocus}
+    >
+      <div className={css.failed} data-phone={phone || undefined}>
+        <FocusedRequestRecovery
+          detail={detail}
+          phone={phone}
+          onRetry={onRetry}
+        />
+      </div>
+    </RequestDrawerFrame>
+  );
+}
+
 export function FocusedRequestView({
   variant,
   open = true,
@@ -121,9 +238,9 @@ export function FocusedRequestView({
   readOnlyHint,
   knowledgeReview,
   settled = emptySettled,
+  finalFocus,
 }: FocusedRequestViewProps) {
   const answerScope = useRef<HTMLDivElement>(null);
-  const drawerTitle = useRef<HTMLHeadingElement>(null);
   const [viewed, setViewed] = useState<readonly string[]>([]);
 
   const heading = request.targetRequestId
@@ -165,51 +282,20 @@ export function FocusedRequestView({
     />
   );
 
-  if (variant === "drawer" && phone) {
+  if (variant === "drawer") {
     return (
-      <PhonePane
+      <RequestDrawerFrame
+        phone={phone}
         open={open}
         title={heading}
         keyLabel={request.targetRequestId}
-        back={back?.label ?? "Back"}
-        close={onClose ?? noop}
+        back={back?.label}
+        onClose={onClose ?? noop}
         bodyRef={answerScope}
+        finalFocus={finalFocus}
       >
         {detail}
-      </PhonePane>
-    );
-  }
-
-  if (variant === "drawer") {
-    return (
-      <Drawer
-        side="end"
-        open={open}
-        onOpenChange={(next) => {
-          if (!next) onClose?.();
-        }}
-      >
-        <DrawerBackdrop />
-        <DrawerContent
-          className={css.sheet}
-          initialFocus={() => drawerTitle.current}
-        >
-          <header className={css.header}>
-            <DrawerTitle
-              ref={drawerTitle}
-              className={css.title}
-              tabIndex={-1}
-              inlineActions
-            >
-              {heading}
-            </DrawerTitle>
-            <IconButton icon={X} label="Close" onClick={onClose ?? noop} />
-          </header>
-          <div ref={answerScope} className={css.drawerBody}>
-            {detail}
-          </div>
-        </DrawerContent>
-      </Drawer>
+      </RequestDrawerFrame>
     );
   }
 

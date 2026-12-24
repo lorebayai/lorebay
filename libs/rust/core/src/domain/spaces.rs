@@ -26,12 +26,12 @@ use super::space_access::{
     check_space, check_space_membership, roles_in_spaces, tenant_space,
 };
 use super::space_slug::{
-    SETTINGS_SLUG, checked_slug, claim_space_slug, rename_space_slug, slug_from_name,
+    SETTINGS_SLUG, checked_slug, claim_new_space_slug, rename_space_slug, slug_from_name,
 };
 use super::space_state::{SpaceEntry, open_space, open_space_for_visibility_change};
 use super::storage_totals::{live_scope, live_space};
 use super::tenant_input::TENANT_SLUG_MAX_BYTES;
-use super::tenants::{TenantError, tenants_by_id};
+use super::tenants::{TenantError, namespace_name, resolve_tenant, tenants_by_id};
 use super::time::now_millis;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{member, space, space_person, space_tenant};
@@ -302,7 +302,8 @@ pub(crate) async fn live_archived_space(
 #[derive(Clone, Debug)]
 pub struct NewSpace {
     name: String,
-    slug: String,
+    // None only for an agent's create whose name sets no slug.
+    slug: Option<String>,
     agent_ok: bool,
     agent_role: SpaceRole,
     visibility: Option<SpaceVisibility>,
@@ -313,13 +314,31 @@ impl NewSpace {
     pub fn new(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
         validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
         let slug = slug.map_or_else(|| slug_from_name(&name), checked_slug)?;
-        Ok(Self {
+        Ok(Self::with_slug(name, Some(slug)))
+    }
+
+    /// As `new`, but never refuses a name that sets no slug: the space takes `space` or the next free one.
+    pub fn for_agent(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
+        validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
+        let slug = match slug {
+            Some(slug) => Some(checked_slug(slug)?),
+            None => slug_from_name(&name).ok(),
+        };
+        Ok(Self::with_slug(name, slug))
+    }
+
+    fn with_slug(name: String, slug: Option<String>) -> Self {
+        Self {
             name,
             slug,
             agent_ok: false,
             agent_role: SpaceRole::Contributor,
             visibility: None,
-        })
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn with_visibility(mut self, visibility: SpaceVisibility) -> Self {
@@ -797,11 +816,11 @@ pub(crate) async fn create_begun_space(
     let reference = SpaceReference {
         id: space.id.to_string(),
     };
-    claim_space_slug(
+    let slug = claim_new_space_slug(
         write.transaction(),
         &caller.tenant_id,
         &reference.id,
-        &input.slug,
+        input.slug,
         now,
     )
     .await?;
@@ -814,7 +833,7 @@ pub(crate) async fn create_begun_space(
     Ok((
         AuthorizedSpace {
             space,
-            slug: input.slug,
+            slug,
             role: roles.authorized().for_caller(caller),
         },
         caller_person,
@@ -1689,16 +1708,97 @@ fn validate_chars(
     Ok(())
 }
 
+/// An agent's create that has passed the Entitlements and locked its person.
+#[derive(Clone, Debug)]
+pub struct BegunAgentSpace(NewSpace);
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct CreatedAgentSpace {
     #[serde(flatten)]
     pub space: Space,
     pub address: String,
+    /// The person already had this space, with the agent in it: nothing was created.
+    #[serde(skip)]
+    #[builder(default = false)]
+    pub existing: bool,
+    /// This create gave the sign-in its first agent.
+    #[serde(skip)]
+    #[builder(default = false)]
+    pub first_agent: bool,
+}
+
+/// The active space named exactly `name` that the caller's person owns and their agent is a member of.
+pub async fn own_space_named(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    name: &str,
+) -> Result<Option<Uuid>, SpaceError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let person = require_stored_id(caller.person_id())?;
+    let agent = require_stored_id(caller.agent()?)?;
+    Ok(SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .owned_with_agent(tenant, (person, agent), name)
+        .await?)
+}
+
+/// Where `asked` names another namespace than the caller's, or none, what an agent's create answers.
+pub async fn created_namespace_refusal(
+    state: &LibraryState,
+    caller: &Caller,
+    asked: &str,
+) -> Result<Option<String>, SpaceError> {
+    state
+        .run_server_read(async |handle| {
+            let transaction = handle.transaction();
+            match resolve_tenant(transaction, asked).await {
+                Ok(tenant) if tenant.id == caller.tenant_id => return Ok(None),
+                Ok(_) | Err(TenantError::NotFound) => {}
+                Err(error) => return Err(error.into()),
+            }
+            let (own, person) = refusal_names(transaction, caller).await?;
+            Ok(Some(format!(
+                "This connection works in {own} only, not in the organization you named. Nothing was created. Use that organization's own Lorebay connection. If there is none, ask {person} to copy its message from Lorebay."
+            )))
+        })
+        .await
 }
 
 pub fn space_address(web_base: &str, namespace: &str, slug: &str) -> String {
     format!("{}/{namespace}/{slug}", web_base.trim_end_matches('/'))
+}
+
+/// What an agent's create answers where a join by that agent would wait for an OK.
+pub(crate) async fn created_join_waiting(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<String, SpaceError> {
+    let (own, person) = refusal_names(transaction, caller).await?;
+    Ok(format!(
+        "Nothing was created. New agents in {own} need an OK first, and only joining a space asks for it. Ask {person} to paste a space's join prompt here, from Agents in Lorebay. With no space to join, {person} can create one in Lorebay first."
+    ))
+}
+
+/// The namespace's name and the person's, as a refused create says them.
+async fn refusal_names(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<(String, String), SpaceError> {
+    let person = PersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(&caller.tenant_id, caller.person_id())
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?
+        .name;
+    let tenant = tenants_by_id(transaction, from_ref(&caller.tenant_id))
+        .await?
+        .remove(&caller.tenant_id)
+        .ok_or(SpaceAccessError::NotFound)?;
+    let own = namespace_name(caller.tenant_kind, tenant.name).name;
+    Ok((own, person))
 }
 
 /// Creates a space and admits an already verified agent in the same write.
@@ -1707,17 +1807,46 @@ pub fn space_address(web_base: &str, namespace: &str, slug: &str) -> String {
 pub async fn create_space_for_agent_in(
     write: &mut Write<'_>,
     caller: &Caller,
-    mut input: NewSpace,
+    input: NewSpace,
     new_agent: bool,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     caller.agent()?;
+    let begun = begin_agent_space(write, caller, input).await?;
+    create_begun_agent_space(write, caller, begun, new_agent).await
+}
+
+/// The first half of [`create_space_for_agent_in`], for an agent still to be named.
+///
+/// Asks the Entitlements and locks the caller's person, so call it before any row that refers to them.
+pub async fn begin_agent_space(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    mut input: NewSpace,
+) -> Result<BegunAgentSpace, SpaceError> {
     check_personal_release(write.state().settings(), caller.tenant_kind)?;
-    let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
-    check_agent_name(&agent.name)?;
     input.visibility = input.resolved_visibility(caller.tenant_kind)?;
     write
         .begin_space_for_agent(caller, input.visibility)
         .await?;
+    PersonRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_active_by_id(&caller.tenant_id, caller.person_id())
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    Ok(BegunAgentSpace(input))
+}
+
+/// Finishes what [`begin_agent_space`] started in this write, as the agent `caller` carries.
+pub async fn create_begun_agent_space(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    BegunAgentSpace(input): BegunAgentSpace,
+    new_agent: bool,
+) -> Result<CreatedAgentSpace, SpaceError> {
+    let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
+    check_agent_name(&agent.name)?;
+    write.act_as(caller);
     let space_id = primary_key();
     let target = TargetSpace {
         id: space_id.to_string(),
@@ -1740,6 +1869,8 @@ pub async fn create_space_for_agent_in(
     )
     .await?;
     Ok(CreatedAgentSpace {
+        existing: false,
+        first_agent: false,
         address: space_address(
             &write.state().settings().web_base,
             &space.namespace.slug,

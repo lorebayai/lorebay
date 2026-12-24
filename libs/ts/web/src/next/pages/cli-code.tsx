@@ -5,7 +5,7 @@ import { getDeviceRequest, getProfile } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { readDiscovery } from "../../server/discovery";
 import { call, WebApiError } from "../../server/caller";
-import { gate } from "../../server/gate";
+import { gate, withEndedNotice } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { namespaceName } from "../../shell/namespace-name";
 import { decideCliCodeAction } from "../actions/cli-code";
@@ -33,7 +33,8 @@ const Page = withAuthPageRetry(async function CliCodePage() {
   const access = await gate("cli_code");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
-  if (!access.viewer) redirect(signInAddress(path).href);
+  if (!access.viewer)
+    redirect((await withEndedNotice(signInAddress(path))).href);
   const released = releasedSurfaces(await readDiscovery());
   const profile = isReleased("profile", released)
     ? await call(getProfile, {}).catch((error: unknown) => {

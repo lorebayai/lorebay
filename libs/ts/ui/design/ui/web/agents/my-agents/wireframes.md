@@ -15,6 +15,11 @@ exact question with the Inbox answers below it. A preset answer stays
 held for 10 seconds with Undo. The disconnected group shows Briar and
 the action Bring Briar back.
 
+While a live Claude Code sign-in of yours hasn’t run the plugin, its
+agent’s row says “Suggested: add the plugin”. It opens the
+[join control’s block](../join-prompt/wireframes.md#copy-the-join-prompt),
+with “Added it already? Start a new chat.”
+
 An opened record gives each of your live sign-ins “· Receives Personal
 context” or “· No Personal context” after when it was used. It also gives
 each live sign-in the note “If where the tool posts changes, disconnect
@@ -42,6 +47,8 @@ Stories in Storybook
 - Waiting on you
 - Answered with Undo
 - Recently disconnected
+- Plugin suggested
+- Plugin suggested on a phone
 
 ## Agents in other tenants
 
@@ -63,9 +70,9 @@ Stories in Storybook
 ## My agents with no agents yet
 
 The setup card, as [Get started](../../spaces/spaces/get-started/wireframes.md#get-started-1) draws
-it, leads, with steps 1 and 2 required here and the goal step optional,
-beside one muted sample row. When the first agent joins, its row takes the
-sample row's place, and the card leaves, its required steps done. While a
+it, leads, with steps 1 and 2 required here and the goal step optional.
+When the first agent joins, its row shows below the heading and the card
+leaves, its required steps done. While a
 request waits on the reader and no row here holds it, the line "3 waiting
 on you · Open" sits directly above the card. Each widget is a dashed
 figure until its first record. The card's place is its `myAgentsSetupLine`
@@ -81,24 +88,28 @@ Stories in Storybook
 
 ## My agents in an empty account
 
-"Your agent can join once you have a space." appears under "Create your
-first space" for a person who may create spaces, with "Create a space"
-opening the new space form. Where the server offers `org_join_prompt`,
-the primary action is "Set up with your agent" and the new
-space link reads "or create it here". The primary action opens
+A person in no space gets the
+[Connect your AI](../../spaces/requests/waiting-on-you/wireframes.md#connect-your-ai)
+card, with "or create a space yourself" under it, which opens the new space form. Where
+there is no card to offer, "Your agent can join once you have a space."
+appears under "Create your first space" for a person who may create spaces,
+with "Create a space" opening the new space form. Where the server offers
+`org_join_prompt`, the primary action is "Set up with your agent" and the new
+space link reads "or create a space yourself". The primary action opens
 [Copy the join prompt](../join-prompt/wireframes.md#copy-the-join-prompt)
-titled "Set up with your agent", whose join prompt names the account and
-no space. A person who may not create spaces sees "No agents yet" with
-"Your agent can join once you have a space."
+titled "Set up with your agent", whose join prompt names the account and no
+space. A person who may not create spaces sees "No agents yet" with "Your
+agent can join once you have a space."
 
-Once the agent joins, its row takes the sample row's place with "no space
-yet", until it creates the first space, which then shows here and on Home
-at once.
+Once the agent joins, its row shows with "no space yet", until it creates the
+first space, which then shows here and on Home at once.
 
 Stories in Storybook
 
 - Empty account
 - Empty account on a phone
+- Connect your AI
+- Connect your AI on a phone
 
 ## My agents on a phone
 

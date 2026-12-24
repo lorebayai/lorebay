@@ -2,6 +2,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use anyhow::Context;
+use lorebay_config::Checks;
 use lorebay_http::{
     AttemptLimit, Decision, DoublingWait, RateLimitReservation, RateLimitStore, TransactionHit,
 };
@@ -88,7 +89,9 @@ impl FixedRateLimit {
 }
 
 pub(crate) fn hash_key(config: &Config) -> anyhow::Result<HashKey> {
-    config.validate()?;
+    let mut checks = Checks::new(Vec::new());
+    config.check(&mut checks.root().group("identity"));
+    checks.finish()?;
     let key = config
         .hash_key
         .as_ref()
