@@ -41,7 +41,7 @@ use crate::repository::{
 };
 use crate::{
     AgentVendorMark, CallTarget, Caller, LibrarySettings, LibraryState, Page, PageOptions,
-    PersonRequestError, RequestDecision, VENDORS, VendorStrength,
+    PersonRequestError, RequestDecision, VendorStrength,
 };
 
 const FOLDER_CONTEXT_MAX_ENTRIES: usize = 60;
@@ -1294,20 +1294,11 @@ fn wire_time_dt(time: DateTimeWithTimeZone) -> DateTime<Utc> {
 
 impl From<&AgentVendorMark> for KnowledgeProposalVendor {
     fn from(mark: &AgentVendorMark) -> Self {
+        // A live sign-in that only describes itself vouches for no code.
         let code = mark
-            .strength
-            .filter(|strength| {
-                matches!(
-                    strength,
-                    VendorStrength::Verified | VendorStrength::Declared
-                )
-            })
-            .and_then(|_| {
-                VENDORS
-                    .iter()
-                    .find(|vendor| vendor.name == mark.vendor_name)
-                    .map(|vendor| vendor.code.to_owned())
-            });
+            .vendor_code
+            .clone()
+            .filter(|_| mark.strength != Some(VendorStrength::SelfDescribed));
         Self {
             code,
             name: mark.vendor_name.clone(),
