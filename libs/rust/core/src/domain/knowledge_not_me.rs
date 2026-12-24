@@ -119,7 +119,7 @@ pub async fn not_me_knowledge(
     if !input.confirm {
         return Err(PersonRequestError::ConfirmRequired {
             noun: "approval",
-            preview: vec![take_back_preview(write, &context).await?],
+            preview: vec![take_back_preview(write, caller, &context).await?],
         });
     }
     let words = relay_words(
@@ -295,6 +295,7 @@ async fn restore_path_available(
 
 async fn take_back_preview(
     write: &Write<'_>,
+    caller: &Caller,
     context: &TakeBackContext,
 ) -> Result<String, PersonRequestError> {
     let TakeBackContext {
@@ -312,8 +313,12 @@ async fn take_back_preview(
     let asker = if locked.parent.reverses_decision.is_some() {
         "Lorebay".to_owned()
     } else if let Some(id) = locked.parent.requester_agent_id {
-        let agents =
-            super::agent_names::agent_names(write.transaction(), &[locked.entry.space_id]).await?;
+        let agents = super::agent_names::agent_names_for_caller(
+            write.transaction(),
+            &[locked.entry.space_id],
+            caller,
+        )
+        .await?;
         super::agent_names::agent_name(&agents, id)?
     } else {
         person_name(write, locked.parent.tenant_id, locked.parent.requested_by).await?

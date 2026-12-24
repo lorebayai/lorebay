@@ -16,7 +16,7 @@ use crate::entity::{space_goal, space_goal_finding, space_goal_term_check};
 use crate::repository::{
     GoalFindingRepository, GoalTermCheckRepository, MemberRepository, unique_uuids,
 };
-use crate::{LibraryState, PersonRef, SpaceRole};
+use crate::{Caller, LibraryState, PersonRef, SpaceRole};
 
 pub(super) const CLAIMED_PASS: &str = "claimed_pass";
 pub(super) const FAILED: &str = "failed";
@@ -50,7 +50,7 @@ pub(super) struct Board {
 impl Board {
     /// Reads the findings behind a goal's checks at a terms version, and `named` ones beside them.
     pub(super) async fn load(
-        (tx, state): (&DatabaseTransaction, &LibraryState),
+        (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
         row: &space_goal::Model,
         space: &AuthorizedSpace,
         (checks, version): (&[space_goal_term_check::Model], i64),
@@ -88,6 +88,7 @@ impl Board {
             &tenant,
             &[row.space_id],
             &unique_uuids(&agents),
+            Some(caller),
         )
         .await?;
         // A repeat may name the decider of an earlier wording.

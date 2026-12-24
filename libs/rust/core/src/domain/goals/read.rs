@@ -353,7 +353,14 @@ pub(super) async fn render(
         .build()
         .for_goal(row.id)
         .await?;
-    let board = Board::load((tx, state), &row, space, (&checks, terms.version), &[]).await?;
+    let board = Board::load(
+        (tx, state, caller),
+        &row,
+        space,
+        (&checks, terms.version),
+        &[],
+    )
+    .await?;
     let names = words::names(
         tx,
         &caller.tenant_id,
@@ -363,10 +370,10 @@ pub(super) async fn render(
     )
     .await?;
     let title = terms.title.clone();
-    let pursuit = latest_pursuit((tx, state), &caller.tenant_id, row.id).await?;
+    let pursuit = latest_pursuit((tx, state), caller, row.id).await?;
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let health = render_health((tx, state), &row, &terms, pursuer.is_some()).await?;
-    let verifiers = verifiers((tx, state), &caller.tenant_id, &row).await?;
+    let verifiers = verifiers((tx, state, caller), &row).await?;
     let checks = words::checks(&identities, &checks, &names, &board)?;
     let terms = words::terms(&terms, checks, &names)?;
     let passed = terms.checks.iter().filter(|check| check.state == PASSED);
@@ -674,7 +681,7 @@ async fn summaries(
     let passed = passed_counts(tx, &pairs).await?;
     let slugs = space_slugs(tx, &rows).await?;
     let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
-    let mut pursuers = current_pursuers((tx, state), &caller.tenant_id, &rows).await?;
+    let mut pursuers = current_pursuers((tx, state), caller, &rows).await?;
     rows.into_iter()
         .map(|row| {
             let terms = terms

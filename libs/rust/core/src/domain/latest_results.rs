@@ -10,7 +10,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::{agent_name, agent_names_for_caller};
 use super::done_lately::{NamedSpace, asked_spaces};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::request_decide::live_database_now;
@@ -265,11 +265,11 @@ async fn items(
         .collect();
     let numbers = tasks.values().map(|task| (task.id, task.number)).collect();
     let space_ids: Vec<_> = tasks.values().map(|task| task.space_id).collect();
-    let agents = agent_names(tx, &space_ids).await?;
+    let agents = agent_names_for_caller(tx, &space_ids, caller).await?;
     // Drafts alone read the space argument, and these rows are all finished results.
     let mut files = load_deliverables_for_results(
         tx,
-        (&caller.tenant_id, Uuid::nil()),
+        (&caller.tenant_id, Uuid::nil(), Some(caller)),
         (&numbers, &agents),
         &rows,
         |_, _, _| {},

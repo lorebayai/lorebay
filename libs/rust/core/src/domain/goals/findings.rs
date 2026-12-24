@@ -605,7 +605,7 @@ pub(super) async fn recorded_many(
         .await?;
     let numbers: HashMap<_, _> = identities.iter().map(|id| (id.id, id.number)).collect();
     let board = Board::load(
-        (tx, state),
+        (tx, state, caller),
         &row,
         space,
         (&unique_checks, row.terms_version),
@@ -627,7 +627,7 @@ pub(super) async fn recorded_many(
         .zip(built)
         .map(|(check, built)| ((check.check_id, check.version), built))
         .collect();
-    let claims = load_claim_context((tx, state), &row, &findings, &board).await?;
+    let claims = load_claim_context((tx, state, caller), &row, &findings, &board).await?;
     findings
         .into_iter()
         .zip(selected)
@@ -707,7 +707,7 @@ struct ClaimContext {
 }
 
 async fn load_claim_context(
-    (tx, state): (&DatabaseTransaction, &LibraryState),
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     goal: &space_goal::Model,
     findings: &[space_goal_finding::Model],
     board: &Board,
@@ -759,6 +759,7 @@ async fn load_claim_context(
         &tenant,
         &[goal.space_id],
         &unique_uuids(&shared_agents),
+        Some(caller),
     )
     .await?;
     Ok(ClaimContext {

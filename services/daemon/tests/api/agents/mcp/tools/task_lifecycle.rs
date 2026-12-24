@@ -530,7 +530,7 @@ async fn assert_non_holder_refusals(server: &Server, peer: &Value, task: &Value)
             error["detail"]
                 .as_str()
                 .unwrap()
-                .contains("Record your work on your own task.")
+                .contains("Tell your person. To help, start a task of your own for your part.")
         );
     }
 }
@@ -1456,4 +1456,48 @@ async fn store_verdict_file(server: &Server, agent: &Value, task_id: &str, conte
         }),
     )
     .await
+}
+
+#[tokio::test]
+async fn claim_task_qualifies_other_persons_agent_with_same_name() {
+    let server = crate::helpers::two_people().await;
+    let alice = server.tokens().await;
+    let bob = login(&server, "bob").await;
+    create_space(&server, &alice, "Team").await;
+    tasks::space_member(&server, &alice, Method::POST, "contributor").await;
+    let alice_agent = authorize_for(&server, &alice, "Claude Code").await;
+    let bob_agent = authorize_for(&server, &bob, "Claude Code").await;
+    let task = tasks::create(&server, &alice_agent, SPACE, "Held work").await;
+    let error = refused_hold(&server, &bob_agent, &task, "claim_task").await;
+    let detail = error["detail"].as_str().unwrap();
+    assert_eq!(error["code"], "task.held");
+    assert!(
+        detail.starts_with("T-1 is already claimed by alice's Claude Code since ")
+            && detail.ends_with(
+                " UTC. Tell your person. To help, start a task of your own for your part."
+            ),
+        "{detail}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn claim_task_keeps_holder_name_bare_for_same_persons_other_agent() {
+    let server = crate::helpers::two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let first = authorize_for(&server, &alice, "Claude Code").await;
+    let second = authorize_for(&server, &alice, "Claude Code 2").await;
+    let task = tasks::create(&server, &first, SPACE, "Held work").await;
+    let error = refused_hold(&server, &second, &task, "claim_task").await;
+    let detail = error["detail"].as_str().unwrap();
+    assert_eq!(error["code"], "task.held");
+    assert!(
+        detail.starts_with("T-1 is already claimed by Claude Code since ")
+            && detail.ends_with(
+                " UTC. Tell your person. To help, start a task of your own for your part."
+            ),
+        "{detail}"
+    );
+    server.stop().await;
 }

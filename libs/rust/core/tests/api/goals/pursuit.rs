@@ -98,9 +98,7 @@ async fn pursue_goal_names_pursuer_on_goal_and_lists() {
         assert_eq!(pursuer.agent.id, uid(quill.agent().unwrap()));
         assert_eq!(pursuer.sponsor.id, uid(sam.person_id()));
         assert!(
-            pursuer
-                .words
-                .starts_with("Quill for sam · working on G-1 since "),
+            pursuer.words.starts_with("Quill · working on G-1 since "),
             "{}",
             pursuer.words
         );
@@ -108,7 +106,14 @@ async fn pursue_goal_names_pursuer_on_goal_and_lists() {
             .await
             .unwrap();
         let value = serde_json::to_value(value).unwrap();
-        assert_eq!(value["pursuer"]["words"], pursuer.words);
+        assert!(
+            value["pursuer"]["words"]
+                .as_str()
+                .unwrap()
+                .starts_with("sam's Quill · working on G-1 since "),
+            "{}",
+            value["pursuer"]["words"]
+        );
         assert_eq!(value["no_agent"], Value::Null);
         assert_eq!(value["health"]["reason"], "New");
         assert_pursuer_lists(f, &quill, goal.id).await;
@@ -152,7 +157,7 @@ async fn pursue_goal_refuses_each_documented_error() {
                 &f.agent,
                 "G-1",
                 "goal.pursued",
-                "Quill has been working on G-1 for sam since ",
+                "sam's Quill has been working on G-1 since ",
             ),
             (
                 &f.agent,
@@ -169,7 +174,12 @@ async fn pursue_goal_refuses_each_documented_error() {
         }
         let goal = read(&f.state, &f.person, "G-1").await;
         assert_eq!(goal.revision, held.revision);
-        assert_eq!(goal.pursuer.unwrap().words, held.pursuer.unwrap().words);
+        assert!(
+            goal.pursuer
+                .unwrap()
+                .words
+                .starts_with("sam's Quill · working on G-1 since ")
+        );
     })
     .await;
 }
@@ -656,7 +666,11 @@ async fn pursue_goal_leaves_one_pursuer_when_two_agents_ask() {
         let first = writing.remove(0).await.unwrap().unwrap();
         assert_eq!(first.pursuer.unwrap().agent.name, "Quill");
         let second = writing.remove(0).await.unwrap();
-        assert_refused(second, "goal.pursued", "Quill has been working on G-1 ");
+        assert_refused(
+            second,
+            "goal.pursued",
+            "sam's Quill has been working on G-1 ",
+        );
     })
     .await;
 }

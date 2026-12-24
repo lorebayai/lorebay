@@ -364,10 +364,10 @@ pub async fn read_started_agent_file(
                     return Ok(StartedAgentFile::Completed(
                         replayed(
                             handle.transaction(),
+                            caller,
                             parent,
                             &row,
-                            encode_task_id(task.random_id),
-                            task.title,
+                            (encode_task_id(task.random_id), task.title),
                         )
                         .await?,
                     ));
@@ -531,10 +531,10 @@ pub async fn complete_agent_file(
         write.finish_without_record();
         return replayed(
             write.transaction(),
+            caller,
             parent,
             &row,
-            encode_task_id(task.random_id),
-            task.title,
+            (encode_task_id(task.random_id), task.title),
         )
         .await;
     }
@@ -557,7 +557,7 @@ pub async fn complete_agent_file(
         .settle_store(id, Some(size), StorageOrigin::Inline)
         .await?;
     record_file_uploaded(write, caller, &parent, row.version_number, size);
-    completed(write.transaction(), parent, &row, task_id, title).await
+    completed(write.transaction(), caller, parent, &row, (task_id, title)).await
 }
 
 fn record_file_uploaded(
@@ -873,7 +873,7 @@ pub(super) async fn read_file_detail(
         return Ok((FileDetailBody::Erased(erased), None));
     }
     let text_ref = row.as_ref().map(scanned_text_ref).transpose()?.flatten();
-    let detail = file_detail(state, tx, &caller.tenant_id, parent.clone(), row.as_ref()).await?;
+    let detail = file_detail(state, tx, caller, parent.clone(), row.as_ref()).await?;
     Ok((FileDetailBody::Live(Box::new(detail)), text_ref))
 }
 

@@ -124,7 +124,7 @@ async fn require_pursuer(
 ) -> Result<Pursuit, GoalError> {
     let key = goal_key(row);
     let at = (write.transaction(), write.state());
-    let pursuit = latest_pursuit(at, &caller.tenant_id, row.id)
+    let pursuit = latest_pursuit(at, caller, row.id)
         .await?
         .filter(|pursuit| pursuit.row.ended_at.is_none())
         .ok_or_else(|| GoalError::NotPursuer(format!("No agent is working on {key}.")))?;

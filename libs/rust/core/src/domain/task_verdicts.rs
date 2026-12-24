@@ -9,7 +9,7 @@ use serde_json::json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::{agent_name, agent_names_for_reader};
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
@@ -1287,7 +1287,7 @@ pub(super) async fn build_verdicts_by_result(
     let agents = if space_ids.is_empty() {
         HashMap::new()
     } else {
-        agent_names(transaction, &space_ids).await?
+        agent_names_for_reader(transaction, &space_ids, caller).await?
     };
     let names = verdict_people_names(transaction, tenant, rows, &relays).await?;
     let tasks = readable_duplicates(state, transaction, caller, rows).await?;

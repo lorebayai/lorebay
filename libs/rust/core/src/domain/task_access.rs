@@ -18,6 +18,8 @@ use crate::operation::OperationAccess;
 use crate::repository::{GoalRepository, PersonRequestRepository, SpaceRepository, TaskRepository};
 use crate::{Caller, LibraryState, OperationHandle, SpaceEntry, open_space};
 
+const HELD_ADVICE: &str = "Tell your person. To help, start a task of your own for your part.";
+
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum TaskAccessError {
@@ -37,7 +39,7 @@ pub enum TaskAccessError {
     Internal(#[from] anyhow::Error),
     #[error("Task not found")]
     NotFound,
-    #[error("{0}. Record your work on your own task.")]
+    #[error("{0}. Tell your person. To help, start a task of your own for your part.")]
     NotHolder(String),
     #[error("The space role does not allow this operation")]
     PermissionRequired,
@@ -154,7 +156,7 @@ async fn checked_task(
         }
     }
     if let Err(error) = check_task_state(&task, caller, check.action) {
-        return Err(display_error(access.handle().transaction(), &task, error).await?);
+        return Err(display_error(access.handle().transaction(), caller, &task, error).await?);
     }
     Ok((task, goal, descendants))
 }
@@ -253,12 +255,13 @@ async fn check_named_party(
 ) -> Result<(), TaskAccessError> {
     match check_party(task, caller, role, action) {
         Ok(()) => Ok(()),
-        Err(error) => Err(display_error(connection, task, error).await?),
+        Err(error) => Err(display_error(connection, caller, task, error).await?),
     }
 }
 
 pub(super) async fn display_error(
     connection: &DatabaseTransaction,
+    caller: &Caller,
     task: &Model,
     error: TaskAccessError,
 ) -> Result<TaskAccessError, TaskAccessError> {
@@ -295,7 +298,13 @@ pub(super) async fn display_error(
     ) {
         return Ok(error);
     }
-    let names = super::agent_names::agent_names(connection, &[task.space_id]).await?;
+    let names = super::agent_names::agent_names_for(
+        connection,
+        &caller.tenant_id,
+        &[task.space_id],
+        caller.person_id(),
+    )
+    .await?;
     let name = task
         .holder
         .map(|id| super::agent_names::agent_name(&names, id))
@@ -307,11 +316,11 @@ pub(super) async fn display_error(
         .map(|time| format!(" since {}", time.format("%H:%M UTC")))
         .unwrap_or_default();
     Ok(match error {
-        TaskAccessError::Held(_) => {
-            TaskAccessError::Held(format!("{key} is already claimed by {name}{since}."))
-        }
+        TaskAccessError::Held(_) => TaskAccessError::Held(format!(
+            "{key} is already claimed by {name}{since}. {HELD_ADVICE}"
+        )),
         TaskAccessError::HeldByAnotherParty(_) => TaskAccessError::HeldByAnotherParty(format!(
-            "{key} is already claimed by {name}{since}."
+            "{key} is already claimed by {name}{since}. {HELD_ADVICE}"
         )),
         TaskAccessError::NotHolder(_) => {
             TaskAccessError::NotHolder(format!("{key} is claimed by {name}{since}"))
@@ -561,7 +570,13 @@ async fn ended_by(
     task: &Model,
 ) -> Result<String, DbErr> {
     if let Some(agent) = task.state_changed_agent_id {
-        let names = super::agent_names::agent_names(connection, &[task.space_id]).await?;
+        let names = super::agent_names::agent_names_for(
+            connection,
+            &caller.tenant_id,
+            &[task.space_id],
+            caller.person_id(),
+        )
+        .await?;
         return super::agent_names::agent_name(&names, agent);
     }
     let Some(person) = task.state_changed_by else {
@@ -586,7 +601,7 @@ pub(super) async fn check_file_report(
     }
     match check_task_state(task, caller, TaskAction::RegisterAgentFile) {
         Ok(()) => Ok(()),
-        Err(error) => Err(display_error(connection, task, error).await?),
+        Err(error) => Err(display_error(connection, caller, task, error).await?),
     }
 }
 

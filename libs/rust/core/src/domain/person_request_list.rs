@@ -12,7 +12,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::{agent_name, agent_names_for_reader};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::knowledge::readable_entries;
@@ -571,7 +571,7 @@ pub(super) async fn project_requests_at(
     let names = people_names(handle.transaction(), tenant, &people).await?;
     let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
-    let agents = request_agents(handle, tenant, rows).await?;
+    let agents = request_agents(handle, tenant, reader, rows).await?;
     let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
     let projection = RequestProjection {
         relays: &relays,
@@ -734,6 +734,7 @@ async fn asker_vendor_marks(
 async fn request_agents(
     handle: OperationHandle<'_>,
     tenant: &str,
+    reader: Option<&Caller>,
     rows: &[space_person_request::Model],
 ) -> Result<HashMap<Uuid, String>, PersonRequestError> {
     let agent_spaces: Vec<Uuid> = if rows
@@ -751,7 +752,7 @@ async fn request_agents(
     } else {
         rows.iter().filter_map(|row| row.space_id).collect()
     };
-    Ok(agent_names(handle.transaction(), &agent_spaces).await?)
+    Ok(agent_names_for_reader(handle.transaction(), &agent_spaces, reader).await?)
 }
 
 fn projection_people(
