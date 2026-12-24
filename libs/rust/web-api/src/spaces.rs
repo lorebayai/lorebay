@@ -12,9 +12,8 @@ use lorebay_core::{
     ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NamespaceIdentity, NewSpace,
     OpenSpace, PLUGIN_TOOL, Space, SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview,
     SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space,
-    create_space_as_owner_in,
-    get_space_with_reach, join_space_as_owner_in, list_spaces_filtered, read_space,
-    resolve_reach_space,
+    create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in, list_spaces_filtered,
+    read_space, resolve_reach_space,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
@@ -539,6 +538,8 @@ pub(crate) struct AccountJoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
+    /// The request a person copies into Claude Code, while Lorebay suggests the plugin there.
+    plugin_request: Option<String>,
     /// Whether the person is in any space of the namespace.
     in_space: bool,
 }
@@ -552,6 +553,7 @@ impl From<lorebay_core::AccountJoinPrompt> for AccountJoinPromptResponse {
             connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
             connected_tool: prompt.connected_tool,
+            plugin_request: None,
             in_space: prompt.in_space,
         }
     }
@@ -577,16 +579,17 @@ pub(crate) async fn account_join_prompt<S: WebApiState>(
     ApiQuery(query): ApiQuery<JoinPromptQuery>,
 ) -> Result<Json<AccountJoinPromptResponse>, ApiProblem> {
     let live_tools = state.live_agent_tools(&caller.tenant_id, caller.person_id());
-    Ok(Json(
-        lorebay_core::get_account_join_prompt(
-            state.library(),
-            &caller,
-            query.request(),
-            live_tools,
-        )
-        .await?
-        .into(),
-    ))
+    let mut prompt: AccountJoinPromptResponse = lorebay_core::get_account_join_prompt(
+        state.library(),
+        &caller,
+        query.request(),
+        live_tools,
+    )
+    .await?
+    .into();
+    let tool = prompt.connected_tool.as_deref();
+    prompt.plugin_request = offered_plugin_request(&state, &caller, tool).await?;
+    Ok(Json(prompt))
 }
 
 /// The request a page offers where the connected tool hasn't run the plugin.
