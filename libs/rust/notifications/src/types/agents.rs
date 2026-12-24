@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::moments::{ACTOR_PERSON_ID, AGENT_ID, SPACE_ID, TENANT_ID};
-use super::spaces::{join_keys, key_list, value_keys};
+use super::spaces::join_keys;
 use super::{
     Action, EmailPace, EmailRule, EventPolicy, Fields, Link, NotificationClass, NotificationType,
     RenderContext, RenderedText, TypeHandler, UpdateKind, moments,
@@ -19,7 +19,6 @@ const ACCESS_EMAIL_PHRASE: &str = "emails about changes to your access";
 const AGENT_VIEW: Surface = Surface("agent_view");
 const AGENTS_PATH: &str = "/agents";
 const AT: &str = "at";
-const RECEIPT: &str = "receipt";
 const SIGN_IN_ID: &str = "sign_in_id";
 
 pub(super) fn types() -> [NotificationType; 7] {
@@ -46,7 +45,6 @@ pub(super) fn types() -> [NotificationType; 7] {
             .class(NotificationClass::Activity { category: None })
             .update_kind(Some(UpdateKind::Org))
             .email(EmailRule::Never)
-            .extra_policies(vec![receipt_policy()])
             .moments(BTreeMap::from([("agent.disconnected".into(), vec![1])]))
             .handler(Arc::new(Disconnected))
             .build(),
@@ -103,17 +101,6 @@ fn space_decision_type(
         .extra_policies(extra_policies)
         .moments(BTreeMap::from([(moment.into(), vec![1])]))
         .handler(Arc::new(handler))
-        .build()
-}
-
-fn receipt_policy() -> EventPolicy {
-    EventPolicy::builder()
-        .class(NotificationClass::Transactional)
-        .update_kind(Some(UpdateKind::Org))
-        .email(EmailRule::Always {
-            phrase: ACCESS_EMAIL_PHRASE.into(),
-            pace: EmailPace::AtOnce,
-        })
         .build()
 }
 
@@ -324,13 +311,10 @@ struct Disconnected;
 
 impl TypeHandler for Disconnected {
     fn fields(&self, event: &Event) -> Option<Fields> {
-        let raw_reason = event.metadata.get(moments::REASON).and_then(Value::as_str);
-        if raw_reason == Some(moments::DISCONNECTED)
-            && moments::actor_person(event).is_some_and(|person| event.recipients == [person])
-        {
-            return receipt_fields(event);
-        }
-        let reason = raw_reason
+        let reason = event
+            .metadata
+            .get(moments::REASON)
+            .and_then(Value::as_str)
             .filter(|code| matches!(*code, moments::SPACE_ARCHIVED | moments::SERVER_LIMIT));
         let mut fields = BTreeMap::from([
             (AGENT_ID.into(), json!(moments::agent(event)?)),
@@ -348,106 +332,9 @@ impl TypeHandler for Disconnected {
         moments::agent(event)
     }
 
-    fn policy(&self, fields: &Fields) -> Option<EventPolicy> {
-        (fields.0.get(RECEIPT).and_then(Value::as_bool) == Some(true)).then(receipt_policy)
-    }
-
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        match fields.0.get(RECEIPT).map(Value::as_bool) {
-            Some(Some(true)) => render_receipt(fields, context, false),
-            Some(Some(false)) | None => render_plain_disconnect(fields, context),
-            Some(None) => None,
-        }
+        render_plain_disconnect(fields, context)
     }
-
-    fn email_text(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        match fields.0.get(RECEIPT).and_then(Value::as_bool) {
-            Some(true) => render_receipt(fields, context, true),
-            _ => self.render(fields, context),
-        }
-    }
-}
-
-fn receipt_fields(event: &Event) -> Option<Fields> {
-    let withdrawn_requests = match event.metadata.get(moments::WITHDRAWN_REQUESTS) {
-        None | Some(Value::Null) => 0_u64,
-        Some(value) => value.as_u64()?,
-    };
-    let mut fields = BTreeMap::from([
-        (RECEIPT.into(), json!(true)),
-        (AGENT_ID.into(), json!(moments::agent(event)?)),
-        (TENANT_ID.into(), json!(event.tenant_id?)),
-        (AT.into(), json!(rfc3339(event.occurred_at))),
-        (
-            moments::WITHDRAWN_REQUESTS.into(),
-            json!(withdrawn_requests),
-        ),
-    ]);
-    for key in [
-        moments::CANCELED_TASKS,
-        moments::RETURNED_TASKS,
-        moments::RELEASED_GOALS,
-    ] {
-        fields.insert(key.into(), json!(value_keys(event.metadata.get(key))));
-    }
-    Some(Fields(fields))
-}
-
-fn render_receipt(
-    fields: &Fields,
-    context: &RenderContext,
-    under_subject: bool,
-) -> Option<RenderedText> {
-    let agent = named(fields, context, AGENT_ID, "your agent")?;
-    let tenant_id = fields.uuid(TENANT_ID)?;
-    let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
-    let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
-    let withdrawn_requests = fields.0.get(moments::WITHDRAWN_REQUESTS)?.as_u64()?;
-    let time = zoned_time(at, &context.zone);
-    let subject = format!("You disconnected {agent} from {namespace}");
-    let mut lines = vec![if under_subject {
-        format!("{time}.")
-    } else {
-        format!("{subject} at {time}.")
-    }];
-    match key_list(fields, moments::RELEASED_GOALS).as_slice() {
-        [] => {}
-        [only] => lines.push(format!("{only} loses its agent.")),
-        many => lines.push(format!("{} lose their agent.", join_keys(many))),
-    }
-    for (field, one, many_label) in [
-        (
-            moments::CANCELED_TASKS,
-            "1 working task canceled",
-            "working tasks canceled",
-        ),
-        (
-            moments::RETURNED_TASKS,
-            "1 planned task returned for another agent",
-            "planned tasks returned for another agent",
-        ),
-    ] {
-        match key_list(fields, field).as_slice() {
-            [] => {}
-            [only] => lines.push(format!("{one}: {only}")),
-            many => lines.push(format!("{} {many_label}: {}", many.len(), join_keys(many))),
-        }
-    }
-    match withdrawn_requests {
-        0 => {}
-        1 => lines.push("1 request withdrawn".into()),
-        many => lines.push(format!("{many} requests withdrawn")),
-    }
-    lines.push(format!(
-        "To bring {agent} back, reconnect Lorebay in its tool if it stopped there, then paste a join prompt into its chat."
-    ));
-    let link = context.namespace_link(tenant_id, AGENTS_PATH, "Open Agents");
-    Some(RenderedText {
-        subject,
-        preheader: None,
-        lines,
-        action: Some(Action::button_or(link, "View your agents in Lorebay.")),
-    })
 }
 
 fn render_plain_disconnect(fields: &Fields, context: &RenderContext) -> Option<RenderedText> {

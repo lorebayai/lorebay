@@ -50,7 +50,7 @@ pub(crate) struct InboxListItemResponse {
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) record_key: Option<String>,
-    /// The task's title on a New for you item; null on every other.
+    /// The title of the task the update is about; null when it is about none.
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) record_title: Option<String>,
@@ -307,8 +307,9 @@ pub(crate) fn build_update_detail(
 }
 
 pub(crate) fn record_key(fields: &Fields) -> Option<String> {
-    ["entry_key", "task_key", "request_key", "record_key"]
-        .into_iter()
+    let keys = ["entry_key", "task_key", "request_key", "record_key"];
+    keys.into_iter()
+        .chain(["proposal_key", "goal_key"])
         .find_map(|k| fields.text(k))
         .map(ToOwned::to_owned)
 }

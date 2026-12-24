@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use lorebay_core::inbox_records;
+use lorebay_core::{InboxTask, inbox_records};
 use lorebay_database::Database;
 use url::Url;
 use uuid::Uuid;
@@ -17,10 +17,11 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::zone::{short_date, zone_name};
 use crate::{
     Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker, DigestAsk,
-    DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
-    NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
-    NotificationSource, RenderContext, RenderedText, SPACES_REMOVED, TaskNames, format_email_quote,
-    with_moment_facts,
+    DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields,
+    KNOWLEDGE_DECLINED, Link, NotificationCandidate, NotificationFacts, NotificationReadKind,
+    NotificationReader, NotificationSource, PROPOSAL_ID, RenderContext, RenderedText, SPACES_ADDED,
+    SPACES_REMOVED, TaskNames, added_to, addition, delivered_result, email_quote,
+    format_email_quote, is_erased, readable_fields, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -39,7 +40,7 @@ impl DeliveryWorker {
         let namespace = named(&context.names, tenant)?;
         let window = self.digest_window(database, row).await?;
         let Gathering {
-            updates, mailed, ..
+            updates, left_out, ..
         } = self
             .digest_updates(database, &scope, &window, context)
             .await?;
@@ -77,8 +78,8 @@ impl DeliveryWorker {
                 .goals
                 .iter()
                 .all(|space| space.goals.is_empty());
-        // Mail the reader already has is never followed by one that says nothing is new.
-        if quiet && (setting.skip_quiet || mailed) {
+        // News the reader has, or can't have, is never followed by mail that says nothing is new.
+        if quiet && (setting.skip_quiet || left_out) {
             return Err(Resolution::Skipped(Reason::QuietDay));
         }
         let schedule = digest
@@ -152,7 +153,9 @@ impl DeliveryWorker {
             context,
             person,
             updates: DigestUpdates::default(),
-            mailed: false,
+            left_out: false,
+            erased: Vec::new(),
+            additions: None,
         };
         loop {
             let page = rows
@@ -160,6 +163,7 @@ impl DeliveryWorker {
                 .await
                 .map_err(|_| Resolution::unavailable())?;
             let Some(last) = page.last() else {
+                gathering.list_erased();
                 return Ok(gathering);
             };
             query.before = Some((last.row.occurred_at, last.row.id));
@@ -184,7 +188,7 @@ impl DeliveryWorker {
         readable.retain(|(update, _)| {
             !sent.contains(&(event_key(update.row.event_id), update.row.type_key.clone()))
         });
-        gathering.mailed |= readable.len() < found;
+        gathering.left_out |= readable.len() < found;
         Ok(readable)
     }
 
@@ -231,27 +235,36 @@ impl DeliveryWorker {
             .map_err(|_| Resolution::unavailable())?;
         for (update, facts) in readable {
             let task = update.row.record_id.and_then(|id| named.tasks.get(&id));
+            if listed_as_waiting(&update, task) {
+                continue;
+            }
             let context = RenderContext {
                 comment: digest_comment(facts),
                 space_paths: row_paths(&space_paths, &update, facts),
-                names: with_moment_facts(
-                    &update.row.type_key,
-                    facts.names.clone(),
-                    kept.get(&update.row.event_id),
-                ),
+                names: digest_names(&update, facts, kept.get(&update.row.event_id)),
                 task_names: TaskNames::Titles(task.map(|task| task.title.clone())),
                 ..gathering.context.clone()
             };
-            if let Some(text) = self.digest_text(&update, &context) {
-                gathering.list(text, update.row.occurred_at.to_utc());
+            if let Some((fields, text)) = self.digest_text(&update, facts, &context) {
+                gathering.list_update(&update, &fields, &context, text);
             }
         }
         Ok(())
     }
 
-    fn digest_text(&self, update: &StoredUpdate, context: &RenderContext) -> Option<RenderedText> {
+    fn digest_text(
+        &self,
+        update: &StoredUpdate,
+        facts: &NotificationFacts,
+        context: &RenderContext,
+    ) -> Option<(Fields, RenderedText)> {
         let fields = serde_json::from_value::<Fields>(update.row.fields.clone()).ok()?;
-        self.registry.render(&update.row.type_key, &fields, context)
+        let row = (&*update.row.type_key, update.row.record_id);
+        let fields = readable_fields(row, fields, &facts.names);
+        let text = self
+            .registry
+            .render(&update.row.type_key, &fields, context)?;
+        Some((fields, text))
     }
 
     async fn space_paths(
@@ -317,14 +330,94 @@ struct Gathering<'a> {
     context: &'a RenderContext,
     person: Uuid,
     updates: DigestUpdates,
-    /// Whether an update was left out because it was mailed on its own.
-    mailed: bool,
+    /// Whether an unread update is left out of the count: mailed on its own, or erased.
+    left_out: bool,
+    erased: Vec<DigestUpdateLine>,
+    additions: Option<Additions>,
+}
+
+/// The line that names every space the reader was added to.
+struct Additions {
+    line: usize,
+    spaces: Vec<(Uuid, String)>,
+    /// Who added them, where one person added them to all.
+    actor: Option<(Uuid, String)>,
+}
+
+impl Additions {
+    fn sentence(&self, tenant: Option<Uuid>, context: &RenderContext) -> RenderedText {
+        let spaces: Vec<_> = self.spaces.iter().map(|(_, name)| &**name).collect();
+        let by = self.actor.as_ref().map(|(_, name)| &**name);
+        let org = tenant.and_then(|tenant| {
+            context.namespace_page(tenant, format!("Open {}", context.name(Some(tenant))?))
+        });
+        let action = Action::button(org.or_else(|| context.home_link()));
+        RenderedText::sentence(added_to(&spaces, by), action)
+    }
 }
 
 impl Gathering<'_> {
+    fn list_update(
+        &mut self,
+        update: &StoredUpdate,
+        fields: &Fields,
+        context: &RenderContext,
+        text: RenderedText,
+    ) {
+        let occurred_at = update.row.occurred_at.to_utc();
+        if is_erased(fields) {
+            self.left_out = true;
+            return self.erased.push(DigestUpdateLine { text, occurred_at });
+        }
+        let added = update.row.type_key == SPACES_ADDED;
+        let Some((space, actor)) = added.then(|| addition(fields, context)).flatten() else {
+            return self.list(text, occurred_at);
+        };
+        let Some(additions) = &mut self.additions else {
+            let line = self.updates.lines.len();
+            if line < INBOX_LINES {
+                self.additions = Some(Additions {
+                    line,
+                    spaces: vec![(space.0, space.1.into())],
+                    actor: actor.map(|(id, name)| (id, name.into())),
+                });
+            }
+            return self.list(text, occurred_at);
+        };
+        self.updates.total += 1;
+        self.updates.listed += 1;
+        // Added again after leaving within one digest, a space is still named once.
+        if additions.spaces.iter().all(|(id, _)| *id != space.0) {
+            additions.spaces.push((space.0, space.1.into()));
+        }
+        let actor = actor.map(|(id, _)| id);
+        let one_actor = additions.actor.is_some();
+        additions.actor = additions.actor.take().filter(|one| Some(one.0) == actor);
+        let several = additions.spaces.len() > 1;
+        if (several || one_actor != additions.actor.is_some())
+            && let Some(line) = self.updates.lines.get_mut(additions.line)
+        {
+            let mut text = additions.sentence(update.row.tenant_id, context);
+            // A line about one space still opens that space.
+            if !several {
+                text.action = line.text.action.take();
+            }
+            line.text = text;
+        }
+    }
+
+    /// Says an erased notice beside other news, in the room the counted ones leave.
+    fn list_erased(&mut self) {
+        if self.updates.total > 0 {
+            let room = INBOX_LINES.saturating_sub(self.updates.lines.len());
+            self.updates.lines.extend(self.erased.drain(..).take(room));
+        }
+    }
+
     fn list(&mut self, text: RenderedText, occurred_at: DateTime<Utc>) {
         self.updates.total += 1;
         if self.updates.lines.len() < INBOX_LINES {
+            self.updates.listed += 1;
             self.updates
                 .lines
                 .push(DigestUpdateLine { text, occurred_at });
@@ -487,7 +580,7 @@ impl Digest<'_> {
             self.all_updates(context)
         } else if self.personal {
             context
-                .namespace_link(self.tenant, "/", "Open Home")
+                .namespace_link(self.tenant, "/", context.start_label())
                 .or_else(|| context.home_link())
         } else {
             context.namespace_page(self.tenant, format!("Open {}", self.namespace))
@@ -580,7 +673,7 @@ fn updates_section(updates: &DigestUpdates, inbox: Option<Url>) -> Option<Digest
             )
         })
         .collect();
-    let remaining = updates.total.saturating_sub(updates.lines.len() as u64);
+    let remaining = updates.total.saturating_sub(updates.listed);
     if remaining > 0 {
         rows.push(DigestRow {
             url: inbox,
@@ -629,10 +722,36 @@ fn row_paths(
         .collect()
 }
 
+/// "Waiting on you" already lists a result under review, so it is no news besides.
+fn listed_as_waiting(update: &StoredUpdate, task: Option<&InboxTask>) -> bool {
+    task.is_some_and(|task| task.result_waits)
+        && delivered_result(&update.row.type_key, &update.row.fields)
+}
+
 fn digest_comment(facts: &NotificationFacts) -> Option<Box<CommentNoticeFacts>> {
     let mut comment = facts.comment.clone()?;
     comment.quote = comment.quote.map(|quote| format_email_quote(&quote, 300));
     Some(comment)
+}
+
+/// A digest quotes why a proposal was declined on one line, cut like its other quotes.
+fn digest_names(
+    update: &StoredUpdate,
+    facts: &NotificationFacts,
+    kept: Option<&BTreeMap<Uuid, String>>,
+) -> BTreeMap<Uuid, String> {
+    let mut names = with_moment_facts(&update.row.type_key, facts.names.clone(), kept);
+    let declined = update.row.type_key == KNOWLEDGE_DECLINED;
+    let why = declined
+        .then(|| update.row.fields.get(PROPOSAL_ID)?.as_str()?.parse().ok())
+        .flatten()
+        .and_then(|id: Uuid| Some((id, names.remove(&id)?)));
+    if let Some((id, why)) = why
+        && let Some(quote) = email_quote(&why)
+    {
+        names.insert(id, quote);
+    }
+    names
 }
 
 fn contribution_row(text: &RenderedText) -> DigestRow {

@@ -4,9 +4,9 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
-    CallTarget, Caller, CallerError, InboxRecordRef, InboxRecords, InboxScope, LibraryState,
-    SpaceAccessError, SpaceError, Write, WriteCall, WriteOperation, Written, inbox_records,
-    inbox_scope_in, inbox_task_record, read_inbox_record, write_once,
+    CallTarget, Caller, CallerError, InboxRecordFact, InboxRecordRef, InboxRecords, InboxScope,
+    LibraryState, SpaceAccessError, SpaceError, Write, WriteCall, WriteOperation, Written,
+    inbox_records, inbox_scope_in, inbox_task_record, read_inbox_record, write_once,
 };
 use lorebay_database::cursor_timestamp;
 use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
@@ -29,7 +29,9 @@ use super::{MarkWork, ReadState, mark_in};
 use crate::directory::RecipientDirectory;
 use crate::pipeline::BusPublish;
 use crate::repository::notification::{InboxBatchQuery, NotificationRows, StoredUpdate};
-use crate::types::{TASKS_FINISHED, delivered_result};
+use crate::types::{
+    PROPOSAL_ID, PROPOSAL_KEY, TASKS_FINISHED, delivered_result, is_erased, readable_fields,
+};
 use crate::{
     CommentNoticeFacts, CurrentNotification, Fields, KindGroup, NotificationCandidate,
     NotificationReadKind, NotificationReader, NotificationRefs, NotificationSource,
@@ -853,11 +855,7 @@ impl<'a> InboxReader<'a> {
                 kind: &r.kind,
                 names: &names,
                 record_id,
-                record_title: Delivered::title(
-                    req.filter.delivered,
-                    r.update.row.record_id,
-                    &named,
-                ),
+                record_title: task_title(r.update.row.record_id, &named),
                 rendered: &rendered,
                 update: &r.update,
             };
@@ -959,7 +957,11 @@ impl<'a> InboxReader<'a> {
             match cur.get(&update.row.id) {
                 Some(CurrentNotification::Ready(f)) => resolved.push(Resolved {
                     comment: f.comment.clone(),
-                    fields,
+                    fields: readable_fields(
+                        (&update.row.type_key, update.row.record_id),
+                        fields,
+                        &f.names,
+                    ),
                     kind,
                     names: f.names.clone(),
                     update,
@@ -1026,8 +1028,17 @@ impl<'a> InboxReader<'a> {
         if let Some(comment) = comment {
             return Ok(comment.records.into_iter().map(record_response).collect());
         }
+        if is_erased(fields) {
+            return Ok(Vec::new());
+        }
         let (mut records, mut seen) = (Vec::new(), HashSet::new());
-        if let Some(rec) = parse_refs(&u.row.object_refs).unwrap_or_default().record {
+        let proposal = fields.uuid(PROPOSAL_ID).zip(fields.text(PROPOSAL_KEY));
+        // A declined proposal's own record is its request, listed below.
+        let record = parse_refs(&u.row.object_refs)
+            .unwrap_or_default()
+            .record
+            .filter(|rec| proposal.is_none_or(|(request, _)| rec.id != request));
+        if let Some(rec) = record {
             let target = InboxRecordRef {
                 id: rec.id,
                 key: record_key(fields),
@@ -1039,6 +1050,15 @@ impl<'a> InboxReader<'a> {
                 seen.insert(fact.key.clone());
                 records.push(record_response(fact));
             }
+        }
+        // A proposal that is not the entry's next version opens as its request.
+        if let Some((id, key)) = proposal {
+            records.push(record_response(InboxRecordFact {
+                id: Some(id.to_string()),
+                key: key.to_owned(),
+                kind: Some("request".into()),
+                ..InboxRecordFact::default()
+            }));
         }
         if let Some(canceled) = fields.0.get("canceled_tasks").and_then(Value::as_array) {
             for key in canceled
@@ -1064,16 +1084,6 @@ impl<'a> InboxReader<'a> {
 }
 
 impl Delivered {
-    /// The task title a New for you item carries; `record` is one the reader's update may name.
-    fn title(
-        delivered: Option<Self>,
-        record: Option<Uuid>,
-        named: &InboxRecords,
-    ) -> Option<String> {
-        let id = record.filter(|_| delivered == Some(Self::NewWork))?;
-        named.tasks.get(&id).map(|task| task.title.clone())
-    }
-
     fn holds(self, update: &StoredUpdate) -> bool {
         let row = &update.row;
         delivered_result(&row.type_key, &row.fields)
@@ -1175,4 +1185,11 @@ fn encode_pos(binding: &CursorBinding, at: DateTime<Utc>, id: Uuid) -> String {
             id,
         },
     )
+}
+
+/// The title of the task an update is about; `record` is one the reader's update may name.
+fn task_title(record: Option<Uuid>, named: &InboxRecords) -> Option<String> {
+    record
+        .and_then(|id| named.tasks.get(&id))
+        .map(|task| task.title.clone())
 }
