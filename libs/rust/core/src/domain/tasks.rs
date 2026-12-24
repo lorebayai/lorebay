@@ -47,7 +47,7 @@ use super::task_links::{
 use super::task_marks::{add_agent_marks, checkpoint_slot, read_slots, summary_slots};
 use super::task_result_sections::ResultSection;
 use super::task_results::{delete_results_for_task, hydrate_task_results, result_page};
-use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review};
+use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review, used_by_name};
 use super::task_state::change_state;
 use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_task_verdicts};
 use super::turned_down::TurnedDown;
@@ -321,6 +321,14 @@ pub struct Task {
     /// The tasks this one blocks, under the same rules; at most 100, lowest ID first.
     #[builder(default = Vec::new())]
     pub blocks: Vec<TaskLink>,
+    /// The tasks planned under this one that its reader can read, open ones first; loaded for single-task reads.
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subtasks: Vec<TaskLink>,
+    /// How many more sub-tasks there are than `subtasks` names, such as "and 3 more".
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more_subtasks: Option<String>,
     #[builder(default = Vec::new())]
     pub knowledge: Vec<TaskKnowledgeLink>,
     pub state: TaskState,
@@ -341,6 +349,8 @@ pub struct Task {
     pub waiting_request: Option<TaskWaitingRequest>,
     #[builder(default = Vec::new())]
     pub verdicts: Vec<TaskVerdict>,
+    #[builder(default = None)]
+    pub used_by: Option<AgentIdentity>,
     #[builder(default = None)]
     pub return_reason: Option<String>,
     #[builder(default = None)]
@@ -1263,7 +1273,7 @@ pub async fn list_namespace_tasks(
                 &query,
                 &spaces,
                 db_now,
-                state.settings().task_timers.claim_lease,
+                state.settings().core.task_timers.claim_lease,
             )
             .await?;
             let mut records = TaskRepository::builder()
@@ -1285,7 +1295,7 @@ pub async fn list_namespace_tasks(
                 handle,
                 (state, caller),
                 records,
-                (now, db_now, &state.settings().task_timers),
+                (now, db_now, &state.settings().core.task_timers),
             )
             .await?;
             let slots = summary_slots(items.iter_mut().map(|item| &mut item.summary));
@@ -2050,6 +2060,7 @@ async fn populate_done_task_review(
                 .find(|row| row.sequence == latest.sequence)
         });
     task.verdicts = built;
+    let used_by = used_by_name(result_row.used_by_agent_id, names)?;
     apply_task_review(
         task,
         TaskReviewContext {
@@ -2057,6 +2068,7 @@ async fn populate_done_task_review(
             open_result,
             latest_verdict,
             last_accepted_version: last_accepted,
+            used_by,
             space_name: Some(space_name),
             settings: state.settings(),
         },
@@ -2499,7 +2511,11 @@ async fn task_with(
         handle,
         task,
         outline,
-        (state.now_millis()?, db_now, &state.settings().task_timers),
+        (
+            state.now_millis()?,
+            db_now,
+            &state.settings().core.task_timers,
+        ),
     )
     .await?;
     read.preview = preview;

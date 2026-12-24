@@ -2,9 +2,10 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use jiff::tz::{Offset, TimeZone};
-use jiff::{Timestamp, ZonedDateTime};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use lorebay_core::HandlerFailure;
+use lorebay_messages::{Locale, TimeStyle, Value};
 use uuid::Uuid;
 
 use crate::RecipientDirectory;
@@ -15,22 +16,12 @@ pub(crate) const TIME_ZONE_UNAVAILABLE: HandlerFailure = HandlerFailure {
 };
 
 pub(crate) fn zoned_time(at: DateTime<Utc>, zone: &TimeZone) -> String {
-    let Ok(timestamp) = Timestamp::from_second(at.timestamp()) else {
-        return at.format("%H:%M UTC on %B %-d, %Y").to_string();
-    };
-    let local = timestamp.to_zoned_datetime(zone.clone());
-    let date = local.strftime("%B %-d, %Y");
-    format!("{} on {date}", clock_time(&local))
+    english(at, zone, TimeStyle::LongDateClock)
+        .unwrap_or_else(|| at.format("%H:%M UTC on %B %-d, %Y").to_string())
 }
 
 pub(crate) fn short_date(at: DateTime<Utc>, zone: &TimeZone) -> Option<String> {
-    let timestamp = Timestamp::from_microsecond(at.timestamp_micros()).ok()?;
-    Some(
-        timestamp
-            .to_zoned_datetime(zone.clone())
-            .strftime("%b %-d")
-            .to_string(),
-    )
+    english(at, zone, TimeStyle::ShortDate)
 }
 
 /// When a request began waiting: the time on the day the reminder fell due, else the weekday.
@@ -41,38 +32,23 @@ pub(crate) fn waiting_since(started: DateTime<Utc>, due: DateTime<Utc>, zone: &T
     ) else {
         return zoned_time(started, zone);
     };
-    let started_local = started_at.to_zoned_datetime(zone.clone());
-    if started_local.date() == due_at.to_zoned_datetime(zone.clone()).date() {
-        clock_time(&started_local)
+    let day = |at: Timestamp| at.to_zoned_datetime(zone.clone()).date();
+    let style = if day(started_at) == day(due_at) {
+        TimeStyle::Clock
     } else {
-        started_local.strftime("%A").to_string()
-    }
+        TimeStyle::Weekday
+    };
+    english(started, zone, style).unwrap_or_else(|| zoned_time(started, zone))
 }
 
 /// The words after a wall time at `at`: "Berlin time", "UTC" or an offset such as "-05".
 pub(crate) fn zone_name(at: DateTime<Utc>, zone: &TimeZone) -> Option<String> {
-    let timestamp = Timestamp::from_second(at.timestamp()).ok()?;
-    Some(local_zone_name(&timestamp.to_zoned_datetime(zone.clone())))
+    english(at, zone, TimeStyle::Zone)
 }
 
-fn clock_time(local: &ZonedDateTime) -> String {
-    format!("{} {}", local.strftime("%H:%M"), local_zone_name(local))
-}
-
-fn local_zone_name(local: &ZonedDateTime) -> String {
-    let zone = local.time_zone();
-    let place = zone
-        .iana_name()
-        .filter(|name| !name.starts_with("Etc/"))
-        .and_then(|name| name.rsplit_once('/'))
-        .map(|(_, city)| city.replace('_', " "));
-    if let Some(place) = place {
-        format!("{place} time")
-    } else if local.offset() == Offset::UTC {
-        "UTC".into()
-    } else {
-        local.strftime("%Z").to_string()
-    }
+fn english(at: DateTime<Utc>, zone: &TimeZone, style: TimeStyle) -> Option<String> {
+    let zone = Some(zone.clone());
+    Value::Time { at, zone, style }.render(&Locale::ENGLISH)
 }
 
 pub(crate) async fn read_time_zones(

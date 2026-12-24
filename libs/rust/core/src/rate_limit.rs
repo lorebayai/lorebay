@@ -16,6 +16,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::AskQuestion
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddFinding
+        | WriteOperation::AddRound
         | WriteOperation::JoinGoal
         | WriteOperation::CancelTask
         | WriteOperation::ChangeTask
@@ -42,6 +43,8 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
+        | WriteOperation::CreateStepUp
+        | WriteOperation::RecordStepUpOpener
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
         | WriteOperation::AddRequestReminders
@@ -77,6 +80,8 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ChangeSpaceLayout
         | WriteOperation::ChangeSpaceTemplate
         | WriteOperation::RestoreSpaceLayout
+        | WriteOperation::HideSetupCard
+        | WriteOperation::DismissSetupCard
         | WriteOperation::RemoveComment
         | WriteOperation::DeleteComment
         | WriteOperation::EditComment

@@ -140,6 +140,7 @@ pub(super) enum RefreshTokenHistory {
 
 #[derive(DeriveIden)]
 pub(super) enum Account {
+    AddingTenantId,
     CreatedAt,
     DisplayRevision,
     Email,
@@ -254,6 +255,7 @@ pub(super) enum Session {
     RecoveryHash,
     RecoveryKey,
     RefreshTokenHash,
+    RequestLink,
     SecondStepPassedAt,
     SignedInAt,
     Table,

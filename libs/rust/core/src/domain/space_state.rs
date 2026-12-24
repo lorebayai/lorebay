@@ -302,6 +302,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeGoalHealth
         | DropGoal
         | AddFinding
+        | AddRound
         | JoinGoal
         | PursueGoal
         | ReleaseGoal
@@ -312,6 +313,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeSpaceLayout
         | ChangeSpaceTemplate
         | RestoreSpaceLayout
+        | HideSetupCard
+        | DismissSetupCard
         | AddMember
         | AddRequestReminders
         | AnswerRequest
@@ -348,6 +351,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | RecordRequestPickup
         | MarkRequestOpened
         | RecordSpaceContextDelivery
+        | CreateStepUp
+        | RecordStepUpOpener
         | RefuseAgentFile
         | RegisterAgentFile
         | RejectPersonRequest
@@ -465,6 +470,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeGoalHealth
         | DropGoal
         | AddFinding
+        | AddRound
         | JoinGoal
         | PursueGoal
         | ReleaseGoal
@@ -504,6 +510,8 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | PassPersonRequest
         | RecordRequestPickup
         | MarkRequestOpened
+        | CreateStepUp
+        | RecordStepUpOpener
         | RefuseAgentFile
         | RegisterAgentFile
         | RejectPersonRequest
@@ -515,6 +523,8 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeSpaceLayout
         | ChangeSpaceTemplate
         | RestoreSpaceLayout
+        | HideSetupCard
+        | DismissSetupCard
         | RestoreSpace
         | ReturnTask
         | ReviewTask

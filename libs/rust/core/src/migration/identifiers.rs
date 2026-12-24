@@ -284,6 +284,7 @@ pub(super) enum SpacePersonRequest {
     DecidedBy,
     DecidedChannel,
     DecidedDevice,
+    DecidedTool,
     DecisionId,
     FromTaskDeleted,
     FromTaskId,
@@ -332,6 +333,16 @@ pub(super) enum SpaceRequestAssignment {
     Table,
     TenantId,
     ToPersonId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceRequestOpener {
+    PersonId,
+    RequestId,
+    SentAt,
+    Table,
+    TenantId,
+    ToolName,
 }
 
 #[derive(DeriveIden)]
@@ -400,6 +411,21 @@ pub(super) enum SpaceKnowledgeProposalRevision {
     Table,
     TenantId,
     WrittenAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceStepUp {
+    CreatedAt,
+    Decision,
+    ExpiresAt,
+    Id,
+    ProposalHash,
+    ProposalId,
+    RequestId,
+    SessionId,
+    SpentAt,
+    Table,
+    TenantId,
 }
 
 #[derive(DeriveIden)]
@@ -553,6 +579,8 @@ pub(super) enum SpaceTaskResult {
     TaskId,
     TenantId,
     UpdatedAt,
+    UsedAt,
+    UsedByAgentId,
     Version,
 }
 
@@ -927,6 +955,7 @@ pub(super) enum SpaceGoalFinding {
     PersonId,
     ReadingUnit,
     ReadingValue,
+    RoundId,
     SetsState,
     State,
     StateFindingId,
@@ -934,6 +963,42 @@ pub(super) enum SpaceGoalFinding {
     TenantId,
     Verdict,
     WordingVersion,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalRound {
+    AgentId,
+    CreatedAt,
+    GoalId,
+    Headline,
+    Id,
+    Number,
+    PersonId,
+    PursuitId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalRoundDecision {
+    AlternativesRuledOut,
+    Choice,
+    DeadEnds,
+    Position,
+    Reason,
+    RoundId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalRoundFound {
+    EvidenceLink,
+    Position,
+    RoundId,
+    Table,
+    TenantId,
+    Words,
 }
 
 #[derive(DeriveIden, Clone, Copy)]

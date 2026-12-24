@@ -37,6 +37,7 @@ function projectActor(actor: AuditItem["actor"]): AuditActorRecord {
           id: actor.agent.id,
           name: actor.agent.name ?? "Removed agent",
           sponsor: namedPerson(actor.sponsor),
+          harness: actor.agent.vendor?.name,
         },
       };
     case "token":
@@ -118,6 +119,7 @@ function projectTarget(
   return {
     kind: "object",
     label,
+    harness: target.vendor?.name,
     ...(href ? { href } : {}),
   };
 }

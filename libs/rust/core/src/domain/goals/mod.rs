@@ -6,6 +6,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::comments::PersonRef;
+use super::task_result_sections::DecisionInput;
 use crate::{CallerError, SpaceAccessError, TenantError};
 
 pub(crate) use change::authorize_owner_repeat;
@@ -17,6 +18,7 @@ pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_
 pub use pursuit::{PursuitTarget, pursue_goal, release_goal};
 pub(super) use pursuit::{end_departed_pursuits, named_agents};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
+pub use rounds::{add_round, read_round};
 pub use verifying::join_goal;
 pub(super) use words::goal_dropped_reason;
 pub use write::set_goal;
@@ -31,6 +33,7 @@ mod health_job;
 mod input;
 mod pursuit;
 mod read;
+mod rounds;
 mod verifying;
 mod words;
 mod write;
@@ -291,6 +294,76 @@ pub struct RecordedFinding {
     pub check: GoalCheck,
     /// What the finding means, in a sentence for this caller.
     pub say: String,
+}
+
+/// One round recorded by the agent pursuing a goal.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewRound {
+    /// One line on what this round did, at most 200 characters.
+    pub headline: String,
+    /// Decisions made during this round.
+    #[builder(default = Vec::new())]
+    #[serde(default)]
+    pub decisions: Vec<DecisionInput>,
+    /// Facts or evidence found during this round.
+    #[builder(default = Vec::new())]
+    #[serde(default)]
+    pub found: Vec<NewRoundFound>,
+    /// Findings on the goal's checks recorded in this round.
+    #[builder(default = Vec::new())]
+    #[serde(default)]
+    pub findings: Vec<NewRoundFinding>,
+    /// Planned tasks' results used during this round.
+    #[builder(default = Vec::new())]
+    #[serde(default)]
+    pub used: Vec<NewRoundUsed>,
+}
+
+/// Something found during a round, with an optional evidence link.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewRoundFound {
+    /// What was found.
+    pub words: String,
+    /// Optional `http` or `https` link of at most 2,048 bytes.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub evidence_link: Option<String>,
+}
+
+/// One check finding inside a round.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewRoundFinding {
+    /// Check key or ID on the goal.
+    pub check: String,
+    /// Finding details for the check.
+    #[serde(flatten)]
+    pub finding: NewFinding,
+}
+
+/// One planned task result version used during a round.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewRoundUsed {
+    /// Task key or public task ID.
+    pub task: String,
+    /// Result version number, 1 or more.
+    pub version: i64,
+}
+
+/// The recorded round and any findings it recorded.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RecordedRound {
+    /// The stable identifier of this record.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The round number, from 1 within its goal.
+    pub number: i64,
+    /// Each finding recorded in this round, in input order.
+    pub findings: Vec<RecordedFinding>,
 }
 
 /// A finding author and sponsor.
@@ -1092,6 +1165,12 @@ pub enum GoalError {
     RoleHeld(String),
     #[error("{0}")]
     RoleNotAllowed(String),
+    #[error("{source}")]
+    RoundFinding {
+        index: usize,
+        #[source]
+        source: Box<Self>,
+    },
     #[error("{0}")]
     StateInvalid(String),
     #[error(transparent)]

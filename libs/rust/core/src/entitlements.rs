@@ -432,6 +432,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
+        | WriteOperation::CreateStepUp
+        | WriteOperation::RecordStepUpOpener
         | WriteOperation::BindAgentSession
         | WriteOperation::CreateAgentSignIn
         | WriteOperation::DeclineAgent
@@ -478,6 +480,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
         | WriteOperation::AddFinding
+        | WriteOperation::AddRound
         | WriteOperation::JoinGoal
         | WriteOperation::PursueGoal
         | WriteOperation::ReleaseGoal
@@ -488,6 +491,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ChangeSpaceLayout
         | WriteOperation::ChangeSpaceTemplate
         | WriteOperation::RestoreSpaceLayout
+        | WriteOperation::HideSetupCard
+        | WriteOperation::DismissSetupCard
         | WriteOperation::RemoveComment
         | WriteOperation::DeleteComment
         | WriteOperation::EditComment

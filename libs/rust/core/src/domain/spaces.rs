@@ -1433,6 +1433,7 @@ async fn authorize_repeat_target(
             operation,
             WriteOperation::ChangeSpaceLayout
                 | WriteOperation::ChangeSpaceTemplate
+                | WriteOperation::DismissSetupCard
                 | WriteOperation::RestoreSpaceLayout
         ) {
             super::space_layout::require_lead(&authorized)?;
@@ -1919,22 +1920,23 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask, ChangeTenant,
         ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn,
         CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry, CreateSession,
-        CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
+        CreateSetupLink, CreateSpace, CreateStepUp, CreateTask, CreateTenant, DeclineAgent,
         DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
         DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAuthorizationCodes,
         DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
         DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
-        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, EditComment,
-        EndAbandonedStores, FinishTask, HideHomeSuggestion, JoinSpace, JoinSpaceAsOwner, LinkFile,
-        MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge,
-        NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal,
-        RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
-        RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson,
-        RemovePin, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask,
-        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask,
-        WithdrawPersonRequest, WithdrawRequest,
+        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
+        EditComment, EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace,
+        JoinSpaceAsOwner, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
+        MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest,
+        ProposePersonalContext, PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery,
+        RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal,
+        RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout,
+        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest,
+        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
+        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
+        WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -1942,6 +1944,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | WriteOperation::DropGoal
         | WriteOperation::ReopenGoal => Ok(RepeatAccess::GoalOwner),
         WriteOperation::AddFinding
+        | WriteOperation::AddRound
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::JoinGoal
         | PursueGoal
@@ -1983,7 +1986,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         }
         MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
         | ChangeHomePins | ChangeHomeTemplate | CreateHomeLayout | HideHomeSuggestion
-        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout => {
+        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout
+        | HideSetupCard | DismissSetupCard => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
@@ -2057,6 +2061,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | RecordRequestPickup
         | MarkRequestOpened
         | RecordSpaceContextDelivery
+        | CreateStepUp
+        | RecordStepUpOpener
         | RefuseAgentFile
         | RemoveAgent
         | RemovePerson

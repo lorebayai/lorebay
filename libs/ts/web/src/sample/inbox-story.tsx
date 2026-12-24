@@ -466,7 +466,7 @@ export function InboxStory({
       ? "loading"
       : state === "older-error"
         ? "error"
-        : emptyCard || state === "first-run"
+        : emptyCard || state === "first-run" || state === "one-question"
           ? "done"
           : "idle",
   );

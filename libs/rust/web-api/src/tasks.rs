@@ -6,11 +6,11 @@ use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, Caller, CancelTaskInput,
-    Checkpoint, CheckpointAdded, CheckpointSteps, ConfidenceLevel, CreatedTask, DecisionInput,
-    DecisionItem, DeclineTaskInput, HistoryPageInput, KnowledgeProposalVendor, LatestCheckpoint,
-    NamespaceTaskSummary, NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote,
-    OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask, RequestRelay,
+    AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, AgentIdentity, Caller,
+    CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointSteps, ConfidenceLevel, CreatedTask,
+    DecisionInput, DecisionItem, DeclineTaskInput, HistoryPageInput, KnowledgeProposalVendor,
+    LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, NewTask, NotePassage, NotePassageInput,
+    OpenNote, OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask, RequestRelay,
     ResultConfidence, ResultDeliverable, ResultDeliverableTombstone, ResultSection,
     ReturnTaskInput, ReviewTaskInput, ReviewTaskResult, ReviewerRef, SpaceIdentity, TargetKind,
     TaskCancelCode, TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason,
@@ -108,7 +108,7 @@ pub(crate) struct TaskLinkResponse {
     key: String,
     title: String,
     state: ApiTaskState,
-    /// The holder's name, or else the planner's.
+    /// A blocker's holder or else planner; a sub-task's current or last holder, null while Planned.
     #[schema(required = true)]
     agent_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1030,6 +1030,8 @@ pub(crate) struct TaskResponse {
     result_version: i64,
     verdicts: Vec<TaskVerdictResponse>,
     #[schema(required = true)]
+    used_by: Option<AgentIdentityResponse>,
+    #[schema(required = true)]
     return_reason: Option<String>,
     #[schema(required = true)]
     return_tag: Option<ApiTaskReturnTag>,
@@ -1048,6 +1050,11 @@ pub(crate) struct TaskResponse {
     brief: Option<String>,
     blocked_by: Vec<TaskLinkResponse>,
     blocks: Vec<TaskLinkResponse>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    subtasks: Vec<TaskLinkResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    more_subtasks: Option<String>,
     knowledge: Vec<TaskKnowledgeResponse>,
     files: Vec<AgentFileResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1137,6 +1144,8 @@ pub(crate) struct TaskResultVersionResponse {
     review: ApiTaskReviewState,
     review_words: String,
     review_revision: i64,
+    #[schema(required = true)]
+    used_by: Option<AgentIdentityResponse>,
     verdicts: Vec<TaskVerdictResponse>,
 }
 
@@ -2129,6 +2138,7 @@ impl TryFrom<TaskRead> for TaskResponse {
             )
             .result_version(task.result_version)
             .verdicts(api_items(task.verdicts)?)
+            .used_by(task.used_by.map(agent_identity))
             .return_reason(task.return_reason)
             .return_tag(task.return_tag.map(Into::into))
             .failure(task.failure.clone().map(TaskFailureResponse::from))
@@ -2144,6 +2154,8 @@ impl TryFrom<TaskRead> for TaskResponse {
             .brief(task.brief.clone())
             .blocked_by(link_responses(task.blocked_by))
             .blocks(link_responses(task.blocks))
+            .subtasks(link_responses(task.subtasks))
+            .more_subtasks(task.more_subtasks)
             .knowledge(knowledge_responses(task.knowledge))
             .summary(SpaceTaskSummaryResponse::try_from(summary)?)
             .files(
@@ -2237,9 +2249,17 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
             .review(version.review)
             .review_words(version.review_words)
             .review_revision(version.review_revision)
+            .used_by(version.used_by.map(agent_identity))
             .verdicts(api_items(version.verdicts)?)
             .build())
     }
+}
+
+fn agent_identity(agent: AgentIdentity) -> AgentIdentityResponse {
+    AgentIdentityResponse::builder()
+        .id(agent.id)
+        .name(agent.name)
+        .build()
 }
 
 impl TryFrom<AgentFile> for AgentFileResponse {

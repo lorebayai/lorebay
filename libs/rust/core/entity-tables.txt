@@ -41,7 +41,9 @@ space_pin
 space_pin_lock
 space_request_assignment
 space_request_attachment_span
+space_request_opener
 space_request_rotation
+space_step_up
 space_search_name
 space_slug
 space_task
@@ -68,5 +70,10 @@ home_widget
 home_pin
 home_open
 space_layout
+space_setup_card_hide
+space_setup_card_dismiss
 space_goal_finding
+space_goal_round
+space_goal_round_decision
+space_goal_round_found
 space_goal_verifier

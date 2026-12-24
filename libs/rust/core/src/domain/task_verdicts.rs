@@ -1398,6 +1398,7 @@ pub(super) fn verdict_from_row(
             format_channel(
                 Some(row.decided_channel.as_str()),
                 row.decided_device.as_deref(),
+                None,
             )
         },
         |relay| relay_channel(relay.row, &relay.built.agent.name),

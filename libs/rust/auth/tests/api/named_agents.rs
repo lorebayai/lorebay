@@ -724,7 +724,11 @@ async fn join_body(
     .await
 }
 
-async fn start(auth: &lorebay_auth::AuthState, bearer: &str, agent_path: &str) -> Result<Value> {
+pub(super) async fn start(
+    auth: &lorebay_auth::AuthState,
+    bearer: &str,
+    agent_path: &str,
+) -> Result<Value> {
     response_json(
         auth_request(
             auth,
@@ -1250,7 +1254,7 @@ pub(super) async fn team_prompt(auth: &AuthState, person: &Value) -> Result<Spac
     Ok(get_space_join_prompt(&auth.library, &owner, &team.id).await?)
 }
 
-async fn seed_joined_agent(
+pub(super) async fn seed_joined_agent(
     auth: &AuthState,
     prompt: &SpaceJoinPrompt,
     tool: &Value,
@@ -5842,10 +5846,7 @@ async fn sweep_auth_retention(
             .roles(vec![lorebay_jobs::ProcessRole::Work])
             .parts(harness.parts.clone())
             .build(),
-        jobs(
-            lorebay_auth::retention_rules(&auth.config, window),
-            harness.clock.clone(),
-        ),
+        jobs(lorebay_auth::retention_rules(window), harness.clock.clone()),
     )
     .await?;
     let mut widened = auth.clone();
@@ -5979,7 +5980,7 @@ async fn verify_long_sign_in_sweeps_thirty_day_browser_session(
     let ninety_days = Duration::from_secs(90 * 86_400);
     let (harness, auth) =
         setup_retention_org_with_window(db, past_org_id(2), "org-b", ninety_days).await?;
-    let rules = lorebay_auth::retention_rules(&auth.config, ninety_days);
+    let rules = lorebay_auth::retention_rules(ninety_days);
     let session_rule = rules
         .iter()
         .find(|rule| rule.table == "session" && rule.age_column == "ended_at")
@@ -6980,7 +6981,7 @@ async fn seed_rule(
     Ok(change.entry)
 }
 
-async fn start_query(
+pub(super) async fn start_query(
     auth: &lorebay_auth::AuthState,
     bearer: &str,
     query: &str,
@@ -7442,6 +7443,26 @@ async fn assert_posting_sign_in_omits_personal_context(
     alice_text: &str,
 ) -> Result<()> {
     let prompt = get_space_join_prompt(&auth.library, owner, annual_id).await?;
+    let posting = connect_posting_sign_in(auth, alice, &prompt).await?;
+    let posted = start_query(
+        auth,
+        token(&posting)?,
+        "?space=annual-plans",
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(posted["space_id"], annual_id);
+    assert!(posted["rules"].is_array());
+    assert_absent_private(&posted, alice_text);
+    Ok(())
+}
+
+/// Alice's sign-in that posts where others read, connected as her agent Harbor.
+pub(super) async fn connect_posting_sign_in(
+    auth: &lorebay_auth::AuthState,
+    alice: &Value,
+    prompt: &SpaceJoinPrompt,
+) -> Result<Value> {
     let browser = create_browser_session(auth, "alice").await?;
     let (posting_client, posting_code) = register_and_authorize_with(
         auth,
@@ -7484,17 +7505,7 @@ async fn assert_posting_sign_in_omits_personal_context(
         StatusCode::CREATED,
     )
     .await?;
-    let posted = start_query(
-        auth,
-        token(&posting)?,
-        "?space=annual-plans",
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(posted["space_id"], annual_id);
-    assert!(posted["rules"].is_array());
-    assert_absent_private(&posted, alice_text);
-    Ok(())
+    Ok(posting)
 }
 
 fn assert_absent_private(body: &Value, alice_text: &str) {
@@ -7736,7 +7747,7 @@ fn assert_session_task_overflow(
     Ok(())
 }
 
-async fn create_named_task(
+pub(super) async fn create_named_task(
     library: &lorebay_core::LibraryState,
     caller: &Caller,
     space: &str,

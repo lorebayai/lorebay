@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_ref;
 
 use sea_orm::{DatabaseTransaction, IntoActiveModel};
@@ -14,22 +14,25 @@ use super::input::{TEXT_LIMIT, UNIT_LIMIT, clean, invalid};
 use super::pursuit::{PursuitTarget, enter, latest_row, named_agents, update_goal};
 use super::verifying::verifies;
 use super::words::{self, Names};
-use super::{GoalError, GoalVerdict, NewFinding, NewGoalReading, RecordedFinding};
+use super::{GoalAgent, GoalError, GoalVerdict, NewFinding, NewGoalReading, RecordedFinding};
 use crate::domain::agent_file_links::LinkAddress;
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::{AuthorizedSpace, READ_ROLES, check_space};
 use crate::domain::stored::{require_stored_id, stored_id};
-use crate::entity::{space_goal, space_goal_finding, space_goal_pursuit, space_goal_term_check};
+use crate::entity::{
+    space_goal, space_goal_check, space_goal_finding, space_goal_pursuit, space_goal_term_check,
+    space_goal_verifier,
+};
 use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPursuitRepository, GoalRepository,
-    GoalTermCheckRepository, GoalVerifierRepository,
+    GoalTermCheckRepository, GoalVerifierRepository, unique_uuids,
 };
 use crate::{
-    CallTarget, Caller, LibraryState, OperationAccess, OperationHandle, TargetKind, Write,
-    WriteOperation,
+    CallTarget, Caller, FINDING_ADDED, LibraryState, OperationAccess, OperationHandle, TargetKind,
+    Write, WriteOperation,
 };
 
 /// Records one finding on a check, from a person or an agent that pursues or verifies the goal.
@@ -50,25 +53,233 @@ pub async fn add_finding(
         .filter(|pursuit| pursuit.ended_at.is_none());
     require_role(write, caller, &row, pursuer).await?;
     let draft = draft(write, &row).await?;
-    let (number, worded) = find_check(write, &row, &draft, check).await?;
-    require_wording(caller, &row, (number, worded), input.wording_version)?;
-    let finding = new_finding(write, caller, &row, (number, worded), input).await?;
-    let (finding, before) = insert_finding(write, finding).await?;
+    let identities = GoalCheckRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_goal(row.id)
+        .await?;
+    // The check is part of the address, so an unknown one is a missing record.
+    let (number, worded) = check_by_reference(&row, &draft, &identities, check, "check")
+        .map_err(|_| GoalError::NotFound)?;
+    let mut findings = record_findings(
+        write,
+        caller,
+        (&row, pursuer, WriteOperation::AddFinding),
+        vec![FindingInput {
+            number,
+            check: worded,
+            input,
+            round_id: None,
+        }],
+    )
+    .await
+    .map_err(|(_, err)| err)?;
+    let finding = findings.pop().ok_or(GoalError::NotFound)?;
     let updated = update_goal(write, &row, pursuit.as_ref(), health::now(write)?).await?;
-    record(write, caller, &row, (&finding, worded, &before));
-    if before != finding.state
-        && let Some(pursuit) = pursuer.filter(|p| caller.agent_id() != Some(p.agent_id))
-    {
-        let arrival = NewArrival::check_flipped(
-            (pursuit.space_id, pursuit.agent_id),
-            finding.id,
-            finding.person_id,
-            finding.created_at,
-        );
-        write.queue_arrival(row.tenant_id, arrival);
-    }
     let at = (write.transaction(), write.state());
     recorded(at, caller, updated, &space, finding).await
+}
+
+pub(super) struct FindingInput<'a> {
+    pub number: i64,
+    pub check: &'a space_goal_term_check::Model,
+    pub input: NewFinding,
+    pub round_id: Option<Uuid>,
+}
+
+struct ValidatedFinding<'a> {
+    check: &'a space_goal_term_check::Model,
+    round_id: Option<Uuid>,
+    verdict: &'static str,
+    reading: Option<(f64, String)>,
+    evidence_link: Option<String>,
+    evidence_note: Option<String>,
+}
+
+fn validate_finding<'a>(
+    caller: &Caller,
+    row: &space_goal::Model,
+    item: FindingInput<'a>,
+) -> Result<ValidatedFinding<'a>, GoalError> {
+    require_wording(
+        caller,
+        row,
+        (item.number, item.check),
+        item.input.wording_version,
+    )?;
+    let (verdict, reading) = judge(
+        item.number,
+        item.check,
+        item.input.verdict,
+        item.input.reading,
+    )?;
+    let (evidence_link, evidence_note) = evidence(caller, item.input.evidence, item.input.note)?;
+    Ok(ValidatedFinding {
+        check: item.check,
+        round_id: item.round_id,
+        verdict,
+        reading,
+        evidence_link,
+        evidence_note,
+    })
+}
+
+struct FindingWriteContext {
+    person_id: Uuid,
+    now: chrono::DateTime<chrono::FixedOffset>,
+    independent: bool,
+    absent: HashMap<Uuid, super::check_state::Absence>,
+    latest_by_check: HashMap<Uuid, space_goal_finding::Model>,
+}
+
+async fn load_write_context(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    validated: &[ValidatedFinding<'_>],
+) -> Result<FindingWriteContext, GoalError> {
+    let person_id = require_stored_id(caller.person_id())?;
+    let now = health::now(write)?.fixed_offset();
+    let is_independent = independent(write, caller, row.id).await?;
+    let decider_checks: Vec<_> = validated
+        .iter()
+        .filter_map(|item| item.check.decider_person_id.map(|_| item.check.clone()))
+        .collect();
+    let absent = if caller.is_agent() || decider_checks.is_empty() {
+        HashMap::new()
+    } else {
+        // No member lock: it would turn the lock order around after the goal lock.
+        absent_deciders(write.transaction(), row.space_id, &decider_checks).await?
+    };
+    let latest_rows = GoalFindingRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .latest_by_wording(row.id)
+        .await?;
+    let mut latest_by_check: HashMap<Uuid, space_goal_finding::Model> = HashMap::new();
+    for existing in latest_rows {
+        latest_by_check
+            .entry(existing.check_id)
+            .and_modify(|current| {
+                if existing.number > current.number {
+                    *current = existing.clone();
+                }
+            })
+            .or_insert(existing);
+    }
+    Ok(FindingWriteContext {
+        person_id,
+        now,
+        independent: is_independent,
+        absent,
+        latest_by_check,
+    })
+}
+
+fn build_finding_row(
+    caller: &Caller,
+    row: &space_goal::Model,
+    context: &mut FindingWriteContext,
+    item: &ValidatedFinding<'_>,
+) -> (space_goal_finding::Model, String) {
+    let sets_state = match item.check.decider_person_id {
+        None => true,
+        Some(_) if caller.is_agent() => false,
+        Some(named) => {
+            Some(deciding(named, row.owner_person_id, &context.absent))
+                == stored_id(caller.person_id())
+        }
+    };
+    let (reading_value, reading_unit) = item.reading.clone().unzip();
+    let mut finding = space_goal_finding::Model {
+        id: primary_key(),
+        tenant_id: row.tenant_id,
+        goal_id: row.id,
+        check_id: item.check.check_id,
+        number: 0,
+        wording_version: item.check.wording_version,
+        person_id: context.person_id,
+        agent_id: caller.agent_id(),
+        independent: context.independent,
+        sets_state,
+        verdict: item.verdict.into(),
+        reading_value,
+        reading_unit,
+        evidence_link: item.evidence_link.clone(),
+        evidence_note: item.evidence_note.clone(),
+        state: NOT_CHECKED.into(),
+        state_finding_id: None,
+        failures: 0,
+        failing_since: None,
+        round_id: item.round_id,
+        created_at: context.now,
+    };
+    let last = context.latest_by_check.get(&finding.check_id).cloned();
+    finding.number = last.as_ref().map_or(0, |last| last.number) + 1;
+    let previous = last.filter(|last| last.wording_version == finding.wording_version);
+    advance(previous.as_ref(), &mut finding);
+    let before = previous.map_or_else(|| NOT_CHECKED.into(), |previous| previous.state);
+    context
+        .latest_by_check
+        .insert(finding.check_id, finding.clone());
+    (finding, before)
+}
+
+/// Validates, inserts and records findings in bulk; callers run `update_goal` once afterwards.
+pub(super) async fn record_findings(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (row, pursuer, operation): (
+        &space_goal::Model,
+        Option<&space_goal_pursuit::Model>,
+        WriteOperation,
+    ),
+    items: Vec<FindingInput<'_>>,
+) -> Result<Vec<space_goal_finding::Model>, (Option<usize>, GoalError)> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut validated = Vec::with_capacity(items.len());
+    for (idx, item) in items.into_iter().enumerate() {
+        validated.push(validate_finding(caller, row, item).map_err(|err| (Some(idx), err))?);
+    }
+    let mut context = load_write_context(write, caller, row, &validated)
+        .await
+        .map_err(|err| (None, err))?;
+    let mut findings = Vec::with_capacity(validated.len());
+    let mut befores = Vec::with_capacity(validated.len());
+    for item in &validated {
+        let (finding, before) = build_finding_row(caller, row, &mut context, item);
+        findings.push(finding);
+        befores.push(before);
+    }
+    GoalFindingRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert_many(
+            findings
+                .iter()
+                .cloned()
+                .map(IntoActiveModel::into_active_model)
+                .collect(),
+        )
+        .await
+        .map_err(|err| (None, err.into()))?;
+    for ((finding, item), before) in findings.iter().zip(&validated).zip(&befores) {
+        record(write, caller, row, (finding, item.check, before), operation);
+        if before != &finding.state
+            && let Some(pursuit) = pursuer.filter(|p| caller.agent_id() != Some(p.agent_id))
+        {
+            let arrival = NewArrival::check_flipped(
+                (pursuit.space_id, pursuit.agent_id),
+                finding.id,
+                finding.person_id,
+                finding.created_at,
+            );
+            write.queue_arrival(row.tenant_id, arrival);
+        }
+    }
+    Ok(findings)
 }
 
 /// Reads a recorded finding with its check as it stands, as a repeated write answers.
@@ -124,7 +335,7 @@ pub async fn goal_check_id(
         .await
 }
 
-async fn readable_goal(
+pub(super) async fn readable_goal(
     handle: OperationHandle<'_>,
     caller: &Caller,
     goal: &str,
@@ -184,25 +395,19 @@ async fn independent(write: &Write<'_>, caller: &Caller, goal: Uuid) -> Result<b
 }
 
 /// The current check a key or ID names, with its number.
-async fn find_check<'a>(
-    write: &Write<'_>,
+pub(super) fn check_by_reference<'a>(
     row: &space_goal::Model,
     draft: &'a Draft,
+    identities: &[space_goal_check::Model],
     reference: &str,
+    field: &'static str,
 ) -> Result<(i64, &'a space_goal_term_check::Model), GoalError> {
-    let identities = GoalCheckRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .for_goal(row.id)
-        .await?;
-    // The check is part of the address, so an unknown one is a missing record.
-    let index = check_index(row, draft, &identities, reference, "check")
-        .map_err(|_| GoalError::NotFound)?;
+    let index = check_index(row, draft, identities, reference, field)?;
     let check = &draft.checks[index];
     let number = identities
         .iter()
         .find(|identity| identity.id == check.check_id)
-        .ok_or(GoalError::NotFound)?
+        .ok_or_else(|| invalid(field, format!("{} has no {reference}.", goal_key(row))))?
         .number;
     Ok((number, check))
 }
@@ -332,81 +537,6 @@ fn evidence(
     Ok((link, note))
 }
 
-/// Whether the author's finding on this check counts toward its state.
-async fn sets_state(
-    tx: &DatabaseTransaction,
-    caller: &Caller,
-    row: &space_goal::Model,
-    check: &space_goal_term_check::Model,
-) -> Result<bool, GoalError> {
-    let Some(named) = check.decider_person_id else {
-        return Ok(true);
-    };
-    if caller.is_agent() {
-        return Ok(false);
-    }
-    // No member lock: it would turn the lock order around after the goal lock.
-    let absent = absent_deciders(tx, row.space_id, from_ref(check)).await?;
-    Ok(Some(deciding(named, row.owner_person_id, &absent)) == stored_id(caller.person_id()))
-}
-
-/// The finding as input gives it, before its number and state.
-async fn new_finding(
-    write: &Write<'_>,
-    caller: &Caller,
-    row: &space_goal::Model,
-    (number, check): (i64, &space_goal_term_check::Model),
-    input: NewFinding,
-) -> Result<space_goal_finding::Model, GoalError> {
-    let (verdict, reading) = judge(number, check, input.verdict, input.reading)?;
-    let (evidence_link, evidence_note) = evidence(caller, input.evidence, input.note)?;
-    let (reading_value, reading_unit) = reading.unzip();
-    Ok(space_goal_finding::Model {
-        id: primary_key(),
-        tenant_id: row.tenant_id,
-        goal_id: row.id,
-        check_id: check.check_id,
-        number: 0,
-        wording_version: check.wording_version,
-        person_id: require_stored_id(caller.person_id())?,
-        agent_id: caller.agent_id(),
-        independent: independent(write, caller, row.id).await?,
-        sets_state: sets_state(write.transaction(), caller, row, check).await?,
-        verdict: verdict.into(),
-        reading_value,
-        reading_unit,
-        evidence_link,
-        evidence_note,
-        state: NOT_CHECKED.into(),
-        state_finding_id: None,
-        failures: 0,
-        failing_since: None,
-        created_at: health::now(write)?.fixed_offset(),
-    })
-}
-
-/// Numbers and stores the finding, returning the state its check had before.
-async fn insert_finding(
-    write: &Write<'_>,
-    mut finding: space_goal_finding::Model,
-) -> Result<(space_goal_finding::Model, String), GoalError> {
-    let repository = GoalFindingRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let last = repository
-        .latest_by_wording(finding.goal_id)
-        .await?
-        .into_iter()
-        .filter(|row| row.check_id == finding.check_id)
-        .max_by_key(|row| row.number);
-    finding.number = last.as_ref().map_or(0, |last| last.number) + 1;
-    let previous = last.filter(|last| last.wording_version == finding.wording_version);
-    advance(previous.as_ref(), &mut finding);
-    let before = previous.map_or_else(|| NOT_CHECKED.into(), |previous| previous.state);
-    let finding = repository.insert(finding.into_active_model()).await?;
-    Ok((finding, before))
-}
-
 fn record(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -416,6 +546,7 @@ fn record(
         &space_goal_term_check::Model,
         &str,
     ),
+    operation: WriteOperation,
 ) {
     let mut metadata = BTreeMap::from([
         ("check_id".into(), json!(finding.check_id)),
@@ -429,74 +560,217 @@ fn record(
     if let Some(value) = finding.reading_value {
         metadata.insert("reading_value".into(), json!(value));
     }
-    write.record_metadata(
-        WriteOperation::AddFinding,
+    write.record_kind_metadata(
+        operation,
+        FINDING_ADDED,
         &caller.tenant_id,
-        vec![object_refs("goal", row.id, Some(row.space_id))],
-        metadata,
+        (
+            vec![object_refs("goal", row.id, Some(row.space_id))],
+            metadata,
+        ),
     );
 }
 
 /// Renders a stored finding, its check and the sentence about it.
-async fn recorded(
+pub(super) async fn recorded(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     caller: &Caller,
     row: space_goal::Model,
     space: &AuthorizedSpace,
     finding: space_goal_finding::Model,
 ) -> Result<RecordedFinding, GoalError> {
-    let repository = GoalTermCheckRepository::builder().connection(tx).build();
-    let mut version = row.terms_version;
-    let mut checks = repository.at_version(row.id, version).await?;
-    // A repeat may follow the check's removal; it then reads as it was recorded.
-    if !checks
-        .iter()
-        .any(|check| check.check_id == finding.check_id)
-    {
-        version = finding.wording_version;
-        checks = repository.at_version(row.id, version).await?;
+    recorded_many((tx, state), caller, row, space, vec![finding])
+        .await?
+        .pop()
+        .ok_or(GoalError::NotFound)
+}
+
+/// Renders a batch of stored findings on one goal, loading shared check and name state once.
+pub(super) async fn recorded_many(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    row: space_goal::Model,
+    space: &AuthorizedSpace,
+    findings: Vec<space_goal_finding::Model>,
+) -> Result<Vec<RecordedFinding>, GoalError> {
+    if findings.is_empty() {
+        return Ok(Vec::new());
     }
-    checks.retain(|check| check.check_id == finding.check_id);
+    let selected = resolve_finding_checks(tx, &row, &findings).await?;
+    let unique_checks = unique_term_checks(&selected);
     let identities = GoalCheckRepository::builder()
         .connection(tx)
         .build()
         .for_goal(row.id)
         .await?;
-    let number = identities
-        .iter()
-        .find(|identity| identity.id == finding.check_id)
-        .ok_or(GoalError::NotFound)?
-        .number;
+    let numbers: HashMap<_, _> = identities.iter().map(|id| (id.id, id.number)).collect();
     let board = Board::load(
         (tx, state),
         &row,
         space,
-        (&checks, version),
-        from_ref(&finding),
+        (&unique_checks, row.terms_version),
+        &findings,
     )
     .await?;
+    let all_checks = [unique_checks.as_slice(), &board.worded].concat();
     let names = words::names(
         tx,
         &caller.tenant_id,
-        (from_ref(&row), board.findings().chain([&finding])),
+        (from_ref(&row), board.findings().chain(findings.iter())),
         &[],
-        &[checks.as_slice(), &board.worded].concat(),
+        &all_checks,
     )
     .await?;
-    let check = words::checks(&identities, &checks, &names, &board)?
-        .pop()
-        .ok_or(GoalError::NotFound)?;
-    let reason = claim_reason((tx, state), &row, &finding, (&board, &names)).await?;
-    Ok(RecordedFinding {
-        finding: board.finding(&finding, &names)?,
-        check,
-        say: say(&board, &names, &row, (number, &finding), reason)?,
+    let built = words::checks(&identities, &unique_checks, &names, &board)?;
+    let checks_by_key: HashMap<_, _> = unique_checks
+        .iter()
+        .zip(built)
+        .map(|(check, built)| ((check.check_id, check.version), built))
+        .collect();
+    let claims = load_claim_context((tx, state), &row, &findings, &board).await?;
+    findings
+        .into_iter()
+        .zip(selected)
+        .map(|(finding, term_check)| {
+            let number = *numbers.get(&finding.check_id).ok_or(GoalError::NotFound)?;
+            let check = checks_by_key
+                .get(&(finding.check_id, term_check.version))
+                .cloned()
+                .ok_or(GoalError::NotFound)?;
+            let reason = claim_reason(&claims, &row, &finding, (&board, &names))?;
+            Ok(RecordedFinding {
+                finding: board.finding(&finding, &names)?,
+                check,
+                say: say(&board, &names, &row, (number, &finding), reason)?,
+            })
+        })
+        .collect()
+}
+
+async fn resolve_finding_checks(
+    tx: &DatabaseTransaction,
+    row: &space_goal::Model,
+    findings: &[space_goal_finding::Model],
+) -> Result<Vec<space_goal_term_check::Model>, GoalError> {
+    let repository = GoalTermCheckRepository::builder().connection(tx).build();
+    let current = repository.at_version(row.id, row.terms_version).await?;
+    let mut missing: Vec<_> = findings
+        .iter()
+        .filter(|finding| {
+            !current
+                .iter()
+                .any(|check| check.check_id == finding.check_id)
+        })
+        .map(|finding| (row.id, finding.wording_version))
+        .collect();
+    missing.sort_unstable();
+    missing.dedup();
+    let archived = if missing.is_empty() {
+        Vec::new()
+    } else {
+        repository.for_versions(&missing).await?
+    };
+    findings
+        .iter()
+        .map(|finding| {
+            current
+                .iter()
+                .find(|check| check.check_id == finding.check_id)
+                .or_else(|| {
+                    archived.iter().find(|check| {
+                        check.check_id == finding.check_id
+                            && check.version == finding.wording_version
+                    })
+                })
+                .cloned()
+                .ok_or(GoalError::NotFound)
+        })
+        .collect()
+}
+
+fn unique_term_checks(
+    checks: &[space_goal_term_check::Model],
+) -> Vec<space_goal_term_check::Model> {
+    let mut seen = HashSet::new();
+    checks
+        .iter()
+        .filter(|check| seen.insert((check.check_id, check.version)))
+        .cloned()
+        .collect()
+}
+
+#[derive(Default)]
+struct ClaimContext {
+    verifiers: HashMap<Uuid, space_goal_verifier::Model>,
+    pursuits: Vec<space_goal_pursuit::Model>,
+    agents: HashMap<Uuid, GoalAgent>,
+}
+
+async fn load_claim_context(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    goal: &space_goal::Model,
+    findings: &[space_goal_finding::Model],
+    board: &Board,
+) -> Result<ClaimContext, GoalError> {
+    let mut pass_agents = Vec::new();
+    for finding in findings {
+        let pass_claim = !finding.independent
+            && finding.verdict != FAILED
+            && has_evidence(finding)
+            && board.worded(finding)?.kind != "judgment";
+        if let Some(agent) = finding.agent_id.filter(|_| pass_claim) {
+            pass_agents.push(agent);
+        }
+    }
+    if pass_agents.is_empty() {
+        return Ok(ClaimContext::default());
+    }
+    let verifiers: HashMap<_, _> = GoalVerifierRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(goal.id)
+        .await?
+        .into_iter()
+        .map(|row| (row.agent_id, row))
+        .collect();
+    let has_joined = findings.iter().any(|finding| {
+        finding.agent_id.is_some_and(|agent| {
+            pass_agents.contains(&agent)
+                && verifiers
+                    .get(&agent)
+                    .is_some_and(|row| row.created_at <= finding.created_at)
+        })
+    });
+    if !has_joined {
+        return Ok(ClaimContext {
+            verifiers,
+            ..ClaimContext::default()
+        });
+    }
+    let pursuits = GoalPursuitRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(goal.id)
+        .await?;
+    let shared_agents: Vec<_> = pursuits.iter().map(|pursuit| pursuit.agent_id).collect();
+    let tenant = goal.tenant_id.to_string();
+    let agents = named_agents(
+        (tx, state),
+        &tenant,
+        &[goal.space_id],
+        &unique_uuids(&shared_agents),
+    )
+    .await?;
+    Ok(ClaimContext {
+        verifiers,
+        pursuits,
+        agents,
     })
 }
 
 /// Why a verifying agent's pass is only a claim; the pursuing agent's needs no reason.
-async fn claim_reason(
-    (tx, state): (&DatabaseTransaction, &LibraryState),
+fn claim_reason(
+    claims: &ClaimContext,
     goal: &space_goal::Model,
     finding: &space_goal_finding::Model,
     (board, names): (&Board, &Names),
@@ -510,36 +784,34 @@ async fn claim_reason(
         return Ok(None);
     };
     // A verifier can't pursue, so a finding from before it joined was the pursuing agent's.
-    let joined = GoalVerifierRepository::builder()
-        .connection(tx)
-        .build()
-        .find(goal.id, agent)
-        .await?;
-    if joined.is_none_or(|row| row.created_at > finding.created_at) {
+    if claims
+        .verifiers
+        .get(&agent)
+        .is_none_or(|row| row.created_at > finding.created_at)
+    {
         return Ok(None);
     }
     let author = board.author(finding, names)?;
-    let pursuits = GoalPursuitRepository::builder()
-        .connection(tx)
-        .build()
-        .for_goal(goal.id)
-        .await?;
-    if pursuits.iter().any(|pursuit| pursuit.agent_id == agent) {
+    if claims
+        .pursuits
+        .iter()
+        .any(|pursuit| pursuit.agent_id == agent)
+    {
         return Ok(Some(format!(
             "{author} worked on {} earlier",
             goal_key(goal)
         )));
     }
-    let shared = pursuits
+    let shared = claims
+        .pursuits
         .iter()
         .filter(|pursuit| pursuit.sponsor_person_id == finding.person_id)
         .max_by_key(|pursuit| (pursuit.ended_at.is_none(), pursuit.started_at))
         .ok_or_else(|| anyhow::anyhow!("Missing the pursuit behind a claim"))?
         .agent_id;
-    let tenant = goal.tenant_id.to_string();
-    let pursuer = named_agents((tx, state), &tenant, &[goal.space_id], &[shared])
-        .await?
-        .remove(&shared)
+    let pursuer = claims
+        .agents
+        .get(&shared)
         .ok_or_else(|| anyhow::anyhow!("Missing pursuit agent"))?;
     Ok(Some(format!(
         "{} runs {author} and {}",

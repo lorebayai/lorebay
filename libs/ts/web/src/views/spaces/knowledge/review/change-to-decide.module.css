@@ -1,0 +1,28 @@
+.change {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.change :is(p, q, ul) {
+  margin: 0;
+}
+
+.context {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+/* Struck and underlined text says which side is which without a key. */
+.change header:has(> [data-variant="legend"]) {
+  display: none;
+}
+
+.details {
+  display: grid;
+  gap: var(--space-sm);
+  margin-inline: calc(-1 * var(--space-2xs));
+  padding: var(--space-2xs);
+}

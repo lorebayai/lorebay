@@ -54,6 +54,11 @@ pub const FINDING_ADDED: EventKind = EventKind {
     name: "finding.added",
     version: 1,
 };
+/// Records round.added.
+pub const ROUND_ADDED: EventKind = EventKind {
+    name: "round.added",
+    version: 1,
+};
 /// Records goal.verifier_joined.
 pub const GOAL_VERIFIER_JOINED: EventKind = EventKind {
     name: "goal.verifier_joined",
@@ -444,6 +449,7 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_PURSUIT_STARTED,
     GOAL_PURSUIT_RELEASED,
     FINDING_ADDED,
+    ROUND_ADDED,
     GOAL_VERIFIER_JOINED,
     GOAL_SET,
     GOAL_OWNER_CHANGED,
@@ -547,6 +553,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
+        WriteOperation::RecordStepUpOpener => "RecordStepUpOpener",
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
         WriteOperation::AddPin => "AddPin",
@@ -555,6 +562,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
         WriteOperation::DropGoal => "DropGoal",
         WriteOperation::AddFinding => "AddFinding",
+        WriteOperation::AddRound => "AddRound",
         WriteOperation::JoinGoal => "JoinGoal",
         WriteOperation::PursueGoal => "PursueGoal",
         WriteOperation::ReleaseGoal => "ReleaseGoal",
@@ -586,6 +594,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeSpaceLayout => "ChangeSpaceLayout",
         WriteOperation::ChangeSpaceTemplate => "ChangeSpaceTemplate",
         WriteOperation::RestoreSpaceLayout => "RestoreSpaceLayout",
+        WriteOperation::HideSetupCard => "HideSetupCard",
+        WriteOperation::DismissSetupCard => "DismissSetupCard",
         WriteOperation::ChangeTask => "ChangeTask",
         WriteOperation::ChangeTenant => "ChangeTenant",
         WriteOperation::ClaimTask => "ClaimTask",
@@ -600,6 +610,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::CreateSetupLink => "CreateSetupLink",
         WriteOperation::CreateConfirmLink => "CreateConfirmLink",
         WriteOperation::CreateSpace => "CreateSpace",
+        WriteOperation::CreateStepUp => "CreateStepUp",
         WriteOperation::CreateTask => "CreateTask",
         WriteOperation::CreateTenant => "CreateTenant",
         WriteOperation::DeclineAgent => "DeclineAgent",
@@ -687,11 +698,13 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
+        WriteOperation::RecordStepUpOpener => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
         WriteOperation::AddPin => Some(PIN_ADDED),
         WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
         WriteOperation::AddFinding => Some(FINDING_ADDED),
+        WriteOperation::AddRound => Some(ROUND_ADDED),
         WriteOperation::JoinGoal => Some(GOAL_VERIFIER_JOINED),
         WriteOperation::PursueGoal => Some(GOAL_PURSUIT_STARTED),
         WriteOperation::ReleaseGoal => Some(GOAL_PURSUIT_RELEASED),
@@ -730,7 +743,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::CreateKnowledgeEntry => Some(KNOWLEDGE_WRITTEN),
         WriteOperation::CreateSession
         | WriteOperation::CreateSetupLink
-        | WriteOperation::CreateConfirmLink => None,
+        | WriteOperation::CreateConfirmLink
+        | WriteOperation::CreateStepUp => None,
         WriteOperation::CreateSpace => Some(SPACE_CREATED),
         WriteOperation::CreateTask => Some(TASK_PLANNED),
         WriteOperation::CreateTenant => Some(TENANT_CREATED),
@@ -772,7 +786,9 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         | WriteOperation::RestoreHomeLayout
         | WriteOperation::ChangeSpaceLayout
         | WriteOperation::ChangeSpaceTemplate
-        | WriteOperation::RestoreSpaceLayout => None,
+        | WriteOperation::RestoreSpaceLayout
+        | WriteOperation::HideSetupCard
+        | WriteOperation::DismissSetupCard => None,
         WriteOperation::MarkUnusedAgentSignIn => None,
         WriteOperation::OkAgent => Some(AGENT_OK_GIVEN),
         WriteOperation::WithdrawPersonRequest | WriteOperation::WithdrawRequest => {
@@ -885,6 +901,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
         | WriteOperation::AddFinding
+        | WriteOperation::AddRound
         | WriteOperation::JoinGoal
         | WriteOperation::PursueGoal
         | WriteOperation::ReleaseGoal
@@ -895,6 +912,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeSpaceLayout
         | WriteOperation::ChangeSpaceTemplate
         | WriteOperation::RestoreSpaceLayout
+        | WriteOperation::HideSetupCard
+        | WriteOperation::DismissSetupCard
         | WriteOperation::AddComment
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
@@ -932,6 +951,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::CreateSetupLink
         | WriteOperation::CreateConfirmLink
         | WriteOperation::CreateSpace
+        | WriteOperation::CreateStepUp
         | WriteOperation::CreateTask
         | WriteOperation::CreateTenant
         | WriteOperation::DeclinePersonalContextProposal
@@ -982,6 +1002,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
+        | WriteOperation::RecordStepUpOpener
         | WriteOperation::RefuseAgentFile
         | WriteOperation::RegisterAgentFile
         | WriteOperation::RejectPersonRequest

@@ -24,7 +24,7 @@ import css from "./task-live-view.module.css";
 export interface ChapterBodyProps {
   chapter: TaskLiveChapter;
   childrenAtChapter: readonly TaskLiveChild[];
-  actor: (name: string) => RoadActor;
+  actor: (name: string, harness?: string) => RoadActor;
   open: (selection: TaskLiveSelection) => void;
   preview?: number;
 }
@@ -56,7 +56,7 @@ export function ChapterBody({
         {(more ? records : records.slice(0, limit)).map((record) => (
           <div key={`${record.id}:${String(record.revision)}`}>
             <DetailRequestRow
-              actor={actor(record.actor)}
+              actor={actor(record.actor, record.harness)}
               title={record.title}
               label={record.title}
               taskRecord={{
@@ -163,7 +163,7 @@ export function ChapterBody({
             {childrenAtChapter.map((child) => (
               <DetailRequestRow
                 key={child.id}
-                actor={actor(child.actor)}
+                actor={actor(child.actor, child.harness)}
                 title={child.title}
                 label={child.title}
                 taskRecord={{ meta: child.status }}

@@ -124,7 +124,7 @@ pub struct SpaceJoinPrompt {
     pub join_code: String,
     pub mcp_address: String,
     pub prompt: String,
-    /// The message a person pastes into Claude Code or Codex to install, sign in and join.
+    /// The message a person pastes into Claude Code, Codex or Antigravity to connect, sign in and join.
     pub connect_message: Option<String>,
     pub connect_step: Option<String>,
     pub connected_tool: Option<String>,
@@ -1886,6 +1886,7 @@ fn build_host_request_model(
         meanwhile: None,
         if_no_answer_text: None,
         decided_device: None,
+        decided_tool: None,
         decided_channel: None,
         resolution_decision: None,
         resolution_text: None,
@@ -2064,6 +2065,7 @@ fn join_request_model(
         meanwhile: None,
         if_no_answer_text: None,
         decided_device: None,
+        decided_tool: None,
         decided_channel: None,
         resolution_decision: None,
         resolution_text: None,

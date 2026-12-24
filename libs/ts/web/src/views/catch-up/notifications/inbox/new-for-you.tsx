@@ -1,37 +1,114 @@
+import { Button } from "@lorebay/ui/button";
 import { LoadMore } from "@lorebay/ui/load-more";
-import { useContext, useId } from "react";
-import { useTranslations } from "#translator";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
+import { useLocale, useTranslations } from "#translator";
 
 import { FrameWebBase } from "../../../../shell/app-frame";
+import { scrollContainer } from "../../../../shell/list-motion";
 import { allowedRouteHref } from "../../../../shell/route-navigation";
 import type { Activity } from "./activity";
 import { ActivityRow } from "./all";
 import css from "./all.module.css";
 import { type InboxViewProps, pagingStates } from "./inbox-model";
 
+const newest = 3;
+
 /** Finished results the reader hasn't opened; each row opens its task. */
 export function NewForYou({
   view,
   readPending,
   mark,
+  all,
+  onShowAll,
 }: {
   view: InboxViewProps;
   readPending: ReadonlySet<string>;
   mark: (item: Activity, read: boolean) => void;
+  /** Every loaded result shows, not only the newest. */
+  all: boolean;
+  onShowAll: () => void;
 }) {
   const base = useContext(FrameWebBase);
   const heading = useId();
+  const section = useRef<HTMLElement>(null);
+  // Replaced on each window change, even unchanged, so the rows are measured again.
+  const [fit, setFit] = useState({ crowded: false });
+  const list = useRef<HTMLUListElement>(null);
+  const locale = useLocale();
   const t = useTranslations();
-  const rows = view.newWork?.filter(({ id }) => view.unread.has(id));
+  const loaded = view.newWork ?? [];
+  const rows = loaded.filter(({ id }) => view.unread.has(id));
+  // Once paging ends every row is here, and the first page's total may be stale.
+  const unloaded =
+    view.newWorkOlder === "done"
+      ? 0
+      : (view.newWorkTotal ?? loaded.length) - loaded.length;
+  const total = rows.length + Math.max(0, unloaded);
   const more = view.newWorkOlder && view.newWorkOlder !== "done";
-  if (!rows?.length && !more) return null;
+  const folded = !all && total > newest;
+  const limit = fit.crowded && view.phone ? newest - 1 : newest;
+
+  useEffect(() => {
+    let width = window.innerWidth;
+    function changed() {
+      const screen = section.current && scrollContainer(section.current);
+      // Browser bars and keyboards change only the height, under a reader who may be scrolled.
+      if (window.innerWidth === width && screen?.scrollTop) return;
+      width = window.innerWidth;
+      setFit({ crowded: false });
+    }
+    window.addEventListener("resize", changed);
+    return () => {
+      window.removeEventListener("resize", changed);
+    };
+  }, []);
+
+  // On a short phone, or under long titles, three rows push what waits off the first screen.
+  useLayoutEffect(() => {
+    if (!view.phone || !folded || fit.crowded || !view.count) return;
+    const first =
+      section.current?.parentElement?.querySelector<HTMLElement>(
+        "[data-queue-row]",
+      );
+    const screen = first && scrollContainer(first);
+    if (!screen || screen.scrollTop) return;
+    const { top, height } = first.getBoundingClientRect();
+    const end = screen.getBoundingClientRect().top + screen.clientHeight;
+    if (top + height / 2 > end) setFit({ crowded: true });
+  }, [view.phone, view.count, view.status, folded, fit]);
+  if (!rows.length && !more) return null;
+
+  function showAll(keyboard: boolean) {
+    flushSync(onShowAll);
+    // The button leaves with the press; a keyboard reader goes on from the first row it opened.
+    if (keyboard)
+      list.current?.children[limit]
+        ?.querySelector<HTMLElement>("a, button")
+        ?.focus();
+  }
+
   return (
-    <section className={css.activityList} aria-labelledby={heading}>
+    <section
+      ref={section}
+      className={css.activityList}
+      aria-labelledby={heading}
+    >
       <h2 id={heading} className={css.day}>
-        {t("web.catchUp.newForYou")}
+        {t("web.catchUp.newForYou")}{" "}
+        <span className={css.dayTotal}>
+          {new Intl.NumberFormat([locale, "en"]).format(total)}
+        </span>
       </h2>
-      <ul className={css.activityRows}>
-        {rows?.map((item) => (
+      <ul ref={list} className={css.activityRows}>
+        {(folded ? rows.slice(0, limit) : rows).map((item) => (
           <ActivityRow
             key={item.id}
             item={item}
@@ -54,7 +131,20 @@ export function NewForYou({
           />
         ))}
       </ul>
-      {view.newWorkOlder && (
+      {folded && (
+        <div className={css.showAll}>
+          <Button
+            variant="secondary"
+            size="page-action"
+            onClick={(event) => {
+              showAll(event.detail === 0);
+            }}
+          >
+            {t("web.catchUp.showAllFinished", { count: total })}
+          </Button>
+        </div>
+      )}
+      {!folded && view.newWorkOlder && (
         <LoadMore
           state={pagingStates[view.newWorkOlder]}
           label={t("web.catchUp.moreFinished")}

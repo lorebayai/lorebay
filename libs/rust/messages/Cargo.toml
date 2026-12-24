@@ -15,9 +15,15 @@ fixture-locale = []
 untranslated = []
 
 [dependencies]
+chrono = { workspace = true }
 fluent-bundle = { workspace = true }
 fluent-syntax = { workspace = true }
+icu_datetime = { workspace = true }
+icu_decimal = { workspace = true }
+icu_list = { workspace = true }
 icu_locale = { workspace = true }
+jiff = { workspace = true }
+jiff-icu = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 typed-builder = { workspace = true }

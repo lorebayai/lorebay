@@ -1,16 +1,22 @@
 use super::request_decide::live_database_now;
 use std::collections::HashMap;
+use std::mem::take;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
+use lorebay_types::Secret;
+use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_waiting::SESSION_START_OPERATION;
 use super::space_access::check_active_person;
+use super::space_layout::ago;
 use super::stored::require_stored_id;
 use super::tasks::{namespace_task_items, namespace_task_spaces};
-use super::{NamespaceTaskSummary, TaskError, TaskReviewState, TaskState, TaskSummary};
+use super::{
+    NamespaceTaskSummary, SpacePart5, TaskClaim, TaskError, TaskReviewState, TaskState, TaskSummary,
+};
 use crate::repository::{
     AgentArrivalRepository, NamespaceTaskQuery, TaskRepository, TaskResultRepository, TaskSnapshot,
 };
@@ -28,10 +34,44 @@ pub struct AgentSessionTasks {
     pub text: String,
     pub tasks: Vec<NamespaceTaskSummary>,
     pub more: SessionStartMore,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_agent_tasks: Option<OtherAgentTasks>,
     /// The return and decline arrivals of the listed tasks, for a session start to record as named.
     #[serde(skip)]
     #[builder(default = Vec::new())]
     pub sent_back_arrivals: Vec<Uuid>,
+}
+
+/// The newest tasks the person's other agents hold open in one space, and how many more there are.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OtherAgentTasks {
+    pub items: Vec<OtherAgentTask>,
+    pub more: u64,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OtherAgentTask {
+    pub task_id: Secret<String>,
+    pub key: String,
+    pub title: String,
+    pub agent_id: Option<String>,
+    pub agent_name: Option<String>,
+    pub state: TaskState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claim: Option<TaskClaim>,
+    pub started_at: i64,
+    /// How long ago it started, such as "11 minutes ago".
+    pub started: String,
+}
+
+/// The list as read: each task with its line, and the space the heading names.
+struct UnfittedOtherTasks {
+    space_name: String,
+    items: Vec<(OtherAgentTask, String)>,
+    more: u64,
 }
 
 /// Reads the agent's held working and waiting tasks, and those returned or declined that no
@@ -47,7 +87,7 @@ pub async fn read_agent_session_start_tasks(
             CallTarget::None,
             async |handle| {
                 let db_now = live_database_now(handle.transaction()).await?;
-                read_agent_session_start_tasks_unlocked(state, handle, caller, db_now).await
+                read_agent_session_start_tasks_unlocked(state, handle, caller, (db_now, None)).await
             },
         )
         .await
@@ -57,7 +97,7 @@ pub(super) async fn read_agent_session_start_tasks_in(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    db_now: DateTime<Utc>,
+    (db_now, others_in): (DateTime<Utc>, Option<Uuid>),
 ) -> Result<AgentSessionTasks, TaskError> {
     let call = CallContext {
         caller,
@@ -72,14 +112,14 @@ pub(super) async fn read_agent_session_start_tasks_in(
         .allow_call(handle.transaction(), &call)
         .await?
         .map_err(TaskError::from)?;
-    read_agent_session_start_tasks_unlocked(state, handle, caller, db_now).await
+    read_agent_session_start_tasks_unlocked(state, handle, caller, (db_now, others_in)).await
 }
 
 async fn read_agent_session_start_tasks_unlocked(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    db_now: DateTime<Utc>,
+    (db_now, others_in): (DateTime<Utc>, Option<Uuid>),
 ) -> Result<AgentSessionTasks, TaskError> {
     check_active_person(handle, caller).await?;
     let agent_id = require_stored_id(caller.agent()?)?;
@@ -100,7 +140,7 @@ async fn read_agent_session_start_tasks_unlocked(
         &query,
         &spaces,
         db_now,
-        state.settings().task_timers.claim_lease,
+        state.settings().core.task_timers.claim_lease,
     )
     .await?;
     let repository = TaskRepository::builder()
@@ -108,14 +148,6 @@ async fn read_agent_session_start_tasks_unlocked(
         .snapshot(Some(snapshot))
         .build();
     let total = repository.count_namespace(&query, &spaces).await?;
-    if total == 0 {
-        return Ok(AgentSessionTasks {
-            text: String::new(),
-            tasks: Vec::new(),
-            more: SessionStartMore { tasks: 0 },
-            sent_back_arrivals: Vec::new(),
-        });
-    }
     let records = repository
         .list_namespace(&query, &spaces, None, SESSION_START_TASKS_CANDIDATE_LIMIT)
         .await?;
@@ -127,22 +159,164 @@ async fn read_agent_session_start_tasks_unlocked(
         handle,
         (state, caller),
         records,
-        (now, db_now, &state.settings().task_timers),
+        (now, db_now, &state.settings().core.task_timers),
     )
     .await?;
-    Ok(pack_sent_back(items, &listed, total))
+    let others = match others_in {
+        Some(space) => read_other_agent_tasks((state, handle), caller, (space, db_now)).await?,
+        None => None,
+    };
+    Ok(pack_sent_back(items, &listed, (total, others)))
+}
+
+/// Adds what the person's other agents hold in a space to what an agent reads on switching to it.
+pub(super) async fn add_other_agent_tasks(
+    (state, handle): (&LibraryState, OperationHandle<'_>),
+    caller: &Caller,
+    (part5, space): (&mut SpacePart5, Uuid),
+) -> Result<(), TaskError> {
+    let db_now = live_database_now(handle.transaction()).await?;
+    let others = read_other_agent_tasks((state, handle), caller, (space, db_now)).await?;
+    if let Some(others) = others {
+        let (others, text, _) = fit_other_agent_tasks(others);
+        part5.text = Secret::from(format!("{}\n\n{text}", part5.text.expose()));
+        part5.other_agent_tasks = Some(others);
+    }
+    Ok(())
+}
+
+async fn read_other_agent_tasks(
+    (state, handle): (&LibraryState, OperationHandle<'_>),
+    caller: &Caller,
+    (space, db_now): (Uuid, DateTime<Utc>),
+) -> Result<Option<UnfittedOtherTasks>, TaskError> {
+    let agent_id = require_stored_id(caller.agent()?)?;
+    let query = NamespaceTaskQuery::builder()
+        .tenant_id(caller.tenant_id.as_str())
+        .person_id(caller.person_id())
+        .agent_id(Some(agent_id))
+        .build();
+    let spaces =
+        namespace_task_spaces(state, handle, caller, SESSION_START_OPERATION, &query).await?;
+    if !spaces.contains(&space) {
+        return Ok(None);
+    }
+    let lease = state.settings().core.task_timers.claim_lease;
+    let snapshot =
+        TaskSnapshot::for_namespace(handle.transaction(), &query, &[space], db_now, lease).await?;
+    let limit = state.settings().core.other_agent_tasks_named.get();
+    let (records, total) = TaskRepository::builder()
+        .connection(handle.transaction())
+        .snapshot(Some(snapshot))
+        .build()
+        .held_by_others(&query, (space, agent_id), limit as u64)
+        .await?;
+    let started: Vec<_> = records.iter().map(|row| row.started_at).collect();
+    let now = state.now_millis()?;
+    let timers = &state.settings().core.task_timers;
+    let summaries =
+        namespace_task_items(handle, (state, caller), records, (now, db_now, timers)).await?;
+    let Some(space_name) = summaries.first().map(|item| item.space.name.clone()) else {
+        return Ok(None);
+    };
+    let items: Vec<_> = summaries
+        .into_iter()
+        .zip(started)
+        .filter_map(|(item, started)| Some(other_agent_task(item.summary, started?, now)))
+        .collect();
+    Ok(Some(UnfittedOtherTasks {
+        more: total.saturating_sub(items.len() as u64),
+        items,
+        space_name,
+    }))
+}
+
+fn other_agent_task(
+    summary: TaskSummary,
+    started: DateTimeWithTimeZone,
+    now: i64,
+) -> (OtherAgentTask, String) {
+    let started_at = started.timestamp_millis();
+    let started = ago(TimeDelta::milliseconds(now - started_at));
+    let line = format!(
+        "{} · {} · {} · {} · started {started}",
+        summary.key,
+        summary.title,
+        summary.holder.as_deref().unwrap_or_default(),
+        task_status_words(&summary),
+    );
+    let task = OtherAgentTask {
+        task_id: summary.task_id,
+        key: summary.key,
+        title: summary.title,
+        agent_id: summary.holder_id,
+        agent_name: summary.holder,
+        state: summary.state,
+        claim: summary.claim,
+        started_at,
+        started,
+    };
+    (task, line)
+}
+
+/// Words the list, counting what doesn't fit its share of the part with what the limit left out.
+/// Also returns the bytes the plugin draws it in.
+fn fit_other_agent_tasks(list: UnfittedOtherTasks) -> (OtherAgentTasks, String, usize) {
+    let total = list.more + list.items.len() as u64;
+    let mut lines = vec![format!(
+        "Your person's other agents in {}:",
+        list.space_name
+    )];
+    let mut bytes = lines[0].len();
+    let closing_room = format!("\nand {total} more").len();
+    let mut items = Vec::new();
+    for (item, line) in list.items {
+        let with_item = bytes + "\n".len() + plugin_line_bytes(&line, &item.task_id);
+        if with_item + closing_room >= OTHER_AGENT_TASKS_TEXT_LIMIT {
+            break;
+        }
+        bytes = with_item;
+        lines.push(line);
+        items.push(item);
+    }
+    let more = total - items.len() as u64;
+    if more > 0 {
+        let closing = format!("and {more} more");
+        bytes += "\n".len() + closing.len();
+        lines.push(closing);
+    }
+    (OtherAgentTasks { items, more }, lines.join("\n"), bytes)
+}
+
+/// The plugin adds the ID to each line, then cuts the list at its limit in UTF-8 bytes.
+fn plugin_line_bytes(line: &str, task_id: &Secret<String>) -> usize {
+    line.len() + " (task_id: )".len() + task_id.expose().len()
 }
 
 /// Labels the sent-back tasks, packs the list and keeps the arrivals of the tasks it lists.
 fn pack_sent_back(
     mut items: Vec<NamespaceTaskSummary>,
     listed: &[Option<&SentBack>],
-    total: u64,
+    (total, others): (u64, Option<UnfittedOtherTasks>),
 ) -> AgentSessionTasks {
     for (item, sent) in items.iter_mut().zip(listed) {
         item.summary.review = sent.map(|sent| sent.review);
     }
-    let mut part = pack_session_start_tasks(items, total);
+    // The other agents' list keeps its room, so a full list of the agent's own never hides it.
+    let others = others.map(fit_other_agent_tasks);
+    let taken = others
+        .as_ref()
+        .map_or(0, |(_, _, bytes)| bytes + "\n".len());
+    let mut part = pack_session_start_tasks(items, total, SESSION_START_TASKS_TEXT_LIMIT - taken);
+    if let Some((others, text, _)) = others {
+        let own = take(&mut part.text);
+        part.text = if own.is_empty() {
+            text
+        } else {
+            format!("{own}\n{text}")
+        };
+        part.other_agent_tasks = Some(others);
+    }
     part.sent_back_arrivals = listed
         .iter()
         .take(part.tasks.len())
@@ -201,10 +375,16 @@ async fn read_sent_back(
 }
 
 const SESSION_START_TASKS_TEXT_LIMIT: usize = 2000;
+// Half the part at most, so long titles there never push out the agent's own tasks.
+const OTHER_AGENT_TASKS_TEXT_LIMIT: usize = SESSION_START_TASKS_TEXT_LIMIT / 2;
 // Shortest task line exceeds 20 bytes, so 200 candidates always fills < 2,000.
 const SESSION_START_TASKS_CANDIDATE_LIMIT: u64 = 200;
 
-fn pack_session_start_tasks(items: Vec<NamespaceTaskSummary>, total: u64) -> AgentSessionTasks {
+fn pack_session_start_tasks(
+    items: Vec<NamespaceTaskSummary>,
+    total: u64,
+    limit: usize,
+) -> AgentSessionTasks {
     let mut lines = Vec::new();
     let mut tasks = Vec::new();
     let mut more = total;
@@ -214,11 +394,9 @@ fn pack_session_start_tasks(items: Vec<NamespaceTaskSummary>, total: u64) -> Age
             break;
         };
         let line = task_line(&item);
-        // The plugin adds the ID to each line, then cuts the list at this limit in UTF-8 bytes.
-        let id = item.summary.task_id.expose();
-        shown_bytes += line.len() + " (task_id: )".len() + id.len() + "\n".len();
+        shown_bytes += plugin_line_bytes(&line, &item.summary.task_id) + "\n".len();
         let closing = more_tasks_line(remaining).map_or(0, |closing| closing.len());
-        if shown_bytes + closing >= SESSION_START_TASKS_TEXT_LIMIT {
+        if shown_bytes + closing >= limit {
             break;
         }
         lines.push(line);
@@ -232,6 +410,7 @@ fn pack_session_start_tasks(items: Vec<NamespaceTaskSummary>, total: u64) -> Age
         text: lines.join("\n"),
         tasks,
         more: SessionStartMore { tasks: more },
+        other_agent_tasks: None,
         sent_back_arrivals: Vec::new(),
     }
 }

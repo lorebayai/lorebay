@@ -44,11 +44,18 @@ accept, above its actions.
   Each tested item names who checked it, then what the task's agent says, with
   the agent's evidence. A failed item says who reported the failure, with their
   note and evidence, before the agent's.
-- A Knowledge change starts open and shows its difference as marked text. The
-  entry and its folder after approval sit in Preview as approved, which starts
-  closed. A difference too large to show gives its size and the most one read
-  shows, then the version in force and the preview, each open and whole.
-  A new entry names the entries like it, or says “None stated”.
+- A Knowledge change shows why, what approving does besides changing the
+  text, and the text. A new entry also shows its summary and reads as plain
+  text, a change marks what it removes and adds and folds its unchanged parts,
+  and a Rule change is shown whole. Details, closed at first, holds the key and
+  path, the version the change was written for, similar entries or “None
+  stated”, and the preview as approved. A difference too large to show gives
+  its size, the most one read shows, the new text and, open under it, the
+  version in force.
+- One Knowledge change doesn't repeat the space, title, asker or why the pane
+  already gives. Several each fold under their title, with their own actions.
+  A long change keeps its actions in reach: at the foot of the pane, or of the
+  screen on a phone.
 - A goal's terms are all in view. The owner's words are quoted with their
   author, and each part an agent inferred has a dotted underline and the tag
   “inferred”. A goal without a budget says “No budget”.
@@ -103,16 +110,23 @@ Stories in Storybook
 ## New for you
 
 The tab opens with New for you: the finished results the reader hasn't
-opened, newest first, each task once, in the All tab's row form. A row opens
-its task and leaves once opened. A result whose review waits on the reader
-stays with what waits instead. With nothing new there is no heading. Load more
-finished tasks, under the rows, adds the next page while there is one. Mark as
-read on a row reads every result of its task.
+opened, newest first, each task once, in the All tab's row form. The heading
+says how many there are. It shows the newest three; with more, "Show all N",
+under them, opens the rest in place, and they stay open until the page is
+loaded again. With more than three, a phone shows two where a third would
+leave the first waiting item off the first screen. A row opens its task and
+leaves once opened. A result whose review waits on the reader stays with what
+waits instead. With nothing new there is no heading. With the rest open, Load
+more finished tasks, under the rows, adds the next page while there is one.
+Mark as read on a row reads every result of its task.
 
 Stories in Storybook
 
 - New for you
 - New for you on a phone
+- New for you with 30 results
+- New for you with 30 results on a phone
+- New for you, then show all
 
 ## Connect your AI
 

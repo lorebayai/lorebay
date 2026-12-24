@@ -3,7 +3,7 @@ import { Button } from "@lorebay/ui/button";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import { Notice } from "@lorebay/ui/notice";
 import type { ReactNode } from "react";
-import { OfflineRetry } from "./offline-retry";
+import { OfflineRetry, OfflineWords } from "./offline-retry";
 import css from "./state-view.module.css";
 
 export function PageListState({
@@ -50,11 +50,10 @@ export function OfflineNotice({
   onRetry?: () => void;
   children?: ReactNode;
 }) {
-  const t = useTranslations();
   return (
     <div className={css.offline}>
       <Notice tone="warning" role="status">
-        {children ?? t("web.shell.stateView.offline")}
+        {children ?? <OfflineWords />}
       </Notice>
       <OfflineRetry onRetry={onRetry} />
     </div>

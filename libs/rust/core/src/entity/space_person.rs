@@ -48,6 +48,8 @@ pub enum Relation {
     SpaceGoalFinding,
     #[sea_orm(has_many = "super::space_goal_pursuit::Entity")]
     SpaceGoalPursuit,
+    #[sea_orm(has_many = "super::space_goal_round::Entity")]
+    SpaceGoalRound,
     #[sea_orm(has_many = "super::space_goal_term_check::Entity")]
     SpaceGoalTermCheck,
     #[sea_orm(has_many = "super::space_goal_terms::Entity")]
@@ -60,6 +62,8 @@ pub enum Relation {
     SpaceKnowledgeVersion,
     #[sea_orm(has_many = "super::space_personal_context_proposal::Entity")]
     SpacePersonalContextProposal,
+    #[sea_orm(has_many = "super::space_request_opener::Entity")]
+    SpaceRequestOpener,
     #[sea_orm(has_many = "super::space_request_rotation::Entity")]
     SpaceRequestRotation,
     #[sea_orm(has_many = "super::space_task_result::Entity")]
@@ -120,6 +124,12 @@ impl Related<super::space_goal_pursuit::Entity> for Entity {
     }
 }
 
+impl Related<super::space_goal_round::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalRound.def()
+    }
+}
+
 impl Related<super::space_goal_term_check::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalTermCheck.def()
@@ -153,6 +163,12 @@ impl Related<super::space_knowledge_version::Entity> for Entity {
 impl Related<super::space_personal_context_proposal::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpacePersonalContextProposal.def()
+    }
+}
+
+impl Related<super::space_request_opener::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceRequestOpener.def()
     }
 }
 

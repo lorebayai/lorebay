@@ -18,10 +18,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, RecordingAccountStore, TestDatabase, aligned_now, approved_device_code,
-    assert_verifies_without_waiting, auth_json, auth_request_with_headers, before_next_hour,
-    past_org_id, pending_device_code, response_json, token, token_sid, token_sub, verify_token,
-    wait_for_events, with_database,
+    AuthHarness, RecordingAccountStore, TestDatabase, aligned_now, answer_after,
+    approved_device_code, assert_verifies_without_waiting, auth_json, auth_request_with_headers,
+    before_next_hour, past_org_id, pending_device_code, response_json, token, token_sid, token_sub,
+    verify_token, wait_for_events, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -109,6 +109,70 @@ async fn end_others_refuses_first_use_of_hosted_session_before_cutoff() -> Resul
             StatusCode::UNAUTHORIZED,
         )
         .await?;
+        assert_eq!(refused["code"], "session.ended");
+        account.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn end_others_answers_after_next_second_starts_when_sign_in_is_hosted() -> Result<()> {
+    with_database(async |db| {
+        let account = org_free_account(db).await?;
+        let harness = &account.harness;
+        let auth = &harness.state;
+        let next_second = aligned_now()? + Duration::from_secs(1);
+        harness.clock.set(next_second - Duration::from_millis(1));
+        let current = hosted_token(&account, 0).await?;
+        let other = hosted_token(&account, 0).await?;
+        register_browser(auth, current.expose()).await?;
+        register_browser(auth, other.expose()).await?;
+
+        let ending = auth_json(
+            auth,
+            (Method::DELETE, "/me/sessions/others"),
+            Value::Null,
+            Some(current.expose()),
+            StatusCode::OK,
+        );
+        let event = (auth.database.connection(), "account.signed_out_elsewhere");
+        answer_after(ending, event, || harness.clock.set(next_second)).await?;
+
+        let again = hosted_token(&account, 0).await?;
+        register_browser(auth, again.expose()).await?;
+        account.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn recovery_refuses_first_use_of_hosted_sign_in_from_same_second() -> Result<()> {
+    with_database(async |db| {
+        let account = org_free_account(db).await?;
+        let harness = &account.harness;
+        let auth = &harness.state;
+        harness
+            .clock
+            .set(aligned_now()? + Duration::from_millis(500));
+        let recorded = hosted_token(&account, 0).await?;
+        let unused = hosted_token(&account, 0).await?;
+        register_browser(auth, recorded.expose()).await?;
+        let verified = verify_token(&harness.parts, recorded.expose()).await?;
+        let id = Uuid::parse_str(&verified.context("verified")?.account)?;
+        let cutoff = harness.clock.now().into();
+        AccountInbound::new(auth.clone())
+            .delete_account_sessions(id, None, SessionsEnd::PasswordRecovered, cutoff)
+            .await?;
+
+        let refused = auth_json(
+            auth,
+            (Method::POST, "/me/sessions"),
+            json!({"method":"hosted"}),
+            Some(unused.expose()),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+
         assert_eq!(refused["code"], "session.ended");
         account.guard.finish().await
     })

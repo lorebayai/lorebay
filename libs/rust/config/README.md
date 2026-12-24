@@ -7,8 +7,9 @@ and every unknown key path (top-level or nested). Variables use
 `<PREFIX>__<SECTION>__<FIELD>`. Callers pass `Loaded.unknown` to `Checks::new`,
 check each section through `Group`, and call `Checks::finish` to return
 `SectionsError::Problems`. `comma_list` reads lists from a JSON array or a
-comma-separated string. Errors use `SectionsError`, and fallback notices use
-`ConfigDiagnostic` and `DiagnosticLevel`.
+comma-separated string. `Group::duration` and `Group::size` check text such as
+`15m` or `8MiB`, held as `DurationText` and `SizeText`; `Checks::finish` returns
+the numbers the configuration sets. Errors use `SectionsError`.
 Call `process_environment(prefix)` to populate `SectionSources::environment`.
 
 ## Usage

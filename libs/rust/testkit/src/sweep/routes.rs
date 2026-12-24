@@ -43,6 +43,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/checks/{check}/findings",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/rounds",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     (
@@ -89,6 +93,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "PATCH",
         "/v1/namespaces/{namespace}/spaces/{space}/template",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/setup-card/hide",
     ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
@@ -293,6 +301,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     ("POST", "/v1/namespaces/{namespace}/people"),
     ("POST", "/v1/namespaces/{namespace}/sign-ins"),
+    ("POST", "/v1/namespaces/{namespace}/step-ups"),
     ("POST", "/v1/namespaces/{namespace}/spaces"),
     (
         "POST",
@@ -706,20 +715,13 @@ pub async fn namespace_routes(
 ) -> Result<()> {
     let before = target.snapshot(server).await?;
     let discovery = discovery(server).await?;
-    let released = |name| {
-        discovery["surfaces"]
-            .as_array()
-            .is_some_and(|surfaces| surfaces.iter().any(|surface| surface == name))
+    let surfaces = discovery["surfaces"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let flags = SweepSurfaces {
+        setup_links: server.host.setup_links(),
+        surfaces,
     };
-    let config = (
-        server.host.setup_links(),
-        released("inbox"),
-        released("feed"),
-        released("seen_state"),
-        released("home"),
-        released("figures"),
-        released("overview"),
-    );
     for (method, template) in NAMESPACE_ROUTES {
         let mut path = target.path(template)?;
         if *method == "GET" && template.ends_with("/exports") {
@@ -749,7 +751,7 @@ pub async fn namespace_routes(
                 target,
                 (&method, template, base == &server.public_api),
                 outsider.kind,
-                config,
+                flags,
             )
             .await
             .with_context(|| format!("{} {path} on {base}", method))?;
@@ -798,6 +800,10 @@ pub(super) fn finding_body() -> Value {
     json!({"verdict":"pass", "evidence":"https://example.com/sweep", "wording_version":1})
 }
 
+pub(super) fn round_body() -> Value {
+    json!({"headline":"foreign round"})
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one body per swept route keeps every payload explicit"
@@ -842,6 +848,8 @@ fn namespace_payload(
         request.json(&json!({"page":"overview","revision":0}))
     } else if template.ends_with("/{space}/template") {
         request.json(&json!({"template":"balanced","revision":0}))
+    } else if template.ends_with("/{space}/setup-card/hide") {
+        request.json(&json!({}))
     } else if template.ends_with("/home/template") {
         request.json(&json!({"template":"balanced"}))
     } else if template.ends_with("/home/opens") {
@@ -860,6 +868,8 @@ fn namespace_payload(
         request.json(&json!({"reason":"foreign release"}))
     } else if template.ends_with("/findings") {
         request.json(&finding_body())
+    } else if template.ends_with("/rounds") {
+        request.json(&round_body())
     } else if *method == Method::POST && template.ends_with("/goals") {
         request.json(&goal_body())
     } else if *method == Method::POST && template.ends_with("/pins") {
@@ -1092,12 +1102,24 @@ async fn provision_files(
     Ok((file, store))
 }
 
+#[derive(Clone, Copy)]
+struct SweepSurfaces<'a> {
+    setup_links: SetupLinks,
+    surfaces: &'a [Value],
+}
+
+impl SweepSurfaces<'_> {
+    fn has(self, name: &str) -> bool {
+        self.surfaces.iter().any(|surface| surface == name)
+    }
+}
+
 async fn namespace_response(
     response: Response,
     target: &Target,
     route: (&Method, &str, bool),
     kind: AuthKind,
-    config: (SetupLinks, bool, bool, bool, bool, bool, bool),
+    config: SweepSurfaces<'_>,
 ) -> Result<()> {
     if let Some((status, code)) = namespace_problem(target, route, kind, config) {
         problem(response, status, code).await?;
@@ -1107,39 +1129,33 @@ async fn namespace_response(
 }
 
 /// The release flag of a Display state route, which only a browser session calls.
-fn display_state_released(
-    template: &str,
-    (seen, home, overview): (bool, bool, bool),
-) -> Option<bool> {
+fn display_state_released(template: &str, config: SweepSurfaces<'_>) -> Option<bool> {
     if template.contains("/home/") {
-        return Some(home);
+        return Some(config.has("home"));
     }
-    if template.contains("/{space}/layout") || template.ends_with("/{space}/template") {
-        return Some(overview);
+    if template.contains("/{space}/layout")
+        || template.ends_with("/{space}/template")
+        || template.ends_with("/{space}/setup-card/hide")
+    {
+        return Some(config.has("overview"));
     }
-    (template.ends_with("/since-you-looked") || template.ends_with("/mark-seen")).then_some(seen)
+    (template.ends_with("/since-you-looked") || template.ends_with("/mark-seen"))
+        .then_some(config.has("seen_state"))
 }
 
 /// Whether the route's surface is one this server hasn't released.
-fn switched_off(template: &str, (inbox, feed, figures): (bool, bool, bool)) -> bool {
-    !feed && template.ends_with("/feed")
-        || !figures && template.ends_with("/figures/{figure}")
-        || !inbox && template.starts_with("/v1/namespaces/{namespace}/inbox")
+fn switched_off(template: &str, config: SweepSurfaces<'_>) -> bool {
+    !config.has("feed") && template.ends_with("/feed")
+        || !config.has("figures") && template.ends_with("/figures/{figure}")
+        || !config.has("inbox") && template.starts_with("/v1/namespaces/{namespace}/inbox")
+        || !config.has("step_up") && template.ends_with("/step-ups")
 }
 
 fn namespace_problem(
     target: &Target,
     (method, template, public): (&Method, &str, bool),
     kind: AuthKind,
-    (
-        setup_links,
-        inbox_released,
-        feed_released,
-        seen_released,
-        home_released,
-        figures_released,
-        overview_released,
-    ): (SetupLinks, bool, bool, bool, bool, bool, bool),
+    config: SweepSurfaces<'_>,
 ) -> Option<(StatusCode, &'static str)> {
     if template.ends_with("/sign-ins/current/claim-renewals") {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
@@ -1167,8 +1183,7 @@ fn namespace_problem(
     if public && (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read")) {
         return Some((StatusCode::NOT_FOUND, "not_found.generic"));
     }
-    let flags = (seen_released, home_released, overview_released);
-    if let Some(released) = display_state_released(template, flags) {
+    if let Some(released) = display_state_released(template, config) {
         return match (public, released, kind) {
             (true, _, _) => Some((StatusCode::NOT_FOUND, "not_found.generic")),
             (_, false, _) => Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")),
@@ -1179,8 +1194,11 @@ fn namespace_problem(
     if public && kind == AuthKind::BrowserSession {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
     }
-    if switched_off(template, (inbox_released, feed_released, figures_released)) {
+    if switched_off(template, config) {
         return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));
+    }
+    if template.ends_with("/step-ups") && kind != AuthKind::BrowserSession {
+        return Some((StatusCode::FORBIDDEN, "caller.browser_only"));
     }
     if (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read"))
         && kind == AuthKind::CliDevice
@@ -1194,7 +1212,7 @@ fn namespace_problem(
             // A stranger learns nothing of a person's own org, whatever the Host offers.
             (StatusCode::NOT_FOUND, "not_found.generic")
         } else {
-            setup_links.refusal()
+            config.setup_links.refusal()
         });
     }
     None

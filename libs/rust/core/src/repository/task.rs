@@ -555,6 +555,16 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(rows)
     }
 
+    pub async fn child_ids(&self, parent: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::ParentId.eq(parent))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     async fn open_under_goal_with(
         &self,
         goal_id: Uuid,
@@ -596,14 +606,19 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn by_random_ids(&self, space: &str, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
+        let ids = super::unique_uuids(ids);
+        let space = stored_id(space);
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(RESULT_BATCH) {
+            rows.extend(
+                self.query()
+                    .filter(Column::SpaceId.eq(space))
+                    .filter(Column::RandomId.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
         }
-        self.query()
-            .filter(Column::SpaceId.eq(stored_id(space)))
-            .filter(Column::RandomId.is_in(ids.iter().copied()))
-            .all(self.connection)
-            .await
+        Ok(rows)
     }
 
     pub async fn by_random_id(&self, task_id: &str) -> Result<Option<Model>, DbErr> {
@@ -622,14 +637,21 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn by_numbers(&self, space_id: &str, numbers: &[i64]) -> Result<Vec<Model>, DbErr> {
-        if numbers.is_empty() {
-            return Ok(Vec::new());
+        let mut numbers = numbers.to_vec();
+        numbers.sort_unstable();
+        numbers.dedup();
+        let space = stored_id(space_id);
+        let mut rows = Vec::new();
+        for chunk in numbers.chunks(RESULT_BATCH) {
+            rows.extend(
+                self.query()
+                    .filter(Column::SpaceId.eq(space))
+                    .filter(Column::Number.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
         }
-        self.query()
-            .filter(Column::SpaceId.eq(stored_id(space_id)))
-            .filter(Column::Number.is_in(numbers.iter().copied()))
-            .all(self.connection)
-            .await
+        Ok(rows)
     }
 
     pub async fn namespace_spaces(
@@ -681,6 +703,26 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             rows.truncate(limit as usize);
         }
         Ok(rows)
+    }
+
+    /// The query's newest-started tasks in the space that another agent holds, and their count.
+    pub async fn held_by_others(
+        &self,
+        query: &NamespaceTaskQuery<'_>,
+        (space, agent): (Uuid, Uuid),
+        limit: u64,
+    ) -> Result<(Vec<Model>, u64), DbErr> {
+        let others = namespace_query(self.query(), query)
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::Holder.ne(agent));
+        let total = others.clone().count(self.connection).await?;
+        let newest = others
+            .order_by_desc(Column::StartedAt)
+            .order_by_desc(Column::Id)
+            .limit(limit)
+            .all(self.connection)
+            .await?;
+        Ok((newest, total))
     }
 
     pub async fn count_namespace(

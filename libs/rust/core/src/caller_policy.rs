@@ -245,6 +245,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::RecordRequestPickup
             | WriteOperation::MarkRequestOpened
             | WriteOperation::RecordSpaceContextDelivery
+            | WriteOperation::CreateStepUp
+            | WriteOperation::RecordStepUpOpener
             | WriteOperation::BindAgentSession
             | WriteOperation::CreateAgentSignIn
             | WriteOperation::DeclineAgent
@@ -292,6 +294,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ChangeGoalHealth
             | WriteOperation::DropGoal
             | WriteOperation::AddFinding
+            | WriteOperation::AddRound
             | WriteOperation::JoinGoal
             | WriteOperation::PursueGoal
             | WriteOperation::ReleaseGoal
@@ -302,6 +305,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::ChangeSpaceLayout
             | WriteOperation::ChangeSpaceTemplate
             | WriteOperation::RestoreSpaceLayout
+            | WriteOperation::HideSetupCard
+            | WriteOperation::DismissSetupCard
             | WriteOperation::RemoveComment
             | WriteOperation::DeleteComment
             | WriteOperation::EditComment

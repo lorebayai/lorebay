@@ -20,6 +20,7 @@ use super::sessions::{EndedCounts, SessionsEnded};
 use crate::caller::{SignedInAccount, bearer};
 use crate::domain::password_change::{PasswordRecovery, recover_password};
 use crate::domain::recovery_proof::{hash_reference, recovery_flow};
+use crate::domain::session_end::wait_for_next_second;
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, field_problem, internal_problem, read_json};
 use crate::repository::session::SessionRepository;
@@ -99,6 +100,7 @@ pub(crate) async fn change(
         .write(write)
         .build();
     let ended = recover_password(&state, flow, recovery).await?;
+    wait_for_next_second(&state, state.clock.now()).await;
     let ended = EndedCounts::builder()
         .browsers(ended.browsers)
         .cli_sign_ins(ended.cli_sign_ins)

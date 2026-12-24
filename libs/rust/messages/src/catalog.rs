@@ -5,10 +5,11 @@ use std::{fmt, ptr};
 
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
+use fluent_syntax::ast::{Expression, InlineExpression, Pattern, PatternElement};
 use typed_builder::TypedBuilder;
 use unic_langid::LanguageIdentifier;
 
-use crate::{Locale, Message, Value};
+use crate::{Locale, Marks, Message, Value, messages};
 
 /// One Fluent file a crate ships: its locale, its name and its text.
 #[derive(Clone, Copy, Debug)]
@@ -67,9 +68,10 @@ impl Catalog {
         id: &str,
         locale: Locale,
         values: &[(Cow<'static, str>, Value)],
+        marks: Marks,
     ) -> Option<String> {
-        self.format_in(id, locale, values)
-            .or_else(|| self.format_in(id, Locale::ENGLISH, values))
+        self.format_in(id, locale, values, marks)
+            .or_else(|| self.format_in(id, Locale::ENGLISH, values, marks))
     }
 
     fn format_in(
@@ -77,15 +79,21 @@ impl Catalog {
         id: &str,
         locale: Locale,
         values: &[(Cow<'static, str>, Value)],
+        marks: Marks,
     ) -> Option<String> {
         let bundle = self.bundle(locale)?;
         let pattern = bundle.get_message(id)?.value()?;
         let mut args = FluentArgs::new();
         for (name, value) in values {
+            // A `select` picks its variant by the value, which marks would hide.
+            let marks = if selects(pattern, name) {
+                marks.unisolated()
+            } else {
+                marks
+            };
             let value: FluentValue = match value {
                 Value::Count(count) => (*count).into(),
-                Value::Message(message) => message.render(&locale)?.into(),
-                Value::Text(text) => text.as_str().into(),
+                value => value.worded(locale, marks)?.into(),
             };
             args.set(name.as_ref(), value);
         }
@@ -126,14 +134,14 @@ impl PartialEq for Catalog {
 impl Eq for Catalog {}
 
 impl Catalogs {
-    /// These catalogs, offering the locales `locales.json` lists.
+    /// These catalogs and this crate's formats, offering the locales `locales.json` lists.
     pub fn new(catalogs: &[&'static Catalog]) -> Self {
         let mut offered = Locale::listed();
         if cfg!(feature = "fixture-locale") {
             offered.push(Locale::FIXTURE);
         }
         Self {
-            catalogs: catalogs.to_vec(),
+            catalogs: [&[&messages::MESSAGES], catalogs].concat(),
             offered,
         }
     }
@@ -182,6 +190,26 @@ fn bundles(files: &'static [File]) -> BTreeMap<&'static str, Bundle> {
             .add_resource_overriding(resource);
     }
     bundles
+}
+
+fn selects(pattern: &Pattern<&str>, name: &str) -> bool {
+    pattern.elements.iter().any(|element| match element {
+        PatternElement::Placeable { expression } => expression_selects(expression, name),
+        PatternElement::TextElement { .. } => false,
+    })
+}
+
+fn expression_selects(expression: &Expression<&str>, name: &str) -> bool {
+    match expression {
+        Expression::Inline(InlineExpression::Placeable { expression }) => {
+            expression_selects(expression, name)
+        }
+        Expression::Inline(_) => false,
+        Expression::Select { selector, variants } => {
+            matches!(selector, InlineExpression::VariableReference { id } if id.name == name)
+                || variants.iter().any(|variant| selects(&variant.value, name))
+        }
+    }
 }
 
 fn empty_bundle(locale: &str) -> Bundle {
