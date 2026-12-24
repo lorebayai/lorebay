@@ -99,7 +99,7 @@ pub(super) async fn accept(
     request: Request,
 ) -> Result<Response, Response> {
     let (mut parts, body) = request.into_parts();
-    verified_account(&state, &parts)
+    let (account_id, session_id, method, _) = verified_account(&state, &parts)
         .await
         .map_err(IntoResponse::into_response)?;
     let key = Option::<IdempotencyKey>::from_request_parts(&mut parts, &state)
@@ -115,8 +115,7 @@ pub(super) async fn accept(
     {
         return handle_direct_add(&state, &mut parts, &namespace, bytes, key).await;
     }
-    let caller = SignedInAccount::from_request_parts(&mut parts, &state)
-        .await
+    let caller = SignedInAccount::from_verified(&state, account_id, session_id, &method)
         .map_err(IntoResponse::into_response)?;
     let bytes = body_bytes.map_err(|rejection| {
         if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {

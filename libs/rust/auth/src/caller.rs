@@ -92,6 +92,23 @@ pub(crate) struct SignedInAccount {
     pub(crate) session_id: Uuid,
 }
 
+impl SignedInAccount {
+    pub(crate) fn from_verified(
+        state: &AuthState,
+        account_id: Uuid,
+        session_id: Uuid,
+        method: &str,
+    ) -> Result<Self, AuthProblem> {
+        if matches!(method, AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD) {
+            return Err(AuthProblem::browser_only(state));
+        }
+        Ok(Self::builder()
+            .account_id(account_id)
+            .session_id(session_id)
+            .build())
+    }
+}
+
 impl<S> FromRequestParts<S> for SignedInAccount
 where
     AuthState: FromRef<S>,
@@ -102,13 +119,7 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let state = AuthState::from_ref(state);
         let (account_id, session_id, method, _) = verified_account(&state, parts).await?;
-        if matches!(method.as_str(), AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD) {
-            return Err(AuthProblem::browser_only(&state));
-        }
-        Ok(Self::builder()
-            .account_id(account_id)
-            .session_id(session_id)
-            .build())
+        Self::from_verified(&state, account_id, session_id, &method)
     }
 }
 
