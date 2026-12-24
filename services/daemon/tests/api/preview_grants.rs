@@ -208,6 +208,10 @@ async fn issue_and_renew_refuse_invalid_bodies() {
             "",
             json!({"items": [{"version_id": id, "purpose": "rendition", "client_hints": {"ua": "x"}}]}),
         ),
+        (
+            "",
+            json!({"items": [{"version_id": id, "purpose": "frame"}], "client_hints": {"extra": "x"}}),
+        ),
         ("/renewals", json!({"tokens": []})),
         ("/renewals", json!({"tokens": many_tokens})),
     ] {
@@ -285,12 +289,14 @@ async fn preview_grants_refuse_per_item_in_a_mixed_batch() {
             (team_v, "rendition"),
             (secret_v, "rendition"),
             (secret_v, "media"),
+            (secret_v, "frame"),
         ],
     )
     .await;
     let bob_token = bob_issue["items"][0]["grant"]["token"].as_str().unwrap();
     assert_refused_item(&bob_issue["items"][1], "not_found.generic");
     assert_refused_item(&bob_issue["items"][2], "not_found.generic");
+    assert_refused_item(&bob_issue["items"][3], "not_found.generic");
     let bob_renew = renew_ok(&server, &bob, &[bob_token, alice_token]).await;
     assert!(bob_renew["items"][0]["expires_at"].is_string());
     assert_refused_item(&bob_renew["items"][1], "previews.grant_refused");
@@ -302,6 +308,7 @@ async fn preview_grants_refuse_per_item_in_a_mixed_batch() {
         json!({"items": [
             {"version_id": team_v, "purpose": "rendition"},
             {"version_id": team_v, "purpose": "media"},
+            {"version_id": team_v, "purpose": "frame"},
         ]}),
     )
     .await
@@ -590,6 +597,41 @@ async fn retention_deletes_grants_a_day_after_they_lapse() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn issue_preview_grants_handles_frame_by_surface_and_kind() {
+    for rich in [false, true] {
+        let server = Server::configured(|settings| {
+            settings["previews"]["grant_key"] = json!(KEY_1);
+            if rich {
+                settings["release"]["rich_previews"] = json!(true);
+            }
+        })
+        .await;
+        let (_, agent, task) = prepare(&server).await;
+        let browser = create_password_session_ok(&server, DEVICE_A).await;
+        let svg = store_inline(&server, &agent, &task, "logo.svg", b"<svg/>").await;
+        let page = store_inline(&server, &agent, &task, "page.html", b"<p>Hi</p>").await;
+        let svg_v = preview_json(&server, &browser, svg["id"].as_str().unwrap()).await;
+        let page_v = preview_json(&server, &browser, page["id"].as_str().unwrap()).await;
+        let issued = issue_ok(
+            &server,
+            &browser,
+            &[
+                (svg_v["version_id"].as_str().unwrap(), "frame"),
+                (page_v["version_id"].as_str().unwrap(), "frame"),
+            ],
+        )
+        .await;
+        if rich {
+            assert_eq!(issued["items"][0]["grant"]["scripts"], "off");
+        } else {
+            assert_refused_item(&issued["items"][0], "previews.purpose_not_offered");
+        }
+        assert_refused_item(&issued["items"][1], "previews.purpose_not_offered");
+        server.stop().await;
+    }
+}
+
 pub(crate) async fn start_with_bob() -> Server {
     Server::restart_with_users_configured(
         TempDir::new().unwrap(),
@@ -608,6 +650,7 @@ fn assert_issued_grant(item: &Value, public_url: &str, expected_preview: &Value)
     assert_eq!(token.len(), 64);
     assert_eq!(grant["address"], format!("{public_url}/previews/{token}/"));
     assert!(grant["expires_at"].is_string());
+    assert!(grant.get("scripts").is_none(), "{grant}");
     assert_eq!(&grant["preview"], expected_preview);
 }
 
@@ -630,7 +673,7 @@ async fn seed_t1_previews(
         }
         previews.push(preview_json(server, browser, id).await);
     }
-    let big = large_image(server, agent, task).await;
+    let big = large_image(server, agent, task, "big.png").await;
     let big_preview = preview_json(server, browser, big["file"]["id"].as_str().unwrap()).await;
     (previews, big_preview)
 }

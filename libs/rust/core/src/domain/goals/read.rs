@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::check_state::{Board, PASSED};
 use super::input::invalid;
 use super::pursuit::{current_pursuers, latest_pursuit};
+use super::verifying::verifiers;
 use super::words::{self, enum_value};
 use super::*;
 use crate::domain::agent_names::agent_names;
@@ -313,6 +314,7 @@ pub(super) async fn render(
     let pursuit = latest_pursuit((tx, state), &caller.tenant_id, row.id).await?;
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let health = render_health((tx, state), &row, &terms, pursuer.is_some()).await?;
+    let verifiers = verifiers((tx, state), &caller.tenant_id, &row).await?;
     let checks = words::checks(&identities, &checks, &names, &board)?;
     let terms = words::terms(&terms, checks, &names)?;
     let passed = terms.checks.iter().filter(|check| check.state == PASSED);
@@ -334,6 +336,7 @@ pub(super) async fn render(
         health,
         pursuer,
         released: pursuit.as_ref().and_then(|latest| latest.released(&row)),
+        verifiers,
         next_update_due: None,
         waiting: Vec::new(),
         changes_waiting: None,

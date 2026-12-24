@@ -419,5 +419,5 @@ pub async fn assert_prior_knowledge_version(
 
 fn assert_deletion_author(text: &str, username: &str, deleted: &Value) {
     let time = human_time(&deleted["applied_at"]);
-    assert!(text.contains(&format!("Applied by: {username}\nApplied at: {time}\n")));
+    assert!(text.contains(&format!("Removed by: {username}\nRemoved at: {time}\n")));
 }

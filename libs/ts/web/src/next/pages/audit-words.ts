@@ -43,6 +43,7 @@ const auditWordPairs = [
   ["knowledge.proposed", "Proposed a Knowledge change"],
   ["knowledge.approved", "Approved a Knowledge change"],
   ["knowledge.declined", "Declined a Knowledge change"],
+  ["knowledge.out_of_date", "A Knowledge change went out of date"],
   ["knowledge.removed", "Removed a Knowledge entry"],
   ["knowledge.restored", "Restored a Knowledge entry"],
   ["knowledge.rule_changed", "Changed a Knowledge rule"],

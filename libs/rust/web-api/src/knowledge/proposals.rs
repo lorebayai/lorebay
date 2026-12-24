@@ -1,13 +1,14 @@
 use axum::Json;
 use axum::extract::State;
 use lorebay_core::{
-    KnowledgeProposalActor, KnowledgeProposalBody, KnowledgeProposalChange,
-    KnowledgeProposalDifference, KnowledgeProposalEntryAfter, KnowledgeProposalEntryFile,
-    KnowledgeProposalEntryRef, KnowledgeProposalFilters, KnowledgeProposalGroup,
-    KnowledgeProposalGroupKind, KnowledgeProposalLink, KnowledgeProposalProposer,
-    KnowledgeProposalReview, KnowledgeProposalSection, KnowledgeProposalTooLarge,
-    KnowledgeProposalVendor, KnowledgeProposalWaitBucket, KnowledgeProposalWaits,
-    KnowledgeProposalsPage, RequestDecision, VendorStrength, list_knowledge_proposals,
+    KnowledgeProposalActor, KnowledgeProposalBefore, KnowledgeProposalBody,
+    KnowledgeProposalChange, KnowledgeProposalDifference, KnowledgeProposalEntryAfter,
+    KnowledgeProposalEntryFile, KnowledgeProposalEntryRef, KnowledgeProposalFilters,
+    KnowledgeProposalGroup, KnowledgeProposalGroupKind, KnowledgeProposalLink,
+    KnowledgeProposalProposer, KnowledgeProposalReview, KnowledgeProposalSection,
+    KnowledgeProposalTooLarge, KnowledgeProposalVendor, KnowledgeProposalWaitBucket,
+    KnowledgeProposalWaits, KnowledgeProposalsPage, RequestDecision, VendorStrength,
+    list_knowledge_proposals,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -190,6 +191,16 @@ pub(crate) struct KnowledgeProposalChangeResponse {
     entry: Option<KnowledgeProposalEntryAfterResponse>,
     difference: KnowledgeProposalDifferenceResponse,
     folder: Vec<String>,
+    text_changed: bool,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeProposalBeforeResponse {
+    name: String,
+    path: String,
+    summary: String,
+    rule: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -211,6 +222,8 @@ pub(crate) struct KnowledgeProposalReviewResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     similar: Option<Vec<String>>,
+    #[schema(required = true)]
+    before: Option<KnowledgeProposalBeforeResponse>,
     placement: String,
     effects: Vec<String>,
     change: KnowledgeProposalChangeResponse,
@@ -488,6 +501,18 @@ impl From<KnowledgeProposalChange> for KnowledgeProposalChangeResponse {
             entry: change.entry.map(Into::into),
             difference: change.difference.into(),
             folder: change.folder,
+            text_changed: change.text_changed,
+        }
+    }
+}
+
+impl From<KnowledgeProposalBefore> for KnowledgeProposalBeforeResponse {
+    fn from(before: KnowledgeProposalBefore) -> Self {
+        Self {
+            name: before.name,
+            path: before.path,
+            summary: before.summary,
+            rule: before.rule,
         }
     }
 }
@@ -507,6 +532,7 @@ impl From<KnowledgeProposalReview> for KnowledgeProposalReviewResponse {
             rule_change: review.rule_change,
             viewed: review.viewed,
             similar: review.similar,
+            before: review.before.map(Into::into),
             placement: review.placement,
             effects: review.effects,
             change: review.change.into(),

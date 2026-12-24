@@ -74,12 +74,10 @@ pub async fn person_request_json(server: &Server, arguments: &[&str]) -> Value {
     assert!(output.stderr.is_empty());
     if arguments[0] == "list" {
         json!(list_items(&output))
+    } else if arguments[0] == "show" {
+        body(&output)
     } else {
-        let result = if arguments[0] == "show" {
-            body(&output)
-        } else {
-            done_body(&output)
-        };
+        let result = done_body(&output);
         if matches!(arguments[0], "create" | "change" | "delete") {
             assert_eq!(result["requests"].as_array().unwrap().len(), 1);
         }
@@ -168,12 +166,16 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
             )
             .contains(target)
         );
-        fields.extend(
-            PROPOSAL_FIELDS
-                .into_iter()
-                .filter(|(_, field)| *field != "new_rule" || !child["new_rule"].is_null())
-                .map(|(label, field)| (label, field, child)),
-        );
+        for (label, field) in PROPOSAL_FIELDS {
+            if field != "new_rule" || !child["new_rule"].is_null() {
+                fields.push((label, field, child));
+            }
+            if field == "new_content" && child["action"] != "create" {
+                let words = request["words"]["proposals"].as_array().unwrap();
+                let change = words.iter().find(|item| item["id"] == child["id"]);
+                fields.push(("Change", "difference", change.unwrap()));
+            }
+        }
     }
     let expected = fields
         .into_iter()
@@ -659,6 +661,7 @@ pub fn parent_submission(mut value: Value) -> Value {
         value = request.clone();
     }
     value.as_object_mut().unwrap().remove("say");
+    value.as_object_mut().unwrap().remove("address");
     if let Some(ids) = value
         .as_object_mut()
         .and_then(|object| object.remove("proposal_ids"))
@@ -767,11 +770,12 @@ fn expected_field(record: &Value, field: &str) -> String {
             record["target"]["key"].as_str().unwrap(),
             record["target"]["path"].as_str().unwrap()
         ),
-        ("decisions", Value::Array(decisions)) => decisions
+        ("decisions", Value::Array(decisions)) => expected_decisions(decisions),
+        ("new_content", Value::String(value)) => value.replace('\n', "\n  "),
+        ("difference", Value::Array(lines)) => lines
             .iter()
-            .map(expected_decision)
-            .collect::<Vec<_>>()
-            .join(", "),
+            .map(|line| format!("\n  {}", line.as_str().unwrap().replace('\n', "\n  ")))
+            .collect(),
         ("waits_on", Value::Null) => "Unassigned".into(),
         ("waits_on", person) => person["name"].as_str().unwrap().to_owned(),
         (_, Value::Null) => String::new(),
@@ -783,7 +787,8 @@ fn expected_field(record: &Value, field: &str) -> String {
         .chars()
         .flat_map(|character| {
             if (character.is_control() || character == '\u{202e}')
-                && !(field == "new_content" && matches!(character, '\n' | '\t'))
+                && !(matches!(field, "difference" | "new_content")
+                    && matches!(character, '\n' | '\t'))
             {
                 character.escape_default().collect::<Vec<_>>()
             } else {
@@ -791,6 +796,26 @@ fn expected_field(record: &Value, field: &str) -> String {
             }
         })
         .collect()
+}
+
+fn expected_decisions(decisions: &[Value]) -> String {
+    let rule_approval = |decision: &Value| {
+        decision["operation"] == "approve_knowledge" && decision["requires_step_up"] == true
+    };
+    let line = decisions
+        .iter()
+        .filter(|decision| !rule_approval(decision))
+        .map(expected_decision)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if decisions.iter().any(rule_approval) {
+        let note = "Rule changes can't be approved here yet. You can still decline this one.";
+        format!("{line}. {note}")
+            .trim_start_matches(". ")
+            .to_owned()
+    } else {
+        line
+    }
 }
 
 fn expected_decision(decision: &Value) -> String {

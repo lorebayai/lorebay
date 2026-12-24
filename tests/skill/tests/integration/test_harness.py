@@ -238,7 +238,7 @@ if "Call Lorebay join_space" in prompt and hook.stdout.strip():
 if {harness_name!r} == "claude":
     print(json.dumps({{
         "type": "system", "subtype": "init", "session_id": "s-0",
-        "tools": ["mcp__plugin_lorebay_lorebay__start_task"],
+        "tools": ["mcp__lorebay-acme__start_task"],
     }}))
     if loads:
         print(json.dumps({{
@@ -277,11 +277,11 @@ def _setup_circuit_home(
         cfg_dir, data_dir = root / "claude-cfg", root / "claude-data"
         cfg_dir.mkdir()
         data_dir.mkdir()
-        settings = {"pluginConfigs": {"lorebay@lorebay": {"options": {"mcp_url": mcp_url}}}}
-        creds = {"mcpOAuth": {"plugin:lorebay:lorebay|abc": {
-            "serverName": "plugin:lorebay:lorebay", "serverUrl": mcp_url, "accessToken": "tok-c",
+        config = {"mcpServers": {"lorebay-acme": {"type": "http", "url": mcp_url}}}
+        creds = {"mcpOAuth": {"lorebay-acme|abc": {
+            "serverName": "lorebay-acme", "serverUrl": mcp_url, "accessToken": "tok-c",
         }}}
-        (cfg_dir / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+        (cfg_dir / ".claude.json").write_text(json.dumps(config), encoding="utf-8")
         (cfg_dir / ".credentials.json").write_text(json.dumps(creds), encoding="utf-8")
         env.update({"CLAUDE_CONFIG_DIR": str(cfg_dir), "CLAUDE_PLUGIN_DATA": str(data_dir)})
         circuit_path = data_dir / "circuit.json"
@@ -508,15 +508,15 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
                 claude_cfg.mkdir()
                 claude_data.mkdir()
                 https_url = "https://lorebay.example.com/mcp/acme"
-                (claude_cfg / "settings.json").write_text(
-                    json.dumps({"pluginConfigs": {"lorebay@lorebay": {"options": {"mcp_url": https_url}}}}),
+                (claude_cfg / ".claude.json").write_text(
+                    json.dumps({"mcpServers": {"lorebay-acme": {"type": "http", "url": https_url}}}),
                     encoding="utf-8",
                 )
                 (claude_cfg / ".credentials.json").write_text(
                     json.dumps({
                         "mcpOAuth": {
-                            "plugin:lorebay:lorebay|abc": {
-                                "serverName": "plugin:lorebay:lorebay",
+                            "lorebay-acme|abc": {
+                                "serverName": "lorebay-acme",
                                 "serverUrl": https_url,
                                 "accessToken": "tok-claude",
                             }

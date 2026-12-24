@@ -68,6 +68,7 @@ pub(crate) fn check(config: &BasesConfig, group: &mut Group<'_>) -> Option<Bases
 }
 
 fn check_overlaps(bases: &[(&str, Option<&Url>)], group: &mut Group<'_>) {
+    let mut previews_refused = false;
     for (index, (first, left)) in bases.iter().enumerate() {
         let Some(left) = left else { continue };
         for (second, right) in &bases[index + 1..] {
@@ -77,6 +78,18 @@ fn check_overlaps(bases: &[(&str, Option<&Url>)], group: &mut Group<'_>) {
                     first,
                     format!("an origin distinguishable from bases.{second} by its authority"),
                 );
+            }
+            if *second == "previews" && left.origin() == right.origin() {
+                if !previews_refused {
+                    group.refuse(
+                        second,
+                        format!(
+                            "a domain of its own, or unset, because bases.{first} uses this origin"
+                        ),
+                    );
+                    previews_refused = true;
+                }
+                continue;
             }
             if left.origin() == right.origin()
                 && (contains(left.path(), right.path()) || contains(right.path(), left.path()))

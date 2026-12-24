@@ -145,6 +145,17 @@ function reviewRowFields(
   };
 }
 
+function rowAgent(summary: TaskSummary): Pick<Task, "agent" | "agentInfo"> {
+  const [name, vendor] =
+    summary.agent_name === null
+      ? [summary.planner_agent_name, summary.planner_agent_vendor]
+      : [summary.agent_name, summary.agent_vendor];
+  return {
+    agent: name ?? summary.person,
+    agentInfo: { harness: name === null ? undefined : vendor?.name },
+  };
+}
+
 export function taskRow(
   t: Translate,
   summary: TaskSummary,
@@ -163,7 +174,7 @@ export function taskRow(
     title: summary.title,
     spaceId,
     group,
-    agent: summary.agent_name ?? summary.planner_agent_name ?? summary.person,
+    ...rowAgent(summary),
     sponsor: summary.person,
     version: summary.attempt,
     blocker: blockedWords(summary),

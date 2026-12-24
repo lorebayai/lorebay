@@ -609,6 +609,8 @@ async fn base_prefix_outside_reserved_roots_fails_startup_with_its_key() {
 async fn overlapping_bases_fail_startup_with_both_keys() {
     let fixture = Fixture::new().await;
     assert_discovery_mcp_collision(&fixture).await;
+    assert_shared_preview_origins(&fixture).await;
+    assert_shared_preview_origin_listed_with_an_overlap(&fixture).await;
     for (bases, first, second) in [
         (
             json!({"mcp":"http://127.0.0.1:8080/oauth/authorize"}),
@@ -660,6 +662,37 @@ async fn overlapping_bases_fail_startup_with_both_keys() {
         drop(Server::builder(config).build().await.unwrap());
     }
     fixture.close().await;
+}
+
+async fn assert_shared_preview_origins(fixture: &Fixture) {
+    for (bases, first) in [
+        (
+            json!({"web":"https://lorebay.test/web", "previews":"https://lorebay.test/previews"}),
+            "web",
+        ),
+        (
+            json!({"api":"https://lorebay.test/api", "previews":"https://lorebay.test/previews"}),
+            "api",
+        ),
+    ] {
+        assert_base_overlap(fixture, bases, [first, "previews"]).await;
+    }
+}
+
+async fn assert_shared_preview_origin_listed_with_an_overlap(fixture: &Fixture) {
+    let mut config = fixture.config.clone();
+    config.bases = serde_json::from_value(json!({
+        "web":"https://lorebay.test/web",
+        "mcp":"https://lorebay.test/api/mcp",
+        "previews":"https://lorebay.test/previews",
+    }))
+    .unwrap();
+    let error = Server::builder(config).build().await.unwrap_err();
+    let Some(SectionsError::Problems(problems)) = error.downcast_ref::<SectionsError>() else {
+        panic!("{error}");
+    };
+    let keys: Vec<_> = problems.iter().map(|problem| problem.key()).collect();
+    assert_eq!(keys, ["bases.previews", "bases.api"], "{error}");
 }
 
 async fn assert_base_overlap(fixture: &Fixture, bases: Value, keys: [&str; 2]) {

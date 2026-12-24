@@ -1,10 +1,10 @@
-use reqwest::Method;
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::addressing::Space;
 use crate::args::{MemberCommand, OutputMode, Role};
 use crate::constants::MEMBER_GROUP;
-use crate::constants::{CLI_CONNECTION, NOT_FOUND_GENERIC, VALIDATION_FAILED};
+use crate::constants::{CLI_ALREADY_MEMBER, CLI_CONNECTION, NOT_FOUND_GENERIC, VALIDATION_FAILED};
 use crate::credentials::Store;
 use crate::error::Failure;
 use crate::error::Result;
@@ -89,15 +89,39 @@ async fn add(
     if let Some(role) = role {
         request["role"] = json!(role);
     }
-    let body = Http::new()?
-        .authorized(
-            &space.session,
-            Method::POST,
-            &space.path(&[SPACE_MEMBERS])?,
-            Some(&request),
-        )
+    let path = space.path(&[SPACE_MEMBERS])?;
+    let target = (Method::POST, path.as_str());
+    let (status, body) = Http::new()?
+        .authorized_status(&space.session, target, Some(&request), None)
         .await?;
-    Ok(space_member_output(body))
+    // The server answers 201 for a new member, and 200 for one already in, whom it leaves alone.
+    if status != StatusCode::OK {
+        return Ok(space_member_output(body));
+    }
+    let person = body["username"].as_str().unwrap_or(username).to_owned();
+    if let Some(asked) = role
+        && body["role"] != asked
+    {
+        return Err(already_member(&space, &person, &body["role"], asked));
+    }
+    let person = output::safe(&person);
+    let note = format!("{person} was already in this space. Nothing changed.");
+    Ok(space_member_output(body).with_human_footer(note))
+}
+
+fn already_member(space: &Space, person: &str, held: &Value, asked: &str) -> Failure {
+    let place = format!("{}/{}", space.session.sign_in.namespace, space.slug);
+    Failure::local(
+        CLI_ALREADY_MEMBER,
+        format!(
+            "{} is already in {} as {}. To change the role, run lorebay member change {} --role {asked} --space {}.",
+            output::safe(person),
+            output::safe(&place),
+            output::safe(held.as_str().unwrap_or_default()),
+            output::shell_word(person),
+            space.argument()
+        ),
+    )
 }
 
 async fn remove(

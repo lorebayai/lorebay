@@ -619,9 +619,7 @@ export const FirstSpaceForANewAccount: Story = {
     );
     await userEvent.click(settings);
     await waitFor(async () => {
-      await expect(
-        canvas.getByText("mira-lane", { exact: true }),
-      ).toBeVisible();
+      await expect(canvas.getByTitle("Mira Lane's org")).toBeVisible();
       await expect(
         canvas.queryByText("Rowanfield", { exact: true }),
       ).toBeNull();
