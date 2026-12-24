@@ -856,6 +856,7 @@ pub(super) enum BatchTasks {
     Lock,
 }
 
+#[derive(Clone, Copy, Debug)]
 pub(super) enum SpaceWriteLock {
     Exclusive,
     Share,

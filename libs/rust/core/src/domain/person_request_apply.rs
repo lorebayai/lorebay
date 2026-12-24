@@ -25,7 +25,8 @@ use crate::{ActorChannel, CallTarget, Caller, CallerError, TextSanitizer, Write,
 
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
-    append_version, apply_changes, ensure_path_available, latest, next_version, readable_entries,
+    SpaceWriteLock, append_version, apply_changes, ensure_path_available, latest, next_version,
+    readable_entries,
 };
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::lock_tenant_for_write;
@@ -35,7 +36,7 @@ use super::person_requests::person_request_result;
 use super::pins::remove_entry_pins;
 use super::request_decide::{HoldAction, settle_held_voids};
 use super::request_relays::{RelayAct, RelayContext, RelayTarget, kept_from_relay};
-use super::request_routing::lock_request_space;
+use super::request_routing::lock_request_space_with_lock;
 use super::short_links::request_short_link;
 use super::space_access::{READ_ROLES, SpaceRole, check_space_membership, tenant_space};
 use super::spaces::SpaceIdentity;
@@ -506,24 +507,7 @@ pub(super) async fn lock_proposal_rows(
     item: ItemRef<'_>,
     (child, operation, duplicate_id): (&str, WriteOperation, Option<Uuid>),
 ) -> Result<(LockedProposalChild, super::space_access::AuthorizedSpace), PersonRequestError> {
-    let tx = write.transaction();
-    let proposals = KnowledgeProposalRepository::builder()
-        .connection(tx)
-        .build();
-    if matches!(
-        operation,
-        WriteOperation::ApprovePersonRequest | WriteOperation::NotMeKnowledge
-    ) && proposals.by_id(child).await?.is_some_and(|proposal| {
-        (operation == WriteOperation::ApprovePersonRequest && proposal.action == "delete")
-            || (operation == WriteOperation::NotMeKnowledge
-                && matches!(proposal.action.as_str(), "create" | "change"))
-    }) {
-        lock_delete_proposal_pins(tx, caller, space).await?;
-    }
-    let space = lock_request_space(write, caller, space, READ_ROLES).await?;
-    if space.role == SpaceRole::Viewer {
-        return Err(SpaceAccessError::PermissionRequired.into());
-    }
+    let (space, space_lock) = lock_proposal_space(write, caller, space, child, operation).await?;
     let (observed, child_observed) = observed_rows(write, space.space.id, item, child).await?;
     let batches = lock_batch_tasks(write, operation, (&observed, &child_observed)).await?;
     let (mut parents, mut entry, mut duplicate) = lock_proposal_parent(
@@ -539,6 +523,13 @@ pub(super) async fn lock_proposal_rows(
         .locked(observed.id, child)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    if operation == WriteOperation::ApprovePersonRequest
+        && child.new_rule == Some(true)
+        && !matches!(space_lock, SpaceWriteLock::Exclusive)
+    {
+        write.mark_stale_plan();
+        return Err(PersonRequestError::StalePlan);
+    }
     settle_batches(
         write,
         &mut parents,
@@ -559,6 +550,45 @@ pub(super) async fn lock_proposal_rows(
         },
         space,
     ))
+}
+
+async fn lock_proposal_space(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    child: &str,
+    operation: WriteOperation,
+) -> Result<(super::space_access::AuthorizedSpace, SpaceWriteLock), PersonRequestError> {
+    let tx = write.transaction();
+    let observed_child = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(child)
+        .await?;
+    if matches!(
+        operation,
+        WriteOperation::ApprovePersonRequest | WriteOperation::NotMeKnowledge
+    ) && observed_child.as_ref().is_some_and(|proposal| {
+        (operation == WriteOperation::ApprovePersonRequest && proposal.action == "delete")
+            || (operation == WriteOperation::NotMeKnowledge
+                && matches!(proposal.action.as_str(), "create" | "change"))
+    }) {
+        lock_delete_proposal_pins(tx, caller, space).await?;
+    }
+    let space_lock = if operation == WriteOperation::ApprovePersonRequest
+        && observed_child
+            .as_ref()
+            .is_some_and(|proposal| proposal.new_rule == Some(true))
+    {
+        SpaceWriteLock::Exclusive
+    } else {
+        SpaceWriteLock::Share
+    };
+    let space = lock_request_space_with_lock(write, caller, space, READ_ROLES, space_lock).await?;
+    if space.role == SpaceRole::Viewer {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    Ok((space, space_lock))
 }
 
 /// The batch and its proposal, read before any lock names what to lock.
