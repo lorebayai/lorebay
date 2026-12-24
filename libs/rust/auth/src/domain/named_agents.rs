@@ -1405,8 +1405,13 @@ async fn run_named_create(
     if let Some(outcome) = recorded {
         return replay_named_create(write, (current_caller, connection), &outcome).await;
     }
-    let creator = select_creator(current_caller, &carried, name)?;
-    if let Some(agent) = creator {
+    let creator = match (name, &current_caller.agent) {
+        (None, Some(selected)) => {
+            Some(locked_live_agent(write.transaction(), connection, &selected.id).await?)
+        }
+        _ => select_creator(&carried, name)?.cloned(),
+    };
+    if let Some(agent) = creator.as_ref() {
         let acting = acting_as(current_caller, agent);
         let found = own_space_named(write.transaction(), &acting, input.name()).await?;
         if let Some(space_id) = found {
@@ -1420,8 +1425,8 @@ async fn run_named_create(
     let (agent, new_agent) = match creator {
         Some(agent) => {
             let tenant = &connection.tenant_id;
-            let new_agent = agent_counts_as_new(write.transaction(), tenant, Some(agent)).await?;
-            (agent.clone(), new_agent)
+            let new_agent = agent_counts_as_new(write.transaction(), tenant, Some(&agent)).await?;
+            (agent, new_agent)
         }
         None => match name {
             Some(name) => {
@@ -1456,7 +1461,7 @@ async fn replay_named_create(
     if let Some(selected) = &current_caller.agent
         && selected.id != agent_id.to_string()
     {
-        return Err(NamedAgentError::AgentsDisagree.into());
+        return Err(IdempotencyError::KeyReused.into());
     }
     let agent_id = agent_id.to_string();
     let agent = locked_live_agent(write.transaction(), connection, &agent_id).await?;
@@ -1518,20 +1523,10 @@ async fn live_carried_agents(
 }
 
 fn select_creator<'a>(
-    caller: &Caller,
     carried: &'a [agent::Model],
     name: Option<&str>,
 ) -> Result<Option<&'a agent::Model>, NamedAgentError> {
-    let creator = match (name, &caller.agent) {
-        (None, Some(selected)) => {
-            return carried
-                .iter()
-                .find(|agent| agent.id.to_string() == selected.id)
-                .map(Some)
-                .ok_or(NamedAgentError::NotFound);
-        }
-        _ => carried_creator(carried, name),
-    };
+    let creator = carried_creator(carried, name);
     if creator.is_none() && !carried.is_empty() {
         return Err(no_creator(carried, name));
     }
@@ -1613,8 +1608,13 @@ async fn name_default_agent(
         Ok(chosen) => chosen,
         Err(collided) if collided.is_empty() => return Err(no_creator(&[], None)),
         Err(collided) => {
+            let verb = if collided.len() == 1 {
+                "belongs"
+            } else {
+                "belong"
+            };
             return Err(NamedAgentError::NotNamed(format!(
-                "Couldn't pick a default agent name because {} belongs to another tool. Create the space again with a different agent_name.",
+                "Couldn't pick a default agent name because {} {verb} to another tool. Create the space again with a different agent_name.",
                 collided.join(" and ")
             )));
         }

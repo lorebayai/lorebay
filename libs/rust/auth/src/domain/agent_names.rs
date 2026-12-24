@@ -50,12 +50,14 @@ pub(crate) async fn choose_default_agent_name<C: ConnectionTrait>(
     other_vendor_keys: &HashSet<String>,
 ) -> Result<Result<String, Vec<String>>, DbErr> {
     let reserved = reserved_keys(connection, tenant).await?;
+    let mut seen = HashSet::new();
     let mut collided = Vec::new();
     for candidate in [vendor_name.trim(), fallback.trim()] {
-        if !usable_default_name(candidate, &reserved) {
+        let key = candidate.to_lowercase();
+        if !seen.insert(key.clone()) || !usable_default_name(candidate, &reserved) {
             continue;
         }
-        if other_vendor_keys.contains(&candidate.to_lowercase()) {
+        if other_vendor_keys.contains(&key) {
             collided.push(candidate.to_owned());
             continue;
         }

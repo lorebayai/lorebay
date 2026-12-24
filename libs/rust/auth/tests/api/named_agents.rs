@@ -1478,6 +1478,94 @@ async fn create_space_as_named_answers_its_key_again() -> Result<()> {
 }
 
 #[tokio::test]
+async fn create_space_replay_with_different_agent_refuses_key_reused() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        let (alpha, beta) = share_connection(&auth, ("alice", &tool), &prompt).await?;
+        let base = verified(&auth, token(&tool)?).await?.library_caller();
+        let alpha_caller = Caller {
+            agent: Some(lorebay_core::AgentIdentity {
+                id: alpha,
+                name: "Alpha".into(),
+            }),
+            ..base.clone()
+        };
+        let beta_caller = Caller {
+            agent: Some(lorebay_core::AgentIdentity {
+                id: beta,
+                name: "Beta".into(),
+            }),
+            ..base.clone()
+        };
+        let key = lorebay_auth::named_space_key(
+            &base,
+            &json!({"name":"Campaign"}),
+            lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("UUIDv7")?,
+            lorebay_http::RouteCall::builder()
+                .method("tools/call")
+                .route("create_space")
+                .tenant_id(Some(Uuid::parse_str(&base.tenant_id)?))
+                .build(),
+            auth.clock.now(),
+        )?;
+        let input = NewSpace::new("Campaign".into(), None)?;
+        lorebay_auth::create_space_without_agent_name(
+            &auth,
+            &alpha_caller,
+            input.clone(),
+            Some(key.clone()),
+        )
+        .await?;
+        let refused =
+            lorebay_auth::create_space_without_agent_name(&auth, &beta_caller, input, Some(key))
+                .await;
+        assert!(matches!(
+            refused,
+            Err(NamedAgentError::Idempotency(
+                lorebay_http::IdempotencyError::KeyReused
+            ))
+        ));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_without_agent_name_refuses_disconnected_selected_agent() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        let (alpha, _) = share_connection(&auth, ("alice", &tool), &prompt).await?;
+        let sponsor = verified(&auth, token(&alice)?).await?;
+        lorebay_auth::disconnect_agent(&auth, &sponsor, &alpha, true).await?;
+        let alpha_caller = Caller {
+            agent: Some(lorebay_core::AgentIdentity {
+                id: alpha,
+                name: "Alpha".into(),
+            }),
+            ..verified(&auth, token(&tool)?).await?.library_caller()
+        };
+        let input = NewSpace::new("Campaign".into(), None)?;
+        let refused =
+            lorebay_auth::create_space_without_agent_name(&auth, &alpha_caller, input, None).await;
+        assert!(
+            matches!(
+                refused,
+                Err(NamedAgentError::Caller(CallerError::AgentDisconnected(_)))
+            ),
+            "{refused:?}"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn create_space_returns_existing_space_when_name_repeats() -> Result<()> {
     with_database(async |db| {
         let (_, auth, parts) = agent_org(db, &["alice"]).await?;

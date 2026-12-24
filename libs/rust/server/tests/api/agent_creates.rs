@@ -270,6 +270,51 @@ async fn create_space_without_agent_name_uses_fallback_when_tool_name_is_reserve
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn create_space_without_agent_name_dedups_colliding_default_name() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let spaces = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", spaces),
+        &alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    let path = format!("{spaces}/team/join-prompt?tool=other");
+    let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    let code = prompt["join_code"].as_str().unwrap();
+    let space = prompt["space"]["id"].as_str().unwrap();
+    let first = oauth_agent_connection((public, internal), &alice, &prompt, "Vendor A").await;
+    join_space_agent(public, &first, space, ("Agent", code, 200)).await;
+    let second = oauth_agent_connection((public, internal), &alice, &prompt, "agent").await;
+    let same = mcp_tool_call(public, &second, "create_space", json!({"name": "Ops"})).await;
+    assert!(same.contains("agent.not_named"), "{same}");
+    assert!(same.contains("agent belongs to another tool"), "{same}");
+    assert!(!same.contains(" and "), "{same}");
+
+    let third = oauth_agent_connection((public, internal), &alice, &prompt, "Vendor C").await;
+    join_space_agent(public, &third, space, ("Vendor B", code, 200)).await;
+    let fourth = oauth_agent_connection((public, internal), &alice, &prompt, "Vendor B").await;
+    let both = mcp_tool_call(public, &fourth, "create_space", json!({"name": "Ops"})).await;
+    assert!(both.contains("agent.not_named"), "{both}");
+    assert!(
+        both.contains("Vendor B and Agent belong to another tool"),
+        "{both}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
 /// Signs Planner in and asks it to join Team, answering `status`.
 async fn planner(
     (public, internal): (SocketAddr, SocketAddr),
