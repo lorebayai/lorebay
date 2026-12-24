@@ -484,6 +484,26 @@ pub(crate) struct WaitingApprovalResponse {
     /// Where the person approves, when only their click in a browser is missing.
     #[serde(skip_serializing_if = "Option::is_none")]
     destination: Option<String>,
+    /// The Approval an agent's ask for a control operation raised.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request: Option<Box<PersonRequestResponse>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
+}
+
+impl WaitingApprovalResponse {
+    /// Answers an agent's ask for a change that waits for its person's approval.
+    pub(crate) fn raised(
+        wait: StepUpWait,
+        request: PersonRequestResponse,
+        removed: Vec<String>,
+    ) -> Self {
+        Self {
+            request: Some(Box::new(request)),
+            removed,
+            ..wait.into()
+        }
+    }
 }
 
 impl From<StepUpWait> for WaitingApprovalResponse {
@@ -495,6 +515,8 @@ impl From<StepUpWait> for WaitingApprovalResponse {
             short_link: wait.short_link,
             detail: wait.detail,
             destination: wait.destination,
+            request: None,
+            removed: Vec::new(),
         }
     }
 }

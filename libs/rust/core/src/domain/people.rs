@@ -848,6 +848,7 @@ async fn add_person_with_subject(
         },
         Some(
             WriteSubject::Account(_)
+            | WriteSubject::ControlOperation { .. }
             | WriteSubject::Person(_)
             | WriteSubject::PersonChange { .. }
             | WriteSubject::SpaceRoleCap { .. }

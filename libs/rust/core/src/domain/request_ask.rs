@@ -8,34 +8,36 @@ use lorebay_http::ApiTime;
 use lorebay_types::Secret;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::control_operations::{self, ControlOperation, ResolveAsk};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_list::effective_requests;
-use super::person_requests::person_request_result;
+use super::person_requests::{is_asking_agent, person_request_result};
 use super::request_decide::{is_task_holding_caller, live_database_now, request_event};
 use super::request_routing::{lock_caller, lock_caller_for_people_change, lock_request_space};
-use super::short_links::{LinkKind, reserve_link_token};
-use super::space_access::{SpaceAccessError, WRITE_ROLES, check_active_person};
+use super::short_links::{LinkKind, request_short_link, reserve_link_token};
+use super::space_access::{AuthorizedSpace, SpaceAccessError, WRITE_ROLES, check_active_person};
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::space_address;
 use super::stored::{require_stored_id, stored_id};
 use super::task_access::resolve_task;
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
-    PersonRequestError, TITLE_MAX_CHARACTERS,
+    PersonRequestError, StepUpWait, TITLE_MAX_CHARACTERS,
 };
 use crate::entity::{space, space_person_request, space_task};
 use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, HostRequestKind, HostTarget, LibraryState, RequestForm, RequestWordClass,
-    ServerWordPlace, ServerWordsInput, TargetKind, TextSanitizer, Write, WriteOperation,
-    lock_tenant_for_write,
+    ActorChannel, CallTarget, Caller, HostRequestKind, HostTarget, LibraryState, RequestForm,
+    RequestWordClass, ServerWordPlace, ServerWordsInput, TargetKind, TextSanitizer, Write,
+    WriteOperation, WriteSubject, lock_tenant_for_write,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -99,6 +101,18 @@ pub struct AskApproval {
     pub meanwhile: Option<String>,
     #[builder(default = None)]
     pub task_id: Option<Secret<String>>,
+}
+
+/// An agent's ask for a change only its person makes, such as `change_space`; their approval makes it.
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct AskControlOperation {
+    pub operation: String,
+    /// The operation's own inputs, without the space.
+    #[serde(default)]
+    #[builder(default = Map::new())]
+    pub arguments: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -268,6 +282,86 @@ pub async fn ask_approval(
     persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
 }
 
+/// Raises the Approval that makes the change once the agent's person approves it; changes nothing.
+///
+/// Refuses an operation that person may not make themselves.
+pub async fn ask_control_operation(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    input: AskControlOperation,
+) -> Result<AskedRequest, PersonRequestError> {
+    caller.agent()?;
+    let control = control_operations::asked(&input.operation)?;
+    // Entitlements answers once, after the arguments are resolved.
+    let unresolved = WriteSubject::ControlOperation {
+        operation: control.operation(),
+        subject: None,
+    };
+    write
+        .begin_operation_on(
+            caller,
+            WriteOperation::AskApproval,
+            CallTarget::Space(space),
+            Some(unresolved),
+        )
+        .await??;
+    let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
+    let (row, cleaner) = control_approval(write, caller, (control, &authorized), input).await?;
+    persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
+}
+
+async fn control_approval(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (control, authorized): (&dyn ControlOperation, &AuthorizedSpace),
+    input: AskControlOperation,
+) -> Result<(space_person_request::Model, TextSanitizer), PersonRequestError> {
+    let space_id = authorized.space.id;
+    // The right is the person's, who makes the change by approving in a browser.
+    let person = Caller {
+        agent: None,
+        agent_sign_in_id: None,
+        channel: Some(ActorChannel::Web),
+        ..caller.clone()
+    };
+    control_operations::authorize(write, control, &person, space_id).await?;
+    let resolved = control.resolve(
+        ResolveAsk::builder()
+            .tenant_kind(caller.tenant_kind)
+            .space_name(authorized.space.name.as_str())
+            .arguments(input.arguments)
+            .build(),
+    )?;
+    let subject = WriteSubject::ControlOperation {
+        operation: control.operation(),
+        subject: resolved.subject.as_ref(),
+    };
+    let space = space_id.to_string();
+    write
+        .allow_write(
+            caller,
+            WriteOperation::AskApproval,
+            Some(&space),
+            Some(subject),
+        )
+        .await??;
+    open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
+    let (number, link_token) = next_identifiers(write.transaction(), &space).await?;
+    let mut row = new_request(
+        caller,
+        (Some(space_id), Some(number), link_token),
+        ("approval", None),
+        require_stored_id(caller.person_id())?,
+        stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
+    )?;
+    row.operation = Some(control.name().into());
+    row.arguments = Some(resolved.arguments);
+    row.prompt = Some(resolved.prompt);
+    row.values = Some(serde_json::to_value(resolved.values).map_err(anyhow::Error::from)?);
+    Ok((row, resolved.removed))
+}
+
 /// Returns the canonical Inbox destination for a namespace.
 pub(crate) fn inbox_destination(web_base: &str, namespace_slug: &str) -> String {
     format!(
@@ -411,6 +505,43 @@ pub async fn approval_words(
         .await
 }
 
+/// The waiting answer to an agent's ask for a control operation, as its Approval reads now.
+pub async fn control_wait(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &PersonRequest,
+) -> Result<StepUpWait, PersonRequestError> {
+    let id = request.details.id.as_str();
+    state
+        .run_read(
+            caller,
+            "get_request",
+            CallTarget::Object(TargetKind::Request, id),
+            async |handle| {
+                let row = PersonRequestRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .read_in_tenant(&caller.tenant_id, id)
+                    .await?
+                    .ok_or(PersonRequestError::NotFound)?;
+                let at = (handle.transaction(), state);
+                let detail = waiting_approval_words(at, caller, &row)
+                    .await?
+                    .ok_or(PersonRequestError::NotFound)?;
+                // A control operation's approver is always the person its agent asked for.
+                let person = approver_name(handle.transaction(), caller, row.requested_by).await?;
+                Ok(StepUpWait::builder()
+                    .waiting_on(person)
+                    .request_id(id)
+                    .short_link(request_short_link(state.settings(), &row.link_token))
+                    .detail(detail)
+                    .destination(approval_page(at, &caller.tenant_id, &row).await?)
+                    .build())
+            },
+        )
+        .await
+}
+
 pub(super) fn invalid(field: &'static str, detail: &str) -> PersonRequestError {
     PersonRequestError::Validation {
         field,
@@ -547,6 +678,11 @@ async fn waiting_approval_words(
     caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<Option<String>, PersonRequestError> {
+    if let Some(control) = control_operations::of(row)?
+        && is_asking_agent(caller, row)
+    {
+        return control_words((transaction, state), caller, row, control).await;
+    }
     let waiting = caller.is_agent() && row.kind == "approval" && row.status == "pending";
     let Some(to) = row.waits_on.filter(|_| waiting) else {
         return Ok(None);
@@ -572,6 +708,45 @@ async fn waiting_approval_words(
             (false, None) => format!("Only {person}'s click on Approve at {link} counts."),
         },
     ))
+}
+
+/// What the asking agent reads about its control Approval, which it never acts on itself.
+async fn control_words(
+    (transaction, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    row: &space_person_request::Model,
+    control: &dyn ControlOperation,
+) -> Result<Option<String>, PersonRequestError> {
+    let Some(((space_id, number), agent)) = row.space_id.zip(row.number).zip(caller.agent.as_ref())
+    else {
+        return Ok(None);
+    };
+    let key = format_key(KeyKind::Request, number);
+    let Some(to) = row.waits_on.filter(|_| row.status == "pending") else {
+        let ended = match (row.status.as_str(), row.resolution_decision.as_deref()) {
+            ("resolved", Some("approve_request")) => "approved",
+            ("resolved", _) => "declined",
+            _ => "withdrawn",
+        };
+        return Ok(Some(format!("{key} no longer waits: it was {ended}.")));
+    };
+    let Some(page) = approval_page((transaction, state), &caller.tenant_id, row).await? else {
+        return Ok(Some(unapprovable(row)));
+    };
+    let link = request_short_link(state.settings(), &row.link_token).unwrap_or(page);
+    let person = approver_name(transaction, caller, to).await?;
+    let space = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .identities(&caller.tenant_id, &[space_id])
+        .await?
+        .remove(&space_id)
+        .ok_or(PersonRequestError::NotFound)?;
+    Ok(Some(format!(
+        "Raised {key}: {} asks {person} to approve {}. Nothing changes until {person} approves it: {link}",
+        agent.name,
+        control.asks(&space.name)
+    )))
 }
 
 async fn approver_name(
@@ -811,6 +986,8 @@ fn new_request(
         host_kind: None,
         host_target: None,
         host_target_kind: None,
+        operation: None,
+        arguments: None,
     })
 }
 

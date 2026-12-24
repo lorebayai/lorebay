@@ -400,6 +400,7 @@ impl From<PersonRequestError> for ToolError {
                 Self::operation(lorebay_http::CALLER_BROWSER_ONLY.code, error.to_string())
             }
             PersonRequestError::Input(error) => error.into(),
+            PersonRequestError::Space(error) => error.into(),
             PersonRequestError::InvalidProposal => {
                 Self::validation_field("proposal_id", "invalid", &error.to_string())
             }

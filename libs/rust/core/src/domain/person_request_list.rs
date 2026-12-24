@@ -1044,6 +1044,19 @@ impl RequestProjection<'_> {
                     version: Some(1),
                 });
         }
+        // A control Approval's target is the record its change is on.
+        if row.operation.is_some() {
+            return row.space_id.and_then(|id| {
+                self.spaces.get(&id).map(|space| PersonRequestEntry {
+                    kind: "space".into(),
+                    id: id.to_string(),
+                    key: None,
+                    path: String::new(),
+                    title: space.name.clone(),
+                    version: Some(1),
+                })
+            });
+        }
         if row.kind == "agent_join" {
             return row.requester_agent_id.map(|id| PersonRequestEntry {
                 kind: "agent".into(),

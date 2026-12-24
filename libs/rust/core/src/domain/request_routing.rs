@@ -28,7 +28,10 @@ use super::space_access::{
 };
 use super::stored::require_stored_id;
 use super::time::now_millis;
-use super::{PersonRequestError, lock_tenant_for_person_change, lock_tenant_for_write};
+use super::{
+    PersonRequestError, lock_tenant_for_person_change, lock_tenant_for_space_state,
+    lock_tenant_for_write,
+};
 
 pub(super) async fn lock_request_space(
     write: &Write<'_>,
@@ -85,6 +88,26 @@ pub(super) async fn lock_caller_for_people_change(
     write: &Write<'_>,
     caller: &Caller,
 ) -> Result<Caller, PersonRequestError> {
+    lock_caller_account(write, caller).await?;
+    lock_tenant_for_person_change(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    lock_caller(write, caller).await
+}
+
+/// As `lock_caller`, taking the tenant as strongly as any control operation's change needs it.
+pub(super) async fn lock_control_caller(
+    write: &Write<'_>,
+    caller: &Caller,
+) -> Result<Caller, PersonRequestError> {
+    lock_caller_account(write, caller).await?;
+    lock_tenant_for_space_state(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    lock_caller(write, caller).await
+}
+
+async fn lock_caller_account(write: &Write<'_>, caller: &Caller) -> Result<(), PersonRequestError> {
     if let Some(account) = &caller.account_id {
         write
             .state()
@@ -92,10 +115,7 @@ pub(super) async fn lock_caller_for_people_change(
             .lock_display_account_in_transaction(write.transaction(), require_stored_id(account)?)
             .await??;
     }
-    lock_tenant_for_person_change(write.transaction(), &caller.tenant_id)
-        .await
-        .map_err(SpaceAccessError::from)?;
-    lock_caller(write, caller).await
+    Ok(())
 }
 
 pub(super) async fn next_leads(
@@ -429,7 +449,11 @@ fn planned_pass(
             .filter(|plan| !plan.admits)
             .map(|plan| plan.recipient);
     }
-    if row.status != "pending" || row.waits_on != Some(person) || eligible(row, roster, rule_change)
+    // Only the asking agent's person may approve a control Approval, so it never moves on.
+    if row.operation.is_some()
+        || row.status != "pending"
+        || row.waits_on != Some(person)
+        || eligible(row, roster, rule_change)
     {
         return None;
     }

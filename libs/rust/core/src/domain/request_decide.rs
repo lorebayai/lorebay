@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use super::agent_members::AgentMembershipError;
 use super::agent_names::{agent_name, agent_names};
+use super::control_operations;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_apply::StepUpWait;
@@ -1121,6 +1122,12 @@ pub(super) async fn lock_decision_target(
     target: PersonRequestTarget<'_>,
     operation: WriteOperation,
 ) -> Result<(space_person_request::Model, Option<SpaceRole>), PersonRequestError> {
+    // A control Approval's change takes stronger locks than recording a decision does.
+    if operation == WriteOperation::ApproveRequest
+        && let Some((row, role)) = control_operations::lock_for_click(write, caller, target).await?
+    {
+        return Ok((row, Some(role)));
+    }
     match target {
         PersonRequestTarget::Space { space, request } => {
             let authorized = lock_request_space(write, caller, space, WRITE_ROLES)
@@ -1337,7 +1344,7 @@ async fn refuse_before_settle(
     let asks_another =
         is_asking_agent(caller, row) && row.waits_on != stored_id(caller.person_id());
     if caller.is_agent()
-        && (row.kind == "agent_join" || row.host_kind.is_some())
+        && (row.kind == "agent_join" || row.host_kind.is_some() || row.operation.is_some())
         && (asks_another || !approves(row, operation))
     {
         return Err(kept_for_web(write, caller, row).await?);
@@ -1684,9 +1691,12 @@ async fn resolve_immediate(
     (operation, now): (WriteOperation, DateTime<Utc>),
     (input, hold, relay): DecisionInput,
 ) -> Result<(), PersonRequestError> {
-    if operation == WriteOperation::ApproveRequest {
+    let change = if operation == WriteOperation::ApproveRequest {
         ask_policy_about_kind(write, caller, row).await?;
-    }
+        control_operations::prepare_change(write, caller, row).await?
+    } else {
+        None
+    };
     let decider = kind_decider(caller)?;
     if let Some(refusal) = host_check(write, row, &decider, (operation, &input)).await? {
         return Err(CallerError::Refused(refusal).into());
@@ -1719,6 +1729,9 @@ async fn resolve_immediate(
             .await?;
     }
     host_effect(write, row, &decider, (operation, &input)).await?;
+    if let Some(change) = change {
+        control_operations::make_change(write, change, row).await?;
+    }
     request_event(write, caller, row, operation, Some("pending")).await?;
     settle_attached_joins(write, caller, row, operation, now).await?;
     if let Some(agent_id) = row.requester_agent_id {
@@ -2502,12 +2515,19 @@ async fn host_effect(
     let effect = kind.effect(write, &ask).await;
     write.setup_link_tenant = None;
     effect?;
+    write.add_record_metadata(before, &approval_metadata(row));
+    Ok(())
+}
+
+/// Names the request and its asking agent on the events of what an approval changes.
+pub(super) fn approval_metadata(
+    row: &space_person_request::Model,
+) -> BTreeMap<String, serde_json::Value> {
     let mut approval = BTreeMap::from([("request".into(), serde_json::json!(row.id))]);
     if let Some(agent) = row.requester_agent_id {
         approval.insert("asked_by".into(), serde_json::json!(agent));
     }
-    write.add_record_metadata(before, &approval);
-    Ok(())
+    approval
 }
 
 pub(super) fn host_target(

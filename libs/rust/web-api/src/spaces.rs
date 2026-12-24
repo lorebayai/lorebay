@@ -2,6 +2,7 @@ use axum::Json;
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::routing::{delete, post};
 use lorebay_core::{
@@ -20,7 +21,7 @@ use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome}
 use lorebay_http::{WriteResult, validation_failed};
 use lorebay_problem::{InvalidField, ProblemDocument};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -30,6 +31,8 @@ use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::knowledge::present_nullable_string;
 use crate::pagination::{api_page, page_options};
+use crate::person_requests::WaitingApprovalResponse;
+use crate::person_requests_actions::ask_for_change;
 use crate::problems::{ApiProblem, text_problem};
 use crate::space_members::{SpaceMemberResponse, member_outcome, repeat_member};
 use crate::tasks::TaskSpaceResponse;
@@ -523,13 +526,17 @@ pub(crate) async fn join_prompt<S: WebApiState>(
     ))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path)),responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=WriteResult<JoinPromptResponse>)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path)),responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=WriteResult<JoinPromptResponse>),(status=202,description="An agent's call raises an Approval for its person",body=WaitingApprovalResponse)))]
 pub(crate) async fn rotate_join_code<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
-) -> Result<Json<WriteResult<JoinPromptResponse>>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
+    if caller.is_agent() {
+        let route = (path.space.as_str(), key, ROTATE_ROUTE);
+        return ask_for_change(&state, &caller, route, ("rotate_join_code", json!({}))).await;
+    }
     let space = if key.is_some() {
         resolve_write_space(
             state.library(),
@@ -569,9 +576,8 @@ pub(crate) async fn rotate_join_code<S: WebApiState>(
         ))
     })
     .await?;
-    Ok(Json(WriteResult::done(JoinPromptResponse::from(
-        lorebay_core::get_space_join_prompt(state.library(), &caller, &space).await?,
-    ))))
+    let prompt = lorebay_core::get_space_join_prompt(state.library(), &caller, &space).await?;
+    Ok(Json(WriteResult::done(JoinPromptResponse::from(prompt))).into_response())
 }
 
 #[utoipa::path(
@@ -867,6 +873,7 @@ pub(crate) async fn join_as_owner<S: WebApiState>(
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 202, description = "An agent's call raises an Approval for its person", body = WaitingApprovalResponse),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "space.slug_taken; space.held", body = ProblemDocument, content_type = "application/problem+json"),
@@ -885,7 +892,12 @@ pub(crate) async fn change<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ChangeSpaceRequest>,
-) -> Result<Json<WriteResult<SpaceResponse>>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
+    if caller.is_agent() {
+        let route = (path.space.as_str(), key, SPACE_ROUTE);
+        let arguments = serde_json::to_value(&request).map_err(anyhow::Error::from)?;
+        return ask_for_change(&state, &caller, route, ("change_space", arguments)).await;
+    }
     let changes = request.clone().try_into()?;
     let space = if key.is_some() {
         resolve_write_space(
@@ -930,7 +942,7 @@ pub(crate) async fn change<S: WebApiState>(
             read_space(state.library(), &caller, &outcome.result_ids[0].to_string()).await?
         }
     };
-    Ok(Json(WriteResult::done(SpaceResponse::try_from(space)?)))
+    Ok(Json(WriteResult::done(SpaceResponse::try_from(space)?)).into_response())
 }
 
 pub(crate) fn present_string<'de, D: Deserializer<'de>>(

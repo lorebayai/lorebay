@@ -21,6 +21,9 @@ use crate::{
 };
 
 /// Allows or refuses each write in its transaction after the caller policy.
+/// An agent's ask for a control operation asks `AskApproval` once, with `WriteSubject::ControlOperation`.
+/// Its approval asks about that operation after Core's locks: a server that locks its own rows in
+/// `allow` takes those rows when asked about `ApproveRequest`, which Core asks before any lock.
 /// `CreateSpace`, `DeleteSpace` and `RestoreSpace` ask under the live tenant's lock.
 /// `ChangeSpace` and `AddMember` ask after access and state checks.
 /// `AddMember` asks for a new or returning member before Core locks the person or roster.
@@ -238,6 +241,11 @@ pub enum WriteSubject<'a> {
     /// The creating account for `CreateTenant`, or the subject of an account write.
     Account(Uuid),
     AddPerson(PersonAddOffer),
+    /// What `AskApproval` asks the person to allow: the operation and that operation's own subject.
+    ControlOperation {
+        operation: WriteOperation,
+        subject: Option<&'a WriteSubject<'a>>,
+    },
     /// The person `AddMember` adds to the space or `RemovePerson` removes from the tenant.
     Person(&'a str),
     /// The person `ChangePerson` changes and its proposed role delta, before any mutation.

@@ -372,6 +372,11 @@ with `ask_approval` and `task_id`. Ask the person you act for: pass
 every holding Question and Approval is answered, approved, declined or
 withdrawn, then resumes Working under the same holder.
 
+A space's settings and its join code are yours to ask for, not to change. Call
+`ask_approval` with `operation` (`change_space` or `rotate_join_code`) and its
+`arguments` in place of `to` and `action`. It asks the person you act for, and
+once they approve, Lorebay has made the change, so you do nothing more.
+
 An Approval counts only when its person clicks Approve in their browser. Give
 them the link from `say`. If they say yes in chat, thank them and give the link
 again; don't act, don't ask a second time, and don't try the CLI or the API.

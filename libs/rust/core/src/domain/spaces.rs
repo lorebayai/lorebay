@@ -5,7 +5,7 @@ use lorebay_http::ApiTime;
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -177,7 +177,7 @@ impl SpaceInputError {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum SpaceVisibility {
     Open,
@@ -206,7 +206,7 @@ impl TryFrom<&str> for SpaceVisibility {
 }
 
 /// Who may add people to an Org space.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum SpaceAdders {
     Contributors,
@@ -666,6 +666,51 @@ pub struct SpaceChanges {
     adders: Option<SpaceAdders>,
 }
 
+/// The settings a `change_space` Approval asks for and stores, before they are checked.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct SpaceChangeArguments {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(
+        deserialize_with = "present_about",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub about: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slug: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_ok: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_role: Option<SpaceRole>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<SpaceVisibility>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joining_role: Option<SpaceRole>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adders: Option<SpaceAdders>,
+}
+
+impl TryFrom<SpaceChangeArguments> for SpaceChanges {
+    type Error = SpaceInputError;
+
+    fn try_from(asked: SpaceChangeArguments) -> Result<Self, SpaceInputError> {
+        Self::with_access(
+            asked.name,
+            asked.about,
+            asked.slug,
+            (asked.agent_ok, asked.agent_role),
+            (asked.visibility, asked.joining_role, asked.adders),
+        )
+    }
+}
+
+fn present_about<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
+}
+
 impl SpaceChanges {
     /// `about` is `Some(None)` to clear the About line.
     pub fn new(
@@ -731,6 +776,20 @@ impl SpaceChanges {
             joining_role,
             adders,
         })
+    }
+
+    pub(super) fn limit_subject(&self) -> Option<WriteSubject<'static>> {
+        self.visibility.map(WriteSubject::SpaceVisibility)
+    }
+
+    pub(super) fn refuse_in_namespace(&self, kind: TenantKind) -> Result<(), SpaceInputError> {
+        if kind == TenantKind::Personal && self.visibility.is_some() {
+            return Err(SpaceInputError::PersonalVisibility);
+        }
+        if kind == TenantKind::Personal && self.adders.is_some() {
+            return Err(SpaceInputError::PersonalAdders);
+        }
+        Ok(())
     }
 
     fn only_open_visibility(&self) -> bool {
@@ -1131,18 +1190,7 @@ pub async fn change_space(
         .await??;
     let locked = lock_space_for_change(write, caller, slug, &changes).await?;
     let caller_person = person_for(write.handle(), caller).await?;
-    let new_slug = changes
-        .slug
-        .as_ref()
-        .filter(|slug| **slug != locked.slug)
-        .cloned();
-    let model = space_change_model(&locked.space, changes);
-    let updated = if new_slug.is_none() && model.clone().try_into_model()? == locked.space {
-        write.finish_without_record();
-        locked
-    } else {
-        persist_space_change(write, caller, model, locked, new_slug).await?
-    };
+    let updated = apply_space_changes(write, caller, locked, changes).await?;
     build_space(
         write.transaction(),
         write.state().settings(),
@@ -1151,6 +1199,32 @@ pub async fn change_space(
         caller_person,
     )
     .await
+}
+
+/// Writes `changes` to a space its caller has locked and may change.
+pub(super) async fn apply_space_changes(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    locked: AuthorizedSpace,
+    changes: SpaceChanges,
+) -> Result<AuthorizedSpace, SpaceError> {
+    let Some((model, new_slug)) = planned_change(&locked.space, &locked.slug, changes)? else {
+        write.finish_without_record();
+        return Ok(locked);
+    };
+    persist_space_change(write, caller, model, locked, new_slug).await
+}
+
+/// The row and new address `changes` would write; none where the space already holds them.
+pub(super) fn planned_change(
+    space: &space::Model,
+    slug: &str,
+    changes: SpaceChanges,
+) -> Result<Option<(space::ActiveModel, Option<String>)>, DbErr> {
+    let new_slug = changes.slug.as_ref().filter(|new| **new != slug).cloned();
+    let model = space_change_model(space, changes);
+    let unchanged = new_slug.is_none() && model.clone().try_into_model()? == *space;
+    Ok((!unchanged).then_some((model, new_slug)))
 }
 
 async fn lock_space_for_change(
@@ -1164,12 +1238,7 @@ async fn lock_space_for_change(
         lock_tenant_for_space_state(write.transaction(), &caller.tenant_id).await?;
         let authorized =
             check_space_membership(write.access(), caller, slug, CHANGE_ROLES, false).await?;
-        if caller.tenant_kind == TenantKind::Personal && changes.visibility.is_some() {
-            return Err(SpaceInputError::PersonalVisibility.into());
-        }
-        if caller.tenant_kind == TenantKind::Personal && changes.adders.is_some() {
-            return Err(SpaceInputError::PersonalAdders.into());
-        }
+        changes.refuse_in_namespace(caller.tenant_kind)?;
         write.check_planned_space(authorized.space.id)?;
         if changes.only_open_visibility() {
             open_space_for_visibility_change(write, caller, &authorized).await?;
@@ -1190,7 +1259,7 @@ async fn lock_space_for_change(
             caller,
             WriteOperation::ChangeSpace,
             Some(&authorized.space.id.to_string()),
-            changes.visibility.map(WriteSubject::SpaceVisibility),
+            changes.limit_subject(),
         )
         .await??;
     lock_space(write.transaction(), authorized).await
@@ -1467,7 +1536,7 @@ pub(crate) async fn space_identity(
         .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))
 }
 
-async fn lock_space(
+pub(super) async fn lock_space(
     transaction: &DatabaseTransaction,
     authorized: AuthorizedSpace,
 ) -> Result<AuthorizedSpace, SpaceError> {
@@ -1493,7 +1562,7 @@ async fn lock_space(
 }
 
 const CURSOR_VERSION: u16 = 4;
-const CHANGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
+pub(super) const CHANGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
 pub(super) async fn person_for(
     handle: OperationHandle<'_>,
@@ -1860,7 +1929,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             caller.person()?;
             Ok(RepeatAccess::Reach)
         }
-        WithdrawRequest => Ok(RepeatAccess::Roles(READ_ROLES)),
+        // An approval's own change can leave its approver a Viewer, who still reads its outcome.
+        ApproveRequest | WithdrawRequest => Ok(RepeatAccess::Roles(READ_ROLES)),
         ApprovePersonalContextProposal => Ok(RepeatAccess::PersonalContext(
             PersonalContextAction::ApproveProposal,
         )),
@@ -1875,7 +1945,6 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         AddPerson
         | AddRequestReminders
         | AnswerRequest
-        | ApproveRequest
         | AskQuestion
         | BindAgentSession
         | CancelTask

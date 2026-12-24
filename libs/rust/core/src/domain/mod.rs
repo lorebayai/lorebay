@@ -18,6 +18,7 @@ pub use agent_waiting_list::*;
 pub use audit::*;
 pub use comment_notification_reads::*;
 mod comment_notification_reads;
+mod control_operations;
 pub use comments::*;
 mod comments;
 mod display_caller;

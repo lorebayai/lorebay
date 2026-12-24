@@ -202,42 +202,17 @@ async fn assert_agent_creates_private_space(server: &Server, person: &Value) {
 }
 
 #[tokio::test]
-async fn change_space_fails_when_caller_is_agent() {
+async fn get_join_prompt_fails_when_caller_is_agent() {
     let server = Server::start().await;
     let person = server.tokens().await;
-    let mut space = create_space(&server, &person, "Research").await;
+    create_space(&server, &person, "Research").await;
     let agent = server.authorize_agent("Research agent").await;
-    let ns = list_page(&server, &agent.tokens, &namespace_path(""), &[]).await;
-    assert_eq!(ns["slug"], "team");
-    assert_eq!(ns["name"], "Team");
-    space["counts"]["agents"] = json!(1);
-    let mut refusals = Vec::new();
-    for key in ["research", "missing", "invalid"] {
-        let response = request(
-            &server,
-            &agent.tokens,
-            Method::PATCH,
-            &namespace_space_path(key),
-            json!({"name": "Forbidden"}),
-        )
-        .await;
-        refusals.push(assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await);
-    }
-    assert!(refusals.windows(2).all(|pair| pair[0] == pair[1]));
     let prompt = format!(
         "{}/join-prompt?tool=other",
         namespace_space_path("research")
     );
     let response = request(&server, &agent.tokens, Method::GET, &prompt, Value::Null).await;
     assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
-    assert_eq!(read(&server, &person, "research").await, space);
-    assert_eq!(
-        list_page(&server, &person, &namespace_path("/spaces"), &[]).await["items"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
     server.stop().await;
 }
 
@@ -520,11 +495,6 @@ async fn private_space_answers_the_generic_answer_to_outsiders() {
             } else {
                 refusal = Some(body);
             }
-            let (status, code) = if tokens == &alice {
-                (StatusCode::NOT_FOUND, "not_found.generic")
-            } else {
-                (StatusCode::FORBIDDEN, "caller.person_only")
-            };
             let changed = assert_problem(
                 request(
                     &server,
@@ -534,13 +504,11 @@ async fn private_space_answers_the_generic_answer_to_outsiders() {
                     json!({"name": "Forbidden"}),
                 )
                 .await,
-                status,
-                code,
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
             )
             .await;
-            if tokens == &alice {
-                assert_eq!(&changed, refusal.as_ref().unwrap());
-            }
+            assert_eq!(&changed, refusal.as_ref().unwrap());
         }
     }
     let token = link_token(&original);

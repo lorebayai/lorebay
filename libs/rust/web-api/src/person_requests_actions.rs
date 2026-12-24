@@ -6,18 +6,19 @@ use axum::{
     routing::post,
 };
 use lorebay_core::{
-    ApprovalValue, ApproveRequestOutcome, AskApproval, AskQuestion, AskQuestionOption, CallTarget,
-    Caller, DecidedRequest, IfNoAnswer, NotMeRequestInput, PersonRequest, PersonRequestError,
-    PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, TargetKind, Write,
-    WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
-    approval_words, approve_request, approve_request_in_namespace, ask_question, decline_request,
-    decline_request_in_namespace, read_person_request, read_person_request_by_id,
+    ApprovalValue, ApproveRequestOutcome, AskApproval, AskControlOperation, AskQuestion,
+    AskQuestionOption, AskedRequest, CallTarget, Caller, DecidedRequest, IfNoAnswer,
+    NotMeRequestInput, PersonRequest, PersonRequestError, PersonRequestTarget, RequestAnswer,
+    RequestApproval, RequestDecline, TargetKind, Write, WriteCall, WriteOperation, Written,
+    answer_request, answer_request_in_namespace, approval_words, approve_request,
+    approve_request_in_namespace, ask_control_operation, ask_question, control_wait,
+    decline_request, decline_request_in_namespace, read_person_request, read_person_request_by_id,
     read_person_request_in_namespace, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -89,6 +90,23 @@ struct ApprovalBody {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+struct OperationBody {
+    operation: String,
+    #[schema(nullable = false)]
+    arguments: Option<Map<String, Value>>,
+}
+
+/// The two forms `ask_approval` takes: a body with `operation` is the second.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "only names the request body's schema")]
+enum AskApprovalBody {
+    Action(ApprovalBody),
+    Operation(OperationBody),
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct AnswerBody {
     option: Option<String>,
     text: Option<String>,
@@ -155,7 +173,8 @@ pub(crate) async fn ask<S: WebApiState>(
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval", operation_id = "ask_approval",
-    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)), request_body = ApprovalBody, responses(
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)), request_body = AskApprovalBody, responses(
+        (status = 202, description = "Waiting: the control operation asked for happens only when the agent's person approves", body = WaitingApprovalResponse),
         (status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 201, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -497,6 +516,7 @@ enum Action {
     Approve(RequestApproval),
     Ask(AskQuestion),
     AskApproval(AskApproval),
+    AskControl(AskControlOperation),
     Decline(RequestDecline),
     NotMe(NotMeRequestInput),
 }
@@ -519,6 +539,9 @@ impl Action {
                 Self::NotMe(serde_json::from_value(body).map_err(error)?)
             }
             WriteOperation::AskQuestion => Self::Ask(serde_json::from_value(body).map_err(error)?),
+            WriteOperation::AskApproval if body.get("operation").is_some() => {
+                Self::AskControl(serde_json::from_value(body).map_err(error)?)
+            }
             WriteOperation::AskApproval => {
                 Self::AskApproval(serde_json::from_value(body).map_err(error)?)
             }
@@ -540,7 +563,7 @@ impl Action {
             }
             Self::Approve(input) => input.version,
             Self::Decline(input) => input.version,
-            Self::Ask(_) | Self::AskApproval(_) | Self::NotMe(_) => None,
+            Self::Ask(_) | Self::AskApproval(_) | Self::AskControl(_) | Self::NotMe(_) => None,
         };
         if version.is_some_and(|version| version < 1) {
             return Err(ApiProblem::invalid(
@@ -571,18 +594,13 @@ impl Action {
             .map_err(ApproveExit::Problem)?,
             (Self::NotMe(_), None) => return Err(ApproveExit::Problem(ApiProblem::not_found())),
             (Self::Ask(input), Some(space)) => {
-                let result = ask_question(write, caller, space, input)
-                    .await
-                    .map_err(ApiProblem::from)
-                    .map_err(ApproveExit::Problem)?;
-                return Ok((result.request, result.say, result.removed));
+                return asked(ask_question(write, caller, space, input).await);
             }
             (Self::AskApproval(input), Some(space)) => {
-                let result = lorebay_core::ask_approval(write, caller, space, input)
-                    .await
-                    .map_err(ApiProblem::from)
-                    .map_err(ApproveExit::Problem)?;
-                return Ok((result.request, result.say, result.removed));
+                return asked(lorebay_core::ask_approval(write, caller, space, input).await);
+            }
+            (Self::AskControl(input), Some(space)) => {
+                return asked(ask_control_operation(write, caller, space, input).await);
             }
             (Self::Answer(input), Some(space)) => {
                 answer_request(write, caller, space, request, input)
@@ -611,13 +629,22 @@ impl Action {
                     .map_err(ApiProblem::from)
                     .map_err(ApproveExit::Problem)?
             }
-            (Self::Ask(_) | Self::AskApproval(_), None) => {
+            (Self::Ask(_) | Self::AskApproval(_) | Self::AskControl(_), None) => {
                 return Err(ApproveExit::Problem(ApiProblem::not_found()));
             }
         };
         let DecidedRequest { request, removed } = decided;
         Ok((request, None, removed))
     }
+}
+
+fn asked(
+    result: Result<AskedRequest, PersonRequestError>,
+) -> Result<(PersonRequest, Option<String>, Vec<String>), ApproveExit> {
+    let asked = result
+        .map_err(ApiProblem::from)
+        .map_err(ApproveExit::Problem)?;
+    Ok((asked.request, asked.say, asked.removed))
 }
 
 async fn approve_outcome(
@@ -640,6 +667,23 @@ async fn approve_outcome(
         ApproveRequestOutcome::Done(decided) => Ok(*decided),
         ApproveRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
     }
+}
+
+/// An agent's call of a person's own route asks for that change in place of making it.
+pub(crate) async fn ask_for_change<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (space, key, route): (&str, Option<IdempotencyKey>, &str),
+    (operation, arguments): (&str, Value),
+) -> Result<Response, ApiProblem> {
+    perform(
+        state,
+        caller,
+        (ActionTarget::Space { space, request: "" }, key),
+        (WriteOperation::AskApproval, route),
+        json!({"operation": operation, "arguments": arguments}),
+    )
+    .await
 }
 
 type ActionWriteResult =
@@ -672,10 +716,11 @@ async fn perform<S: WebApiState>(
         operation,
         target: call_target,
     };
-    let status = if asking {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
+    let status = match action {
+        // A control operation changes nothing until its Approval, so the ask only waits.
+        Action::AskControl(_) => StatusCode::ACCEPTED,
+        _ if asking => StatusCode::CREATED,
+        _ => StatusCode::OK,
     };
     let written = write_once(state.library(), call, async |write| {
         let result = action
@@ -708,7 +753,7 @@ async fn finish_action<S: WebApiState>(
             )
             .await?;
             // Only an ask says where to click the first time, so only its repeat does.
-            let say = if operation == WriteOperation::AskApproval {
+            let say = if operation == WriteOperation::AskApproval && status == StatusCode::CREATED {
                 approval_words(state.library(), caller, &request).await?
             } else {
                 None
@@ -724,6 +769,11 @@ async fn finish_action<S: WebApiState>(
         }
         Err(ApproveExit::Problem(problem)) => return Err(problem),
     };
+    if status == StatusCode::ACCEPTED {
+        let wait = control_wait(state.library(), caller, &request).await?;
+        let waiting = WaitingApprovalResponse::raised(wait, request.try_into()?, removed);
+        return Ok((status, Json(waiting)).into_response());
+    }
     Ok((
         status,
         Json(WriteResult::done(ActionResponse {

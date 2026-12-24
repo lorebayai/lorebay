@@ -135,6 +135,16 @@ impl TryFrom<&str> for SpaceRole {
 }
 
 impl SpaceRole {
+    /// The role as people read it.
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Admin => "Admin",
+            Self::Contributor => "Contributor",
+            Self::Owner => "Owner",
+            Self::Viewer => "Viewer",
+        }
+    }
+
     pub const fn rank(self) -> u8 {
         match self {
             Self::Viewer => 0,

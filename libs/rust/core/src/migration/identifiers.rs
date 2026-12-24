@@ -277,6 +277,7 @@ pub(super) enum SpaceCheckpoint {
 
 #[derive(DeriveIden)]
 pub(super) enum SpacePersonRequest {
+    Arguments,
     Blocking,
     Cause,
     CreatedAt,
@@ -301,6 +302,7 @@ pub(super) enum SpacePersonRequest {
     OpenedAt,
     OpenedBy,
     OpeningId,
+    Operation,
     Options,
     PickedUpAt,
     Prompt,

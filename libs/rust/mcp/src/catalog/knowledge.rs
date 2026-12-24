@@ -27,13 +27,19 @@ pub(super) fn ask_question() -> (ToolName, Tool) {
 pub(super) fn ask_approval() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AskApproval,
-        "Ask a person for approval before an action, with the exact values it acts on. Pass their person ID as to. Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve.",
+        "Ask a person for approval before an action, with the exact values it acts on. Pass their person ID as to. Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings or make its new join code, which only a person does, pass operation and arguments in place of to and action: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more.",
         json!({
             "space_id":space_id(), "to":{"type":"string"}, "action":{"type":"string"},
             "values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"value":{"type":"string"}},"required":["name","value"],"additionalProperties":false}},
-            "meanwhile":{"type":"string"}, "task_id":{"type":"string"}
+            "meanwhile":{"type":"string"}, "task_id":{"type":"string"},
+            "operation":{"type":"string", "enum":["change_space","rotate_join_code"]},
+            "arguments":{"type":"object", "description":"change_space takes the settings to change; about null clears it. rotate_join_code takes none.", "properties":{
+                "name":{"type":"string"}, "about":{"type":["string","null"]}, "slug":{"type":"string"}, "agent_ok":{"type":"boolean"},
+                "agent_role":{"type":"string","enum":["contributor","viewer"]}, "visibility":{"type":"string","enum":["open","private"]},
+                "joining_role":{"type":"string","enum":["admin","contributor","viewer"]}, "adders":{"type":"string","enum":["leads","contributors"]}
+            }, "additionalProperties":false}
         }),
-        &["space_id", "to", "action"],
+        &["space_id"],
         false,
     ))
 }

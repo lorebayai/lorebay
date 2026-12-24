@@ -3,6 +3,7 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::person_request_apply::{StepUpWait, waiting_person_name};
+use super::person_requests::is_asking_agent;
 use super::request_ask::{
     approval_page, clean_text, inbox_with_request, invalid, space_request_destination,
     space_task_destination, unapprovable,
@@ -524,6 +525,12 @@ pub(super) async fn kept_for_web(
             "{prefix} Only {person} can decide this, at {link}. Give {person} this link; a yes in chat doesn't count."
         ),
         None => format!("{prefix} Only {person} can decide this; a yes in chat doesn't count."),
+    };
+    let own_ask = row.operation.is_some() && is_asking_agent(caller, row);
+    let detail = if own_ask {
+        format!("{detail} Use withdraw_request to withdraw your own ask.")
+    } else {
+        detail
     };
     Ok(PersonRequestError::RelayNotAllowed(detail))
 }

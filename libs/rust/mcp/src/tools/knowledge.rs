@@ -1,14 +1,16 @@
 use lorebay_core::{
-    CallTarget, Caller, DecidedRequest, KnowledgeChanges, LibraryState, PersonRequestRevision,
-    PersonRequestSource, PersonRequestTarget, RequestAnswer, RequestDecline, SpaceIdentity,
-    SubmittedPersonRequest, TargetKind, Write, WriteOperation, answer_request_in_namespace,
-    approval_words, decline_request_in_namespace, list_knowledge, list_person_requests,
+    AskApproval, AskControlOperation, AskQuestion, AskedRequest, CallTarget, Caller,
+    DecidedRequest, KnowledgeChanges, LibraryState, PersonRequest, PersonRequestError,
+    PersonRequestRevision, PersonRequestSource, PersonRequestTarget, RequestAnswer, RequestDecline,
+    SpaceIdentity, SubmittedPersonRequest, TargetKind, Write, WriteOperation,
+    answer_request_in_namespace, approval_words, ask_approval, ask_control_operation, ask_question,
+    control_wait, decline_request_in_namespace, list_knowledge, list_person_requests,
     read_knowledge_entry, read_knowledge_entry_by_id, read_person_request_after_withdrawal,
     read_person_request_by_id, read_person_request_by_proposal_id, read_task_by_id,
     revise_person_request_by_id, rule_words, submit_person_request_with_space,
     withdraw_person_request,
 };
-use lorebay_http::WriteResult;
+use lorebay_http::{WriteOutcome, WriteResult};
 use rmcp::model::CallToolResult;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -28,19 +30,11 @@ pub(super) async fn ask(
     } else {
         WriteOperation::AskApproval
     };
-    let question = (name == ToolName::AskQuestion)
-        .then(|| arguments.ask_input::<lorebay_core::AskQuestion>())
-        .transpose()?;
-    let approval = (name == ToolName::AskApproval)
-        .then(|| arguments.ask_input::<lorebay_core::AskApproval>())
-        .transpose()?;
+    let input = Ask::parse(name, arguments)?;
+    let waits = matches!(input, Ask::Control(_));
     let call = arguments.write_call(caller, operation, CallTarget::Space(&space_id));
     let written = write_once(state, call, async |write| {
-        let asked = match (question, approval) {
-            (Some(input), _) => lorebay_core::ask_question(write, caller, &space_id, input).await?,
-            (_, Some(input)) => lorebay_core::ask_approval(write, caller, &space_id, input).await?,
-            _ => return Err(ToolError::internal()),
-        };
+        let asked = input.send(write, caller, &space_id).await?;
         let id = record_id(&asked.request.details.id)?;
         Ok::<_, ToolError>((asked, recorded(id)))
     })
@@ -51,7 +45,7 @@ pub(super) async fn ask(
             let (request, _) =
                 read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
             let say = approval_words(state, caller, &request).await?;
-            lorebay_core::AskedRequest {
+            AskedRequest {
                 request,
                 say,
                 inbox: None,
@@ -60,10 +54,12 @@ pub(super) async fn ask(
         }
     };
     let space = asked.request.details.space.clone();
-    let mut body = value(WriteResult::done(asked.request))?;
-    if let Some(say) = asked.say {
-        body["say"] = json!(say);
-    }
+    let mut body = if waits {
+        waiting_body(state, caller, asked.request).await?
+    } else {
+        let body = value(WriteResult::done(asked.request))?;
+        with_say(body, asked.say.as_deref())
+    };
     if !asked.removed.is_empty() {
         body["removed"] = json!(asked.removed);
     }
@@ -270,6 +266,54 @@ pub(super) async fn withdraw(
     let mut result = value(request)?;
     result["outcome"] = json!("done");
     Ok(CallToolResult::structured(result))
+}
+
+/// What an ask tool's arguments ask for.
+#[derive(Clone)]
+enum Ask {
+    Approval(AskApproval),
+    /// `ask_approval` with `operation`, for a change only the person makes.
+    Control(AskControlOperation),
+    Question(AskQuestion),
+}
+
+impl Ask {
+    fn parse(name: ToolName, arguments: &Arguments) -> Result<Self, ToolError> {
+        if name == ToolName::AskQuestion {
+            return arguments.ask_input().map(Self::Question);
+        }
+        if arguments.optional_string("operation").is_some() {
+            return arguments.ask_input().map(Self::Control);
+        }
+        arguments.ask_input().map(Self::Approval)
+    }
+
+    async fn send(
+        self,
+        write: &mut Write<'_>,
+        caller: &Caller,
+        space: &str,
+    ) -> Result<AskedRequest, PersonRequestError> {
+        match self {
+            Self::Approval(input) => ask_approval(write, caller, space, input).await,
+            Self::Control(input) => ask_control_operation(write, caller, space, input).await,
+            Self::Question(input) => ask_question(write, caller, space, input).await,
+        }
+    }
+}
+
+async fn waiting_body(
+    state: &LibraryState,
+    caller: &Caller,
+    request: PersonRequest,
+) -> Result<Value, ToolError> {
+    let wait = control_wait(state, caller, &request).await?;
+    Ok(json!({
+        "outcome": WriteOutcome::Waiting,
+        "request": value(request)?,
+        "waiting_on": wait.waiting_on,
+        "say": wait.detail,
+    }))
 }
 
 fn with_say(mut request: Value, say: Option<&str>) -> Value {
