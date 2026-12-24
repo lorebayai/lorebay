@@ -732,7 +732,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
             # Restore manifest, inject /mcp path and disallowed host in SKILL.md -> must fail.
             shutil.copy2(REPO_ROOT / "skill" / ".claude-plugin" / "plugin.json", claude_manifest)
-            skill_md = tmp_root / "skill" / "lorebay" / "SKILL.md"
+            skill_md = tmp_root / "skill" / "skills" / "lorebay" / "SKILL.md"
             original_skill = skill_md.read_text(encoding="utf-8")
             skill_md.write_text(original_skill + "\nConnect to https://internal.corp.test/mcp/acme\n", encoding="utf-8")
             bad_url = subprocess.run(
