@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
 use lorebay_auth::EMAIL_HAD_PREVIOUS_ADDRESS;
-use lorebay_core::{Event, FAN_OUT_PART, HandlerFailure};
+use lorebay_core::{ActorKind, Event, FAN_OUT_PART, HandlerFailure};
 use lorebay_database::Database;
 use serde_json::Value;
 use uuid::Uuid;
@@ -42,8 +42,7 @@ pub(super) async fn prepare(
     // Core reads continuations and parked replays on their own, with a fresh allowance.
     let mut budget = FAN_OUT_PART;
     for (event, notice, projection, delivery) in updates {
-        let recipients =
-            event_recipients(event, notice, delivery.addressed(), &accounts_by_tenant)?;
+        let recipients = event_recipients(event, notice, &delivery, &accounts_by_tenant)?;
         // Core only stops the write on Part, which needs an advancing recipient cursor.
         let part_limit = budget.max(1);
         budget = budget.saturating_sub(recipients.len());
@@ -218,11 +217,11 @@ fn profile_accounts(
 fn event_recipients(
     event: &Event,
     notice: &NotificationType,
-    addressed: bool,
+    delivery: &DeliveryEffects,
     by_tenant: &HashMap<Uuid, HashMap<Uuid, Uuid>>,
 ) -> Result<Vec<Recipient>> {
     let type_key = notice.key.as_str();
-    if addressed {
+    if delivery.addressed() {
         let record = event.refs.record.as_ref().ok_or(HandlerFailure {
             code: "missing_address_record",
             step: Some("address"),
@@ -240,9 +239,11 @@ fn event_recipients(
         return Ok(Vec::new());
     };
     let narrowed = notice.handler.recipients(event);
+    let own_action = own_action_of(event, notice, delivery.security);
     let mut recipients: Vec<_> = event
         .recipients
         .iter()
+        .filter(|person_id| Some(**person_id) != own_action)
         .filter(|person_id| {
             narrowed
                 .as_ref()
@@ -256,6 +257,17 @@ fn event_recipients(
     recipients.sort_unstable_by_key(|recipient| (recipient.id, recipient.person_id));
     recipients.dedup_by_key(|recipient| recipient.id);
     Ok(recipients)
+}
+
+/// The person who is not told because they did this themselves. Security notices still reach them,
+/// and so does a request that now waits on them.
+fn own_action_of(event: &Event, notice: &NotificationType, security: bool) -> Option<Uuid> {
+    let still_told = security || notice.key == WAITING_KEY;
+    event
+        .actor
+        .as_ref()
+        .filter(|actor| actor.kind == ActorKind::Person && !still_told)
+        .map(|actor| actor.person_id)
 }
 
 fn recipient(event: &Event, type_key: &str, id: Uuid, person_id: Option<Uuid>) -> Recipient {

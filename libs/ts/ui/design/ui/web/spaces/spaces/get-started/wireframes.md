@@ -17,6 +17,10 @@ its steps over the page, in a dialog or on a phone a sheet. They stay open
 when the card goes, and “Harbor joined Ops.” says when the reader's agent
 arrives. A goal step shows only where goals can be set.
 
+Dismiss for everyone takes the card from every reader's Overview once the
+server has answered, and “Get started is gone for everyone in Ops.” offers
+Undo for ten seconds. Undo brings it back for everyone who hadn't hidden it.
+
 For a reader in an org who sponsors no agent, on the Overview and on Home.
 The card has no required step, and leaves once either line is done; "Set a
 goal" is done once any goal exists in the space. On the Overview, Bring your

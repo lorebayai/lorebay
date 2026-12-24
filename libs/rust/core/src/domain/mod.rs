@@ -382,6 +382,7 @@ mod person_request_revise;
 mod person_request_revisions;
 mod person_request_withdraw;
 mod person_requests;
+mod proposal_notices;
 mod request_arrivals;
 mod request_arrivals_format;
 pub(crate) mod request_routing;

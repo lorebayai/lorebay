@@ -846,6 +846,14 @@ impl AuthHarness {
         )
     }
 
+    pub fn with_step_up(&self, state: &AuthState) -> Result<AuthState> {
+        let step_up = LibraryOverrides {
+            step_up: true,
+            ..Default::default()
+        };
+        self.with_overrides(state, step_up)
+    }
+
     pub fn with_released(&self, state: &AuthState, released: Released) -> Result<AuthState> {
         self.with_overrides(
             state,
@@ -1699,6 +1707,7 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
                 consent_request_routes()
                     .route("/namespaces/{namespace}/sign-ins", consent_decision_route()),
             )
+            .merge(lorebay_auth::step_up_routes())
             .merge(link_routes())
             .with_state(state.clone()),
         ProblemSettings::builder()
@@ -2413,6 +2422,7 @@ struct LibraryOverrides {
     personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
     personal_spaces: bool,
     released: Option<Released>,
+    step_up: bool,
 }
 
 impl Debug for LibraryOverrides {
@@ -2473,6 +2483,7 @@ fn build_library_state_with(
         personal_context_erasure,
         personal_spaces,
         released,
+        step_up,
     }: LibraryOverrides,
 ) -> Result<LibraryState> {
     let mut interfaces = LibraryInterfaces::builder()
@@ -2516,6 +2527,7 @@ fn build_library_state_with(
         surfaces.insert(PERSONAL_SPACES_SURFACE);
     }
     settings.released = released.unwrap_or_else(|| Released::builder().surfaces(surfaces).build());
+    settings.decision_pages.step_up = step_up;
     LibraryState::new(settings, interfaces)
 }
 
@@ -2560,6 +2572,7 @@ fn account_erasure_registry() -> Result<ErasureRegistry> {
         lorebay_core::file_purge_functions(
             Arc::new(lorebay_core::AllowAll),
             EventLog::new(Vec::new(), EventWake::default()),
+            &lorebay_core::Settings::default(),
         ),
         lorebay_core::export_purge_functions(),
         lorebay_core::space_rows_purge_functions(),
@@ -2579,7 +2592,7 @@ fn account_erasure_registry() -> Result<ErasureRegistry> {
             purge_functions(),
             lorebay_auth::account_purge_functions(),
             lorebay_core::catch_up_purge_functions(),
-            lorebay_core::home_purge_functions(),
+            lorebay_core::home_purge_functions(lorebay_core::Settings::default().purge_batch_rows),
             lorebay_core::space_layout_purge_functions(),
         ]
         .into_iter()

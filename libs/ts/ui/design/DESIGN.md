@@ -958,8 +958,9 @@ here.
   ten seconds with an inline Undo before folding its row. A Goal suggestion
   uses the large text size, at least 16px and responsive to text enlargement.
 - **DatePicker.** Show a word or date above the deadline quick picks and a
-  Sunday-first month of monospace days. Ring today and fill the chosen day
-  with primary. Desktop commits on Enter, a quick pick, a day or No deadline.
+  month of monospace days that starts on the language's first weekday. Ring
+  today and fill the chosen day with primary. Desktop commits on Enter, a
+  quick pick, a day or No deadline.
   On a phone, use a staged sheet with the draft word above the quick picks,
   44px days and a full-width Done. For exports, put presets beside two months
   and show editable From and To fields above a continuous range band.
@@ -3730,8 +3731,8 @@ layout, so they read as the same product.
 
 - Email uses the light color roles only and declares `color-scheme: light`.
   It stays legible when a client darkens it: no text but the logo's is set
-  in an image, and the logo sits on its own small plate in the light page
-  color, which a client that darkens the page leaves as it is.
+  in an image, and the logo has a transparent background with a thin edge in
+  the light page color, so it stands out on a darkened page.
 - The layout is one column, at most `dialog-max` wide, centered on `surface`.
   The content sits on `surface-raised` with an `outline-subtle` border,
   `lg` corners and `lg` padding. Layout uses tables and inline styles,
