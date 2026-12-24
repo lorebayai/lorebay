@@ -1,3 +1,4 @@
+use lorebay_types::hidden_chars;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
@@ -26,7 +27,7 @@ pub fn plugin_request(source_ref: &str) -> String {
 pub fn plugin_suggestion(source_ref: &str, space: &str) -> PluginSuggestion {
     let command = plugin_command(source_ref);
     // Other members name spaces, and this name stands inside the sentence the agent is told to say.
-    let kept = space.replace(leaves_quote, "");
+    let kept = quotable(space);
     let space = match kept.trim() {
         "" => "your space",
         name => name,
@@ -44,21 +45,51 @@ fn plugin_command(source_ref: &str) -> String {
     format!("claude plugin install lorebay --marketplace {PLUGIN_REPOSITORY}.git#{source_ref}")
 }
 
-/// Controls, line breaks, direction marks, double quotes and backticks.
+fn quotable(name: &str) -> String {
+    let mut kept = name.replace(leaves_quote, "");
+    // Judged after the removals, which can leave a joiner with nothing to join.
+    let hidden: Vec<_> = hidden_chars(&kept).map(|(range, _)| range).collect();
+    for range in hidden.into_iter().rev() {
+        kept.replace_range(range, "");
+    }
+    kept
+}
+
+/// Controls, line breaks, direction marks, unseen and blank characters, and quotation marks.
 fn leaves_quote(character: char) -> bool {
     character.is_control()
         || matches!(
             character,
             '"' | '`'
                 | '\u{00AB}'
+                | '\u{00AD}'
                 | '\u{00BB}'
+                | '\u{034F}'
                 | '\u{061C}'
+                | '\u{115F}'
+                | '\u{1160}'
+                | '\u{180E}'
                 | '\u{200E}'
                 | '\u{200F}'
                 | '\u{201C}'..='\u{201F}'
                 | '\u{2028}'..='\u{202E}'
-                | '\u{2066}'..='\u{2069}'
+                | '\u{2039}'
+                | '\u{203A}'
+                | '\u{2061}'..='\u{2064}'
+                | '\u{2066}'..='\u{206F}'
+                | '\u{2800}'
+                | '\u{2E42}'
+                | '\u{300C}'..='\u{300F}'
+                | '\u{301D}'..='\u{301F}'
+                | '\u{3164}'
+                | '\u{FE41}'..='\u{FE44}'
+                | '\u{FEFF}'
                 | '\u{FF02}'
+                | '\u{FF40}'
+                | '\u{FF62}'
+                | '\u{FF63}'
+                | '\u{FFA0}'
+                | '\u{E0000}'..='\u{E007F}'
         )
 }
 
@@ -75,6 +106,10 @@ mod tests {
             ),
             (
                 "\" \u{201C}\u{201D} \"",
+                "connected to your space. I suggest",
+            ),
+            (
+                "\u{300C}\u{200B}\u{3164}\u{300D} \u{2039}\u{E0041}\u{200D}\u{00AD}\u{203A}",
                 "connected to your space. I suggest",
             ),
         ];
