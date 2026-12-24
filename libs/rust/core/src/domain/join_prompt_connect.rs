@@ -10,7 +10,7 @@ pub const JOIN_PROMPT_TOOLS: [&str; 7] = [
     "other",
 ];
 
-const PLUGIN_REPOSITORY: &str = "https://github.com/lorebayai/lorebay";
+pub(super) const PLUGIN_REPOSITORY: &str = "https://github.com/lorebayai/lorebay";
 
 /// What the pasted message has the agent do once it is connected.
 #[derive(Clone, Copy)]

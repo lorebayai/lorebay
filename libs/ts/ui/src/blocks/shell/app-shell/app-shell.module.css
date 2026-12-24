@@ -426,8 +426,17 @@ a:is(.area, .tab, .section) {
     min-width: 0;
   }
 
-  .frame[data-phone-page="full"] .workspace > header,
-  .frame[data-phone-page="full"] .phoneSections {
+  .frame[data-phone-page="full"]:has(
+      [data-phone-header],
+      [data-phone-header-pending]
+    )
+    .workspace
+    > header,
+  .frame[data-phone-page="full"]:has(
+      [data-phone-header],
+      [data-phone-header-pending]
+    )
+    .phoneSections {
     display: none;
   }
 

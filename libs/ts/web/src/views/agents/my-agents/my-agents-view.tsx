@@ -88,6 +88,7 @@ import {
 import {
   JoinCard,
   JoinFlow,
+  PluginHint,
   type JoinCardProps,
   type JoinFlowProps,
 } from "../join-prompt/join-view";
@@ -297,7 +298,7 @@ function AgentSetup({
           followRouteLink(event, empty.createSpaceHref, onNavigate);
       }}
     >
-      {join || empty.connect ? "or create it here" : "Create a space"}
+      {join || empty.connect ? "or create a space yourself" : "Create a space"}
     </Link>
   );
   const lined = filled(setupLine);
@@ -945,6 +946,15 @@ export function MyAgentsView({
             <div className={styles.failedRecovery}>
               <p>{record.refusal}</p>
               {agentRefusalEnd?.[record.id]}
+            </div>
+          )}
+          {record.pluginRequest && (
+            <div className={styles.pluginHint}>
+              <PluginHint
+                request={record.pluginRequest}
+                phone={phone}
+                offline={offline}
+              />
             </div>
           )}
           {((!phone && current) || (undo && (!phone || !current))) &&

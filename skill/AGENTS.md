@@ -22,10 +22,11 @@ Follow these playbook fragments:
   each command skill setting `disable-model-invocation: true` with
   `agents/openai.yaml` `allow_implicit_invocation: false`, and all `SKILL.md`
   files staying harness-neutral) and `hooks` at `./hooks/hooks.json` with
-  executable scripts, that neither manifest carries a `version`, `mcpServers`
-  or `userConfig`, and that no file under `skill/`, `.claude-plugin/` or
-  `.agents/` (outside `skill/tests/`) embeds a server URL or MCP endpoint
-  path. It also checks that Antigravity's manifest
+  executable scripts, that Claude Code's manifest carries the workspace
+  `version` beside an `icon.png` and Codex's none, that neither carries
+  `mcpServers` or `userConfig`, and that no file under `skill/`,
+  `.claude-plugin/` or `.agents/` (outside `skill/tests/`) embeds a server URL
+  or MCP endpoint path. It also checks that Antigravity's manifest
   `.antigravity-plugin/plugin.json` shares that metadata and those skills and
   has no `hooks`, `mcpServers`, `userConfig` or `version`, and that every
   command in `hooks.json`, which Antigravity reads, names an executable `./`

@@ -114,6 +114,24 @@ export const TheAgentListPhone: Story = {
   ...story("list", true),
   name: "The agent list on a phone",
 };
+export const PluginSuggestedOnRow: Story = {
+  ...story("plugin-row"),
+  name: "Plugin suggested",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Suggested: add the plugin" }),
+    );
+    const added = await page.findByText("Added it already? Start a new chat.");
+    // The popover or sheet opens with a fade.
+    await waitFor(() => expect(added).toBeVisible());
+  },
+};
+export const PluginSuggestedOnRowPhone: Story = {
+  ...PluginSuggestedOnRow,
+  ...story("plugin-row", true),
+  name: "Plugin suggested on a phone",
+};
 export const Roster: Story = { ...story("roster-threshold"), name: "Roster" };
 export const RosterPhone: Story = {
   ...story("roster-threshold", true),
