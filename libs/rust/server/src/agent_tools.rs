@@ -215,6 +215,11 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
     };
     let keyed = create_keyed(state, &caller, &args)?;
     let session = args.session_id.as_deref();
+    // Read first: a create that names its agent may give the sign-in its first.
+    let suggests = args.agent_name.is_some()
+        && lorebay_auth::plugin_suggestion_due(state, &caller)
+            .await
+            .map_err(|error| create_failure(state, error))?;
     let created = match args.agent_name.as_deref() {
         Some(name) => create_named_space(state, caller, (name, session), input, keyed).await,
         None => create_agent_space(state, &caller, input, keyed, session)
@@ -233,6 +238,11 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
     });
     if let Some(notice) = notice {
         answer["notice"] = json!(notice);
+    }
+    if suggests {
+        let source_ref = &state.library.settings().source_ref;
+        let suggestion = lorebay_core::plugin_suggestion(source_ref, &space.space.name);
+        answer["plugin_suggestion"] = json!(suggestion);
     }
     Ok(answer)
 }

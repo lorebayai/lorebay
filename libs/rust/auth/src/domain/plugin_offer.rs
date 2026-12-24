@@ -1,10 +1,11 @@
 use std::time::{Duration, SystemTime};
 
-use lorebay_core::{PLUGIN_TOOL, PluginSuggestion};
+use lorebay_core::{Caller, PLUGIN_TOOL, PluginSuggestion};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
 use super::access::AgentCaller;
+use super::agent_session_start::discover_agent_caller;
 use super::agents::{live_sign_ins, sign_in_tool};
 use super::named_agents::{NamedAgentError, NamedJoin};
 use super::stored::require_stored_id;
@@ -55,6 +56,16 @@ fn holds_second_organization(rows: &[agent_sign_in::Model], tenant: Uuid) -> boo
     rows.iter().any(|row| {
         row.tenant_id != tenant && row.ended_at.is_none() && sign_in_tool(row) == PLUGIN_TOOL
     })
+}
+
+/// Read before a create that names its agent: whether its answer suggests the plugin, should it
+/// give this sign-in its first agent.
+pub async fn plugin_suggestion_due(
+    state: &AuthState,
+    caller: &Caller,
+) -> Result<bool, NamedAgentError> {
+    let (_, connection) = discover_agent_caller(state, caller).await?;
+    suggestion_due(state, &connection).await
 }
 
 /// Read before a join: whether its answer suggests the plugin, should it give this sign-in its
