@@ -10,9 +10,11 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::FromRef;
 use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
 use futures_util::future::{BoxFuture, ready};
 use futures_util::{FutureExt, StreamExt, stream};
+use lorebay_auth::AuthState;
 use lorebay_core::{
     Allowance, CallContext, CallOperation, Caller, CallerPolicy, CallerResolver, FileStreams,
     HostRequestKind, KindDecision, KindDecisionAsk, KindOperation, LibraryState, OrgRole,
@@ -22,7 +24,7 @@ use lorebay_core::{
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_http::{ProblemSettings, apply_problems};
 use lorebay_problem::ExitCodes;
-use lorebay_server::Server;
+use lorebay_server::{AppState, Server, ServerBuilder};
 use lorebay_storage::{LocalKeyFile, Root, ScopeKeys, default_blob_store};
 use lorebay_types::{Bases, Parts, Released, SystemClock};
 use lorebay_web_api::{
@@ -31,7 +33,8 @@ use lorebay_web_api::{
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{
-    ConnectionTrait, DbBackend, SqliteTransactionMode, TransactionOptions, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DbBackend, SqliteTransactionMode, TransactionOptions,
+    TransactionTrait,
 };
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -172,7 +175,7 @@ impl TestCallerPolicy {
 #[tokio::test]
 async fn writes_succeed_through_the_server_on_both_backends() {
     let mut fixture = Fixture::new().await;
-    let router = signed_in_server(&mut fixture).await;
+    let (router, database) = closable_server(signed_in_builder(&mut fixture)).await;
     let users_file = fixture.config.users_file.clone().unwrap();
     let alice = sign_in_config(fixture.config.clone(), "alice")
         .await
@@ -206,9 +209,9 @@ async fn writes_succeed_through_the_server_on_both_backends() {
     promote_admin(&fixture, &ids["alice"]).await;
     assert_users_file_refusals(&router, &alice, &ids["bob"]).await;
 
-    drop(router);
+    close_server(router, database).await;
     let policy = Arc::new(TestCallerPolicy::default());
-    let router = rebuild_accounts_server(&mut fixture, &policy).await;
+    let (router, database) = rebuild_accounts_server(&mut fixture, &policy).await;
     assert_eq!(list_people_ids(&router, &alice).await, ids);
     let callers = PeopleCallers {
         alice: &alice,
@@ -223,7 +226,7 @@ async fn writes_succeed_through_the_server_on_both_backends() {
         assert_knowledge_policy_isolation(&router, callers.alice, &space_slug, &policy).await;
     assert_removals(&router, &callers, &ids, &space_slug, &key_k5).await;
 
-    drop(router);
+    close_server(router, database).await;
     assert_restored_cleanup_replay_and_stale_actor(
         &mut fixture,
         &users_file,
@@ -235,13 +238,31 @@ async fn writes_succeed_through_the_server_on_both_backends() {
     fixture.close().await;
 }
 
-async fn rebuild_accounts_server(fixture: &mut Fixture, policy: &Arc<TestCallerPolicy>) -> Router {
+async fn rebuild_accounts_server(
+    fixture: &mut Fixture,
+    policy: &Arc<TestCallerPolicy>,
+) -> (Router, DatabaseConnection) {
     fixture.config.users_file = None;
-    Server::builder(fixture.config.clone())
-        .caller_policy(policy.clone())
+    closable_server(Server::builder(fixture.config.clone()).caller_policy(policy.clone())).await
+}
+
+async fn closable_server(builder: ServerBuilder) -> (Router, DatabaseConnection) {
+    let (send, receive) = oneshot::channel();
+    let router = builder
+        .initialize(move |state: &AppState| {
+            let _ = send.send(AuthState::from_ref(state).database.connection().clone());
+            Ok(())
+        })
         .build()
         .await
-        .unwrap()
+        .unwrap();
+    (router, receive.await.unwrap())
+}
+
+// A dropped router closes SQLite later, and an open meeting that close fails as "database is locked".
+async fn close_server(router: Router, database: DatabaseConnection) {
+    drop(router);
+    database.close().await.unwrap();
 }
 
 struct PeopleCallers<'a> {
@@ -1187,17 +1208,15 @@ async fn assert_restored_cleanup_replay_and_stale_actor(
 ) {
     let (callers, ids, space_slug, key_k5) = state;
     fixture.config.users_file = Some(users_file.to_path_buf());
-    let users_router = users_file_builder(fixture.config.clone())
-        .build()
-        .await
-        .unwrap();
+    let (users_router, database) =
+        closable_server(users_file_builder(fixture.config.clone())).await;
     assert_eq!(list_people_ids(&users_router, callers.alice).await, *ids);
     let members_path = format!("/api/v1/namespaces/team/spaces/{space_slug}/members");
     assert_bob_cleaned_up(&users_router, callers.alice, callers.bob, &members_path).await;
     let fresh_bob = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
-    drop(users_router);
+    close_server(users_router, database).await;
 
-    let router = rebuild_accounts_server(fixture, policy).await;
+    let (router, database) = rebuild_accounts_server(fixture, policy).await;
     let bob_path = format!("/api/v1/namespaces/team/people/{}", ids["bob"]);
     let replay = expect_json(
         &router,
@@ -1224,6 +1243,7 @@ async fn assert_restored_cleanup_replay_and_stale_actor(
 
     assert_stale_actor_refused(&router, callers, ids, &fresh_bob).await;
     assert_self_leave(&router, callers.alice, callers.carol, &ids["carol"]).await;
+    close_server(router, database).await;
 }
 
 async fn assert_stale_actor_refused(
@@ -1435,15 +1455,16 @@ async fn write_held_past_the_bound_answers_timeout() {
 }
 
 async fn signed_in_server(fixture: &mut Fixture) -> Router {
+    signed_in_builder(fixture).build().await.unwrap()
+}
+
+fn signed_in_builder(fixture: &mut Fixture) -> ServerBuilder {
     fixture.config.users_file = Some(write_users_file(
         fixture.directory.path(),
         "users.json",
         &["alice", "bob", "carol"],
     ));
     users_file_builder(fixture.config.clone())
-        .build()
-        .await
-        .unwrap()
 }
 
 async fn list_people_ids(router: &Router, token: &str) -> BTreeMap<String, String> {

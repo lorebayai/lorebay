@@ -30,10 +30,10 @@ use crate::entity::{
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
-    AgentApprovalRepository, DepartureSpaces, GoalPursuitRepository, GoalRepository,
-    KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, OutsideAsker,
-    PersonRepository, PersonRequestRepository, RequestHoldRepository, SpaceRepository,
-    TaskRepository,
+    AgentApprovalRepository, AgentFileVersionRepository, DepartureSpaces, GoalPursuitRepository,
+    GoalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
+    OutsideAsker, PersonRepository, PersonRequestRepository, RequestHoldRepository,
+    SpaceRepository, TaskRepository,
 };
 use crate::{
     AGENT_REMOVED, AgentIdentity, ArchivePreview, CallContext, CallOperation, CallTarget, Caller,
@@ -436,7 +436,15 @@ pub async fn end_agent_work(
     rows.open_work_spaces(write).await?;
     let mut departure = apply_departure(write, tenant, input, rows).await?;
     if disconnects(input) {
-        let asker = OutsideAsker::Agent(require_stored_id(&input.agent_id)?);
+        let agent = require_stored_id(&input.agent_id)?;
+        // A reconnect must find no open upload, or an old address would work again.
+        AgentFileVersionRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .expire_agent_stores(require_stored_id(tenant)?, agent, stored_time(input.now)?)
+            .await
+            .map_err(SpaceAccessError::from)?;
+        let asker = OutsideAsker::Agent(agent);
         let words = (input.cause.as_str(), Some(input.reason.as_str()));
         departure.requests += withdraw_outside_requests(write, tenant, asker, words).await?;
     }
@@ -1280,7 +1288,9 @@ impl SpaceDeparture {
                     .collect::<Vec<_>>(),
             )
             .await?;
-        let goals = lock_departure_goals(tx, &self.rows.tasks, &self.rows.pursuits).await?;
+        let pursuits = &self.rows.pursuits;
+        let requests = &self.rows.requests;
+        let goals = lock_departure_goals(tx, &self.rows.tasks, pursuits, requests).await?;
         let goal_reasons = goal_cancel_reasons(tx, &self.rows.tasks, &goals).await?;
         for task in &self.rows.tasks {
             if task.planner_person_id.is_some()
@@ -1392,6 +1402,12 @@ impl SpaceDeparture {
             super::task_leases::reconcile_request(write, row).await?;
         }
         self.rows.requests.retain(|row| row.status == "pending");
+        let waited: Vec<_> = self
+            .rows
+            .requests
+            .iter()
+            .filter_map(|row| row.goal_id)
+            .collect();
         let input = AgentDepartureInput {
             agent_id: String::new(),
             space_id: Some(self.space.to_string()),
@@ -1401,7 +1417,9 @@ impl SpaceDeparture {
             now: now.timestamp_millis(),
             membership: AgentMembershipEffect::Remove,
         };
-        Ok(apply_departure(write, &caller.tenant_id, &input, self.rows).await?)
+        let departure = apply_departure(write, &caller.tenant_id, &input, self.rows).await?;
+        wake_health(write, &waited, now).await?;
+        Ok(departure)
     }
 }
 
@@ -1586,7 +1604,10 @@ async fn locked_departure_rows(
         .lock_spaces(&locked.iter().copied().collect::<Vec<_>>())
         .await?;
     let after_members = departure_rows(transaction, tenant, input).await?;
-    lock_departure_goals(transaction, &after_members.tasks, &after_members.pursuits).await?;
+    let DepartureRows {
+        tasks, pursuits, ..
+    } = &after_members;
+    lock_departure_goals(transaction, tasks, pursuits, &[]).await?;
     TaskRepository::builder()
         .connection(transaction)
         .build()
@@ -1889,17 +1910,35 @@ async fn goals_of(
         .await
 }
 
-/// Locks the goals of planned tasks and of pursuits in one pass, in ID order.
+/// Makes these goals' health due, so a restored space derives it for goals that no longer wait.
+async fn wake_health(write: &Write<'_>, goals: &[Uuid], now: DateTime<Utc>) -> Result<(), DbErr> {
+    if goals.is_empty() {
+        return Ok(());
+    }
+    let due = space_goal::ActiveModel {
+        health_due_at: Set(Some(now.fixed_offset())),
+        ..Default::default()
+    };
+    GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update_revisions(goals, due)
+        .await
+}
+
+/// Locks the goals of planned tasks, pursuits and open confirmations in one pass, in ID order.
 async fn lock_departure_goals(
     transaction: &DatabaseTransaction,
     tasks: &[space_task::Model],
     pursuits: &[space_goal_pursuit::Model],
+    requests: &[space_person_request::Model],
 ) -> Result<Vec<space_goal::Model>, DbErr> {
     let goal_ids = tasks
         .iter()
         .filter(|task| task.planner_person_id.is_some())
         .filter_map(|task| task.goal_id)
         .chain(pursuits.iter().map(|row| row.goal_id))
+        .chain(requests.iter().filter_map(|row| row.goal_id))
         .collect::<BTreeSet<_>>();
     GoalRepository::builder()
         .connection(transaction)
@@ -2042,7 +2081,7 @@ async fn lock_sponsor_work(
         .into_iter()
         .collect::<Vec<_>>();
     let pursuits = current_pursuits(transaction, (scope, agents), in_scope).await?;
-    lock_departure_goals(transaction, &tasks, &pursuits).await?;
+    lock_departure_goals(transaction, &tasks, &pursuits, &[]).await?;
     TaskRepository::builder()
         .connection(transaction)
         .build()
