@@ -4890,8 +4890,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             env, data_dir = _setup_claude_env(Path(tmp), mcp_url, token=None)
             cred_path = Path(env["CLAUDE_CONFIG_DIR"]) / ".credentials.json"
             cred_path.write_text(json.dumps({"mcpOAuth": {
-                "lorebay|no-url": {"serverName": "lorebay", "accessToken": "tok-no-url"},
-                "lorebay|other": {"serverName": "lorebay", "serverUrl": "https://other.example.com/mcp/acme", "accessToken": "tok-other"},
+                "lorebay|no-url": {"serverName": CLAUDE_CONNECTION, "accessToken": "tok-no-url"},
+                "lorebay|other": {"serverName": CLAUDE_CONNECTION, "serverUrl": "https://other.example.com/mcp/acme", "accessToken": "tok-other"},
             }}), encoding="utf-8")
             _seed_session("claude", data_dir, "s1", "https://other.example.com/mcp/acme", agent_id="ag-other", space_slug="sp-other")
             res = subprocess.run([str(RUN_SH), "agent-sign-in", "claude", mcp_url, "s1"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env=env, timeout=5.0, check=True)
@@ -5211,7 +5211,49 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 self.assertEqual(answer("pre-tool-use", "s1", **call), "")
                 self.assertEqual(answer("post-tool-use", "s1", **call, tool_response={"task_id": "t-1"}), "")
             self.assertEqual(answer("stop", "s1"), "")
+            self.assertIn(PAUSED_LINE, answer("user-prompt-submit", "s1", prompt="/lorebay:stop-reminder off"))
             self.assertEqual(server.state["requests"], [])
+
+    def test_session_start_without_a_connection_gives_the_shell_an_empty_server(self):
+        session_id = str(uuid.uuid4())
+        for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+            with self.subTest(harness=harness), tempfile.TemporaryDirectory() as tmp:
+                env, state_dir = setup_fn(Path(tmp) / "home", "http://127.0.0.1:1/mcp/acme")
+                env_file = Path(tmp) / "shell.env"
+                if harness == "claude":
+                    env["CLAUDE_ENV_FILE"] = str(env_file)
+                    _write_claude_connections(Path(env["CLAUDE_CONFIG_DIR"]), {})
+                else:
+                    (state_dir / "config.toml").write_text("", encoding="utf-8")
+
+                _run_hook("session-start", {"session_id": session_id, "cwd": tmp, "source": "startup"}, env)
+
+                if harness == "claude":
+                    self.assertIn('"server":""', env_file.read_text(encoding="utf-8"))
+                else:
+                    pointer = Path(env["HOME"]) / ".lorebay" / "agent-shells" / f"{session_id}.json"
+                    self.assertEqual(json.loads(pointer.read_text(encoding="utf-8"))["server"], "")
+
+    def test_renewal_worker_sends_only_for_the_one_connected_address(self):
+        renew = lambda _a, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapsed": False}})
+        with _fake_server_ctx(lambda _q, _a, _c: (200, {}), claim_renewals_responder=renew) as server, _hook_tmpdir() as tmp:
+            url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            beta = url.replace("acme", "beta")
+            env, state_dir = _setup_claude_env(Path(tmp), url)
+            _seed_session("claude", state_dir, "s1", url, tasks={"t-1": {"key": "T-1", "state": "working"}})
+            # A kept renewal token is sent without any sign-in.
+            kept = {"version": 1, "servers": {url: {"token": "lbr_kept", "sign_in_id": "sign-in-1", "generation": 1}}}
+            _state_file("claude", state_dir, "renewal").write_text(json.dumps(kept), encoding="utf-8")
+            for label, connections, sent in (
+                ("two organizations", {CLAUDE_CONNECTION: url, "lorebay-beta": beta}, 0),
+                ("another address", {CLAUDE_CONNECTION: beta}, 0),
+                ("its own address", {CLAUDE_CONNECTION: url}, 1),
+            ):
+                with self.subTest(label):
+                    server.state["claim_renewals_requests"].clear()
+                    _write_claude_connections(Path(env["CLAUDE_CONFIG_DIR"]), connections)
+                    subprocess.run([str(RUN_SH), "renew-session", "claude", "s1", url], env=env, timeout=10.0, check=True)
+                    self.assertEqual(len(server.state["claim_renewals_requests"]), sent)
 
 
 if __name__ == "__main__":

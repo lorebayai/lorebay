@@ -540,7 +540,7 @@ def _read_antigravity_token(mcp_url: str) -> str | None:
 def read_access_token(harness: str, mcp_url: str) -> str | None:
     if harness == "antigravity":
         return _read_antigravity_token(mcp_url)
-    # Only the one organization's sign-in: a second one stops running workers and shells too.
+    # Only the one organization's sign-in: a second one stops running shells too.
     connection = read_connection(harness)
     if not connection or connection[0] != mcp_url:
         return None
@@ -1504,20 +1504,25 @@ def _no_server_line(harness: str) -> str:
     return PAUSED_LINE if len(read_connections(harness)) > 1 else "No valid Lorebay MCP server is configured."
 
 
-def handle_session_start(payload: dict[str, Any]) -> int:
-    ctx = _session_hook_context(payload)
-    if ctx is None:
-        paused = _paused_chat(payload)
-        if paused is None:
-            return 0
-        # An empty server makes `lorebay` refuse; with no pointer it would run on the person's own sign-in.
-        _write_agent_shell_pointer("", paused[1])
-        return _say_paused_once("SessionStart", *paused)
-    harness, mcp_url, namespace, session_id = ctx
+def _write_shell_pointer(harness: str, mcp_url: str, session_id: str) -> None:
     if harness == "claude":
         _write_agent_shell_pointer(mcp_url, session_id)
     elif harness == "codex":
         _write_codex_agent_shell_pointer(mcp_url, session_id)
+
+
+def handle_session_start(payload: dict[str, Any]) -> int:
+    ctx = _session_hook_context(payload)
+    if ctx is None:
+        harness = detect_harness()
+        session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
+        if harness and session_id:
+            # An empty server makes `lorebay` refuse; with no pointer it would run on the person's own sign-in.
+            _write_shell_pointer(harness, "", session_id)
+        paused = _paused_chat(payload)
+        return _say_paused_once("SessionStart", *paused) if paused else 0
+    harness, mcp_url, namespace, session_id = ctx
+    _write_shell_pointer(harness, mcp_url, session_id)
     # A conversation with no folder keeps its choice to itself: choices.json is neither read nor written.
     no_folder = payload.get("no_folder") is True
     raw_cwd = payload.get("cwd")
@@ -2342,11 +2347,10 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
                 return 0
             raw_cwd = payload.get("cwd")
             cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd()
+            if len(read_connections(harness)) > 1:
+                return _emit_command_result("stop-reminder", PAUSED_LINE)
             line = _set_stop_reminder(state_paths(harness), cwd, stop_match.group(1), harness)
-            return _emit_hook_context(
-                "UserPromptSubmit",
-                f"Lorebay stop-reminder: {line}\nRepeat that single line verbatim and make no tool calls.",
-            )
+            return _emit_command_result("stop-reminder", line)
         choose_match = CHOOSE_CMD_RE.match(prompt)
         if choose_match:
             return _handle_choose_command(payload, choose_match.group(1))
@@ -3399,7 +3403,8 @@ def handle_mint_renewal_token(harness: str, mcp_url: str) -> int:
     if not namespace:
         return 0
     paths = state_paths(harness)
-    if _circuit_open(paths["circuit"], mcp_url):
+    # A worker acts only for the one connected organization, whatever was connected when a hook started it.
+    if read_mcp_url(harness) != mcp_url or _circuit_open(paths["circuit"], mcp_url):
         _clear_mint_in_flight(paths["renewal"], mcp_url)
         return 0
     access_token = read_access_token(harness, mcp_url)
@@ -3451,7 +3456,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
         _finish_renewal(paths["sessions"], session_id, mcp_url)
         return 0
 
-    if _circuit_open(paths["circuit"], mcp_url):
+    if read_mcp_url(harness) != mcp_url or _circuit_open(paths["circuit"], mcp_url):
         _finish_renewal(paths["sessions"], session_id, mcp_url)
         return 0
 
