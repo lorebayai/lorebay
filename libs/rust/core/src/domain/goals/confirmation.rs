@@ -483,6 +483,8 @@ async fn new_request(
         link_token,
         requested_by: require_stored_id(caller.person_id())?,
         requester_agent_id: caller.agent_id(),
+        operation: None,
+        arguments: None,
         reverses_decision: None,
         from_task_id: None,
         open_task_id: None,
