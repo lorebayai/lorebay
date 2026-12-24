@@ -8,8 +8,8 @@ forwards every web page, including OAuth consent, to `@lorebay/app`.
 ## Getting started
 
 `lorebayd` runs on one server host for the whole team. Each person runs the
-`lorebay` CLI and an agent harness, Claude Code or Codex, on their own machine,
-and both reach the server over HTTPS.
+`lorebay` CLI and an agent harness (Claude Code, Codex or Antigravity) on their
+own machine, and both reach the server over HTTPS.
 
 On the server host, follow [the deployment guides](deploy/README.md) to run
 `lorebayd` behind nginx HTTPS, as systemd services or with Docker Compose. The

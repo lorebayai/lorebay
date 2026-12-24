@@ -45,6 +45,7 @@ import { PaymentReview } from "../views/spaces/goals/goals-list/payment-review";
 import { RequestReview } from "../views/spaces/requests/waiting-on-you/request-review";
 import type { Decide, Request } from "../views/spaces/requests/request";
 import { checkFindingAccess, goalSample, proposedChange } from "./goal";
+import { quotedWords } from "./goal-words";
 import { proposalCheckProof, type RecordedProposal } from "./goal-proposals";
 
 export type GoalSampleDialog =
@@ -350,16 +351,11 @@ export function GoalDecisionStory({
       const source = check.by?.kind === "agent" ? check.by.name : sample.owner;
       const finding = {
         key: check.id,
-        wording: check.title,
+        wording: quotedWords(check.title, sample.owner),
         state_line: check.summary,
         source,
       };
-      const evidence = {
-        label: check.finding,
-        href: undefined,
-        attached: null,
-      };
-      const row = { ...evidence, href: null };
+      const row = { label: check.finding, url: null, attached: null };
       return check.state === "claimed"
         ? [{ ...finding, state: "claimed_pass", evidence: [row] }]
         : [{ ...finding, state: "passed", evidence: [row] }];

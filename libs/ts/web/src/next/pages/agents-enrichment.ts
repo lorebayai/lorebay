@@ -5,6 +5,7 @@ import {
   type AgentListPage,
   type ListedAgent,
 } from "../../api/agents";
+import { goalText } from "../../api/decision-review";
 import type { Endpoint } from "../../api/endpoint";
 import {
   getNamespacePersonRequest,
@@ -37,7 +38,7 @@ const requestWireWords = z
         }),
       )
       .optional(),
-    checks: z.array(z.object({ wording: z.string() })).optional(),
+    checks: z.array(z.object({ wording: goalText })).optional(),
   })
   .nullable()
   .optional();
@@ -132,7 +133,12 @@ function requestLine(
       candidates.push(first.target?.key);
     }
   }
-  if ("checks" in words) candidates.push(words.checks?.[0]?.wording);
+  if ("checks" in words)
+    candidates.push(
+      words.checks?.[0]?.wording.parts
+        .map((part) => ("quoted" in part ? part.quoted : part.inferred))
+        .join(" "),
+    );
   for (const value of candidates) {
     const line = trimLine(value);
     if (line) return line;

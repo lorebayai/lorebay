@@ -1,5 +1,6 @@
 use std::slice::from_ref;
 
+use lorebay_messages::{Message, message};
 use sea_orm::{DatabaseTransaction, DbErr, sea_query::LockType};
 use thiserror::Error;
 use uuid::Uuid;
@@ -16,7 +17,7 @@ use crate::entity::space_goal;
 use crate::entity::space_task::Model;
 use crate::operation::OperationAccess;
 use crate::repository::{GoalRepository, PersonRequestRepository, SpaceRepository, TaskRepository};
-use crate::{Caller, LibraryState, OperationHandle, SpaceEntry, open_space};
+use crate::{Caller, LibraryState, OperationHandle, SpaceEntry, messages, open_space};
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -35,11 +36,11 @@ pub enum TaskAccessError {
     HeldByAnotherParty(String),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Task not found")]
+    #[error("{}", self.message().english())]
     NotFound,
     #[error("{0}. Record your work on your own task.")]
     NotHolder(String),
-    #[error("The space role does not allow this operation")]
+    #[error("{}", self.message().english())]
     PermissionRequired,
     #[error(transparent)]
     Space(#[from] SpaceAccessError),
@@ -68,6 +69,25 @@ impl TaskAccessError {
             Self::NotFound => "task.not_found",
             Self::PermissionRequired => "access.role_not_allowed",
             Self::Space(error) => error.code(),
+        }
+    }
+
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::NotFound => message!(messages, "task-not-found"),
+            Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
+            Self::Space(error) => error.message(),
+            Self::Canceled(_)
+            | Self::ClaimLapsed(_)
+            | Self::Failed(_)
+            | Self::Held(_)
+            | Self::HeldByAnotherParty(_)
+            | Self::NotHolder(_)
+            | Self::StateInvalid(_)
+            | Self::StateOperationInvalid { .. }
+            | Self::Waiting { .. } => self.to_string().into(),
         }
     }
 

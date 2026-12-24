@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
@@ -45,8 +46,8 @@ use crate::repository::{
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
     MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TargetSpace,
-    TenantKind, Write, WriteOperation, WriteSubject, lock_tenant_for_space_state, read_memberships,
-    space_of_target,
+    TenantKind, Write, WriteOperation, WriteSubject, lock_tenant_for_space_state, messages,
+    read_memberships, space_of_target,
 };
 
 mod discovery;
@@ -56,32 +57,30 @@ pub const SPACE_NAME_MAX_CHARS: usize = 100;
 pub const SPACE_ABOUT_MAX_CHARS: usize = 120;
 
 #[derive(Debug, Error)]
+#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum SpaceError {
     #[error(transparent)]
     Access(#[from] SpaceAccessError),
-    #[error("Review the archive before continuing.")]
     ArchiveConfirm(super::ArchivePreview),
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("Review what will be deleted before continuing.")]
     DeleteConfirm(super::DeletePreview),
-    #[error("Personal spaces are not released on this server.")]
     FeatureUnsupported,
     #[error(transparent)]
     Input(#[from] SpaceInputError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Invalid cursor")]
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
-    #[error("Only an archived space can be deleted.")]
     NotArchived,
-    #[error("{slug} is taken in this namespace. Try {suggestion}.")]
-    SlugTaken { slug: String, suggestion: String },
+    SlugTaken {
+        slug: String,
+        suggestion: String,
+    },
     #[error(transparent)]
     Tenant(#[from] TenantError),
 }
@@ -101,44 +100,55 @@ impl SpaceError {
             Self::Tenant(error) => error.code(),
         }
     }
+
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::ArchiveConfirm(_) => {
+                message!(messages, "core-validation-failed-space-archive-confirm")
+            }
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::DeleteConfirm(_) => {
+                message!(messages, "core-validation-failed-space-delete-confirm")
+            }
+            Self::FeatureUnsupported => {
+                message!(messages, "core-server-feature-unsupported-personal-spaces")
+            }
+            Self::Input(error) => error.message(),
+            Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
+            Self::InvalidPageSize(error) => error.message(),
+            Self::NotArchived => message!(messages, "space-not-archived"),
+            Self::SlugTaken { slug, suggestion } => message!(
+                messages,
+                "core-space-slug-taken",
+                slug = MessageValue::Text(slug.clone()),
+                suggestion = MessageValue::Text(suggestion.clone())
+            ),
+            Self::Tenant(error) => error.message(),
+        }
+    }
 }
 
 #[derive(Debug, Error)]
+#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum SpaceInputError {
-    #[error("Must not be empty.")]
     Empty(&'static str),
-    #[error("Use leads or contributors.")]
     InvalidAdders,
-    #[error("An agent joins as contributor or viewer.")]
     InvalidAgentRole,
-    #[error("Use 1 to 100 ASCII letters, digits, periods, underscores or hyphens.")]
     InvalidHoldReason,
-    #[error("Must not contain control characters.")]
     InvalidHoldSentence,
-    #[error("A person joins as admin, contributor or viewer.")]
     InvalidJoiningRole,
-    #[error(
-        "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit, other than {SETTINGS_SLUG} or the shape of an ID."
-    )]
     InvalidSlug,
-    #[error("Use open or private.")]
     InvalidVisibility,
-    #[error("Type the space's name exactly.")]
     NameMismatch,
-    #[error(
-        "Provide a name, slug, about, visibility, joining_role, adders, agent_ok or agent_role."
-    )]
     NoChanges,
-    #[error("Must not contain NUL bytes.")]
     NulByte(&'static str),
-    #[error("Spaces in a person's own org don't choose who adds people.")]
     PersonalAdders,
-    #[error("Spaces in a person's own org don't have visibility.")]
     PersonalVisibility,
-    #[error("Give a slug: the name has no letters or digits to make one.")]
     SlugRequired,
-    #[error("Must be at most {1} characters.")]
     TooManyChars(&'static str, usize),
 }
 
@@ -173,6 +183,49 @@ impl SpaceInputError {
             | Self::PersonalAdders
             | Self::PersonalVisibility => "invalid",
             Self::TooManyChars(_, _) => "too_long",
+        }
+    }
+
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        let count = |value: usize| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
+        match self {
+            Self::Empty(_) => message!(messages, "core-validation-failed-empty"),
+            Self::InvalidAdders => message!(messages, "core-validation-failed-space-adders"),
+            Self::InvalidAgentRole => message!(messages, "core-validation-failed-space-agent-role"),
+            Self::InvalidHoldReason => {
+                message!(messages, "core-validation-failed-space-hold-reason")
+            }
+            Self::InvalidHoldSentence => {
+                message!(messages, "core-validation-failed-space-hold-sentence")
+            }
+            Self::InvalidJoiningRole => {
+                message!(messages, "core-validation-failed-space-joining-role")
+            }
+            Self::InvalidSlug => message!(
+                messages,
+                "core-validation-failed-space-slug",
+                max = count(TENANT_SLUG_MAX_BYTES),
+                reserved = MessageValue::Text(SETTINGS_SLUG.to_owned())
+            ),
+            Self::InvalidVisibility => {
+                message!(messages, "core-validation-failed-space-visibility")
+            }
+            Self::NameMismatch => message!(messages, "core-validation-failed-space-name-mismatch"),
+            Self::NoChanges => message!(messages, "core-validation-failed-space-no-changes"),
+            Self::NulByte(_) => message!(messages, "core-validation-failed-nul-byte"),
+            Self::PersonalAdders => {
+                message!(messages, "core-validation-failed-space-personal-adders")
+            }
+            Self::PersonalVisibility => {
+                message!(messages, "core-validation-failed-space-personal-visibility")
+            }
+            Self::SlugRequired => message!(messages, "core-validation-failed-space-slug-required"),
+            Self::TooManyChars(_, max) => message!(
+                messages,
+                "core-validation-failed-too-many-chars",
+                max = count(*max)
+            ),
         }
     }
 }
@@ -1368,6 +1421,10 @@ async fn authorize_repeat_in(
             reach_space(handle, caller, slug).await?;
             return Ok(());
         }
+        RepeatAccess::GoalDecision => {
+            return super::goals::authorize_decision_repeat(handle, caller, operation, target)
+                .await;
+        }
         RepeatAccess::GoalOwner => {
             return super::goals::authorize_owner_repeat(handle, caller, target).await;
         }
@@ -1896,6 +1953,7 @@ pub async fn create_space_for_agent(
 
 enum RepeatAccess {
     Export,
+    GoalDecision,
     GoalOwner,
     PersonalContext(super::personal_context::PersonalContextAction),
     Pin,
@@ -1943,6 +2001,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | WriteOperation::ChangeGoalGates
         | WriteOperation::DropGoal
         | WriteOperation::ReopenGoal => Ok(RepeatAccess::GoalOwner),
+        WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal => Ok(RepeatAccess::GoalDecision),
         WriteOperation::AddFinding
         | WriteOperation::AddRound
         | WriteOperation::ChangeGoalHealth

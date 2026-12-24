@@ -18,6 +18,7 @@ cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait
 cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team
 cargo run -p lorebay-cli -- goal list --space acme/team
+cargo run -p lorebay-cli -- goal confirm G-1 --space acme/team # or: goal not-yet G-1 --reason "The EU page isn't live"
 cargo run -p lorebay-cli -- goal drop G-1 --reason "Partner pulled out" --space acme/team --yes
 cargo run -p lorebay-cli -- goal check G-1 C-1 --reading '117 ms' --evidence https://ci.example.com/runs/4821 --wording-version 1 --space acme/team
 cargo run -p lorebay-cli -- goal join G-1 --space acme/team # or: goal release G-1 --reason "Wrong goal" --space acme/team
@@ -42,8 +43,7 @@ cargo run -p lorebay-cli -- task show T-1 --space acme/team --results
 cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # as its agent
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
-cargo run -p lorebay-cli -- file list --space acme/team
-cargo run -p lorebay-cli -- file storage --space acme/team
+cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
@@ -76,7 +76,7 @@ cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout # or: logout --device sam-laptop
 ```
-Sign in per server/namespace (`--namespace`) via device code; `login` alone uses the last server or asks. A fresh sign-in opens the browser; signing in again on a device ends the sign-in it replaces. In Claude Code and Codex shells, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
+Sign in per server/namespace (`--namespace`) via device code; `login` alone uses the last server or asks. A fresh sign-in opens the browser; signing in again on a device ends the sign-in it replaces. In Claude Code and Codex shells, and in Antigravity's outside its sandbox, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`. `request approve` takes Knowledge proposals and joins (opening the browser for joins; `--no-wait` exits 5), while an Approval is approved only in the browser (exit 5 with its link); `decline` declines any of them. `answer` uses `--proposal-id`.
 Record targets take refs (`acme/team#T-1`) or URLs. Without `--space`, people
@@ -94,7 +94,7 @@ Move and restore read the current revision. Edit, remove and Rule use `--version
 | Environment variable | Default | Values |
 | --- | --- | --- |
 | `LOREBAY_HOME` | `$HOME/.lorebay` | Nonempty directory for `credentials.json`, `credentials.lock` and `agents/` |
-| `HOME` | Operating environment | Home directory when `LOREBAY_HOME` is unset; always holds Codex's `.lorebay/agent-shells/` |
+| `HOME` | Operating environment | Home directory when `LOREBAY_HOME` is unset; always holds Codex's and Antigravity's `.lorebay/agent-shells/` |
 | `SSL_CERT_FILE` | System trust store | PEM certificate authorities; replaces system trust |
 | `LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS` | `5` | Whole seconds from 1 to 60 that `login` spends ending the replaced sign-in, after its result |
 | `BROWSER` | System browser | Browser opener preference on Linux |

@@ -69,18 +69,18 @@ for field in shared_fields:
     if field in claude and field in codex and claude[field] != codex[field]:
         errors.append(f"{claude_path} and {codex_path} differ on {field}")
 
-required_skills = {"./lorebay", "./skills/stop-reminder", "./skills/choose", "./skills/clear-choice", "./skills/status"}
+required_skills = {"./skills/lorebay", "./skills/stop-reminder", "./skills/choose", "./skills/clear-choice", "./skills/status"}
 for path, manifest in ((claude_path, claude), (codex_path, codex)):
     skills = manifest.get("skills")
     if (
         manifest.get("name") != "lorebay"
         or not isinstance(skills, list)
         or not skills
-        or skills[0] != "./lorebay"
+        or skills[0] != "./skills/lorebay"
         or not required_skills.issubset(skills)
         or any(not isinstance(s, str) or not s.startswith("./") for s in skills)
     ):
-        errors.append(f"{path}: is not the plugin lorebay with ./lorebay first and required command skills")
+        errors.append(f"{path}: is not the plugin lorebay with ./skills/lorebay first and required command skills")
     if manifest.get("hooks") != "./hooks/hooks.json":
         errors.append(f"{path}: hooks is not ./hooks/hooks.json")
 
@@ -101,7 +101,7 @@ for skill_rel in listed_skills:
     skill_md = skill_dir / "SKILL.md"
     if not skill_md.is_file():
         errors.append(f"{skill_md}: missing")
-    if skill_rel == "./lorebay":
+    if skill_rel == "./skills/lorebay":
         continue
     openai_yaml = skill_dir / "agents" / "openai.yaml"
     if not openai_yaml.is_file():

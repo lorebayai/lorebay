@@ -360,8 +360,19 @@ const longTerms: Review<"goal-terms"> = {
     checks: checkWords.map(([words, proof], index) => ({
       id: `check-${String(index)}`,
       key: `C-${String(index + 1)}`,
-      wording: index % 3 ? inferred(words) : quoted(words),
-      evidence_needed: proof,
+      wording:
+        index === 0
+          ? {
+              parts: [
+                { quoted: "Plan limits match", by: owner },
+                { inferred: "the shipped plan sheet" },
+              ],
+            }
+          : index % 3
+            ? inferred(words)
+            : quoted(words),
+      evidence_needed:
+        index % 4 === 3 ? null : index % 2 ? inferred(proof) : quoted(proof),
     })),
     deadline: "2026-12-10",
     cadence: "weekly",
@@ -545,7 +556,23 @@ const claim = requiredFixture(
 const manyChecks: GoalConfirmation = {
   ...achieved,
   checks: checkWords.map(([wording], index) => {
-    const check = { key: `C-${String(index + 1)}`, wording };
+    const check = {
+      key: `C-${String(index + 1)}`,
+      wording: index % 3 ? inferred(wording) : quoted(wording),
+    };
+    if (index === 1)
+      return {
+        ...requiredFixture(passed[0], "Passed check"),
+        ...check,
+        state: "passed",
+        evidence: [
+          {
+            label: "Checked the list against the launch folder",
+            url: null,
+            attached: "attached by Dana Brooks · Nov 24",
+          },
+        ],
+      };
     if (index % 5 === 3)
       return {
         ...claim,
