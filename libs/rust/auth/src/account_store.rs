@@ -1,3 +1,4 @@
+use lorebay_core::CallerError;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -119,7 +120,7 @@ pub trait AccountStore: Send + Sync {
 pub enum AccountChangeError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
+    #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error("That address can't be used. Try another one.")]
     EmailUnavailable,

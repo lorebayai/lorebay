@@ -15,9 +15,9 @@ use uuid::Uuid;
 use anyhow::{Context, anyhow};
 use lorebay_config::SectionsError;
 use lorebay_core::{
-    CallTarget, Caller, CliSignInEndReason, OrgRole, Person, RecordRef, Refs, SpaceError,
-    TenantError, TenantKind, Write, WriteOperation, authorize_repeat, format_cli_sign_in_ended,
-    require_live_tenant,
+    CallTarget, Caller, CallerError, CliSignInEndReason, OrgRole, Person, RecordRef, Refs,
+    SpaceError, TenantError, TenantKind, Write, WriteOperation, authorize_repeat,
+    format_cli_sign_in_ended, require_live_tenant,
 };
 use lorebay_database::{Database, DatabaseTimeout, WriteError, begin_read, rolled_back_code};
 use lorebay_http::{RateLimitStore, address_key};
@@ -86,7 +86,7 @@ pub(super) type PasswordAge = (Uuid, Option<DateTimeWithTimeZone>);
 pub(crate) enum LoginError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
+    #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error("{sentence}")]
     AgentSignInEnded { reason: String, sentence: String },

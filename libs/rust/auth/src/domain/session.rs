@@ -57,7 +57,7 @@ pub(crate) const SESSION_IDLE_MILLIS: i64 = 400 * DAY_MILLIS;
 pub(crate) enum SessionError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
+    #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),

@@ -1,3 +1,4 @@
+use lorebay_core::CallerError;
 use lorebay_http::{
     CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, NOT_FOUND_GENERIC, SERVER_INTERNAL,
 };
@@ -56,7 +57,7 @@ pub struct OutsideAccount {
 pub enum InboundError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
+    #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error("That address can't be used. Try another one.")]
     EmailUnavailable,

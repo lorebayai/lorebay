@@ -54,7 +54,7 @@ pub(crate) enum DeviceError {
     AccessDenied,
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
+    #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error("Authorization is pending")]
     AuthorizationPending,

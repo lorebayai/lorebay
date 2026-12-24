@@ -3,7 +3,7 @@ use std::slice::from_ref;
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_core::{TenantError, namespace_name, tenants_by_id};
+use lorebay_core::{CallerError, TenantError, namespace_name, tenants_by_id};
 use lorebay_database::Database;
 use lorebay_types::{Clock, Secret, sha256_hex, unix_millis};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
@@ -61,7 +61,7 @@ impl TokenGrant {
 pub(crate) enum TokenError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
+    #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error(transparent)]
     Database(#[from] DbErr),

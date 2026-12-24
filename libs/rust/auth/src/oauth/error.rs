@@ -4,7 +4,7 @@ use std::error::Error as StdError;
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use lorebay_core::TenantError;
+use lorebay_core::{CallerError, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{ProblemResponse, SERVER_TIMEOUT, server_timeout};
 use sea_orm::DbErr;
@@ -23,7 +23,7 @@ use crate::rate_limit::RateLimitError;
 pub(super) enum OAuthError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
+    #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error("device sign-in request failed")]
     Device(&'static str, &'static str),
@@ -183,6 +183,7 @@ impl OAuthError {
                 Cow::Owned(try_again(description, *seconds))
             }
             Self::TooManySignIns(detail) => Cow::Borrowed(detail.as_str()),
+            Self::AccountStopped => Cow::Owned(CallerError::AccountStopped.to_string()),
             _ => Cow::Borrowed(description),
         };
         (status, code, description)
@@ -195,7 +196,8 @@ impl OAuthError {
                 "invalid_grant",
                 "This account was deleted.",
             ),
-            Self::AccountStopped => account_stopped_details(),
+            // `details` words it from Core's catalog, as every stopped refusal is.
+            Self::AccountStopped => (StatusCode::BAD_REQUEST, "access_denied", ""),
             Self::DeviceRateLimited(_) => device_rate_limit_details(),
             Self::Device(code, description) => (StatusCode::BAD_REQUEST, code, description),
             Self::InvalidDeviceRequest(status) => (
@@ -363,13 +365,5 @@ fn invalid_grant_details() -> (StatusCode, &'static str, &'static str) {
         StatusCode::BAD_REQUEST,
         "invalid_grant",
         "The authorization grant is invalid, expired or belongs to another client.",
-    )
-}
-
-fn account_stopped_details() -> (StatusCode, &'static str, &'static str) {
-    (
-        StatusCode::BAD_REQUEST,
-        "access_denied",
-        lorebay_core::ACCOUNT_STOPPED_SENTENCE,
     )
 }

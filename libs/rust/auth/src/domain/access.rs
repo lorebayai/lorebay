@@ -30,7 +30,7 @@ use crate::{AgentSignInTimers, QualifyingSignIn};
 pub(crate) enum AccessError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
+    #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error("{sentence}")]
     AgentEnded { reason: String, sentence: String },

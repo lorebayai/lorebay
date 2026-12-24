@@ -7,8 +7,8 @@ use tokio::task::spawn;
 use uuid::Uuid;
 
 use lorebay_core::{
-    AGENT_NAME_MAX_CHARS, NamespaceIdentity, Person, TenantError, VendorMark, namespace_name,
-    tenants_by_id, tenants_by_slug,
+    AGENT_NAME_MAX_CHARS, CallerError, NamespaceIdentity, Person, TenantError, VendorMark,
+    namespace_name, tenants_by_id, tenants_by_slug,
 };
 use lorebay_http::{
     ApiTime, AttemptLimit, Claim, Decision, FreshRun, IdempotencyError, KeyedWrite,
@@ -53,7 +53,7 @@ pub(crate) enum AuthorizationDecision {
 pub(crate) enum AuthorizationError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
+    #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error("Agent name must be at most {AGENT_NAME_MAX_CHARS} characters.")]
     AgentNameTooLong,

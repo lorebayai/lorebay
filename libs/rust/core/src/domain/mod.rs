@@ -179,9 +179,6 @@ pub enum CliSignInEndReason {
     Unused,
 }
 
-/// What a stopped account is told wherever it is refused.
-pub const ACCOUNT_STOPPED_SENTENCE: &str = "This account was stopped on this server.";
-
 #[derive(Debug, Error)]
 #[error("{}", self.message().english())]
 #[non_exhaustive]
@@ -275,7 +272,7 @@ impl CallerError {
     pub fn message(&self) -> Message {
         match self {
             Self::AccountDeleted => message!(messages, "core-caller-account-deleted"),
-            Self::AccountStopped => ACCOUNT_STOPPED_SENTENCE.into(),
+            Self::AccountStopped => message!(messages, "core-caller-account-stopped"),
             Self::AgentDisconnected(sentence)
             | Self::AgentNoSpace(sentence)
             | Self::AgentSignInEnded { sentence, .. }

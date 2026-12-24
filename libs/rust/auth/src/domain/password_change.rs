@@ -48,7 +48,7 @@ pub(crate) struct PasswordRecovery {
 pub(crate) enum PasswordChangeError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
+    #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),

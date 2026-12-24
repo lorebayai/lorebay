@@ -19,7 +19,7 @@ use crate::repository::account_person::AccountPersonRepository;
 pub enum OrgPersonError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
+    #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),

@@ -71,7 +71,7 @@ pub(crate) struct AmbiguousPersonChoice {
 pub(crate) enum PersonAddError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
+    #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error("Several people are named {name}, so add one with --id.")]
     AmbiguousName {

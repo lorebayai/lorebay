@@ -26,7 +26,7 @@ use crate::{AuthState, begin_org_write};
 pub enum AddOrgPersonError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", lorebay_core::ACCOUNT_STOPPED_SENTENCE)]
+    #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error("This account already belongs to the org.")]
     AlreadyMember,
