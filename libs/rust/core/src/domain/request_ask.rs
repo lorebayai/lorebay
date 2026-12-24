@@ -360,7 +360,7 @@ pub(super) async fn approval_page(
         .map_err(anyhow::Error::from)?
         .remove(tenant_id)
         .ok_or(PersonRequestError::NotFound)?;
-    // TODO(#1525): name the namespace by ID once `?namespace=` takes one.
+    // TODO(#1528): send the namespace's ID here in place of its slug.
     let inbox = inbox_destination(base, &namespace.slug);
     Ok(Some(inbox_with_request(&inbox, row.id)))
 }
