@@ -144,3 +144,21 @@ test("web/account/accounts: Count a refused sign-in as signed out on the second 
   await page.goto(secondStepAddress(web));
   await page.waitForURL((url) => isSignInFor(url, web, new URL(settings, web)));
 });
+
+test("web/account/accounts: Take no second-step code from a refused sign-in", async ({
+  target,
+  discovery,
+  hostRun,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  const { page } = await signIn(org, personAt(org, 0));
+  hostRun.backend.set({ secondStep: "on" });
+  const web = discovery.bases.web;
+  const step = new URL(secondStepAddress(web));
+  await page.goto(step.href);
+  await fillCode(page, "Authenticator code", secondStepFixture.code);
+  hostRun.backend.set({ refusal: "auth.unauthorized" });
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.waitForURL((url) => isSignInFor(url, web, step));
+});

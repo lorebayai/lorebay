@@ -32,7 +32,6 @@ import {
 import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
-  requireViewer,
 } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 
@@ -193,7 +192,9 @@ export function documentAddress(
 export async function authAccess(id: RouteId, signedIn = false) {
   const access = await gate(id);
   if (access.kind === "notice") return false;
-  if (signedIn && !access.viewer) await requireViewer(await requestAddress());
+  // `gate` answers no viewer for a refused sign-in, which the cookie still holds.
+  if (signedIn && !access.viewer)
+    redirect(signInAddress(await requestAddress()).href);
   return true;
 }
 
