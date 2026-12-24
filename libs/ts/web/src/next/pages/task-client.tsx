@@ -202,12 +202,18 @@ export function TaskClient({
     open:
       fileData?.result?.open ?? shown.open.filter(({ passage }) => !passage),
   };
+  const maker = selectedRow?.agent_name
+    ? selectedRow
+    : task.agent_name
+      ? task
+      : undefined;
   const read =
     completed && shownResult && fileData
       ? projectReading({
           result: shownResult,
           texts: fileData.texts,
-          agent: selectedRow?.agent_name ?? task.agent_name ?? task.person,
+          agent: maker?.agent_name ?? task.person,
+          harness: maker?.agent_vendor?.name,
         })
       : undefined;
   const permissions = scene.navigation.permissions;

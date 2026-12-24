@@ -37,6 +37,7 @@ import {
 } from "./task-files";
 import { taskAddress, taskShortLink } from "./task-address";
 import { servedContent, servedScenes, servedSample } from "./task-served";
+import { withTools } from "./task-tools";
 import { goalAddress, notInForceGoal } from "./space-goals";
 import {
   resultHistory,
@@ -56,7 +57,7 @@ const taskActors = Object.fromEntries<TaskActor>([
         agent.name,
         {
           initials: Array.from(agent.name)[0],
-          harness: agent.harness,
+          agent: true,
           tint: agent.tint,
         },
       ] as const,
@@ -730,7 +731,7 @@ export function taskSample(
     versionSeen,
     started,
   );
-  return servedSample(state, sample);
+  return withTools(servedSample(state, sample));
 }
 
 const lifecycleSamples: Partial<Record<string, TaskPageViewProps["content"]>> =

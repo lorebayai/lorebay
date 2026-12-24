@@ -13,6 +13,7 @@ import { at } from "./address";
 import { ConsentPage, type PostingChoice } from "./pages/consent";
 
 const protocolVersion = "2026-07-28";
+const connection = "lorebay-journeys";
 const execFileAsync = promisify(execFile);
 const skillRoot = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -176,19 +177,17 @@ function mcpClient(address: string, token: string): Agent {
       await mkdir(cfgDir, { recursive: true });
       await mkdir(dataDir, { recursive: true });
       await writeFile(
-        join(cfgDir, "settings.json"),
+        join(cfgDir, ".claude.json"),
         JSON.stringify({
-          pluginConfigs: {
-            "lorebay@lorebay": { options: { mcp_url: address } },
-          },
+          mcpServers: { [connection]: { type: "http", url: address } },
         }),
       );
       await writeFile(
         join(cfgDir, ".credentials.json"),
         JSON.stringify({
           mcpOAuth: {
-            "plugin:lorebay:lorebay|e2e": {
-              serverName: "plugin:lorebay:lorebay",
+            [`${connection}|e2e`]: {
+              serverName: connection,
               serverUrl: address,
               accessToken: token,
             },

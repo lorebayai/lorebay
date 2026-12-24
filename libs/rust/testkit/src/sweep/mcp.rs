@@ -49,6 +49,7 @@ pub const TOOLS: &[&str] = &[
     "list_spaces",
     "list_tasks",
     "propose_personal_context",
+    "join_goal",
     "pursue_goal",
     "release_goal",
     "return_task",
@@ -202,7 +203,7 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }
-        "get_goal" | "pursue_goal" => json!({"goal_id":target.goal["id"]}),
+        "get_goal" | "join_goal" | "pursue_goal" => json!({"goal_id":target.goal["id"]}),
         "release_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign release"}),
         "add_finding" => json!({"goal_id":target.goal["id"],
             "check_id":target.goal["terms"]["checks"][0]["id"], "verdict":"pass"}),

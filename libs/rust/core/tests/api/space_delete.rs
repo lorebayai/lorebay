@@ -11,7 +11,7 @@ use lorebay_core::{
     SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, StorageTotals, TaskAccessError,
     TaskError, TaskTarget, add_finding, archive_space, change_goal, change_space,
     change_space_template, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
-    decide_agent_join, delete_space, drop_goal, get_personal_context, link_agent_file,
+    decide_agent_join, delete_space, drop_goal, get_personal_context, join_goal, link_agent_file,
     list_namespace_tasks, load_agent_list_facts, plan_task, pursue_goal, read_agent_admissions,
     read_person_request, read_space, read_space_link, read_task, remove_agent, restore_space,
     revise_person_request, set_goal, space_storage_in,
@@ -566,6 +566,11 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
         .run_write(async |write| pursue_goal(write, &f.agent, at).await)
         .await
         .unwrap();
+    let verifier = f.agent_named(&f.person, "Scout").await;
+    f.state
+        .run_write(async |write| join_goal(write, &verifier, at).await)
+        .await
+        .unwrap();
     let changes = GoalChanges {
         version: 1,
         title: Some("Updated launch".into()),
@@ -816,6 +821,12 @@ async fn assert_retained_short_link(f: &Fixture, space: &Space) {
         ("space_goal", "space_id", Expr::val(uid(&space.id)), false),
         (
             "space_goal_pursuit",
+            "space_id",
+            Expr::val(uid(&space.id)),
+            false,
+        ),
+        (
+            "space_goal_verifier",
             "space_id",
             Expr::val(uid(&space.id)),
             false,

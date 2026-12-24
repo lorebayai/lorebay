@@ -1,6 +1,6 @@
 ---
 name: lorebay
-description: How to record your work for the person in Lorebay. Use in every session in which Lorebay's MCP server is registered in the harness (as `lorebay` or by Lorebay's plugin), reachable or not, whatever the first ask, even when the person never names Lorebay.
+description: How to record your work for the person in Lorebay. Use in every session in which Lorebay's MCP server is registered in the harness (as `lorebay`, or as `lorebay-` and an org's slug), reachable or not, whatever the first ask, even when the person never names Lorebay.
 ---
 
 # Lorebay
@@ -416,6 +416,7 @@ practice 5, from plan to result, then end the task.
 ## Connecting to a server
 
 When the person asks to connect Lorebay, or to change its server or org,
-register the MCP server `lorebay` at the org's MCP address: the MCP base that
-the server's discovery answer gives, then the org's slug. Never build that
+register its MCP server at the org's MCP address: the MCP base that the
+server's discovery answer gives, then the org's slug. Name it `lorebay-` and
+the org's slug in Claude Code, and `lorebay` elsewhere. Never build that
 address from the server's own.

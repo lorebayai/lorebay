@@ -215,22 +215,15 @@ def _setup_folder_override(setup, home, project, namespace, mcp_url, variables):
 
 def _configured_mcp_url(home, default_mcp_url):
     env = home["environment"]
-    if env.get("CLAUDE_PLUGIN_OPTION_MCP_URL", "").strip():
-        return env["CLAUDE_PLUGIN_OPTION_MCP_URL"].strip().rstrip("/")
-    base = _harness_dir(home)
     if home["harness"] == "claude":
-        cfg_path = base / "settings.json"
+        cfg_path = Path(env.get("CLAUDE_CONFIG_DIR") or env["HOME"]) / ".claude.json"
         if cfg_path.is_file():
-            configs = json.loads(cfg_path.read_text(encoding="utf-8")).get("pluginConfigs", {})
-            entry = configs.get("lorebay@lorebay") if isinstance(configs, dict) else None
-            if not isinstance(entry, dict) and isinstance(configs, dict):
-                entry = next((v for k, v in configs.items() if k.startswith("lorebay@")), None)
-            if isinstance(entry, dict):
-                url = (entry.get("options") or {}).get("mcp_url")
-                if isinstance(url, str) and url.strip():
-                    return url.strip().rstrip("/")
+            servers = json.loads(cfg_path.read_text(encoding="utf-8")).get("mcpServers", {})
+            for name, entry in servers.items():
+                if name.startswith("lorebay-") and entry.get("url"):
+                    return entry["url"].strip().rstrip("/")
     else:
-        cfg_path = base / "config.toml"
+        cfg_path = _harness_dir(home) / "config.toml"
         if cfg_path.is_file():
             with cfg_path.open("rb") as handle:
                 data = tomllib.load(handle)

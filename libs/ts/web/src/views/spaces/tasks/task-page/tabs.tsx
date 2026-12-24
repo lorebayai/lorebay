@@ -75,10 +75,12 @@ export function Says({
   words,
   about,
   agent,
+  harness,
 }: {
   words: string;
   about: string;
   agent: string;
+  harness?: string;
 }) {
   return (
     <div className={css.quote}>
@@ -86,7 +88,7 @@ export function Says({
       <p>
         <q>{words}</q>
         <small>
-          <Name name={agent} />
+          <Name name={agent} harness={harness} />
           {about}
         </small>
       </p>
@@ -101,6 +103,7 @@ export function Headline({ view }: { view: TaskView }) {
       words={view.headline}
       about={`, on version ${String(view.version)}`}
       agent={view.scene.agent}
+      harness={view.scene.harness}
     />
   ) : null;
 }

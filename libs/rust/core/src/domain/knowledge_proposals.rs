@@ -163,7 +163,7 @@ pub struct KnowledgeProposalActor {
     pub name: String,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeProposalVendor {
     #[serde(skip_serializing_if = "Option::is_none")]

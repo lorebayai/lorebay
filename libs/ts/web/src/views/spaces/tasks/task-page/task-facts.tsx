@@ -4,7 +4,7 @@ import { Icon } from "@lorebay/ui/icon";
 import { TaskLink as Link } from "./frame";
 import { CalendarDays } from "lucide-react";
 import { followRouteLink } from "../../../../shell/route-navigation";
-import { Mark, Name, Named } from "./frame";
+import { Mark, Name } from "./frame";
 import type { Fact } from "./model";
 import type { TaskView } from "./use-task";
 import css from "./page.module.css";
@@ -136,18 +136,24 @@ export function Facts({
                   name={fact.who}
                   size={fact.id === "sponsor" ? "md" : "sm"}
                 />
-                <Name name={fact.who} label={fact.value} />
+                <Name
+                  name={fact.who}
+                  label={fact.value}
+                  harness={fact.harness}
+                />
               </span>
             ) : (
-              <Name name={fact.who} label={fact.value} />
+              <Name name={fact.who} label={fact.value} harness={fact.harness} />
             )
           ) : inlineGoal ? (
             <span className={css.goalRow}>
-              <Named>{version ? String(view.version) : fact.value}</Named>
+              {version ? String(view.version) : fact.value}
               <FactFigure fact={fact} view={view} />
             </span>
+          ) : version ? (
+            String(view.version)
           ) : (
-            <Named>{version ? String(view.version) : fact.value}</Named>
+            fact.value
           ),
           detail:
             (version || (waitRef && !view.phone)) && shownDetail

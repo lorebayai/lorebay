@@ -6,6 +6,7 @@ mod findings;
 mod health;
 mod pursuit;
 mod tasks;
+mod verifying;
 
 use lorebay_core::{
     Caller, Goal, GoalCheckKind, GoalDirection, GoalError, GoalQuery, GoalState, NewGoal,

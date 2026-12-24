@@ -2,6 +2,7 @@ use super::request_decide::live_database_now;
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{TaskTimers, task_episodes};
 use super::task_links::blocked_flags;
+use super::task_marks::{add_agent_marks, summary_slots};
 use std::collections::HashMap;
 
 use lorebay_types::{CursorBinding, SortKey};
@@ -203,7 +204,7 @@ pub(super) async fn summaries(
     let episodes = task_episodes(handle.transaction(), &records).await?;
     let empty = HoldEpisodes::default();
     let mut blocked = blocked_flags((state, Some(caller)), handle.transaction(), &records).await?;
-    records
+    let mut tasks = records
         .into_iter()
         .map(|record| {
             let id = record.id;
@@ -237,7 +238,10 @@ pub(super) async fn summaries(
             task.flags.extend(blocked.remove(&id).into_iter().flatten());
             Ok(TaskSummary::from(task))
         })
-        .collect()
+        .collect::<Result<Vec<_>, TaskError>>()?;
+    let slots = summary_slots(&mut tasks);
+    add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
+    Ok(tasks)
 }
 
 type SummaryReviewMaps = (

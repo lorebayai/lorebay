@@ -33,6 +33,14 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
             .await
     }
 
+    /// Every pursuit the goal has had, ended ones included.
+    pub async fn for_goal(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .all(self.connection)
+            .await
+    }
+
     /// Each goal's active pursuit, or else the one that ended last.
     pub async fn latest_for(&self, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if goals.is_empty() {

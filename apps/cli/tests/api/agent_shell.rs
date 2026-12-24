@@ -6,7 +6,7 @@ use std::process::{Command as StdCommand, Output, Stdio};
 use std::sync::atomic::Ordering;
 
 use reqwest::Method;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command as TokioCommand;
 use tokio::time::timeout;
@@ -47,18 +47,23 @@ impl ClaudeTool {
             .recursive(true)
             .create(&data_dir)
             .unwrap();
-        fs::write(
-            cfg_dir.join("settings.json"),
-            json!({"pluginConfigs": {"lorebay@lorebay": {"options": {"mcp_url": mcp_url}}}})
-                .to_string(),
-        )
-        .unwrap();
-        Self {
+        let tool = Self {
             cfg_dir,
             data_dir,
             mcp_url: mcp_url.to_owned(),
             work_dir: fs::canonicalize(work_dir).unwrap(),
-        }
+        };
+        tool.connect(&[("lorebay-team", mcp_url)]);
+        tool
+    }
+
+    fn connect(&self, connections: &[(&str, &str)]) {
+        let servers: Map<String, Value> = connections
+            .iter()
+            .map(|(name, url)| ((*name).to_owned(), json!({"type": "http", "url": url})))
+            .collect();
+        let config = json!({"mcpServers": servers}).to_string();
+        fs::write(self.cfg_dir.join(".claude.json"), config).unwrap();
     }
 
     fn write_credentials(&self, token: &str) {
@@ -66,8 +71,8 @@ impl ClaudeTool {
             self.cfg_dir.join(".credentials.json"),
             json!({
                 "mcpOAuth": {
-                    "plugin:lorebay:lorebay|test": {
-                        "serverName": "plugin:lorebay:lorebay",
+                    "lorebay-team|test": {
+                        "serverName": "lorebay-team",
                         "serverUrl": self.mcp_url,
                         "accessToken": token,
                     }
@@ -571,6 +576,40 @@ async fn agent_shell_pursues_goal_and_records_its_claim() {
 }
 
 #[tokio::test]
+async fn agent_shell_joins_goal_as_verifying() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let set = [
+        "goal",
+        "set",
+        "--space",
+        &space,
+        "--outcome",
+        "Ship the export",
+    ];
+    let terms = ["--check", "The export opens", "--due", "2099-12-05"];
+    assert_success(&server.run(&[&set[..], &terms[..]].concat()).await);
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let choice = (Some(agent_id.as_str()), Some(space.as_str()));
+    let env = agent_shell(&server, Some(&tokens), choice, "s1").await;
+
+    let joined = run_shell(&server, &env, &["goal", "join", "G-1"]).await;
+    assert_success(&joined);
+    let text = String::from_utf8_lossy(&joined.stdout);
+    assert!(text.contains("Harbor"), "{text}");
+    assert!(text.contains("verifying G-1 since "), "{text}");
+
+    let person = server
+        .run(&["goal", "join", "G-1", "--space", &space])
+        .await;
+    assert_eq!(person.status.code(), Some(1));
+    let refusal = String::from_utf8_lossy(&person.stderr);
+    let sentence = "Only agents join a goal as verifying. Ask your agent to verify G-1.";
+    assert!(refusal.contains(sentence), "{refusal}");
+}
+
+#[tokio::test]
 async fn agent_shell_names_its_agent_and_session_on_shared_sign_in() {
     let server = Server::signed_in().await;
     let space = create(&server, "Shared").await;
@@ -897,6 +936,26 @@ async fn agent_shell_reads_token_again_once() {
             .await,
     )["proposals"];
     assert_eq!(updated.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn agent_shell_refuses_when_two_organizations_are_connected() {
+    let server = Server::signed_in().await;
+    let mcp_url = mcp_team_url(&server).await;
+    let tokens = server.agent("Harbor").await;
+    let work = server.directory.path();
+    let tool = ClaudeTool::new(work, "two", &mcp_url, work);
+    tool.write_credentials(tokens["access_token"].as_str().unwrap());
+    let started_with_one = tool.start_session("one").await;
+    let second = mcp_url.replace("/team", "/beta");
+    tool.connect(&[("lorebay-team", &mcp_url), ("lorebay-beta", &second)]);
+    let started_with_two = tool.start_session("two").await;
+
+    for env in [started_with_one, started_with_two] {
+        let refused = run_shell(&server, &env, &["status", "--json"]).await;
+        let detail = &assert_json_error(&refused, 3, "cli.login_required")["detail"];
+        assert_eq!(*detail, SENTENCE_C);
+    }
 }
 
 #[tokio::test]
