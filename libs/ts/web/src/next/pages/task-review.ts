@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import type {
   TaskDeclineReason,
   TaskDetail,
@@ -8,7 +9,6 @@ import type {
   TaskReviewState,
   TaskVerdictResponse,
 } from "../../api/tasks";
-import { noticeDate } from "../../tables/notice-change";
 import { ageText } from "../../views/spaces/requests/request";
 import type {
   Ask,
@@ -37,7 +37,7 @@ export const DECLINE_REASON_LABELS: Record<TaskDeclineReason, string> = {
 };
 
 function day(at: string, { locale, now, timeZone }: TaskClock) {
-  return noticeDate(locale, at, timeZone, now);
+  return formats(locale, timeZone).date(at, now);
 }
 
 function age(at: string, { t, now }: TaskReading) {

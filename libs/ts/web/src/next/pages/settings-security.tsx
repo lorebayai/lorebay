@@ -1,4 +1,5 @@
 import { presetSignInProvider } from "@lorebay/ui/oauth-buttons";
+import { formats } from "@lorebay/ui/format";
 import { host } from "@host";
 import { getLocale } from "next-intl/server";
 
@@ -13,7 +14,6 @@ import { requireViewer } from "../../server/session";
 import { readSessionDevices } from "../../server/session-devices";
 import { readSignInMethods } from "../../server/sign-in-methods";
 import { SettingsReadFailure } from "../../shell/settings-section";
-import { noticeDate } from "../../tables/notice-change";
 import type {
   BrowserSession,
   SecurityMethod,
@@ -83,9 +83,9 @@ function formatLastSignIn(
     const target = dayKey(date, timeZone);
     if (target === today) return "today";
     if (yesterday !== null && target === yesterday) return "yesterday";
-    return noticeDate(locale, iso, timeZone, nowMs);
+    return formats(locale, timeZone).date(iso, nowMs);
   } catch {
-    return noticeDate(locale, iso, "UTC", nowMs);
+    return formats(locale, "UTC").date(iso, nowMs);
   }
 }
 
@@ -147,11 +147,7 @@ function mapBrowserSessions(
 function formatDate(locale: string, iso: string, timeZone: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  try {
-    return noticeDate(locale, iso, timeZone);
-  } catch {
-    return noticeDate(locale, iso, "UTC");
-  }
+  return formats(locale, timeZone).date(iso, Date.now());
 }
 
 function mapSignInMethods(

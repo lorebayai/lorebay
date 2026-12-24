@@ -1,5 +1,6 @@
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
+import { formats } from "@lorebay/ui/format";
 import "server-only";
 
 import {
@@ -13,7 +14,6 @@ import {
   type SpaceRequest,
   type SpaceRequestDetail,
 } from "../api/knowledge";
-import { noticeDate } from "../tables/notice-change";
 import { initials } from "../views/people/members/model";
 import {
   deriveFolderName,
@@ -225,7 +225,7 @@ function mapDecision(
               name: actor,
               initials: initials(actor),
             },
-            at: noticeDate(locale, at, timeZone),
+            at: formats(locale, timeZone).date(at, Date.now()),
           },
         }
       : {}),
@@ -282,7 +282,7 @@ function mapWithdrawal(
   const clock = at ? withdrawalClock(at, timeZone) : undefined;
   const date =
     at && !sameDayInZone(at, timeZone, nowMs)
-      ? noticeDate(locale, at, timeZone, nowMs)
+      ? formats(locale, timeZone).date(at, nowMs)
       : undefined;
   const wholeRequest = !item || req.proposals.length <= 1;
   return {

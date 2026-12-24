@@ -1,4 +1,5 @@
 import type { Translate } from "@lorebay/ui/messages";
+import { formats } from "@lorebay/ui/format";
 import type {
   TaskCheckpoint,
   TaskDetail,
@@ -8,7 +9,6 @@ import type {
   TaskResultVersion,
   TaskSummary,
 } from "../../api/tasks";
-import { noticeDate } from "../../tables/notice-change";
 import { ageText } from "../../views/spaces/requests/request";
 import {
   fileNameKind,
@@ -113,7 +113,7 @@ export function age(at: string, { t, now }: TaskReading) {
 }
 
 function day(at: string, { locale, now, timeZone }: TaskClock) {
-  return noticeDate(locale, at, timeZone, now);
+  return formats(locale, timeZone).date(at, now);
 }
 
 function requestKind(kind: string) {
@@ -395,7 +395,7 @@ function taskChapter(
   return {
     number: checkpoint.chapter,
     headline: checkpoint.headline,
-    when: `${noticeDate(locale, checkpoint.at, timeZone, now)}, ${clock}`,
+    when: `${formats(locale, timeZone).date(checkpoint.at, now)}, ${clock}`,
     dateTime: checkpoint.at,
     author: checkpoint.agent.name,
     harness: checkpoint.agent_vendor?.name,

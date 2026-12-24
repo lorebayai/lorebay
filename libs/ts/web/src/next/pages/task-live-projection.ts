@@ -1,8 +1,8 @@
 import type { AvatarStackPerson } from "@lorebay/ui/avatar";
+import { formats as readerFormats } from "@lorebay/ui/format";
 
 import type { TaskDetail, TaskSummary } from "../../api/tasks";
 import { recordKey, type Outline, type Person } from "../../live/live-outline";
-import { noticeDate } from "../../tables/notice-change";
 import type {
   TaskLiveChapter,
   TaskLiveChild,
@@ -97,7 +97,7 @@ function moment(at: string, { locale, timeZone, now }: TaskClock) {
     });
     formats.set(timeZone, format);
   }
-  return `${noticeDate(locale, at, timeZone, now)}, ${format.format(new Date(at))}`;
+  return `${readerFormats(locale, timeZone).date(at, now)}, ${format.format(new Date(at))}`;
 }
 
 function status(task: TaskDetail): TaskLiveScene["status"] {

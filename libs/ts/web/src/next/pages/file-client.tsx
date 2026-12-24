@@ -3,6 +3,7 @@
 import { useLocale } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { ErrorState } from "@lorebay/ui/error-state";
+import { formats } from "@lorebay/ui/format";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
@@ -17,7 +18,6 @@ import {
   type RouteNavigation,
 } from "../../shell/route-navigation";
 import { useAppRefresh } from "../../shell/navigation";
-import { noticeDate } from "../../tables/notice-change";
 import type {
   FileCopy,
   FileViewRecord,
@@ -87,7 +87,7 @@ function siblingFileRecord(
       {
         number: sibling.version ?? 1,
         basis: 1,
-        date: noticeDate(locale, sibling.created_at, timeZone, readAt),
+        date: formats(locale, timeZone).date(sibling.created_at, readAt),
         size: sibling.link
           ? ""
           : sibling.size !== undefined
@@ -126,7 +126,7 @@ function versionCopy(
   return {
     number,
     basis: 1,
-    date: noticeDate(locale, version.created_at, timeZone, readAt),
+    date: formats(locale, timeZone).date(version.created_at, readAt),
     size: sizeText(locale, version.size),
     author: { ...spaceActor(author.name), harness: author.vendor?.name },
     state: version.state,
@@ -258,7 +258,7 @@ function FileDetailView({
   const taskHref = file.task
     ? sceneRouteHref(webBase, scene, "task", file.task.key)
     : undefined;
-  const created = noticeDate(locale, file.created_at, timeZone, readAt);
+  const created = formats(locale, timeZone).date(file.created_at, readAt);
   const actor = {
     ...spaceActor(file.agent_name),
     harness: file.agent_vendor?.name,
@@ -332,7 +332,7 @@ function FileDetailView({
   );
 
   const linkStatusDate = file.link?.status_at
-    ? noticeDate(locale, file.link.status_at, timeZone, readAt)
+    ? formats(locale, timeZone).date(file.link.status_at, readAt)
     : undefined;
   const linkStatusDays = file.link?.status_at
     ? Math.floor((readAt - Date.parse(file.link.status_at)) / 86_400_000)
