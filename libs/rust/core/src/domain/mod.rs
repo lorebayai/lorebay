@@ -1,6 +1,7 @@
 pub use catch_up::*;
 pub(crate) mod agent_approval_departure;
 mod catch_up;
+pub use account_join_prompt::*;
 pub use agent_departure::*;
 pub use agent_departure_notice::*;
 pub use agent_file_input::*;
@@ -363,6 +364,7 @@ mod tenants;
 mod time;
 mod waiting_requests;
 
+mod account_join_prompt;
 mod agent_members;
 mod join_prompt_connect;
 

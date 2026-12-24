@@ -56,6 +56,7 @@ use crate::{
     spaces::change,
     spaces::join_as_owner,
     spaces::join_prompt,
+    spaces::account_join_prompt,
     spaces::rotate_join_code,
     spaces::archive,
     spaces::restore,
