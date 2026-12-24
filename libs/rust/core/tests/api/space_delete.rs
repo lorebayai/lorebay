@@ -687,16 +687,12 @@ async fn purge_in_two_runs(
         jobs(EventLog::new(vec![stop], EventWake::default())),
     )
     .await;
-    wait_for_events(&f.database, TEST_FILE_PURGE_STEP_ROWS as usize, |e| {
-        e.kind == FILE_BYTES_FREED.name
-    })
-    .await
-    .unwrap();
+    let step = TEST_FILE_PURGE_STEP_ROWS as usize;
+    wait_for_events(&f.database, step, |e| e.kind == FILE_BYTES_FREED.name)
+        .await
+        .unwrap();
     first.stop().await;
-    assert_eq!(
-        storage_receipts(&f.database).await.len(),
-        TEST_FILE_PURGE_STEP_ROWS as usize
-    );
+    assert_eq!(storage_receipts(&f.database).await.len(), step);
     let content = download(store, live_file, None).await.unwrap();
     assert_eq!(bytes(content).await, b"live");
     defer_tenant_purge(f).await;
