@@ -46,8 +46,6 @@ const WEB_PROCESS_URL: &str = "http://127.0.0.1:9";
 pub struct Settings {
     #[builder(default = 900)]
     pub access_seconds: u64,
-    #[builder(default = None, setter(strip_option))]
-    pub refresh_seconds: Option<u64>,
 }
 
 pub struct Server {
@@ -180,9 +178,6 @@ impl Server {
     pub async fn start_with_settings(settings: Settings) -> Self {
         Self::configured(|config| {
             config["identity"]["access_token_lifetime_seconds"] = json!(settings.access_seconds);
-            if let Some(seconds) = settings.refresh_seconds {
-                config["identity"]["refresh_token_lifetime_seconds"] = json!(seconds);
-            }
         })
         .await
     }

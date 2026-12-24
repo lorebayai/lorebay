@@ -113,6 +113,7 @@ export function ConnectedNextStep({
   tools,
   onChoose,
   plugin,
+  secondary = false,
 }: {
   tool: string;
   label: string;
@@ -125,6 +126,8 @@ export function ConnectedNextStep({
   tools: readonly ConnectTool[];
   onChoose: (id: string) => void;
   plugin?: PluginOffer;
+  /** A banner above holds the page's primary action. */
+  secondary?: boolean;
 }) {
   const field = useRef<HTMLQuoteElement>(null);
   const connectedLine = useRef<HTMLParagraphElement>(null);
@@ -168,7 +171,7 @@ export function ConnectedNextStep({
               setRefused(result === "failed");
             }}
             label={tool === "codex" ? "Copy the message again" : "Copy"}
-            variant="primary"
+            variant={secondary ? "secondary" : "primary"}
             size={size}
             disabled={offline}
           />

@@ -48,7 +48,11 @@ The Postgres scenarios use Docker.
 Enable the `sqlite` and/or `postgres` Cargo features for the database
 backends the Host uses. Both features are off by default. Opening a pool
 requires the selected backend's feature. New SQLite files open with owner-only
-permissions (mode `0600`).
+permissions (mode `0600`). The runtime pool of a writable SQLite file sets
+`journal_mode=WAL` and `synchronous=NORMAL`: a process crash loses no committed
+write, and a power loss can lose the latest ones. A copy of the database then
+needs its `-wal` file, or every pool closed. Migration pools, read-only pools
+and in-memory databases keep their modes.
 
 ## Invariants
 
