@@ -6,6 +6,7 @@ import type { Surface } from "../../api/discovery";
 import {
   changeSpaceLayout,
   getSpaceLayout,
+  hideSetupCard,
   type SpaceLayoutAnswer,
 } from "../../api/layouts";
 import { removeSpacePin } from "../../api/pins";
@@ -23,6 +24,7 @@ const ids = {
   idempotencyKey: z.uuidv7(),
 };
 const saveSchema = changeSpaceLayout.input.strict().extend(ids);
+const setupCardSchema = hideSetupCard.input.strict().extend(ids);
 const unpinSchema = removeSpacePin.input
   .strict()
   .extend({ ...ids, record: z.uuid() });
@@ -94,6 +96,25 @@ export async function saveLayoutAction(
   return "layout" in answer.value
     ? { ok: true, value: answer.value.layout }
     : { ok: false, code: "layout.changed", conflict: answer.value.conflict };
+}
+
+export async function hideSetupCardAction(
+  input: z.input<typeof setupCardSchema>,
+): Promise<ActionResult<SpaceLayoutAnswer["setup_card"]>> {
+  const checked = setupCardSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...change } = checked.data;
+  return actionAnswer(
+    async () => {
+      await ensureReleased("overview");
+      const answer = await call(hideSetupCard, change, { idempotencyKey });
+      return answer.setup_card;
+    },
+    // An Undo nobody answered leaves the card hidden.
+    change.hidden
+      ? "Couldn't hide Get started. Try again."
+      : "Get started is hidden.",
+  );
 }
 
 export async function unpinAction(

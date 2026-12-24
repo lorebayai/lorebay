@@ -35,6 +35,7 @@ import { spaceActor } from "./files-data";
 import type { OverviewAnswers } from "./overview-data";
 import { drawnWidget, overviewControls, pageWidgets } from "./overview-layout";
 import { UnpinList } from "./unpin-list";
+import type { ConnectCheck, InitialJoin } from "./use-join-control";
 import { useLayoutEditor } from "./use-layout-editor";
 import { usePhone } from "./use-phone";
 import { useSources } from "./use-sources";
@@ -46,6 +47,12 @@ const nobody = "nobody yet";
 
 export type OverviewClientProps = {
   namespaceId: string;
+  namespaceName: string;
+  personalNamespace: boolean;
+  connectCheck: ConnectCheck;
+  /** What the card's connect steps start from; read only while the card is due. */
+  initialJoin?: InitialJoin;
+  setupCardLine?: ReactNode;
   navigation: {
     namespace: string;
     released: readonly string[];
