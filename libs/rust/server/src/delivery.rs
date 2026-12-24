@@ -20,12 +20,13 @@ use lorebay_database::is_database_timeout;
 use lorebay_http::{
     NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, server_internal, server_timeout,
 };
+use lorebay_messages::message;
 use lorebay_problem::Problem;
 use lorebay_web_api::WebApiState;
 use serde_json::{Map, Value};
 use url::form_urlencoded;
 
-use crate::AppState;
+use crate::{AppState, messages};
 
 /// Attaches authorized `session_start` or `space_context` delivery to eligible agent JSON replies.
 pub(crate) async fn attach_delivery(
@@ -439,6 +440,6 @@ fn map_internal_error(error: &(dyn StdError + 'static), operation: &'static str)
 fn not_found_problem() -> Problem {
     Problem::builder()
         .code(NOT_FOUND_GENERIC)
-        .detail("It doesn't exist or you don't have access.")
+        .detail(message!(messages, "server-not-found-generic"))
         .build()
 }
