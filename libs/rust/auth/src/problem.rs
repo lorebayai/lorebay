@@ -108,7 +108,7 @@ impl AuthProblem {
         match ProblemMembers::try_from(members) {
             Ok(members) => Problem::builder()
                 .code(SIGN_IN_APP_REFUSED)
-                .detail(refusal.sentence(host))
+                .detail(refusal.message(host))
                 .members(members)
                 .build()
                 .into(),

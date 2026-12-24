@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 
 use lorebay_http::RateLimitReservation;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{Bases, unix_millis};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveEnum, DatabaseTransaction, DeriveActiveEnum, EnumIter, Set};
@@ -27,7 +28,7 @@ use crate::rate_limit::{
     DOCUMENT_ACCOUNT_PREFIX, DOCUMENT_HOST_PREFIX, FixedRateLimit, RateLimitError,
 };
 use crate::repository::OAuthClientRepository;
-use crate::{AuthState, ClientDocumentFetchError};
+use crate::{AuthState, ClientDocumentFetchError, messages};
 
 /// Why an app that identifies by a document can't connect.
 #[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
@@ -54,27 +55,56 @@ impl AppRefusal {
         self.to_value()
     }
 
-    pub(crate) fn sentence(self, host: Option<&str>) -> String {
-        let site = host.unwrap_or("the app's site");
-        let fault = match self {
-            Self::Address => "Lorebay can't use this app's address.".to_owned(),
-            Self::ClientIdMismatch => {
-                format!("The app details at {site} belong to another address.")
+    pub(crate) fn message(self, host: Option<&str>) -> Message {
+        let site = |host: &str| MessageValue::Text(host.to_owned());
+        match (self, host) {
+            (Self::Address, _) => message!(messages, "sign-in-app-refused-address"),
+            (Self::ClientIdMismatch, Some(host)) => message!(
+                messages,
+                "sign-in-app-refused-client-id-mismatch",
+                host = site(host)
+            ),
+            (Self::ClientIdMismatch, None) => {
+                message!(messages, "sign-in-app-refused-client-id-mismatch-no-host")
             }
-            Self::InvalidDocument => format!("Lorebay can't use the app details at {site}."),
-            Self::RedirectUriNotListed => {
-                format!("The app details at {site} don't list where this sign-in would return.")
+            (Self::InvalidDocument, Some(host)) => message!(
+                messages,
+                "sign-in-app-refused-invalid-document",
+                host = site(host)
+            ),
+            (Self::InvalidDocument, None) => {
+                message!(messages, "sign-in-app-refused-invalid-document-no-host")
             }
-            Self::Response => format!("{site} didn't answer with the app's details."),
-            Self::TooLarge => format!("The app details at {site} are too large."),
-            Self::Unreachable => {
-                return format!(
-                    "Lorebay couldn't reach {site}. \
-                     Try again in a few minutes, or ask your server's administrator."
-                );
+            (Self::RedirectUriNotListed, Some(host)) => message!(
+                messages,
+                "sign-in-app-refused-redirect-uri-not-listed",
+                host = site(host)
+            ),
+            (Self::RedirectUriNotListed, None) => message!(
+                messages,
+                "sign-in-app-refused-redirect-uri-not-listed-no-host"
+            ),
+            (Self::Response, Some(host)) => message!(
+                messages,
+                "sign-in-app-refused-response",
+                host = site(host)
+            ),
+            (Self::Response, None) => message!(messages, "sign-in-app-refused-response-no-host"),
+            (Self::TooLarge, Some(host)) => message!(
+                messages,
+                "sign-in-app-refused-too-large",
+                host = site(host)
+            ),
+            (Self::TooLarge, None) => message!(messages, "sign-in-app-refused-too-large-no-host"),
+            (Self::Unreachable, Some(host)) => message!(
+                messages,
+                "sign-in-app-refused-unreachable",
+                host = site(host)
+            ),
+            (Self::Unreachable, None) => {
+                message!(messages, "sign-in-app-refused-unreachable-no-host")
             }
-        };
-        format!("{fault} Tell the people who make the app.")
+        }
     }
 }
 
