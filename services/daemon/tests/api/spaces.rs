@@ -1329,3 +1329,14 @@ async fn assert_stale_live_tools(server: &Server, person: &Value, path: &str, cl
         "claude-code"
     );
 }
+
+#[tokio::test]
+async fn create_space_without_slug_gives_fallback_for_non_latin_name() {
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    let first = create_space(&server, &person, "春のキャンペーン").await;
+    let second = create_space(&server, &person, "日本語").await;
+    assert_eq!(first["slug"], "space");
+    assert_eq!(second["slug"], "space-2");
+    server.stop().await;
+}

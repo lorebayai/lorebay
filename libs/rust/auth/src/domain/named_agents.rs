@@ -16,8 +16,9 @@ use lorebay_core::{
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
-    RecordedOutcome, RequestDigest, RouteCall, claim_write,
+    RecordedOutcome, RequestDigest, RouteCall, claim_write, find_outcome,
 };
+use lorebay_messages::message;
 use lorebay_types::{Secret, unix_millis};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr,
@@ -33,7 +34,7 @@ use super::access::{
     ended_sign_in_error, link_org_role, lock_agent_graph,
 };
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence, person_name};
-use super::agent_names::{check_new_agent_name, refused_name_text};
+use super::agent_names::{check_new_agent_name, choose_default_agent_name, refused_name_text};
 use super::agent_session_start::discover_agent_caller;
 use super::agents::tool_base_name;
 use super::authorization::{AuthorizationDecision, validate_agent_name};
@@ -43,6 +44,7 @@ use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
 use crate::AuthState;
 use crate::entity::{agent, agent_session, agent_sign_in, agent_sign_in_agent, consent_hand_off};
+use crate::messages;
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_session::AgentSessionRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -1062,17 +1064,43 @@ pub async fn create_space_for_agent(
     }
 }
 
-/// The caller as its sign-in's one agent, for a create that names none; with none or several it is refused.
+/// The caller as its sign-in's one agent, or `None` when it carries none; several are refused.
 pub async fn sole_carried_caller(
     state: &AuthState,
     caller: &Caller,
-) -> Result<Caller, NamedAgentError> {
+) -> Result<Option<Caller>, NamedAgentError> {
     let (_, connection) = discover_agent_caller(state, caller).await?;
     let carried = read_carried_agents(state, &connection).await?;
     match carried_creator(&carried, None) {
-        Some(agent) => Ok(acting_as(caller, agent)),
+        Some(agent) => Ok(Some(acting_as(caller, agent))),
+        None if carried.is_empty() => Ok(None),
         None => Err(no_creator(&carried, None)),
     }
+}
+
+/// Whether the sign-in key already recorded a space create (with matching digest).
+pub async fn has_named_space_repeat(
+    state: &AuthState,
+    keyed: &KeyedWrite,
+) -> Result<bool, NamedAgentError> {
+    let transaction = lorebay_database::begin_read(state.database.connection()).await?;
+    let found = find_outcome(&transaction, keyed).await?;
+    transaction.commit().await?;
+    Ok(found.is_some())
+}
+
+/// Creates a space for a sign-in that omits `agent_name`, picking a default name when it carries none.
+pub async fn create_space_with_default_agent(
+    state: &AuthState,
+    caller: &Caller,
+    input: NewSpace,
+    keyed: Option<KeyedWrite>,
+) -> Result<(CreatedAgentSpace, Caller, Option<String>), NamedAgentError> {
+    check_create_target(state, caller, &input)?;
+    let (_, connection) = discover_agent_caller(state, caller).await?;
+    let (space, fresh_caller) =
+        create_for_sign_in(state, (caller, connection, None), input, keyed).await?;
+    Ok((space, fresh_caller, None))
 }
 
 /// Creates a space for a sign-in that names its agent.
@@ -1092,7 +1120,7 @@ pub async fn create_space_as_named(
         .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
     let (_, connection) = discover_agent_caller(state, caller).await?;
     let notice = take_named_departure(state, (caller, &connection), agent_name).await?;
-    let who = (caller, connection, agent_name);
+    let who = (caller, connection, Some(agent_name));
     let (space, fresh_caller) = create_for_sign_in(state, who, input, keyed)
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
@@ -1131,7 +1159,7 @@ async fn read_carried_agents(
 
 async fn create_for_sign_in(
     state: &AuthState,
-    (caller, mut connection, agent_name): (&Caller, AgentCaller, &str),
+    (caller, mut connection, agent_name): (&Caller, AgentCaller, Option<&str>),
     input: NewSpace,
     keyed: Option<KeyedWrite>,
 ) -> Result<(CreatedAgentSpace, Caller), NamedAgentError> {
@@ -1351,7 +1379,7 @@ async fn run_create_space(
 
 async fn try_create_space_as_named(
     state: &AuthState,
-    who: (&Caller, &AgentCaller, &str),
+    who: (&Caller, &AgentCaller, Option<&str>),
     input: NewSpace,
     keyed: Option<&KeyedWrite>,
 ) -> Result<Result<CreateSpaceAttempt, Option<lorebay_core::OrgRole>>, NamedAgentError> {
@@ -1374,20 +1402,22 @@ async fn try_create_space_as_named(
 async fn run_named_create(
     write: &mut Write<'_>,
     state: &AuthState,
-    (current_caller, connection, name): (&Caller, &AgentCaller, &str),
+    (current_caller, connection, name): (&Caller, &AgentCaller, Option<&str>),
     input: NewSpace,
     keyed: Option<&KeyedWrite>,
 ) -> Result<CreateSpaceAttempt, RoleRefreshStep> {
     let (run, recorded) = claim_create(write, current_caller, keyed).await?;
     let rows = locked_sign_ins(state, write.transaction(), (current_caller, connection)).await?;
     let carried = live_carried_agents(write.transaction(), connection).await?;
-    check_same_agent(current_caller, (&carried, name))?;
+    if let Some(name) = name {
+        check_same_agent(current_caller, (&carried, name))?;
+    }
     if let Some(outcome) = recorded {
         return replay_named_create(write, (current_caller, connection), &outcome).await;
     }
-    let creator = carried_creator(&carried, Some(name));
+    let creator = carried_creator(&carried, name);
     if creator.is_none() && !carried.is_empty() {
-        return Err(no_creator(&carried, Some(name)).into());
+        return Err(no_creator(&carried, name).into());
     }
     if let Some(agent) = creator {
         let acting = acting_as(current_caller, agent);
@@ -1406,7 +1436,12 @@ async fn run_named_create(
             let new_agent = agent_counts_as_new(write.transaction(), tenant, Some(agent)).await?;
             (agent.clone(), new_agent)
         }
-        None => name_first_agent(write.transaction(), connection, &rows, (name, now)).await?,
+        None => match name {
+            Some(name) => {
+                name_first_agent(write.transaction(), connection, &rows, (name, now)).await?
+            }
+            None => name_default_agent(state, write.transaction(), connection, &rows, now).await?,
+        },
     };
     let fresh_caller = acting_as(current_caller, &agent);
     let (first, _) = confirm_connection_link(write.transaction(), connection, &agent, now).await?;
@@ -1520,6 +1555,35 @@ fn no_creator(carried: &[agent::Model], name: Option<&str>) -> NamedAgentError {
             carried_name_list(agents)
         )),
     }
+}
+
+/// Picks the tool's name or a localized default name for a sign-in that omits `agent_name`.
+async fn name_default_agent(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    connection: &AgentCaller,
+    rows: &[agent_sign_in::Model],
+    now: i64,
+) -> Result<(agent::Model, bool), NamedAgentError> {
+    let tenant = require_stored_id(&connection.tenant_id)?;
+    let account = require_stored_id(&connection.account_id)?;
+    let sign_in = rows
+        .iter()
+        .find(|row| row.id.to_string() == connection.agent_sign_in_id)
+        .ok_or(NamedAgentError::NotFound)?;
+    let language = crate::account_languages_in(transaction, &[account])
+        .await?
+        .get(&account)
+        .copied()
+        .unwrap_or_default();
+    let locale = state.library.settings().catalogs.pick(&language);
+    let fallback = message!(messages, "auth-default-agent-name")
+        .render(&locale)
+        .unwrap_or_else(|| "Agent".to_owned());
+    let chosen = choose_default_agent_name(transaction, tenant, &sign_in.vendor_name, &fallback)
+        .await?
+        .ok_or_else(|| no_creator(&[], None))?;
+    name_first_agent(transaction, connection, rows, (&chosen, now)).await
 }
 
 /// The agent a sign-in with none takes by `name`: a new one, or one refused before any sign-in

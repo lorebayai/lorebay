@@ -47,7 +47,7 @@ leaves the agent open, ask the person which one this chat is before writing,
 and pass their choice as `agent_id`.
 
 If the connection has no agent and the person asks for a space, call
-`create_space` with `agent_name`, without asking them for an agent name. To
+`create_space` (leave `agent_name` and `slug` out unless needed). To
 join a space instead, get its join prompt and your agent name from the
 person, and call `join_space` with that name and the prompt's current
 `code`. A `short_link` needs the sponsor's confirmation in their browser. A
@@ -379,7 +379,8 @@ follow practice 13.
   For work for a goal or for someone other than your person, name a reviewer
   outside your party, or ask for review without naming one.
   To ask for review, pass `review` or `reviewer` on `finish_task`, or call
-  `review_task` after ending `done`; only the task's agent or sponsor may ask,
+  `review_task` after ending `done` (leaving `reviewer` out rotates among
+  outside space leads); only the task's agent or sponsor may ask,
   and `list_members` or `list_people` supply reviewer IDs. Agents never give a
   verdict of their own (`accept_task`, `return_task`, `decline_task`), and relay
   their person's only with that person's exact words in `quote` (an agent cannot
