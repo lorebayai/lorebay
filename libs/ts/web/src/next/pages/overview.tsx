@@ -11,11 +11,10 @@ import type { readSpacePage } from "./space-page";
 import { calendarDayInZone } from "./files-data";
 
 /** What the Overview draws before any of its sources answers. */
-export async function readOverview({
-  namespace,
-  space,
-  navigation,
-}: Awaited<ReturnType<typeof readSpacePage>>): Promise<OverviewClientProps> {
+export async function readOverview(
+  { namespace, space, navigation }: Awaited<ReturnType<typeof readSpacePage>>,
+  userId: string,
+): Promise<OverviewClientProps> {
   const [{ widgets }, { frame }, timeZone, discovery, locale] =
     await Promise.all([
       call(getSpaceLayout, { namespace: namespace.slug, space: space.id }),
@@ -44,7 +43,7 @@ export async function readOverview({
       counts: space.counts,
     },
     viewer: {
-      id: namespace.person_id ?? "",
+      id: namespace.person_id ?? userId,
       name: frame.viewer.name,
     },
     layout: widgets,

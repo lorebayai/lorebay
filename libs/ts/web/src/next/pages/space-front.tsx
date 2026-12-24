@@ -10,6 +10,7 @@ import {
   routeIsVisible,
 } from "../../shell/route-navigation";
 import { withAreas } from "../messages";
+import { DrawnNamespace } from "../layouts/current-namespace";
 import LinkNoticePage from "./link-notice";
 import { readOverview } from "./overview";
 import { OverviewClient } from "./overview-client";
@@ -48,11 +49,12 @@ async function SpaceFrontPage({
       !request &&
       page.navigation.released.has("overview") &&
       routeIsVisible(page.navigation, "space")
-        ? await readOverview(page)
+        ? await readOverview(page, access.viewer?.userId ?? "")
         : undefined;
     return {
       kind: "open",
       record,
+      namespaceId: page.namespace.id,
       navigation: page.navigation,
       overview,
     } as const;
@@ -62,10 +64,15 @@ async function SpaceFrontPage({
   if (result.value.kind === "notice") return <LinkNoticePage />;
   // The space layout draws the join offer here, and a redirect would skip it.
   if (result.value.kind === "join") return null;
-  const { record, navigation, overview } = result.value;
+  const { record, namespaceId, navigation, overview } = result.value;
   if (overview) {
     redirectToCurrentSpace(address, "space", { namespace, space }, record);
-    return <OverviewClient key={record.id} {...overview} />;
+    return (
+      <>
+        <DrawnNamespace id={namespaceId} address={address} />
+        <OverviewClient key={record.id} {...overview} />
+      </>
+    );
   }
   const route = request
     ? "request"
