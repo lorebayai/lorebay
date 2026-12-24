@@ -133,7 +133,7 @@ pub async fn confirm_goal(
     } else {
         Vec::new()
     };
-    let answer = Answer::Confirm(input.revision);
+    let answer = Answer::Confirm(input.revision.filter(|_| input.confirm));
     let named = input.request.as_deref();
     if already_answered(write, caller, &row, (named, answer)).await? {
         write.finish_without_record();
@@ -336,7 +336,7 @@ async fn already_answered(
             ItemRef::parse(KeyKind::Request, reference),
         )
         .await?
-        .filter(|row| row.goal_id == Some(goal.id))
+        .filter(|row| row.kind == "achievement" && row.goal_id == Some(goal.id))
         .ok_or(GoalError::NotFound)?;
     let label = request_label(&row);
     match row.status.as_str() {

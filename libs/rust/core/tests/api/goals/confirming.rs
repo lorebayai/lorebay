@@ -169,7 +169,18 @@ async fn confirm_goal_achieves_goal_and_ends_its_work() {
                 format!("tells {}'s agent", work.key)
             ])
         );
+        let key = request_key(&goal(f, &t).await).to_owned();
         let achieved = achieve(&t, &f.person).await;
+        let unconfirmed = GoalConfirm {
+            request: Some(key),
+            revision: Some(achieved.revision),
+            ..GoalConfirm::default()
+        };
+        assert_refused(
+            confirm(&t, &f.person, unconfirmed).await,
+            "request.already_decided",
+            "Nothing new was recorded.",
+        );
         assert_eq!(achieved.state, GoalState::Achieved);
         assert!(achieved.pursuer.is_none() && achieved.waiting.is_empty());
         let words = achieved.finished.unwrap().words;
