@@ -73,6 +73,10 @@ export interface ReviewChange {
   unapprovable?: boolean;
   /** Pending, and the reader gets no approve decision for it. */
   noApproveDecision?: boolean;
+  /** Pending, and the reader gets no decision that declines it. */
+  noDeclineDecision?: boolean;
+  /** The reader wrote it and may still take it back. */
+  mayTakeBack?: boolean;
 }
 
 export interface ReviewProposal {
@@ -88,6 +92,12 @@ export interface ReviewProposal {
   person?: { name: string; initials: string };
   rationale: string;
   group: "you" | "also" | "agents";
+  /** Set on the reader's own: written by hand, or by their agent. */
+  mine?: "person" | "agent";
+  /** The reader's role leaves approving their own change to an owner or admin. */
+  leftToAdmin?: boolean;
+  /** Someone else's Rule change, opened by a reader who can't decide it. */
+  adminDecides?: boolean;
   changes: readonly ReviewChange[];
   condition?: "revised" | "own-party" | "decided" | "reversing" | "viewer";
   settlement?: {
@@ -339,7 +349,7 @@ export function changeStatus(
   stale?: boolean,
   withdrawn?: boolean,
 ) {
-  if (stale) return "Needs redoing";
+  if (stale && !decision && !withdrawn) return "Needs redoing";
   if (withdrawn) return "Withdrawn";
   if (decision?.kind === "declined") return "Declined";
   if (
@@ -351,4 +361,19 @@ export function changeStatus(
   if (decision?.kind === "approved") return "Approved";
   if (viewed === undefined) return undefined;
   return viewed ? "Viewed" : "Not viewed";
+}
+
+/** What an out-of-date change says to this reader. */
+export function redoLine(
+  mine: ReviewProposal["mine"],
+  agent: string,
+  declinable: boolean,
+  mayTakeBack: boolean,
+) {
+  const lead = "Needs redoing. The entry changed after";
+  if (mine === "person")
+    return `${lead} you wrote this.${mayTakeBack ? " Take it back and edit the entry again." : ""}`;
+  if (mine === "agent")
+    return `${lead} this was written. Ask ${agent} to redo it${declinable ? ", or decline it" : ""}.`;
+  return `${lead} this was written${declinable ? ", so it can’t be approved" : ""}.`;
 }

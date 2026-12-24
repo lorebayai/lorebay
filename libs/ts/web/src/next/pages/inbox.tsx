@@ -27,6 +27,7 @@ import {
   olderInbox,
   prepareInboxSubmission,
   refreshInbox,
+  takeBackKnowledge,
   type PrepareInboxSubmission,
 } from "../actions/inbox";
 import { DrawnNamespace } from "../layouts/current-namespace";
@@ -183,7 +184,13 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
       <InboxClient
         key={`${String(result.scope.viewer.length)}:${result.scope.viewer}${result.scope.namespaceId}`}
         {...result}
-        actions={{ focusInbox, olderInbox, refreshInbox, prepare }}
+        actions={{
+          focusInbox,
+          olderInbox,
+          refreshInbox,
+          takeBackKnowledge,
+          prepare,
+        }}
         webBase={host.bases.web}
         inboxBanner={inboxBanner}
         inboxEmpty={

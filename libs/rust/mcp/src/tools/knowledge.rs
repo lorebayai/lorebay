@@ -25,7 +25,7 @@ pub(super) async fn ask(
     name: ToolName,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
-    let space_id = arguments.id("space_id")?;
+    let space_id = arguments.space_id()?;
     let operation = if name == ToolName::AskQuestion {
         WriteOperation::AskQuestion
     } else {
@@ -85,7 +85,7 @@ pub(super) async fn list(
         list_knowledge(
             state,
             caller,
-            &arguments.id("space_id")?,
+            &arguments.space_id()?,
             arguments.page()?,
             arguments.knowledge_filters()?,
         )
@@ -101,7 +101,7 @@ pub(super) async fn read(
     let entry = match arguments.entry_id()? {
         Some(entry_id) => read_knowledge_entry_by_id(state, caller, &entry_id).await?,
         None => {
-            let space = arguments.id("space_id")?;
+            let space = arguments.space_id()?;
             read_knowledge_entry(state, caller, &space, arguments.knowledge_target()?).await?
         }
     };
@@ -165,7 +165,7 @@ pub(super) async fn person_requests(
         list_person_requests(
             state,
             caller,
-            &arguments.id("space_id")?,
+            &arguments.space_id()?,
             arguments.page()?,
             arguments.person_request_filters()?,
         )
@@ -361,7 +361,7 @@ pub(super) async fn decline(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
-    let space = arguments.id("space_id")?;
+    let space = arguments.space_id()?;
     let proposal = arguments.id("proposal_id")?;
     let reason = arguments
         .optional_string("reason")
@@ -582,7 +582,7 @@ pub(super) async fn approve(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
-    let space = arguments.id("space_id")?;
+    let space = arguments.space_id()?;
     let proposal = arguments.id("proposal_id")?;
     let input = (
         arguments.string("hash")?,
@@ -637,7 +637,7 @@ pub(super) async fn take_back(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
-    let space = arguments.id("space_id")?;
+    let space = arguments.space_id()?;
     let entry = arguments.id("entry_id")?;
     let input = lorebay_core::NotMeKnowledgeInput {
         version: arguments

@@ -108,8 +108,8 @@ mod step_ups;
 mod storage_events;
 pub use short_links::*;
 pub use space_access::{
-    Namespace, SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, read_namespace,
-    resolve_caller_namespace, resolve_space,
+    AgentSpace, AgentSpaceChoice, Namespace, SpaceAccessError, SpaceReference, SpaceRole,
+    SpaceRoleError, read_namespace, resolve_agent_space, resolve_caller_namespace, resolve_space,
 };
 pub(crate) use space_access::{check_active_person, role_in_space, tenant_space};
 pub use space_archive::*;
@@ -159,8 +159,9 @@ use crate::AGENT_WRITE_LIMIT;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use lorebay_types::{
-    CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE,
-    SESSION_FRESH_SIGN_IN_REQUIRED_CODE, SESSION_SECOND_STEP_REQUIRED_CODE, Secret,
+    CALLER_ACCOUNT_DELETED_CODE, CALLER_ACCOUNT_STOPPED_CODE, CLI_SIGN_IN_ENDED_CODE,
+    SESSION_ENDED_CODE, SESSION_FRESH_SIGN_IN_REQUIRED_CODE, SESSION_SECOND_STEP_REQUIRED_CODE,
+    Secret,
 };
 use std::time::Duration;
 use thiserror::Error;
@@ -184,6 +185,7 @@ pub enum CliSignInEndReason {
 #[non_exhaustive]
 pub enum CallerError {
     AccountDeleted,
+    AccountStopped,
     AgentDisconnected(Message),
     AgentNoSpace(Message),
     AgentNotFound,
@@ -245,6 +247,7 @@ impl CallerError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED_CODE,
+            Self::AccountStopped => CALLER_ACCOUNT_STOPPED_CODE,
             Self::AgentRequired => "task.agent_only",
             Self::AgentDisconnected(_) => "agent.disconnected",
             Self::AgentNoSpace(_) => "agent.no_space",
@@ -270,6 +273,7 @@ impl CallerError {
     pub fn message(&self) -> Message {
         match self {
             Self::AccountDeleted => message!(messages, "core-caller-account-deleted"),
+            Self::AccountStopped => message!(messages, "core-caller-account-stopped"),
             Self::AgentDisconnected(sentence)
             | Self::AgentNoSpace(sentence)
             | Self::AgentSignInEnded { sentence, .. }

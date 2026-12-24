@@ -28,6 +28,33 @@ pub enum Written<T> {
     Repeated(RecordedOutcome),
 }
 
+/// Returns the first candidate whose digest matches an already-recorded run for its key.
+/// Stops at the first absent key; refuses expired or in-progress matching runs as `find_outcome` does.
+pub async fn find_matching_repeat<E>(
+    state: &LibraryState,
+    candidates: &[KeyedWrite],
+) -> Result<Option<usize>, E>
+where
+    E: From<IdempotencyError> + From<anyhow::Error>,
+{
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    state
+        .run_server_read(async |handle| {
+            for (index, keyed) in candidates.iter().enumerate() {
+                match find_outcome(handle.transaction(), keyed).await {
+                    Ok(Some(_)) => return Ok(Some(index)),
+                    Ok(None) => return Ok(None),
+                    Err(IdempotencyError::KeyReused) => continue,
+                    Err(error) => return Err(E::from(error)),
+                }
+            }
+            Ok(None)
+        })
+        .await
+}
+
 /// Finds an earlier outcome and checks the caller's current access before replay.
 pub async fn find_repeat<E>(
     state: &LibraryState,

@@ -35,8 +35,10 @@ import { spaceActor } from "./files-data";
 import type { OverviewAnswers } from "./overview-data";
 import { drawnWidget, overviewControls, pageWidgets } from "./overview-layout";
 import { UnpinList } from "./unpin-list";
+import type { ConnectCheck, InitialJoin } from "./use-join-control";
 import { useLayoutEditor } from "./use-layout-editor";
 import { usePhone } from "./use-phone";
+import { useSetupCard } from "./use-setup-card";
 import { useSources } from "./use-sources";
 
 const feedRows = { S: 3, M: 5, L: 8, phone: 3 };
@@ -46,6 +48,12 @@ const nobody = "nobody yet";
 
 export type OverviewClientProps = {
   namespaceId: string;
+  namespaceName: string;
+  personalNamespace: boolean;
+  connectCheck: ConnectCheck;
+  /** What the card's connect steps start from; read only while the card is due. */
+  initialJoin?: InitialJoin;
+  setupCardLine?: ReactNode;
   navigation: {
     namespace: string;
     released: readonly string[];
@@ -243,6 +251,7 @@ export function OverviewClient(props: OverviewClientProps) {
     },
   };
   const { namespace } = props.navigation;
+  const getStarted = useSetupCard(props, navigation, phone);
   const params = { namespace, space: space.slug };
   const lead = space.role === "owner" || space.role === "admin";
   const editor = useLayoutEditor({
@@ -475,43 +484,48 @@ export function OverviewClient(props: OverviewClientProps) {
     ));
 
   return (
-    <SpaceOverviewView
-      navigation={navigation}
-      webBase={webBase}
-      namespace={namespace}
-      spaceId={space.id}
-      spaceSlug={space.slug}
-      spaceRole={space.role}
-      phone={phone}
-      state="ready"
-      title={space.name}
-      mark={{ icon: Tag, tone: "tint-1" }}
-      counts={
-        <span>
-          {members ? (
-            <Link
-              href={members}
-              onClick={(event) => {
-                followRouteLink(event, members, navigation.onNavigate);
-              }}
-            >
-              {people}
-            </Link>
-          ) : (
-            people
-          )}{" "}
-          · {count(space.counts.agents, "agent", "agents")}
-        </span>
-      }
-      headline={props.headline}
-      spaceBanner={props.spaceBanner}
-      layout={editor.layout(unpinList)}
-      controls={overviewControls}
-      widgets={widgets}
-      record={record}
-      onCloseRecord={() => {
-        setPanel(undefined);
-      }}
-    />
+    <>
+      <SpaceOverviewView
+        navigation={navigation}
+        setup={getStarted.setup}
+        webBase={webBase}
+        namespace={namespace}
+        spaceId={space.id}
+        spaceSlug={space.slug}
+        spaceRole={space.role}
+        phone={phone}
+        state="ready"
+        title={space.name}
+        mark={{ icon: Tag, tone: "tint-1" }}
+        counts={
+          <span>
+            {members ? (
+              <Link
+                href={members}
+                onClick={(event) => {
+                  followRouteLink(event, members, navigation.onNavigate);
+                }}
+              >
+                {people}
+              </Link>
+            ) : (
+              people
+            )}{" "}
+            · {count(space.counts.agents, "agent", "agents")}
+          </span>
+        }
+        headline={props.headline}
+        spaceBanner={props.spaceBanner}
+        setupCardLine={props.setupCardLine}
+        layout={editor.layout(unpinList)}
+        controls={overviewControls}
+        widgets={widgets}
+        record={record}
+        onCloseRecord={() => {
+          setPanel(undefined);
+        }}
+      />
+      {getStarted.aside}
+    </>
   );
 }

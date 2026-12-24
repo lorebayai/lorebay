@@ -7,7 +7,7 @@ import {
 } from "../../api/space-settings";
 import { call, WebApiError } from "../../server/caller";
 import { readAllSpaces } from "../../server/frame";
-import type { PageNamespace } from "../../server/namespace";
+import { readNamespaces, type PageNamespace } from "../../server/namespace";
 import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
@@ -41,13 +41,20 @@ export type Connect = {
     readonly kind: PageNamespace["kind"];
   };
   readonly state: ConnectState;
+  /** The reader has no other namespace, so `/` cannot open a different one. */
+  readonly onlyNamespace: boolean;
 };
+
+type MemberSpaces = Awaited<ReturnType<typeof readAllSpaces>>;
 
 async function readConnectState(
   namespace: string,
+  known?: MemberSpaces,
 ): Promise<ConnectState | undefined> {
   const account = await call(getAccountJoinPrompt, { namespace });
-  const spaces = account.in_space ? await readAllSpaces(namespace) : [];
+  const spaces = account.in_space
+    ? (known ?? (await readAllSpaces(namespace)))
+    : [];
   const space = spaces
     .filter(({ role }) => role !== "viewer")
     .sort((a, b) => a.name.localeCompare(b.name))[0];
@@ -83,23 +90,50 @@ async function readConnectState(
   };
 }
 
+/** Returns for a read the page can do without, and throws anything else. */
+function allowUnread(error: unknown, address: string): void {
+  endSessionOnRefusal(error, address);
+  if (error instanceof AccountStoreUnreachable || error instanceof WebApiError)
+    return;
+  throw error;
+}
+
+// Unknown reads as no, so the address names the namespace.
+async function readOnlyNamespace(address: string, id: string) {
+  try {
+    const namespaces = await readNamespaces();
+    return namespaces.length === 1 && namespaces[0]?.id === id;
+  } catch (error) {
+    allowUnread(error, address);
+    return false;
+  }
+}
+
+/** As `readConnect`, but a failed read answers "unread" and not absent. */
+export async function tryReadConnect(
+  address: string,
+  namespace: PageNamespace,
+  spaces?: MemberSpaces,
+): Promise<Connect | "unread" | undefined> {
+  try {
+    // A renamed org's slug can pass to another; the ID stays this one.
+    const state = await readConnectState(namespace.id, spaces);
+    if (!state) return undefined;
+    const onlyNamespace =
+      state.kind === "card" && (await readOnlyNamespace(address, namespace.id));
+    const { id, slug, name, kind } = namespace;
+    return { namespace: { id, slug, name, kind }, state, onlyNamespace };
+  } catch (error) {
+    allowUnread(error, address);
+    return "unread";
+  }
+}
+
 /** What an empty page offers to connect the reader's AI; absent keeps the page's own words. */
 export async function readConnect(
   address: string,
   namespace: PageNamespace,
 ): Promise<Connect | undefined> {
-  try {
-    // A renamed org's slug can pass to another; the ID stays this one.
-    const state = await readConnectState(namespace.id);
-    const { id, slug, name, kind } = namespace;
-    return state && { namespace: { id, slug, name, kind }, state };
-  } catch (error) {
-    endSessionOnRefusal(error, address);
-    if (
-      error instanceof AccountStoreUnreachable ||
-      error instanceof WebApiError
-    )
-      return undefined;
-    throw error;
-  }
+  const connect = await tryReadConnect(address, namespace);
+  return connect === "unread" ? undefined : connect;
 }

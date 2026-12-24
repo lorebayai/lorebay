@@ -24,10 +24,11 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use lorebay_core::{
-    ArrivalItem, CallTarget, Caller, DeliveryAgentSource, DeliveryMode, DeliveryRequest,
-    FileStreams, INLINE_STORE_LIMIT, LibraryState, SessionDelivery, deliver_ordinary_arrivals,
-    deliver_session,
+    AgentSpace, ArrivalItem, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
+    DeliveryRequest, FileStreams, INLINE_STORE_LIMIT, LibraryState, SessionDelivery,
+    deliver_ordinary_arrivals, deliver_session, find_matching_repeat, resolve_agent_space,
 };
+use lorebay_http::IdempotencyKey;
 use lorebay_problem::InvalidField;
 use lorebay_types::Released;
 
@@ -148,7 +149,7 @@ impl ServerHandler for McpServer {
             tool.definition.name.as_ref(),
             "join_space" | "get_session_start" | "create_space"
         );
-        let target = if skip_part5 {
+        let mut target = if skip_part5 {
             None
         } else {
             catalog::tool_target(tool, request.arguments.as_ref())
@@ -164,7 +165,7 @@ impl ServerHandler for McpServer {
                 .map(str::to_owned)
         };
         let result = match self
-            .run_with_timeout(tool, &mut caller, request, &context)
+            .run_with_timeout(tool, &mut caller, request, (&context, &mut target))
             .await
         {
             Ok(result) => result,
@@ -278,9 +279,12 @@ impl McpServer {
         tool: &RegisteredTool,
         caller: &mut Caller,
         request: CallToolRequestParams,
-        context: &RequestContext<RoleServer>,
+        (context, target): (
+            &RequestContext<RoleServer>,
+            &mut Option<catalog::OwnedCallTarget>,
+        ),
     ) -> Result<CallToolResult, CallToolResult> {
-        match self.run(tool, caller, request).await {
+        match self.run(tool, caller, request, target).await {
             Ok(result) => Ok(result),
             Err(error) => {
                 let timed_out = error.is_timeout();
@@ -406,6 +410,7 @@ impl McpServer {
         tool: &RegisteredTool,
         caller: &mut Caller,
         request: CallToolRequestParams,
+        target: &mut Option<catalog::OwnedCallTarget>,
     ) -> Result<CallToolResult, ToolError> {
         let (agent, session) = selectors(tool, caller, request.arguments.as_ref())?;
         lorebay_core::validate_agent_session_key(session)
@@ -432,7 +437,7 @@ impl McpServer {
         };
         let notice = self.departure_notice(caller, &request, origin).await?;
         let (name, session) = (request.name.clone(), session.map(str::to_owned));
-        let mut result = self.run_selected(tool, caller, request).await;
+        let mut result = self.run_selected(tool, caller, request, target).await;
         if let Ok(result) = &mut result {
             say_ids(result, &name, session.as_deref(), caller);
         }
@@ -448,6 +453,65 @@ impl McpServer {
                 None => Err(error),
             },
         }
+    }
+
+    async fn resolve_tool_space(
+        &self,
+        tool: &RegisteredTool,
+        caller: &Caller,
+        arguments: Option<&JsonObject>,
+    ) -> Result<Option<String>, ToolError> {
+        let Some(space_target) = catalog::space_target(tool, arguments)? else {
+            return Ok(None);
+        };
+        let target = space_target
+            .object
+            .as_ref()
+            .map(|(kind, id)| (*kind, id.as_str()));
+        let resolved = resolve_agent_space(&self.state, caller, space_target.operation, target)
+            .await
+            .map_err(|error| ToolError::from_space_error(&error))?;
+        match resolved {
+            AgentSpace::Found(space) => Ok(Some(space)),
+            AgentSpace::MissingTarget(kind) => Err(ToolError::missing_target(kind)),
+            AgentSpace::Ambiguous(choices) => {
+                if let Some(space) = self
+                    .find_repeat_space((tool, caller), arguments, &choices)
+                    .await?
+                {
+                    return Ok(Some(space));
+                }
+                Err(ambiguous_space_error(&choices))
+            }
+        }
+    }
+
+    async fn find_repeat_space(
+        &self,
+        (tool, caller): (&RegisteredTool, &Caller),
+        arguments: Option<&JsonObject>,
+        choices: &[lorebay_core::AgentSpaceChoice],
+    ) -> Result<Option<String>, ToolError> {
+        let Some(arguments) = arguments else {
+            return Ok(None);
+        };
+        let Some(key) = arguments
+            .get(idempotency::KEY_ARGUMENT)
+            .and_then(Value::as_str)
+            .and_then(IdempotencyKey::parse_any)
+        else {
+            return Ok(None);
+        };
+        let mut values = arguments.clone();
+        values.remove(idempotency::KEY_ARGUMENT);
+        let candidates: Vec<_> = choices
+            .iter()
+            .map(|choice| {
+                idempotency::keyed_write(caller, &tool.definition, key, &values, Some(&choice.id))
+            })
+            .collect::<Result<_, _>>()?;
+        let matched = find_matching_repeat::<ToolError>(&self.state, &candidates).await?;
+        Ok(matched.map(|index| choices[index].id.clone()))
     }
 
     async fn check_created_namespace(
@@ -526,10 +590,20 @@ impl McpServer {
         tool: &RegisteredTool,
         caller: &Caller,
         request: CallToolRequestParams,
+        target: &mut Option<catalog::OwnedCallTarget>,
     ) -> Result<CallToolResult, ToolError> {
         match &tool.handler {
             ToolHandler::Core(name) => {
-                let arguments = Arguments::parse(caller, &tool.definition, request.arguments)?;
+                let resolved_space = self
+                    .resolve_tool_space(tool, caller, request.arguments.as_ref())
+                    .await?;
+                if target.is_none()
+                    && let Some(space) = &resolved_space
+                {
+                    *target = Some(catalog::OwnedCallTarget::Space(space.clone()));
+                }
+                let arguments =
+                    Arguments::parse(caller, &tool.definition, request.arguments, resolved_space)?;
                 tools::call(&self.state, &self.streams, caller, *name, arguments).await
             }
             ToolHandler::Host(host) => {
@@ -548,6 +622,28 @@ impl McpServer {
             }
         }
     }
+}
+
+fn ambiguous_space_error(choices: &[lorebay_core::AgentSpaceChoice]) -> ToolError {
+    if choices.is_empty() {
+        return ToolError::validation_field("space_id", "required", "`space_id` is required.");
+    }
+    let list = choices
+        .iter()
+        .map(|space| {
+            if space.waiting {
+                format!("{} ({}, waiting)", space.name, space.id)
+            } else {
+                format!("{} ({})", space.name, space.id)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    ToolError::validation_field(
+        "space_id",
+        "required",
+        &format!("Pass space_id. You have more than one space: {list}."),
+    )
 }
 
 /// What every agent is told on connecting, ending with the pages for the changes no tool makes.

@@ -643,6 +643,7 @@ function KnowledgeScenario({
             }
             hiddenRules={review.hiddenRules}
             context={reviewContext}
+            onTakeBack={() => Promise.resolve(undefined)}
             onEntry={openEntry}
             onBack={() => {
               setSurface("browse");
@@ -685,6 +686,13 @@ function KnowledgeScenario({
 
             edge={libraryEdges.has(edge) ? edge : undefined}
             waiting={waiting}
+            own={
+              state === "own"
+                ? { waiting: 1, redo: 0 }
+                : state === "own-redo"
+                  ? { waiting: 0, redo: 1 }
+                  : undefined
+            }
             spaceName={space.name}
             personalContext={personalContext}
             asOf={knowledgeDate}

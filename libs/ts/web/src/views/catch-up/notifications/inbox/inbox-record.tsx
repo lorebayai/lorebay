@@ -570,6 +570,16 @@ export function InboxRecord({
                     })
                   );
                 },
+                takeBack: (id) => {
+                  const change =
+                    detailRequest.review?.kind === "knowledge"
+                      ? detailRequest.review.proposals.find((p) => p.id === id)
+                      : undefined;
+                  const takeBack = view.onWithdrawChange;
+                  return change?.mayTakeBack && takeBack
+                    ? () => takeBack(change)
+                    : undefined;
+                },
                 decline: (id) => {
                   const binding = editorCallbacks.changes?.[id]?.decline;
                   return (

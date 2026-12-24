@@ -224,7 +224,7 @@ export interface HomePageViewProps {
   hostWidget?: Readonly<Record<string, ReactNode>>;
   setupCardLine?: ReactNode;
   homeEmpty?: ReactNode;
-  /** For a person in no space, in place of the page's own next step. */
+  /** In place of the page's own next step: of Get started, once the person has a space. */
   emptyCard?: ReactNode;
   /** The Host's banner, such as a waiting invitation, above the page's content. */
   inboxBanner?: ReactNode;
@@ -280,6 +280,36 @@ function PagedRows<T>({
       )}
     </>
   );
+}
+
+const connectSlot = "connect-ai";
+
+/** Puts the card where Get started stands, below what waits on the person. */
+function withConnectCard(
+  items: readonly LayoutItem[],
+  waits: boolean,
+): readonly LayoutItem[] {
+  const rest = items.filter(({ kind }) => kind !== "start");
+  const at = waits && rest[0]?.kind === "waiting" ? 1 : 0;
+  const card = widget("start", "M", connectSlot);
+  return [...rest.slice(0, at), card, ...rest.slice(at)];
+}
+
+/** The card keeps to one column: moving to the other would close its open steps. */
+function withCardLane(...args: Parameters<typeof widgetLanes>) {
+  const [items, ...rest] = args;
+  const lanes = widgetLanes(
+    items.filter(({ id }) => id !== connectSlot),
+    ...rest,
+  );
+  const [left = [], right = []] = lanes.columns;
+  return {
+    ...lanes,
+    columns: [
+      items.filter((item) => item.id === connectSlot || left.includes(item)),
+      right,
+    ],
+  };
 }
 
 function frontWaiting(items: readonly LayoutItem[]) {
@@ -386,16 +416,23 @@ function arrangement(
       </div>
     );
   }
-  if (phone || items.length < 2)
-    return <div className={css.stack}>{items.map(slot)}</div>;
-  const { columns, tracks } = widgetLanes(items, template, quiet, viewer);
+  if (phone) return <div className={css.stack}>{items.map(slot)}</div>;
+  const { columns, tracks } = withCardLane(items, template, quiet, viewer);
+  // The first column stays mounted as items come and go, so what is open there stays open.
+  const paired = columns.every((column) => column.length > 0);
   return (
-    <div className={css.columns} style={{ gridTemplateColumns: tracks }}>
-      {columns.map((column, index) => (
-        <div key={index} data-column-lane={index}>
-          {column.map(slot)}
-        </div>
-      ))}
+    <div
+      className={css.columns}
+      style={{ gridTemplateColumns: paired ? tracks : "minmax(0, 1fr)" }}
+    >
+      {columns.map(
+        (column, index) =>
+          column.length > 0 && (
+            <div key={index} data-column-lane={index}>
+              {column.map(slot)}
+            </div>
+          ),
+      )}
     </div>
   );
 }
@@ -2430,8 +2467,12 @@ function HomePageContent({
             ) : (
               arrangement(
                 phone,
-                renderItems,
-                renderWidget,
+                filled(emptyCard)
+                  ? // Not while the queue only loads: the card would move once it answers empty.
+                    withConnectCard(renderItems, hadWaiting)
+                  : renderItems,
+                (item) =>
+                  item.id === connectSlot ? emptyCard : renderWidget(item),
                 layout.trackTemplate ?? layout.id,
                 !waitingFirst,
                 viewer,

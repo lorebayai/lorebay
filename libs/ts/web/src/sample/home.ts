@@ -79,6 +79,7 @@ export const states = {
   "personal-empty": "Personal namespace · No space",
   "connect-ai": "No space yet · Connect your AI",
   "connect-ai-org": "No space yet · Connect your AI to an organization",
+  "connect-ai-space": "Connect your AI with a space",
   invited: "Invitation waiting",
   "invited-personal": "No space yet · Invitation waiting",
   "invited-connected": "No space yet · Codex connected, invitation waiting",
@@ -309,6 +310,9 @@ export function startLayout(state: string) {
       widget("changes", "M"),
       widget("results", "S"),
     ];
+  } else if (state === "connect-ai-space") {
+    // The card takes this widget's place.
+    items = [widget("start", "M"), ...items];
   } else if (state === "limit") {
     items = [
       ...items,
@@ -484,11 +488,14 @@ export function sampleHomeData(state: keyof typeof states) {
     knowledgeBatches,
     widgets: knowledgeBatches ? sameSpaceKnowledgeWidgets : homeWidgets,
     agents:
-      state === "worst-case"
-        ? stressAgents
-        : state === "run" || state === "agent-answer"
-          ? waitingLark
-          : myAgents,
+      // No tool is connected, so none of theirs works.
+      state === "connect-ai-space"
+        ? []
+        : state === "worst-case"
+          ? stressAgents
+          : state === "run" || state === "agent-answer"
+            ? waitingLark
+            : myAgents,
   };
 }
 

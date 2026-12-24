@@ -61,6 +61,7 @@ import { knowledgeLinks } from "../library/model";
 import css from "./focused-review.module.css";
 import {
   ReviewChangeActions,
+  type TakeBackChange,
   UnapprovableRule,
   type FormDraft,
   type FormMode,
@@ -129,6 +130,7 @@ export function FocusedReview({
   phone,
   onDecision,
   onApproveAll,
+  onTakeBack,
   onEntry,
   onBack,
   backHref,
@@ -150,6 +152,7 @@ export function FocusedReview({
   phone: boolean;
   onDecision: (id: string, decision: Decision) => void;
   onApproveAll: (decisions: Decisions) => void;
+  onTakeBack?: TakeBackChange;
   onEntry?: (id: string, intent?: ReviewEntryIntent) => void;
   onBack?: () => void;
   backHref?: string;
@@ -297,7 +300,13 @@ export function FocusedReview({
   const formChange = phone
     ? phoneChange
     : changes.find(({ id }) => id === open);
-  const formRevision = formChange && revisions.get(formChange.id);
+  // An out-of-date change takes no approval, so only its decline form needs a key.
+  const formRevision =
+    formChange &&
+    (revisions.get(formChange.id) ??
+      (formChange.stale
+        ? reviewChangeKey(proposal.id, formChange)
+        : undefined));
   const form =
     formState?.revision === formRevision ? (formState?.mode ?? null) : null;
   if (formState && !form) setForm(null);
@@ -310,7 +319,9 @@ export function FocusedReview({
     : changes.filter(
         ({ id, stale, withdrawn }) => !stale && !withdrawn && !decisions[id],
       );
-  const stale = changes.filter((change) => change.stale);
+  const stale = changes.filter(
+    (change) => change.stale && !change.withdrawn && !decisions[change.id],
+  );
   const withdrawnChanges = changes.filter((change) => change.withdrawn);
   const reviewable = changes.filter(
     (change) => !change.stale && !change.withdrawn,
@@ -459,7 +470,7 @@ export function FocusedReview({
     if (target === "sheet")
       sheetFoot.current?.closest<HTMLElement>('[role="dialog"]')?.focus();
     else activeHeading.current?.focus();
-  }, [decisions]);
+  }, [decisions, proposal.condition, proposal.changes]);
 
   useLayoutEffect(() => {
     // The pane can end below the fold; the review actions stay in view beside the thread.
@@ -531,8 +542,9 @@ export function FocusedReview({
     const revision = reviewChangeKey(proposal.id, change);
     const currentAllows = () => {
       const active = latest.current;
+      if (!active?.decisionAllowed) return false;
+      if (change.stale) return decision.kind === "declined";
       return (
-        active?.decisionAllowed &&
         active.revisions.get(change.id) === revision &&
         active.pending.some(({ id }) => id === change.id) &&
         (decision.kind === "declined" || active.approvalAllowed)
@@ -626,6 +638,15 @@ export function FocusedReview({
     phone,
     single,
     ownParty,
+    mine: proposal.mine,
+    onTakeBack:
+      onTakeBack &&
+      (async (changeId: string) => {
+        const target = commentsSheet ? "sheet" : "heading";
+        const unanswered = await onTakeBack(proposal, changeId);
+        if (!unanswered) settleFocus.current = target;
+        return unanswered;
+      }),
     decidedElsewhere,
     form,
     draft: formDraft,
@@ -953,7 +974,9 @@ export function FocusedReview({
   );
   const viewerFoot = (
     <CapabilityLine cause="read-only" className={css.outcome}>
-      Viewers can read this proposal.
+      {proposal.adminDecides
+        ? "An owner or admin decides this Rule change."
+        : "Viewers can read this proposal."}
     </CapabilityLine>
   );
   function changeFoot(change: Change) {
@@ -1009,7 +1032,8 @@ export function FocusedReview({
           {secondLine(first)}
           {!clean && (
             <p className={css.outcome}>
-              This reversal does not apply cleanly to the current text.
+              The entry changed since, so this can’t be undone here. Edit the
+              entry, or dismiss this.
             </p>
           )}
         </header>
@@ -1069,7 +1093,7 @@ export function FocusedReview({
             finish(first, { kind: "declined" });
           }}
         >
-          Dismiss proposal
+          {clean ? "Dismiss proposal" : "Dismiss"}
         </Button>
       </div>,
     );
@@ -1165,9 +1189,10 @@ export function FocusedReview({
           {approvable ? "approving" : "deciding"}.
         </p>
       )}
-      {ownParty && approvable && (
+      {proposal.leftToAdmin && pending.length > 0 && (
         <p className={css.outcome}>
-          Your agent proposed this, so an owner or admin approves it.
+          {proposal.mine === "person" ? "You" : "Your agent"} proposed this, so
+          an owner or admin approves it.
         </p>
       )}
     </>
@@ -1378,8 +1403,7 @@ export function FocusedReview({
       Boolean(phoneChange.withdrawn),
     );
     const followingChange = changes[phoneIndex + 1];
-    const reviewComplete =
-      single && Boolean(decisions[phoneChange.id]) && !phoneChange.stale;
+    const reviewComplete = single && Boolean(decisions[phoneChange.id]);
     const title = single ? entryTitle : phoneChange.title;
     return renderPane(
       <>
