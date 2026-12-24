@@ -20,7 +20,7 @@ import type {
 import { call, WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
-import { gate } from "../../server/gate";
+import { gate, withEndedNotice } from "../../server/gate";
 import { safeNext } from "../../server/safe-next";
 import {
   cookieChange,
@@ -193,8 +193,10 @@ export async function authAccess(id: RouteId, signedIn = false) {
   const access = await gate(id);
   if (access.kind === "notice") return false;
   // `gate` answers no viewer for a refused sign-in, which the cookie still holds.
-  if (signedIn && !access.viewer)
-    redirect(signInAddress(await requestAddress()).href);
+  if (signedIn && !access.viewer) {
+    const signIn = signInAddress(await requestAddress());
+    redirect((await withEndedNotice(signIn)).href);
+  }
   return true;
 }
 

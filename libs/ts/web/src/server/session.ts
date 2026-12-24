@@ -68,11 +68,15 @@ export function signInAddress(
   return address;
 }
 
+/** Adds to a sign-in address that the browser's sign-in ended. */
+export function sayEnded(signIn: URL) {
+  signIn.searchParams.set("notice", "session.ended");
+  return signIn;
+}
+
 /** The sign-in page, saying why the browser is there. */
 export function endedSignInAddress(bases: Bases, path: string) {
-  const address = signInAddress(bases, path, "sign_in");
-  address.searchParams.set("notice", "session.ended");
-  return address;
+  return sayEnded(signInAddress(bases, path, "sign_in"));
 }
 
 /** Whether the server's answer refuses the sign-in itself, not only what was asked. */

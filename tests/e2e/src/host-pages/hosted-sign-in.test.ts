@@ -1,4 +1,4 @@
-import { expect } from "../index";
+import { expect, personAt } from "../index";
 import { test as base } from "./fixture";
 
 const test = base.extend({ variant: "hosted" });
@@ -61,3 +61,16 @@ test("web/account/accounts: Say a browser's sign-in ended when it can't be renew
     page.getByText("This browser's sign-in ended. Sign in again."),
   ).toBeVisible();
 });
+
+base(
+  "web/account/accounts: Say a sign-in ended where the start page finds it refused",
+  async ({ target, discovery, hostRun, signIn }) => {
+    const org = await target.makeOrg(1);
+    const { page } = await signIn(org, personAt(org, 0));
+    hostRun.backend.set({ refusal: "session.ended" });
+    await page.goto(discovery.bases.web + "/");
+    await expect(page).toHaveURL(
+      discovery.bases.web + "/sign-in?notice=session.ended",
+    );
+  },
+);
