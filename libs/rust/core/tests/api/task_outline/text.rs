@@ -14,6 +14,8 @@ use lorebay_core::{
 
 use super::super::helpers::{Fixture, SPACE, wait_for_events, with_postgres, with_sqlite};
 
+mod parity;
+
 fn key_target(task: &CreatedTask) -> TaskTarget<'_> {
     TaskTarget {
         path_space: Some(SPACE),
@@ -55,6 +57,16 @@ async fn ask_on_task(
     question: &str,
     blocking: bool,
 ) -> String {
+    ask_as(fixture, &fixture.agent, task, question, blocking).await
+}
+
+async fn ask_as(
+    fixture: &Fixture,
+    agent: &Caller,
+    task: &CreatedTask,
+    question: &str,
+    blocking: bool,
+) -> String {
     let input: AskQuestion = serde_json::from_value(serde_json::json!({
         "to": fixture.person.person_id,
         "question": question,
@@ -64,21 +76,30 @@ async fn ask_on_task(
     .unwrap();
     let asked = fixture
         .state
-        .run_write(async |write| ask_question(write, &fixture.agent, SPACE, input).await)
+        .run_write(async |write| ask_question(write, agent, SPACE, input).await)
         .await
         .unwrap();
     asked.request.details.id
 }
 
 async fn propose_on_task(fixture: &Fixture, task: &CreatedTask, name: &str) -> String {
+    propose_as(fixture, &fixture.agent, task, (name, "Content")).await
+}
+
+async fn propose_as(
+    fixture: &Fixture,
+    agent: &Caller,
+    task: &CreatedTask,
+    (name, content): (&str, &str),
+) -> String {
     let entry =
-        NewKnowledgeEntry::new(name.into(), None, "Summary".into(), "Content".into()).unwrap();
+        NewKnowledgeEntry::new(name.into(), None, "Summary".into(), content.into()).unwrap();
     let submitted = fixture
         .state
         .run_write(async |write| {
             submit_person_request(
                 write,
-                &fixture.agent,
+                agent,
                 PersonRequestSource::Task(key_target(task)),
                 PersonRequestContent::Create {
                     entry,
@@ -285,16 +306,32 @@ async fn read_all_parts(
     task: &CreatedTask,
     rev: Option<&str>,
 ) -> Vec<TaskOutlineText> {
-    let first = read_text(fixture, &fixture.agent, task, part_input(1, rev))
+    read_parts_as(fixture, &fixture.agent, task, (None, rev)).await
+}
+
+async fn read_parts_as(
+    fixture: &Fixture,
+    caller: &Caller,
+    task: &CreatedTask,
+    (chapter, rev): (Option<i64>, Option<&str>),
+) -> Vec<TaskOutlineText> {
+    let input = |part: usize, rev: Option<&str>| {
+        TaskOutlineTextInput::builder()
+            .chapter(chapter.map(|n| PageArgument::Text(n.to_string())))
+            .part(PageArgument::Text(part.to_string()))
+            .revision(rev.map(|r| PageArgument::Text(r.to_owned())))
+            .build()
+    };
+    let first = read_text(fixture, caller, task, input(1, rev))
         .await
         .unwrap();
     let mut parts = vec![first.clone()];
     for part_num in 2..=first.parts {
         let next = read_text(
             fixture,
-            &fixture.agent,
+            caller,
             task,
-            part_input(part_num, Some(&first.revision)),
+            input(part_num, Some(&first.revision)),
         )
         .await
         .unwrap();
@@ -784,7 +821,7 @@ async fn read_all_chapter_parts(
     task: &CreatedTask,
     chapter: i64,
 ) -> Vec<TaskOutlineText> {
-    read_all_chapter_parts_as(fixture, &fixture.agent, task, chapter).await
+    read_parts_as(fixture, &fixture.agent, task, (Some(chapter), None)).await
 }
 
 fn rejoin_parts(parts: &[TaskOutlineText]) -> String {
@@ -891,108 +928,6 @@ async fn assert_section_order_and_headers(fixture: &Fixture) {
     assert!(asked_pos < notes_pos, "{}", whole.text);
     assert!(whole.text.contains("Keep second note"));
     assert!(!whole.text.contains("Drop first note"));
-}
-
-#[tokio::test]
-async fn read_task_outline_text_keeps_same_split_and_cap_with_long_agent_checks() {
-    with_postgres(async |fixture| assert_long_agent_check_parts_and_cap(fixture).await).await;
-    with_sqlite(async |fixture, _| assert_long_agent_check_parts_and_cap(fixture).await).await;
-}
-
-async fn assert_long_agent_check_parts_and_cap(fixture: &Fixture) {
-    fixture.space().await;
-    let long_agent = fixture.agent_named(&fixture.person, &"a".repeat(80)).await;
-    let task = create_claimed_task(fixture, &long_agent, "Long agent checks").await;
-    save_checkpoint(fixture, &long_agent, &task, "Checks step", None).await;
-    let checks: Vec<_> = (1..=75)
-        .map(|i| {
-            VerifiedItemInput::builder()
-                .what(format!("check item {i:02}"))
-                .outcome(VerifiedAgentOutcome::Pass)
-                .build()
-        })
-        .collect();
-    let result = TaskResultInput::try_new(
-        TaskResultDraft::builder()
-            .headline(Some("All checks".to_owned()))
-            .verified(checks)
-            .build(),
-    )
-    .unwrap();
-    let finish_in = TaskFinishInput::builder()
-        .result(result)
-        .ending(TaskEnding::Done)
-        .build();
-    fixture
-        .state
-        .run_write(async |w| finish_task(w, &long_agent, key_target(&task), finish_in).await)
-        .await
-        .unwrap();
-
-    let person_parts = read_all_chapter_parts_as(fixture, &fixture.person, &task, 2).await;
-    let holder_parts = read_all_chapter_parts_as(fixture, &long_agent, &task, 2).await;
-    assert!(person_parts.len() >= 2, "{}", person_parts.len());
-    assert_eq!(person_parts.len(), holder_parts.len());
-    for part in &person_parts {
-        assert!(
-            part.text.chars().count() <= 8_000,
-            "{}",
-            part.text.chars().count()
-        );
-    }
-}
-
-#[tokio::test]
-async fn read_task_outline_text_splits_oversized_draft_same_for_all_readers() {
-    with_postgres(async |fixture| assert_oversized_draft_split_parity(fixture).await).await;
-    with_sqlite(async |fixture, _| assert_oversized_draft_split_parity(fixture).await).await;
-}
-
-async fn assert_oversized_draft_split_parity(fixture: &Fixture) {
-    fixture.space().await;
-    let long_agent = fixture.agent_named(&fixture.person, &"b".repeat(80)).await;
-    let task = create_claimed_task(fixture, &long_agent, "Oversized draft").await;
-    save_checkpoint(fixture, &long_agent, &task, "Draft step", None).await;
-    let checks: Vec<_> = (1..=140)
-        .map(|i| {
-            VerifiedItemInput::builder()
-                .what(format!("draft check item {i:03}"))
-                .outcome(VerifiedAgentOutcome::Pass)
-                .build()
-        })
-        .collect();
-    let draft = TaskResultInput::try_new(
-        TaskResultDraft::builder()
-            .headline(Some("Large draft".to_owned()))
-            .verified(checks)
-            .build(),
-    )
-    .unwrap();
-    fixture
-        .state
-        .run_write(async |w| {
-            change_task(
-                w,
-                &long_agent,
-                key_target(&task),
-                TaskChanges::builder().result(draft).build(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-
-    let person_parts = read_all_chapter_parts_as(fixture, &fixture.person, &task, 2).await;
-    let holder_parts = read_all_chapter_parts_as(fixture, &long_agent, &task, 2).await;
-    assert!(person_parts.len() >= 3, "{}", person_parts.len());
-    assert_eq!(person_parts.len(), holder_parts.len());
-    for part in person_parts.iter().chain(&holder_parts) {
-        assert!(
-            part.text.chars().count() <= 8_000,
-            "{}",
-            part.text.chars().count()
-        );
-    }
 }
 
 #[tokio::test]
@@ -1112,40 +1047,4 @@ async fn create_claimed_task(fixture: &Fixture, agent: &Caller, title: &str) -> 
         .await
         .unwrap();
     task
-}
-
-async fn read_all_chapter_parts_as(
-    fixture: &Fixture,
-    caller: &Caller,
-    task: &CreatedTask,
-    chapter: i64,
-) -> Vec<TaskOutlineText> {
-    let ch_arg = Some(PageArgument::Text(chapter.to_string()));
-    let first = read_text(
-        fixture,
-        caller,
-        task,
-        TaskOutlineTextInput::builder()
-            .chapter(ch_arg.clone())
-            .build(),
-    )
-    .await
-    .unwrap();
-    let mut parts = vec![first.clone()];
-    for part_num in 2..=first.parts {
-        let next = read_text(
-            fixture,
-            caller,
-            task,
-            TaskOutlineTextInput::builder()
-                .chapter(ch_arg.clone())
-                .part(PageArgument::Text(part_num.to_string()))
-                .revision(PageArgument::Text(first.revision.clone()))
-                .build(),
-        )
-        .await
-        .unwrap();
-        parts.push(next);
-    }
-    parts
 }
