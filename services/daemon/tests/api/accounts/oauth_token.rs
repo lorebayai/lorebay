@@ -1,9 +1,6 @@
-use std::time::Duration;
-
 use chrono::{TimeDelta, Utc};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::helpers::{
@@ -651,7 +648,8 @@ async fn assert_mismatched_replay_preserves_cli_sign_in(server: &Server, person:
 
 async fn assert_mismatched_device_poll_preserves_interval() {
     let server = Server::configured(|config| {
-        config["identity"]["device_poll_interval_seconds"] = json!(2);
+        config["identity"]["device_request_lifetime_seconds"] = json!(3_601);
+        config["identity"]["device_poll_interval_seconds"] = json!(3_600);
     })
     .await;
     let person = create_password_session_ok(&server, DEVICE_A).await;
@@ -677,6 +675,9 @@ async fn assert_mismatched_device_poll_preserves_interval() {
         .await
         .unwrap();
     assert_eq!(decision.status(), StatusCode::OK);
+    server
+        .expire_oauth_credential("device_sign_in_request", "last_polled_at")
+        .await;
     let personal = format!("{}/alice", server.mcp_resource);
     let team = format!("{}/team", server.mcp_resource);
     assert_oauth_error(
@@ -684,7 +685,6 @@ async fn assert_mismatched_device_poll_preserves_interval() {
         "invalid_target",
     )
     .await;
-    sleep(Duration::from_millis(2100)).await;
     let tokens = assert_token_fields(poll_device(&server, device_code, Some(&team)).await).await;
     assert_eq!(tokens.as_object().unwrap().len(), 5);
     assert_eq!(tokens["namespace"], "team");

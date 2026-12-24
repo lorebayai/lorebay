@@ -40,6 +40,19 @@ Stories in Storybook
 - Finished, not opened
 - Finished, not opened on a phone
 
+## Sub-tasks
+
+A task planned under another task of the list sits under its parent, behind a
+line such as “3 sub-tasks”, closed until opened. One waiting on a person, to
+review, failed or quiet, or returned stays in its own group, as does a finished
+one the reader hasn't opened, and no row moves into a group folded further than
+its own.
+
+Stories in Storybook
+
+- Sub-tasks
+- Sub-tasks on a phone
+
 ## Tasks list, empty
 
 Agents add tasks as they work. Readers who may start one get a prompt or the connect step for their tool.

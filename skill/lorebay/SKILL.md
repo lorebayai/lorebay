@@ -101,6 +101,9 @@ task's ID as `parent` to `create_task`. This plans a child in the same space.
 Never queue work for a person. A planned child is not yours until you claim it.
 Tasks aren't assigned: asked to hand work to someone, say so and that your
 person should tell them, and make no task named for them.
+`get_task` and `claim_task` list a task's `subtasks`. Before planning or
+starting a job under or beside a task you hold, read them: offer the one that
+already covers the job instead of planning or starting it again.
 
 A job gets no task when:
 
