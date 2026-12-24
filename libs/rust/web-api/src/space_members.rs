@@ -3,9 +3,9 @@ use axum::http::StatusCode;
 use axum::routing::{get, patch};
 use axum::{Json, Router};
 use lorebay_core::{
-    AgentMemberTarget, Caller, LibraryState, RemovalConfirmation, SpaceMember, SpaceMemberAgent,
-    SpaceMemberAgentState, SpaceMemberCounts, SpaceMemberFilters, SpaceMemberFormer,
-    SpaceMemberGroup, SpaceMemberKind, SpaceRole, SpaceVisibility, TaskKeyword,
+    AgentMemberTarget, Caller, KnowledgeProposalVendor, LibraryState, RemovalConfirmation,
+    SpaceMember, SpaceMemberAgent, SpaceMemberAgentState, SpaceMemberCounts, SpaceMemberFilters,
+    SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind, SpaceRole, SpaceVisibility, TaskKeyword,
     add_space_member_at_in, add_space_member_in, change_agent_member_role_in,
     change_space_member_role_in, list_space_members, read_space_agent_member, read_space_member,
     remove_space_member_in, resolve_add_member_space, resolve_space_agent_member,
@@ -131,6 +131,9 @@ struct SpaceMemberPersonResponse {
 struct SpaceMemberAgentIdentityResponse {
     id: String,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    vendor: Option<KnowledgeProposalVendor>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -315,6 +318,7 @@ fn agent_response(agent: SpaceMemberAgent) -> Result<SpaceMemberAgentResponse, A
         agent: SpaceMemberAgentIdentityResponse {
             id: agent.agent.id,
             name: agent.agent.name,
+            vendor: agent.agent.vendor,
         },
         role: agent.role.as_str(),
         joined_at: optional_time(agent.joined_at)?,

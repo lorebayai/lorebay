@@ -293,6 +293,7 @@ function projectAgent(
   return {
     id: entry.agent.id,
     name: entry.agent.name,
+    harness: entry.agent.vendor?.name,
     role,
     status,
     ...(tone ? { tone } : {}),

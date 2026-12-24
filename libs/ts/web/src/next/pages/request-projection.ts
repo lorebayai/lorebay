@@ -365,11 +365,14 @@ export function projectFocusedRequest(
     ? { name: requesterName, type: "agent", tint: 1 }
     : { name: requesterName, type: "person" };
 
+  const harness =
+    req.asker?.kind === "agent" ? req.asker.vendor?.name : undefined;
   const provenance: ProvenanceSegment[] = req.requester_agent_id
     ? [
         {
           kind: "agent",
           name: requesterName,
+          harness: harness ? { harness } : undefined,
           forName:
             req.requested_by !== requesterName ? req.requested_by : undefined,
         },
@@ -545,6 +548,7 @@ export function projectFocusedRequest(
     id: key ?? req.id,
     kind,
     asker: requesterName,
+    askerHarness: harness,
     askerSponsor:
       req.requester_agent_id && req.requested_by !== requesterName
         ? req.requested_by

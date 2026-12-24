@@ -1,0 +1,47 @@
+import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import type { Request } from "./request";
+import css from "./request-byline.module.css";
+
+/** The asker's name and tool, then `after`, with a dot between the two. */
+export function AskerLine({
+  name,
+  harness,
+  after,
+}: {
+  name: string;
+  harness?: string;
+  after?: string;
+}) {
+  return (
+    <span className={css.line}>
+      {name && <bdi className={css.text}>{name}</bdi>}
+      {name && harness && (
+        <span className={css.fixed}>
+          {" "}
+          <HarnessLogo harness={harness} presentation="nested" />
+        </span>
+      )}
+      {name && after && <span className={css.fixed}> · </span>}
+      {after && <bdi className={css.text}>{after}</bdi>}
+    </span>
+  );
+}
+
+export function RequestByline({
+  request,
+  note,
+}: {
+  request: Pick<Request, "asker" | "askerHarness" | "who" | "target">;
+  note?: string;
+}) {
+  const { asker, askerHarness, who, target } = request;
+  const after = [target.title, note].filter(Boolean).join(" · ");
+  if (target.spaceOnly) return after;
+  return (
+    <AskerLine
+      name={who ?? asker}
+      harness={who ? undefined : askerHarness}
+      after={after}
+    />
+  );
+}
