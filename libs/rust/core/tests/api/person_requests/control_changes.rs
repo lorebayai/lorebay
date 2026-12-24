@@ -40,7 +40,10 @@ impl Entitlements for OnePrivateSpace {
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
         async move {
             let subject = match ask.subject {
-                Some(WriteSubject::ControlOperation { subject, .. }) => subject.copied(),
+                Some(WriteSubject::ControlOperation {
+                    operation: WriteOperation::ChangeSpace,
+                    subject,
+                }) => subject.copied(),
                 subject => subject,
             };
             if subject != Some(WriteSubject::SpaceVisibility(SpaceVisibility::Private)) {
