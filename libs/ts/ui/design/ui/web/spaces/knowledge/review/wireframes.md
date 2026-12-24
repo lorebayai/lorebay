@@ -9,13 +9,17 @@ The space's open changes grouped by batch or folder. Waiting on you
 comes first, then You can also decide and From you and your agents. The last
 holds every open change the reader or their own agent proposed, a Rule change
 and a change written by hand too, for an owner or admin as well. Other open
-changes appear as a count. Ages are in words, with a count bar on a phone.
-Opening a row puts its review in the pane.
+changes appear as a count. Opened by its address, such a change shows whole to
+anyone who can read the space, with no Approve, Decline or Take back: a Viewer
+reads "Viewers can read this proposal.", and a Contributor on a Rule change
+"An owner or admin decides this Rule change." Ages are in words, with a count
+bar on a phone. Opening a row puts its review in the pane.
 
 Stories in Storybook
 
 - Review · by folder
 - Review · Contributor
+- Review · another’s Rule change
 - Review · can also decide
 - Review View
 
@@ -24,7 +28,8 @@ Stories in Storybook
 A reader who can't approve their change reads who can, and takes a change they
 wrote back with Take back, which asks once. An agent's change is declined, never
 taken back. An owner or admin decides their own change as any other, and may
-take back one they wrote.
+take back one they wrote. A Viewer, and anyone in a held or archived space, is
+offered no Take back, and no sentence asks for it.
 
 | Change | The review says | Offers |
 | --- | --- | --- |
@@ -40,8 +45,10 @@ asking for a redo. An out-of-date change keeps its text readable. Someone else's
 stands under You can also decide, never under Waiting on you, and its request
 stays in the Inbox with the same line.
 
-Taking a change back in the Inbox closes its record, says "You took this change
-back." above the list and moves focus to the Inbox heading.
+Taking a change back shows Withdrawn at once. In the Inbox it closes the record,
+says "You took this change back." above the list and moves focus to the Inbox
+heading. A refusal is said on the page, above the list in the Inbox, and focus
+moves to the heading.
 
 Stories in Storybook
 
