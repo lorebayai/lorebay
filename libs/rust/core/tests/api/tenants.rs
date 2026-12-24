@@ -1305,14 +1305,38 @@ async fn change_space_records_only_effective_changes() {
     with_postgres(async |fixture| {
         fixture.space().await;
         space_changes(fixture).await;
-        assert_agent_roster(fixture).await;
-        agent_controls::check(fixture).await.unwrap();
     })
     .await;
     with_sqlite(async |fixture, _| {
         fixture.space().await;
         space_changes(fixture).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn list_space_members_names_renamed_agent() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
         assert_agent_roster(fixture).await;
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        assert_agent_roster(fixture).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn remove_agent_and_demotion_settle_its_work_and_joins() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        agent_controls::check(fixture).await.unwrap();
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
         agent_controls::check(fixture).await.unwrap();
     })
     .await;
