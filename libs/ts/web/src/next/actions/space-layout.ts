@@ -110,10 +110,9 @@ export async function hideSetupCardAction(
       const answer = await call(hideSetupCard, change, { idempotencyKey });
       return answer.setup_card;
     },
-    // An Undo nobody answered leaves the card hidden.
     change.hidden
       ? "Couldn't hide Get started. Try again."
-      : "Get started is hidden.",
+      : "Couldn't show Get started. Try again.",
   );
 }
 

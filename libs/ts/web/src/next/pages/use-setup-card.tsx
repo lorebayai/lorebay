@@ -17,8 +17,6 @@ import { useJoinControl } from "./use-join-control";
 import { useReadOnReturn } from "./use-read-on-return";
 import css from "./use-setup-card.module.css";
 
-const hiddenMessage = "Get started is hidden.";
-
 /** The Overview's Get started card, with the connect steps and messages that outlive it. */
 export function useSetupCard(
   {
@@ -67,7 +65,7 @@ export function useSetupCard(
     const undo = () => void write(false);
     const unanswered = hidden
       ? "Couldn't hide Get started. Try again."
-      : hiddenMessage;
+      : "Couldn't show Get started. Try again.";
     setWriting(true);
     let result;
     try {
@@ -92,7 +90,7 @@ export function useSetupCard(
       return;
     }
     setWritten({ over, card: result.value });
-    if (hidden) say(hiddenMessage, undo);
+    if (hidden) say("Get started is hidden.", undo);
   }
 
   const [stepsOpen, setStepsOpen] = useState(false);
