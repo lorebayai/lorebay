@@ -847,12 +847,22 @@ async fn assert_private_limit_access(
     let missing = change(people, "missing", &outsider, 404).await;
     assert_eq!(missing["code"], "not_found.generic");
     assert_eq!(change(people, "team", &outsider, 404).await, missing);
-    for (entry, caller, status, code) in [
-        (people, contributor.as_str(), 403, "access.role_not_allowed"),
-        ((public, "/api"), agent.as_str(), 403, "caller.person_only"),
-        (people, owner, 402, "space.capacity"),
+    for (caller, status, code) in [
+        (contributor.as_str(), 403, "access.role_not_allowed"),
+        (owner, 402, "space.capacity"),
     ] {
-        assert_eq!(change(entry, "team", caller, status).await["code"], code);
+        assert_eq!(change(people, "team", caller, status).await["code"], code);
+    }
+    policy.calls.lock().unwrap().clear();
+    let asked = change((public, "/api"), "team", &agent, 202).await;
+    assert_eq!(asked["outcome"], "waiting");
+    let calls = policy.calls.lock().unwrap().clone();
+    let team = get(internal, &format!("{SPACES}/team"), owner).await;
+    assert_eq!(team["visibility"], "open");
+    let target = format!("{:?}", CallTarget::Space(team["id"].as_str().unwrap()));
+    for operation in [WriteOperation::AskApproval, WriteOperation::ChangeSpace] {
+        let call = (CallOperation::Write(operation), target.clone());
+        assert!(calls.contains(&call), "{call:?} missing from {calls:?}");
     }
     assert_no_agent_member_policy_call(public, &agent, policy).await;
 }
