@@ -4,6 +4,7 @@ use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use lorebay_http::{ClientIp, IdempotencyItem, IdempotencyKey, OutcomeResponse};
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::Deserialize;
@@ -13,8 +14,9 @@ use utoipa::ToSchema;
 use super::present_field;
 use crate::AuthState;
 use crate::domain::sign_in_attempts::{check_sign_in_attempt, report_failed_sign_in};
+use crate::messages;
 use crate::oauth::no_store_headers;
-use crate::problem::{AuthProblem, field_problem, read_json};
+use crate::problem::{AuthProblem, field_not_accepted_message, field_problem, read_json};
 
 const FAILED_OUTCOME: &str = "failed";
 
@@ -66,11 +68,11 @@ pub(crate) async fn record(
     request: Request,
 ) -> Result<Response, AuthProblem> {
     let Some(key) = key else {
-        let detail = "Idempotency-Key header is required.";
+        let detail = message!(messages, "auth-validation-failed-idempotency-key-header");
         return Err(field_problem("Idempotency-Key", "required", detail).into());
     };
     if item.is_some() {
-        let detail = "Send each sign-in attempt on its own, without an Idempotency-Item.";
+        let detail = message!(messages, "auth-validation-failed-idempotency-item");
         return Err(field_problem("Idempotency-Item", "not_allowed", detail).into());
     }
     let request: SignInAttemptRequest = read_json(request, &state).await?;
@@ -79,17 +81,27 @@ pub(crate) async fn record(
         .as_ref()
         .and_then(Value::as_str)
         .filter(|login| !login.trim().is_empty())
-        .ok_or_else(|| field_problem("login", "required", "Give a username or email."))?;
+        .ok_or_else(|| {
+            field_problem(
+                "login",
+                "required",
+                message!(messages, "auth-validation-failed-login-required"),
+            )
+        })?;
     let failed = match &request.outcome {
         None => false,
         Some(outcome) if outcome == FAILED_OUTCOME => true,
         Some(_) => {
-            return Err(field_problem("outcome", "invalid", "Send `failed`, or omit it.").into());
+            return Err(field_problem(
+                "outcome",
+                "invalid",
+                message!(messages, "auth-validation-failed-outcome-failed"),
+            )
+            .into());
         }
     };
     if let Some(field) = request.extra.keys().next() {
-        let detail = format!("`{field}` is not accepted.");
-        return Err(field_problem(field, "invalid", detail).into());
+        return Err(field_problem(field, "invalid", field_not_accepted_message(field)).into());
     }
     if failed {
         report_failed_sign_in(&state, address, login, key.get()).await?;
