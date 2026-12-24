@@ -31,10 +31,11 @@ use crate::domain::authorization::{
     CLI_CLIENT_ID, SignInRequestDetails,
 };
 use crate::domain::caller::VerifiedCaller;
+use crate::domain::client_document::document_host;
 use crate::domain::named_agents::{self, HandOffDecisionError, HandOffDecisionInput};
 use crate::domain::stored::wire_time;
 use crate::entity::consent_hand_off;
-use crate::entity::{agent, agent_sign_in};
+use crate::entity::{agent, agent_sign_in, oauth_client};
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, field_problem, internal_problem, not_found_problem, read_json};
 
@@ -400,6 +401,10 @@ struct ToolResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     document_host: Option<String>,
+    /// Where a hand-off's sign-in returns to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    redirect_uri: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -483,6 +488,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
                     .version(details.authorization.software_version)
                     .vendor(VendorResponse::from(details.authorization.vendor))
                     .document_host(details.authorization.document_host)
+                    .redirect_uri(None)
                     .build(),
             )
             .person(
@@ -535,13 +541,14 @@ async fn hand_off_response(
         .begin()
         .await
         .map_err(|error| internal_problem(&error, "consent read"))?;
-    let sign_in = crate::repository::agent_sign_in::AgentSignInRepository::builder()
+    let (sign_in, client) = crate::repository::agent_sign_in::AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
-        .read_by_id(row.agent_sign_in_id)
+        .by_ids_with_client(row.tenant_id, &[row.agent_sign_in_id])
         .await
         .map_err(|error| internal_problem(&error, "consent read"))?
-        .filter(|connection| connection.ended_at.is_none())
+        .into_iter()
+        .find(|(connection, _)| connection.ended_at.is_none())
         .ok_or_else(not_found_problem)?;
     let tenant_id = row.tenant_id.to_string();
     let tenant = lorebay_core::tenants_by_id(&transaction, from_ref(&tenant_id))
@@ -582,7 +589,7 @@ async fn hand_off_response(
         .map_err(|error| internal_problem(&error, "consent read finish"))?;
     Ok(hand_off_details(
         row,
-        sign_in,
+        (sign_in, client),
         (NamespaceIdentity::new(kind, tenant), person),
         agent,
         existing_tool,
@@ -658,7 +665,7 @@ async fn hand_off_agent(
 
 fn hand_off_details(
     row: &consent_hand_off::Model,
-    sign_in: agent_sign_in::Model,
+    (sign_in, client): (agent_sign_in::Model, Option<oauth_client::Model>),
     (tenant, person): (NamespaceIdentity, lorebay_core::Person),
     agent: AgentResponse,
     existing_tool: Option<PersonResponse>,
@@ -678,7 +685,8 @@ fn hand_off_details(
                 name: sign_in.vendor_name,
                 strength: sign_in.vendor_strength,
             },
-            document_host: None,
+            document_host: client.as_ref().and_then(document_host),
+            redirect_uri: Some(sign_in.redirect_uri),
         },
         read_only: reads_only(&person),
         person: PersonResponse {

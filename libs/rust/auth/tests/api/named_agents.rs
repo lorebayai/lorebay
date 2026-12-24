@@ -136,6 +136,25 @@ async fn second_sign_in_requires_sponsor_consent_for_existing_identity() -> Resu
 }
 
 #[tokio::test]
+async fn get_hand_off_request_names_where_sign_in_returns_to() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let bearer = token(&tool)?;
+        let pending = join_new_agent(&auth, bearer, target, "Beta", StatusCode::ACCEPTED).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let (_, _, details) = read_hand_off(&auth, token(&browser)?, &pending).await?;
+        assert_eq!(details["tool"]["redirect_uri"], OAUTH_REDIRECT);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn get_link_answers_hand_off_as_unknown_when_caller_is_agent() -> Result<()> {
     with_database(async |db| {
         let (_, auth, _) = agent_org(db, &["alice"]).await?;
