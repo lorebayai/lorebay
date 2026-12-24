@@ -99,12 +99,11 @@ clients:
   runs, each with its own listeners and workers, and defaults to every
   role.
 - Secrets are `Secret` fields.
-- `main` exits only when configuration cannot be loaded, such as a value of
-  the wrong type. While the database is reachable, the service starts with
-  default configuration: `run` logs one `error!` for each missing or invalid
-  credential or provider setting, naming the key and never its value, and
-  only the features that need it fail, as if the provider were unreachable.
-  Database, listener, HTTP and telemetry settings must be valid.
+- `main` exits when configuration cannot be loaded or a setting is invalid.
+  The exception is a credential or provider setting: while the database is
+  reachable, the service starts with it missing or invalid, `run` logs one
+  `error!` for each, naming the key and never its value, and only the features
+  that need it fail, as if the provider were unreachable.
 - Local values live in the service's gitignored `.env`. `.env.example` names
   every key and holds no value.
 

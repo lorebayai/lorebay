@@ -82,6 +82,7 @@ import {
 import {
   CountOfflineNotice,
   FrameOfflineRetry,
+  ServerAway,
 } from "../../shell/offline-retry";
 import { OfflineNotice } from "../../shell/state-view";
 import { SignOutForm } from "../../shell/sign-out-form";
@@ -338,13 +339,15 @@ export default function FrameRoute({
   const [singleKeyShortcuts, showSingleKeyShortcuts] = useOptimistic(
     frame.singleKeyShortcuts,
   );
-  const [offline, setOffline] = useState(false);
+  const [offline, setOffline] = useState<false | "offline" | "away">(false);
   // Leaving for a page the server can't send ends on the browser's error page, so ask first.
   const askServer = useCallback(async (url: URL, signal?: AbortSignal) => {
     const response = await fetch(url, { signal }).catch(() => undefined);
     const answer =
       response && !isUnansweredStatus(response.status) ? response : undefined;
-    if (!signal?.aborted) setOffline(!answer);
+    // Only an answer made for the server shows it's away; none at all may be the network.
+    if (!signal?.aborted)
+      setOffline(answer ? false : response ? "away" : "offline");
     return answer;
   }, []);
   // A refresh also drops the pages Next keeps for Back and Forward, so only a later hint ages one.
@@ -362,7 +365,7 @@ export default function FrameRoute({
   // Losing the network can leave the live stream open for minutes; the browser knows at once.
   useEffect(() => {
     const lost = () => {
-      setOffline(true);
+      setOffline("offline");
     };
     window.addEventListener("offline", lost);
     window.addEventListener("online", refresh);
@@ -1048,9 +1051,9 @@ export default function FrameRoute({
       <AppNavigateScope.Provider value={navigate}>
         <AppRefreshScope.Provider value={refresh}>
           <StartMove value={startMove}>
-            <MoveHeld value={offline || following > 0 || moving}>
+            <MoveHeld value={offline !== false || following > 0 || moving}>
               <DropMovedNotice />
-              {shell}
+              <ServerAway value={offline === "away"}>{shell}</ServerAway>
             </MoveHeld>
           </StartMove>
         </AppRefreshScope.Provider>

@@ -6,6 +6,7 @@ import type {
   TaskRequestDetail,
   TaskResult,
   TaskResultVersion,
+  TaskSummary,
 } from "../../api/tasks";
 import { noticeDate } from "../../tables/notice-change";
 import { ageText } from "../../views/spaces/requests/request";
@@ -87,9 +88,10 @@ export function canCancelTask(
 }
 
 /** A returned plan keeps the agent that let it go, which may act for someone else. */
-function taskAgent(task: TaskDetail) {
+export function taskAgent(task: TaskSummary) {
   return task.state === "planned" && task.planner_agent_name !== null
     ? {
+        id: task.planner_agent_id,
         name: task.planner_agent_name,
         harness: task.planner_agent_vendor?.name,
       }
@@ -607,6 +609,17 @@ function decisionVersion(
   return typeof version === "number" ? version : undefined;
 }
 
+export function requester(
+  {
+    asker,
+    requester_agent_name: name,
+  }: Pick<TaskRequestDetail, "asker" | "requester_agent_name">,
+  agent: { name: string; harness?: string },
+): { name: string; harness?: string } {
+  if (asker?.kind === "person") return { name: asker.name ?? "Former member" };
+  return name ? { name, harness: asker?.vendor?.name } : agent;
+}
+
 function waitingAsk(
   task: TaskDetail,
   reader: string | undefined,
@@ -619,18 +632,11 @@ function waitingAsk(
   if (!waitingItem) return undefined;
   const isReader = Boolean(reader && request.waits_on?.id === reader);
   const { words } = request;
-  const requester =
-    request.requester_agent_name === null
-      ? taskAgent(task)
-      : {
-          name: request.requester_agent_name,
-          harness:
-            request.asker?.kind === "agent"
-              ? request.asker.vendor?.name
-              : undefined,
-        };
-  const who = requester.name ?? task.person;
-  const { harness } = requester;
+  const agent = taskAgent(task);
+  const { name: who, harness } = requester(request, {
+    name: agent.name ?? task.person,
+    harness: agent.harness,
+  });
   const askedAge = age(waitingItem.asked_at, clock);
   const answerer = request.waits_on?.name ?? undefined;
   const requestLink =

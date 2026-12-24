@@ -296,7 +296,7 @@ pub async fn start_agent_file_store(
         ObjectKind::Versions,
         Uuid::now_v7(),
     )?;
-    let expires = SystemTime::now() + write.state().settings().upload_store_lifetime;
+    let expires = SystemTime::now() + write.state().settings().core.upload_store_lifetime;
     let multipart = Multipart::new()?;
     let store = version::ActiveModel {
         id: Set(id),

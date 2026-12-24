@@ -6,9 +6,9 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{
-    Caller, FoundLink, LinkKind, LinkedSpace, NamespaceIdentity, TenantError, VendorMark,
-    find_link, read_namespace, read_request_link, read_space_link, short_link_address,
-    space_address, valid_link_token,
+    Caller, FoundLink, KnowledgeProposalVendor, LinkKind, LinkedSpace, NamespaceIdentity,
+    TenantError, VendorMark, find_link, read_namespace, read_request_link, read_space_link,
+    short_link_address, space_address, valid_link_token,
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
@@ -366,7 +366,7 @@ struct SignInDecisionResponse {
 struct SignInRequestResponse {
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    agent: Option<PersonResponse>,
+    agent: Option<AgentResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sign_in: Option<PersonResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -427,6 +427,18 @@ impl From<VendorMark> for VendorResponse {
 struct PersonResponse {
     id: String,
     name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[schema(as = SignInAgentResponse)]
+struct AgentResponse {
+    id: String,
+    name: String,
+    /// The tool the agent already uses, present only for `second_sign_in`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    vendor: Option<KnowledgeProposalVendor>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -560,6 +572,7 @@ async fn hand_off_response(
     .ok_or_else(not_found_problem)?;
     let existing_tool =
         hand_off_existing_tool(state, &transaction, row, &named, sign_in.id).await?;
+    let agent = hand_off_agent(state, &transaction, row, named).await?;
     let kind = tenant_kind(&transaction, &tenant_id)
         .await
         .map_err(|error| internal_problem(&error, "consent namespace"))?;
@@ -571,7 +584,7 @@ async fn hand_off_response(
         row,
         sign_in,
         (NamespaceIdentity::new(kind, tenant), person),
-        named,
+        agent,
         existing_tool,
     ))
 }
@@ -618,11 +631,36 @@ async fn hand_off_existing_tool(
         }))
 }
 
+async fn hand_off_agent(
+    state: &AuthState,
+    transaction: &sea_orm::DatabaseTransaction,
+    row: &consent_hand_off::Model,
+    named: agent::Model,
+) -> Result<AgentResponse, AuthProblem> {
+    let vendor = if row.kind == "second_sign_in" {
+        let now = state.clock.now().into();
+        state
+            .library
+            .agent_vendor_marks(transaction, row.tenant_id, &[named.id], now)
+            .await
+            .map_err(|error| internal_problem(&*error, "consent agent tool"))?
+            .get(&named.id)
+            .map(Into::into)
+    } else {
+        None
+    };
+    Ok(AgentResponse {
+        id: named.id.to_string(),
+        name: named.name,
+        vendor,
+    })
+}
+
 fn hand_off_details(
     row: &consent_hand_off::Model,
     sign_in: agent_sign_in::Model,
     (tenant, person): (NamespaceIdentity, lorebay_core::Person),
-    named: agent::Model,
+    agent: AgentResponse,
     existing_tool: Option<PersonResponse>,
 ) -> SignInRequestResponse {
     SignInRequestResponse {
@@ -656,10 +694,7 @@ fn hand_off_details(
             _ => None,
         },
         data_terms: None,
-        agent: Some(PersonResponse {
-            id: named.id.to_string(),
-            name: named.name,
-        }),
+        agent: Some(agent),
         sign_in: existing_tool,
         name: (row.kind == "second_agent").then(|| row.name.clone()),
     }

@@ -217,12 +217,7 @@ function ResultCard({ result }: { result: LatestResult }) {
         {file.kind} · {file.facts}
       </span>
       <span className={styles.byline}>
-        <AgentMark
-          className={styles.agent}
-          {...agent}
-          title={agent.name}
-          nested
-        />
+        <AgentMark className={styles.agent} {...agent} nested />
         <span className={styles.resultAge}>
           {" "}
           · <bdi>{age}</bdi>

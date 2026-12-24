@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
-use lorebay_auth::normalized_address;
+use lorebay_auth::{AgentSignInTimers, normalized_address};
 use lorebay_config::{
     Checks, Group, Loaded, SectionSources, SectionsError, comma_list, load_sections,
 };
@@ -11,7 +11,8 @@ use lorebay_database::{Backend, DatabaseOptions};
 use lorebay_jobs::{LeaseBackend, ProcessRole};
 use lorebay_live::{LiveBusBackend, Replay};
 use lorebay_messages::{Catalogs, Locale};
-use lorebay_types::{Bases, HashKey, Secret, parse_http_origin};
+use lorebay_notifications::DigestTimer;
+use lorebay_types::{Bases, HashKey, Parts, Secret, parse_http_origin};
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -137,9 +138,7 @@ impl Default for ServerConfig {
 impl ServerConfig {
     /// Loads defaults, JSON, dotenv and environment, then checks the resulting configuration.
     pub fn load(sources: &SectionSources) -> Result<Self, SectionsError> {
-        let mut loaded: Loaded<Self> = load_sections(sources)?;
-        loaded.settings.timers.record_omitted_defaults();
-        loaded.settings.identity.record_omitted_defaults();
+        let loaded: Loaded<Self> = load_sections(sources)?;
         let mut checks = Checks::new(loaded.unknown);
         loaded.settings.check(&mut checks.root());
         checks.finish()?;
@@ -151,13 +150,17 @@ impl ServerConfig {
         self.check_parts(group, &catalogs(None));
     }
 
-    pub(crate) fn check_parts(&self, group: &mut Group<'_>, catalogs: &Catalogs) -> Replay {
+    /// Runs `check`, returning the settings each crate built.
+    pub(crate) fn check_parts(&self, group: &mut Group<'_>, catalogs: &Catalogs) -> Built {
         let database = DatabaseOptions::check(self.database_url.as_ref(), group);
-        self.identity.check(&mut group.group("identity"));
+        let mut identity = self.identity.check(&mut group.group("identity"));
         let replay = self.live.check(&mut group.group("live"));
-        self.core.check(&mut group.group("core"));
+        let mut core = self.core.check(&mut group.group("core"));
         self.http.check(&mut group.group("http"));
-        self.timers.check(&mut group.group("timers"));
+        let mut timers = group.group("timers");
+        self.timers.core().check(&mut timers, &mut core);
+        let digest = DigestTimer::check(self.timers.digest.as_ref(), &mut timers);
+        let agent_timers = self.timers.auth().check(&mut timers, &mut identity);
         self.telemetry.check(&mut group.group("telemetry"));
         self.check_org(&mut group.group("org"));
         if self.roles.is_empty() {
@@ -170,7 +173,13 @@ impl ServerConfig {
         self.check_bases_and_origins(group);
         self.check_previews(&mut group.group("previews"));
         self.check_default_language(catalogs, group);
-        replay
+        Built {
+            agent_timers,
+            core,
+            digest,
+            identity,
+            replay,
+        }
     }
 
     pub(crate) fn check_listeners(&self, group: &mut Group<'_>) {
@@ -333,6 +342,25 @@ impl ServerConfig {
             .map_err(|error| invalid(key, error.to_string()))?;
         previews.render_source_url = Some(url);
         Ok(())
+    }
+}
+
+/// What each crate built from its settings in one check.
+pub(crate) struct Built {
+    agent_timers: AgentSignInTimers,
+    core: lorebay_core::Settings,
+    digest: DigestTimer,
+    identity: lorebay_auth::Settings,
+    replay: Replay,
+}
+
+impl Built {
+    pub(crate) fn insert_into(self, parts: &mut Parts) {
+        parts.insert(self.agent_timers);
+        parts.insert(self.core);
+        parts.insert(self.digest);
+        parts.insert(self.identity);
+        parts.insert(self.replay);
     }
 }
 

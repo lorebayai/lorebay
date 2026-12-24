@@ -38,6 +38,10 @@ pub enum Relation {
     SpacePerson,
     #[sea_orm(has_many = "super::space_request_attachment_span::Entity")]
     SpaceRequestAttachmentSpan,
+    #[sea_orm(has_many = "super::space_request_opener::Entity")]
+    SpaceRequestOpener,
+    #[sea_orm(has_many = "super::space_step_up::Entity")]
+    SpaceStepUp,
     #[sea_orm(has_many = "super::space_tenant_slug::Entity")]
     SpaceTenantSlug,
 }
@@ -99,6 +103,18 @@ impl Related<super::space_person::Entity> for Entity {
 impl Related<super::space_request_attachment_span::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceRequestAttachmentSpan.def()
+    }
+}
+
+impl Related<super::space_request_opener::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceRequestOpener.def()
+    }
+}
+
+impl Related<super::space_step_up::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceStepUp.def()
     }
 }
 

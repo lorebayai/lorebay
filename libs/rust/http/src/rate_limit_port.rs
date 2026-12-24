@@ -7,7 +7,7 @@ use futures_util::future::BoxFuture;
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 
-use crate::{Config, MemoryRateLimitStore};
+use crate::MemoryRateLimitStore;
 
 /// Counts attempts per key within a window.
 pub trait RateLimitStore: Send + Sync {
@@ -102,6 +102,6 @@ pub struct DoublingWait {
     pub cap: Duration,
 }
 
-pub fn default_rate_limit_store(_config: &Config) -> Arc<dyn RateLimitStore> {
+pub fn default_rate_limit_store() -> Arc<dyn RateLimitStore> {
     Arc::new(MemoryRateLimitStore::default())
 }

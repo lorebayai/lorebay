@@ -676,6 +676,22 @@ pub async fn recording_library(
     observed_library(fixture, database, records, Commit::Save, caller).await
 }
 
+pub async fn recording_library_with_settings(
+    settings: LibrarySettings,
+    database: &Database,
+    records: Records,
+) -> Result<LibraryState> {
+    let interfaces = LibraryInterfaces::builder()
+        .caller(Arc::new(NoIdentity))
+        .database(Arc::new(Transactions {
+            commit: Commit::Save,
+            database: database.clone(),
+            records,
+        }))
+        .build();
+    LibraryState::new(settings, interfaces)
+}
+
 pub async fn rollback_library(
     fixture: &Fixture,
     database: &Database,

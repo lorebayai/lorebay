@@ -241,6 +241,7 @@ const CORE_PROBLEM_CATEGORIES: &[&str] = &[
     "sign_out",
     "sign_up",
     "space",
+    "step_up",
     "storage",
     "task",
     "tenant",

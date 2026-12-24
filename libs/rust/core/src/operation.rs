@@ -2,7 +2,7 @@ use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::take;
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::NonZeroU32;
 use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -93,6 +93,8 @@ pub struct PersonalContextVendor {
 #[builder(field_defaults(setter(into)))]
 pub struct AgentVendorMark {
     pub vendor_name: String,
+    /// The code stored with the agent; `None` for a tool that matches no vendor.
+    pub vendor_code: Option<String>,
     pub strength: Option<VendorStrength>,
 }
 
@@ -436,6 +438,7 @@ pub trait DatabaseTransactions: Send + Sync {
 pub const PERSONAL_SPACES_SURFACE: Surface = Surface("personal_spaces");
 pub const INBOX_SURFACE: Surface = Surface("inbox");
 pub const SHORT_LINKS_SURFACE: Surface = Surface("short_links");
+pub const STEP_UP_SURFACE: Surface = Surface("step_up");
 pub const COMMENTS_SURFACE: Surface = Surface("comments");
 pub const PINS_SURFACE: Surface = Surface("pins");
 pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
@@ -460,6 +463,9 @@ pub struct DecisionPages {
     /// The Inbox, with the request open.
     #[builder(default = true)]
     pub inbox: bool,
+    /// The step-up page for Rule changes.
+    #[builder(default = false)]
+    pub step_up: bool,
 }
 
 impl Default for DecisionPages {
@@ -477,20 +483,8 @@ pub struct LibrarySettings {
     /// The origin the renderer sidecar reads files from.
     #[builder(default = None)]
     pub render_source_url: Option<Url>,
-    #[builder(default = crate::TaskTimers::default())]
-    pub task_timers: crate::TaskTimers,
-    #[builder(default = Duration::from_secs(14_400))]
-    pub request_reminder: Duration,
-    #[builder(default = crate::Config::default().check_findings_shown)]
-    pub check_findings_shown: NonZeroU32,
-    #[builder(default = crate::Config::default().agent_activity_saved_every)]
-    pub agent_activity_saved_every: Duration,
-    #[builder(default = crate::Config::default().kept_slugs_max)]
-    pub kept_slugs_max: NonZeroU32,
-    #[builder(default = crate::Config::default().exports_at_once)]
-    pub exports_at_once: NonZeroUsize,
-    #[builder(default = crate::Config::default().upload_store_lifetime)]
-    pub upload_store_lifetime: Duration,
+    #[builder(default = crate::Settings::default())]
+    pub core: crate::Settings,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
@@ -661,7 +655,8 @@ impl LibraryState {
             .await
     }
 
-    pub(crate) async fn agent_vendor_marks(
+    /// Each listed agent's tool mark. The caller has settled that the reader may see these agents.
+    pub async fn agent_vendor_marks(
         &self,
         transaction: &DatabaseTransaction,
         tenant_id: Uuid,
@@ -1668,10 +1663,10 @@ impl<'a> Write<'a> {
         Ok(self.pick_clock().await?.0)
     }
     pub(crate) fn task_timers(&self) -> &crate::TaskTimers {
-        &self.state.settings.task_timers
+        &self.state.settings.core.task_timers
     }
     pub(crate) fn request_reminder_floor(&self) -> Duration {
-        self.state.settings.request_reminder
+        self.state.settings.core.request_reminder
     }
     pub(crate) fn task_operation(&self) -> InterfaceResult<WriteOperation> {
         self.task_operation
@@ -3064,6 +3059,7 @@ pub enum WriteOperation {
     CreateSession,
     CreateSetupLink,
     CreateSpace,
+    CreateStepUp,
     CreateTask,
     CreateTenant,
     DeclineAgent,
@@ -3112,6 +3108,7 @@ pub enum WriteOperation {
     PursueGoal,
     RecordRequestPickup,
     RecordSpaceContextDelivery,
+    RecordStepUpOpener,
     RefuseAgentFile,
     RegisterAgentFile,
     RejectPersonRequest,
