@@ -3,9 +3,7 @@
 Lorebay's plugin and agent skill (`lorebay/`) teach coding agents to record
 work, files, evidence, reviews and proposals in a Lorebay space. It targets
 Claude Code 2.1.347 or Codex 0.177.4 (or newer), and
-[Antigravity](../docs/antigravity.md), with Python 3.11+ on `PATH`. In Claude
-Code and Codex its hooks are `SessionStart`, `UserPromptSubmit` (arrivals,
-commands), `PreToolUse`, `PostToolUse` (renewal, choices) and `Stop`.
+[Antigravity](../docs/antigravity.md), with Python 3.11+ on `PATH`.
 
 ## Usage
 
@@ -27,11 +25,16 @@ address> lorebay.example.com` to hosts, keep `ca.crt` at a fixed path (e.g.
 private CA in Codex, set `SSL_CERT_FILE` in `shell_environment_policy.set`.
 
 For Claude Code (removing any legacy user-scoped `lorebay` server first with
-`claude mcp remove --scope user lorebay`):
+`claude mcp remove --scope user lorebay`), add `lorebay-<slug>` and the plugin:
 
 ```bash
-claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#v0.1.4 --config mcp_url=<mcp>
+claude mcp add --transport http --scope user lorebay-<slug> <mcp> && claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#v0.1.4
 ```
+
+The plugin holds no address: its hooks use that connection, or Codex's
+`lorebay`. With two organizations connected they pause and `lorebay` in an
+agent's shell refuses. A connection made through the plugin's own address is
+connected once more after the update.
 
 For Codex, set the keys below in `~/.codex/config.toml` (top-level keys above
 any `[table]`; merge into an existing `[sandbox_workspace_write]` rather than
@@ -77,19 +80,16 @@ with the values to pass, except sign-in tools); `PostToolUse` renews held task
 leases every 5 minutes without blocking. `Stop` holds uncheckpointed working
 tasks once per task every 30 minutes (passes if unreachable); toggle per repo
 with `/lorebay:stop-reminder [on|off]` (`$lorebay:…` in Codex). `SessionStart`
-and Lorebay tool calls mint a renewal-only token in
-`${CLAUDE_PLUGIN_DATA}/renewal.json` (fallback
-`$CLAUDE_CONFIG_DIR/lorebay-renewal.json`) or `$CODEX_HOME/lorebay-renewal.json`
-so claims renew past the 15-minute token.
+and Lorebay tool calls mint a renewal-only token beside `choices.json`, so
+claims renew past the 15-minute token.
 
 `lorebay agent list` gives stable IDs; `agent disconnect <agent-id>` ends an
 agent and `agent disconnect-sign-in <sign-in-id>` ends a connection. When
 disconnected or unauthorized, reconnect via Claude Code's MCP menu or
 `codex mcp login lorebay` and complete consent. After a new connection, the
-agent calls `join_space` again and its sponsor adds the tool.
-
-In Claude Code and Codex shells, `SessionStart` hands the CLI the agent's
-sign-in so it runs as the agent (in Codex from the first prompt).
+agent calls `join_space` again and its sponsor adds the tool. In their shells,
+`SessionStart` hands the CLI the agent's sign-in so it runs as the agent (in
+Codex from the first prompt).
 
 ## Configuration
 

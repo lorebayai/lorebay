@@ -25,6 +25,8 @@ RUN_SH = SKILL_DIR / "hooks" / "run.sh"
 CHECK_SCRIPT = REPO_ROOT / ".moon" / "check-skill-plugin.sh"
 UNSHOWN_SERVER_TEXT = "the server's own words"
 NO_ANSWER_LINE = "Lorebay could not be reached or refused the request"
+PAUSED_LINE = "Lorebay's plugin is paused in this chat, because more than one organization is connected."
+CLAUDE_CONNECTION = "lorebay-acme"
 _test_server_urls: set[str] = set()
 
 
@@ -271,6 +273,10 @@ def _renewal_settled(sessions_path: Path, session_id: str, min_last_renewed: flo
 
 
 def _run_hook(mode: str, payload: dict, env: dict[str, str], timeout: float = 5.0) -> subprocess.CompletedProcess:
+    # Claude Code names a connection's tools after it; payloads here carry Codex's name.
+    if "CLAUDE_CONFIG_DIR" in env and "tool_name" in payload:
+        name = payload["tool_name"].replace("mcp__lorebay__", f"mcp__{CLAUDE_CONNECTION}__")
+        payload = {**payload, "tool_name": name}
     return subprocess.run(
         [str(RUN_SH), mode],
         input=json.dumps(payload),
@@ -282,22 +288,24 @@ def _run_hook(mode: str, payload: dict, env: dict[str, str], timeout: float = 5.
     )
 
 
+def _write_claude_connections(folder: Path, connections: dict[str, str]) -> None:
+    servers = {name: {"type": "http", "url": url} for name, url in connections.items()}
+    (folder / ".claude.json").write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+
+
 def _setup_claude_env(root: Path, mcp_url: str, token: str | None = "tok-claude-secret") -> tuple[dict[str, str], Path]:
     _test_server_urls.add(mcp_url)
     cfg_dir = root / "claude-cfg"
     data_dir = root / "claude-data"
     cfg_dir.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)
-    (cfg_dir / "settings.json").write_text(
-        json.dumps({"pluginConfigs": {"lorebay@lorebay": {"options": {"mcp_url": mcp_url}}}}),
-        encoding="utf-8",
-    )
+    _write_claude_connections(cfg_dir, {CLAUDE_CONNECTION: mcp_url})
     if token is not None:
         (cfg_dir / ".credentials.json").write_text(
             json.dumps({
                 "mcpOAuth": {
-                    "plugin:lorebay:lorebay|abc": {
-                        "serverName": "plugin:lorebay:lorebay",
+                    f"{CLAUDE_CONNECTION}|abc": {
+                        "serverName": CLAUDE_CONNECTION,
                         "serverUrl": mcp_url,
                         "accessToken": token,
                     }
@@ -706,19 +714,15 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             for rel in (".claude-plugin", ".agents", ".moon", "skill"):
                 shutil.copytree(REPO_ROOT / rel, tmp_root / rel, symlinks=True)
 
-            # Reject literal URL in plugin.json mcpServers.
+            # Reject an address of the plugin's own.
             claude_manifest = tmp_root / "skill" / ".claude-plugin" / "plugin.json"
-            data = json.loads(claude_manifest.read_text(encoding="utf-8"))
-            data["mcpServers"]["lorebay"]["url"] = "https://staging.example.org/mcp/team"
-            claude_manifest.write_text(json.dumps(data), encoding="utf-8")
-            bad_manifest = subprocess.run(
-                ["bash", str(tmp_root / ".moon" / "check-skill-plugin.sh")],
-                cwd=tmp_root,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertNotEqual(bad_manifest.returncode, 0)
+            for key in ("mcpServers", "userConfig"):
+                with self.subTest(key=key):
+                    data = json.loads(claude_manifest.read_text(encoding="utf-8"))
+                    claude_manifest.write_text(json.dumps({**data, key: {}}), encoding="utf-8")
+                    bad = subprocess.run(["bash", str(tmp_root / ".moon" / "check-skill-plugin.sh")], capture_output=True, text=True, check=False)
+                    claude_manifest.write_text(json.dumps(data), encoding="utf-8")
+                    self.assertIn(f"has {key}", bad.stderr)
 
             # Restore manifest, inject /mcp path and disallowed host in SKILL.md -> must fail.
             shutil.copy2(REPO_ROOT / "skill" / ".claude-plugin" / "plugin.json", claude_manifest)
@@ -807,10 +811,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 # When CLAUDE_PLUGIN_ROOT and harness home vars are unset, script path under .codex/ still selects Codex.
                 both_root = root / "both-harnesses"
                 (both_root / ".claude").mkdir(parents=True)
-                (both_root / ".claude" / "settings.json").write_text(
-                    json.dumps({"pluginConfigs": {"lorebay@lorebay": {"options": {"mcp_url": "http://127.0.0.1:1/mcp/wrong"}}}}),
-                    encoding="utf-8",
-                )
+                _write_claude_connections(both_root, {"lorebay-wrong": "http://127.0.0.1:1/mcp/wrong"})
                 (both_root / ".codex").mkdir(parents=True)
                 (both_root / ".codex" / "config.toml").write_text(
                     f'mcp_oauth_credentials_store = "file"\n[mcp_servers.lorebay]\nurl = "{mcp_url}"\n',
@@ -870,10 +871,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 subprocess.run(["git", "init"], cwd=repo, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 both_root = root / "both-harnesses"
                 (both_root / ".claude").mkdir(parents=True)
-                (both_root / ".claude" / "settings.json").write_text(
-                    json.dumps({"pluginConfigs": {"lorebay@lorebay": {"options": {"mcp_url": "http://127.0.0.1:1/mcp/wrong"}}}}),
-                    encoding="utf-8",
-                )
+                _write_claude_connections(both_root, {"lorebay-wrong": "http://127.0.0.1:1/mcp/wrong"})
                 codex_dir = both_root / ".codex"
                 codex_dir.mkdir(parents=True)
                 (codex_dir / "config.toml").write_text(
@@ -1009,7 +1007,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     {
                         "session_id": "s1",
                         "cwd": str(outside),
-                        "tool_name": "mcp__plugin_lorebay_lorebay__join_space",
+                        "tool_name": "mcp__lorebay__join_space",
                         "tool_input": {"code": "abc"},
                         "tool_response": {
                             "structuredContent": {
@@ -1044,7 +1042,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         {
                             "session_id": "s1",
                             "cwd": str(repo),
-                            "tool_name": "mcp__plugin_lorebay_lorebay__start_task",
+                            "tool_name": "mcp__lorebay__start_task",
                             "tool_input": {"space_id": "space-bad", "title": "Fail"},
                             "tool_response": bad_response,
                         },
@@ -1087,7 +1085,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     {
                         "session_id": "s-out2",
                         "cwd": str(outside_2),
-                        "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                        "tool_name": "mcp__lorebay__get_session_start",
                         "tool_input": {},
                         "tool_response": {
                             "agent": {"id": "agent-out2", "name": "Tern"},
@@ -1110,7 +1108,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         {
                             "session_id": f"conc-{idx}",
                             "cwd": str(d),
-                            "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                            "tool_name": "mcp__lorebay__get_session_start",
                             "tool_input": {},
                             "tool_response": {
                                 "agent": {"id": f"agent-c-{idx}", "name": f"Agent{idx}"},
@@ -1208,7 +1206,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         {
                             "session_id": f"sess-{label}-1",
                             "cwd": str(workdir),
-                            "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                            "tool_name": "mcp__lorebay__get_session_start",
                             "tool_input": {},
                             "tool_response": {"agent": {"id": f"new-{label}-agent"}},
                         },
@@ -1254,7 +1252,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     {
                         "session_id": "sess-sub-1",
                         "cwd": str(subfolder),
-                        "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                        "tool_name": "mcp__lorebay__get_session_start",
                         "tool_input": {},
                         "tool_response": {
                             "agent": {"id": "new-sub-agent", "name": "NewSubAgent"},
@@ -1329,7 +1327,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     {
                         "session_id": "sess-1",
                         "cwd": str(repo),
-                        "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                        "tool_name": "mcp__lorebay__get_session_start",
                         "tool_input": {},
                         "tool_response": {
                             "agent": {"id": "agent-a", "name": "Harbor"},
@@ -1345,7 +1343,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     {
                         "session_id": "sess-1",
                         "cwd": str(repo),
-                        "tool_name": "mcp__plugin_lorebay_lorebay__start_task",
+                        "tool_name": "mcp__lorebay__start_task",
                         "tool_input": {"agent_id": "agent-b", "space_id": "space-b", "title": "Task B"},
                         "tool_response": {"structuredContent": {"task": {"id": "task-1"}}},
                     },
@@ -1391,7 +1389,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     {
                         "session_id": "sess-1",
                         "cwd": str(repo),
-                        "tool_name": "mcp__plugin_lorebay_lorebay__start_task",
+                        "tool_name": "mcp__lorebay__start_task",
                         "tool_input": {"space_id": "space-b", "title": "Task B2"},
                         "tool_response": {"structuredContent": {"task": {"id": "task-2"}}},
                     },
@@ -1408,7 +1406,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     {
                         "session_id": "sess-1",
                         "cwd": str(repo),
-                        "tool_name": "mcp__plugin_lorebay_lorebay__start_task",
+                        "tool_name": "mcp__lorebay__start_task",
                         "tool_input": {"agent_id": "agent-c", "title": "Task C"},
                         "tool_response": {"structuredContent": {"task": {"id": "task-3"}}},
                     },
@@ -1450,7 +1448,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 seed = _post_tool(
                     "sess-1",
                     repo,
-                    "mcp__plugin_lorebay_lorebay__get_session_start",
+                    "mcp__lorebay__get_session_start",
                     tool_response={"agent": {"id": "agent-a"}, "space": {"id": "space-a", "slug": "alpha"}},
                 )
                 _run_hook("post-tool-use", seed, env)
@@ -1459,7 +1457,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     change = _post_tool(
                         "sess-1",
                         repo,
-                        "mcp__plugin_lorebay_lorebay__change_task",
+                        "mcp__lorebay__change_task",
                         {"task_id": "task-1", "title": "Moved"},
                         {"structuredContent": {"space": {"id": space_id, "slug": slug}}},
                     )
@@ -1517,7 +1515,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         {
                             "session_id": "sess-1",
                             "cwd": str(repo),
-                            "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                            "tool_name": "mcp__lorebay__get_session_start",
                             "tool_input": {},
                             "tool_response": {
                                 "agent": {"id": "agent-a", "name": "Harbor"},
@@ -1539,7 +1537,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         {
                             "session_id": "sess-1",
                             "cwd": str(repo),
-                            "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                            "tool_name": "mcp__lorebay__get_session_start",
                             "tool_input": {"agent_id": "agent-b"},
                             "tool_response": {
                                 "agent": {"id": "agent-b", "name": "Tern"},
@@ -1584,7 +1582,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         {
                             "session_id": "sess-1",
                             "cwd": str(repo),
-                            "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                            "tool_name": "mcp__lorebay__get_session_start",
                             "tool_input": {"agent_id": "agent-b", "space_id": "space-b1"},
                             "tool_response": {
                                 "agent": {"id": "agent-b", "name": "Tern"},
@@ -1601,7 +1599,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         {
                             "session_id": "sess-1",
                             "cwd": str(repo),
-                            "tool_name": "mcp__plugin_lorebay_lorebay__start_task",
+                            "tool_name": "mcp__lorebay__start_task",
                             "tool_input": {"space_id": "space-b2", "title": "Switch space"},
                             "tool_response": {"structuredContent": {"task": {"id": "task-b2"}}},
                         },
@@ -1835,10 +1833,15 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             trickle_circuit = json.loads((data_trickle / "circuit.json").read_text(encoding="utf-8"))
             self.assertGreater(trickle_circuit["servers"][trickle_url]["skip_until"], time.time() + 40)
 
-    def test_session_start_uses_sign_in_only_when_it_records_server_address(self):
-        for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+    def test_session_start_uses_sign_in_only_under_connection_name_and_address(self):
+        for harness, setup_fn, field, value in (
+            ("claude", _setup_claude_env, "serverUrl", None),
+            ("claude", _setup_claude_env, "serverName", "plugin:lorebay:lorebay"),
+            ("codex", _setup_codex_env, "server_url", None),
+            ("codex", _setup_codex_env, "server_name", "other"),
+        ):
             with (
-                self.subTest(harness=harness),
+                self.subTest(harness=harness, field=field),
                 _fake_server_ctx(lambda _q, _a, _n: (200, {"agent": {"id": "a1", "name": "Harbor"}, "text": "ok"})) as server,
                 tempfile.TemporaryDirectory() as tmp,
             ):
@@ -1849,7 +1852,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 with_address = cred.read_text(encoding="utf-8")
                 store = json.loads(with_address)
                 for entry in (store["mcpOAuth"] if harness == "claude" else store).values():
-                    del entry["serverUrl" if harness == "claude" else "server_url"]
+                    entry[field] = value
                 cred.write_text(json.dumps(store), encoding="utf-8")
 
                 without = _run_hook("session-start", {"session_id": "s1", "cwd": tmp, "source": "startup"}, env)
@@ -3122,7 +3125,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         "pre-tool-use",
                         {
                             "session_id": "sess-live",
-                            "tool_name": "mcp__plugin_lorebay_lorebay__add_checkpoint",
+                            "tool_name": "mcp__lorebay__add_checkpoint",
                             "tool_input": {
                                 "task_id": "t-1",
                                 "headline": "Step 1",
@@ -3191,10 +3194,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             )
                             self.assertNotIn("agent_id", out_edge["updatedInput"])
 
-        hooks_doc = json.loads((REPO_ROOT / "skill" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
-        pre_hooks = hooks_doc.get("hooks", {}).get("PreToolUse", [])
-        self.assertEqual([entry.get("matcher") for entry in pre_hooks], ["mcp__.*lorebay__.*"])
-
     def _run_claude_pre_tool_use(self, permission_mode: str) -> dict:
         with tempfile.TemporaryDirectory() as tmp:
             mcp_url = "http://127.0.0.1:8080/mcp/acme"
@@ -3204,7 +3203,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 {
                     "session_id": "sess-live",
                     "permission_mode": permission_mode,
-                    "tool_name": "mcp__plugin_lorebay_lorebay__join_space",
+                    "tool_name": "mcp__lorebay__join_space",
                     "tool_input": {"code": "c1", "name": "agent-1"},
                 },
                 env,
@@ -3235,7 +3234,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     "session_id": "sess-live",
                     "permission_mode": permission_mode,
                     "tool_use_id": "repl_1",
-                    "tool_name": f"mcp__plugin_lorebay_lorebay__{tool}",
+                    "tool_name": f"mcp__lorebay__{tool}",
                     "tool_input": tool_input,
                 }
                 res = _run_hook("pre-tool-use", payload, env)
@@ -5131,6 +5130,57 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             kept = "".join(p.read_text(encoding="utf-8") for p in data_dir.iterdir() if p.is_file())
             for secret in ("tok-", "refresh-secret"):
                 self.assertNotIn(secret, "".join(said) + kept)
+
+    def _assert_one_connection_works(self, env: dict[str, str], workdir: str, server):
+        start = _run_hook("session-start", {"session_id": "s1", "cwd": workdir, "source": "startup"}, env)
+        self.assertIn("Lorebay session_id: s1", json.loads(start.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(server.state["requests"][-1]["auth"], "Bearer tok-claude-secret")
+        call = {"session_id": "s1", "tool_name": f"mcp__{CLAUDE_CONNECTION}__claim_task", "tool_input": {}}
+        hooks = json.loads((REPO_ROOT / "skill" / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        self.assertRegex(call["tool_name"], hooks["PreToolUse"][0]["matcher"])
+        pre = _run_hook("pre-tool-use", call, env)
+        updated = json.loads(pre.stdout)["hookSpecificOutput"]["updatedInput"]
+        self.assertEqual(updated, {"session_id": "s1", "agent_id": "a-1"})
+
+    def test_hooks_read_connection_in_claude_config_dir(self):
+        with _fake_server_ctx(lambda _q, _a, _n: (200, _named_session_start_payload())) as server, _hook_tmpdir() as tmp:
+            env, _ = _setup_claude_env(Path(tmp), f"http://127.0.0.1:{server.server_address[1]}/mcp/acme")
+            _write_claude_connections(Path(tmp), {"lorebay-beta": "http://127.0.0.1:1/mcp/beta"})
+            self._assert_one_connection_works(env, tmp, server)
+
+    def test_hooks_read_connection_in_home_when_claude_config_dir_is_unset(self):
+        with _fake_server_ctx(lambda _q, _a, _n: (200, _named_session_start_payload())) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            env, _ = _setup_claude_env(root, f"http://127.0.0.1:{server.server_address[1]}/mcp/acme")
+            default = Path(env.pop("CLAUDE_CONFIG_DIR")).rename(root / ".claude")
+            (default / ".claude.json").rename(root / ".claude.json")
+            _write_claude_connections(default, {"lorebay-beta": "http://127.0.0.1:1/mcp/beta"})
+            self._assert_one_connection_works(env, tmp, server)
+
+    def test_two_organizations_pause_hooks_and_each_chat_hears_it_once(self):
+        with _fake_server_ctx(lambda _q, _a, _n: (200, _named_session_start_payload())) as server, _hook_tmpdir() as tmp:
+            url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            env, _ = _setup_claude_env(Path(tmp), url)
+            both = {CLAUDE_CONNECTION: url, "lorebay-beta": url.replace("acme", "beta")}
+            _write_claude_connections(Path(env["CLAUDE_CONFIG_DIR"]), both)
+            env_file = Path(tmp) / "shell.env"
+            env["CLAUDE_ENV_FILE"] = str(env_file)
+
+            def answer(mode: str, session_id: str, **fields) -> str:
+                return _run_hook(mode, {"session_id": session_id, "cwd": tmp, **fields}, env).stdout
+
+            self.assertIn(PAUSED_LINE, answer("session-start", "s1", source="startup"))
+            self.assertIn('"server":""', env_file.read_text(encoding="utf-8"))
+            self.assertEqual(answer("session-start", "s1", source="resume"), "")
+            self.assertEqual(answer("user-prompt-submit", "s1", prompt="hi"), "")
+            self.assertIn(PAUSED_LINE, answer("user-prompt-submit", "already-open", prompt="hi"))
+            self.assertEqual(answer("user-prompt-submit", "already-open", prompt="hi"), "")
+            for name in both:
+                call = {"tool_name": f"mcp__{name}__claim_task", "tool_input": {}}
+                self.assertEqual(answer("pre-tool-use", "s1", **call), "")
+                self.assertEqual(answer("post-tool-use", "s1", **call, tool_response={"task_id": "t-1"}), "")
+            self.assertEqual(answer("stop", "s1"), "")
+            self.assertEqual(server.state["requests"], [])
 
 
 if __name__ == "__main__":
