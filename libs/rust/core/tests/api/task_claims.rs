@@ -705,6 +705,10 @@ async fn lease_lifecycle(
     assert_eq!(returned.state, TaskState::Planned);
     assert!(returned.holder.is_none());
     assert_eq!(returned.person, "alice");
+    assert_eq!(
+        returned.state_reason.as_deref(),
+        Some("Other sponsor recorded nothing for 30 s")
+    );
     let changes = TaskChanges::builder()
         .title(Some("Old write".to_owned().try_into().unwrap()))
         .state(None)
@@ -2276,88 +2280,4 @@ async fn record_while_held(
     };
     held.rollback().await.unwrap();
     assert!(!waited, "the call waited for a held row");
-}
-
-/// A 10-second claim lease and a `lapse` timer in seconds, on a clock the test moves.
-fn lapsing(fixture: &Fixture, lapse: u64) -> (lorebay_core::LibraryState, Arc<StepClock>) {
-    let clock = Arc::new(StepClock::at(SystemTime::now()));
-    let timers = lorebay_core::TaskTimers::builder()
-        .claim_lease(Duration::from_secs(10))
-        .lapse(Duration::from_secs(lapse))
-        .build();
-    let state = fixture.state_with(Gates {
-        clock: Some(clock.clone()),
-        task_timers: Some(timers),
-        ..Default::default()
-    });
-    (state, clock)
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "a failed sweep fails the lapse scenario"
-)]
-async fn sweep_lapsed(state: &lorebay_core::LibraryState) {
-    let mut after = None;
-    while let Some(next) = state
-        .run_write(async |w| lorebay_core::change_lapsed_claims(w, after).await)
-        .await
-        .unwrap()
-    {
-        after = Some(next);
-    }
-}
-
-#[tokio::test]
-async fn lapsed_started_task_fails_naming_the_lapse_timer() {
-    super::helpers::with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let (state, clock) = lapsing(fixture, 172_800);
-        let task = new_task(&state, &fixture.agent, "Book the van").await;
-        clock.advance(172_811);
-        sweep_lapsed(&state).await;
-        let failed = read_at(&state, &fixture.person, &task).await;
-        assert_eq!(
-            failed.state_reason.as_deref(),
-            Some("Ended without a result: nothing recorded for 48 h")
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn lapsed_planned_task_returns_naming_the_lapse_timer() {
-    super::helpers::with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let other = fixture.agent_named(&fixture.person, "Other worker").await;
-        let (state, clock) = lapsing(fixture, 172_800);
-        let parent = new_task(&state, &fixture.agent, "Plan the christening").await;
-        let child = plan_for(&state, &fixture.agent, &parent, "Book the van").await;
-        claim_for(&state, &other, &child).await;
-        clock.advance(172_811);
-        sweep_lapsed(&state).await;
-        let returned = read_at(&state, &fixture.person, &child).await;
-        assert_eq!(
-            returned.state_reason.as_deref(),
-            Some("Other worker recorded nothing for 48 h")
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn call_on_lapsed_task_is_refused_naming_the_lapse_timer() {
-    super::helpers::with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let (state, clock) = lapsing(fixture, 5_400);
-        let task = new_task(&state, &fixture.agent, "Book the van").await;
-        clock.advance(5_411);
-        let refused = state
-            .run_write(async |w| claim_task(w, &fixture.agent, target(&task)).await)
-            .await
-            .unwrap_err();
-        let words = refused.to_string();
-        assert!(words.contains("nothing recorded for 90 min"), "{words}");
-    })
-    .await;
 }

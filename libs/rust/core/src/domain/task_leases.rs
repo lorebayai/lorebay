@@ -1525,3 +1525,20 @@ enum LeaseRenewal {
     HolderWrite,
     LeaseOnly,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, lapse_words};
+
+    #[test]
+    fn lapse_words_names_largest_whole_unit_up_to_hours() {
+        for (seconds, words) in [
+            (86_400, "24 h"),
+            (172_800, "48 h"),
+            (5_400, "90 min"),
+            (90, "90 s"),
+        ] {
+            assert_eq!(lapse_words(Duration::from_secs(seconds)), words);
+        }
+    }
+}
