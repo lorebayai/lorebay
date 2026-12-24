@@ -1,9 +1,13 @@
-use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use lorebay_storage::{
+    ErasureCause, Scope as ErasureScope, ScopeKind, covering_tombstones, guard_tombstones,
+};
 use sea_orm::{DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
 use crate::repository::PersonRepository;
-use crate::{Caller, CallerError, LibraryState, TenantError, lock_tenant_for_write};
+use crate::{
+    Caller, CallerError, Hint, LibraryState, Scope, TenantError, Write, lock_tenant_for_write,
+};
 
 /// Takes the locks every Display state write takes, in order; `false` when the caller is no longer
 /// this active person.
@@ -34,7 +38,7 @@ where
     if !active {
         return Ok(false);
     }
-    let scope = Scope {
+    let scope = ErasureScope {
         kind: ScopeKind::Account,
         id: account,
     };
@@ -47,4 +51,51 @@ where
         return Err(CallerError::AccountDeleted.into());
     }
     Ok(true)
+}
+
+/// Holds off erasures of what a Display state row names until the write commits; `false` when one
+/// of them is erased already.
+pub(super) async fn guard_display_scopes<E>(
+    tx: &DatabaseTransaction,
+    scopes: &[ErasureScope],
+) -> Result<bool, E>
+where
+    E: From<anyhow::Error> + From<CallerError>,
+{
+    guard_tombstones(tx, scopes.iter().copied())
+        .await
+        .map_err(anyhow::Error::from)?;
+    let erased: Vec<_> = covering_tombstones(tx, scopes)
+        .await
+        .map_err(anyhow::Error::from)?
+        .into_iter()
+        .filter(|row| row.cause != ErasureCause::Removal)
+        .collect();
+    if erased
+        .iter()
+        .any(|row| row.scope.kind == ScopeKind::Account)
+    {
+        return Err(CallerError::AccountDeleted.into());
+    }
+    Ok(erased.is_empty())
+}
+
+/// Raises the account's display revision and hints its other devices.
+pub(super) async fn hint_display_account(write: &Write<'_>, account: Uuid) -> anyhow::Result<()> {
+    let (state, tx) = (write.state(), write.transaction());
+    let revision = state
+        .display_accounts()
+        .raise_display_revision_in_transaction(tx, account)
+        .await?;
+    if let Some(bus) = &state.live_bus {
+        let hint = Hint {
+            scope: Scope::Account {
+                account_id: account,
+            },
+            kinds: ["display".into()].into(),
+        }
+        .with_display_revision(revision);
+        bus.publish(tx, &[hint]).await?;
+    }
+    Ok(())
 }

@@ -12,7 +12,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use super::helpers::{
-    TestDatabase, aligned_now, auth_json, auth_router, response_json, with_database,
+    TestDatabase, aligned_now, auth_json, auth_request, auth_router, response_json, with_database,
 };
 use super::profile_sessions::{hosted_token, org_free_account, profile_account, register_browser};
 
@@ -66,6 +66,65 @@ async fn sign_in_attempt_counts_key_again_after_one_hour() -> Result<()> {
         report(&auth, LOCAL, "nobody", repeated).await?;
 
         assert_locked(&auth, LOCAL, "nobody").await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_session_ends_wait_and_resets_address_count_when_password_matches() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth) = profile_account(db).await?;
+        let start = aligned_now()?;
+        harness.clock.set(start);
+        let wrong = json!({"method": "password", "login": "alice", "password": "wrong"});
+        let right = json!({"method": "password", "login": "alice", "password": "test-password"});
+        for _ in 0..5 {
+            let refused = auth_json(
+                &auth,
+                (Method::POST, "/me/sessions"),
+                wrong.clone(),
+                None,
+                StatusCode::UNAUTHORIZED,
+            )
+            .await?;
+            assert_eq!(refused["code"], "sign_in.failed");
+        }
+        let locked = auth_request(&auth, Method::POST, "/me/sessions", right.clone(), None).await?;
+        assert_eq!(locked.headers()["retry-after"], "1");
+        let body = response_json(locked, StatusCode::TOO_MANY_REQUESTS).await?;
+        assert_eq!(body["code"], "sign_in.locked");
+        assert_eq!(body["exit_code"], 1);
+        let retry_at = body["retry_at"].as_str().context("retry_at")?;
+        assert!(
+            retry_at.ends_with('Z') && retry_at.contains('.'),
+            "{retry_at}"
+        );
+        assert_eq!(
+            body["detail"],
+            format!("Too many tries. Try again at {retry_at}.")
+        );
+
+        harness.clock.set(start + Duration::from_secs(1));
+        auth_json(
+            &auth,
+            (Method::POST, "/me/sessions"),
+            right,
+            None,
+            StatusCode::CREATED,
+        )
+        .await?;
+        for _ in 0..4 {
+            let refused = auth_json(
+                &auth,
+                (Method::POST, "/me/sessions"),
+                wrong.clone(),
+                None,
+                StatusCode::UNAUTHORIZED,
+            )
+            .await?;
+            assert_eq!(refused["code"], "sign_in.failed");
+        }
+        assert_allowed(&auth, LOCAL, "other").await
     })
     .await
 }

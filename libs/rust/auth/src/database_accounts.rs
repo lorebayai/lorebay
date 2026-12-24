@@ -443,7 +443,7 @@ async fn set_locked_password_in(
 fn password_change_error(error: PasswordError) -> AccountChangeError {
     match error {
         PasswordError::TooLong | PasswordError::TooShort => AccountChangeError::PasswordRule {
-            sentence: error.to_string(),
+            sentence: error.to_string().into(),
         },
         PasswordError::Database(error) => platform_failure(error),
         PasswordError::Internal(error) => platform_failure(error),

@@ -227,7 +227,7 @@ pub enum CallerError {
     #[error("A person is required")]
     PersonRequired,
     /// The caller policy's or Entitlements' refusal.
-    #[error("{}", .0.sentence)]
+    #[error("{}", .0.sentence.english())]
     Refused(Refusal),
     #[error("Finish the second step to sign in.")]
     SecondStepRequired,

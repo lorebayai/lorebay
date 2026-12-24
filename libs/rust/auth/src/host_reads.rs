@@ -1,5 +1,6 @@
 use chrono::Utc;
 use lorebay_core::{OrgRole, TenantError, TenantKind, require_live_tenant, tenants_by_id};
+use lorebay_messages::AccountLanguage;
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
@@ -11,7 +12,7 @@ use crate::repository::account::{AccountEmailRow, AccountRepository};
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::repository::session::SessionRepository;
-use crate::{InboundError, OutsideIdentity};
+use crate::{InboundError, OutsideIdentity, account_languages_in};
 
 /// State of a retained account-to-person link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -120,6 +121,15 @@ pub async fn account_identities_in(
             subject: row.subject,
         })
         .collect())
+}
+
+/// Reads the account's languages: neither for a missing or deleted account.
+pub async fn account_language_in(
+    connection: &impl ConnectionTrait,
+    account: Uuid,
+) -> Result<AccountLanguage, InboundError> {
+    let languages = account_languages_in(connection, &[account]).await?;
+    Ok(languages.get(&account).copied().unwrap_or_default())
 }
 
 /// Whether the ID is the account's browser session, not ended and used within 400 days.

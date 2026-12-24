@@ -555,6 +555,16 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(rows)
     }
 
+    pub async fn child_ids(&self, parent: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::ParentId.eq(parent))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     async fn open_under_goal_with(
         &self,
         goal_id: Uuid,
@@ -693,6 +703,26 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             rows.truncate(limit as usize);
         }
         Ok(rows)
+    }
+
+    /// The query's newest-started tasks in the space that another agent holds, and their count.
+    pub async fn held_by_others(
+        &self,
+        query: &NamespaceTaskQuery<'_>,
+        (space, agent): (Uuid, Uuid),
+        limit: u64,
+    ) -> Result<(Vec<Model>, u64), DbErr> {
+        let others = namespace_query(self.query(), query)
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::Holder.ne(agent));
+        let total = others.clone().count(self.connection).await?;
+        let newest = others
+            .order_by_desc(Column::StartedAt)
+            .order_by_desc(Column::Id)
+            .limit(limit)
+            .all(self.connection)
+            .await?;
+        Ok((newest, total))
     }
 
     pub async fn count_namespace(

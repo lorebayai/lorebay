@@ -4634,6 +4634,21 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         self.assertIn("T-1 (task_id: task-1) · Notes · Ops · Returned", lines)
         self.assertIn("T-2 (task_id: task-2) · Notes · Ops · Declined", lines)
 
+    def test_session_start_names_what_other_agents_hold(self):
+        other = {"key": "T-4", "task_id": "task-4", "title": "Book van for the christening", "agent_name": "Claude Code", "state": "working", "started": "11 minutes ago"}
+        body = _named_session_start_payload(tasks=[])
+        body["other_agent_tasks"] = {"items": [other], "more": 2}
+        with _fake_server_ctx(lambda _q, _a, _n: (200, body)) as server, tempfile.TemporaryDirectory() as tmp:
+            env, _ = _setup_claude_env(Path(tmp) / "home", f"http://127.0.0.1:{server.server_address[1]}/mcp/acme")
+            res = _run_hook("session-start", {"session_id": "s1", "cwd": tmp, "source": "startup"}, env)
+        ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(
+            "Your person's other agents in Annual plans:\n"
+            "T-4 (task_id: task-4) · Book van for the christening · Claude Code · Working · started 11 minutes ago\n"
+            "and 2 more",
+            ctx,
+        )
+
     def test_session_start_shortens_long_lists_in_harness_units(self):
         tasks = [{"key": f"T-{n}", "task_id": f"{n:026d}", "title": "x", "space": {"name": "s"}, "state": "working"} for n in range(1, 91)]
         body = _named_session_start_payload(tasks=tasks, more_tasks=3)

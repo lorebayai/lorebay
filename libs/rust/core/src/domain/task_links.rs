@@ -32,7 +32,7 @@ use crate::{Caller, LibraryState, TextSanitizer, Write};
 pub const BRIEF_MAX_CHARACTERS: usize = 4_000;
 pub const TASK_LINKS_MAX: usize = 100;
 
-/// A task on either end of a block.
+/// A task on either end of a block, or a sub-task.
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskLink {
@@ -40,7 +40,7 @@ pub struct TaskLink {
     pub key: String,
     pub title: String,
     pub state: TaskState,
-    /// The holder's name, or else the planner's.
+    /// A blocker's holder or else planner; a sub-task's current or last holder, none while Planned.
     pub agent_name: Option<String>,
     /// The ID of the agent `agent_name` names.
     #[serde(skip)]
@@ -100,6 +100,39 @@ pub(super) async fn add_task_links(
     {
         links.apply(task);
     }
+    add_subtasks((state, caller), tx, (id, task), timing).await
+}
+
+async fn add_subtasks(
+    (state, caller): (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    (id, task): (Uuid, &mut Task),
+    timing: (DateTime<Utc>, Duration),
+) -> Result<(), TaskError> {
+    let ids = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .child_ids(id)
+        .await?;
+    let reader = (state, Some(caller));
+    let mut children: Vec<_> = Box::pin(linked_tasks(reader, tx, &ids, timing, holder))
+        .await?
+        .into_values()
+        .collect();
+    // Open ones come first, so ended work never crowds them out of a short list.
+    children.sort_by_key(|(number, link)| (!link.state.is_open(), *number));
+    let named = if caller.is_agent() {
+        state.settings().core.subtasks_named.get()
+    } else {
+        TASK_LINKS_MAX
+    };
+    let more = children.len().saturating_sub(named);
+    task.more_subtasks = (more > 0).then(|| format!("and {} more", super::format_count(more)));
+    task.subtasks = children
+        .into_iter()
+        .take(named)
+        .map(|(_, link)| link)
+        .collect();
     Ok(())
 }
 
@@ -123,7 +156,15 @@ pub(super) async fn load_task_links(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let references = Box::pin(linked_tasks((state, caller), tx, &linked, (db_now, lease))).await?;
+    let timing = (db_now, lease);
+    let references = Box::pin(linked_tasks(
+        (state, caller),
+        tx,
+        &linked,
+        timing,
+        holder_or_planner,
+    ))
+    .await?;
     let mut links: HashMap<Uuid, TaskLinks> = HashMap::new();
     for (link, owner) in ordered(&references, &blockers, |row| {
         (row.blocked_by_id, row.task_id)
@@ -460,6 +501,7 @@ async fn linked_tasks(
     tx: &DatabaseTransaction,
     ids: &[Uuid],
     (db_now, lease): (DateTime<Utc>, Duration),
+    named: fn(&task::Model) -> Option<Uuid>,
 ) -> Result<HashMap<Uuid, (i64, TaskLink)>, TaskError> {
     if ids.is_empty() {
         return Ok(HashMap::new());
@@ -485,7 +527,7 @@ async fn linked_tasks(
     rows.into_iter()
         .filter(|row| readable.contains(&row.id))
         .map(|row| {
-            let agent = row.holder.or(row.planner_agent_id);
+            let agent = named(&row);
             let link = TaskLink::builder()
                 .task_id(encode_task_id(row.random_id))
                 .key(format_key(KeyKind::Task, row.number))
@@ -500,6 +542,15 @@ async fn linked_tasks(
             Ok((row.id, (row.number, link)))
         })
         .collect()
+}
+
+/// Who has a sub-task: nobody while it is Planned, even if an agent held it before.
+fn holder(row: &task::Model) -> Option<Uuid> {
+    row.agent_id.filter(|_| row.state != "planned")
+}
+
+fn holder_or_planner(row: &task::Model) -> Option<Uuid> {
+    row.holder.or(row.planner_agent_id)
 }
 
 async fn knowledge_links(
