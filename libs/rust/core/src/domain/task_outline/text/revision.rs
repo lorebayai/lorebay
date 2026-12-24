@@ -7,9 +7,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::super::changes::{
-    changed_children, erasure_fingerprint, event_task, has_knowledge_conflict,
-    is_unrebuildable_base, knowledge_events, load_outline_events, request_id, request_tasks,
-    reset_for,
+    changed_children, erasure_fingerprint, event_task, filter_space_outline_events,
+    has_knowledge_conflict, is_unrebuildable_base, knowledge_events, load_outline_events,
+    request_id, request_tasks, reset_for,
 };
 use super::super::{OutlineRead, TaskError};
 use crate::TaskState;
@@ -134,7 +134,9 @@ async fn read_events_since(
     if age < TimeDelta::zero() || age.to_std().is_ok_and(|d| d >= EVENT_RETENTION) {
         return Err(reset_revision());
     }
-    load_outline_events(read, base.position, None, "revision").await
+    let mut events = load_outline_events(read, base.position, None, "revision").await?;
+    filter_space_outline_events(read, &mut events);
+    Ok(events)
 }
 
 async fn analyze_events(

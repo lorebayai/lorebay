@@ -137,8 +137,9 @@ impl Changes {
         Self::select(read, events).await
     }
 
-    async fn select(read: &OutlineRead<'_>, events: Vec<Event>) -> Result<Self, TaskError> {
+    async fn select(read: &OutlineRead<'_>, mut events: Vec<Event>) -> Result<Self, TaskError> {
         let count_reader = request_count_reader(read, &events);
+        filter_space_outline_events(read, &mut events);
         let requests = request_tasks(read, &events).await?;
         let mut changes = Self::default();
         let mut other = BTreeSet::new();
@@ -275,11 +276,14 @@ pub(super) async fn load_outline_events(
     if events.iter().any(|event| resets_context(read, event)) {
         return Err(reset_for(field));
     }
+    Ok(events)
+}
+
+pub(super) fn filter_space_outline_events(read: &OutlineRead<'_>, events: &mut Vec<Event>) {
     events.retain(|event| {
         event.refs.space_id == Some(read.task.space_id)
             && !OUTSIDE_OUTLINE.contains(&event.kind.as_str())
     });
-    Ok(events)
 }
 
 pub(super) fn event_task(

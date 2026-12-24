@@ -6,13 +6,13 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     AGENT_RENAMED, AgentAdmissionInput, AllowAll, Allowance, CHECKPOINT_PREVIEW_MAX_CHARACTERS,
     CallContext, CallTarget, Caller, CallerPolicy, Checkpoint, CreatedTask, HistoryPageInput,
-    LibraryState, NewCheckpoint, PageArgument, TASK_CHECKPOINT_ADDED, TASK_STARTED, TargetKind,
-    TaskEnding, TaskError, TaskFinishInput, TaskGroup, TaskInclude, TaskOutline,
-    TaskOutlineChapterState, TaskOutlineContent, TaskOutlineHeaderField, TaskOutlineInput,
-    TaskOutlineObject, TaskResultDraft, TaskResultInput, TaskReviewState, TaskState, TaskSummary,
-    add_checkpoint, agent_join_code, answer_request, ask_question, claim_task, finish_task,
-    plan_task, read_task, read_task_history, read_task_outline, rename_agent_memberships,
-    resolve_space,
+    LibraryState, NewCheckpoint, NewSpace, NewTask, PageArgument, TASK_CHECKPOINT_ADDED,
+    TASK_STARTED, TargetKind, TaskEnding, TaskError, TaskFinishInput, TaskGroup, TaskInclude,
+    TaskOutline, TaskOutlineChapterState, TaskOutlineContent, TaskOutlineHeaderField,
+    TaskOutlineInput, TaskOutlineObject, TaskResultDraft, TaskResultInput, TaskReviewState,
+    TaskState, TaskSummary, TaskTitle, add_checkpoint, agent_join_code, answer_request,
+    ask_question, claim_task, create_space_as_owner, create_task, finish_task, plan_task,
+    read_task, read_task_history, read_task_outline, rename_agent_memberships, resolve_space,
 };
 use sea_orm::sea_query::{Alias, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -778,4 +778,90 @@ fn clock_gates(now: SystemTime) -> Gates {
         hash_key: Some(lorebay_types::HashKey::from_hex(&"a".repeat(64)).unwrap()),
         ..Gates::default()
     }
+}
+
+#[tokio::test]
+async fn read_task_outline_refreshes_agent_open_count_across_spaces() {
+    with_postgres(check_cross_space_agent_open_count).await;
+    with_sqlite(async |fixture, _| check_cross_space_agent_open_count(fixture).await).await;
+}
+
+async fn check_cross_space_agent_open_count(fixture: &Fixture) {
+    fixture.space().await;
+    create_space_as_owner(
+        &fixture.state,
+        &fixture.person,
+        NewSpace::new("Side space".into(), Some("side".into())).unwrap(),
+    )
+    .await
+    .unwrap();
+    fixture.join_agent(&fixture.agent, "side").await;
+
+    let task_a = fixture.task("Space A task").await;
+    let task_b = fixture
+        .state
+        .run_write(async |write| {
+            let input = NewTask::builder()
+                .title(TaskTitle::try_from("Space B task".to_owned()).unwrap())
+                .build();
+            create_task(write, &fixture.agent, "side", input).await
+        })
+        .await
+        .unwrap();
+
+    ask_in_space(fixture, SPACE, &task_a, "Question 1").await;
+    for idx in 2..=5 {
+        ask_in_space(fixture, "side", &task_b, &format!("Question {idx}")).await;
+    }
+    let before = read(fixture, &fixture.state, &task_a, None, None).await;
+    assert_eq!(
+        before.header.as_ref().unwrap().waits[0]
+            .details
+            .agent_open_count,
+        None
+    );
+
+    ask_in_space(fixture, "side", &task_b, "Question 6").await;
+    wait_for_events(&fixture.database, 6, |event| {
+        event.kind == lorebay_core::REQUEST_CREATED.name
+    })
+    .await
+    .unwrap();
+    let delta = saved_outline(fixture, &fixture.state, &task_a, Some(&before.revision))
+        .await
+        .unwrap();
+    assert!(
+        delta
+            .header_fields
+            .as_ref()
+            .unwrap()
+            .contains(&TaskOutlineHeaderField::Requests),
+        "{:?}",
+        delta.header_fields
+    );
+    assert_eq!(
+        delta.header.unwrap().waits[0].details.agent_open_count,
+        Some(6)
+    );
+}
+
+async fn ask_in_space(fixture: &Fixture, space: &str, task: &CreatedTask, question: &str) {
+    fixture
+        .state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &fixture.agent,
+                space,
+                serde_json::from_value(json!({
+                    "to": fixture.person.person_id,
+                    "question": question,
+                    "task_id": task.task_id
+                }))
+                .unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
 }
