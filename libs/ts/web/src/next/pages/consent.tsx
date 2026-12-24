@@ -47,13 +47,8 @@ function safeTerms(
   return href ? { href, vendor } : undefined;
 }
 
-function consentTool(
-  { tool, data_terms }: SignInRequest,
-  request: Authorization | string,
-): ConsentTool {
-  const address =
-    typeof request === "string" ? tool.redirect_uri : request.redirect_uri;
-  const uri = address ? URL.parse(address) : null;
+function consentTool({ tool, data_terms }: SignInRequest): ConsentTool {
+  const uri = tool.redirect_uri ? URL.parse(tool.redirect_uri) : null;
   const local =
     uri &&
     (!["https:", "http:"].includes(uri.protocol) ||
@@ -156,7 +151,7 @@ async function consentPageContent({ token }: { token?: string }) {
   return (
     <ConsentClient
       request={prompt}
-      tool={consentTool(record, request)}
+      tool={consentTool(record)}
       namespaces={allowed.map((org) => ({
         id: org.slug,
         ...party(org.person_name ?? org.name),

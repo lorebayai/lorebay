@@ -232,17 +232,27 @@ function ToolWarning({ tool }: { tool: ConsentTool }) {
   );
 }
 
-function DocumentSource({ tool }: { tool: ConsentTool }) {
-  if (!tool.documentHost) return null;
-  const returns =
-    tool.returnsTo?.kind === "web"
-      ? words.signInReturnsTo(tool.returnsTo.domain)
-      : tool.returnsTo && words.signInReturnsHere;
+function SignInSource({
+  tool,
+  request,
+}: {
+  tool: ConsentTool;
+  request: ConsentRequest;
+}) {
+  const { documentHost, returnsTo } = tool;
+  if (!documentHost && !returnsTo) return null;
+  // Only a first connection is opened by the tool; a later one opens from a link, on any device.
+  const opened = request.kind === "connect";
+  const goes =
+    returnsTo?.kind === "web"
+      ? (opened ? words.signInReturnsTo : words.signInWentTo)(returnsTo.domain)
+      : returnsTo &&
+        (opened ? words.signInReturnsHere : words.signInWentToProgram);
   return (
     <FocusedPageLead
       variant="aside"
       className={styles.breakable}
-      lines={[words.detailsFrom(tool.documentHost), returns]}
+      lines={[documentHost && words.detailsFrom(documentHost), goes]}
     />
   );
 }
@@ -407,10 +417,6 @@ function Permissions({
   /** The posting question, under the three rows. */
   children?: ReactNode;
 }) {
-  const returns =
-    tool.returnsTo?.kind === "web"
-      ? tool.returnsTo.domain
-      : tool.returnsTo && words.computer;
   // A pick without script can't redraw the page, so CSS shows the checked answer's words.
   const byAnswer = (say: (shared: boolean) => ReactNode) =>
     native ? (
@@ -455,7 +461,6 @@ function Permissions({
           <FocusedPageFacts
             rows={[
               ...(person ? ([[words.actsFor, person]] as const) : []),
-              ...(returns ? ([[words.returnsTo, returns]] as const) : []),
               [words.worksIn, words.only(org)],
               [
                 words.posts,
@@ -608,7 +613,7 @@ function Prompt({
             disabled={busy || offline}
           />
         ))}
-      <DocumentSource tool={tool} />
+      <SignInSource tool={tool} request={request} />
       {offline && (
         <Notice variant="tinted" tone="warning" role="alert">
           {words.offline}
