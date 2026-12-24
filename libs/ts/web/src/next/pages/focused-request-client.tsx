@@ -216,7 +216,10 @@ export function FocusedRequestClient({
       <FailedRequestDrawer
         phone={phone}
         open={!leaving}
-        detail={failure.detail ?? requestUnavailable(t)}
+        detail={
+          failure.detail ??
+          t("web.requests.read.unavailable", { brand: t("brand") })
+        }
         back={back?.label}
         onClose={closeDrawer}
         onRetry={refresh}

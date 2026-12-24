@@ -20,8 +20,7 @@ The Overview on the Balanced template, filled with Crew launch's
 records as Elena, a space Owner, sees them. Counts and Edit layout
 stand above the template's widgets, each at its size: M two thirds of a
 row, S one third. The row of the question waiting on Elena opens it beside
-the Overview, where she answers it, with the chat hint under the choices
-when she has a chat for it.
+the Overview, where she answers it.
 Each widget's rows are shown in its own area: the
 [Goals widget](../../goals/widgets/wireframes.md#goals-widget),
 [Waiting on people](../../requests/waiting-on-people/wireframes.md#waiting-on-people-a-spaces-full-list),
@@ -44,7 +43,7 @@ form. Goals leads
 with health counts for the whole space and shows the one goal with the
 worst health. Waiting on people gives its counts. Its See all list has
 the question waiting on Elena, and the row opens it full screen, where she
-answers it, with the chat hint under the choices.
+answers it.
 
 ## A new space's Overview
 
