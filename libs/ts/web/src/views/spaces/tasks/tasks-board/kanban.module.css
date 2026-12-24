@@ -467,7 +467,7 @@
 
 .agentName {
   min-inline-size: 0;
-  overflow-wrap: normal;
+  overflow-wrap: break-word;
 }
 
 .pullNote {

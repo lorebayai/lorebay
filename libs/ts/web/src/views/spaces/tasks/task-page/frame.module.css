@@ -28,10 +28,11 @@
 }
 
 .name {
-  display: inline-flex;
-  gap: var(--space-3xs);
-  align-items: center;
-  max-inline-size: 100%;
+  overflow-wrap: break-word;
+}
+
+.tool {
+  margin-inline-start: var(--space-3xs);
 }
 
 .who {

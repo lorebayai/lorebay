@@ -74,15 +74,15 @@ export function Name({
   harness?: string;
 }) {
   if (!harness) return <>{label}</>;
-  const lastSpace = label.lastIndexOf(" ");
   return (
-    <>
-      {label.slice(0, lastSpace + 1)}
-      <span className={css.name}>
-        {label.slice(lastSpace + 1)}
+    <bdi className={css.name}>
+      {label}
+      <span className={css.tool}>
+        {/* A word joiner keeps the logo off a line of its own. */}
+        {"\u2060"}
         <HarnessLogo harness={harness} presentation="nested" />
       </span>
-    </>
+    </bdi>
   );
 }
 
