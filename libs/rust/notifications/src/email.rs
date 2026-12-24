@@ -284,11 +284,17 @@ mod filters {
 
     fn is_key(word: &str) -> bool {
         let word = word.trim_matches(|one: char| !one.is_ascii_alphanumeric());
-        word.split_once('-').is_some_and(|(kind, number)| {
-            kind.len() == 1
-                && kind.starts_with(|one: char| one.is_ascii_uppercase())
-                && !number.is_empty()
-                && number.chars().all(|one| one.is_ascii_digit())
-        })
+        let owner = word
+            .strip_suffix("'s")
+            .or_else(|| word.strip_suffix("\u{2019}s"));
+        owner
+            .unwrap_or(word)
+            .split_once('-')
+            .is_some_and(|(kind, number)| {
+                kind.len() == 1
+                    && kind.starts_with(|one: char| one.is_ascii_uppercase())
+                    && !number.is_empty()
+                    && number.chars().all(|one| one.is_ascii_digit())
+            })
     }
 }

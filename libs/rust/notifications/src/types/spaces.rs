@@ -137,13 +137,16 @@ impl TypeHandler for SpaceNotice {
                 let person = context
                     .name(fields.uuid(PERSON_ID))
                     .unwrap_or("A former member");
-                let goal = fields.0.get(GOAL_KEY)?.as_str()?;
+                let goal = fields.text(GOAL_KEY)?;
                 Some(RenderedText::sentence(
                     format!("{person} became a Viewer of {space}: {goal} passed to you"),
                     Action::button(context.space_page(space_id, "", format!("Open {space}"))),
                 ))
             }
-            Self::Changed if fields.0.contains_key(ROLE) => {
+            Self::Changed if fields.0.get(ROLE).is_some_and(|role| !role.is_null()) => {
+                if fields.text(ROLE) != Some("viewer") {
+                    return None;
+                }
                 let words = match actor {
                     Some(actor) => format!("You were made a Viewer of {space} by {actor}"),
                     None => format!("You were made a Viewer of {space}"),
@@ -165,14 +168,18 @@ impl TypeHandler for SpaceNotice {
     }
 }
 
+/// An ID and its current display name.
+pub(crate) type Named<'a> = (Uuid, &'a str);
+
 /// The space a row names and, where the row has one, the person who acted.
 pub(crate) fn addition<'a>(
     fields: &Fields,
     context: &'a RenderContext,
-) -> Option<(&'a str, Option<&'a str>)> {
-    let space = context.name(fields.uuid(SPACE_ID))?;
+) -> Option<(Named<'a>, Option<Named<'a>>)> {
+    let space = fields.uuid(SPACE_ID)?;
     let actor = fields.optional_uuid(ACTOR_PERSON_ID).flatten();
-    Some((space, context.name(actor)))
+    let actor = actor.and_then(|id| Some((id, context.name(Some(id))?)));
+    Some(((space, context.name(Some(space))?), actor))
 }
 
 /// One sentence for every space the reader was added to.

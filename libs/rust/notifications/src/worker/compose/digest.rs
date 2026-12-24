@@ -17,10 +17,11 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::zone::{short_date, zone_name};
 use crate::{
     Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker, DigestAsk,
-    DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
-    NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
-    NotificationSource, RenderContext, RenderedText, SPACES_ADDED, SPACES_REMOVED, TaskNames,
-    added_to, addition, delivered_result, format_email_quote, with_moment_facts,
+    DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields,
+    KNOWLEDGE_DECLINED, Link, NotificationCandidate, NotificationFacts, NotificationReadKind,
+    NotificationReader, NotificationSource, PROPOSAL_ID, RenderContext, RenderedText, SPACES_ADDED,
+    SPACES_REMOVED, TaskNames, added_to, addition, delivered_result, email_quote,
+    format_email_quote, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -238,11 +239,7 @@ impl DeliveryWorker {
             let context = RenderContext {
                 comment: digest_comment(facts),
                 space_paths: row_paths(&space_paths, &update, facts),
-                names: with_moment_facts(
-                    &update.row.type_key,
-                    facts.names.clone(),
-                    kept.get(&update.row.event_id),
-                ),
+                names: digest_names(&update, facts, kept.get(&update.row.event_id)),
                 task_names: TaskNames::Titles(task.map(|task| task.title.clone())),
                 ..gathering.context.clone()
             };
@@ -336,9 +333,21 @@ struct Gathering<'a> {
 /// The line that names every space the reader was added to.
 struct Additions {
     line: usize,
-    spaces: Vec<String>,
+    spaces: Vec<(Uuid, String)>,
     /// Who added them, where one person added them to all.
-    actor: Option<String>,
+    actor: Option<(Uuid, String)>,
+}
+
+impl Additions {
+    fn sentence(&self, tenant: Option<Uuid>, context: &RenderContext) -> RenderedText {
+        let spaces: Vec<_> = self.spaces.iter().map(|(_, name)| &**name).collect();
+        let by = self.actor.as_ref().map(|(_, name)| &**name);
+        let org = tenant.and_then(|tenant| {
+            context.namespace_page(tenant, format!("Open {}", context.name(Some(tenant))?))
+        });
+        let action = Action::button(org.or_else(|| context.home_link()));
+        RenderedText::sentence(added_to(&spaces, by), action)
+    }
 }
 
 impl Gathering<'_> {
@@ -359,20 +368,24 @@ impl Gathering<'_> {
             if line < INBOX_LINES {
                 self.additions = Some(Additions {
                     line,
-                    spaces: vec![space.into()],
-                    actor: actor.map(Into::into),
+                    spaces: vec![(space.0, space.1.into())],
+                    actor: actor.map(|(id, name)| (id, name.into())),
                 });
             }
             return self.list(text, occurred_at);
         };
         self.updates.total += 1;
         self.updates.listed += 1;
-        additions.spaces.push(space.into());
-        additions.actor = additions.actor.take().filter(|one| Some(&**one) == actor);
-        let spaces: Vec<_> = additions.spaces.iter().map(String::as_str).collect();
-        let words = added_to(&spaces, additions.actor.as_deref());
-        if let Some(line) = self.updates.lines.get_mut(additions.line) {
-            line.text = RenderedText::sentence(words, Action::button(context.home_link()));
+        // Added again after leaving within one digest, a space is still named once.
+        if additions.spaces.iter().all(|(id, _)| *id != space.0) {
+            additions.spaces.push((space.0, space.1.into()));
+        }
+        let actor = actor.map(|(id, _)| id);
+        additions.actor = additions.actor.take().filter(|one| Some(one.0) == actor);
+        if additions.spaces.len() > 1
+            && let Some(line) = self.updates.lines.get_mut(additions.line)
+        {
+            line.text = additions.sentence(update.row.tenant_id, context);
         }
     }
 
@@ -694,6 +707,24 @@ fn digest_comment(facts: &NotificationFacts) -> Option<Box<CommentNoticeFacts>> 
     let mut comment = facts.comment.clone()?;
     comment.quote = comment.quote.map(|quote| format_email_quote(&quote, 300));
     Some(comment)
+}
+
+/// A digest quotes why a proposal was declined on one line, cut like its other quotes.
+fn digest_names(
+    update: &StoredUpdate,
+    facts: &NotificationFacts,
+    kept: Option<&BTreeMap<Uuid, String>>,
+) -> BTreeMap<Uuid, String> {
+    let mut names = with_moment_facts(&update.row.type_key, facts.names.clone(), kept);
+    let declined = update.row.type_key == KNOWLEDGE_DECLINED;
+    let why = declined
+        .then(|| update.row.fields.get(PROPOSAL_ID)?.as_str()?.parse().ok())
+        .flatten()
+        .and_then(|id: Uuid| names.get_mut(&id));
+    if let Some(why) = why {
+        *why = email_quote(why).unwrap_or_default();
+    }
+    names
 }
 
 fn contribution_row(text: &RenderedText) -> DigestRow {

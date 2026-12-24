@@ -533,6 +533,8 @@ const CORE_KINDS: &[EventKind] = &[
 const LEFT: &str = "left";
 const PERSON: &str = "person";
 const ROLE: &str = "role";
+/// On a role change of a person who read as a Viewer before it, so they aren't told again.
+pub(crate) const ALREADY_VIEWER: &str = "already_viewer";
 
 /// The operation's name on its events and the kind it records; `None` where no contract names a kind.
 const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
@@ -1276,7 +1278,7 @@ async fn role_moment(
     }
     match read_role(transaction, &record.id.to_string(), &space_id.to_string()).await? {
         Some(SpaceRole::Owner) => member_moment(event, operation),
-        Some(SpaceRole::Viewer) => {
+        Some(SpaceRole::Viewer) if !event.metadata.contains_key(ALREADY_VIEWER) => {
             event.metadata.insert(ROLE.into(), Value::from("viewer"));
             member_moment(event, operation);
         }

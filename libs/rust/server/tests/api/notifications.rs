@@ -292,6 +292,73 @@ async fn proposal_decisions_tell_proposer_by_entry_title() -> Result<()> {
 }
 
 #[tokio::test]
+async fn inbox_lists_no_request_of_an_erased_proposal() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
+    cfg.users_file = Some(users);
+    let (serving, internal, auth) = serve_auth(users_file_builder(cfg)).await?;
+    let alice = browser_session(internal, "alice").await;
+    let bob = browser_session(internal, "bob").await;
+    propose_as_contributor(internal, (&alice, &bob), ["Shipping", "Refunds"]).await?;
+    let listed = "/v1/namespaces/team/spaces/team/knowledge/proposals";
+    let waiting = json_call(internal, ("GET", listed), &alice, Value::Null, 200).await;
+    let proposal = &waiting["items"][0]["proposals"][0];
+    let id = proposal["id"].as_str().context("no proposal ID")?;
+    let decline = json!({"hash":proposal["change"]["hash"],"text":"Needs sources"});
+    let decide = format!("{listed}/{id}/decline");
+    json_call(internal, ("POST", &decide), &alice, decline, 200).await;
+    let inbox = ("GET", "/v1/namespaces/team/inbox");
+    let update = wait_for(|| async {
+        let news = json_call(internal, inbox, &bob, Value::Null, 200).await;
+        let items = news["items"].as_array().cloned().unwrap_or_default();
+        let told = items.iter().find(|item| {
+            let text = item["text"].as_str().unwrap_or_default();
+            text.starts_with("alice declined your change")
+        });
+        Ok(told.and_then(|item| item["id"].as_str().map(|id| format!("{}/{id}", inbox.1))))
+    })
+    .await?;
+    let opened = json_call(internal, ("GET", &update), &bob, Value::Null, 200).await;
+    let request = opened["records"][0]["id"].as_str().context("no request")?;
+
+    erase_record(&auth, request.parse()?).await?;
+
+    let erased = json_call(internal, ("GET", &update), &bob, Value::Null, 200).await;
+    ensure!(erased["records"] == json!([]), "{erased}");
+    ensure!(
+        erased["text"] == "alice declined your change · Team",
+        "{erased}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+async fn erase_record(auth: &AuthState, id: Uuid) -> Result<()> {
+    let registry = ErasureRegistry::new(storage_purge_functions(), Vec::new())?;
+    let erasure = Erasure::builder()
+        .scope(Scope::builder().kind(ScopeKind::Record).id(id).build())
+        .tenant_id(None)
+        .space_id(None)
+        .cause(ErasureCause::Erasure)
+        .class(PurgeClass::Hour)
+        .build();
+    auth.database
+        .write(async |tx| {
+            erase(tx, &registry, &[erasure], &ErasureParts::new())
+                .await
+                .map_err(|error| DbErr::Custom(error.to_string()))
+        })
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Result<()> {
     let stub = MailStub::start().await?;
     let mut fixture = Fixture::new().await;

@@ -1054,7 +1054,10 @@ fn proposal_source(row: &event::Model) -> Option<ProposalSource> {
             request: json_uuid(&row.metadata, "request")?,
             entry: record,
         }),
-        "knowledge.out_of_date" => Some(ProposalSource::OutOfDate { entry: record }),
+        "knowledge.out_of_date" => Some(ProposalSource::OutOfDate {
+            request: json_uuid(&row.metadata, "proposal_request"),
+            entry: record,
+        }),
         "knowledge.declined" => Some(ProposalSource::Declined {
             request: record,
             decision: json_uuid(&row.metadata, "decision")?,

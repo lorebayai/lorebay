@@ -330,7 +330,7 @@ async fn tokens_stopped_reaches_recipient_who_caused_it() -> Result<()> {
 }
 
 #[tokio::test]
-async fn knowledge_out_of_date_writes_update_for_proposer() -> Result<()> {
+async fn knowledge_out_of_date_tells_proposer_of_their_agents_proposal() -> Result<()> {
     with_database(async |db| {
         let directory = directory();
         let mut event = moment(
@@ -367,7 +367,7 @@ async fn knowledge_out_of_date_writes_update_for_proposer() -> Result<()> {
         let text = render(&directory, &row, None).await?;
         assert_eq!(
             text.lines,
-            ["Your proposal on launch-notes needs redoing: another version landed first · Annual plans"]
+            ["Harbor's proposal on launch-notes needs redoing: another version landed first · Annual plans"]
         );
         assert_eq!(
             text.action.map(|action| action.sentence),

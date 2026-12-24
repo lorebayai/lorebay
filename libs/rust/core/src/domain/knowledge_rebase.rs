@@ -94,6 +94,7 @@ pub(super) async fn rebase_open_proposals(
         let newly_lost = stops_fitting.then_some(LostProposal {
             request_id: proposal.request_id,
             writer_id: proposal.requested_by,
+            agent_id: proposal.requester_agent_id,
         });
         if let Some(proposal) = rebased(proposal, before, &after) {
             // Each proposal has its own merged body and base.
@@ -110,6 +111,7 @@ pub(super) async fn rebase_open_proposals(
 struct LostProposal {
     request_id: Uuid,
     writer_id: Uuid,
+    agent_id: Option<Uuid>,
 }
 
 async fn record_out_of_date(
@@ -148,7 +150,7 @@ async fn record_out_of_date(
             .record(Some(record))
             .build();
         // `request` would file the event under the request's own history.
-        let metadata = BTreeMap::from([
+        let mut metadata = BTreeMap::from([
             (
                 "proposal_key".into(),
                 json!(format_key(KeyKind::Request, number)),
@@ -156,6 +158,7 @@ async fn record_out_of_date(
             ("proposal_request".into(), json!(item.request_id)),
             ("recipients".into(), told(caller, item.writer_id)),
         ]);
+        metadata.extend(item.agent_id.map(|agent| ("agent".into(), json!(agent))));
         write.record_kind_metadata(
             operation,
             KNOWLEDGE_OUT_OF_DATE,

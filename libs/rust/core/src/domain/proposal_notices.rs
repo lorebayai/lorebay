@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect};
 use uuid::Uuid;
@@ -16,7 +16,7 @@ use crate::entity::{space_knowledge as entry, space_knowledge_proposal as propos
 pub(super) enum ProposalSource {
     Approved { request: Uuid, entry: Uuid },
     Declined { request: Uuid, decision: Uuid },
-    OutOfDate { entry: Uuid },
+    OutOfDate { request: Option<Uuid>, entry: Uuid },
 }
 
 struct Entry {
@@ -27,43 +27,88 @@ struct Entry {
 
 /// What each proposal notice says, by event ID: its entry's title, under the entry's ID or the
 /// declining decision's, and under the request's ID why it was declined or the approved entry's path.
+/// A notice whose proposal, request or entry is erased, removed or deleted says nothing of it.
 pub(super) async fn load_proposal_words(
     connection: &impl ConnectionTrait,
     sources: &[(Uuid, ProposalSource)],
 ) -> Result<HashMap<Uuid, Vec<(Uuid, String)>>, DbErr> {
-    let declined = load_declined(connection, sources).await?;
+    let proposals = load_proposals(connection, sources).await?;
+    let mut entry_ids = BTreeSet::new();
     let mut ids = BTreeSet::new();
-    ids.extend(sources.iter().filter_map(|(_, source)| match source {
-        ProposalSource::Approved { entry, .. } | ProposalSource::OutOfDate { entry } => {
-            Some(*entry)
+    for (_, source) in sources {
+        ids.extend(source.request());
+        match *source {
+            ProposalSource::Approved { entry, .. } | ProposalSource::OutOfDate { entry, .. } => {
+                entry_ids.insert(entry);
+            }
+            ProposalSource::Declined { .. } => {}
         }
-        ProposalSource::Declined { .. } => None,
-    }));
-    ids.extend(declined.values().map(|row| row.knowledge_id));
-    ids.extend(declined.values().filter_map(|row| row.decline_duplicate_of));
-    let entries = load_entries(connection, &ids.into_iter().collect::<Vec<_>>()).await?;
+    }
+    for row in proposals.values().flatten() {
+        ids.insert(row.id);
+        entry_ids.insert(row.knowledge_id);
+        entry_ids.extend(row.decline_duplicate_of);
+    }
+    ids.extend(&entry_ids);
+    let gone = load_tombstoned(connection, &ids.into_iter().collect::<Vec<_>>()).await?;
+    entry_ids.retain(|id| !gone.contains(id));
+    let entries = load_entries(connection, &entry_ids.into_iter().collect::<Vec<_>>()).await?;
     let words = sources.iter().filter_map(|(event, source)| {
-        let words = match *source {
-            ProposalSource::Approved { request, entry } => {
+        let row = source.proposal(&proposals);
+        let mut ids = source.request().into_iter().chain(row.map(|row| row.id));
+        if ids.any(|id| gone.contains(&id)) {
+            return None;
+        }
+        Some((*event, source.words(row, &entries)?))
+    });
+    Ok(words.collect())
+}
+
+impl ProposalSource {
+    fn request(&self) -> Option<Uuid> {
+        match *self {
+            Self::Approved { request, .. } | Self::Declined { request, .. } => Some(request),
+            Self::OutOfDate { request, .. } => request,
+        }
+    }
+
+    /// The proposal the notice is about; an approved one's words hold none of its text.
+    fn proposal<'a>(
+        &self,
+        proposals: &'a HashMap<Uuid, Vec<proposal::Model>>,
+    ) -> Option<&'a proposal::Model> {
+        let mut rows = proposals.get(&self.request()?)?.iter();
+        match *self {
+            Self::Approved { .. } => None,
+            Self::Declined { decision, .. } => rows.find(|row| row.decision_id == Some(decision)),
+            Self::OutOfDate { entry, .. } => rows.find(|row| row.knowledge_id == entry),
+        }
+    }
+
+    fn words(
+        &self,
+        row: Option<&proposal::Model>,
+        entries: &HashMap<Uuid, Entry>,
+    ) -> Option<Vec<(Uuid, String)>> {
+        match *self {
+            Self::Approved { request, entry } => {
                 let found = entries.get(&entry)?;
                 let mut words = vec![(entry, found.title.clone())];
                 words.extend((!found.removed).then(|| (request, found.path.clone())));
-                words
+                Some(words)
             }
-            ProposalSource::OutOfDate { entry } => {
-                vec![(entry, entries.get(&entry)?.title.clone())]
+            Self::OutOfDate { entry, .. } => {
+                Some(vec![(entry, entries.get(&entry)?.title.clone())])
             }
-            ProposalSource::Declined { request, decision } => {
-                let row = declined.get(&decision)?;
+            Self::Declined { request, decision } => {
+                let row = row?;
                 let title = entries.get(&row.knowledge_id)?.title.clone();
                 let mut words = vec![(decision, title)];
-                words.extend(why(row, &entries).map(|why| (request, why)));
-                words
+                words.extend(why(row, entries).map(|why| (request, why)));
+                Some(words)
             }
-        };
-        Some((*event, words))
-    });
-    Ok(words.collect())
+        }
+    }
 }
 
 fn why(row: &proposal::Model, entries: &HashMap<Uuid, Entry>) -> Option<String> {
@@ -71,7 +116,10 @@ fn why(row: &proposal::Model, entries: &HashMap<Uuid, Entry>) -> Option<String> 
         .decline_reason
         .as_deref()
         .and_then(|code| DeclineReason::try_from(code).ok());
-    let duplicate = row.decline_duplicate_of.and_then(|id| entries.get(&id));
+    let duplicate = row
+        .decline_duplicate_of
+        .and_then(|id| entries.get(&id))
+        .filter(|entry| !entry.removed);
     format_decline_reason(
         reason,
         duplicate.map(|entry| entry.path.as_str()),
@@ -79,50 +127,55 @@ fn why(row: &proposal::Model, entries: &HashMap<Uuid, Entry>) -> Option<String> 
     )
 }
 
-/// The declined proposals by their decision ID, found through their requests' index.
-async fn load_declined(
+/// The proposals of the requests that the notices name, by request, found through its index.
+async fn load_proposals(
     connection: &impl ConnectionTrait,
     sources: &[(Uuid, ProposalSource)],
-) -> Result<HashMap<Uuid, proposal::Model>, DbErr> {
-    let (requests, decisions): (BTreeSet<_>, BTreeSet<_>) = sources
+) -> Result<HashMap<Uuid, Vec<proposal::Model>>, DbErr> {
+    let requests: BTreeSet<_> = sources
         .iter()
-        .filter_map(|(_, source)| match source {
-            ProposalSource::Declined { request, decision } => Some((*request, *decision)),
-            ProposalSource::Approved { .. } | ProposalSource::OutOfDate { .. } => None,
-        })
-        .unzip();
-    let mut declined = HashMap::new();
+        .filter(|(_, source)| !matches!(source, ProposalSource::Approved { .. }))
+        .filter_map(|(_, source)| source.request())
+        .collect();
+    let mut proposals: HashMap<_, Vec<_>> = HashMap::new();
     for batch in requests.into_iter().collect::<Vec<_>>().chunks(READ_BATCH) {
         let rows = proposal::Entity::find()
             .filter(proposal::Column::RequestId.is_in(batch.iter().copied()))
             .all(connection)
             .await?;
-        declined.extend(rows.into_iter().filter_map(|row| {
-            let decision = row.decision_id.filter(|id| decisions.contains(id))?;
-            Some((decision, row))
-        }));
+        for row in rows {
+            proposals.entry(row.request_id).or_default().push(row);
+        }
     }
-    Ok(declined)
+    Ok(proposals)
 }
 
-/// The entries' current titles, removed ones too; an erased entry has none.
-async fn load_entries(
+/// The records among these that an erasure, removal or deletion tombstone covers.
+async fn load_tombstoned(
     connection: &impl ConnectionTrait,
     ids: &[Uuid],
-) -> Result<HashMap<Uuid, Entry>, DbErr> {
-    let mut entries = HashMap::new();
+) -> Result<BTreeSet<Uuid>, DbErr> {
+    let mut gone = BTreeSet::new();
     for batch in ids.chunks(TOMBSTONE_BATCH) {
         let scopes: Vec<_> = batch
             .iter()
             .map(|&id| Scope::builder().kind(ScopeKind::Record).id(id).build())
             .collect();
-        let erased: BTreeSet<_> = covering_tombstones(connection, &scopes)
+        let rows = covering_tombstones(connection, &scopes)
             .await
-            .map_err(|error| DbErr::Custom(error.to_string()))?
-            .into_iter()
-            .filter(|row| row.cause == ErasureCause::Erasure)
-            .map(|row| row.scope.id)
-            .collect();
+            .map_err(|error| DbErr::Custom(error.to_string()))?;
+        gone.extend(rows.into_iter().map(|row| row.scope.id));
+    }
+    Ok(gone)
+}
+
+/// The entries' current titles, soft-removed ones too.
+async fn load_entries(
+    connection: &impl ConnectionTrait,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Entry>, DbErr> {
+    let mut entries = HashMap::new();
+    for batch in ids.chunks(READ_BATCH) {
         let rows = entry::Entity::find()
             .select_only()
             .columns([
@@ -137,7 +190,6 @@ async fn load_entries(
             .await?;
         entries.extend(
             rows.into_iter()
-                .filter(|(id, ..)| !erased.contains(id))
                 .map(|(id, path, display_name, deleted_at)| {
                     let title = display_name_or_derived(&path, display_name.as_deref());
                     let removed = deleted_at.is_some();

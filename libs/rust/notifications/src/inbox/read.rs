@@ -29,7 +29,7 @@ use super::{MarkWork, ReadState, mark_in};
 use crate::directory::RecipientDirectory;
 use crate::pipeline::BusPublish;
 use crate::repository::notification::{InboxBatchQuery, NotificationRows, StoredUpdate};
-use crate::types::{PROPOSAL_ID, PROPOSAL_KEY, TASKS_FINISHED, delivered_result};
+use crate::types::{PROPOSAL_ID, PROPOSAL_KEY, TASKS_FINISHED, delivered_result, names_proposal};
 use crate::{
     CommentNoticeFacts, CurrentNotification, Fields, KindGroup, NotificationCandidate,
     NotificationReadKind, NotificationReader, NotificationRefs, NotificationSource,
@@ -236,7 +236,11 @@ pub(crate) async fn show_inbox_update(
         &named,
     );
     let records = reader
-        .records(&resolved.update, &resolved.fields, resolved.comment)
+        .records(
+            &resolved.update,
+            &resolved.fields,
+            (&resolved.names, resolved.comment),
+        )
         .await?;
     let item = RenderedUpdate {
         fields: &resolved.fields,
@@ -1017,13 +1021,19 @@ impl<'a> InboxReader<'a> {
         &self,
         u: &StoredUpdate,
         fields: &Fields,
-        comment: Option<Box<CommentNoticeFacts>>,
+        (names, comment): (&BTreeMap<Uuid, String>, Option<Box<CommentNoticeFacts>>),
     ) -> Result<Vec<InboxRecordResponse>> {
         if let Some(comment) = comment {
             return Ok(comment.records.into_iter().map(record_response).collect());
         }
         let (mut records, mut seen) = (Vec::new(), HashSet::new());
-        if let Some(rec) = parse_refs(&u.row.object_refs).unwrap_or_default().record {
+        let proposal = fields.uuid(PROPOSAL_ID).zip(fields.text(PROPOSAL_KEY));
+        // A declined proposal's own record is its request, listed below.
+        let record = parse_refs(&u.row.object_refs)
+            .unwrap_or_default()
+            .record
+            .filter(|rec| proposal.is_none_or(|(request, _)| rec.id != request));
+        if let Some(rec) = record {
             let target = InboxRecordRef {
                 id: rec.id,
                 key: record_key(fields),
@@ -1036,8 +1046,8 @@ impl<'a> InboxReader<'a> {
                 records.push(record_response(fact));
             }
         }
-        // A proposal that is not the entry's next version opens as its request.
-        if let Some((id, key)) = fields.uuid(PROPOSAL_ID).zip(fields.text(PROPOSAL_KEY)) {
+        // A proposal that is not the entry's next version opens as its request, unless it is gone.
+        if let Some((id, key)) = proposal.filter(|_| names_proposal(fields, names)) {
             records.push(record_response(InboxRecordFact {
                 id: Some(id.to_string()),
                 key: key.to_owned(),

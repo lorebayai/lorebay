@@ -142,6 +142,9 @@ fn record_approval(
 ) {
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = entry.latest_version;
+    if let Some(record) = &mut refs.record {
+        record.key = Some(format_key(KeyKind::Knowledge, entry.number));
+    }
     let operation = WriteOperation::ApprovePersonRequest;
     let mut metadata = BTreeMap::from([
         ("decision".into(), json!(decision)),
@@ -289,6 +292,10 @@ fn name_proposer(
     caller: &Caller,
     (proposer, parent): (Uuid, &person_request::Model),
 ) {
+    // A reversal nobody proposed tells nobody.
+    if parent.reverses_decision.is_some() {
+        return;
+    }
     metadata.insert("recipients".into(), told(caller, proposer));
     if let Some(agent) = parent.requester_agent_id {
         metadata.insert("agent".into(), json!(agent));
