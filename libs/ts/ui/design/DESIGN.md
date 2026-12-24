@@ -958,8 +958,9 @@ here.
   ten seconds with an inline Undo before folding its row. A Goal suggestion
   uses the large text size, at least 16px and responsive to text enlargement.
 - **DatePicker.** Show a word or date above the deadline quick picks and a
-  Sunday-first month of monospace days. Ring today and fill the chosen day
-  with primary. Desktop commits on Enter, a quick pick, a day or No deadline.
+  month of monospace days that starts on the language's first weekday. Ring
+  today and fill the chosen day with primary. Desktop commits on Enter, a
+  quick pick, a day or No deadline.
   On a phone, use a staged sheet with the draft word above the quick picks,
   44px days and a full-width Done. For exports, put presets beside two months
   and show editable From and To fields above a continuous range band.
