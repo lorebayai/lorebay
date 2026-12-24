@@ -11,8 +11,9 @@ of Crew launch, the space she joined last, worst health first.
 Its heading opens the space's Goals list. While the setup card is
 incomplete, [Get started](../../../spaces/spaces/get-started/wireframes.md#get-started-1)
 sits above it. While a request waits, Waiting on you takes first place.
-In a Personal namespace with no space, the `homeEmpty` place sits below
-what Home shows there, where a server may add its own content.
+In a Personal namespace with no space and no Connect your AI card, the
+`homeEmpty` place sits below what Home shows there, where a server may add
+its own content.
 
 Story: Home, a first visit.
 

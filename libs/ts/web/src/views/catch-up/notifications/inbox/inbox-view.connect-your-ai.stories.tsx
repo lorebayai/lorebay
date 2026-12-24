@@ -37,6 +37,7 @@ type State =
   | "other-connected"
   | "invited"
   | "invited-connected"
+  | "invited-no-card"
   | "one-agent"
   | "several-agents";
 
@@ -186,7 +187,11 @@ function ConnectStory({
           <SlotPlaceholder name="inboxBanner" layout="block" />
         ) : undefined
       }
-      emptyCard={<Empty state={state} phone={phone} />}
+      emptyCard={
+        state === "invited-no-card" ? undefined : (
+          <Empty state={state} phone={phone} />
+        )
+      }
     />
   );
 }
@@ -200,14 +205,17 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-function scenario(name: string, state: State, phone = false): Story {
+function drawn(state: State, phone = false): Story {
   return {
-    name,
     args: { state, phone },
     globals: phone
       ? { viewport: { value: "phone", isRotated: false } }
       : undefined,
   };
+}
+
+function scenario(name: string, state: State, phone = false): Story {
+  return { name, ...drawn(state, phone) };
 }
 
 export const Card = scenario("Connect your AI", "card");
@@ -272,24 +280,31 @@ export const OtherConnectedPhone = scenario(
   "other-connected",
   true,
 );
-export const Invited = scenario(
-  "Connect your AI with an invitation waiting",
-  "invited",
-);
-export const InvitedPhone = scenario(
-  "Connect your AI with an invitation waiting on a phone",
-  "invited",
-  true,
-);
-export const InvitedConnected = scenario(
-  "Codex connected with an invitation waiting",
-  "invited-connected",
-);
-export const InvitedConnectedPhone = scenario(
-  "Codex connected with an invitation waiting on a phone",
-  "invited-connected",
-  true,
-);
+// Storybook's index reads a story's name only from a literal.
+export const Invited: Story = {
+  ...drawn("invited"),
+  name: "Connect your AI with an invitation waiting",
+};
+export const InvitedPhone: Story = {
+  ...drawn("invited", true),
+  name: "Connect your AI with an invitation waiting on a phone",
+};
+export const InvitedConnected: Story = {
+  ...drawn("invited-connected"),
+  name: "Codex connected with an invitation waiting",
+};
+export const InvitedConnectedPhone: Story = {
+  ...drawn("invited-connected", true),
+  name: "Codex connected with an invitation waiting on a phone",
+};
+export const InvitedNoCard: Story = {
+  ...drawn("invited-no-card"),
+  name: "Invitation waiting with no card",
+};
+export const InvitedNoCardPhone: Story = {
+  ...drawn("invited-no-card", true),
+  name: "Invitation waiting with no card on a phone",
+};
 export const OneAgent = scenario("One agent at work", "one-agent");
 export const OneAgentPhone = scenario(
   "One agent at work on a phone",

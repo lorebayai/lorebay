@@ -191,12 +191,18 @@ export const AskLongNamePhone: Story = {
   ...story("ask-long-name", true),
   name: "No space yet · Ask an owner with a long name · phone",
 };
-export const Invited: Story = story("invited");
+export const Invited: Story = {
+  ...story("invited"),
+  name: "Invitation waiting",
+};
 export const InvitedPhone: Story = {
   ...story("invited", true),
   name: "Invitation waiting on a phone",
 };
-export const InvitedPersonal: Story = story("invited-personal");
+export const InvitedPersonal: Story = {
+  ...story("invited-personal"),
+  name: "No space yet · Invitation waiting",
+};
 export const InvitedPersonalPhone: Story = {
   ...story("invited-personal", true),
   name: "No space yet · Invitation waiting on a phone",

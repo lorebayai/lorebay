@@ -123,9 +123,10 @@ Home is released, a person in no space gets it on
 shows with no filter set, nothing waiting and nothing resolved today, to
 someone who may write in a space or create one. A banner the server shows
 above the Inbox, such as an invitation, stands above the card, and the card's
-main button is secondary while it shows. In an organization the card's title
-names the organization. A server may put one line under the card, in its
-`inboxEmpty` place.
+main button is secondary while it shows. The Inbox then never says "Nothing is
+waiting on you": with no card or next step, nothing stands under the banner.
+In an organization the card's title names the organization. A server may put
+one line under the card, in its `inboxEmpty` place.
 
 The card offers Claude, Claude Code and Codex, with the rest under More. A
 choice opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
@@ -169,6 +170,8 @@ Stories in Storybook
 - Connect your AI with an invitation waiting on a phone
 - Codex connected with an invitation waiting
 - Codex connected with an invitation waiting on a phone
+- Invitation waiting with no card
+- Invitation waiting with no card on a phone
 - One agent at work
 - One agent at work on a phone
 - Several agents at work
