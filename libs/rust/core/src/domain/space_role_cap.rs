@@ -429,38 +429,18 @@ async fn preview_cap_goals(
     change: &CapChange,
 ) -> Result<BTreeMap<Uuid, Vec<PassingGoalPreview>>, SpaceRoleCapError> {
     let mut goals = BTreeMap::new();
-    for space in &change.spaces {
-        if !space.lowered() || space.roles.authorized() != SpaceRole::Viewer {
-            continue;
-        }
+    for space in change.spaces.iter().filter(|space| space.lowered()) {
         let space_id = space.member.space_id;
         let (promotions, _) = preview_owners(&space.successors, &change.people)?;
-        let owner = promoted_goal_taker(&change.roster, space_id, &promotions);
-        let passing = preview_passing_goals(write, tenant, space_id, (person, owner)).await?;
+        let lowered = PlannedRoster::Lowered {
+            to: space.roles.authorized(),
+            new_owners: &promotions,
+        };
+        let departing = (person, None);
+        let passing = preview_passing_goals(write, tenant, space_id, departing, lowered).await?;
         goals.insert(space_id, passing);
     }
     Ok(goals)
-}
-
-/// Names the new Owner the write's roster will list first; none where an Owner already remains.
-fn promoted_goal_taker(
-    roster: &[member::Model],
-    space: Uuid,
-    promotions: &[(Uuid, SpaceRole)],
-) -> Option<Uuid> {
-    let owners = || {
-        promotions
-            .iter()
-            .filter(|(_, role)| *role == SpaceRole::Owner)
-            .map(|(id, _)| *id)
-    };
-    // A new membership joins the roster last, and those added together sort by account.
-    roster
-        .iter()
-        .filter(|member| member.space_id == space)
-        .map(|member| member.account_id)
-        .find(|account| owners().any(|owner| owner == *account))
-        .or_else(|| owners().min())
 }
 
 type PreviewOwners = (Vec<(Uuid, SpaceRole)>, Vec<PreviewPerson>);

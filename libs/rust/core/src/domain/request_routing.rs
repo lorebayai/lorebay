@@ -565,7 +565,8 @@ pub(crate) async fn preview_departure_handoffs(
     Ok(counts)
 }
 
-fn apply_planned_roster(
+/// Turns one space's roster into the roster the planned change leaves.
+pub(crate) fn apply_planned_roster(
     roster: &mut Vec<member::Model>,
     departing: Uuid,
     change: PlannedRoster<'_>,
