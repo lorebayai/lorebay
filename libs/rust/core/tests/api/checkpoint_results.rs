@@ -211,63 +211,57 @@ fn assert_snapshot_a(snap_a: &CheckpointResult, first: &CheckpointAdded) {
 }
 
 fn assert_snapshot_b(snap_b: &CheckpointResult, first_id: &str, second: &CheckpointAdded) {
+    let second_id = second.checkpoint.id.as_str();
     assert_eq!(snap_b.result.headline.as_deref(), Some("Result B"));
     assert_eq!(
         deliverable_links(&snap_b.result.deliverables),
         vec!["https://example.com/one", "https://example.com/two"]
     );
-    assert_eq!(snap_b.result.decisions.len(), 2);
+    let decisions: Vec<_> = snap_b
+        .result
+        .decisions
+        .iter()
+        .map(|d| (d.choice.as_str(), d.checkpoint.as_deref()))
+        .collect();
     assert_eq!(
-        (
-            snap_b.result.decisions[0].choice.as_str(),
-            snap_b.result.decisions[0].checkpoint.as_deref(),
-        ),
-        ("Mid decision", Some(first_id))
+        decisions,
+        vec![
+            ("Mid decision", Some(first_id)),
+            ("Decision B", Some(second_id))
+        ]
     );
+    let verified: Vec<_> = snap_b
+        .result
+        .verified
+        .iter()
+        .map(|v| {
+            (
+                v.key.as_str(),
+                v.what.as_str(),
+                v.outcome,
+                v.checkpoint.as_deref(),
+            )
+        })
+        .collect();
     assert_eq!(
-        (
-            snap_b.result.decisions[1].choice.as_str(),
-            snap_b.result.decisions[1].checkpoint.as_deref(),
-        ),
-        ("Decision B", Some(second.checkpoint.id.as_str()))
+        verified,
+        vec![
+            ("V-1", "Check A", VerifiedAgentOutcome::Pass, Some(first_id)),
+            (
+                "V-2",
+                "Check B",
+                VerifiedAgentOutcome::NotRun,
+                Some(second_id)
+            ),
+        ]
     );
-    assert_eq!(snap_b.result.verified.len(), 2);
-    assert_eq!(
-        (
-            snap_b.result.verified[0].key.as_str(),
-            snap_b.result.verified[0].what.as_str(),
-            snap_b.result.verified[0].outcome,
-            snap_b.result.verified[0].checkpoint.as_deref(),
-        ),
-        ("V-1", "Check A", VerifiedAgentOutcome::Pass, Some(first_id))
-    );
-    assert_eq!(
-        (
-            snap_b.result.verified[1].key.as_str(),
-            snap_b.result.verified[1].what.as_str(),
-            snap_b.result.verified[1].outcome,
-            snap_b.result.verified[1].checkpoint.as_deref(),
-        ),
-        (
-            "V-2",
-            "Check B",
-            VerifiedAgentOutcome::NotRun,
-            Some(second.checkpoint.id.as_str()),
-        )
-    );
-    assert_eq!(snap_b.result.open.len(), 1);
-    assert_eq!(
-        (
-            snap_b.result.open[0].kind,
-            snap_b.result.open[0].text.as_str(),
-            snap_b.result.open[0].checkpoint.as_deref(),
-        ),
-        (
-            OpenNoteKind::Note,
-            "Open B",
-            Some(second.checkpoint.id.as_str()),
-        )
-    );
+    let open: Vec<_> = snap_b
+        .result
+        .open
+        .iter()
+        .map(|o| (o.kind, o.text.as_str(), o.checkpoint.as_deref()))
+        .collect();
+    assert_eq!(open, vec![(OpenNoteKind::Note, "Open B", Some(second_id))]);
     assert_eq!(snap_b.result.next.as_deref(), Some("Next B"));
     assert_eq!(
         snap_b.result.confidence,
