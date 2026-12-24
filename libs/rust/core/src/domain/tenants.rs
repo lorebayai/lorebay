@@ -78,7 +78,7 @@ impl TenantError {
             Self::Caller(error) => error.to_string().into(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::IdTaken => message!(messages, "tenant-id-taken"),
-            Self::Input(error) => error.to_string().into(),
+            Self::Input(error) => error.message(),
             Self::NotFound => message!(messages, "core-not-found-generic-short"),
             Self::PersonalNamespace { name } => {
                 message!(messages, "core-tenant-personal-namespace", name = text(name))

@@ -1,10 +1,11 @@
+use lorebay_messages::{Message, message};
 use lorebay_types::{
     CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, encode_keyset_cursor,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::Caller;
+use crate::{Caller, messages};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -24,12 +25,17 @@ pub const DEFAULT_PAGE_SIZE: u64 = 20;
 pub const MAX_PAGE_SIZE: u64 = 100;
 
 #[derive(Debug, thiserror::Error)]
-#[error("Invalid pagination parameter.")]
+#[error("{}", self.message().english())]
 pub struct PageSizeError;
 
 impl PageSizeError {
     pub const FIELD: &str = "page_size";
     pub const FIELD_CODE: &str = "invalid";
+
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        message!(messages, "core-request-invalid-page-size")
+    }
 }
 
 impl PageOptions {
