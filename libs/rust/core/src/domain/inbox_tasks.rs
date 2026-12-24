@@ -18,6 +18,8 @@ pub struct InboxTask {
     pub title: String,
     /// Done, and no review of its result waits on the reader.
     pub new_for_reader: bool,
+    /// A review of its result waits on the reader.
+    pub result_waits: bool,
 }
 
 /// What the Inbox reads of the records its updates keep by stored ID.
@@ -65,12 +67,13 @@ pub async fn inbox_records(
         .into_iter()
         .filter(|task| !gone.contains(&task.id))
         .map(|task| {
-            let new_for_reader =
-                task.state == TaskState::Done.as_str() && !waiting.contains(&task.id);
+            let result_waits = waiting.contains(&task.id);
+            let new_for_reader = task.state == TaskState::Done.as_str() && !result_waits;
             let read = InboxTask {
                 id: encode_task_id(task.random_id),
                 title: task.title,
                 new_for_reader,
+                result_waits,
             };
             (task.id, read)
         })
