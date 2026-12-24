@@ -1125,11 +1125,7 @@ fn build_review(
         ),
         &lookups.versions,
     );
-    let rights = if row.can_approve {
-        ApprovalRights::Approvable { rule_change }
-    } else {
-        ApprovalRights::DeclineOnly
-    };
+    let rights = approval_rights(row, child, entry, rule_change);
     let reverses = row.meta.reverses_decision;
     let parts = ReviewParts {
         title: resolved.title,
@@ -1142,6 +1138,21 @@ fn build_review(
         decisions: build_decisions(child, &hash, rights, lookups.held, reverses),
     };
     assemble_review(row, child, entry, parts)
+}
+
+// Approving a reversal that no longer fits is refused, and it never reads as out of date.
+fn approval_rights(
+    row: &ClassifiedRow,
+    child: &proposal::Model,
+    entry: &entry::Model,
+    rule_change: bool,
+) -> ApprovalRights {
+    let unfit_reversal = row.meta.reverses_decision.is_some() && proposal_outdated(child, entry);
+    if row.can_approve && !unfit_reversal {
+        ApprovalRights::Approvable { rule_change }
+    } else {
+        ApprovalRights::DeclineOnly
+    }
 }
 
 struct ReviewParts {
@@ -1175,7 +1186,7 @@ fn assemble_review(
         rationale: child.rationale.clone(),
         written_for: child.base_version,
         state: "open".to_owned(),
-        out_of_date: proposal_outdated(child, entry),
+        out_of_date: row.meta.reverses_decision.is_none() && proposal_outdated(child, entry),
         rule_change: parts.rule_change,
         viewed: row.can_approve && parts.delivered_whole,
         similar: None,

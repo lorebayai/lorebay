@@ -1069,7 +1069,9 @@ async fn take_back_restored_entry_after_later_edit(fixture: &Fixture) {
     assert_eq!(taken_back.request.details.status.as_str(), "pending");
     assert_eq!(proposal.action, lorebay_core::PersonRequestAction::Delete);
     assert_eq!(proposal.base_version, Some(3));
-    assert_eq!(proposal.outdated, Some(true));
+    assert_eq!(proposal.outdated, Some(false));
+    let offered = proposal.decisions.iter().map(|d| d.operation.as_str());
+    assert_eq!(offered.collect::<Vec<_>>(), ["dismiss_knowledge"]);
 }
 
 #[tokio::test]
