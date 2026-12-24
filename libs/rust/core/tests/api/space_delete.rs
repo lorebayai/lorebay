@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -293,7 +294,7 @@ async fn delete_space_rows_job_calls_free_bytes_per_batch() {
             ..Gates::default()
         });
         let mut stored = Vec::new();
-        const FILE_VERSIONS: usize = 252;
+        const FILE_VERSIONS: usize = (TEST_FILE_PURGE_STEP_ROWS as usize) * 2 + 1;
         for index in 0..FILE_VERSIONS {
             let size = if index == 0 || index + 1 == FILE_VERSIONS {
                 4
@@ -448,7 +449,7 @@ async fn seed_home(f: &Fixture, space: &str, live: &str) {
     insert_batch_overflow(f, (tenant, person), space).await;
 }
 
-// One more of each row naming the space than a purge batch takes.
+// One more of each row naming the space than two purge batches take.
 async fn insert_batch_overflow(f: &Fixture, (tenant, person): (Uuid, Uuid), space: Uuid) {
     let now = Utc::now().fixed_offset();
     let home = Query::select()
@@ -464,7 +465,7 @@ async fn insert_batch_overflow(f: &Fixture, (tenant, person): (Uuid, Uuid), spac
         .unwrap()
         .try_get("", "id")
         .unwrap();
-    let rows = (0..=1_000).flat_map(|at| {
+    let rows = (0..=(TEST_PURGE_BATCH_ROWS as i32) * 2).flat_map(|at| {
         let filtered = filtered_widget((tenant, home), at, json!([space.to_string()]), now);
         let mut added = filtered_widget((tenant, home), at, json!([]), now);
         added.retain(|(column, _)| *column != "filters");
@@ -686,11 +687,16 @@ async fn purge_in_two_runs(
         jobs(EventLog::new(vec![stop], EventWake::default())),
     )
     .await;
-    wait_for_events(&f.database, 250, |e| e.kind == FILE_BYTES_FREED.name)
-        .await
-        .unwrap();
+    wait_for_events(&f.database, TEST_FILE_PURGE_STEP_ROWS as usize, |e| {
+        e.kind == FILE_BYTES_FREED.name
+    })
+    .await
+    .unwrap();
     first.stop().await;
-    assert_eq!(storage_receipts(&f.database).await.len(), 250);
+    assert_eq!(
+        storage_receipts(&f.database).await.len(),
+        TEST_FILE_PURGE_STEP_ROWS as usize
+    );
     let content = download(store, live_file, None).await.unwrap();
     assert_eq!(bytes(content).await, b"live");
     defer_tenant_purge(f).await;
@@ -798,16 +804,22 @@ async fn wait_for_purges(f: &Fixture, tenant_deferred: bool) {
     );
 }
 
+const TEST_FILE_PURGE_STEP_ROWS: u32 = 2;
+const TEST_PURGE_BATCH_ROWS: u32 = 4;
+
 fn space_purge_registry(port: Arc<dyn Entitlements>, events: EventLog) -> ErasureRegistry {
+    let mut settings = lorebay_core::Settings::default();
+    settings.file_purge_step_rows = NonZeroU32::new(TEST_FILE_PURGE_STEP_ROWS).unwrap();
+    settings.purge_batch_rows = NonZeroU32::new(TEST_PURGE_BATCH_ROWS).unwrap();
     ErasureRegistry::new(
         [
             lorebay_storage::purge_functions(),
             lorebay_core::comment_purge_functions(),
             lorebay_core::pin_purge_functions(),
-            lorebay_core::home_purge_functions(),
+            lorebay_core::home_purge_functions(settings.purge_batch_rows),
             lorebay_core::space_layout_purge_functions(),
             lorebay_core::render_job_purge_functions(),
-            file_purge_functions(port.clone(), events),
+            file_purge_functions(port.clone(), events, &settings),
             lorebay_core::export_purge_functions(),
             lorebay_core::catch_up_purge_functions(),
             lorebay_core::record_deletion_purge_functions(port),

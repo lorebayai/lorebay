@@ -718,6 +718,10 @@ impl ServerBuilder {
             .get::<Arc<dyn Entitlements>>()
             .context("missing Entitlements")?;
         let events = self.parts.get::<EventLog>().context("missing EventLog")?;
+        let core = self
+            .parts
+            .get::<lorebay_core::Settings>()
+            .context("missing core Settings")?;
         let erasure = ErasureRegistry::new(
             [
                 purge_functions(),
@@ -725,11 +729,11 @@ impl ServerBuilder {
                 space_purge_functions(),
                 comment_purge_functions(),
                 pin_purge_functions(),
-                home_purge_functions(),
+                home_purge_functions(core.purge_batch_rows),
                 space_layout_purge_functions(),
                 render_job_purge_functions(),
                 preview_grant_purge_functions(),
-                file_purge_functions(entitlements.clone(), events),
+                file_purge_functions(entitlements.clone(), events, &core),
                 record_deletion_purge_functions(entitlements),
                 lorebay_core::space_rows_purge_functions(),
                 lorebay_auth::tenant_purge_functions(),
