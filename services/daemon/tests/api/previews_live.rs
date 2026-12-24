@@ -21,6 +21,7 @@ const SVG_BYTES: &[u8] =
     br##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#c00000"/></svg>"##;
 const CHROME_152_UA: &str = r#""Chromium";v="152", "Google Chrome";v="152", "Not;A,Brand";v="99""#;
 
+#[derive(Default)]
 struct HintCase {
     name: &'static str,
     ua: Vec<String>,
@@ -120,6 +121,16 @@ async fn live_page_refuses_other_paths_and_ended_access() {
     assert_eq!(remove.status(), StatusCode::OK);
     assert_ended_frame(&server, &bob, &frame_tok).await;
     add_viewer(&server, &person, "bob").await;
+    let case = HintCase::default();
+    let back = live_request(
+        &server,
+        Some(PREVIEW_BASE),
+        &frame_tok,
+        Some("iframe"),
+        &case,
+    )
+    .await;
+    assert_eq!(back.status(), StatusCode::OK);
     erase_version(&server, version).await;
     assert_ended_frame(&server, &bob, &frame_tok).await;
     server.stop().await;
