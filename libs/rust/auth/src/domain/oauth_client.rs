@@ -2,12 +2,13 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use lorebay_core::{VendorMark, VendorStrength, derive_vendor_mark};
 use lorebay_http::RateLimitReservation;
-use lorebay_types::{LimiterKey, UnixMillisError, hidden_chars, unix_millis};
+use lorebay_types::{
+    LimiterKey, UnixMillisError, hidden_chars, is_unseen, is_visible, unix_millis,
+};
 use sea_orm::{DbErr, Set};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
-use unicode_general_category::{GeneralCategory, get_general_category};
 use url::{Host, Url};
 
 use crate::AuthState;
@@ -177,36 +178,6 @@ pub(crate) fn valid_redirect_uri(value: &str) -> bool {
 // A person approves an app by its name, so it must show, and hide, reorder or split nothing.
 pub(crate) fn is_readable_name(name: &str) -> bool {
     hidden_chars(name).next().is_none()
-        && !name.chars().any(misleads)
+        && !name.chars().any(is_unseen)
         && name.chars().any(is_visible)
-}
-
-// Fillers that print as empty space but count as letters, marks or symbols.
-const BLANKS: [char; 6] = [
-    '\u{34f}', '\u{115f}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{ffa0}',
-];
-
-// What `hidden_chars` lets through in running text. It alone judges the two joiners.
-fn misleads(character: char) -> bool {
-    let unseen = matches!(
-        get_general_category(character),
-        GeneralCategory::Control
-            | GeneralCategory::Format
-            | GeneralCategory::LineSeparator
-            | GeneralCategory::ParagraphSeparator
-    );
-    BLANKS.contains(&character) || (unseen && !matches!(character, '\u{200c}' | '\u{200d}'))
-}
-
-fn is_visible(character: char) -> bool {
-    !character.is_whitespace()
-        && !matches!(
-            get_general_category(character),
-            GeneralCategory::EnclosingMark
-                | GeneralCategory::Format
-                | GeneralCategory::NonspacingMark
-                | GeneralCategory::PrivateUse
-                | GeneralCategory::SpacingMark
-                | GeneralCategory::Unassigned
-        )
 }
