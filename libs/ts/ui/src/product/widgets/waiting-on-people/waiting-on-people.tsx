@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Users } from "lucide-react";
 import { useState } from "react";
 import { BarSeries, barSeriesTable } from "../../../patterns/bar-series";
@@ -264,6 +265,7 @@ export function RequestAges({
   /** The longest wait, as its row prints it. */
   oldest: string;
 }) {
+  const t = useTranslations();
   if (!ages.length) return null;
   const counts = new Map<number, number>();
   for (const minutes of ages) {
@@ -289,7 +291,7 @@ export function RequestAges({
     <Figure
       name={name}
       takeaway={`The oldest has waited ${oldest}.`}
-      table={barSeriesTable(points, {
+      table={barSeriesTable(t, points, {
         caption: name,
         periodColumn: "Days waiting",
         valueColumn: "Open requests",
@@ -442,7 +444,7 @@ export function WaitingOnPeople({
       <div className={styles.body} data-size={size}>
         <div className={styles.summary}>
           {!phone && (
-            <p className={styles.lead}>
+            <p className={styles.lead} dir="auto">
               {number.format(total)} {total === 1 ? "waits" : "wait"} on people
               {space && ` in ${space.name}`}.
             </p>

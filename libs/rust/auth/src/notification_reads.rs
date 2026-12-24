@@ -268,6 +268,19 @@ pub async fn personal_namespaces_in(
     Ok(namespaces)
 }
 
+/// Reads which of the tenants are Personal namespaces.
+pub async fn personal_tenants_in(
+    connection: &impl ConnectionTrait,
+    tenant_ids: &[Uuid],
+) -> Result<HashSet<Uuid>, DbErr> {
+    let accounts = AccountRepository::builder().connection(connection).build();
+    let mut personal = HashSet::new();
+    for batch in unique_ids(tenant_ids).chunks(READ_BATCH) {
+        personal.extend(accounts.namespaces_among(batch).await?);
+    }
+    Ok(personal)
+}
+
 /// Reads explicit account state in one snapshot per batch, promoting duplicate lookups to verified addresses.
 pub async fn account_email_states_in(
     connection: &impl ConnectionTrait,

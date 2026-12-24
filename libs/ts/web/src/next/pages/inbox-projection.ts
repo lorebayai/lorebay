@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { DecisionReview } from "../../api/decision-review";
 
@@ -205,15 +206,16 @@ function isAgentJoin(row: InboxRequest) {
   );
 }
 
-function shownTitle(row: InboxRequest) {
+function shownTitle(t: Translate, row: InboxRequest) {
   if (row.target) return row.target.title;
-  if (isAgentJoin(row)) return agentJoinName(row);
+  if (isAgentJoin(row)) return agentJoinName(t, row);
   if (row.kind === "proposal")
-    return knowledgeProposalName({ ...row, target: null });
+    return knowledgeProposalName(t, { ...row, target: null });
   return undefined;
 }
 
 export function requestView(
+  t: Translate,
   row: InboxRequest,
   scope: InboxScope,
   now: number,
@@ -239,7 +241,7 @@ export function requestView(
             ? words.ask
             : "needs" in words
               ? words.needs
-              : (shownTitle(row) ?? "");
+              : (shownTitle(t, row) ?? "");
   const minutes = (now - Date.parse(row.asked_at)) / minute;
   const focusTarget = focus?.target;
   const space = row.space;
@@ -261,11 +263,11 @@ export function requestView(
   const askingPerson = row.asker.kind === "person";
   const target: Target =
     !row.target && row.kind !== "proposal" && !isAgentJoin(row)
-      ? spaceOnlyTarget(space?.id ?? "", row.asker.name ?? "", kind)
+      ? spaceOnlyTarget(t, space?.id ?? "", row.asker.name ?? "", kind)
       : {
           spaceId: space?.id ?? "",
           section,
-          title: shownTitle(row) ?? "",
+          title: shownTitle(t, row) ?? "",
           href,
           objectKey: row.target?.key ?? undefined,
         };
@@ -274,8 +276,11 @@ export function requestView(
     kind,
     asker: row.asker.name ?? "",
     askerSponsor: row.asker.kind === "agent" ? row.asker.sponsor : undefined,
+    askerId: row.asker.kind === "agent" ? row.asker.id : undefined,
+    askerHarness:
+      row.asker.kind === "agent" ? row.asker.vendor?.name : undefined,
     assignedTo: row.waits_on?.name ?? "",
-    age: ageText(Math.floor(minutes)),
+    age: ageText(t, Math.floor(minutes)),
     minutes,
     question,
     target,
@@ -315,6 +320,7 @@ export function requestView(
               : undefined,
     achievementChecks: "checks" in words ? words.checks : undefined,
     heldSpaceDetail: row.held_space_detail ?? undefined,
+    alreadyHolds: row.already_holds ?? undefined,
     requiresStepUp,
     stepUpScope: requiresStepUp ? { spaceId: row.space?.id } : undefined,
     stepUpHref: requiresStepUp ? focus.handoff : undefined,
@@ -341,6 +347,7 @@ export function resolutionOutcome(row: InboxRequest): Outcome | undefined {
 }
 
 export function questionReceiptTrail(
+  locale: string,
   row: InboxRequest,
   readAt: number,
   scope: InboxScope,
@@ -350,7 +357,8 @@ export function questionReceiptTrail(
 ): Receipt["trail"] {
   if (row.verb !== "answer" || !row.resolution) return;
   const clock = (at: string) =>
-    activityTime(readAt, (readAt - Date.parse(at)) / minute, timeZone).clock;
+    activityTime(locale, readAt, (readAt - Date.parse(at)) / minute, timeZone)
+      .clock;
   const answered = clock(row.resolution.resolved_at);
   if (row.asker.kind !== "agent") return { answered };
   const { picked_up_at, addressed } = row.receipts;
@@ -490,17 +498,18 @@ export function updateActivity(
 }
 
 export function activityTime(
+  locale: string,
   anchor: number,
   minutes: number,
   timeZone: string,
 ) {
   const date = new Date(anchor - minutes * minute);
-  const day = new Intl.DateTimeFormat("en-US", {
+  const day = new Intl.DateTimeFormat([locale, "en"], {
     month: "long",
     day: "numeric",
     timeZone,
   });
-  const clock = new Intl.DateTimeFormat("en-US", {
+  const clock = new Intl.DateTimeFormat([locale, "en"], {
     hour: "numeric",
     minute: "2-digit",
     timeZone,

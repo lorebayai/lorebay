@@ -192,6 +192,10 @@
   }
 }
 
+.actionSlot {
+  display: contents;
+}
+
 .form {
   display: grid;
   gap: var(--space-sm);
@@ -217,12 +221,6 @@
 }
 .notice {
   margin-block-end: var(--space-md);
-}
-
-@media (width >= 1280px) {
-  .page:not([data-space-phone]) {
-    padding-inline: var(--space-lg);
-  }
 }
 
 .agentRows {

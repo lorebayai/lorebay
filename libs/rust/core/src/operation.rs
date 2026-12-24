@@ -2,7 +2,7 @@ use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::take;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,11 +50,11 @@ use crate::{RequestKinds, ServerWords};
 
 use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
-    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, OperationWriteRecord, OrgRole,
-    PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError, SpaceError, SpaceRole, SpaceView,
-    StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind, VendorStrength, WriteAsk,
-    WriteOutcome, WriteSubject, append_write_events, lock_tenant_for_person_change,
-    lock_tenant_for_write, require_live_tenant,
+    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, Limit, LimitSubject,
+    OperationWriteRecord, OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError,
+    SpaceError, SpaceRole, SpaceView, StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind,
+    VendorStrength, WriteAsk, WriteOutcome, WriteSubject, append_write_events,
+    lock_tenant_for_person_change, lock_tenant_for_write, require_live_tenant,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -167,7 +167,7 @@ pub struct Caller {
     pub channel: Option<crate::ActorChannel>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder, Serialize, utoipa::ToSchema)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentIdentity {
     pub id: String,
@@ -428,12 +428,32 @@ pub const PINS_SURFACE: Surface = Surface("pins");
 pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
 pub const SEARCH_BY_NAME_SURFACE: Surface = Surface("search_by_name");
 pub const HOME_SURFACE: Surface = Surface("home");
+pub const OVERVIEW_SURFACE: Surface = Surface("overview");
+pub const FIGURES_SURFACE: Surface = Surface("figures");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
 
 // Searches that may run at once: SQLite serves every read and write on one connection.
 const SEARCH_SLOTS: usize = 2;
+
+/// The pages this server shows on which a person approves an Approval.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DecisionPages {
+    /// A request's own page, among its space's pages.
+    #[builder(default = true)]
+    pub space: bool,
+    /// The Inbox, with the request open.
+    #[builder(default = true)]
+    pub inbox: bool,
+}
+
+impl Default for DecisionPages {
+    fn default() -> Self {
+        Self::builder().build()
+    }
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -448,6 +468,14 @@ pub struct LibrarySettings {
     pub task_timers: crate::TaskTimers,
     #[builder(default = Duration::from_secs(14_400))]
     pub request_reminder: Duration,
+    #[builder(default = crate::Config::default().check_findings_shown)]
+    pub check_findings_shown: NonZeroU32,
+    #[builder(default = crate::Config::default().agent_activity_saved_every)]
+    pub agent_activity_saved_every: Duration,
+    #[builder(default = crate::Config::default().kept_slugs_max)]
+    pub kept_slugs_max: NonZeroU32,
+    #[builder(default = crate::Config::default().exports_at_once)]
+    pub exports_at_once: NonZeroUsize,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
@@ -456,11 +484,17 @@ pub struct LibrarySettings {
     pub widget_kinds: crate::WidgetKinds,
     #[builder(default = Released::builder().surfaces(HashSet::from([SHORT_LINKS_SURFACE])).build())]
     pub released: Released,
+    /// Where an Approval can be approved; with neither page, an ask for one is refused.
+    #[builder(default = DecisionPages::default())]
+    pub decision_pages: DecisionPages,
     pub public_url: String,
     pub web_base: String,
     pub mcp_path: String,
     pub server_name: String,
     pub server_version: String,
+    /// The git ref of the Lorebay repository that connect messages and steps install from.
+    #[builder(default = "main".into())]
+    pub source_ref: String,
     pub authorization_server: String,
 }
 
@@ -713,6 +747,7 @@ impl LibraryState {
                 space: None,
                 person_add: Some(origin),
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await
@@ -916,6 +951,7 @@ impl LibraryState {
             progress: WriteProgress::Empty,
             caller: None,
             caller_policy_asked: None,
+            setup_link_joiner: None,
             person_removal_allowed: None,
             tenant_deletion_allowed: None,
             task_operation: None,
@@ -933,6 +969,7 @@ impl LibraryState {
             unchanged_person: None,
             write_limit_charged: false,
             join_new_agent: false,
+            setup_link_tenant: None,
             archived_removal: None,
             pending_arrival_moves: BTreeMap::new(),
             pending_arrivals: Vec::new(),
@@ -1044,6 +1081,7 @@ impl LibraryState {
                     space: space.as_ref(),
                     person_add: None,
                     new_agent: false,
+                    host_kind: None,
                 };
                 self.allow_call(handle.transaction(), &call)
                     .await?
@@ -1149,6 +1187,7 @@ impl LibraryState {
             space: None,
             person_add: None,
             new_agent: false,
+            host_kind: None,
         };
         if allowed(self.caller_policy.allow(transaction, &call).await?).is_err() {
             return Ok(false);
@@ -1231,6 +1270,7 @@ impl LibraryState {
                 person_add: (operation == WriteOperation::AddPerson)
                     .then_some(PersonAddVia::Caller),
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await
@@ -1243,6 +1283,22 @@ impl LibraryState {
         ask: &WriteAsk<'_>,
     ) -> InterfaceResult<Preview> {
         self.entitlements.preview(&transaction.into(), ask).await
+    }
+
+    /// The limits binding `subject`, or `None` on a server that shows none.
+    pub(crate) async fn shown_limits(
+        &self,
+        transaction: &DatabaseTransaction,
+        subject: LimitSubject<'_>,
+    ) -> InterfaceResult<Option<Vec<Limit>>> {
+        if !self.entitlements.capabilities().limits_shown {
+            return Ok(None);
+        }
+        Ok(Some(
+            self.entitlements
+                .limits(&transaction.into(), subject)
+                .await?,
+        ))
     }
 
     /// Repeats Host policy within a read that already checked this caller's agent-space access.
@@ -1392,6 +1448,9 @@ pub struct Write<'a> {
     records: Vec<OperationWriteRecord>,
     caller: Option<Caller>,
     caller_policy_asked: Option<AskedCall>,
+    /// The person the caller policy approved to accept a setup link in this write.
+    // Boxed: every write future carries `Write`, and a second whole `Caller` overflows its stack.
+    setup_link_joiner: Option<Box<Caller>>,
     person_removal_allowed: Option<(Caller, String)>,
     tenant_deletion_allowed: Option<(Caller, String)>,
     task_operation: Option<WriteOperation>,
@@ -1403,6 +1462,8 @@ pub struct Write<'a> {
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
     pub(crate) join_new_agent: bool,
+    /// The tenant of the approval whose effect may give a setup link.
+    pub(crate) setup_link_tenant: Option<String>,
     /// The archived space a Host's removal may open while it runs.
     pub(crate) archived_removal: Option<Uuid>,
     pending_arrival_moves: BTreeMap<(Uuid, Uuid, Uuid), (Uuid, String)>,
@@ -1420,12 +1481,12 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
     if item.kind == "request" {
         return ArrivalRoute::Person;
     }
+    if let Some((sign_in, session)) = &item.captured_target {
+        return ArrivalRoute::Session(*sign_in, session.clone());
+    }
     // The planner plans the blocked task without holding it, so its next response must carry the notice.
     if item.kind == "upstream_canceled" {
         return ArrivalRoute::Agent;
-    }
-    if let Some((sign_in, session)) = &item.captured_target {
-        return ArrivalRoute::Session(*sign_in, session.clone());
     }
     let Some(task) = task else {
         return ArrivalRoute::Agent;
@@ -1484,7 +1545,7 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
     for mut row in moved {
         let target = row
             .agent_id
-            .zip(row.task_id)
+            .zip(moved_arrival_task(&row))
             .and_then(|(agent, task)| {
                 write
                     .pending_arrival_moves
@@ -1502,6 +1563,14 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
         flush_tenant_arrivals(&repo, tenant, moved, new, &tasks).await?;
     }
     Ok(())
+}
+
+fn moved_arrival_task(row: &agent_arrival::Model) -> Option<Uuid> {
+    if row.kind == "upstream_canceled" {
+        row.source_id
+    } else {
+        row.task_id
+    }
 }
 
 async fn flush_tenant_arrivals(
@@ -1603,8 +1672,13 @@ impl<'a> Write<'a> {
         caller: &Caller,
         origin: PersonAddVia,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        self.ask_policy(caller, WriteOperation::AddPerson, Some(origin))
-            .await
+        let asked = self
+            .ask_policy(caller, WriteOperation::AddPerson, Some(origin))
+            .await?;
+        self.setup_link_joiner = (asked.is_ok()
+            && matches!(origin, PersonAddVia::SetupLink { .. }))
+        .then(|| Box::new(caller.clone()));
+        Ok(asked)
     }
 
     async fn ask_policy(
@@ -1624,6 +1698,7 @@ impl<'a> Write<'a> {
             space: None,
             person_add,
             new_agent: false,
+            host_kind: None,
         };
         if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
             return Ok(Err(refused));
@@ -1738,20 +1813,14 @@ impl<'a> Write<'a> {
             space,
             person_add,
             new_agent: false,
+            host_kind: None,
         };
         if !(matches_asked || first)
             && let Err(refused) = self.state.allow_call(self.transaction, &call).await?
         {
             return Ok(Err(refused));
         }
-        let defer_allowance = matches!(
-            operation,
-            WriteOperation::AddMember
-                | WriteOperation::ChangeSpace
-                | WriteOperation::CreateSpace
-                | WriteOperation::DeleteSpace
-                | WriteOperation::RestoreSpace
-        ) || preapproved;
+        let defer_allowance = preapproved || defers_allowance(operation);
         let space_id = space.map(|space| space.id.as_str());
         if !defer_allowance
             && let Err(refused) = self
@@ -1784,9 +1853,6 @@ impl<'a> Write<'a> {
             .await??;
         self.allow_space_creation(&sponsor, visibility).await?;
         self.caller = Some(caller.clone());
-        if let Some(agent) = &caller.agent {
-            self.charge_agent_write(&agent.id, &agent.name).await??;
-        }
         Ok(())
     }
 
@@ -2137,6 +2203,17 @@ impl<'a> Write<'a> {
         Ok(())
     }
 
+    /// Begins a read's side write, naming its reader, with no policy or entitlement check.
+    pub(crate) fn begin_side_write(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+    ) -> InterfaceResult<()> {
+        self.begin(Some(caller))?;
+        self.current_operation = Some(operation);
+        Ok(())
+    }
+
     fn begin(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
         self.caller_policy_asked = None;
         self.person_removal_allowed = None;
@@ -2146,6 +2223,10 @@ impl<'a> Write<'a> {
         self.join_new_agent = false;
         self.current_operation = None;
         self.planned_space = None;
+        // A setup link's approval outlasts only the write's first operation.
+        if self.operations > 0 {
+            self.setup_link_joiner = None;
+        }
         let can_begin = !matches!(self.progress, WriteProgress::Pending);
         self.progress = WriteProgress::Pending;
         anyhow::ensure!(can_begin, "A write cannot start another library operation");
@@ -2176,6 +2257,29 @@ impl<'a> Write<'a> {
             .await
     }
 
+    /// Spends the setup link's approval, which serves one call.
+    pub(crate) fn take_setup_link_joiner(&mut self) -> InterfaceResult<Caller> {
+        self.setup_link_joiner
+            .take()
+            .map(|joiner| *joiner)
+            .context("A setup link's spaces need the caller policy's approval of that link")
+    }
+
+    /// Begins `AddMember` as the joiner, or turns the `AddPerson` that just added them into it.
+    pub(crate) fn begin_setup_link_spaces(&mut self, joiner: &Caller) -> InterfaceResult<()> {
+        if self.operations == 0 {
+            self.begin(Some(joiner))?;
+        } else {
+            anyhow::ensure!(
+                self.current_operation == Some(WriteOperation::AddPerson)
+                    && self.caller.as_ref() == Some(joiner),
+                "A setup link's spaces follow only the joiner's own `AddPerson`"
+            );
+        }
+        self.current_operation = Some(WriteOperation::AddMember);
+        Ok(())
+    }
+
     /// Begins a hand-off cancellation with caller attribution and no policy or entitlement check.
     pub fn begin_agent_join_cancel(&mut self, caller: &Caller) -> InterfaceResult<()> {
         self.begin(Some(caller))?;
@@ -2192,16 +2296,55 @@ impl<'a> Write<'a> {
     ) -> InterfaceResult<Allowance> {
         self.begin(Some(caller))?;
         self.current_operation = Some(WriteOperation::JoinSpace);
+        self.ask_join(caller, (space, None), (name, new_agent), pass)
+            .await
+    }
+
+    /// Asks the join policy for a space this write is about to create; a refusal or a hold ends it.
+    pub(crate) async fn ask_created_space_join(
+        &mut self,
+        caller: &Caller,
+        space: &TargetSpace,
+        agent: (&str, bool),
+    ) -> Result<(), SpaceError> {
+        let target = (space.id.as_str(), Some(space));
+        match self
+            .ask_join(caller, target, agent, JoinPass::First)
+            .await?
+        {
+            Allowance::Allowed => Ok(()),
+            Allowance::Refused(refusal) => Err(CallerError::Refused(refusal).into()),
+            Allowance::Hold(held) => Err(SpaceAccessError::AgentJoinWaiting {
+                detail: format!("Nothing was created. {}", held.line),
+            }
+            .into()),
+        }
+    }
+
+    async fn ask_join(
+        &mut self,
+        caller: &Caller,
+        (space, checked): (&str, Option<&TargetSpace>),
+        (name, new_agent): (&str, bool),
+        pass: JoinPass,
+    ) -> InterfaceResult<Allowance> {
         self.join_new_agent = new_agent;
         let target = CallTarget::AgentJoin { space, name };
-        let space = self.plan_space(caller, target).await?;
+        let planned = if let Some(checked) = checked {
+            self.planned_space = Some(Some(require_stored_id(&checked.id)?));
+            None
+        } else {
+            self.plan_space(caller, target).await?
+        };
+        let space = checked.or(planned.as_ref());
         let call = CallContext {
             caller,
             operation: CallOperation::Write(WriteOperation::JoinSpace),
             target,
-            space: space.as_ref(),
+            space,
             person_add: None,
             new_agent,
+            host_kind: None,
         };
         let allowance = self
             .state
@@ -2214,7 +2357,7 @@ impl<'a> Write<'a> {
                 .allow_write(
                     caller,
                     WriteOperation::JoinSpace,
-                    space.as_ref().map(|space| space.id.as_str()),
+                    space.map(|space| space.id.as_str()),
                     None,
                 )
                 .await?
@@ -2263,6 +2406,44 @@ impl<'a> Write<'a> {
                 caller.agent = Some(agent);
             }
         }
+    }
+
+    pub(crate) fn record_count(&self) -> usize {
+        self.records.len()
+    }
+
+    /// Adds `metadata` to every event of the records made after the first `from`.
+    pub(crate) fn add_record_metadata(
+        &mut self,
+        from: usize,
+        metadata: &BTreeMap<String, serde_json::Value>,
+    ) {
+        for record in self.records.iter_mut().skip(from) {
+            record.metadata.extend(metadata.clone());
+            for transition in &mut record.work_transitions {
+                transition.metadata.extend(metadata.clone());
+            }
+        }
+    }
+
+    /// Records a setup link a decision's effect gives, in that decision's operation, with no event.
+    pub fn record_given_setup_link(&mut self, tenant: &str, id: Uuid) -> InterfaceResult<()> {
+        self.check_gives_setup_link(tenant)?;
+        self.record(
+            WriteOperation::CreateSetupLink,
+            tenant,
+            vec![object_refs("setup_link", id, None)],
+        );
+        Ok(())
+    }
+
+    /// Refuses a setup link outside the approval of a kind that changes people, in its tenant.
+    pub fn check_gives_setup_link(&self, tenant: &str) -> InterfaceResult<()> {
+        anyhow::ensure!(
+            self.setup_link_tenant.as_deref() == Some(tenant),
+            "Only the approval of a kind that changes people gives a setup link, in its tenant"
+        );
+        Ok(())
     }
 
     /// Records callerless issuance as the transaction's only Core operation, with no event.
@@ -2794,6 +2975,7 @@ pub enum WriteOperation {
     AddCheckpoint,
     AddComment,
     AddExportContents,
+    AddFinding,
     AddHomeOpen,
     AddMember,
     AddPerson,
@@ -2819,6 +3001,7 @@ pub enum WriteOperation {
     ChangeLapsedClaims,
     ChangeMember,
     ChangeNotificationSettings,
+    ChangePassword,
     ChangePerson,
     ChangePersonGrants,
     ChangeProfile,
@@ -2826,7 +3009,9 @@ pub enum WriteOperation {
     ChangeSession,
     ChangeSpace,
     ChangeSpaceHold,
+    ChangeSpaceLayout,
     ChangeSpaceRoleCap,
+    ChangeSpaceTemplate,
     ChangeTask,
     ChangeTenant,
     ClaimTask,
@@ -2875,6 +3060,7 @@ pub enum WriteOperation {
     JoinSpaceAsOwner,
     LinkFile,
     MarkInboxRead,
+    MarkRequestOpened,
     MarkSeen,
     MarkUnusedAgentSignIn,
     MovePin,
@@ -2898,6 +3084,7 @@ pub enum WriteOperation {
     ReopenGoal,
     RestoreHomeLayout,
     RestoreSpace,
+    RestoreSpaceLayout,
     ReturnTask,
     ReviewTask,
     RevisePersonRequest,
@@ -3023,6 +3210,17 @@ fn allowed(allowance: Allowance) -> Result<(), CallerError> {
         Allowance::Hold(_) => Err(CallerError::AgentRequired),
         Allowance::Refused(refusal) => Err(CallerError::Refused(refusal)),
     }
+}
+
+fn defers_allowance(operation: WriteOperation) -> bool {
+    matches!(
+        operation,
+        WriteOperation::AddMember
+            | WriteOperation::ChangeSpace
+            | WriteOperation::CreateSpace
+            | WriteOperation::DeleteSpace
+            | WriteOperation::RestoreSpace
+    )
 }
 
 fn person_add_origin(

@@ -9,6 +9,8 @@ import {
   type ISODate,
 } from "@ui-sdk/core/date";
 
+import type { Translate } from "../../../messages";
+
 export const dateLocale = "en-US";
 const months = monthNames(dateLocale);
 const weekdayPrefixes = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -166,18 +168,40 @@ export interface DateRangeValue {
   preset?: DateRangePreset;
 }
 
-export function rangePresets(today: ISODate) {
-  return [
-    ["last-7-days", "Last 7 days", addDays(today, -6)],
-    ["last-30-days", "Last 30 days", addDays(today, -29)],
-    ["last-90-days", "Last 90 days", addDays(today, -89)],
-    ["this-month", "This month", startOfMonth(today)],
-    ["all-time", "All time", null],
-  ] as const;
+/** The first day of a preset range, or null for one with no lower bound. */
+export function rangeStart(preset: DateRangePreset, today: ISODate) {
+  switch (preset) {
+    case "last-7-days":
+      return addDays(today, -6);
+    case "last-30-days":
+      return addDays(today, -29);
+    case "last-90-days":
+      return addDays(today, -89);
+    case "this-month":
+      return startOfMonth(today);
+    case "all-time":
+      return null;
+  }
 }
 
-export function rangeLabel(range: DateRangeValue, today: ISODate) {
-  const preset = rangePresets(today).find(([key]) => key === range.preset);
+export function rangePresets(t: Translate, today: ISODate) {
+  return (
+    [
+      ["last-7-days", t("ui.primitives.dateRangePicker.last7Days")],
+      ["last-30-days", t("ui.primitives.dateRangePicker.last30Days")],
+      ["last-90-days", t("ui.primitives.dateRangePicker.last90Days")],
+      ["this-month", t("ui.primitives.dateRangePicker.thisMonth")],
+      ["all-time", t("ui.primitives.dateRangePicker.allTime")],
+    ] as const
+  ).map(([key, label]) => [key, label, rangeStart(key, today)] as const);
+}
+
+export function rangeLabel(
+  t: Translate,
+  range: DateRangeValue,
+  today: ISODate,
+) {
+  const preset = rangePresets(t, today).find(([key]) => key === range.preset);
   if (preset) return preset[1];
   const end = shortDate(range.to, today);
   return range.from

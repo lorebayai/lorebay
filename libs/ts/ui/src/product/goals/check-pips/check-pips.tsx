@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "../../../../messages";
 import {
   mergeProps,
   renderElement,
@@ -45,25 +47,39 @@ const stateIcons: Partial<Record<CheckPipState, typeof CircleCheck>> = {
   frozen: CircleCheck,
 };
 
-export function checkPipWords({ state, by, detail }: CheckPipItem): string {
+export function checkPipWords(
+  t: Translate,
+  { state, by, detail }: CheckPipItem,
+): string {
   switch (state) {
     case "passed": {
-      const firstName = by?.trim().split(/\s+/u)[0];
-      return firstName
-        ? `Passed · checked by ${firstName}`
-        : stateLabels.passed;
+      const name = by?.trim().split(/\s+/u)[0];
+      return name
+        ? t("ui.goals.checkPipWords.passedBy", { name })
+        : t("ui.goals.checkPipWords.passed");
     }
     case "says":
-      return by ? `Claimed pass · ${by} says it passes` : stateLabels.says;
+      return by
+        ? t("ui.goals.checkPipWords.claimedPassBy", { name: by })
+        : t("ui.goals.checkPipWords.claimedPass");
     case "failed":
-      return by ? `Failed · reported by ${by}` : stateLabels.failed;
+      return by
+        ? t("ui.goals.checkPipWords.failedBy", { name: by })
+        : t("ui.goals.checkPipWords.failed");
     case "proposed":
-      return "Proposed · not yet in the goal";
+      return t("ui.goals.checkPipWords.proposed");
     case "cleared":
-    case "frozen":
-      return detail ? `${stateLabels[state]} · ${detail}` : stateLabels[state];
+    case "frozen": {
+      const word =
+        state === "cleared"
+          ? t("ui.goals.checkPipWords.cleared")
+          : t("ui.goals.checkPipWords.frozen");
+      return detail
+        ? t("ui.goals.checkPipWords.detailed", { state: word, detail })
+        : word;
+    }
     case "unchecked":
-      return stateLabels.unchecked;
+      return t("ui.goals.checkPipWords.notChecked");
   }
 }
 
@@ -119,6 +135,7 @@ export function CheckPips({
   render,
   ...props
 }: CheckPipsProps) {
+  const t = useTranslations();
   const [announcement, setAnnouncement] = useState({ text: "", count: 0 });
   const passed = checks.filter((check) => check.state === "passed").length;
   const claims = checks.filter((check) => check.state === "says");
@@ -138,7 +155,7 @@ export function CheckPips({
                 : index >= (checks.length * 2) / 3
                   ? "end"
                   : "center";
-            const status = checkPipWords(check);
+            const status = checkPipWords(t, check);
             const accessibleName = `${check.key} ${check.text}: ${status}`;
             return (
               <Tooltip key={check.key} delay={0} closeOnPress={false}>
@@ -161,9 +178,11 @@ export function CheckPips({
             );
           })}
         </div>
-        <span className={styles.fraction}>{tally}</span>
+        <span className={styles.fraction}>
+          <bdi>{tally}</bdi>
+        </span>
       </div>
-      <p className={styles.words}>
+      <p className={styles.words} dir="auto">
         <strong>{tally}</strong> checked
         {claims.length > 0 &&
           ` · ${reporter} says ${String(claims.length)} more ${claims.length === 1 ? "passes" : "pass"}`}

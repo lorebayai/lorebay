@@ -57,7 +57,7 @@ function Heading({
 function Block({
   approval,
   presentation,
-  contextLabel = "Personal namespace",
+  contextLabel,
   details,
 }: Pick<
   OwnAgentApprovalViewProps,
@@ -66,7 +66,7 @@ function Block({
   const { asker } = approval;
   return (
     <div className={css.block}>
-      <p className={css.context}>{contextLabel}</p>
+      {contextLabel && <p className={css.context}>{contextLabel}</p>}
       <Heading approval={approval} presentation={presentation} />
       <p className={css.byline}>
         <AgentMark
@@ -76,7 +76,7 @@ function Block({
         />
         <span dir="auto">for {asker.sponsor}</span>
         <span>
-          · Approval · <LtrValue>{approval.age}</LtrValue> ·{" "}
+          · Approval · <bdi>{approval.age}</bdi> ·{" "}
           <LtrValue>{approval.requestKey}</LtrValue>
         </span>
       </p>
@@ -182,7 +182,7 @@ function DeclineDialog({
         </FieldLabel>
         <Textarea rows={3} value={reason} onValueChange={setReason} />
         <FieldDescription>
-          {approval.asker.name} gets your words.
+          <bdi>{approval.asker.name}</bdi> gets your words.
         </FieldDescription>
       </Field>
     </ActionDialog>

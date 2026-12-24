@@ -22,6 +22,7 @@ export function SpaceRecord({
   phone,
   openHref,
   showLooks,
+  showGoals,
   offline,
   canJoin,
   canRestore,
@@ -39,6 +40,7 @@ export function SpaceRecord({
   phone: boolean;
   openHref?: string;
   showLooks: boolean;
+  showGoals: boolean;
   offline: boolean;
   canJoin: boolean;
   canRestore: boolean;
@@ -128,7 +130,7 @@ export function SpaceRecord({
           {space.about && <p>{space.about}</p>}
           {openHref && space.joined && (
             <>
-              {(space.goalCount ?? space.goals.length) > 0 ? (
+              {showGoals && (space.goalCount ?? space.goals.length) > 0 ? (
                 <HealthFigure
                   goals={space.goals}
                   total={space.goalCount}

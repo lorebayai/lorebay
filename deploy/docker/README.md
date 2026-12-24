@@ -84,7 +84,7 @@ All supplied paths are absolute; every bind refuses a missing source.
 | Env key | Value |
 | --- | --- |
 | `HASH_KEY`, `PREVIEWS_GRANT_KEY` | Required 64 lowercase hex characters each: generate once with `openssl rand -hex 32`, share across processes and keep with backups |
-| `ORG_SLUG`, `ORG_NAME` | Org slug and name; default `team` and `Team` |
+| `ORG_SLUG`, `ORG_NAME` | Org slug and name; default `team` and `Our organization` |
 | `ACTIONS_KEY` | Web process's Server Actions key; generate with `openssl rand -base64 32` |
 | `DOMAIN` | Public DNS name without scheme or port; also nginx's server name |
 | `DATA_DIRECTORY` | Existing private local directory, writable by UID 65532 |

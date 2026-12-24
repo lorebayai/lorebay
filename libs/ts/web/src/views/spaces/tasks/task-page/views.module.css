@@ -420,6 +420,12 @@
 
 .delivered {
   min-inline-size: 0;
+  padding-block-start: var(--space-sm);
+}
+
+/* The words start at the title's edge, not in a centered column. */
+.delivered .markdownWrap > [data-variant="reading"] {
+  margin-inline: 0;
 }
 
 .markdownWrap {

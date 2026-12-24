@@ -97,7 +97,10 @@ pub async fn add_request_reminders(
         }
         Err(error) => return Err(error.into()),
     }
-    let eligible = row.status == "pending" && row.reminded_at.is_none() && row.waits_on.is_some();
+    let eligible = row.status == "pending"
+        && row.reminded_at.is_none()
+        && row.waits_on.is_some()
+        && row.opened_by != row.waits_on;
     let db_now = write.pick_now().await?;
     let pending = repo.pending_ids_at(&[id], db_now).await?;
     if !eligible

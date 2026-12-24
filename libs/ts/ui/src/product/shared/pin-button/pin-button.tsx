@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "../../../../messages";
 import { Archive, Check, Copy, Ellipsis, Pin } from "lucide-react";
 import {
   useId,
@@ -119,13 +121,13 @@ export interface RecordPinControls {
 export type PinIconButtonProps = RecordPinControls &
   Pick<MenuProps, "open" | "defaultOpen" | "onOpenChange">;
 
-function pinnedWords(targets: readonly PinTarget[]) {
+function pinnedWords(t: Translate, targets: readonly PinTarget[]) {
   const places = new Map<string | undefined, string[]>([[undefined, []]]);
   for (const { label, pinned, pinnedBy } of targets)
     if (pinned) places.set(pinnedBy, [...(places.get(pinnedBy) ?? []), label]);
   return Array.from(places)
     .filter(([, names]) => names.length > 0)
-    .map(([by, names]) => `to ${joinNames(names)}${by ? ` by ${by}` : ""}`)
+    .map(([by, names]) => `to ${joinNames(t, names)}${by ? ` by ${by}` : ""}`)
     .join(", and ");
 }
 
@@ -221,9 +223,10 @@ export function PinIconButton({
   onTargetChange,
   ...openProps
 }: PinIconButtonProps) {
+  const t = useTranslations();
   const trigger = useRef<HTMLButtonElement>(null);
   const changeTarget = useTargetChange(onTargetChange, trigger);
-  const words = pinnedWords(targets);
+  const words = pinnedWords(t, targets);
   const tip = words ? `Pinned ${words}` : "Pin";
   const name = words ? `Pinned ${objectName} ${words}` : `Pin ${objectName}`;
 

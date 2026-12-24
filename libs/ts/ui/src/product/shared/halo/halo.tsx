@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "../../../../messages";
 import {
   mergeProps,
   renderElement,
@@ -30,11 +32,11 @@ export type HaloProps = Omit<PartProps<"div">, "children"> & {
   onSeen?: (ids: readonly string[]) => void;
 };
 
-function describeChange(change: HaloChange) {
+function describeChange(t: Translate, change: HaloChange) {
   const summary =
     "status" in change
       ? [
-          resolveStatusLabel(change.status)?.label,
+          resolveStatusLabel(t, change.status)?.label,
           `was ${change.previousStatus}`,
         ]
           .filter(Boolean)
@@ -72,6 +74,7 @@ export function Halo({
   render,
   ...props
 }: HaloProps) {
+  const t = useTranslations();
   const id = useId();
   const more = useRef<HTMLButtonElement>(null);
   const seen = useRef<ReadonlySet<string>>(new Set());
@@ -159,7 +162,7 @@ export function Halo({
           </div>
         )}
         <span id={`${id}-changes`} hidden>
-          {description.map(describeChange).join(" ")}
+          {description.map((change) => describeChange(t, change)).join(" ")}
         </span>
       </>
     ),

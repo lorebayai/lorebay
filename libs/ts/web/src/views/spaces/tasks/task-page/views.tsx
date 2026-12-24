@@ -1,3 +1,4 @@
+import { useLocale, useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   ChapterSpine,
@@ -485,6 +486,8 @@ function Drafts({
   items: readonly Draft[];
   navigate: (href: string) => void;
 }) {
+  const t = useTranslations();
+  const locale = useLocale();
   const headingId = useId();
   return (
     <section className={css.drafts} aria-labelledby={headingId}>
@@ -512,13 +515,15 @@ function Drafts({
                     kind={
                       kind && host ? (
                         <>
-                          {fileKindName(kind)} · <HostText host={host} />
+                          {fileKindName(t, kind)} · <HostText host={host} />
                         </>
                       ) : (
-                        kind && fileKindName(kind)
+                        kind && fileKindName(t, kind)
                       )
                     }
-                    size={size === undefined ? undefined : sizeText(size)}
+                    size={
+                      size === undefined ? undefined : sizeText(locale, size)
+                    }
                     unscanned={unscanned}
                     href={href ?? url}
                     target={url ? "_blank" : undefined}
@@ -847,7 +852,7 @@ function ReportedReason({
   if (!actor)
     return (
       <div className={css.sentence}>
-        <p>{words}</p>
+        <p dir="auto">{words}</p>
       </div>
     );
   return (

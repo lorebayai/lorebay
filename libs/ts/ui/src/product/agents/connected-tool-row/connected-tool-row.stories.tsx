@@ -75,17 +75,17 @@ const sharedTool = {
   shared: {
     label: "shared with Tide",
     description:
-      "Harbor and Tide share this Claude Code connection. Harbor also has Claude app.",
+      "Harbor and Tide share this Claude Code connection. Harbor also has Claude.",
     agents: [
-      { ...harborMark, consequence: "still has Claude app" },
+      { ...harborMark, consequence: "still has Claude" },
       { ...tideMark, consequence: "no other tool" },
     ],
     consequences:
-      "Tide can't reach Rowanfield until you reconnect in Claude Code. Harbor stays connected through Claude app.",
+      "Tide can't reach Rowanfield until you reconnect in Claude Code. Harbor stays connected through Claude.",
   },
 } satisfies ConnectedToolRowProps;
 const retainedTool = {
-  name: "Claude app",
+  name: "Claude",
   since: "Sep 12",
   lastUsed: "used 4 min ago",
   lastUsedDetail: "4 min ago",
@@ -253,10 +253,10 @@ function AgentRows({
                 ...sharedTool.shared,
                 label: "shared with Tide and 40 more",
                 description:
-                  "Harbor, Tide and 40 more agents share this Claude Code connection. Harbor also has Claude app.",
+                  "Harbor, Tide and 40 more agents share this Claude Code connection. Harbor also has Claude.",
                 more: 40,
                 consequences:
-                  "Tide and 40 more agents can't reach Rowanfield until you reconnect in Claude Code. Harbor stays connected through Claude app.",
+                  "Tide and 40 more agents can't reach Rowanfield until you reconnect in Claude Code. Harbor stays connected through Claude.",
               },
             }
           : sharedTool,
@@ -274,7 +274,7 @@ function AgentRows({
       toaster(
         phone
           ? `Disconnected ${name}.`
-          : `Disconnected ${name}. ${worst ? "Tide and 40 more agents can't reach Rowanfield." : "Tide can't reach Rowanfield."} Harbor still has Claude app.`,
+          : `Disconnected ${name}. ${worst ? "Tide and 40 more agents can't reach Rowanfield." : "Tide can't reach Rowanfield."} Harbor still has Claude.`,
       );
       return;
     }
@@ -409,7 +409,7 @@ export const ByTool: Story = {
           />
           <ConnectedToolRow
             variant="by-tool"
-            name="Claude app"
+            name="Claude"
             owner={{ ...elena, shortName: world.me.first }}
             summary="since Sep 12"
             agents={[]}

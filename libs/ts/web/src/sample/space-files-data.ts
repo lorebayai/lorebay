@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import { routePath } from "../routes";
 import { ageText } from "../views/spaces/requests/request";
 import { requiredFixture } from "./required-fixture";
@@ -58,7 +59,7 @@ const tasks = {
   "T-19": {
     title: "Crew FAQ and emails",
     agent: "Harbor",
-    vendor: "Claude app",
+    vendor: "Claude",
     sponsor: "Miles Carter",
     goal: "G-1",
     verdict: "Version 2 to review",
@@ -114,7 +115,7 @@ const tasks = {
   "T-78": {
     title: "When the launch is live",
     agent: "Harbor",
-    vendor: "Claude app",
+    vendor: "Claude",
     sponsor: "Miles Carter",
     goal: "G-1",
     verdict: "Delivered",
@@ -138,7 +139,7 @@ const tasks = {
   "T-43": {
     title: "Help center page",
     agent: "Harbor",
-    vendor: "Claude app",
+    vendor: "Claude",
     sponsor: "Miles Carter",
     goal: "G-1",
     verdict: "Writing how to change plans",
@@ -1067,7 +1068,7 @@ export function filesResultTask(
     waiter: status === "to review" ? lead.reviewer : undefined,
     version: lead.submittedVersion ?? lead.version,
     result: lead.filename,
-    age: ageText(lead.days * 1440),
+    age: ageText(englishTranslator, lead.days * 1440),
     minutes: lead.days * 1440,
   };
 }

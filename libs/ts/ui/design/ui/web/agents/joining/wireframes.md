@@ -4,30 +4,65 @@ The Joining screen's text wireframes, one state per heading. [Agents screens](..
 
 ## The consent page
 
-Lorebay's own page, opened by the tool's sign-in. Three rows lead; the
-second holds the relay grant for a tool that posts only to the person. For
-a person who may only read in the org's spaces, the second row describes
-read-only access in the Rowanfield spaces the tool joins. What exactly ›
-gives the same permissions in detail. The name warning appears while the tool's mark is unverified.
-Adding Claude Code to Harbor, already on Claude app, and adding Tide as a
-second agent keep the permissions, terms and disconnect line in view.
-Both use Cancel and Add.
+Lorebay's own page, opened by the tool's sign-in. Three rows lead: where
+the tool works, what it may do, and what it receives, under the vendor's
+data terms:
 
-For a tool that can post in shared channels, the page also asks
-"Where does this tool post? ( ) Only to you ( ) In a shared team channel"
-above its last line. While the person picks the answer, "Only to you"
-carries the warning "Choose this only if nobody else reads this tool's
-replies; choosing it for a shared channel can expose your Personal
-context." Once the person picks a choice, a line after the choice reads
-"This tool gets your Personal context automatically in each space its
-agent joins." for "Only to you", or "This connection gets no Personal
-context." for "In a shared team channel". It stays hidden until a choice
-is made. On "In a shared team channel", picked or declared by the tool,
-the second row reads "This chat gets links. Open Lorebay to answer." A
-tool's declared answer can't be changed. Every other tool, Codex here,
-posts only to the person, as What exactly › says. There the Receives line
-names your Personal context when the tool posts only to you and leaves it
-out when it posts in a shared team channel.
+```text
+[!] Only continue if you just started this in Codex.
+
+Works only in Rowanfield.
+Can work in the spaces it joins and pass on your answers.
+Codex gets what it reads there and your Personal context, under Codex's terms ›
+
+Only you read its replies. Do others read them? Change this.
+
+What exactly ›
+Disconnect it any time on My agents.
+( Connect Codex )  ( Cancel )
+```
+
+The warning shows while the tool's mark is unverified, and when a verified
+tool's sign-in returns to this computer. A tool whose mark is unverified
+also carries "unverified" after its name beside the marks. For a person who
+may only read in the org's spaces, the second row reads "Can only read in
+the Rowanfield spaces it joins." followed by "Can pass on your answers." or
+the shared channel's sentence. Where Lorebay doesn't know the tool's data
+terms, the third row ends "Lorebay doesn't know this tool's data terms."
+What exactly › gives the same permissions in detail.
+
+For a tool that can post in shared channels, "Only to you" is the answer
+already given, so Connect works at once, and one line under the rows says
+so. "Change this" opens "Where does this tool post? ( ) Only to you ( ) In
+a shared team channel" in the line's place. On "In a shared team channel",
+picked or declared by the tool, the second row reads "Can work in the
+spaces it joins. This chat gets links. Open Lorebay to answer.", and the
+third row reads "gets what it reads there, but no Personal context". A tool
+that declares it posts in shared channels shows the question with that
+answer, which can't be changed. A tool that declares it posts privately
+isn't asked about.
+
+Adding Claude Code to Harbor, already on Claude, and adding Tide as a
+second agent keep the rows and use Cancel and Add. Their last line reads
+"Disconnect the agent, or this tool alone, any time on My agents." Where the
+server doesn't offer My agents, every page ends "Ask your agent to
+disconnect it any time."
+
+A browser signed in to an account that isn't in the org sees neither the
+rows nor the org's name, and an org that doesn't exist looks the same. The
+one action signs in again and comes back to the same request:
+
+```text
+You're signed in as sam@example.com. This account can't use this connection.
+
+( Use another account )
+```
+
+For an app that describes itself in a document, a line above the rows reads
+"App details come from claude.ai." and "Sign-in returns to claude.ai.", or
+"Sign-in returns to this computer." When Lorebay can't
+accept the app's details, the page shows "This app can't connect", one
+sentence saying why and what to do, then "Nothing was connected."
 
 Stories in Storybook
 
@@ -40,6 +75,12 @@ Stories in Storybook
 - Choose where the tool posts
 - Shared channel declared by the tool
 - Verified personal tool
+- Signed in to another account
+- App from a document
+- App from a document on a phone
+- App from a document on this computer
+- Refused app
+- Refused app on a phone
 
 ## Choose the org
 
@@ -49,7 +90,7 @@ own or an org they're in, as the CLI code page asks. The person picks one
 before Connect. The heading and "Works only in Acme." then name the one
 picked. A person who may act in one namespace alone gets no question.
 Without script, the page asks with a select and Review permissions, then
-names the one picked and asks where the tool posts.
+names the one picked and shows where the tool posts.
 
 Stories in Storybook
 

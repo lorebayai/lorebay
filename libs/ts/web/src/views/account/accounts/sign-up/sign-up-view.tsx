@@ -18,6 +18,7 @@ import {
   AccountProviders,
   AccountTextField,
   holdForChallenge,
+  isChecking,
   providerRefusalNotice,
   UsernameSuggestion,
   type AccountBusy,
@@ -47,6 +48,8 @@ export type SignUpViewProps = {
   signUp: "open" | "invite_only" | "allowlist" | "closed";
   setupLink?: { addressFor?: string; namesAddress?: boolean; org?: string };
   passwordRule?: string;
+  /** Asks for the address alone, where the account is named when the address is confirmed. */
+  emailOnly?: boolean;
   initialDraft?: Partial<SignUpDraft>;
   errors?: Partial<SignUpDraft>;
   refusal?: ProviderRefusal;
@@ -96,6 +99,7 @@ export function SignUpView({
   signUp,
   setupLink,
   passwordRule,
+  emailOnly = false,
   initialDraft,
   errors,
   refusal,
@@ -153,9 +157,10 @@ export function SignUpView({
   const closed =
     signUp === "closed" || (signUp === "invite_only" && !setupLink);
   const cannotSubmit = offline || busy !== undefined;
-  const checking = challenge?.state === "checking" && busy === undefined;
+  const checking = isChecking(challenge) && busy === undefined;
   const passwordForm = methods.password;
-  const emailOnly = methods.emailLink && !passwordForm;
+  const linkOnly = methods.emailLink && !passwordForm;
+  const accountFields = passwordForm && !emailOnly;
   const showForm = !closed && (passwordForm || methods.emailLink);
   let lead: ReactNode;
   if (closed)
@@ -183,12 +188,12 @@ export function SignUpView({
       busy={busy}
       challenge={closed ? undefined : challenge}
       checksEmailLink
-      submitLabel={emailOnly ? "Email me a sign-in link" : "Create account"}
-      submitIntent={emailOnly ? "email-link" : "submit"}
-      submitDisabled={emailOnly && !onEmailLink && !controls}
+      submitLabel={linkOnly ? "Email me a sign-in link" : "Create account"}
+      submitIntent={linkOnly ? "email-link" : "submit"}
+      submitDisabled={linkOnly && !onEmailLink && !controls}
       controls={controls}
       formId={mainFormId}
-      loadingLabel={emailOnly ? "Sending the link…" : "Creating your account…"}
+      loadingLabel={linkOnly ? "Sending the link…" : "Creating your account…"}
       onSubmit={
         showForm
           ? () => {
@@ -233,7 +238,7 @@ export function SignUpView({
                 <ChallengeStatus challenge={challenge} />
               </>
             )}
-            {!emailOnly && methods.emailLink && (
+            {!linkOnly && methods.emailLink && (
               <Button
                 size="lg"
                 type={controls ? "submit" : "button"}
@@ -292,7 +297,7 @@ export function SignUpView({
         )
       }
     >
-      {passwordForm && (
+      {accountFields && (
         <AccountTextField
           label="Name"
           name="name"
@@ -317,7 +322,7 @@ export function SignUpView({
         error={errors?.email}
         readOnly={busy !== undefined}
       />
-      {passwordForm && (
+      {accountFields && (
         <AccountPasswordField
           label="Password"
           autoComplete="new-password"
@@ -328,7 +333,7 @@ export function SignUpView({
           readOnly={busy !== undefined}
         />
       )}
-      {passwordForm && usernameChoice && (
+      {accountFields && usernameChoice && (
         <div className={parts.usernameGroup}>
           <AccountTextField
             label="Username"
@@ -357,7 +362,7 @@ export function SignUpView({
           )}
         </div>
       )}
-      {passwordForm &&
+      {accountFields &&
         (askTimeZone ? (
           timeZoneField
         ) : deviceTimeZone ? (
@@ -368,17 +373,17 @@ export function SignUpView({
       {passwordForm &&
         providerForm &&
         providers.length > 0 &&
-        Object.entries({ name, email, username, timeZone }).map(
-          ([field, value]) => (
-            <input
-              key={field}
-              type="hidden"
-              form={providerForm}
-              name={field}
-              value={value}
-            />
-          ),
-        )}
+        Object.entries(
+          emailOnly ? { email } : { name, email, username, timeZone },
+        ).map(([field, value]) => (
+          <input
+            key={field}
+            type="hidden"
+            form={providerForm}
+            name={field}
+            value={value}
+          />
+        ))}
       {showForm && challengeField}
     </AccountAuthPanel>
   );

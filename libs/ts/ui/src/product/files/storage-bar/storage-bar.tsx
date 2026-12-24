@@ -1,3 +1,5 @@
+import type { Translate } from "../../../../messages";
+import { useLocale, useTranslations } from "#translator";
 import { MeterGauge, type MeterSegment } from "../../../primitives/meter";
 import { cx } from "../../../styles/cx";
 import { formatStorage, storageShare } from "./storage-amount";
@@ -25,8 +27,9 @@ export interface StorageBarProps {
   className?: string;
 }
 
-export const storageLimitConsequence =
-  "At the limit, agents can't store new files. Links still work, and everything stays viewable.";
+export function storageLimitConsequence(t: Translate) {
+  return t("ui.files.storage.limitConsequence");
+}
 
 const partOrder = ["current", "versions", "evidence", "other"];
 
@@ -46,16 +49,18 @@ export function StorageBar({
   name = "Storage",
   className,
 }: StorageBarProps) {
-  const format = (gb: number) => formatStorage(gb, limitGb);
+  const t = useTranslations();
+  const locale = useLocale();
+  const format = (gb: number) => formatStorage(locale, gb, limitGb);
   const usage = format(usedGb);
   const empty = usedGb <= 0;
   const end =
     limitGb === undefined
       ? undefined
-      : `New files stop at ${formatStorage(limitGb)}`;
+      : `New files stop at ${formatStorage(locale, limitGb)}`;
   const context =
     limitGb !== undefined && usedGb > limitGb
-      ? `${formatStorage(usedGb - limitGb)} past the limit`
+      ? `${formatStorage(locale, usedGb - limitGb)} past the limit`
       : undefined;
   const reading = empty ? "Nothing stored yet" : `${usage} stored`;
   const segments: MeterSegment[] | undefined = parts
@@ -63,7 +68,7 @@ export function StorageBar({
     .map(({ gb, label }) => ({
       value: gb,
       label,
-      detail: `${format(gb)} · ${storageShare(gb, usedGb)}`,
+      detail: `${format(gb)} · ${storageShare(t, gb, usedGb)}`,
     }));
   const label = (
     <span className={styles.reading} data-empty={empty || undefined}>
@@ -104,7 +109,7 @@ export function StorageBar({
         <p className={styles.amount}>{label}</p>
       )}
       {consequence && isNearStorageLimit(usedGb, limitGb) && (
-        <p className={styles.consequence}>{storageLimitConsequence}</p>
+        <p className={styles.consequence}>{storageLimitConsequence(t)}</p>
       )}
       {updated && <p className={styles.age}>Figures updated {updated} ago</p>}
     </div>

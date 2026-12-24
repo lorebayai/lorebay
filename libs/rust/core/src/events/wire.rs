@@ -49,6 +49,11 @@ pub const GOAL_HEALTH_CHANGED: EventKind = EventKind {
     name: "goal.health_changed",
     version: 1,
 };
+/// Records finding.added.
+pub const FINDING_ADDED: EventKind = EventKind {
+    name: "finding.added",
+    version: 1,
+};
 /// Records goal.pursuit_started.
 pub const GOAL_PURSUIT_STARTED: EventKind = EventKind {
     name: "goal.pursuit_started",
@@ -240,8 +245,7 @@ pub const MEMBER_LEFT: EventKind = EventKind {
     name: "member.left",
     version: 1,
 };
-/// `AddPerson`: a moment for the person. A setup-link join holds `metadata.setup_link` and,
-/// when a person gave the link, `metadata.issued_by`.
+/// `AddPerson`: a moment for the person.
 pub const PERSON_ADDED: EventKind = EventKind {
     name: "person.added",
     version: 1,
@@ -289,6 +293,11 @@ pub const REQUEST_HOLD_TAKEN_BACK: EventKind = EventKind {
 /// `SubmitPersonRequest`: a moment for its waiter, with immutable request routing facts.
 pub const REQUEST_CREATED: EventKind = EventKind {
     name: "request.created",
+    version: 1,
+};
+/// `MarkRequestOpened`: the first opening by the person a request waits on.
+pub const REQUEST_OPENED: EventKind = EventKind {
+    name: "request.opened",
     version: 1,
 };
 /// `AddRequestReminders`: a moment for the person an open request waits on once due.
@@ -424,6 +433,7 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_HEALTH_CHANGED,
     GOAL_PURSUIT_STARTED,
     GOAL_PURSUIT_RELEASED,
+    FINDING_ADDED,
     GOAL_SET,
     GOAL_OWNER_CHANGED,
     KNOWLEDGE_DISMISSED,
@@ -468,6 +478,7 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_DECISION_VOIDED,
     REQUEST_HELD,
     REQUEST_HOLD_TAKEN_BACK,
+    REQUEST_OPENED,
     REQUEST_PASSED_ON,
     REQUEST_REMINDER_DUE,
     REQUEST_RESOLVED,
@@ -521,6 +532,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AskQuestion => "AskQuestion",
         WriteOperation::DeclineRequest => "DeclineRequest",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
+        WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
@@ -529,6 +541,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeGoalGates => "ChangeGoalGates",
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
         WriteOperation::DropGoal => "DropGoal",
+        WriteOperation::AddFinding => "AddFinding",
         WriteOperation::PursueGoal => "PursueGoal",
         WriteOperation::ReleaseGoal => "ReleaseGoal",
         WriteOperation::ReopenGoal => "ReopenGoal",
@@ -551,10 +564,14 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeMember => "ChangeMember",
         WriteOperation::ChangePerson => "ChangePerson",
         WriteOperation::ChangePersonGrants => "ChangePersonGrants",
+        WriteOperation::ChangePassword => "ChangePassword",
         WriteOperation::ChangeProfile => "ChangeProfile",
         WriteOperation::ChangeNotificationSettings => "ChangeNotificationSettings",
         WriteOperation::ChangeSpace => "ChangeSpace",
         WriteOperation::ChangeSpaceRoleCap => "ChangeSpaceRoleCap",
+        WriteOperation::ChangeSpaceLayout => "ChangeSpaceLayout",
+        WriteOperation::ChangeSpaceTemplate => "ChangeSpaceTemplate",
+        WriteOperation::RestoreSpaceLayout => "RestoreSpaceLayout",
         WriteOperation::ChangeTask => "ChangeTask",
         WriteOperation::ChangeTenant => "ChangeTenant",
         WriteOperation::ClaimTask => "ClaimTask",
@@ -653,11 +670,13 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
         WriteOperation::RecordRequestPickup => None,
+        WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
         WriteOperation::AddPin => Some(PIN_ADDED),
         WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
+        WriteOperation::AddFinding => Some(FINDING_ADDED),
         WriteOperation::PursueGoal => Some(GOAL_PURSUIT_STARTED),
         WriteOperation::ReleaseGoal => Some(GOAL_PURSUIT_RELEASED),
         WriteOperation::ReopenGoal => Some(GOAL_REOPENED),
@@ -679,6 +698,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeMember => Some(MEMBER_CHANGED),
         WriteOperation::ChangePerson => Some(PERSON_CHANGED),
         WriteOperation::ChangePersonGrants => Some(PERSON_GRANTS_CHANGED),
+        WriteOperation::ChangePassword => None,
         WriteOperation::ChangeProfile => None,
         WriteOperation::ChangeNotificationSettings => None,
         WriteOperation::ChangeSpace => Some(SPACE_CHANGED),
@@ -732,7 +752,10 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         | WriteOperation::ChangeHomeTemplate
         | WriteOperation::CreateHomeLayout
         | WriteOperation::HideHomeSuggestion
-        | WriteOperation::RestoreHomeLayout => None,
+        | WriteOperation::RestoreHomeLayout
+        | WriteOperation::ChangeSpaceLayout
+        | WriteOperation::ChangeSpaceTemplate
+        | WriteOperation::RestoreSpaceLayout => None,
         WriteOperation::MarkUnusedAgentSignIn => None,
         WriteOperation::OkAgent => Some(AGENT_OK_GIVEN),
         WriteOperation::WithdrawPersonRequest | WriteOperation::WithdrawRequest => {
@@ -844,12 +867,16 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeGoalGates
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
+        | WriteOperation::AddFinding
         | WriteOperation::PursueGoal
         | WriteOperation::ReleaseGoal
         | WriteOperation::ReopenGoal
         | WriteOperation::SetGoal
         | WriteOperation::MovePin
         | WriteOperation::RemovePin
+        | WriteOperation::ChangeSpaceLayout
+        | WriteOperation::ChangeSpaceTemplate
+        | WriteOperation::RestoreSpaceLayout
         | WriteOperation::AddComment
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
@@ -869,6 +896,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeNotificationSettings
         | WriteOperation::ChangePerson
         | WriteOperation::ChangePersonGrants
+        | WriteOperation::ChangePassword
         | WriteOperation::ChangeProfile
         | WriteOperation::ChangeQuietFlags
         | WriteOperation::ChangeSpace
@@ -933,6 +961,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext
         | WriteOperation::RecordRequestPickup
+        | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
         | WriteOperation::RefuseAgentFile
         | WriteOperation::RegisterAgentFile

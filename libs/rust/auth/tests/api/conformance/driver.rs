@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::mem::take;
 use std::sync::atomic::AtomicUsize;
@@ -15,10 +16,11 @@ use lorebay_auth::{
     SetupLinkUsedCallback, SignUpMode,
 };
 use lorebay_core::{
-    CallerPolicy, ChangeConsumer, Entitlements, Event, OperationWriteRecord, Person, Tenant,
+    CallerPolicy, ChangeConsumer, Entitlements, Event, OperationWriteRecord, Person, RequestKinds,
+    Tenant,
 };
 use lorebay_storage::{KeyProvider, LocalKeyFile};
-use lorebay_types::Secret;
+use lorebay_types::{Released, Secret};
 use sea_orm::DatabaseTransaction;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -254,6 +256,23 @@ impl IdentityDriver {
 
     pub fn state(&self) -> &AuthState {
         &self.harness.state
+    }
+
+    pub fn state_without_recovery(&self) -> Result<AuthState> {
+        let nothing = Released::builder().surfaces(HashSet::new()).build();
+        self.harness.with_released(self.state(), nothing)
+    }
+
+    pub fn state_with_policy(&self, policy: Arc<dyn CallerPolicy>) -> Result<AuthState> {
+        self.harness.state_with_policy(policy)
+    }
+
+    pub fn state_with_kinds(
+        &self,
+        policy: Arc<dyn CallerPolicy>,
+        kinds: RequestKinds,
+    ) -> Result<AuthState> {
+        self.harness.state_with_policy_and_kinds(policy, kinds)
     }
 
     pub fn host_state<T: CallerPolicy + ChangeConsumer + 'static>(

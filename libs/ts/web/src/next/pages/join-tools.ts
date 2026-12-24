@@ -8,8 +8,7 @@ import { basedRouteHref } from "../../shell/route-navigation";
 import type { JoinTool } from "../../views/agents/join-prompt/join-view";
 
 const toolLabels: Readonly<Record<JoinPromptTool, string>> = {
-  "claude-app": "Claude app",
-  chatgpt: "ChatGPT",
+  "claude-app": "Claude",
   "claude-code": "Claude Code",
   codex: "Codex",
   cursor: "Cursor",
@@ -29,67 +28,63 @@ export function joinToolLabel(code: string): string {
     : code;
 }
 
-function serverAddress(mcpAddress: string, server: string): string {
-  const input = server.trim();
-  if (!input) return mcpAddress;
-  const original = URL.parse(mcpAddress);
-  if (!original) return mcpAddress;
-  const explicitScheme = /^https?:\/\//iu.test(input);
-  const parsed = URL.parse(explicitScheme ? input : `https://${input}`);
-  if (!parsed) return mcpAddress;
-  if (!explicitScheme && parsed.host === original.host) return mcpAddress;
-  return `${parsed.origin}${original.pathname}${original.search}${original.hash}`;
-}
+const skillAddress =
+  /https:\/\/github\.com\/lorebayai\/lorebay\/tree\/\S+\/skill/u;
 
-function namespaceSlugFromAddress(address: string): string {
-  const parsed = URL.parse(address);
-  if (!parsed) return "";
-  const segments = parsed.pathname.split("/").filter(Boolean);
-  return segments.at(-1) ?? "";
+/** Whether what was typed under "Use another server" still names this one. */
+export function namesThisServer(mcpAddress: string, server: string): boolean {
+  const input = server.trim();
+  if (!input) return true;
+  const withScheme = /^https?:\/\//iu.test(input);
+  const own = URL.parse(mcpAddress);
+  const named = URL.parse(withScheme ? input : `https://${input}`);
+  if (!own || !named) return false;
+  if (named.username || named.password || named.search || named.hash)
+    return false;
+  const path = named.pathname.replace(/\/+$/u, "");
+  const base = own.pathname.slice(0, own.pathname.lastIndexOf("/"));
+  return (
+    (withScheme ? named.origin === own.origin : named.host === own.host) &&
+    (path === "" || path === base || path === own.pathname)
+  );
 }
 
 export function joinTool(
   code: JoinPromptTool,
   answer: JoinPromptAnswer,
-  {
-    namespaceName,
-    webBase,
-    server,
-  }: { namespaceName: string; webBase: string; server: string },
+  { namespaceSlug, webBase }: { namespaceSlug: string; webBase: string },
 ): JoinTool {
   const label = toolLabels[code];
-  const address = serverAddress(answer.mcp_address, server);
-  const rawStep = answer.connect_step;
-  const step = rawStep ? rawStep.split(answer.mcp_address).join(address) : null;
-  if (code === "claude-app" || code === "chatgpt") {
-    const app = code === "claude-app" ? "claude" : "chatgpt";
+  const address = answer.mcp_address;
+  const step = answer.connect_step ?? undefined;
+  if (code === "claude-code" || code === "codex")
+    return {
+      id: code,
+      label,
+      kind: "message",
+      message: answer.connect_message ?? undefined,
+      byHand: step,
+    };
+  if (code === "claude-app") {
     const route =
-      basedRouteHref(webBase, "connector", { tool: app }) ??
-      routePath("connector", { tool: app });
-    const namespaceSlug = encodeURIComponent(
-      namespaceSlugFromAddress(answer.mcp_address),
-    );
+      basedRouteHref(webBase, "connector", { tool: "claude" }) ??
+      routePath("connector", { tool: "claude" });
     return {
       id: code,
       label,
       kind: "chat",
-      name: `Lorebay · ${namespaceName}`,
+      name: `Lorebay · ${namespaceSlug}`,
       address,
-      adminHref: `${route}?namespace=${namespaceSlug}`,
-    };
-  }
-  if (code === "other") {
-    return {
-      id: code,
-      label,
-      kind: "other",
-      ...(step ? { steps: step } : {}),
+      adminHref: `${route}?namespace=${encodeURIComponent(namespaceSlug)}`,
+      // Whatever follows the address in the server's step is the server's own.
+      note: step?.split(`MCP address: ${address}`)[1]?.trim() || undefined,
     };
   }
   return {
     id: code,
     label,
-    kind: "coding",
-    ...(step ? { steps: step } : {}),
+    kind: "other",
+    address,
+    skillHref: step?.match(skillAddress)?.[0],
   };
 }

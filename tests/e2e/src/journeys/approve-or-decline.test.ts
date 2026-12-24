@@ -5,6 +5,7 @@ import {
   cliRefusal,
   createEntry,
   expectInboxUnreleased,
+  inboxAddress,
   joinSpace,
   needsWithRefusals,
   onlyProposal,
@@ -23,6 +24,7 @@ import { InboxPage } from "../pages/inbox";
 import { expectLinkNotice } from "../pages/notices";
 import { KnowledgePage } from "../pages/knowledge";
 import { FocusedRequestPage } from "../pages/request";
+import { TaskPage } from "../pages/tasks";
 
 test("core/spaces/knowledge: Approve or decline an agent's change before it applies", async ({
   target,
@@ -175,19 +177,21 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
       state: "waiting",
       waiting_requests: [{ id: approval.id, kind: "approval" }],
     });
-    cliRecord(
-      await session.cli.run(
-        "request",
-        "approve",
-        approval.key,
-        "--space",
-        space.slug,
-      ),
-    );
-    expect(await read()).toMatchObject({
-      state: "working",
-      waiting_requests: [],
-    });
+    // Only the person's click in their browser approves an Approval.
+    const web = org.web ?? discovery.bases.web;
+    if (test.needs("surface.space_pages")) {
+      const taskPage = new TaskPage(session.page, web);
+      await taskPage.open(org.slug, space.slug, task.key);
+      await taskPage.approveWaitingRequest();
+    } else {
+      const address = inboxAddress(web, org.slug);
+      address.searchParams.set("request", approval.id);
+      await session.page.goto(address.href);
+      await new InboxPage(session.page, web).decide("Approve");
+    }
+    await expect
+      .poll(read)
+      .toMatchObject({ state: "working", waiting_requests: [] });
     const proposed = await proposeEntryChange(
       agent,
       task.task_id,
@@ -341,11 +345,16 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         await expectLinkNotice(session.page);
       });
     } else {
-      await test.step("unreleased Request shows the link notice", async () => {
+      await test.step("without the focused view, a request's address opens the Inbox", async () => {
         await session.page.goto(
           knowledge.requestAddress(org.slug, space.slug, proposed.key).href,
         );
-        await expectLinkNotice(session.page);
+        if (test.needs("surface.inbox")) {
+          const web = org.web ?? discovery.bases.web;
+          const inbox = inboxAddress(web, org.slug);
+          inbox.searchParams.set("request", proposed.id);
+          await expect(session.page).toHaveURL(inbox.href);
+        } else await expectLinkNotice(session.page);
       });
     }
   });

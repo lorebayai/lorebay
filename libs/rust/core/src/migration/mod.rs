@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 
 mod identifiers;
-mod m20261201_01_create_tenancy;
+mod m20261201_01_create_tenants;
 mod m20261201_03_create_spaces;
 mod m20261201_04_create_goals;
 mod m20261201_05_create_tasks;
@@ -15,11 +15,12 @@ mod m20261201_12_create_pins;
 mod m20261201_19_create_catch_up;
 mod m20261201_21_create_previews;
 mod m20261201_22_create_home;
+mod m20261201_23_create_space_layout;
 mod m20261201_24_create_search;
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
-        Box::new(m20261201_01_create_tenancy::Migration),
+        Box::new(m20261201_01_create_tenants::Migration),
         Box::new(m20261201_03_create_spaces::Migration),
         Box::new(m20261201_04_create_goals::Migration),
         Box::new(m20261201_05_create_tasks::Migration),
@@ -33,6 +34,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261201_19_create_catch_up::Migration),
         Box::new(m20261201_21_create_previews::Migration),
         Box::new(m20261201_22_create_home::Migration),
+        Box::new(m20261201_23_create_space_layout::Migration),
         Box::new(m20261201_24_create_search::Migration),
     ]
 }
@@ -52,6 +54,13 @@ fn index<T: IntoIden>(
 
 pub(super) fn length(column: impl IntoColumnRef) -> Expr {
     Func::cust(Alias::new("length"))
+        .arg(Expr::col(column))
+        .into()
+}
+
+// `length` counts characters, and a B-tree index limits its entry in bytes.
+pub(super) fn byte_length(column: impl IntoColumnRef) -> Expr {
+    Func::cust(Alias::new("octet_length"))
         .arg(Expr::col(column))
         .into()
 }

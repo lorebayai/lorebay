@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type {
   TaskCheckpoint,
   TaskDetail,
@@ -43,14 +44,18 @@ export interface TaskSpaceAccess {
   role?: "owner" | "admin" | "contributor" | "viewer" | null;
 }
 
-/** When the page was read, and the zone it draws dates in. */
+/** When the page was read, and the locale and zone it draws dates in. */
 export interface TaskClock {
+  locale: string;
   now: number;
   timeZone: string;
 }
 
+/** A clock with the words a projection writes ages in. */
+export type TaskReading = TaskClock & { t: Translate };
+
 /** Compares person IDs: two people can share a name. */
-function isTaskSponsor(task: TaskDetail, reader: string | undefined) {
+export function isTaskSponsor(task: TaskDetail, reader: string | undefined) {
   return reader !== undefined && task.person_id === reader;
 }
 
@@ -91,13 +96,13 @@ function stateActor(task: TaskDetail) {
   return task.state_changed_agent_name ?? task.state_changed_by;
 }
 
-export function age(at: string, { now }: TaskClock) {
+export function age(at: string, { t, now }: TaskReading) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
-  return longAge(ageText(minutes)) ?? "";
+  return longAge(ageText(t, minutes)) ?? "";
 }
 
-function day(at: string, { now, timeZone }: TaskClock) {
-  return noticeDate(at, timeZone, now);
+function day(at: string, { locale, now, timeZone }: TaskClock) {
+  return noticeDate(locale, at, timeZone, now);
 }
 
 function requestKind(kind: string) {
@@ -108,7 +113,7 @@ function requestKind(kind: string) {
 function waitingLabel(
   request: WaitingRequest,
   reader: string | undefined,
-  clock: TaskClock,
+  clock: TaskReading,
 ) {
   const waitsOnYou = Boolean(reader && request.waits_on?.id === reader);
   const person = request.waits_on?.name;
@@ -126,7 +131,7 @@ function waitingLabel(
 function waitFact(
   request: WaitingRequest,
   reader: string | undefined,
-  clock: TaskClock,
+  clock: TaskReading,
   href?: string,
 ): Fact {
   const hold = waitingLabel(request, reader, clock);
@@ -170,7 +175,7 @@ function extraWaitingRequests(task: TaskDetail, primaryRequestId?: string) {
 function taskFacts(
   task: TaskDetail,
   reader: string | undefined,
-  clock: TaskClock,
+  clock: TaskReading,
   requestHref?: (key: string) => string | undefined,
   primaryRequestId?: string,
 ): Fact[] {
@@ -217,7 +222,7 @@ function settledStatus(
 function waitingStatus(
   task: TaskDetail,
   reader: string | undefined,
-  clock: TaskClock,
+  clock: TaskReading,
   primaryRequestId?: string,
 ): Status {
   const selected = selectedWaitingRequest(task, primaryRequestId);
@@ -255,7 +260,7 @@ function waitingStatus(
 function taskStatus(
   task: TaskDetail,
   reader: string | undefined,
-  clock: TaskClock,
+  clock: TaskReading,
   primaryRequestId?: string,
 ): Status {
   switch (task.state) {
@@ -368,7 +373,7 @@ export function taskFile(
 
 function taskChapter(
   checkpoint: TaskCheckpoint,
-  { timeZone, now }: TaskClock,
+  { locale, timeZone, now }: TaskClock,
 ): HistoryChapter {
   const clock = new Intl.DateTimeFormat("en-US", {
     hour: "2-digit",
@@ -379,7 +384,7 @@ function taskChapter(
   return {
     number: checkpoint.chapter,
     headline: checkpoint.headline,
-    when: `${noticeDate(checkpoint.at, timeZone, now)}, ${clock}`,
+    when: `${noticeDate(locale, checkpoint.at, timeZone, now)}, ${clock}`,
     dateTime: checkpoint.at,
     author: checkpoint.agent.name,
     body: checkpoint.body ?? undefined,
@@ -426,10 +431,15 @@ function formatVerified(item: TaskResult["verified"][number]): string {
   return item.evidence ? `${base} — ${item.evidence}` : base;
 }
 
-function formatOpenNote(item: TaskResult["open"][number]): string {
-  const prefix = item.kind === "watch_for" ? "Watch for: " : "";
-  const suffix = item.if_happens ? `; if happens: ${item.if_happens}` : "";
-  return `- ${prefix}${item.text}${suffix}`;
+/** A note in the agent's words, then what to do if it comes to pass, as two sentences. */
+function openNoteText({
+  text,
+  if_happens,
+}: TaskResult["open"][number]): string {
+  if (!if_happens) return text;
+  const words = text.trimEnd();
+  const stop = /[.!?…。！？]["'”’)\]]*$/u.test(words) ? "" : ".";
+  return `${words}${stop} If that happens: ${if_happens}`;
 }
 
 /** The structured result rendered as Markdown, or its headline when only that is present. */
@@ -453,7 +463,8 @@ function resultText(result: TaskResult | null) {
     );
   }
   if (result.open.length > 0) {
-    sections.push(`## Open\n\n${result.open.map(formatOpenNote).join("\n")}`);
+    const notes = result.open.map((note) => `- ${openNoteText(note)}`);
+    sections.push(`## Open\n\n${notes.join("\n")}`);
   }
   if (result.next?.trim()) {
     sections.push(`## Next\n\n${result.next.trim()}`);
@@ -465,6 +476,25 @@ function resultText(result: TaskResult | null) {
   }
   if (sections.length > 0) return sections.join("\n\n");
   return result.headline?.trim() || undefined;
+}
+
+/** A finished result's words, without what its page shows elsewhere. */
+function deliveredText(
+  result: TaskResult,
+  tabs: ReadonlySet<string>,
+  placedNotes?: ReadonlySet<number>,
+) {
+  return resultText({
+    ...result,
+    headline: null,
+    confidence: null,
+    deliverables: result.deliverables.filter(
+      (item) =>
+        ("link" in item && Boolean(item.link)) ||
+        (item.role !== "requested" && !("id" in item && tabs.has(item.id))),
+    ),
+    open: result.open.filter((_, index) => !placedNotes?.has(index)),
+  });
 }
 
 /** Where a task's linked records live; a record with no address is drawn without one. */
@@ -565,7 +595,7 @@ function decisionVersion(
 function waitingAsk(
   task: TaskDetail,
   reader: string | undefined,
-  clock: TaskClock,
+  clock: TaskReading,
   request: TaskRequestDetail | undefined,
   requestHref?: (key: string) => string | undefined,
 ): Ask | undefined {
@@ -648,7 +678,7 @@ function waitingAsk(
 function failedRetryAsk(
   task: TaskDetail,
   isSponsor: boolean,
-  clock: TaskClock,
+  clock: TaskReading,
   taskHref?: string,
 ): Ask | undefined {
   if (task.state !== "failed" || !isSponsor) return undefined;
@@ -753,13 +783,14 @@ export function projectTask(
     linkHrefs,
     downloadUrl,
     placedNotes,
+    documents = [],
     files = task.files,
   }: {
     /** The reader's person ID, when the server gives it. */
     reader: string | undefined;
     space: TaskSpaceAccess;
     writable: boolean;
-    clock: TaskClock;
+    clock: TaskReading;
     checkpoints: readonly TaskCheckpoint[];
     /** The result of the version on screen, or null before the first write. */
     result: TaskResult | null;
@@ -771,6 +802,8 @@ export function projectTask(
     requestHref?: (key: string) => string | undefined;
     linkHrefs?: TaskLinkHrefs;
     placedNotes?: ReadonlySet<number>;
+    /** The files the reader opens in tabs of their own. */
+    documents?: readonly { id: string }[];
     files?: readonly TaskFile[];
   } & TaskFileOptions,
 ) {
@@ -856,10 +889,18 @@ export function projectTask(
                 : "delivered",
       ...review.status,
       facts,
-      headline: completedResult?.headline ?? undefined,
+      headline: completedResult?.headline?.trim() || undefined,
       ask: review.ask,
       comments: 0,
     };
+    const resultFiles = completedResult
+      ? deliverableFiles(completedResult.deliverables, task, fileOptions)
+      : [];
+    // A result waiting for review opens on its file, not on a summary.
+    const opensOnFile =
+      review.ask?.kind === "verdict" &&
+      (documents.length > 0 ||
+        resultFiles.some(({ group }) => group === "review"));
     const historyLocations = projectHistoryLocations(
       completedResult,
       checkpoints,
@@ -880,14 +921,21 @@ export function projectTask(
       returnReason: undefined,
       returnTag: undefined,
       content: {
-        delivered: {},
+        delivered:
+          completedResult && !opensOnFile
+            ? {
+                markdown: deliveredText(
+                  completedResult,
+                  new Set(documents.map(({ id }) => id)),
+                  placedNotes,
+                ),
+              }
+            : {},
         history: checkpoints.map((checkpoint) =>
           taskChapter(checkpoint, clock),
         ),
       },
-      files: completedResult
-        ? deliverableFiles(completedResult.deliverables, task, fileOptions)
-        : [],
+      files: resultFiles,
       tested: completedResult
         ? projectTested(completedResult.verified, review.maker, clock)
         : [],
@@ -1016,7 +1064,7 @@ function projectDetails(
       .filter(Boolean),
     notes: result.open
       .filter((_, index) => !placedNotes?.has(index))
-      .map(formatOpenNoteDetail),
+      .map(openNoteText),
   };
 }
 
@@ -1029,12 +1077,6 @@ function formatDecisionDetail(
     parts.push(`ruled out: ${decision.alternatives_ruled_out}`);
   }
   return parts.join("; ");
-}
-
-function formatOpenNoteDetail(note: TaskResult["open"][number]): string {
-  if (note.kind !== "watch_for") return note.text;
-  const action = note.if_happens ? `; if it happens: ${note.if_happens}` : "";
-  return `Watch for: ${note.text}${action}`;
 }
 
 function projectHistoryLocations(

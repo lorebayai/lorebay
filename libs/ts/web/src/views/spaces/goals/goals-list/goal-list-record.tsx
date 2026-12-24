@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "#translator";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import {
@@ -74,7 +75,9 @@ export function ChecksFigure({
       aria-label={trackOnly ? undefined : checkTally(checks) + " checks pass"}
     >
       {!trackOnly && (
-        <span className={css.checkCount}>{checkTally(checks)}</span>
+        <span className={css.checkCount}>
+          <bdi>{checkTally(checks)}</bdi>
+        </span>
       )}
       <Pips checks={checks} />
     </span>
@@ -82,6 +85,7 @@ export function ChecksFigure({
 }
 
 function GoalFacts({ goal, phone }: { goal: GoalListGoal; phone: boolean }) {
+  const locale = useLocale();
   const { due, period, checks, budget, spend } = goal;
   const facts: Fact[] = [
     ...(due ? [{ label: "Due", value: keepTogether(due) }] : []),
@@ -99,9 +103,9 @@ function GoalFacts({ goal, phone }: { goal: GoalListGoal; phone: boolean }) {
             value:
               spend === undefined
                 ? keepTogether(
-                    `${money(budget)} budget${period ? ` per ${period}` : ""} · nothing reported`,
+                    `${money(locale, budget)} budget${period ? ` per ${period}` : ""} · nothing reported`,
                   )
-                : `${money(spend)} of ${money(budget)}${period ? ` per ${period}` : ""}`,
+                : `${money(locale, spend)} of ${money(locale, budget)}${period ? ` per ${period}` : ""}`,
             figure:
               spend === undefined ? undefined : (
                 <FactMeter share={budget ? spend / budget : 0} />
@@ -169,10 +173,10 @@ export function GoalListRecord({
         <div className={css.byline}>
           <span className={css.person}>
             <Face name={goal.owner} />
-            <span>{goal.owner}</span>
+            <span dir="auto">{goal.owner}</span>
           </span>
           {goal.updated && (
-            <span>{keepTogether(`Updated ${goal.updated}`)}</span>
+            <span dir="auto">{keepTogether(`Updated ${goal.updated}`)}</span>
           )}
           <span className={css.key}>{goal.key}</span>
         </div>
@@ -214,9 +218,15 @@ export function GoalListRecord({
             }
           />
         ) : (
-          <p className={css.recordLine}>{keepTogether(goal.reason)}</p>
+          <p className={css.recordLine} dir="auto">
+            {keepTogether(goal.reason)}
+          </p>
         )}
-        {more && <p className={css.extraReason}>{goal.statedHealth}</p>}
+        {more && (
+          <p className={css.extraReason} dir="auto">
+            {goal.statedHealth}
+          </p>
+        )}
       </header>
       {!phone && waiting && <WaitingCard action={waiting} />}
       {noDecision && (
@@ -229,7 +239,7 @@ export function GoalListRecord({
             short: request.question,
             detail: (
               <>
-                {keepTogether(`Asked ${request.age} ago`)}
+                <bdi>{keepTogether(`Asked ${request.age} ago`)}</bdi>
                 {unavailable &&
                   (offline ? (
                     <p>{unavailable}</p>
@@ -347,7 +357,7 @@ export function GoalListRecord({
         <Disclosure>
           <DisclosureTrigger>Terms</DisclosureTrigger>
           <DisclosurePanel className={css.requestFacts}>
-            {goal.outcome && <p>{goal.outcome}</p>}
+            {goal.outcome && <p dir="auto">{goal.outcome}</p>}
             {goal.constraints && (
               <p>{keepTogether(`Constraints · ${goal.constraints}`)}</p>
             )}

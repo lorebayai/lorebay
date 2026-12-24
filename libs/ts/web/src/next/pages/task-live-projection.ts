@@ -18,6 +18,7 @@ import {
   projectTested,
   taskFile,
   type TaskClock,
+  type TaskReading,
 } from "./task-projection";
 import { standingVerdict } from "./task-review";
 
@@ -78,7 +79,7 @@ function elapsed(from: string, to: number) {
 
 const formats = new Map<string, Intl.DateTimeFormat>();
 
-function moment(at: string, { timeZone, now }: TaskClock) {
+function moment(at: string, { locale, timeZone, now }: TaskClock) {
   let format = formats.get(timeZone);
   if (!format) {
     format = new Intl.DateTimeFormat("en-US", {
@@ -89,7 +90,7 @@ function moment(at: string, { timeZone, now }: TaskClock) {
     });
     formats.set(timeZone, format);
   }
-  return `${noticeDate(at, timeZone, now)}, ${format.format(new Date(at))}`;
+  return `${noticeDate(locale, at, timeZone, now)}, ${format.format(new Date(at))}`;
 }
 
 function status(task: TaskDetail): TaskLiveScene["status"] {
@@ -423,7 +424,7 @@ function questions(
   task: TaskDetail,
   requests: readonly OutlineRequest[],
   agent: string,
-  clock: TaskClock,
+  clock: TaskReading,
   taskHref: string,
 ): TaskLiveQuestion[] {
   return requests.map((request) => {
@@ -563,7 +564,7 @@ export function projectLiveScene({
   open: OpenChapter;
   people: readonly Person[];
   reader: string;
-  clock: TaskClock;
+  clock: TaskReading;
   liveHref: string;
   taskHref: string;
   chapterHref: (chapter: number) => string | undefined;

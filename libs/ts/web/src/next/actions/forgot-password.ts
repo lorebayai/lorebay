@@ -52,11 +52,6 @@ export async function forgotPasswordAction(
     };
   const botCheck =
     capabilities.bot_check && check.data ? { botCheck: check.data } : {};
-  if (mode === "hosted")
-    return localAuthAction(() =>
-      host.auth.recover({ step: "hosted_start", ...botCheck }),
-    );
-
   const input = z
     .object({ email: emailInput })
     .safeParse({ email: draft.email ?? "" });
@@ -64,7 +59,7 @@ export async function forgotPasswordAction(
   const result = await localAuthAction(
     () =>
       host.auth.recover({
-        step: "request",
+        step: mode === "hosted" ? "hosted_start" : "request",
         email: input.data.email,
         ...botCheck,
       }),

@@ -9,25 +9,16 @@ Host pages call `gate(id)` with their own route ID before reading data. An admit
 
 ## Usage
 
-Run from the repository root:
-
 ```bash
+# from the repository root
 moon run libs/ts/web:format libs/ts/web:lint libs/ts/web:typecheck
-```
-
-The Storybook development server listens on port 6007. The static build writes
-to `storybook-static/`.
-
-```bash
-moon run libs/ts/web:storybook
-moon run libs/ts/web:build-storybook
+moon run libs/ts/web:storybook        # development server on port 6007
+moon run libs/ts/web:build-storybook  # static build in storybook-static/
 ```
 
 ### Account routes
 
-A host re-exports the account pages and their `generateMetadata` from
-`@lorebay/web/next/pages/*`. These pages draw outside the app shell and do
-not subscribe to its live stream.
+A host re-exports the account pages and their `generateMetadata` from `@lorebay/web/next/pages/*`. These pages draw outside the app shell and do not subscribe to its live stream.
 
 Standalone account and consent pages use `strict-origin` to keep codes out of referrers and preserve native Server Action origin validation. Fresh sign-in refusals redirect with `fresh=1`. The BFF carries a zero-window challenge in the 10-minute HttpOnly `__Host-lorebay-fresh` cookie and clears it after sign-in or sign-out. Host adapters forward it and use `reauthenticate` to ask the issuer for the credential again.
 
@@ -48,10 +39,7 @@ Standalone account and consent pages use `strict-origin` to keep codes out of re
 
 ### Other shared routes
 
-Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and
-re-export `/web/me-tab` (`me-tab` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications}` (`@lorebay/web/next/*`).
-Hosts re-export `space-link` at `/s/<token>` to open a space's current address
-under the signed-in reader's access.
+Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and re-export `/web/me-tab` (`me-tab` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications}` (`@lorebay/web/next/*`). Hosts re-export `space-link` at `/s/<token>` to open a space's current address under the signed-in reader's access.
 
 ## Configuration
 
@@ -59,7 +47,7 @@ Hosts serving the account pages must set `logging.serverFunctions` to `false`
 in their Next.js configuration because development Server Function logs can
 include private form state such as the signup receipt. Hosts also set `experimental.validateRSCRequestHeaders` to `false`: the proxy drops `Next-Url` when a page asks for its own address, and Next would otherwise answer each such request with a chain of redirects. This turns off Next's guard for shared caches, so keep every page `private, no-store`. A base path needs nothing more.
 
-Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turbopack.resolveAlias`. A Host lists the languages it words in `locales` and its own messages in `messages`, and words `roles`, `secondStepCodeRules` and a page's `searchName` in the locale each is given.
+Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turbopack.resolveAlias`. A Host lists the languages it words in `locales` and its own messages in `messages`, and words `roles`, `secondStepCodeRules` and a page's `searchName` in the locale each is given. A Host also re-exports `@lorebay/web/next/instrumentation-client` from `src/instrumentation-client.ts`, which tells a live stream when the page's read began; without it, a stream opened later in a page's life rereads the page once.
 
 | Variable | Meaning |
 | --- | --- |
@@ -68,8 +56,10 @@ Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turb
 | `WEB__BASES__MCP` | Public base address for the MCP server. |
 | `WEB__BASES__PREVIEWS` | Optional preview base address. Previews use the web base when unset. |
 | `WEB__API__URL` | Origin of the Internal listener, with no path, query or credentials. |
+| `WEB__API__PASSWORD_TIMEOUT_MS` | How long saving a recovered password waits for the API. Defaults to `15000`. |
 | `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `1` behind the Public listener's web proxy, which supplies one client address, or for direct local development. Set `0` to skip address forwarding. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Key for Next.js Server Action IDs and closures, shared by every instance. |
+| `WEB__CONNECT__CHECK_INTERVAL_SECONDS`, `…_DURATION_SECONDS` | How often a page looks for the tool it's connecting, and for how long, at least the interval. Defaults `3` and `900`. |
 
 ## Invariants
 
@@ -77,19 +67,31 @@ Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turb
 
 Where discovery names a `bot_check`, every sign-up sends the challenge's token as `botCheck`: on `handOffSignUp`, and on `signIn` for an email link or a provider. The page checks only that a token is there. The adapter verifies it before it sends a link or starts the provider's sign-in. An email link or a provider on the sign-in page carries no token.
 
-When account creation returns a session, `handOffSignUp` sets its cookies and continues to the return path.
-When it sends a link, it answers `check_email` at the form's own address with an opaque `signUp` receipt.
-`run` returns Core's `sign_up`, kept out of addresses, logs and cookies. Change it passes the receipt back
-as `replaces`; both account pages' Send it again calls `resendConfirmation`, whose `email` is unverified:
-the adapter matches it to the receipt or the sign-in proof, and paces it. It bounds its calls in time.
+Where sign-up is `hosted`, the form sends the email address alone, and the confirm page takes the name and password, printing `Host.passwordRule`. Where recovery is `hosted`, Forgot password sends the address to the adapter, and the new password page prints and checks the same rule. What an adapter must do is on the members of `WebAuth` in [src/server/auth.ts](src/server/auth.ts).
+
+When account creation returns a session, `handOffSignUp` sets its cookies and continues to the return path. When it sends a link, it answers `check_email` at the form's own address with an opaque `signUp` receipt. `run` returns Core's `sign_up`, kept out of addresses, logs and cookies. Change it passes the receipt back as `replaces`; both account pages' Send it again calls `resendConfirmation`, whose `email` is unverified: the adapter matches it to the receipt or the sign-in proof, and paces it. It bounds its calls in time.
 
 ### Messages
 
-What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area>.json` here and in `@lorebay/ui`, for the languages the root `locales.json` lists. Root lint compares each with English and limits their compressed size.
+What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area>.json` here and in `@lorebay/ui`, for the languages the root `locales.json` lists. Root lint compares each with English, fails on a key that is missing, unused or read outside its area, and limits the compressed size a page is sent.
 
-- A key is `<package>.<area>.<component>.<name>` in camelCase. A file reads only its own area's keys and `brand`, as full literals, with no namespace. Words from another area come through a function its owner exports, which takes the translator.
+- A key is `<package>.<area>.<component>.<name>` in camelCase. A file reads only its own package and area’s keys (the table below, where “by name” means the files of `next/pages/`, `next/actions/`, `tables/` and `server/`, and the most specific entry wins), and `brand`, as full literals, with no namespace. Words from another area come through a function its owner exports, which takes the translator.
+- The browser gets the base areas on every page: `primitives`, `patterns`, `blocks`, `brand` and `shared` from `@lorebay/ui`, and `shell` from here. A page or layout adds the areas it draws with `withAreas` from `@lorebay/web/next/messages`, a Host's own included. Outside production, a missing message throws.
 - Components import `useTranslations` from `#translator`; async server components use `getTranslations` from `next-intl/server`.
 - Counts are ICU plurals. Markup and links inside a sentence are tags, filled with `t.rich`. The product name is `{brand}`.
 - A person's word sits in `<bdi>`, so a label that holds one is typed `ReactNode`; a plain string such as `aria-label` or `title` wraps it in U+2068 and U+2069.
-- A Host gives its catalogs from `Host.messages` under its own top-level key, types them by adding its English to the global `LorebayMessages` interface, lays another language over English with `withEnglish` from `@lorebay/ui/messages`, and checks them in its lint with `checkCatalogs` from `@lorebay/web/catalog-check`.
-- A Host's tasks take its `messages/**/*` and the root `locales.json` as inputs, and it passes `frame.pageNames` to `createPageRoutes` where it lists pages.
+- A Host gives its catalogs from `Host.messages` under its own top-level key, types them by adding its English to the global `LorebayMessages` interface, lays another language over English with `withEnglish` from `@lorebay/ui/messages`, and checks them in its lint with `checkCatalogs` from `@lorebay/web/catalog-check`. Its tasks take its `messages/**/*` and the root `locales.json` as inputs, and it passes `frame.pageNames` to `createPageRoutes` where it lists pages.
+
+| Area | Its folders and files under `src/` |
+| --- | --- |
+| the folder's name | `views/{home,agents,people,account}/`, `views/spaces/<area>/`; in `@lorebay/ui`, `{primitives,patterns,blocks,brand,marketing}/`, `blocks/account/` included, and `product/<area>/` |
+| `account` | `views/agents/joining/{consent-view,org-pick}`, `next/auth/`, and by name `account*`, `auth*`, `cli-code*`, `consent*`, `forgot-password*`, `new-password*`, `second-step*`, `use-second-step*`, `settings*`, `personal*`, `sign-*`, `setup-link*`, `unsubscribe*`, `link-notice*`, `notice-change*` |
+| `agents` | by name `agent*`, `my-agents*`, `connector*`, `join-tools*`, `use-agent*`, `use-join*` |
+| `audit` | `views/people/audit-log/`, and by name `audit*` |
+| `catchUp` | `views/catch-up/`, and by name `inbox*`, `feed*` |
+| `files`, `tasks` | by name `file*`, `notice-files*`; and `task*`, `use-task*` |
+| `home`, `knowledge` | by name `start*`; and `knowledge*` |
+| `people` | `core-roles.ts`, and by name `member*`, `people*` |
+| `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
+| `spaces` | `widgets.ts`, `next/layouts/space*`, the rest of `views/spaces/`, and by name `space*`, `join-space*`, `namespace*`, `notice-namespace*` |
+| `shell` | everything else |

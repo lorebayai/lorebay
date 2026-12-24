@@ -19,6 +19,7 @@ import type {
   SecurityMethod,
 } from "../../views/account/accounts/sign-in-and-security/security-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import { SettingsSecurityClient } from "./settings-security-client";
@@ -69,6 +70,7 @@ function yesterdayKey(today: string): string | null {
 }
 
 function formatLastSignIn(
+  locale: string,
   iso: string,
   timeZone: string,
   nowMs: number,
@@ -81,9 +83,9 @@ function formatLastSignIn(
     const target = dayKey(date, timeZone);
     if (target === today) return "today";
     if (yesterday !== null && target === yesterday) return "yesterday";
-    return noticeDate(iso, timeZone, nowMs);
+    return noticeDate(locale, iso, timeZone, nowMs);
   } catch {
-    return noticeDate(iso, "UTC", nowMs);
+    return noticeDate(locale, iso, "UTC", nowMs);
   }
 }
 
@@ -105,6 +107,7 @@ function deviceName(device: SessionDevice): string {
 }
 
 function toBrowserSession(
+  locale: string,
   device: SessionDevice,
   index: number,
   timeZone: string,
@@ -118,7 +121,12 @@ function toBrowserSession(
   return {
     id,
     name: deviceName(device),
-    lastSignIn: formatLastSignIn(device.last_signed_in_at, timeZone, nowMs),
+    lastSignIn: formatLastSignIn(
+      locale,
+      device.last_signed_in_at,
+      timeZone,
+      nowMs,
+    ),
     current: device.current,
     mobile: device.system ? mobileSystemPattern.test(device.system) : false,
     live,
@@ -126,26 +134,28 @@ function toBrowserSession(
 }
 
 function mapBrowserSessions(
+  locale: string,
   devices: readonly SessionDevice[],
   timeZone: string,
 ): readonly BrowserSession[] {
   const nowMs = Date.now();
   return devices.map((device, index) =>
-    toBrowserSession(device, index, timeZone, nowMs),
+    toBrowserSession(locale, device, index, timeZone, nowMs),
   );
 }
 
-function formatDate(iso: string, timeZone: string): string {
+function formatDate(locale: string, iso: string, timeZone: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   try {
-    return noticeDate(iso, timeZone);
+    return noticeDate(locale, iso, timeZone);
   } catch {
-    return noticeDate(iso, "UTC");
+    return noticeDate(locale, iso, "UTC");
   }
 }
 
 function mapSignInMethods(
+  locale: string,
   ways: WaysToSignIn,
   oidcProviders: readonly { id: string; name: string }[],
   timeZone: string,
@@ -158,7 +168,7 @@ function mapSignInMethods(
       method: { kind: "password" },
       set: ways.password !== null,
       value: ways.password?.set_at
-        ? formatDate(ways.password.set_at, timeZone)
+        ? formatDate(locale, ways.password.set_at, timeZone)
         : undefined,
     },
   ];
@@ -197,7 +207,7 @@ async function readTwoStep() {
   };
 }
 
-export default async function SettingsSecurityPage() {
+async function SettingsSecurityPage() {
   const address = await requestAddress();
   const result = await guardedRead(address, async () => {
     const access = await gate("settings_security");
@@ -240,12 +250,14 @@ export default async function SettingsSecurityPage() {
   const { viewerId, namespaceId, discovery, devices, signInMethods, timeZone } =
     result.value;
   const { supported, state } = result.value.twoStep;
+  const locale = await getLocale();
   const methods = mapSignInMethods(
+    locale,
     signInMethods,
     discovery.capabilities.sign_in_methods.oidc,
     timeZone,
   );
-  const browsers = mapBrowserSessions(devices, timeZone);
+  const browsers = mapBrowserSessions(locale, devices, timeZone);
   const showSecurityEmails =
     discovery.capabilities.notifier_channels.includes("email");
 
@@ -262,7 +274,11 @@ export default async function SettingsSecurityPage() {
         authenticator={
           state?.onSince
             ? {
-                since: formatDate(state.onSince.toISOString(), timeZone),
+                since: formatDate(
+                  locale,
+                  state.onSince.toISOString(),
+                  timeZone,
+                ),
                 backupCodesLeft: state.backupCodesLeft,
               }
             : undefined
@@ -273,3 +289,5 @@ export default async function SettingsSecurityPage() {
     </>
   );
 }
+
+export default withAreas(["account"], SettingsSecurityPage);

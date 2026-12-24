@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Calendar } from "lucide-react";
 import {
   TimelineChart,
@@ -244,6 +245,7 @@ function WeekLead({
   deadlines: readonly ScheduledDeadline[];
   today: number;
 }) {
+  const t = useTranslations();
   const first = deadlines[0];
   if (!first) return <p className={styles.lead}>No deadlines this week.</p>;
 
@@ -251,13 +253,13 @@ function WeekLead({
     first.deadline.kind === "request" ? first.deadline.time : undefined;
   const when =
     first.day === today
-      ? [relativeDue(first.day, today), time && `by ${time}`]
+      ? [relativeDue(t, first.day, today), time && `by ${time}`]
           .filter(Boolean)
           .join(", ")
       : longWeekday.format(dayDate(first.day));
   const count = deadlines.length;
   return (
-    <p className={styles.lead}>
+    <p className={styles.lead} dir="auto">
       {digits.format(count)} {count === 1 ? "deadline" : "deadlines"}.{" "}
       <span>The first is {when}.</span>
     </p>

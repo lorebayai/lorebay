@@ -267,6 +267,8 @@ export function samplePersonalContext(state: string): PersonalContextProps {
       },
       share: ({ revision }) => {
         if (state === "unanswered")
+          return Promise.reject(new Error("No answer"));
+        if (state === "dropped")
           return Promise.reject(new TypeError("Failed to fetch"));
         if (outdated(revision)) return Promise.resolve(changed);
         return Promise.resolve({ ok: true, value: undefined });

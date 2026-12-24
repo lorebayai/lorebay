@@ -7,8 +7,8 @@ use utoipa::openapi::schema::{AnyOf, Schema};
 use utoipa::openapi::{Object, OpenApi as Document, RefOr, Required, Type};
 
 use crate::{
-    comments, exports, feed, files, goals, home, knowledge, namespaces, person_requests,
-    personal_context, pins, search, seen_state, space_members, spaces, tasks,
+    comments, exports, feed, figures, files, goals, home, knowledge, namespaces, person_requests,
+    personal_context, pins, search, seen_state, space_layouts, space_members, spaces, tasks,
 };
 
 #[derive(OpenApi)]
@@ -34,6 +34,7 @@ use crate::{
     goals::writes::reopen,
     goals::writes::pursue,
     goals::writes::release,
+    goals::findings::add,
     goals::set,
     goals::list,
     goals::list_namespace,
@@ -68,6 +69,7 @@ use crate::{
     tasks::list_namespace,
     tasks::create,
     tasks::read,
+    tasks::read_by_id,
     tasks::change,
     tasks::claim,
     tasks::append_checkpoint,
@@ -85,6 +87,7 @@ use crate::{
     person_requests::list,
     person_requests::read,
     person_requests::revise,
+    person_requests::revisions,
     person_requests::withdraw,
     person_requests::withdraw_namespace,
     person_requests::submit,
@@ -121,12 +124,19 @@ use crate::{
     home::restore,
     home::hide,
     home::pins,
+    space_layouts::read,
+    space_layouts::change,
+    space_layouts::template,
+    space_layouts::restore,
     exports::create,
     exports::by_scope,
     exports::by_id,
     exports::content,
+    figures::read,
+    files::latest,
     files::list,
     files::read,
+    files::storage,
     files::link,
     files::start,
     files::upload,

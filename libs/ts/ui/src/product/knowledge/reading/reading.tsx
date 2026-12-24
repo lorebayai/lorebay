@@ -263,7 +263,7 @@ export function Reading({
       )}
       {fix && (
         <div className={styles.fix}>
-          <p>{fix.text}</p>
+          <p dir="auto">{fix.text}</p>
           {fix.onFix && (
             <Button
               variant="secondary"

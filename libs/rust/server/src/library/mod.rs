@@ -21,8 +21,24 @@ pub(crate) fn library_settings(bases: &Bases, server_name: &str) -> LibrarySetti
         .mcp_path(bases.mcp.path().trim_end_matches('/').to_owned())
         .server_name(server_name)
         .server_version(env!("CARGO_PKG_VERSION").to_owned())
+        .source_ref(source_ref(option_env!("LOREBAY_SOURCE_REF")))
         .authorization_server(bases.api.as_str().trim_end_matches('/'))
         .build()
+}
+
+/// The ref stands unquoted in a shell command and in a URL, so only a plain git ref counts.
+fn source_ref(built: Option<&str>) -> &str {
+    built
+        .filter(|name| {
+            name.starts_with(|first: char| first.is_ascii_alphanumeric())
+                && name
+                    .chars()
+                    .all(|part| part.is_ascii_alphanumeric() || "._/-".contains(part))
+                && !name.contains("..")
+                && !name.contains("//")
+                && !name.ends_with(['/', '.'])
+        })
+        .unwrap_or("main")
 }
 
 /// Builds Core state with the adapters in `parts`.

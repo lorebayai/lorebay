@@ -1,3 +1,5 @@
+import type { Translate } from "../../../../messages";
+import { useTranslations } from "#translator";
 import { Hourglass } from "lucide-react";
 import { Figure } from "../../../patterns/figure";
 import {
@@ -60,6 +62,8 @@ export type DeadlineRecord = DeadlineRecordBase &
         kind: "request";
         asker: DeadlineActor;
         recipient: string;
+        /** Decides with `viewerId` whether the request waits on the reader, whatever the names. */
+        recipientId?: string;
         due: string;
         time: string;
       }
@@ -74,6 +78,8 @@ export type DeadlinesProps = Omit<
   /** The current ISO calendar day in the space's time zone. */
   today: string;
   viewer?: string;
+  /** The reader's ID. Without it and `recipientId`, `viewer` is compared with the recipient's name. */
+  viewerId?: string;
   /** Saved Space IDs for results, independent of the frame's scope controls. */
   scopeIds?: readonly string[];
   seeAll?:
@@ -132,14 +138,27 @@ function ownerMark(
       };
 }
 
-function chartItem(record: DeadlineRecord, viewer?: string): TimelineChartItem {
+function waitsOnReader(
+  { recipient, recipientId }: Extract<DeadlineRecord, { kind: "request" }>,
+  viewer?: string,
+  viewerId?: string,
+) {
+  return viewerId === undefined && recipientId === undefined
+    ? recipient.trim() === viewer
+    : viewerId !== undefined && recipientId === viewerId;
+}
+
+function chartItem(
+  record: DeadlineRecord,
+  viewer?: string,
+  viewerId?: string,
+): TimelineChartItem {
   const item = { id: record.id, label: record.title };
   if (record.kind === "request") {
     const recipientName = record.recipient.trim();
-    const recipient =
-      recipientName && recipientName === viewer
-        ? "you"
-        : firstName(recipientName);
+    const mine =
+      recipientName !== "" && waitsOnReader(record, viewer, viewerId);
+    const recipient = mine ? "you" : firstName(recipientName);
     return {
       ...item,
       kind: "point",
@@ -153,7 +172,7 @@ function chartItem(record: DeadlineRecord, viewer?: string): TimelineChartItem {
             object="request"
             state="waiting"
             who={record.recipient}
-            viewer={viewer}
+            viewer={mine ? recipientName : undefined}
           />
         ),
       },
@@ -184,13 +203,22 @@ function nextDay(record: DeadlineRecord, today: number) {
 
 type ScheduledRecord = { record: DeadlineRecord; due: number };
 
-function timelineTakeaway(rows: readonly ScheduledRecord[], today: number) {
+function timelineTakeaway(
+  t: Translate,
+  rows: readonly ScheduledRecord[],
+  today: number,
+) {
   const overdue = rows.find(
     ({ record, due }) => record.kind === "goal" && due < today,
   );
   if (overdue) {
     return {
-      takeaway: `${overdue.record.title} is ${relativeDue(overdue.due, today)}.`,
+      takeaway: (
+        <>
+          <bdi>{overdue.record.title}</bdi> is{" "}
+          {relativeDue(t, overdue.due, today)}.
+        </>
+      ),
     };
   }
 
@@ -205,7 +233,7 @@ function timelineTakeaway(rows: readonly ScheduledRecord[], today: number) {
     return {
       takeaway: `A request is due today, by ${nextRequest.time}.`,
       continuation: next
-        ? `Then ${next.record.title}, ${relativeDue(next.due, today)}.`
+        ? `Then ${next.record.title}, ${relativeDue(t, next.due, today)}.`
         : undefined,
     };
   }
@@ -213,9 +241,12 @@ function timelineTakeaway(rows: readonly ScheduledRecord[], today: number) {
   const first = ordered[0];
   return {
     takeaway: `${countLabel(rows.length)} in 4 weeks.`,
-    continuation: first
-      ? `${first.record.title} is first, ${relativeDue(first.due, today)}.`
-      : undefined,
+    continuation: first ? (
+      <>
+        <bdi>{first.record.title}</bdi> is first,{" "}
+        {relativeDue(t, first.due, today)}.
+      </>
+    ) : undefined,
   };
 }
 
@@ -223,6 +254,7 @@ export function Deadlines({
   records,
   today,
   viewer,
+  viewerId,
   scopeIds,
   size = "M",
   state,
@@ -230,6 +262,7 @@ export function Deadlines({
   cardClassName,
   ...frameProps
 }: DeadlinesProps) {
+  const t = useTranslations();
   const day = calendarDay(today);
   const scheduled = records
     .filter(({ spaceId }) => !scopeIds?.length || scopeIds.includes(spaceId))
@@ -246,7 +279,9 @@ export function Deadlines({
       : size === "L"
         ? scheduled.slice(0, 8)
         : scheduled;
-  const chartItems = rows.map(({ record }) => chartItem(record, viewer));
+  const chartItems = rows.map(({ record }) =>
+    chartItem(record, viewer, viewerId),
+  );
   const noRowsState = scheduled.length
     ? { ...emptyState, message: "Only standing deadlines in 4 weeks." }
     : emptyState;
@@ -264,7 +299,7 @@ export function Deadlines({
     if (size === "S") {
       body = (
         <>
-          <p className={styles.lead}>
+          <p className={styles.lead} dir="auto">
             {countLabel(rows.length)} <span>in 4 weeks.</span>
           </p>
           <TimelineChart
@@ -299,8 +334,8 @@ export function Deadlines({
         <Figure
           className={styles.figure}
           name="Deadlines, the next 4 weeks"
-          {...timelineTakeaway(rows, day)}
-          table={timelineChartTable(chartItems, { today })}
+          {...timelineTakeaway(t, rows, day)}
+          table={timelineChartTable(t, chartItems, { today })}
         >
           <TimelineChart
             name={name}

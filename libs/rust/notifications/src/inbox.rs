@@ -2,14 +2,15 @@ use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use lorebay_core::LiveBus;
+use lorebay_auth::raise_display_revision_in;
+use lorebay_core::{Hint, LiveBus, Scope};
 use lorebay_database::{Database, WriteError};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::pipeline::{BusPublish, publish};
+use crate::pipeline::BusPublish;
 use crate::repository::notification::{NotificationRows, StoredUpdate};
 use crate::repository::notification_read::NotificationReadRows;
 use crate::types::SPACES_REMOVED;
@@ -17,7 +18,7 @@ use crate::{Fields, INBOX_KIND};
 
 pub(crate) use read::{
     InboxListOptions, InboxMarkError, InboxMarkTarget, InboxOrder, InboxReadError, MarkInboxCall,
-    inbox_unread_for_scope, list_inbox_page, mark_inbox_read, parse_inbox_code, show_inbox_update,
+    inbox_counts, list_inbox_page, mark_inbox_read, parse_inbox_code, show_inbox_update,
 };
 pub(crate) use render::{
     InboxActionResponse, InboxListItemResponse, InboxNamedResponse, InboxPageResponse,
@@ -259,7 +260,13 @@ pub(crate) async fn mark_in(
         changed.extend(updated);
     }
     if !changed.is_empty() {
-        publish(bus, tx, [account_id], INBOX_KIND)
+        let revision = raise_display_revision_in(tx, account_id).await?;
+        let hint = Hint {
+            scope: Scope::Account { account_id },
+            // The revision makes a stream drop older display hints still on their way, so send `display` too.
+            kinds: BTreeSet::from(["display".to_owned(), INBOX_KIND.to_owned()]),
+        };
+        bus.publish(tx, &[hint.with_display_revision(revision)])
             .await
             .map_err(BusPublish)?;
     }

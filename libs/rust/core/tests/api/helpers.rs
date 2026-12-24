@@ -14,26 +14,27 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    AgentFileCompleted, AgentFileError, AgentFileName, AgentFileStore, AgentFileSummary, AllowAll,
-    Allowance, ApprovePersonalContextProposalResult, CallContext, CallOperation, Caller,
-    CallerError, CallerPolicy, CallerResolver, CheckpointAdded, Comment, CommentCall,
-    CommentTarget, CreatedTask, DatabaseTransactions, DecidePersonalContextProposalInput,
-    DeclinePersonalContextProposalResult, DeletePersonalContextInput, DeletePersonalContextResult,
-    Entitlements, FileAt, FileStreams, GetPersonalContextResult, LibraryInterfaces,
-    LibrarySettings, LibraryState, NewAgentFile, NewAgentFileStore, NewCheckpoint, NewComment,
-    NewSpace, NewTenant, OperationWriteRecord, PageOptions, PersonDetails, PersonError,
-    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextError,
-    PersonalContextJournal, ProposePersonalContextInput, ProposePersonalContextResult, Refusal,
-    RefusalKind, RemovalConfirmation, SetPersonalContextInput, SetPersonalContextResult, Space,
-    SpaceError, SpaceMemberError, SpaceReference, SpaceRole, StorePart, StoreReport, TaskFilters,
-    TaskInclude, TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind,
-    Write, WriteOperation, WriteRecord, WriteScope, add_checkpoint, add_comment, add_person,
-    add_space_member, approve_personal_context_proposal, comment_purge_functions, create_space,
-    create_task, create_tenant, decline_personal_context_proposal, delete_agent_file,
-    delete_personal_context, get_personal_context, list_comments, personal_context_purge_function,
-    pin_purge_functions, prepare_comment_call, propose_personal_context, put_agent_file_part,
-    read_space, read_task, record_deletion_purge_functions, remove_person, remove_space_member_in,
-    report_agent_file, set_personal_context, space_of_target, start_agent_file_store,
+    ActorChannel, AgentFileCompleted, AgentFileError, AgentFileName, AgentFileStore,
+    AgentFileSummary, AllowAll, Allowance, ApprovePersonalContextProposalResult, CallContext,
+    CallOperation, Caller, CallerError, CallerPolicy, CallerResolver, CheckpointAdded, Comment,
+    CommentCall, CommentTarget, CreatedTask, DatabaseTransactions,
+    DecidePersonalContextProposalInput, DeclinePersonalContextProposalResult,
+    DeletePersonalContextInput, DeletePersonalContextResult, Entitlements, FileAt, FileStreams,
+    GetPersonalContextResult, LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile,
+    NewAgentFileStore, NewCheckpoint, NewComment, NewSpace, NewTenant, OperationWriteRecord,
+    PageOptions, PersonDetails, PersonError, PersonalContextAccess, PersonalContextAgentWriter,
+    PersonalContextError, PersonalContextJournal, ProposePersonalContextInput,
+    ProposePersonalContextResult, Refusal, RefusalKind, RemovalConfirmation,
+    SetPersonalContextInput, SetPersonalContextResult, Space, SpaceError, SpaceMemberError,
+    SpaceReference, SpaceRole, StorePart, StoreReport, TaskFilters, TaskInclude, TaskRead,
+    TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write, WriteOperation,
+    WriteRecord, WriteScope, add_checkpoint, add_comment, add_person, add_space_member,
+    approve_personal_context_proposal, comment_purge_functions, create_space, create_task,
+    create_tenant, decline_personal_context_proposal, delete_agent_file, delete_personal_context,
+    get_personal_context, list_comments, personal_context_purge_function, pin_purge_functions,
+    prepare_comment_call, propose_personal_context, put_agent_file_part, read_space, read_task,
+    record_deletion_purge_functions, remove_person, remove_space_member_in, report_agent_file,
+    set_personal_context, space_of_target, start_agent_file_store,
 };
 use lorebay_core::{SpaceMember, change_space_member_role_in};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
@@ -510,6 +511,7 @@ pub struct Gates {
     pub renderer_kinds: Vec<PreviewKind>,
     pub hash_key: Option<lorebay_types::HashKey>,
     pub request_kinds: lorebay_core::RequestKinds,
+    pub decision_pages: lorebay_core::DecisionPages,
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
     pub task_timers: Option<lorebay_core::TaskTimers>,
     pub request_reminder: Option<Duration>,
@@ -614,6 +616,14 @@ impl CallerPolicy for RefuseReadForPerson {
             }
             Ok(answers)
         }.boxed()
+    }
+}
+
+/// The person in their signed-in browser, the one channel that approves.
+pub fn browser(person: &Caller) -> Caller {
+    Caller {
+        channel: Some(ActorChannel::Web),
+        ..person.clone()
     }
 }
 
@@ -1468,6 +1478,7 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         lorebay_core::SHORT_LINKS_SURFACE,
         lorebay_core::COMMENTS_SURFACE,
         lorebay_core::PINS_SURFACE,
+        lorebay_core::OVERVIEW_SURFACE,
         lorebay_core::SEARCH_BY_KEY_SURFACE,
         lorebay_core::SEARCH_BY_NAME_SURFACE,
     ]);
@@ -1489,6 +1500,7 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         .preview_kinds(take(&mut gates.renderer_kinds))
         .render_source_url(Url::parse("http://localhost:8082").unwrap())
         .request_kinds(request_kinds)
+        .decision_pages(gates.decision_pages)
         .task_timers(task_timers)
         .request_reminder(request_reminder)
         .web_base("http://localhost")

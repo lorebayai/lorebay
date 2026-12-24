@@ -1,12 +1,27 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { Tone } from "@lorebay/ui/space-list";
 import type { Request } from "../../requests/request";
 
 export const roles = ["Owner", "Admin", "Contributor", "Viewer"] as const;
 export type SpaceRole = (typeof roles)[number];
+export const withinCap = (role: SpaceRole, cap: SpaceRole) =>
+  roles.indexOf(role) >= roles.indexOf(cap);
+const roleNames: Readonly<Record<string, Parameters<Translate>[0]>> = {
+  owner: "web.spaces.role.owner",
+  admin: "web.spaces.role.admin",
+  contributor: "web.spaces.role.contributor",
+  viewer: "web.spaces.role.viewer",
+};
+
+/** A space role as a person reads it, by its wire value; an unknown one reads as itself. */
+export function spaceRoleName(t: Translate, role: string) {
+  const name = Object.hasOwn(roleNames, role) ? roleNames[role] : undefined;
+  return name ? t(name) : role;
+}
 export const roleDescriptions: Readonly<Record<SpaceRole, string>> = {
-  Owner: "Runs the space: settings, people, archive",
-  Admin: "Manages people, settings and any content",
-  Contributor: "Adds work; accepts others' results, not own",
+  Owner: "Runs the space, and can archive or delete it",
+  Admin: "Also adds people and changes settings",
+  Contributor: "Reads, writes and uses their agents",
   Viewer: "Reads only",
 };
 interface MemberTask {
@@ -49,16 +64,24 @@ export interface RosterPerson {
   agents: readonly RosterAgent[];
   formerAgents?: readonly RosterAgent[];
   capReason?: string;
+  /** The picker's line for a role limit; `capReason` is the shorter one on the row. */
+  capNote?: string;
   roleChoices?: readonly RoleChoice[];
   lockReason?: string;
   mayRemove?: boolean;
   throughReach?: boolean;
 }
+/** An agent as the subject of the dialog that makes it a Viewer. */
+export function agentAsMember(agent: RosterAgent): RosterPerson {
+  const { id, name, role, roleChoices } = agent;
+  return { id, name, role, roleChoices, joined: "", agents: [agent] };
+}
 export interface AddPersonCandidate {
   id: string;
   name: string;
   email: string;
-  capped?: boolean;
+  /** The highest role the server allows this person. */
+  cap?: { role: SpaceRole; setBy: string };
 }
 export type MemberChange = { kind: "remove" | "viewer" | "leave"; id: string };
 export type MemberDialog = MemberChange | { kind: "add" | "roles" };

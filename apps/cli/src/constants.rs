@@ -34,7 +34,7 @@ pub(crate) const CONTEXT_PATH: &str = "personal-context";
 pub(crate) const CREDENTIALS_FILE: &str = "credentials.json";
 pub(crate) const CREDENTIALS_LOCK: &str = "credentials.lock";
 pub(crate) const SESSION_HEADER: &str = "Lorebay-Session";
-pub(crate) const DEFAULT_DEVICE_NAME: &str = "Lorebay CLI";
+pub(crate) const DEFAULT_DEVICE_NAME: &str = "Command line on an unnamed computer";
 pub(crate) const DETAIL: &str = "detail";
 pub(crate) const DEVICE_CODE: &str = "device_code";
 pub(crate) const DEVICE_NAME_FIELD: &str = "device_name";
@@ -66,6 +66,7 @@ pub(crate) const USAGE_EXIT: u8 = 2;
 pub(crate) const VALIDATION_FAILED: &str = "validation.failed";
 pub(crate) const WAITING_EXIT: u8 = 5;
 pub(crate) const WEB_API_SURFACE: &str = "web_api";
+pub(crate) const WEB_SURFACE: &str = "web";
 pub(crate) const MEMBER_GROUP: &str = "member";
 pub(crate) const NAMESPACE_GROUP: &str = "namespace";
 pub(crate) const NAMESPACES: &str = "namespaces";
@@ -74,6 +75,8 @@ pub(crate) const SPACE_GROUP: &str = "space";
 pub(crate) const SPACES: &str = "spaces";
 pub(crate) const TASK_GROUP: &str = "task";
 pub(crate) const PERSON_GROUP: &str = "person";
+pub(crate) const COMMENT_GROUP: &str = "comment";
+pub(crate) const COMMENTS_SURFACE: &str = "comments";
 pub(crate) const PIN_GROUP: &str = "pin";
 pub(crate) const PIN_TARGETS: &str =
     "Pins hold goals, Knowledge entries, live views, files and links.";
@@ -85,7 +88,7 @@ pub(crate) const SEARCH_GROUP: &str = "search";
 pub(crate) const SEARCH_BY_KEY_SURFACE: &str = "search_by_key";
 pub(crate) const SEARCH_BY_NAME_SURFACE: &str = "search_by_name";
 // Help hides a command path, such as `pin` or `pin list`, when none of its surfaces is listed.
-pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 5] = [
+pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 6] = [
     (&[WEB_API_SURFACE], &WEB_API_GROUPS),
     (&[AUDIT_LOG_SURFACE], &[AUDIT_GROUP]),
     (&[PINS_SURFACE], &[PIN_GROUP]),
@@ -94,6 +97,7 @@ pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 5] = [
         &[SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE],
         &[SEARCH_GROUP],
     ),
+    (&[COMMENTS_SURFACE], &[COMMENT_GROUP]),
 ];
 
 pub(crate) const PARTLY_DONE_EXIT: u8 = 6;
@@ -109,7 +113,7 @@ pub(crate) const REQUEST_ALREADY_STALE: &str = "request.already_stale";
 pub(crate) const REQUEST_ALREADY_WITHDRAWN: &str = "request.already_withdrawn";
 pub(crate) const REQUEST_ID: &str = "request_id";
 
-const WEB_API_GROUPS: [&str; 17] = [
+const WEB_API_GROUPS: [&str; 18] = [
     AGENT_GROUP,
     AUDIT_GROUP,
     CONTEXT_GROUP,
@@ -127,4 +131,5 @@ const WEB_API_GROUPS: [&str; 17] = [
     PROFILE_GROUP,
     NAMESPACE_GROUP,
     SEARCH_GROUP,
+    COMMENT_GROUP,
 ];

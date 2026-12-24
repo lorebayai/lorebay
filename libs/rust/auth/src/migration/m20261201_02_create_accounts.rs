@@ -1,3 +1,4 @@
+use lorebay_types::INDEXED_LINE_CEILING;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, boolean, json_binary, text, text_null, text_uniq, timestamp_with_time_zone,
@@ -220,7 +221,7 @@ fn person_sign_in() -> TableCreateStatement {
         .col(text_null(PersonSignIn::FreshChallenge))
         .check((
             "person_sign_in_device_name_check",
-            length(PersonSignIn::DeviceName).between(1, 100),
+            length(PersonSignIn::DeviceName).between(1, INDEXED_LINE_CEILING),
         ))
         .check((
             "person_sign_in_fresh_challenge_check",
@@ -282,7 +283,7 @@ fn device_sign_in_request() -> TableCreateStatement {
         .col(text_null(DeviceSignInRequest::FreshChallenge))
         .check((
             "device_sign_in_request_device_name_check",
-            length(DeviceSignInRequest::DeviceName).between(1, 100),
+            length(DeviceSignInRequest::DeviceName).between(1, INDEXED_LINE_CEILING),
         ))
         .check((
             "device_sign_in_request_fresh_challenge_check",
@@ -358,7 +359,10 @@ fn account() -> TableCreateStatement {
                 .unique()
                 .col(Account::EmailKey),
         )
-        .check(("account_name_check", length(Account::Name).between(1, 100)))
+        .check((
+            "account_name_check",
+            length(Account::Name).between(1, INDEXED_LINE_CEILING),
+        ))
         .foreign_key(
             ForeignKey::create()
                 .name("account_namespace_tenant_id_fkey")
@@ -381,6 +385,13 @@ fn account_change() -> TableCreateStatement {
         .col(text(AccountChange::Kind))
         .col(big_integer(AccountChange::Revision))
         .col(uuid_null(AccountChange::FinishedTenantId))
+        .col(text_null(AccountChange::ReleaseSlug))
+        .check((
+            "account_change_release_slug_check",
+            Expr::col(AccountChange::ReleaseSlug)
+                .is_null()
+                .or(length(AccountChange::ReleaseSlug).between(1, 63)),
+        ))
         .col(timestamp_with_time_zone(AccountChange::CreatedAt))
         .col(timestamp_with_time_zone(AccountChange::UpdatedAt))
         .index(
@@ -528,6 +539,9 @@ fn session() -> TableCreateStatement {
         .col(text_null(Session::QualifyingMethod))
         .col(text_null(Session::FreshChallenge))
         .col(text_null(Session::RefreshTokenHash))
+        .col(text_null(Session::RecoveryHash))
+        .col(timestamp_with_time_zone_null(Session::RecoveryExpiresAt))
+        .col(uuid_null(Session::RecoveryKey))
         .index(
             Index::create()
                 .name("session_refresh_token_hash_key")
@@ -541,7 +555,24 @@ fn session() -> TableCreateStatement {
                 .to(Account::Table, Account::Id),
         );
     add_session_checks(&mut table);
+    add_recovery_checks(&mut table);
     table
+}
+
+fn add_recovery_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "session_recovery_hash_check",
+            Expr::col(Session::RecoveryHash)
+                .is_null()
+                .or(Expr::col(Session::RecoveryExpiresAt).is_not_null()),
+        ))
+        .check((
+            "session_recovery_key_check",
+            Expr::col(Session::RecoveryKey)
+                .is_null()
+                .or(Expr::col(Session::RecoveryHash).is_not_null()),
+        ));
 }
 
 fn add_session_checks(table: &mut TableCreateStatement) {

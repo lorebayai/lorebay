@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "#translator";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
@@ -9,6 +10,7 @@ import {
 } from "../../../../shell/route-navigation";
 import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { Button } from "@lorebay/ui/button";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { Icon } from "@lorebay/ui/icon";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
@@ -226,6 +228,7 @@ function HealthContents({
   onSelected: (ids: readonly string[]) => void;
   marks: ReturnType<typeof useHealthMarks>;
 }) {
+  const locale = useLocale();
   const [localFlag, setFlag] = useState("all");
   const [localFolder, setFolder] = useState("all");
   const flag = flagValue ?? localFlag;
@@ -372,6 +375,7 @@ function HealthContents({
         <AgeLine hours={waits} phone={phone} />
       </header>
       {spaceBanner}
+      <FrameOfflineNotice />
       {(hasFlags || driftTotals.length > 0) && (
         <dl className={css.totals}>
           {[...totals, ...driftTotals].map(({ id, label, count }) => (
@@ -486,7 +490,7 @@ function HealthContents({
                       : `${String(part.count)} ${part.count === 1 ? part.singular : part.label.toLowerCase()}`;
                   const reviewDate =
                     part.id === "due" && entry.reviewBy
-                      ? `${words} · ${displayDate(entry.reviewBy)}`
+                      ? `${words} · ${displayDate(locale, entry.reviewBy)}`
                       : undefined;
                   return (
                     <li key={`${entry.id}:${part.id}`}>
@@ -530,7 +534,7 @@ function HealthContents({
                           {reviewDate && entry.reviewBy && (
                             <VisuallyHidden>
                               {" "}
-                              · {displayDate(entry.reviewBy)}
+                              · {displayDate(locale, entry.reviewBy)}
                             </VisuallyHidden>
                           )}
                         </span>

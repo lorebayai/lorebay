@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "#translator";
 import { useRouter } from "next/navigation";
 import {
   startTransition,
@@ -58,7 +59,11 @@ import {
 } from "./request-projection";
 import { useAgentDisconnect } from "./use-agent-disconnect";
 import { useAgentRoster } from "./use-agent-roster";
-import { useJoinControl, type InitialJoin } from "./use-join-control";
+import {
+  useJoinControl,
+  type ConnectCheck,
+  type InitialJoin,
+} from "./use-join-control";
 import { usePhone } from "./use-phone";
 
 export type MyAgentsClientProps = {
@@ -72,6 +77,7 @@ export type MyAgentsClientProps = {
   username?: string;
   timeZone: string;
   webBase: string;
+  connectCheck: ConnectCheck;
   source: string;
   initialPage: AgentListPage;
   initialFacts?: AgentPageFacts;
@@ -80,6 +86,8 @@ export type MyAgentsClientProps = {
   preservedNamespace?: string;
   memberSpaces: readonly AgentMemberSpace[];
   initialJoin?: InitialJoin;
+  /** Opens the connect steps on arrival, for the space `initialJoin` holds. */
+  openConnect?: boolean;
   otherNamespaces: readonly { slug: string; name: string; count: number }[];
   permissions: readonly string[];
   myAgentsBand?: ReactNode;
@@ -112,6 +120,7 @@ function MyAgentsClientInNamespace({
   username,
   timeZone,
   webBase,
+  connectCheck,
   source,
   initialPage,
   initialFacts,
@@ -120,6 +129,7 @@ function MyAgentsClientInNamespace({
   preservedNamespace,
   memberSpaces,
   initialJoin,
+  openConnect = false,
   otherNamespaces,
   permissions,
   myAgentsBand,
@@ -127,6 +137,8 @@ function MyAgentsClientInNamespace({
   setupCardLine,
   agentRefusalEnd,
 }: MyAgentsClientProps) {
+  const t = useTranslations();
+  const locale = useLocale();
   const frameContext = useContext(FrameContext);
   if (!frameContext) {
     throw new Error("MyAgentsClient requires FrameContext from FrameRoute.");
@@ -188,8 +200,9 @@ function MyAgentsClientInNamespace({
   }
   const shownQuery = queryState.shown;
   const [receipt, setReceipt] = useState<string>();
-  const [selection, setSelection] =
-    useState<MyAgentsViewProps["selection"]>(null);
+  const [selection, setSelection] = useState<MyAgentsViewProps["selection"]>(
+    openConnect ? { kind: "join" } : null,
+  );
   const [decisions, setDecisions] = useState<Record<string, AgentDecision>>({});
   const holdTimers = useRef(new Map<string, number>());
   const seededDecisions = useRef(new Set<string>());
@@ -325,8 +338,10 @@ function MyAgentsClientInNamespace({
     namespace: { slug: namespace.slug, name: namespace.name },
     memberSpaces,
     initialJoin,
+    initialView: openConnect ? "connect" : "prompt",
     webBase,
     flowOpen: selection?.kind === "join",
+    check: connectCheck,
     onReceipt: setReceipt,
   });
   const join = joinControl && {
@@ -369,8 +384,9 @@ function MyAgentsClientInNamespace({
   for (const [agentId, detail] of Object.entries(
     roster.facts.waitingRequests,
   )) {
-    const model = projectFocusedRequest(detail, {
+    const model = projectFocusedRequest(t, detail, {
       webBase,
+      locale,
       now: roster.nowMs,
       timeZone,
       namespace: namespace.slug,
@@ -511,7 +527,7 @@ function MyAgentsClientInNamespace({
       ),
     );
     if (!undone.ok) {
-      setReceipt(undone.detail ?? requestUnavailable);
+      setReceipt(undone.detail ?? requestUnavailable(t));
       if (refreshErrorCodes.has(undone.code)) void reloadAll();
       return;
     }
@@ -603,7 +619,7 @@ function MyAgentsClientInNamespace({
       sendDecision(model.writeTarget, intent, newIdempotencyKey()),
     );
     if (!result.ok) {
-      setReceipt(result.detail ?? requestUnavailable);
+      setReceipt(result.detail ?? requestUnavailable(t));
       if (refreshErrorCodes.has(result.code)) void reloadAll();
       return;
     }
@@ -742,7 +758,7 @@ function MyAgentsClientInNamespace({
       }}
       receipt={receipt}
       onBack={() => {
-        const href = basedRouteHref(webBase, "home") ?? routePath("home");
+        const href = basedRouteHref(webBase, "start") ?? routePath("start");
         frameContext.frame.onNavigate(href);
       }}
       onRefresh={() => {

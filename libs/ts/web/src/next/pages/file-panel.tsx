@@ -1,9 +1,11 @@
+import { withAreas } from "../messages";
 import { FileRoute, type FileRouteParams } from "./file";
 
-export default function FilePanel({
-  params,
-}: {
-  params: Promise<FileRouteParams>;
-}) {
+function FilePanel({ params }: { params: Promise<FileRouteParams> }) {
   return <FileRoute params={params} layout="panel" />;
 }
+
+export default withAreas(
+  ["agents", "comments", "files", "goals", "knowledge", "spaces", "tasks"],
+  FilePanel,
+);

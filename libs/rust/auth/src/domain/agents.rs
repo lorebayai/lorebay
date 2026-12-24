@@ -8,16 +8,17 @@ use chrono::DateTime;
 
 use lorebay_core::{
     AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
-    AgentPromptError, AgentPromptInput, Caller, CallerError, Page, PageOptions, PromptKind,
-    Refusal, RefusalKind, ResolvedAgentRequest, ResolvedAgentRequestsFacts, SpaceRole, TenantError,
-    VENDORS, WaitingProposal, load_agent_list_facts, person_by_id, person_by_username,
-    read_agent_prompt_transaction, read_agent_transaction,
+    AgentPromptError, AgentPromptInput, CallerError, Page, PageOptions, PromptKind, Refusal,
+    RefusalKind, ResolvedAgentRequest, ResolvedAgentRequestsFacts, ServerWordPlace,
+    ServerWordsInput, SpaceRole, TenantError, VENDORS, WaitingProposal, load_agent_list_facts,
+    person_by_id, person_by_username, read_agent_after_write, read_agent_prompt_transaction,
+    read_agent_transaction,
 };
 use lorebay_database::cursor_timestamp;
 use lorebay_http::ApiTime;
 use lorebay_types::{
-    CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, encode_keyset_cursor, sha256_hex,
-    unix_millis,
+    CursorBinding, KeysetPosition, Reference, SortKey, decode_keyset_cursor, encode_keyset_cursor,
+    sha256_hex, unix_millis,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, TransactionTrait};
 use serde::Serialize;
@@ -26,17 +27,16 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::access::{AccessError, linked_caller_person};
-use super::authorization::{AuthorizationError, validate_agent_name};
+use super::authorization::{AuthorizationError, refuse_id_shaped_agent_name, validate_agent_name};
 use super::caller::{PersonCallerError, VerifiedCaller};
-use super::encode_random_id;
 use super::personal_context::is_personal_tool;
-use super::stored::{require_stored_id, stored_id, wire_time};
-use crate::AuthState;
+use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
+use super::wire_client_id;
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
+use crate::{AgentSignInTimers, AuthState};
 
 #[derive(Debug, Error)]
 pub(crate) enum AgentError {
@@ -353,19 +353,6 @@ pub(crate) struct ListedAgent {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct Agent {
-    pub id: String,
-    pub name: String,
-    pub state: String,
-    pub disconnected: Option<Ending>,
-    pub sponsor: String,
-    pub vendor: AgentVendor,
-    pub refusal: Option<String>,
-    pub sign_ins: Vec<AgentSignIn>,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentVendor {
     pub code: Option<String>,
     pub name: String,
@@ -457,6 +444,10 @@ pub(crate) struct AgentSignIn {
     pub last_used_at: Option<ApiTime>,
     pub state: String,
     pub ending: Option<Ending>,
+    /// When an `unused` sign-in disconnects unless it is used first; absent in other states.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub disconnects_at: Option<ApiTime>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -490,6 +481,14 @@ struct AgentFacts {
     agents: Vec<agent::Model>,
     connections: Vec<(agent_sign_in::Model, Option<oauth_client::Model>)>,
     links: Vec<agent_sign_in_agent::Model>,
+}
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ProjectionTime<'a> {
+    now: i64,
+    unused: i64,
+    timers: &'a AgentSignInTimers,
 }
 
 const MAX_AGENT_PAGE_LIMIT: u64 = 100;
@@ -558,12 +557,13 @@ fn retention_cutoff(state: &AuthState) -> Result<i64, DbErr> {
         .map_err(|error| DbErr::Custom(error.to_string()))
 }
 
-fn projection_time(state: &AuthState) -> Result<(i64, i64), DbErr> {
-    Ok((
-        unix_millis(state.clock.now()).map_err(|error| DbErr::Custom(error.to_string()))?,
-        i64::try_from(state.agent_timers.unused.as_millis())
+fn projection_time(state: &AuthState) -> Result<ProjectionTime<'_>, DbErr> {
+    Ok(ProjectionTime {
+        now: unix_millis(state.clock.now()).map_err(|error| DbErr::Custom(error.to_string()))?,
+        unused: i64::try_from(state.agent_timers.unused.as_millis())
             .map_err(|error| DbErr::Custom(error.to_string()))?,
-    ))
+        timers: &state.agent_timers,
+    })
 }
 
 /// Reads agent IDs and names in one tenant without touching short-lived sign-in rows.
@@ -613,15 +613,25 @@ pub async fn live_agent_tools(
             .as_deref()
             .filter(|code| lorebay_core::JOIN_PROMPT_TOOLS.contains(code))
             .map(str::to_owned)
-            .unwrap_or_else(|| match row.tool_name.to_ascii_lowercase().as_str() {
-                "claude code" => "claude-code".into(),
-                "claude" => "claude-app".into(),
-                "chatgpt" => "chatgpt".into(),
-                "codex" => "codex".into(),
-                "cursor" => "cursor".into(),
-                "copilot cli" => "copilot-cli".into(),
-                "gemini cli" => "gemini-cli".into(),
-                _ => "other".into(),
+            // Claude Code adds its connection's name: "Claude Code (plugin:lorebay:lorebay)".
+            .unwrap_or_else(|| {
+                match row
+                    .tool_name
+                    .split(" (")
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "claude code" => "claude-code".into(),
+                    "claude" => "claude-app".into(),
+                    "codex" => "codex".into(),
+                    "cursor" => "cursor".into(),
+                    "copilot cli" => "copilot-cli".into(),
+                    "gemini cli" => "gemini-cli".into(),
+                    _ => "other".into(),
+                }
             });
         if !tools.contains(&code) {
             tools.push(code);
@@ -718,7 +728,7 @@ pub(crate) async fn list(
 ) -> Result<AgentListPage, AgentError> {
     let person = caller.person()?;
     let time = projection_time(state)?;
-    let cutoff = time.0.saturating_sub(30 * 24 * 60 * 60 * 1000);
+    let cutoff = time.now.saturating_sub(30 * 24 * 60 * 60 * 1000);
     let sign_in_cutoff = retention_cutoff(state)?;
     let tenant = require_stored_id(&person.tenant_id)?;
     let sponsor = require_stored_id(&person.person_id)?;
@@ -767,7 +777,7 @@ fn build_list_page(
         &AgentFacts,
         &AgentListFacts,
     ),
-    time: (i64, i64),
+    time: ProjectionTime<'_>,
 ) -> Result<AgentListPage, AgentError> {
     let binding = list_cursor_binding(tenant_id, account_id, parsed, core_facts)?;
     let after = decode_agent_cursor(&binding, page_options.cursor.as_deref())?;
@@ -804,13 +814,17 @@ fn build_list_page(
 }
 
 fn role_not_allowed(tenant_name: &str) -> AgentError {
+    rule_refusal(format!(
+        "Only Owners and Admins of {tenant_name} read every agent."
+    ))
+}
+
+fn rule_refusal(sentence: String) -> AgentError {
     CallerError::Refused(
         Refusal::builder()
             .kind(RefusalKind::Rule)
             .code("access.role_not_allowed")
-            .sentence(format!(
-                "Only Owners and Admins of {tenant_name} read every agent."
-            ))
+            .sentence(sentence)
             .build(),
     )
     .into()
@@ -985,7 +999,7 @@ fn build_projected_candidates(
     candidates: Vec<agent::Model>,
     index: &AgentFactsIndex<'_>,
     core_facts: &AgentListFacts,
-    time: (i64, i64),
+    time: ProjectionTime<'_>,
     (all, sort): (bool, AgentSort),
 ) -> Vec<ProjectedCandidate> {
     let empty_core = AgentListItemFacts::default();
@@ -1144,88 +1158,6 @@ fn encode_agent_cursor(
     ))
 }
 
-pub(crate) async fn read_agent(
-    state: &AuthState,
-    caller: &VerifiedCaller,
-    id: &str,
-    can_manage: bool,
-) -> Result<Agent, AgentError> {
-    read_agent_inner(
-        state,
-        caller,
-        id,
-        AgentReadAccess::SponsorOrManager { can_manage },
-    )
-    .await
-}
-
-/// Reads the agent after Core authorizes the caller to decide its join.
-pub(crate) async fn read_decided_agent(
-    state: &AuthState,
-    caller: &VerifiedCaller,
-    id: &str,
-) -> Result<Agent, AgentError> {
-    read_agent_inner(state, caller, id, AgentReadAccess::Decider).await
-}
-
-enum AgentReadAccess {
-    Decider,
-    SponsorOrManager { can_manage: bool },
-}
-
-async fn read_agent_inner(
-    state: &AuthState,
-    caller: &VerifiedCaller,
-    id: &str,
-    access: AgentReadAccess,
-) -> Result<Agent, AgentError> {
-    let person = caller.person()?;
-    let connection = state.database.connection();
-    let transaction = match access {
-        AgentReadAccess::Decider => lorebay_database::begin_read(connection).await?,
-        AgentReadAccess::SponsorOrManager { .. } => connection.begin().await?,
-    };
-    let row = AgentRepository::builder()
-        .connection(&transaction)
-        .build()
-        .by_ids(
-            require_stored_id(&person.tenant_id)?,
-            &[stored_id(id).ok_or(AgentError::NotFound)?],
-        )
-        .await?
-        .into_iter()
-        .next()
-        .ok_or(AgentError::NotFound)?;
-    let can_read_sign_ins = if row.sponsor_person_id.to_string() == person.person_id {
-        true
-    } else {
-        match access {
-            AgentReadAccess::Decider => {
-                decider_can_read_sign_ins(state, &transaction, caller, caller.library_caller())
-                    .await?
-            }
-            AgentReadAccess::SponsorOrManager { can_manage: true } => true,
-            AgentReadAccess::SponsorOrManager { can_manage: false } => {
-                return Err(AgentError::NotFound);
-            }
-        }
-    };
-    let sign_in_cutoff = retention_cutoff(state)?;
-    let facts = facts_for_agents(
-        &transaction,
-        (row.tenant_id, require_stored_id(&person.person_id)?),
-        from_ref(&row),
-        sign_in_cutoff,
-    )
-    .await?;
-    let mut result = project_agent(row, &facts, projection_time(state)?)?;
-    if !can_read_sign_ins {
-        result.sign_ins.clear();
-    }
-    transaction.commit().await?;
-    Ok(result)
-}
-
 pub(crate) async fn read_agent_detail(
     state: &AuthState,
     caller: &VerifiedCaller,
@@ -1241,6 +1173,73 @@ pub(crate) async fn read_agent_detail(
     )
     .await?;
     materialize_agent_detail(row, &auth_facts, &detail_facts, time).map_err(Into::into)
+}
+
+/// Call only after the write accepted the caller: this checks no access.
+pub(crate) async fn read_written_agent(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    agent_id: &str,
+) -> Result<AgentDetail, AgentError> {
+    let person = caller.person()?;
+    let tenant = require_stored_id(&person.tenant_id)?;
+    let reader = require_stored_id(&person.person_id)?;
+    let id = stored_id(agent_id).ok_or(AgentError::NotFound)?;
+    let sign_in_cutoff = retention_cutoff(state)?;
+    let time = projection_time(state)?;
+    let ((row, auth_facts), detail_facts) = read_agent_after_write(
+        &state.library,
+        &caller.library_caller(),
+        async |tx| -> Result<_, AgentError> {
+            let row = AgentRepository::builder()
+                .connection(tx)
+                .build()
+                .by_ids(tenant, &[id])
+                .await?
+                .into_iter()
+                .next()
+                .ok_or(AgentError::NotFound)?;
+            let auth_facts =
+                facts_for_agents(tx, (tenant, reader), from_ref(&row), sign_in_cutoff).await?;
+            let (agent_id, sponsor_id) = (row.id, row.sponsor_person_id);
+            Ok(((row, auth_facts), agent_id, sponsor_id))
+        },
+    )
+    .await?;
+    let mut record = materialize_agent_detail(row, &auth_facts, &detail_facts, time)?;
+    record.agent.sign_ins.clear();
+    Ok(record)
+}
+
+/// Returns an ID as it is, so that the write words its own refusal, and looks a name up.
+pub(crate) async fn find_agent_id(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    (agent_ref, sponsor): (&str, Option<&str>),
+    (can_manage, tenant_name): (bool, &str),
+) -> Result<String, AgentError> {
+    if matches!(Reference::parse(agent_ref), Reference::Id(_)) {
+        return Ok(agent_ref.to_owned());
+    }
+    // Refused before any lookup, so that the answer doesn't tell whether the agent exists.
+    if let Some(sponsor) = sponsor.filter(|_| !can_manage) {
+        let input = ServerWordsInput::builder()
+            .agent(agent_ref)
+            .sponsor(sponsor)
+            .tenant(tenant_name)
+            .action("disconnect")
+            .build();
+        let words = &state.library.settings().server_words;
+        return Err(rule_refusal(
+            words.render(ServerWordPlace::SponsorOnlyAgentControl, &input),
+        ));
+    }
+    let transaction = lorebay_database::begin_read(state.database.connection()).await?;
+    let sponsor = sponsor.map(str::to_owned);
+    let target = (agent_ref, Ok(sponsor));
+    let row = find_agent_target(&transaction, caller, target, (can_manage, tenant_name)).await?;
+    transaction.commit().await?;
+    Ok(row.id.to_string())
 }
 
 async fn read_agent_target(
@@ -1266,10 +1265,23 @@ async fn read_agent_target(
 async fn load_agent_target(
     tx: &DatabaseTransaction,
     caller: &VerifiedCaller,
-    (agent_ref, sponsor_query): (&str, Result<Option<String>, ()>),
-    (can_manage, tenant_name): (bool, &str),
+    target: (&str, Result<Option<String>, ()>),
+    access: (bool, &str),
     sign_in_cutoff: i64,
 ) -> Result<(agent::Model, AgentFacts), AgentError> {
+    let row = find_agent_target(tx, caller, target, access).await?;
+    let reader = require_stored_id(&caller.person()?.person_id)?;
+    let auth_facts =
+        facts_for_agents(tx, (row.tenant_id, reader), from_ref(&row), sign_in_cutoff).await?;
+    Ok((row, auth_facts))
+}
+
+async fn find_agent_target(
+    tx: &DatabaseTransaction,
+    caller: &VerifiedCaller,
+    (agent_ref, sponsor_query): (&str, Result<Option<String>, ()>),
+    (can_manage, tenant_name): (bool, &str),
+) -> Result<agent::Model, AgentError> {
     let person = caller.person()?;
     reject_nul_input(
         "agent",
@@ -1286,21 +1298,13 @@ async fn load_agent_target(
         Some(raw) => Some(resolve_sponsor_target(tx, &person.tenant_id, raw).await?),
         None => None,
     };
-    let row = resolve_agent_target(
+    resolve_agent_target(
         tx,
         (tenant, caller_person_id),
         (agent_ref, resolved_sponsor),
         can_manage,
     )
-    .await?;
-    let auth_facts = facts_for_agents(
-        tx,
-        (tenant, caller_person_id),
-        from_ref(&row),
-        sign_in_cutoff,
-    )
-    .await?;
-    Ok((row, auth_facts))
+    .await
 }
 
 type SignInKey = (bool, Reverse<i64>, Reverse<Uuid>);
@@ -1384,7 +1388,7 @@ pub(crate) async fn list_agent_sign_ins(
         .iter()
         .map(|(row, client)| (row, client.as_ref()))
         .collect();
-    let page = page_sign_ins(rows, (&binding, time.0), &options)?;
+    let page = page_sign_ins(rows, (&binding, time.now), &options)?;
     let index = AgentFactsIndex::new(&auth_facts);
     let items = page
         .items
@@ -1546,7 +1550,7 @@ fn parse_prompt_name(raw_name: Option<String>) -> Result<String, AgentError> {
             detail: "Give the agent's new name.".to_owned(),
         });
     }
-    match validate_agent_name(&name) {
+    match validate_agent_name(&name).and_then(|()| refuse_id_shaped_agent_name(&name)) {
         Ok(()) => Ok(name),
         Err(AuthorizationError::AgentNameTooLong) => Err(AgentError::InvalidInput {
             field: "name",
@@ -1635,31 +1639,6 @@ async fn resolve_agent_target(
         .ok_or(AgentError::NotFound)
 }
 
-async fn decider_can_read_sign_ins(
-    state: &AuthState,
-    transaction: &DatabaseTransaction,
-    caller: &VerifiedCaller,
-    mut person: Caller,
-) -> Result<bool, AgentError> {
-    let account = require_stored_id(caller.person()?.account_id.as_str())?;
-    let linked = linked_caller_person(transaction, account, &person.tenant_id, person.tenant_kind)
-        .await
-        .map_err(|error| match error {
-            AccessError::Tenant(error) => AgentError::Tenant(error),
-            other => AgentError::Internal(other.into()),
-        })?;
-    let Some((_, role)) = linked.filter(|(linked, _)| linked.id == person.person_id) else {
-        return Ok(false);
-    };
-    person.org_role = role;
-    Ok(state
-        .library
-        .permissions(transaction, &person)
-        .await?
-        .iter()
-        .any(|permission| permission == "manage_agents"))
-}
-
 pub(crate) async fn list_sign_ins(
     state: &AuthState,
     caller: &VerifiedCaller,
@@ -1680,7 +1659,7 @@ pub(crate) async fn list_sign_ins(
         .build()
         .list((&person.account_id, &person.tenant_id), cutoff)
         .await?;
-    let page = page_sign_ins(rows, (&binding, time.0), &options)?;
+    let page = page_sign_ins(rows, (&binding, time.now), &options)?;
     let facts = facts_for_connections(
         &transaction,
         (tenant, require_stored_id(&person.person_id)?),
@@ -1805,7 +1784,7 @@ impl<'a> AgentFactsIndex<'a> {
         ordered.into_iter().map(|(_, carried)| carried).collect()
     }
 
-    fn summarize(&self, agent_id: Uuid, time: (i64, i64)) -> ConnectionSummary {
+    fn summarize(&self, agent_id: Uuid, time: ProjectionTime<'_>) -> ConnectionSummary {
         let Some(links) = self.links_by_agent.get(&agent_id) else {
             return ConnectionSummary::builder()
                 .usable(false)
@@ -1824,7 +1803,7 @@ impl<'a> AgentFactsIndex<'a> {
                 let api_at = ApiTime(at.with_timezone(&chrono::Utc));
                 last_used_at = Some(last_used_at.map_or(api_at, |prev| prev.max(api_at)));
             }
-            if link.ended_at.is_none() && is_live_connection(row, time.0) {
+            if link.ended_at.is_none() && is_live_connection(row, time.now) {
                 usable = true;
                 all_live_unused = all_live_unused && is_unused_connection(row, time);
             }
@@ -1836,7 +1815,11 @@ impl<'a> AgentFactsIndex<'a> {
             .build()
     }
 
-    fn sign_ins(&self, agent_id: Uuid, time: (i64, i64)) -> Result<Vec<AgentSignIn>, DbErr> {
+    fn sign_ins(
+        &self,
+        agent_id: Uuid,
+        time: ProjectionTime<'_>,
+    ) -> Result<Vec<AgentSignIn>, DbErr> {
         let Some(links) = self.links_by_agent.get(&agent_id) else {
             return Ok(Vec::new());
         };
@@ -1844,7 +1827,7 @@ impl<'a> AgentFactsIndex<'a> {
             .iter()
             .filter_map(|link| self.connections_by_id.get(&link.agent_sign_in_id).copied())
             .collect();
-        conns.sort_by_key(|(row, _)| sign_in_key(row, time.0));
+        conns.sort_by_key(|(row, _)| sign_in_key(row, time.now));
         conns.dedup_by_key(|(row, _)| row.id);
         conns
             .into_iter()
@@ -1891,9 +1874,12 @@ pub(super) fn is_live_connection(row: &agent_sign_in::Model, now: i64) -> bool {
     row.ended_at.is_none() && wire_time(row.refresh_expires_at) > now
 }
 
-fn is_unused_connection(row: &agent_sign_in::Model, (now, unused): (i64, i64)) -> bool {
-    let last_used = wire_time(row.last_used_at.unwrap_or(row.created_at));
-    now.saturating_sub(last_used) >= unused
+pub(super) fn last_use(row: &agent_sign_in::Model) -> i64 {
+    wire_time(row.last_used_at.unwrap_or(row.created_at))
+}
+
+fn is_unused_connection(row: &agent_sign_in::Model, time: ProjectionTime<'_>) -> bool {
+    time.now.saturating_sub(last_use(row)) >= time.unused
 }
 
 fn agent_state(agent: &agent::Model, usable: bool) -> String {
@@ -1928,31 +1914,11 @@ fn agent_vendor(agent: &agent::Model, index: &AgentFactsIndex<'_>, now: i64) -> 
     }
 }
 
-fn project_agent(
-    agent: agent::Model,
-    facts: &AgentFacts,
-    time: (i64, i64),
-) -> Result<Agent, DbErr> {
-    let index = AgentFactsIndex::new(facts);
-    let summary = index.summarize(agent.id, time);
-    let sign_ins = index.sign_ins(agent.id, time)?;
-    Ok(Agent {
-        id: agent.id.to_string(),
-        name: agent.name.clone(),
-        state: agent_state(&agent, summary.usable),
-        disconnected: agent_ending(&agent),
-        sponsor: agent.sponsor_person_id.to_string(),
-        vendor: agent_vendor(&agent, &index, time.0),
-        refusal: agent.refusal_detail,
-        sign_ins,
-    })
-}
-
 fn project_candidate(
     agent: agent::Model,
     index: &AgentFactsIndex<'_>,
     (core, sponsors): (&AgentListItemFacts, &HashMap<Uuid, String>),
-    time: (i64, i64),
+    time: ProjectionTime<'_>,
     (all, sort): (bool, AgentSort),
 ) -> ProjectedCandidate {
     let summary = index.summarize(agent.id, time);
@@ -1992,7 +1958,7 @@ fn materialize_listed_agent(
     entry: ProjectedCandidate,
     index: &AgentFactsIndex<'_>,
     core_facts: &AgentListFacts,
-    time: (i64, i64),
+    time: ProjectionTime<'_>,
 ) -> Result<ListedAgent, DbErr> {
     let empty_core = AgentListItemFacts::default();
     let core = core_facts.agents.get(&entry.id).unwrap_or(&empty_core);
@@ -2015,7 +1981,7 @@ fn materialize_agent_detail(
     agent: agent::Model,
     auth_facts: &AgentFacts,
     detail: &AgentDetailFacts,
-    time: (i64, i64),
+    time: ProjectionTime<'_>,
 ) -> Result<AgentDetail, DbErr> {
     let index = AgentFactsIndex::new(auth_facts);
     let summary = index.summarize(agent.id, time);
@@ -2049,7 +2015,7 @@ fn build_listed_agent(
     agent: agent::Model,
     index: &AgentFactsIndex<'_>,
     core: &AgentListItemFacts,
-    time: (i64, i64),
+    time: ProjectionTime<'_>,
     (state, status, connection, sponsor_name, last_used_at): (
         String,
         AgentStatus,
@@ -2072,7 +2038,7 @@ fn build_listed_agent(
     };
     let spaces = map_agent_spaces(core);
     let current_task = map_current_task(core);
-    let vendor = agent_vendor(&agent, index, time.0);
+    let vendor = agent_vendor(&agent, index, time.now);
     Ok(ListedAgent {
         id: agent.id.to_string(),
         name: agent.name.clone(),
@@ -2189,7 +2155,7 @@ fn project_connection(
     row: &agent_sign_in::Model,
     client: Option<&oauth_client::Model>,
     index: &AgentFactsIndex<'_>,
-    time: (i64, i64),
+    time: ProjectionTime<'_>,
 ) -> Result<AgentSignIn, DbErr> {
     let client = client.ok_or_else(|| DbErr::Type("Missing retained OAuth client".into()))?;
     let ending = row
@@ -2200,17 +2166,20 @@ fn project_connection(
             reason: reason.clone(),
             actor: row.end_actor_id.map(|id| id.to_string()),
         });
-    let state = if !is_live_connection(row, time.0) {
+    let state = if !is_live_connection(row, time.now) {
         "disconnected"
     } else if is_unused_connection(row, time) {
         "unused"
     } else {
         "live"
     };
+    let disconnects_at = (state == "unused")
+        .then(|| disconnect_time(row, time.timers))
+        .transpose()?;
     Ok(AgentSignIn {
         id: row.id.to_string(),
         sponsor: row.sponsor_person_id.to_string(),
-        client_id: encode_random_id(client.client_id),
+        client_id: wire_client_id(client),
         tool: Tool {
             name: row.tool_name.clone(),
             software_id: row.tool_code.clone(),
@@ -2224,7 +2193,7 @@ fn project_connection(
         posts: row.posts,
         posts_set_by: row.posts_source.clone(),
         receives_personal_context: (row.sponsor_person_id == index.reader)
-            .then(|| is_live_connection(row, time.0) && is_personal_tool(row)),
+            .then(|| is_live_connection(row, time.now) && is_personal_tool(row)),
         agents: index.carried_names(row.id),
         created_at: ApiTime(row.created_at.with_timezone(&chrono::Utc)),
         first_used_at: row
@@ -2235,5 +2204,17 @@ fn project_connection(
             .map(|at| ApiTime(at.with_timezone(&chrono::Utc))),
         state: state.into(),
         ending,
+        disconnects_at,
     })
+}
+
+/// The inactivity cleanup ends a sign-in at this same time.
+fn disconnect_time(
+    row: &agent_sign_in::Model,
+    timers: &AgentSignInTimers,
+) -> Result<ApiTime, DbErr> {
+    let deadline = timers
+        .deadline(last_use(row))
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
+    Ok(ApiTime(stored_time(deadline)?.with_timezone(&chrono::Utc)))
 }

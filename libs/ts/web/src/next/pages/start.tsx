@@ -13,10 +13,12 @@ import {
 } from "../../server/namespace";
 import { endSessionOnRefusal, getViewer } from "../../server/session";
 import { slotContext } from "../../slots";
+import { routeIsVisible } from "../../shell/route-navigation";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
+import { withAreas } from "../messages";
 import { namespaceNotice } from "./notice-namespace";
 
-export default async function StartPage() {
+async function StartPage() {
   const address = await requestAddress();
   const start = webAddress(host.bases, routePath("start"));
   const query = new URL(address, start).searchParams;
@@ -40,7 +42,7 @@ export default async function StartPage() {
 
   const discovery = await readDiscovery();
   const released = releasedSurfaces(discovery);
-  const destination = isReleased("home", released)
+  const destination = routeIsVisible({ released }, "home")
     ? "home"
     : isReleased("inbox", released)
       ? "inbox"
@@ -87,3 +89,5 @@ export default async function StartPage() {
     </>
   );
 }
+
+export default withAreas(["home"], StartPage);

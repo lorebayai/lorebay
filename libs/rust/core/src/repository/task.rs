@@ -52,6 +52,9 @@ pub(crate) struct NamespaceTaskQuery<'a> {
     pub agent_id: Option<Uuid>,
     #[builder(default = None)]
     pub holder: Option<Uuid>,
+    /// Also lists these tasks while their result stays returned or declined.
+    #[builder(default = &[])]
+    pub sent_back: &'a [Uuid],
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -394,6 +397,11 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn lock_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+        self.lock_ids_with(ids, LockType::NoKeyUpdate).await?;
+        Ok(())
+    }
+
+    pub async fn lock_no_key_update(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         self.lock_ids_with(ids, LockType::NoKeyUpdate).await
     }
 
@@ -411,19 +419,20 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         query.all(self.connection).await
     }
 
-    async fn lock_ids_with(&self, ids: &[Uuid], lock: LockType) -> Result<(), DbErr> {
-        if ids.is_empty() {
-            return Ok(());
+    async fn lock_ids_with(&self, ids: &[Uuid], lock: LockType) -> Result<Vec<Model>, DbErr> {
+        let unique = super::unique_uuids(ids);
+        let mut rows = Vec::new();
+        for chunk in unique.chunks(super::RESULT_BATCH) {
+            let mut query = self
+                .query()
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .order_by_asc(Column::Id);
+            if self.connection.get_database_backend() == DbBackend::Postgres {
+                query = query.lock(lock);
+            }
+            rows.extend(query.all(self.connection).await?);
         }
-        let mut query = self
-            .query()
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .order_by_asc(Column::Id);
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(lock);
-        }
-        query.all(self.connection).await?;
-        Ok(())
+        Ok(rows)
     }
 
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
@@ -488,6 +497,24 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     pub async fn lock_open_under_goal(&self, goal_id: Uuid) -> Result<Vec<Model>, DbErr> {
         self.open_under_goal_with(goal_id, Some(LockType::NoKeyUpdate))
             .await
+    }
+
+    pub async fn open_child_ids(&self, parents: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
+        let unique = super::unique_uuids(parents);
+        let mut rows = Vec::new();
+        for chunk in unique.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .select_only()
+                    .column(Column::Id)
+                    .filter(Column::ParentId.is_in(chunk.iter().copied()))
+                    .filter(Column::State.is_in(["planned", "working", "waiting"]))
+                    .into_tuple::<Uuid>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
 
     async fn open_under_goal_with(
@@ -754,6 +781,25 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 time: Some(row.asked_at.timestamp_micros()),
             })
             .collect())
+    }
+
+    /// Stores only the first opening of a failed task by its sponsor.
+    pub async fn mark_sponsor_opened(
+        &self,
+        (tenant, task): (Uuid, Uuid),
+        person: Uuid,
+        at: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::SponsorOpenedAt, Expr::value(at))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.eq(task))
+            .filter(Column::PersonId.eq(person))
+            .filter(Column::State.eq("failed"))
+            .filter(Column::SponsorOpenedAt.is_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
     }
 
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
@@ -1230,18 +1276,28 @@ fn newest_first(
 const NAMESPACE_SPACE_BATCH: usize = 500;
 
 fn namespace_query(select: Select<Entity>, query: &NamespaceTaskQuery<'_>) -> Select<Entity> {
-    let mut select = select
+    let select = select
         .join(JoinType::InnerJoin, Relation::Space.def())
         .filter(space::Column::TenantId.eq(stored_id(query.tenant_id)))
         .filter(
             Column::SpaceId.in_subquery(readable_spaces_subquery(query.person_id, query.agent_id)),
         )
-        .filter(Column::PersonId.eq(stored_id(query.person_id)))
-        .filter(Column::State.is_in(["working", "waiting"]));
+        .filter(Column::PersonId.eq(stored_id(query.person_id)));
+    let mut open = Condition::all().add(Column::State.is_in(["working", "waiting"]));
     if let Some(holder) = query.holder {
-        select = select.filter(Column::Holder.eq(holder));
+        open = open.add(Column::Holder.eq(holder));
     }
-    select
+    let mut listed = Condition::any().add(open);
+    if !query.sent_back.is_empty() {
+        let standing = task_result::Column::ReviewState.is_in(["changes_requested", "declined"]);
+        listed = listed.add(
+            Condition::all()
+                .add(Column::Id.is_in(query.sent_back.iter().copied()))
+                .add(Column::State.eq("done"))
+                .add(result_state_exists(standing)),
+        );
+    }
+    select.filter(listed)
 }
 
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {

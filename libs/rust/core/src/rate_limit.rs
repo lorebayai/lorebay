@@ -15,6 +15,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         WriteOperation::AskApproval
         | WriteOperation::AskQuestion
         | WriteOperation::AddCheckpoint
+        | WriteOperation::AddFinding
         | WriteOperation::CancelTask
         | WriteOperation::ChangeTask
         | WriteOperation::ClaimTask
@@ -38,6 +39,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest
         | WriteOperation::RecordRequestPickup
+        | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
@@ -49,6 +51,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ChangeMember
         | WriteOperation::ChangePerson
         | WriteOperation::ChangePersonGrants
+        | WriteOperation::ChangePassword
         | WriteOperation::ChangeProfile
         | WriteOperation::ChangeNotificationSettings
         | WriteOperation::ChangeSpace
@@ -69,6 +72,9 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::SetGoal
         | WriteOperation::MovePin
         | WriteOperation::RemovePin
+        | WriteOperation::ChangeSpaceLayout
+        | WriteOperation::ChangeSpaceTemplate
+        | WriteOperation::RestoreSpaceLayout
         | WriteOperation::RemoveComment
         | WriteOperation::DeleteComment
         | WriteOperation::EditComment

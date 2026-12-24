@@ -4,7 +4,7 @@ use std::io::{IsTerminal, stdin};
 use typed_builder::TypedBuilder;
 
 use crate::addressing::Space;
-use crate::args::{Page, TaskCommand, TaskFilters};
+use crate::args::{OutputMode, Page, TaskCommand, TaskFilters};
 use crate::constants::{CLI_CONNECTION, CLI_USAGE, TASK_GROUP};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
@@ -13,9 +13,12 @@ use crate::output::{self, Field, Fields, Outcome, Render, Table};
 
 use super::pages::Paging;
 use super::records::{self, RecordKind};
-use super::{Listing, display_field, display_value, list_page, next_page, page_outcome, read_page};
+use super::{
+    Listing, display_field, display_value, list_page, list_page_with_total, next_page,
+    page_outcome, read_page, shown_of_total,
+};
 
-pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> {
+pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
         TaskCommand::Accept { .. } | TaskCommand::Decline { .. } | TaskCommand::Return { .. } => {
             run_verdict(command, store).await
@@ -39,7 +42,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             filters,
         } => {
             let space = Space::required(store, space.as_deref(), TASK_GROUP)?;
-            list(&space, page, filters).await
+            list(&space, page, filters, mode).await
         }
         TaskCommand::Outline { space, task, page } => {
             let (space, task) = task_named(store, space.as_deref(), &task).await?;
@@ -347,7 +350,12 @@ async fn cancel(space: &Space, task_id: &str, reason: &str, yes: bool) -> Result
     Ok(task_output(body))
 }
 
-async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome> {
+async fn list(
+    space: &Space,
+    page: Page,
+    filters: TaskFilters,
+    mode: OutputMode,
+) -> Result<Outcome> {
     let query = filter_query(filters);
     let mut command = format!("task list --space {}", space.argument());
     for (name, value) in &query {
@@ -357,9 +365,10 @@ async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome
             command.push_str(&format!(" --{name} {}", output::shell_word(value)));
         }
     }
-    list_page(
+    list_page_with_total(
         &space.session,
         page,
+        mode,
         Listing::builder()
             .path(space.path(&[TASKS])?)
             .command(command)
@@ -489,7 +498,7 @@ async fn result_versions(space: &Space, task: &str, page: Page) -> Result<Outcom
         .filter(|cursor| !cursor.is_empty())
     {
         outcome.next = Some(next_page(&listing.command, cursor));
-        outcome = outcome.with_human_footer(format!("{} of {total} shown.", items.len()));
+        outcome = outcome.with_human_footer(shown_of_total(None, items.len(), total));
     }
     Ok(outcome)
 }
@@ -918,15 +927,15 @@ fn format_open(value: &Value) -> String {
         .into_iter()
         .flatten()
         .map(|item| {
-            let mut line = if item["kind"] == "watch_for" {
-                let mut text = format!("Watch for: {}", display_value(&item["text"]));
-                if let Some(if_happens) = item["if_happens"].as_str() {
-                    text.push_str(&format!("; if happens: {if_happens}"));
+            let mut line = display_value(&item["text"]);
+            if let Some(if_happens) = item["if_happens"].as_str() {
+                line.truncate(line.trim_end().len());
+                let end = line.trim_end_matches(['"', '\'', '”', '’', ')', ']']);
+                if !end.ends_with(['.', '!', '?', '…', '。', '！', '？']) {
+                    line.push('.');
                 }
-                text
-            } else {
-                display_value(&item["text"])
-            };
+                line.push_str(&format!(" If that happens: {if_happens}"));
+            }
             append_checkpoint(&mut line, item);
             line
         })

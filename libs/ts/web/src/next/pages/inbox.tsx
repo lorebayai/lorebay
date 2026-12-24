@@ -30,8 +30,10 @@ import {
 } from "../actions/inbox";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import ShellNotFoundPage from "../shell-not-found";
+import { withAreas } from "../messages";
 import { InboxClient } from "./inbox-client";
 import { type InboxFilters, readInbox, readLinkedRequest } from "./inbox-data";
+import { noticeWayBack } from "./notice-namespace";
 
 type Search = Record<string, string | string[] | undefined>;
 
@@ -81,11 +83,7 @@ async function inboxPage(query: Search) {
   };
 }
 
-export default async function InboxPage({
-  searchParams,
-}: {
-  searchParams: Promise<Search>;
-}) {
+async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
   const [address, restriction] = await Promise.all([
     requestAddress(),
     readInboxDocumentRestriction(),
@@ -117,7 +115,13 @@ export default async function InboxPage({
           };
         });
   if (result.kind === "notice")
-    return <LinkNoticeView address={result.address} frame="shell" />;
+    return (
+      <LinkNoticeView
+        address={result.address}
+        frame="shell"
+        back={noticeWayBack()}
+      />
+    );
   if (result.kind === "failed")
     return (
       <AddressStateView
@@ -171,3 +175,8 @@ export default async function InboxPage({
     </>
   );
 }
+
+export default withAreas(
+  ["agents", "catchUp", "files", "goals", "requests"],
+  InboxPage,
+);

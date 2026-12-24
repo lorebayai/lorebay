@@ -16,6 +16,7 @@ import {
   type CommentComposerDraft,
 } from "../comment-composer/comment-composer";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
+import { rightToLeftThread } from "../../story-data/right-to-left";
 import { agent, member, person, world } from "../../story-data/world";
 import {
   CommentThread,
@@ -876,4 +877,37 @@ function OverlappingDecisions() {
 
 export const PendingDecisionInvalidation: Story = {
   render: () => <OverlappingDecisions />,
+};
+
+const arabicComments = [
+  message("c1", "Priya Nair", "35 min", rightToLeftThread.comment),
+  message("c2", "Dana Brooks", "30 min", rightToLeftThread.reply),
+];
+
+function ArabicThread() {
+  const [first, ...replies] = arabicComments;
+  if (!first) throw new Error("The Arabic thread needs a first comment");
+  return (
+    <Stage>
+      <Card>
+        <CommentThread
+          comments={[{ ...first, replies }]}
+          viewerId={me.id}
+          mentionNames={mentionNames}
+          members={members}
+        />
+      </Card>
+    </Stage>
+  );
+}
+
+export const RightToLeft: Story = {
+  tags: ["rtl"],
+  render: () => <ArabicThread />,
+};
+
+export const RightToLeftPhone: Story = {
+  ...RightToLeft,
+  tags: ["rtl"],
+  globals: { viewport: { value: "phone", isRotated: false } },
 };

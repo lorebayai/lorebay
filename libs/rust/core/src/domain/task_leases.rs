@@ -1,5 +1,4 @@
-use super::request_decide::live_database_now;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::replace;
 use std::slice::from_ref;
 use std::time::Duration;
@@ -9,19 +8,23 @@ use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::LockType;
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel,
+    ActiveModelTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, Set,
 };
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::agent_departure::cascade_reason;
 use super::key::{KeyKind, format_key};
-use super::request_arrivals::NewArrival;
+use super::request_arrivals::{NewArrival, session_cursor_is_open};
+use super::request_decide::{live_database_now, withdraw_task_requests, withdraw_tasks_requests};
+use super::space_access::SpaceAccessError;
 use super::space_hold::{EffectiveClaim, HoldEpisodes, effective_claim};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use super::task_access::{TaskAction, check_task, ended_refusal};
+use super::task_access::{TaskAccessError, TaskAction, check_cancel_task, ended_refusal};
 use super::task_links::queue_upstream_canceled;
+use super::task_state::change_state;
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
 use super::tenants::lock_live_job_tenant;
 use crate::entity::{space, space_goal, space_person_request as request, space_task as task};
@@ -120,34 +123,48 @@ pub struct CancelTaskInput {
     pub confirm: bool,
 }
 
-/// Commits verified named-agent activity independently of the following operation.
+/// Refuses a removed agent or a deleted org, and opens a new session's arrivals cursor.
+/// Then saves the agent's last call, at most once per interval; the save never fails the call.
 pub async fn record_agent_call(state: &LibraryState, caller: &Caller) -> anyhow::Result<()> {
     let Some(agent) = caller.agent_id() else {
         return Ok(());
     };
-    state
-        .run_write(async |write| {
-            write.begin_server_operation()?;
-            write.handle().check_live_tenant(&caller.tenant_id).await?;
+    let (last_call, cursor_open) = state
+        .run_server_read(async |handle| {
+            handle.check_live_tenant(&caller.tenant_id).await?;
             let live = state
-                .read_caller(write.transaction(), caller)
+                .read_caller(handle.transaction(), caller)
                 .await?
                 .ok_or(crate::CallerError::AgentNotFound)?;
             if live.agent_id() != Some(agent) {
                 return Err(crate::CallerError::AgentNotFound.into());
             }
-            let now = stored_time(state.now_millis()?)?;
-            let tenant = require_stored_id(&caller.tenant_id)?;
-            AgentActivityRepository::builder()
-                .connection(write.transaction())
+            let last_call = AgentActivityRepository::builder()
+                .connection(handle.transaction())
                 .build()
-                .record(tenant, agent, now)
+                .last_call(require_stored_id(&caller.tenant_id)?, agent)
                 .await?;
-            super::request_arrivals::open_session_cursor(write, caller).await?;
-            write.finish_without_record();
-            Ok::<_, anyhow::Error>(())
+            let cursor_open = session_cursor_is_open(handle.transaction(), caller, agent).await?;
+            Ok::<_, anyhow::Error>((last_call, cursor_open))
         })
-        .await
+        .await?;
+    if !cursor_open {
+        // Opened before the operation, so that nothing arriving while it runs is skipped.
+        state
+            .run_write(async |write| {
+                write.begin_server_operation()?;
+                write.handle().check_live_tenant(&caller.tenant_id).await?;
+                super::request_arrivals::open_session_cursor(write, caller).await?;
+                write.finish_without_record();
+                Ok::<_, anyhow::Error>(())
+            })
+            .await?;
+    }
+    // Apart from the cursor's write, so that no trouble with the save can fail the call.
+    if let Err(cause) = save_agent_call(state, caller, agent, last_call).await {
+        tracing::warn!(%cause, "could not save an agent's last call");
+    }
+    Ok(())
 }
 
 pub async fn cancel_task(
@@ -161,7 +178,9 @@ pub async fn cancel_task(
     write
         .begin_operation(caller, WriteOperation::CancelTask, target.into())
         .await??;
-    let mut row = check_task(write.access(), caller, target.check(TaskAction::Cancel)).await?;
+    let (mut row, descendants) =
+        check_cancel_task(write.access(), caller, target.check(TaskAction::Cancel)).await?;
+    ensure_locked_children(write, row.id, &descendants).await?;
     let now = write.now_millis()?;
     reconcile_wait(write, &mut row, now).await?;
     require_live_claim(write, caller, &row, now).await?;
@@ -176,13 +195,9 @@ pub async fn cancel_task(
     )
     .await?;
     confirm_abandoned(write, caller, &row, input.confirm).await?;
-    let target_agent = row.holder.or(row.agent_id);
-    let target_session = row
-        .holder
-        .filter(|holder| Some(*holder) == target_agent)
-        .and(row.holding_sign_in_id.zip(row.holding_session_key.clone()));
+    let (target_agent, target_session) = cancel_target(&row);
     let before = current_flags(write, &row, now).await?;
-    super::task_state::change_state(
+    change_state(
         &mut row,
         super::TaskState::Canceled,
         Some(reason),
@@ -195,15 +210,7 @@ pub async fn cancel_task(
         .reset_all()
         .update(write.transaction())
         .await?;
-    super::request_decide::withdraw_task_requests(
-        write,
-        (&caller.tenant_id, Some(caller.person_id())),
-        &row,
-    )
-    .await
-    .map_err(anyhow::Error::from)?;
     record_cancel_arrival(write, caller, &row, (target_agent, target_session), now).await?;
-    queue_upstream_canceled(write, &caller.tenant_id, &[row.id]).await?;
     task_event(
         write,
         &caller.tenant_id,
@@ -211,7 +218,47 @@ pub async fn cancel_task(
         (TASK_CANCELED, &before_state),
         now,
     )?;
+    let at = (now, row.ended_at.unwrap_or(stored_time(now)?));
+    finish_canceled_task(
+        write,
+        &caller.tenant_id,
+        Some(caller),
+        (&row, descendants),
+        at,
+    )
+    .await?;
     super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
+}
+
+async fn ensure_locked_children(
+    write: &Write<'_>,
+    root_id: Uuid,
+    descendants: &[task::Model],
+) -> Result<(), TaskError> {
+    // A concurrent plan_task may commit a child before lock_task locks its parent.
+    let locked: BTreeSet<Uuid> = descendants.iter().map(|t| t.id).chain([root_id]).collect();
+    let parents: Vec<Uuid> = locked.iter().copied().collect();
+    if TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .open_child_ids(&parents)
+        .await?
+        .into_iter()
+        .any(|id| !locked.contains(&id))
+    {
+        write.mark_stale_plan();
+        return Err(TaskAccessError::from(SpaceAccessError::StalePlan).into());
+    }
+    Ok(())
+}
+
+/// The agent a cancellation is told to, and the session that held the task.
+pub(super) fn cancel_target(row: &task::Model) -> (Option<Uuid>, Option<(Uuid, String)>) {
+    let agent = row.holder.or(row.agent_id);
+    let session = row
+        .holder
+        .and(row.holding_sign_in_id.zip(row.holding_session_key.clone()));
+    (agent, session)
 }
 
 async fn record_cancel_arrival(
@@ -660,7 +707,8 @@ pub async fn change_lapsed_claims(
     write.begin_task_time(WriteOperation::ChangeLapsedClaims)?;
     let (observed, cursor) = next_lapse_candidate(write, after).await?;
     if let Some(observed) = observed
-        && let Some((mut row, goal)) = lock_worker_task(write, &observed).await?
+        && let Some((mut row, goal, parent)) =
+            lock_worker_task(write, &observed, WorkerTaskLock::WithParents).await?
     {
         let now = write.now_millis()?;
         let episodes = task_episodes(write.transaction(), from_ref(&row))
@@ -668,11 +716,20 @@ pub async fn change_lapsed_claims(
             .remove(&row.space_id)
             .unwrap_or_default();
         if !episodes.is_held() {
+            let observed = stored_time(now)?.to_utc();
+            let may_lapse_cancel = row.planner_person_id.is_some()
+                && (parent.as_ref().is_some_and(|p| p.state == "canceled")
+                    || goal.as_ref().is_some_and(|g| g.state != "active"));
+            let descendants = if may_lapse_cancel {
+                lock_open_descendants(write.transaction(), row.id).await?
+            } else {
+                Vec::new()
+            };
             reconcile_wait(write, &mut row, now).await?;
             if let Some(claim) = current_claim(write, &row, now).await?
-                && lapse_due(&row, claim, stored_time(now)?.to_utc())
+                && lapse_due(&row, claim, observed)
             {
-                apply_lapse(write, row, claim, now, goal).await?;
+                apply_lapse(write, row, claim, now, (goal, parent, descendants)).await?;
             }
         }
     }
@@ -756,7 +813,11 @@ async fn apply_lapse(
     mut row: task::Model,
     claim: EffectiveClaim,
     now: i64,
-    goal: Option<space_goal::Model>,
+    (goal, parent, descendants): (
+        Option<space_goal::Model>,
+        Option<task::Model>,
+        Vec<task::Model>,
+    ),
 ) -> anyhow::Result<()> {
     let tenant = task_tenant(write, &row).await?;
     if row.claim_lapsed_at.is_none() {
@@ -776,18 +837,19 @@ async fn apply_lapse(
     if let Some(end) = claim.grace_ends_at.filter(|end| *end <= observed) {
         let before = current_flags(write, &row, now).await?;
         let before_state = row.state.clone();
-        let kind =
-            lapse_outcome(write, &tenant, &mut row, end.fixed_offset(), goal.as_ref()).await?;
+        let (end_ms, end_tz) = (end.timestamp_millis(), end.fixed_offset());
+        let refs = (goal.as_ref(), parent.as_ref());
+        let kind = lapse_outcome(write, &tenant, &mut row, end_tz, refs).await?;
         row.clone()
             .into_active_model()
             .reset_all()
             .update(write.transaction())
             .await?;
-        if matches!(kind, TASK_FINISHED | TASK_CANCELED) {
-            super::request_decide::withdraw_task_requests(write, (&tenant, None), &row).await?;
-        }
         if kind == TASK_CANCELED {
-            queue_upstream_canceled(write, &tenant, &[row.id]).await?;
+            finish_canceled_task(write, &tenant, None, (&row, descendants), (end_ms, end_tz))
+                .await?;
+        } else if kind == TASK_FINISHED {
+            withdraw_task_requests(write, (&tenant, None), &row).await?;
         }
         let after = current_flags_at(write, &row, end).await?;
         record_flag_change(write, &tenant, &row, (&before, &after), end)?;
@@ -821,9 +883,9 @@ pub async fn change_quiet_flags(
         write.finish_without_record();
         return Ok(None);
     };
-    let Some((mut row, _)) = lock_worker_task(write, &observed)
+    let Some((mut row, _, _)) = lock_worker_task(write, &observed, WorkerTaskLock::TaskOnly)
         .await?
-        .filter(|(row, _)| matches!(row.state.as_str(), "working" | "waiting"))
+        .filter(|(row, _, _)| matches!(row.state.as_str(), "working" | "waiting"))
     else {
         write.finish_without_record();
         return Ok(Some(observed.id));
@@ -867,21 +929,38 @@ pub async fn change_quiet_flags(
     Ok(Some(row.id))
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum WorkerTaskLock {
+    TaskOnly,
+    WithParents,
+}
+
 async fn lock_worker_task(
     write: &Write<'_>,
     observed: &task::Model,
-) -> anyhow::Result<Option<(task::Model, Option<space_goal::Model>)>> {
+    scope: WorkerTaskLock,
+) -> anyhow::Result<Option<(task::Model, Option<space_goal::Model>, Option<task::Model>)>> {
     if !lock_live_job_tenant(write.transaction(), observed.tenant_id).await? {
         return Ok(None);
     }
-    let goal = if observed.planner_person_id.is_some()
-        && let Some(goal_id) = observed.goal_id
-    {
+    let with_parents = scope == WorkerTaskLock::WithParents && observed.planner_person_id.is_some();
+    let goal = if with_parents && let Some(goal_id) = observed.goal_id {
         GoalRepository::builder()
             .connection(write.transaction())
             .build()
             .share_by_id(goal_id)
             .await?
+    } else {
+        None
+    };
+    let parent = if with_parents && let Some(parent_id) = observed.parent_id {
+        TaskRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_ids(&[parent_id])
+            .await?
+            .into_iter()
+            .next()
     } else {
         None
     };
@@ -896,7 +975,7 @@ async fn lock_worker_task(
     if !super::space_state::open_job_space(write, row.space_id).await? {
         return Ok(None);
     }
-    Ok(Some((row, goal)))
+    Ok(Some((row, goal, parent)))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1025,6 +1104,43 @@ async fn task_tenant(write: &Write<'_>, row: &task::Model) -> anyhow::Result<Str
         .tenant_id
         .to_string())
 }
+
+/// Saves the call's time once the saved one is an interval old, leaving a held row for a later call.
+async fn save_agent_call(
+    state: &LibraryState,
+    caller: &Caller,
+    agent: Uuid,
+    last_call: Option<DateTimeWithTimeZone>,
+) -> anyhow::Result<()> {
+    let now = state.now_millis()?;
+    let due_at = now - millis(state.settings().agent_activity_saved_every)?;
+    let due = |last: DateTimeWithTimeZone| wire_time(last) <= due_at;
+    if !last_call.is_none_or(due) {
+        return Ok(());
+    }
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let at = stored_time(now)?;
+    state
+        .run_write(async |write| {
+            write.begin_server_operation()?;
+            let activity = AgentActivityRepository::builder()
+                .connection(write.transaction())
+                .build();
+            // A missing row and a held one look the same once skipped, so the read decides.
+            if last_call.is_none() {
+                write.handle().check_live_tenant(&caller.tenant_id).await?;
+                activity.insert_if_absent(tenant, agent, at).await?;
+            } else if let Some(row) = activity.lock_unless_held(tenant, agent).await?
+                && due(row.last_called_at)
+            {
+                activity.set_last_call(row, at).await?;
+            }
+            write.finish_without_record();
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+}
+
 fn millis(duration: Duration) -> anyhow::Result<i64> {
     Ok(i64::try_from(duration.as_millis())?)
 }
@@ -1147,7 +1263,7 @@ async fn lapse_outcome(
     tenant: &str,
     row: &mut task::Model,
     ended: DateTimeWithTimeZone,
-    goal: Option<&space_goal::Model>,
+    (goal, parent): (Option<&space_goal::Model>, Option<&task::Model>),
 ) -> anyhow::Result<EventKind> {
     Ok({
         row.holder = None;
@@ -1160,9 +1276,12 @@ async fn lapse_outcome(
         row.state_changed_by = None;
         row.state_changed_agent_id = None;
         if let Some(planner) = row.planner_person_id {
-            if let Some(reason) =
+            let reason = if let Some(parent) = parent.filter(|parent| parent.state == "canceled") {
+                Some(super::agent_departure::cascade_reason(parent.number))
+            } else {
                 inactive_goal_cancel_reason(write.transaction(), tenant, goal).await?
-            {
+            };
+            if let Some(reason) = reason {
                 row.state = "canceled".into();
                 row.ended_at = Some(ended);
                 row.state_reason = Some(reason);
@@ -1221,6 +1340,160 @@ pub(super) async fn inactive_goal_cancel_reason(
         HashMap::new()
     };
     Ok(inactive_goal_reason(goal, &names))
+}
+
+async fn finish_canceled_task(
+    write: &mut Write<'_>,
+    tenant: &str,
+    caller: Option<&Caller>,
+    (root, rows): (&task::Model, Vec<task::Model>),
+    (now_ms, ended_at): (i64, DateTimeWithTimeZone),
+) -> anyhow::Result<()> {
+    let (planned_ids, held_ids) = cascade_walk(root.id, &rows);
+    let (mut planned, mut held) = (Vec::new(), Vec::new());
+    for row in rows {
+        if planned_ids.contains(&row.id) {
+            planned.push(row);
+        } else if held_ids.contains(&row.id) {
+            held.push(row);
+        }
+    }
+    cancel_cascaded_planned(write, caller, root, &mut planned, ended_at).await?;
+    let mut ended = vec![root.clone()];
+    ended.extend(planned.iter().cloned());
+    let ended_ids: Vec<Uuid> = ended.iter().map(|t| t.id).collect();
+    withdraw_tasks_requests(write, (tenant, caller.map(Caller::person_id)), &ended).await?;
+    let told: Vec<Uuid> = held
+        .iter()
+        .filter(|child| cancel_target(child).0.is_some())
+        .map(|child| child.id)
+        .collect();
+    queue_upstream_canceled(write, tenant, &ended_ids, &told).await?;
+    let stored_tenant = require_stored_id(tenant)?;
+    for child in held {
+        if let (Some(parent_id), (Some(agent_id), session)) =
+            (child.parent_id, cancel_target(&child))
+        {
+            let target = (child.space_id, agent_id);
+            write.queue_arrival(
+                stored_tenant,
+                NewArrival::upstream_canceled(target, child.id, parent_id, session, ended_at),
+            );
+        }
+    }
+    for task in &planned {
+        task_event(write, tenant, task, (TASK_CANCELED, "planned"), now_ms)?;
+    }
+    Ok(())
+}
+
+async fn cancel_cascaded_planned(
+    write: &Write<'_>,
+    caller: Option<&Caller>,
+    root: &task::Model,
+    planned: &mut [task::Model],
+    ended_at: DateTimeWithTimeZone,
+) -> anyhow::Result<()> {
+    let mut numbers = HashMap::from([(root.id, root.number)]);
+    numbers.extend(planned.iter().map(|task| (task.id, task.number)));
+    let actor = caller
+        .map(|c| require_stored_id(c.person_id()))
+        .transpose()?;
+    let actor_agent = caller.and_then(Caller::agent_id);
+    let mut reasons = BTreeMap::<String, Vec<Uuid>>::new();
+    for task in planned.iter_mut() {
+        let Some(parent_number) = task.parent_id.and_then(|id| numbers.get(&id).copied()) else {
+            continue;
+        };
+        let reason = cascade_reason(parent_number);
+        reasons.entry(reason).or_default().push(task.id);
+        task.state = "canceled".into();
+        task.ended_at = Some(ended_at);
+    }
+    if reasons.is_empty() {
+        return Ok(());
+    }
+    let grouped: BTreeMap<&str, Vec<Uuid>> = reasons
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.clone()))
+        .collect();
+    let model = task::ActiveModel {
+        state: Set("canceled".into()),
+        state_changed_by: Set(actor),
+        state_changed_agent_id: Set(actor_agent),
+        state_changed_at: Set(ended_at),
+        ended_at: Set(Some(ended_at)),
+        claim_lapses_at: Set(None),
+        claim_lease_started_at: Set(None),
+        claim_lapsed_at: Set(None),
+        quiet: Set(false),
+        holder: Set(None),
+        holding_sign_in_id: Set(None),
+        holding_session_key: Set(None),
+        ..Default::default()
+    };
+    TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .end_departed_tasks(&grouped, model, false)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn open_descendant_ids(
+    tx: &DatabaseTransaction,
+    root_id: Uuid,
+) -> Result<Vec<Uuid>, sea_orm::DbErr> {
+    let repo = TaskRepository::builder().connection(tx).build();
+    let (mut frontier, mut seen) = (vec![root_id], BTreeSet::new());
+    while !frontier.is_empty() {
+        let children = repo.open_child_ids(&frontier).await?;
+        frontier.clear();
+        for id in children {
+            if seen.insert(id) {
+                frontier.push(id);
+            }
+        }
+    }
+    Ok(seen.into_iter().collect())
+}
+
+async fn lock_open_descendants(
+    tx: &DatabaseTransaction,
+    root_id: Uuid,
+) -> Result<Vec<task::Model>, sea_orm::DbErr> {
+    let ids = open_descendant_ids(tx, root_id).await?;
+    TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_no_key_update(&ids)
+        .await
+}
+
+fn cascade_walk(root_id: Uuid, rows: &[task::Model]) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
+    let mut by_parent: HashMap<Uuid, Vec<&task::Model>> = HashMap::new();
+    for row in rows {
+        if let Some(parent_id) = row.parent_id {
+            by_parent.entry(parent_id).or_default().push(row);
+        }
+    }
+    let (mut planned, mut held) = (BTreeSet::new(), BTreeSet::new());
+    let mut frontier = vec![root_id];
+    while let Some(parent_id) = frontier.pop() {
+        let Some(children) = by_parent.remove(&parent_id) else {
+            continue;
+        };
+        for child in children {
+            match child.state.as_str() {
+                "planned" if planned.insert(child.id) => frontier.push(child.id),
+                "working" | "waiting" => {
+                    held.insert(child.id);
+                }
+                _ => {}
+            }
+        }
+    }
+    (planned, held)
 }
 
 pub(super) fn suspend_claim(row: &mut task::Model) {

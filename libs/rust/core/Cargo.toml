@@ -28,6 +28,7 @@ icu_casemap.workspace = true
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 jiff.workspace = true
 lopdf.workspace = true
+lorebay-config.workspace = true
 lorebay-database.workspace = true
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true
@@ -64,6 +65,7 @@ lorebay-testkit.workspace = true
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
+wiremock.workspace = true
 lorebay-core = { path = ".", features = ["postgres", "sqlite"] }
 
 [[test]]

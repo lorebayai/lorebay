@@ -8,14 +8,14 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, timeout};
-use uuid::Uuid;
 
 use crate::helpers::{
-    DEVICE_A, Directory, Server, TEST_PASSWORD, assert_problem, authorize_for,
+    DEVICE_A, Directory, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
     create_password_session_ok, create_space, create_space_with_slug, namespace_space_path,
     password_session, request, two_people,
 };
 use crate::space_members::helpers::add;
+use crate::space_members::person_id;
 use crate::tasks::helpers::create;
 
 #[tokio::test]
@@ -32,6 +32,12 @@ async fn list_task_viewers_returns_people_once_and_checks_access() -> Result<()>
     let _second = events(&server, &tokens, &format!("{path}/changes?live_view=T-1")).await?;
     first.hint("live_view", "presence").await?;
     let route = format!("{path}/tasks/{}/viewers", task["task_id"].as_str().unwrap());
+    let viewer = json!({
+        "id": person_id(&server, &writer, TEST_USERNAME).await,
+        "username": TEST_USERNAME,
+        "name": TEST_USERNAME,
+        "role": "owner",
+    });
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let body: Value = browser_get(&server, &tokens, &route)
@@ -43,7 +49,7 @@ async fn list_task_viewers_returns_people_once_and_checks_access() -> Result<()>
             .as_array()
             .is_some_and(|people| people.len() == 1)
         {
-            assert!(Uuid::parse_str(body["people"][0].as_str().unwrap()).is_ok());
+            assert_eq!(body["people"][0], viewer);
             break;
         }
         ensure!(
@@ -192,6 +198,19 @@ async fn watch_changes_sends_shutdown_frame() -> Result<()> {
         }
     }
     server.finish_shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn watch_changes_resyncs_when_page_was_read_before_server_started() -> Result<()> {
+    let server = Server::start().await;
+    let tokens = create_password_session_ok(&server, DEVICE_A).await;
+
+    let path = "/v1/namespaces/team/changes?read_ms_ago=600000";
+    let mut page = events(&server, &tokens, path).await?;
+
+    let frame = page.frame().await?;
+    assert!(frame.starts_with("event: resync"), "{frame}");
     Ok(())
 }
 

@@ -32,6 +32,7 @@ import { Menu, MenuTrigger, MenuContent, MenuItem } from "@lorebay/ui/menu";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { LoadMore } from "@lorebay/ui/load-more";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Dot } from "@lorebay/ui/space-list";
@@ -60,7 +61,7 @@ export type FeedItem = Omit<FeedEntryProps, "onOpen" | "actions"> & {
 };
 export type FeedDay = { day: string; cards: readonly FeedItem[] };
 export type FeedRecord = FeedItem & {
-  recordByline: string;
+  recordByline: ReactNode;
   decision?: {
     request: Request;
     decide?: Decide;
@@ -89,6 +90,7 @@ export type FeedViewProps = {
     onChange: (value: FilterSelections) => void;
     getCount?: (value: FilterSelections) => number;
     phoneOpen?: boolean;
+    onOpenChange?: (open: boolean) => void;
     onMore: () => void;
     expanded: boolean;
   };
@@ -208,13 +210,15 @@ function Decision({
     <Card className={css.decision}>
       <h3>{waitingLabel}</h3>
       <p className={css.asker}>
-        <AgentMark name={request.asker} harness={undefined} nested />
-        <span>asks · {request.age}</span>
+        <AgentMark name={request.asker} harness={request.askerHarness} nested />
+        <span>
+          asks · <bdi>{request.age}</bdi>
+        </span>
       </p>
       <CardTitle level={3} variant="record">
         {request.question}
       </CardTitle>
-      {request.meanwhile && <p>{request.meanwhile}</p>}
+      {request.meanwhile && <p dir="auto">{request.meanwhile}</p>}
       {(decide || request.requiresStepUp || request.stepUpHref || outcome) && (
         <InlineDecision
           request={request}
@@ -560,6 +564,7 @@ export function FeedView(props: FeedViewProps) {
         }
       />
       {props.spaceBanner}
+      {!props.notice && <FrameOfflineNotice />}
       <SpaceNotice notice={props.notice} />
       <div className={css.tools}>
         {props.phone ? (
@@ -569,6 +574,7 @@ export function FeedView(props: FeedViewProps) {
             value={filter.value}
             onValueChange={filter.onChange}
             defaultOpen={filter.phoneOpen}
+            onOpenChange={filter.onOpenChange}
             getResultCount={filter.getCount}
             labels={{ results: (count) => `${String(count)} cards` }}
           />
@@ -578,6 +584,7 @@ export function FeedView(props: FeedViewProps) {
               fields={filter.fields}
               value={filter.value}
               onValueChange={filter.onChange}
+              onOpenChange={filter.onOpenChange}
             />
             <Button
               variant="ghost"

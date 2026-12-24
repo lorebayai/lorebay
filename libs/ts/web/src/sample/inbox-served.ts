@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import type { z } from "zod";
 import { world } from "@lorebay/ui/story-data";
 import { getInboxRequest, listInboxRequests } from "../api/requests";
@@ -54,6 +55,7 @@ const relayedAnswer = {
   acknowledged: null,
   hand_offs: [],
   held_space_detail: null,
+  already_holds: null,
   receipts: { picked_up_at: null, addressed: null },
   requested_by: reader.name,
   requester_agent_name: agent.name,
@@ -105,7 +107,7 @@ export function relayedAnswerActivity() {
     namespaceId: "019ba8d1-c480-7c12-82c9-001970990008",
     viewer: reader.id,
   };
-  const view = requestView(row, scope, now);
+  const view = requestView(englishTranslator, row, scope, now);
   // The story frame keys its spaces by slug.
   const target = { ...view.target, spaceId: "crew" };
   return requestRowActivity(row, { ...view, target }, now, true);

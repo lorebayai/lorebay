@@ -532,6 +532,16 @@ pub(super) const PROFILE_EMAIL_LINKS_SENT: u8 = 65;
 pub(super) const PROFILE_EMAIL_BROWSER_ONLY: u8 = 66;
 pub(super) const LOSE_PROFILE_EMAIL: u8 = 67;
 pub(super) const PROFILE_EMAIL_INVALID: u8 = 68;
+const PERSON_PAGE_ONE: u8 = 69;
+const AGENT_PAGE_ONE: u8 = 70;
+const AGENT_FAIL_FALLBACK: u8 = 71;
+const AGENT_IMPOSSIBLE_TOTAL: u8 = 72;
+const AGENT_MISSING_TOTAL: u8 = 73;
+pub(super) const LOSE_PERSON_REMOVE: u8 = 74;
+pub(super) const REFUSE_SIGN_IN_END: u8 = 75;
+pub(super) const HOLD_SIGN_IN_END: u8 = 76;
+pub(super) const LOSE_COMMENT_ADD: u8 = 77;
+pub(super) const SPACE_LESS_REQUEST: u8 = 78;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -769,6 +779,10 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     write_response(&mut socket, &state, &response).await
 }
 
+fn ends_sign_in(headers: &str) -> bool {
+    headers.starts_with(&format!("DELETE /api{} ", api("/sign-in")))
+}
+
 async fn hold_pin_lookup(state: &ProxyState, headers: &str) {
     if headers.starts_with("GET ")
         && headers
@@ -776,6 +790,7 @@ async fn hold_pin_lookup(state: &ProxyState, headers: &str) {
             .next()
             .is_some_and(|line| line.contains("/knowledge/"))
         && take_fault(&state.fault, HOLD_PIN_LOOKUP)
+        || ends_sign_in(headers) && take_fault(&state.fault, HOLD_SIGN_IN_END)
     {
         state.pin_lookup_held.notify_one();
         state.release_pin_lookup.notified().await;
@@ -792,8 +807,12 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
         && take_fault(&state.fault, LOSE_PIN_WRITE))
         || (headers.starts_with("DELETE ")
             && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
+                || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))
                 || (headers.contains("/personal-context")
                     && take_fault(&state.fault, LOSE_CONTEXT_DELETE))))
+        || (headers.starts_with("POST ")
+            && path.contains("/comments ")
+            && take_fault(&state.fault, LOSE_COMMENT_ADD))
         || (headers.starts_with("PATCH ")
             && headers.contains("/me/profile")
             && take_fault(&state.fault, LOSE_PROFILE_WRITE))
@@ -808,21 +827,19 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
 }
 
 fn limited_rule_request(request: Vec<u8>, headers: &str, fault: u8) -> Vec<u8> {
-    if fault != RULE_PAGE_ONE
-        || !headers.starts_with("GET ")
-        || !headers.contains("/knowledge/rules")
-    {
+    let target = match fault {
+        RULE_PAGE_ONE => "/knowledge/rules",
+        PERSON_PAGE_ONE => "/people",
+        AGENT_PAGE_ONE | AGENT_FAIL_FALLBACK | AGENT_IMPOSSIBLE_TOTAL | AGENT_MISSING_TOTAL => {
+            "/agents"
+        }
+        _ => return request,
+    };
+    let line = headers.lines().next().unwrap_or_default();
+    if !headers.starts_with("GET ") || !line.contains(target) || line.contains("limit=") {
         return request;
     }
-    let separator = if headers
-        .lines()
-        .next()
-        .is_some_and(|line| line.contains('?'))
-    {
-        "&"
-    } else {
-        "?"
-    };
+    let separator = if line.contains('?') { "&" } else { "?" };
     String::from_utf8_lossy(&request)
         .replacen(" HTTP/1.1", &format!("{separator}limit=1 HTTP/1.1"), 1)
         .into_bytes()
@@ -874,6 +891,22 @@ fn csv_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
     None
 }
 
+fn agent_fallback_fault_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    if !headers.starts_with("GET ") {
+        return None;
+    }
+    let line = headers.lines().next()?;
+    if !line.contains("/agents")
+        || !line.contains("limit=1")
+        || line.contains("cursor=")
+        || !take_fault(&state.fault, AGENT_FAIL_FALLBACK)
+    {
+        return None;
+    }
+    let problem = json!({"code":"server.timeout","detail":"Try again.","exit_code":8}).to_string();
+    Some(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes())
+}
+
 fn context_fault_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
     if !headers.contains("idempotency-key:")
         || !headers.contains("/personal-context")
@@ -886,8 +919,26 @@ fn context_fault_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> 
     Some(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes())
 }
 
+// Refuses every time: the CLI refreshes and tries once more.
+fn sign_in_end_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    if !ends_sign_in(headers) || state.fault.load(Ordering::SeqCst) != REFUSE_SIGN_IN_END {
+        return None;
+    }
+    let problem = json!({"code":"auth.unauthorized", "exit_code":3, "status":401,
+        "detail":"Refresh this sign-in."})
+    .to_string();
+    let response = format!(
+        "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}",
+        problem.len()
+    );
+    Some(response.into_bytes())
+}
+
 fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> Option<Vec<u8>> {
-    if let Some(response) = context_fault_response(state, headers) {
+    if let Some(response) = context_fault_response(state, headers)
+        .or_else(|| agent_fallback_fault_response(state, headers))
+        .or_else(|| sign_in_end_response(state, headers))
+    {
         return Some(response);
     }
     if refresh && take_fault(&state.fault, REFRESH_ENDED) {
@@ -1050,23 +1101,32 @@ fn server_error_response(fault: &AtomicU8) -> Option<Vec<u8>> {
 
 fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
     let response = knowledge_response(state, headers, response)?;
-    if headers.starts_with(&format!("GET /api{}", agents_path("team")))
-        && take_fault(&state.fault, DELAYED_POOL_TIMEOUT)
+    let path = headers.lines().next().unwrap_or_default();
+    if state.fault.load(Ordering::SeqCst) == SPACE_LESS_REQUEST
+        && (path.contains("/links/") || path.contains("/requests/"))
     {
+        return space_less_response(&response);
+    }
+    let agents = headers.starts_with(&format!("GET /api{}", agents_path("team")));
+    if agents && take_fault(&state.fault, AGENT_IMPOSSIBLE_TOTAL) {
+        return rewrite_json(response, |body| body["total"] = json!(1));
+    }
+    if agents && take_fault(&state.fault, AGENT_MISSING_TOTAL) {
+        return rewrite_json(response, |body| {
+            body.as_object_mut().map(|map| map.remove("total"));
+        });
+    }
+    if agents && take_fault(&state.fault, DELAYED_POOL_TIMEOUT) {
         let body = json!({"type": "about:blank", "code": "server.timeout",
             "title": "Server busy", "status": 503, "detail":"The server is busy.", "exit_code":8, "errors": []})
         .to_string();
         return Ok(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with(&format!("GET /api{}", agents_path("team")))
-        && take_fault(&state.fault, CONTROL_CHARACTERS)
-    {
+    if agents && take_fault(&state.fault, CONTROL_CHARACTERS) {
         let body = control_character_error().to_string();
         return Ok(format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with(&format!("GET /api{}", agents_path("team")))
-        && take_fault(&state.fault, REDIRECT_CALL)
-    {
+    if agents && take_fault(&state.fault, REDIRECT_CALL) {
         let location = fs::read_to_string(&state.redirect_path)?;
         return Ok(format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes());
     }
@@ -1090,14 +1150,20 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
     } else {
         return Ok(response);
     };
+    rewrite_json(response, |metadata| {
+        metadata[field] = json!(format!("http://127.0.0.1:1{}", oauth("/device")));
+    })
+}
+
+fn rewrite_json(response: Vec<u8>, edit: impl FnOnce(&mut Value)) -> io::Result<Vec<u8>> {
     let start = response
         .windows(4)
         .position(|bytes| bytes == b"\r\n\r\n")
         .unwrap_or(response.len());
-    let mut metadata: Value =
+    let mut value: Value =
         serde_json::from_slice(&response[start.saturating_add(4).min(response.len())..])?;
-    metadata[field] = json!(format!("http://127.0.0.1:1{}", oauth("/device")));
-    let body = metadata.to_string();
+    edit(&mut value);
+    let body = value.to_string();
     Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
 
@@ -1134,6 +1200,24 @@ fn knowledge_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> i
     }
     let body = entry.to_string();
     Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+/// Answers as for a request in no space, which no server without a request kind of its own holds.
+fn space_less_response(response: &[u8]) -> io::Result<Vec<u8>> {
+    let start = response
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+    let head = String::from_utf8_lossy(&response[..start]);
+    let status = head.lines().next().unwrap_or_default();
+    let mut answer: Value = serde_json::from_slice(&response[start + 4..])?;
+    for field in ["space", "key"] {
+        if let Some(value) = answer.get_mut(field) {
+            *value = Value::Null;
+        }
+    }
+    let body = answer.to_string();
+    Ok(format!("{status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
 
 fn discovery_response(state: &ProxyState, response: Vec<u8>) -> io::Result<Vec<u8>> {
@@ -1931,4 +2015,61 @@ fn write_outcome_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> 
     };
     let body = write_outcome_body(fault).to_string();
     Some(format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+#[tokio::test]
+async fn person_list_prints_count_on_non_last_part_only() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    proxy.server.seed_cli_sign_in(SECOND_USERNAME).await;
+    proxy.fault.store(PERSON_PAGE_ONE, Ordering::SeqCst);
+    let human = proxy.server.run(&["person", "list"]).await;
+    assert_success(&human);
+    assert!(String::from_utf8_lossy(&human.stdout).ends_with("\n1 of 2 shown.\n"));
+    let next = String::from_utf8_lossy(&human.stderr).trim().to_owned();
+    assert!(next.starts_with("Next page: lorebay person list --namespace 'team' --after '"));
+    let json_out = proxy.server.run(&["person", "list", "--json"]).await;
+    assert_success(&json_out);
+    assert!(json_out.stderr.is_empty() && next_command(&json_out).is_some());
+    assert!(!String::from_utf8_lossy(&json_out.stdout).contains("shown."));
+    let last = run_list_hint(&proxy.server, &next).await;
+    assert_success(&last);
+    assert!(last.stderr.is_empty() && !String::from_utf8_lossy(&last.stdout).contains("shown."));
+}
+
+#[tokio::test]
+async fn agent_list_omits_count_when_fallback_total_request_fails() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    for name in ["Alpha", "Beta", "Gamma"] {
+        proxy.server.agent(name).await;
+    }
+    for fault in [AGENT_MISSING_TOTAL, AGENT_IMPOSSIBLE_TOTAL] {
+        proxy.calls.store(0, Ordering::SeqCst);
+        proxy.fault.store(fault, Ordering::SeqCst);
+        let out = proxy.server.run(&["agent", "list"]).await;
+        assert_success(&out);
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), 1);
+        assert!(String::from_utf8_lossy(&out.stdout).contains("Alpha"));
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("shown."));
+        assert!(String::from_utf8_lossy(&out.stderr).starts_with("Next page: "));
+    }
+    proxy.fault.store(AGENT_PAGE_ONE, Ordering::SeqCst);
+    let page1 = proxy.server.run(&["agent", "list"]).await;
+    assert_success(&page1);
+    let next1 = String::from_utf8_lossy(&page1.stderr).trim().to_owned();
+    let page2 = run_list_hint(&proxy.server, &next1).await;
+    assert_success(&page2);
+    assert!(String::from_utf8_lossy(&page2.stdout).ends_with("\n1 of 3 shown.\n"));
+    let page2_json = run_list_hint(&proxy.server, &format!("{next1} --json")).await;
+    assert_success(&page2_json);
+    assert!(page2_json.stderr.is_empty());
+    assert!(!String::from_utf8_lossy(&page2_json.stdout).contains("shown."));
+    proxy.fault.store(AGENT_FAIL_FALLBACK, Ordering::SeqCst);
+    let failed = run_list_hint(&proxy.server, &next1).await;
+    assert_success(&failed);
+    assert_eq!(proxy.fault.load(Ordering::SeqCst), 0);
+    let stdout = String::from_utf8_lossy(&failed.stdout);
+    assert!(stdout.contains("Beta") && !stdout.contains("shown."));
+    assert!(String::from_utf8_lossy(&failed.stderr).starts_with("Next page: "));
 }

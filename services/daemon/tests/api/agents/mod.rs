@@ -18,12 +18,13 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::accounts::authorization::read_request;
+use crate::spaces::create_with_visibility;
 use crate::tasks::helpers as tasks;
 use api_helpers::{
     AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, agent_path,
     agents_path, assert_problem, authorize_for, authorize_for_client, authorize_for_client_with,
     call, call_error, call_version, create_password_session_ok, create_space, decode_claims,
-    exchange_client_with, grant_org_admin, initialize, join_agent_in_space, list_page,
+    exchange_client_with, grant_org_admin, grant_reach, initialize, join_agent_in_space, list_page,
     list_response, login, named_agent_id, namespace_path, namespace_space_path, request,
     two_people, walk,
 };
@@ -1067,6 +1068,25 @@ async fn admin_agent_control_checks_sponsor_and_space_access() {
         refused["detail"],
         "Only alice or a Server admin can disconnect Alice's worker."
     );
+    for name in ["Alice's worker", "Nobody"] {
+        let by_name = assert_problem(
+            server
+                .json(
+                    Method::POST,
+                    &namespace_path(&format!("/agents/{name}/disconnect")),
+                    json!({"confirm":true,"sponsor":"alice"}),
+                    bob["access_token"].as_str(),
+                )
+                .await,
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        )
+        .await;
+        assert_eq!(
+            by_name["detail"],
+            format!("Only alice or a Server admin can disconnect {name}.")
+        );
+    }
     for query in [vec![("all", "true")], vec![("sponsor", "alice")]] {
         let denied = assert_problem(
             list_response(&agents_path(), &server, bob, &query).await,
@@ -1209,10 +1229,11 @@ async fn list_agents_as_admin_hides_private_work() {
     let alice = &server.tokens().await;
     let bob = &login(&server, "bob").await;
     grant_org_admin(&server, alice, "alice").await;
+    grant_reach(&server, alice, "alice").await;
     authorize_for(&server, alice, "Alice's worker").await;
     let bob_agent = &authorize_for(&server, bob, "Bob's worker").await;
     assert_invalid_sponsor_queries(&server, alice).await;
-    let private_space = create_space(&server, bob, "Bob Private").await;
+    let private_space = create_with_visibility(&server, bob, "Bob Private", "private").await;
     let private_slug = private_space["slug"].as_str().unwrap();
     join_agent_in_space(&server, bob, bob_agent, private_slug, "Bob's worker").await;
     let task = tasks::create(&server, bob_agent, private_slug, "Secret task").await;
@@ -1227,8 +1248,13 @@ async fn list_agents_as_admin_hides_private_work() {
     assert_eq!(all_page["counts"]["sponsor"], expected_sponsors);
     assert_eq!(bob_row["sponsor_name"], "bob");
     assert!(bob_row["last_used_at"].is_string());
-    assert_eq!(bob_row["spaces"], json!([]));
-    assert_eq!(bob_row["private_spaces"], 2);
+    assert!(
+        bob_row["spaces"][0]["name"]
+            .as_str()
+            .unwrap()
+            .starts_with("Agent setup ")
+    );
+    assert_eq!(bob_row["private_spaces"], 1);
     assert_eq!(bob_row["status"], "working");
     assert_eq!(bob_row.get("current_task"), Some(&Value::Null));
     for filter in ["bob", bob_id] {
@@ -1270,7 +1296,8 @@ async fn list_resolved_agent_requests_as_admin_hides_private_requests() {
     assert_resolved_requests_guards(&server, alice, bob).await;
     let alice_id = person_id_by_username(&server, alice, "alice").await;
     let alice_web = api_helpers::create_password_session_ok(&server, DEVICE_A).await;
-    let (space, join_code) = create_ok_space_prompt(&server, alice, "Resolved Joins").await;
+    let (space, join_code) =
+        create_ok_space_prompt(&server, alice, ("Resolved Joins", "open")).await;
     let space_id = space["id"].as_str().unwrap();
     let space_slug = space["slug"].as_str().unwrap();
     let client_id = server.register_client("Resolved Joins Tool").await;
@@ -1423,12 +1450,16 @@ async fn assert_resolved_requests_guards(server: &Server, alice: &Value, bob: &V
     }
 }
 
-async fn create_ok_space_prompt(server: &Server, person: &Value, name: &str) -> (Value, String) {
+async fn create_ok_space_prompt(
+    server: &Server,
+    person: &Value,
+    (name, visibility): (&str, &str),
+) -> (Value, String) {
     let created = server
         .json(
             Method::POST,
             &namespace_path("/spaces"),
-            json!({"name": name, "agent_ok": true, "agent_role": "contributor"}),
+            json!({"name": name, "agent_ok": true, "agent_role": "contributor", "visibility": visibility}),
             person["access_token"].as_str(),
         )
         .await;
@@ -1542,7 +1573,7 @@ async fn seed_non_agent_resolved_requests(
         StatusCode::OK
     );
     seed_resolved_proposal(server, alice, agent, &task, space_slug).await;
-    seed_resolved_task_approval(server, (alice, alice_id), agent, &task, space_slug).await;
+    seed_resolved_task_approval(server, alice_id, agent, &task, space_slug).await;
 }
 
 async fn seed_resolved_proposal(
@@ -1588,7 +1619,7 @@ async fn seed_resolved_proposal(
 
 async fn seed_resolved_task_approval(
     server: &Server,
-    (alice, alice_id): (&Value, &str),
+    alice_id: &str,
     agent: &Value,
     task: &Value,
     space_slug: &str,
@@ -1607,18 +1638,9 @@ async fn seed_resolved_task_approval(
         .as_str()
         .unwrap()
         .to_owned();
-    assert_eq!(
-        request(
-            server,
-            alice,
-            Method::POST,
-            &format!("{space_path}/requests/{app_id}/approve"),
-            json!({}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
+    let path = format!("{space_path}/requests/{app_id}/approve");
+    let clicked = server.browser_post(TEST_USERNAME, &path, &json!({})).await;
+    assert_eq!(clicked.status(), StatusCode::OK);
 }
 
 fn assert_resolved_join_item(
@@ -1680,7 +1702,7 @@ fn assert_resolved_join_resolution(
         if approved {
             "on the web"
         } else {
-            "CLI, Lorebay CLI"
+            "CLI, Command line on an unnamed computer"
         }
     );
     assert_eq!(
@@ -1720,7 +1742,8 @@ async fn assert_resolved_private_and_pagination(
         .await;
     assert_eq!(bob_web_resp.status(), StatusCode::CREATED);
     let bob_web = bob_web_resp.json::<Value>().await.unwrap();
-    let (priv1, priv1_code) = create_ok_space_prompt(server, bob, "Bob Private Joins 1").await;
+    let (priv1, priv1_code) =
+        create_ok_space_prompt(server, bob, ("Bob Private Joins 1", "private")).await;
     let _ = open_and_decide_join(
         server,
         (&bob_web, bob),
@@ -1731,7 +1754,16 @@ async fn assert_resolved_private_and_pagination(
     let after_one = list_page(server, alice, &agents_path(), &[("all", "true")]).await;
     assert_eq!(after_one["resolved_requests"]["private_spaces"], 1);
     assert_eq!(&after_one["resolved_requests"]["items"], initial_items);
-    let (priv2, priv2_code) = create_ok_space_prompt(server, bob, "Bob Private Joins 2").await;
+    let (open, open_code) = create_ok_space_prompt(server, bob, ("Bob Open Joins", "open")).await;
+    let _ = open_and_decide_join(
+        server,
+        (&bob_web, bob),
+        (&open, &open_code),
+        (client_id, "Open Join", true),
+    )
+    .await;
+    let (priv2, priv2_code) =
+        create_ok_space_prompt(server, bob, ("Bob Private Joins 2", "private")).await;
     let _ = open_and_decide_join(
         server,
         (&bob_web, bob),
@@ -2022,12 +2054,17 @@ async fn assert_admin_space_filters(server: &Server, alice: &Value, private_slug
     }
 }
 
-async fn create_role_space(server: &Server, owner: &Value, name: &str, agent_role: &str) -> Value {
+async fn create_role_space(
+    server: &Server,
+    owner: &Value,
+    name: &str,
+    (agent_role, visibility): (&str, &str),
+) -> Value {
     let created = server
         .json(
             Method::POST,
             &namespace_path("/spaces"),
-            json!({"name": name, "agent_ok": false, "agent_role": agent_role}),
+            json!({"name": name, "agent_ok": false, "agent_role": agent_role, "visibility": visibility}),
             owner["access_token"].as_str(),
         )
         .await;
@@ -2036,10 +2073,17 @@ async fn create_role_space(server: &Server, owner: &Value, name: &str, agent_rol
 }
 
 async fn assert_private_reads_only_precedence(server: &Server, alice: &Value, bob: &Value) {
-    let bob_hidden_viewer = create_role_space(server, bob, "Bob Hidden Viewer", "viewer").await;
-    let bob_hidden_contrib =
-        create_role_space(server, bob, "Bob Hidden Contrib", "contributor").await;
-    let alice_vis_viewer = create_role_space(server, alice, "Alice Visible Viewer", "viewer").await;
+    let bob_hidden_viewer =
+        create_role_space(server, bob, "Bob Hidden Viewer", ("viewer", "private")).await;
+    let bob_hidden_contrib = create_role_space(
+        server,
+        bob,
+        "Bob Hidden Contrib",
+        ("contributor", "private"),
+    )
+    .await;
+    let alice_vis_viewer =
+        create_role_space(server, alice, "Alice Visible Viewer", ("viewer", "open")).await;
     let vis_slug = alice_vis_viewer["slug"].as_str().unwrap();
     let add_bob = request(
         server,
@@ -2974,9 +3018,9 @@ async fn seed_connection_spaces(
         )
         .await;
     assert_eq!(approval.status(), StatusCode::CREATED);
-    let viewer = create_role_space(server, alice, "Viewer Space", "viewer").await;
-    let contrib = create_role_space(server, alice, "Contrib Space", "contributor").await;
-    let capped = create_role_space(server, bob, "Capped Space", "contributor").await;
+    let viewer = create_role_space(server, alice, "Viewer Space", ("viewer", "open")).await;
+    let contrib = create_role_space(server, alice, "Contrib Space", ("contributor", "open")).await;
+    let capped = create_role_space(server, bob, "Capped Space", ("contributor", "open")).await;
     let add_alice = request(
         server,
         bob,
@@ -3301,26 +3345,6 @@ async fn assert_agent_detail_errors_before_admin(
     .await;
     assert_agent_not_found(get_agent_detail(server, bob, "/Alice%20only").await).await;
     assert_agent_not_found(get_agent_detail(server, bob, &format!("/{alice_id}")).await).await;
-    let bob_uuid_tok = authorize_for(server, bob, alice_id).await;
-    let bob_uuid_id = named_agent_id(server, &bob_uuid_tok).await;
-    let bob_detail: Value = get_agent_detail(server, bob, &format!("/{alice_id}"))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(bob_detail["id"], bob_uuid_id);
-    let bob_stop: Value = prompt_request(server, bob, alice_id, "?kind=stop")
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert!(
-        bob_stop["prompt"]
-            .as_str()
-            .unwrap()
-            .contains(&format!("Stopping happens in {alice_id}'s own chat.")),
-        "{bob_stop}"
-    );
     let role_err = assert_problem(
         get_agent_detail(server, bob, "/Bob%20only?sponsor=bob").await,
         StatusCode::FORBIDDEN,
@@ -3364,8 +3388,6 @@ async fn assert_agent_detail_as_admin(server: &Server, alice: &Value) {
         .await
         .unwrap();
     assert_eq!(own_shared["id"], alice_shared["id"]);
-    assert_admin_uuid_name_precedence(server, alice, &all_items).await;
-
     for sponsor in ["bob", bob_id] {
         let resp =
             get_agent_detail(server, alice, &format!("/Shared%20name?sponsor={sponsor}")).await;
@@ -3392,7 +3414,7 @@ async fn assert_agent_detail_as_admin(server: &Server, alice: &Value) {
     .await;
 
     assert_personal_context_marks(server, alice, &all_items, bob_shared).await;
-    assert_uuid_name_and_weakest_strength(server, alice).await;
+    assert_weakest_vendor_strength(server, alice).await;
 }
 
 async fn assert_personal_context_marks(
@@ -3422,54 +3444,10 @@ async fn assert_personal_context_marks(
     }
 }
 
-async fn assert_admin_uuid_name_precedence(server: &Server, alice: &Value, all_items: &[Value]) {
-    let alice_only_id = all_items
-        .iter()
-        .find(|row| row["name"] == "Alice only")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    let bob_uuid_named = all_items
-        .iter()
-        .find(|row| row["name"] == alice_only_id)
-        .unwrap();
-    let precedence: Value = get_agent_detail(server, alice, &format!("/{alice_only_id}"))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(precedence["id"], alice_only_id);
-    assert_agent_not_found(
-        get_agent_detail(server, alice, &format!("/{alice_only_id}?sponsor=bob")).await,
-    )
-    .await;
-    let bob_uuid_id = bob_uuid_named["id"].as_str().unwrap();
-    let bob_by_id: Value = get_agent_detail(server, alice, &format!("/{bob_uuid_id}?sponsor=bob"))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(bob_by_id["id"], bob_uuid_id);
-}
-
 fn bob_id_in(items: &[Value]) -> &str {
     items.iter().find(|row| row["name"] == "Bob only").unwrap()["sponsor"]
         .as_str()
         .unwrap()
-}
-
-async fn assert_uuid_name_and_weakest_strength(server: &Server, alice: &Value) {
-    assert_uuid_agent_name(server, alice).await;
-    assert_weakest_vendor_strength(server, alice).await;
-}
-
-async fn assert_uuid_agent_name(server: &Server, alice: &Value) {
-    let uuid_name = "019b0200-0000-7000-8000-000000000099";
-    let uuid_agent = authorize_for(server, alice, uuid_name).await;
-    let uuid_id = named_agent_id(server, &uuid_agent).await;
-    let by_uuid_name = get_agent_detail(server, alice, &format!("/{uuid_name}")).await;
-    assert_eq!(by_uuid_name.status(), StatusCode::OK);
-    assert_eq!(by_uuid_name.json::<Value>().await.unwrap()["id"], uuid_id);
 }
 
 async fn assert_weakest_vendor_strength(server: &Server, alice: &Value) {
@@ -3532,7 +3510,7 @@ async fn assert_disconnected_omits_strength(server: &Server, alice: &Value) {
     let disc_resp = revoke(server, "Strength check", alice["access_token"].as_str()).await;
     assert_eq!(disc_resp.status(), StatusCode::OK);
     let disc_body: Value = disc_resp.json().await.unwrap();
-    assert!(disc_body["agent"].get("waiting").is_none());
+    assert_eq!(disc_body["agent"]["waiting"], json!([]));
 
     let listed_after = list_page(server, alice, &agents_path(), &[("q", "Strength check")]).await;
     let listed_items = listed_after["items"].as_array().unwrap();
@@ -4263,24 +4241,8 @@ async fn assert_inaccessible_retry_and_bad_queries(
 
     let bob_agent_id = named_agent_id(server, &bob_agent).await;
     assert_agent_not_found(prompt_request(server, cli, &bob_agent_id, "?kind=stop").await).await;
-    let uuid_tok = authorize_only(server, cli, &bob_agent_id).await;
-    join_agent_in_space(server, cli, &uuid_tok, "space-a", &bob_agent_id).await;
-    let uuid_resp = prompt_request(
-        server,
-        cli,
-        &bob_agent_id,
-        "?kind=stop&task=ignored&name=..",
-    )
-    .await;
-    assert_eq!(uuid_resp.status(), StatusCode::OK);
-    let uuid_body: Value = uuid_resp.json().await.unwrap();
-    assert!(
-        uuid_body["prompt"]
-            .as_str()
-            .unwrap()
-            .contains(&bob_agent_id),
-        "{uuid_body}"
-    );
+    let stop = prompt_request(server, cli, agent_id, "?kind=stop&task=ignored&name=..").await;
+    assert_eq!(stop.status(), StatusCode::OK);
     assert_prompt_query_validation(server, cli, agent_id).await;
 }
 

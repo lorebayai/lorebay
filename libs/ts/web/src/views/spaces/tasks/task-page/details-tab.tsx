@@ -121,7 +121,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
         {
           id: "next",
           name: "Next step",
-          meta: details.next ? "Stated" : "None stated",
+          meta: "Stated",
           body: details.next && (
             <Says words={details.next} about="" agent={view.scene.agent} />
           ),
@@ -129,9 +129,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
         {
           id: "decisions",
           name: "Decisions",
-          meta: details.decisions.length
-            ? String(details.decisions.length)
-            : "None stated",
+          meta: String(details.decisions.length),
           body: details.decisions.length ? (
             <ul>
               {details.decisions.map((words, index) => (
@@ -146,9 +144,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
         {
           id: "dead-end",
           name: "Didn’t work",
-          meta: details.deadEnds.length
-            ? String(details.deadEnds.length)
-            : "None stated",
+          meta: String(details.deadEnds.length),
           body:
             details.deadEnds.length > 0 &&
             details.deadEnds.map((entry, index) => (
@@ -163,7 +159,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
         {
           id: "notes",
           name: "Reviewer notes",
-          meta: noteCount ? String(noteCount) : "None stated",
+          meta: String(noteCount),
           body: noteCount ? (
             <>
               {reviewerQuestion && (
@@ -187,7 +183,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
             </>
           ) : null,
         },
-      ]
+      ].filter(({ body }) => Boolean(body))
     : [];
   const hasEarlier = Boolean(showEarlier && latestRecord);
   const hasHistoryControls = Boolean(

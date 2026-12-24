@@ -15,12 +15,12 @@ use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::space_person;
-use crate::members::depart_memberships;
+use crate::members::{depart_memberships, may_add_people_to};
 use crate::operation::object_refs;
 use crate::repository::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 use crate::{
-    CallTarget, Caller, CallerError, LibraryState, OrgRole, PersonAddOffer, PersonAddVia,
-    TenantKind, Write, WriteOperation, WriteSubject,
+    CallTarget, Caller, CallerError, LibraryState, OperationHandle, OrgRole, PersonAddOffer,
+    PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject,
 };
 
 use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
@@ -185,6 +185,9 @@ pub struct PeopleListOptions {
     pub person_ids: Option<BTreeSet<Uuid>>,
     #[builder(default = PeopleSort::Name)]
     pub sort: PeopleSort,
+    /// A space, by ID or slug: a caller who may add people to it gets the directory's caps.
+    #[builder(default = None)]
+    pub space: Option<String>,
     pub page: PageOptions,
 }
 
@@ -234,6 +237,16 @@ pub struct ListedDirectoryPerson {
     pub person: Person,
     pub role: Option<String>,
     pub agents: u64,
+    /// Present only for an org admin or their agent.
+    #[builder(default = None)]
+    pub grants: Option<super::PersonGrants>,
+}
+
+/// Whether a directory page carries people's Space-role caps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SpaceRoleCaps {
+    Hidden,
+    Shown,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -242,6 +255,14 @@ pub struct ListedDirectoryPage {
     pub items: Vec<ListedDirectoryPerson>,
     pub total: u64,
     pub next_cursor: Option<String>,
+    pub space_role_caps: SpaceRoleCaps,
+}
+
+impl SpaceRoleCaps {
+    /// A cap as an answer carries it: `None` leaves the field out.
+    pub fn field<T>(self, cap: Option<T>) -> Option<Option<T>> {
+        (self == Self::Shown).then_some(cap)
+    }
 }
 
 impl RoleChange {
@@ -293,23 +314,27 @@ pub async fn add_person_for(
     id: &str,
     input: PersonDetails,
 ) -> Result<Person, PersonError> {
-    add_person_with_offer(write, caller, id, input, None).await
+    add_person_with_subject(write, caller, id, input, None).await
 }
 
 /// Adds the joiner under the verified setup-link offer supplied by the server layer.
-/// `issued_by` is the person who gave the link, or none for the server.
 pub async fn add_person_from_setup_link(
     write: &mut Write<'_>,
     caller: &Caller,
     input: PersonDetails,
     offer: PersonAddOffer,
-    issued_by: Option<Uuid>,
 ) -> Result<Person, PersonError> {
     if !matches!(offer.via, PersonAddVia::SetupLink { .. }) {
         return Err(anyhow::anyhow!("A setup-link join requires its verified offer").into());
     }
-    let id = caller.person_id();
-    add_person_with_offer(write, caller, id, input, Some((offer, issued_by))).await
+    add_person_with_subject(
+        write,
+        caller,
+        caller.person_id(),
+        input,
+        Some(WriteSubject::AddPerson(offer)),
+    )
+    .await
 }
 
 /// Products authorize this feed operation and commit their own effects in the handed transaction.
@@ -499,6 +524,7 @@ fn person_update_error(error: DbErr) -> PersonError {
 }
 
 /// Lists people in the caller's tenant using `role_source` (projecting `person_id` and `role`, at most one row per person).
+/// Returns each Space-role cap as stored and ignores `PeopleListOptions::space`.
 pub async fn list_people(
     state: &LibraryState,
     caller: &Caller,
@@ -513,7 +539,7 @@ pub async fn list_people(
         .await
 }
 
-/// Lists tenant people with Host-provided roles and live sponsored-agent counts in one read transaction.
+/// Lists tenant people with Host-provided roles and live agent counts; hidden caps come back empty.
 pub async fn list_directory_people(
     state: &LibraryState,
     caller: &Caller,
@@ -523,6 +549,9 @@ pub async fn list_directory_people(
     state
         .run_read(caller, "list_people", CallTarget::None, async |handle| {
             let tenant_id = require_stored_id(&caller.tenant_id)?;
+            let space = prepared.options.space.clone();
+            let space_role_caps =
+                visible_space_role_caps(state, handle, caller, space.as_deref()).await?;
             let page = run_people_page(
                 handle.transaction(),
                 caller,
@@ -542,8 +571,12 @@ pub async fn list_directory_people(
                 .items
                 .into_iter()
                 .zip(sponsor_ids)
-                .map(|(item, id)| {
+                .map(|(mut item, id)| {
+                    if space_role_caps == SpaceRoleCaps::Hidden {
+                        item.person.space_role_cap = None;
+                    }
                     ListedDirectoryPerson::builder()
+                        .grants(visible_grants(caller, &item.person))
                         .person(item.person)
                         .role(item.role)
                         .agents(counts.get(&id).copied().unwrap_or(0))
@@ -554,9 +587,36 @@ pub async fn list_directory_people(
                 .items(items)
                 .total(page.total)
                 .next_cursor(page.next_cursor)
+                .space_role_caps(space_role_caps)
                 .build())
         })
         .await
+}
+
+/// Org admins and their agents see every cap; anyone else only through a space they may add to.
+async fn visible_space_role_caps(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: Option<&str>,
+) -> Result<SpaceRoleCaps, PersonError> {
+    if caller.tenant_kind == TenantKind::Personal {
+        return Ok(SpaceRoleCaps::Hidden);
+    }
+    if caller.org_role == Some(OrgRole::Admin) {
+        return Ok(SpaceRoleCaps::Shown);
+    }
+    let Some(space) = space else {
+        return Ok(SpaceRoleCaps::Hidden);
+    };
+    let may_add = may_add_people_to(state, handle, caller, space)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(if may_add {
+        SpaceRoleCaps::Shown
+    } else {
+        SpaceRoleCaps::Hidden
+    })
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -642,6 +702,12 @@ async fn run_people_page(
         .total(page.total)
         .next_cursor(next_cursor)
         .build())
+}
+
+fn visible_grants(caller: &Caller, person: &Person) -> Option<super::PersonGrants> {
+    let org_admin =
+        caller.tenant_kind == TenantKind::Org && caller.org_role == Some(OrgRole::Admin);
+    org_admin.then(|| person.grants.clone())
 }
 
 fn people_cursor_binding(
@@ -741,9 +807,6 @@ pub async fn people_names<C: ConnectionTrait>(
         .collect())
 }
 
-/// A setup link's ID and the person who gave it, if one did.
-type LinkUsed = (Uuid, Option<Uuid>);
-
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct PersonAddTarget<'a> {
@@ -751,26 +814,36 @@ struct PersonAddTarget<'a> {
     kind: TenantKind,
     id: &'a str,
     #[builder(default = None)]
-    setup_link: Option<LinkUsed>,
+    setup_link: Option<Uuid>,
 }
 
-async fn add_person_with_offer(
+async fn add_person_with_subject(
     write: &mut Write<'_>,
     caller: &Caller,
     id: &str,
     input: PersonDetails,
-    offer: Option<(PersonAddOffer, Option<Uuid>)>,
+    subject: Option<WriteSubject<'_>>,
 ) -> Result<Person, PersonError> {
-    let subject = offer.map(|(offer, _)| WriteSubject::AddPerson(offer));
     write
         .begin_operation_on(caller, WriteOperation::AddPerson, CallTarget::None, subject)
         .await??;
     caller.person()?;
     write.check_tenant(&caller.tenant_id)?;
-    let setup_link = offer.and_then(|(offer, issued_by)| match offer.via {
-        PersonAddVia::SetupLink { id, .. } => Some((id, issued_by)),
-        PersonAddVia::Caller | PersonAddVia::Server => None,
-    });
+    let setup_link = match subject {
+        Some(WriteSubject::AddPerson(offer)) => match offer.via {
+            PersonAddVia::SetupLink { id, .. } => Some(id),
+            PersonAddVia::Caller | PersonAddVia::Server => None,
+        },
+        Some(
+            WriteSubject::Account(_)
+            | WriteSubject::Person(_)
+            | WriteSubject::PersonChange { .. }
+            | WriteSubject::SpaceRoleCap { .. }
+            | WriteSubject::SpaceVisibility(_)
+            | WriteSubject::Tenant(_),
+        )
+        | None => None,
+    };
     let target = PersonAddTarget::builder()
         .tenant(caller.tenant_id.as_str())
         .kind(caller.tenant_kind)
@@ -849,7 +922,7 @@ async fn add_existing_person(
     write: &mut Write<'_>,
     existing: space_person::Model,
     input: PersonDetails,
-    setup_link: Option<LinkUsed>,
+    setup_link: Option<Uuid>,
 ) -> Result<Person, PersonError> {
     let active = existing.removed_at.is_none();
     // Renames skip removed people, so a returning person may come back under a newer username.
@@ -1080,21 +1153,14 @@ fn record_person_change(write: &mut Write<'_>, model: &space_person::Model, role
     );
 }
 
-fn record_person_add(
-    write: &mut Write<'_>,
-    model: &space_person::Model,
-    setup_link: Option<LinkUsed>,
-) {
-    let metadata = setup_link.into_iter().flat_map(|(id, issued_by)| {
-        let issued_by = issued_by.map(|person| ("issued_by", person));
-        [("setup_link", id)].into_iter().chain(issued_by)
-    });
+fn record_person_add(write: &mut Write<'_>, model: &space_person::Model, setup_link: Option<Uuid>) {
     write.record_metadata(
         WriteOperation::AddPerson,
         &model.tenant_id.to_string(),
         vec![object_refs("person", model.id, None)],
-        metadata
-            .map(|(key, id)| (key.to_owned(), serde_json::json!(id)))
+        setup_link
+            .into_iter()
+            .map(|id| ("setup_link".to_owned(), serde_json::json!(id)))
             .collect(),
     );
 }

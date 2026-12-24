@@ -2,8 +2,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    NEWEST_VERSION, Server, assert_problem, authorize_for, call, create_space, invoke,
-    join_agent_in_space, knowledge_key, list_page, namespace_space_path, request, task_key,
+    NEWEST_VERSION, Server, assert_problem, authorize_for, call, call_error, create_space, invoke,
+    join_agent_in_space, knowledge_key, list_page, named_agent_id, namespace_space_path, request,
+    task_key,
 };
 use crate::knowledge::helpers as knowledge;
 
@@ -132,14 +133,211 @@ async fn cancel_task_tells_planner_or_goal_pursuer_once_that_blocked_task_needs_
     cancel(&server, &holder, &blocker).await;
 
     assert!(arrived(&server, &agent, &parent).await.is_empty());
-    let read = call(
+    let got = call(
         &server,
         &pursuer,
         "get_task",
         json!({"task_id":parent["task_id"]}),
     );
-    assert_eq!(read.await["arrived"]["items"][0]["key"], task_key(6));
+    assert_eq!(got.await["arrived"]["items"][0]["key"], task_key(6));
+
+    assert_canceled_parent_children(&server, &person, &agent, (&holder, &pursuer), &parent).await;
     server.stop().await;
+}
+
+async fn seed_planned_grandchild(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    parent: &Value,
+) -> (Value, Value) {
+    let temp = authorize_for(server, person, "Temp planner").await;
+    let planned_child = plan_with(server, agent, parent, json!({"title":"Planned child"})).await;
+    call(
+        server,
+        &temp,
+        "claim_task",
+        json!({"task_id":planned_child["task_id"]}),
+    )
+    .await;
+    let planned_grandchild = plan_with(
+        server,
+        &temp,
+        &planned_child,
+        json!({"title":"Planned grandchild"}),
+    )
+    .await;
+    let rm = format!(
+        "{}/agents/{}",
+        namespace_space_path(SPACE),
+        named_agent_id(server, &temp).await
+    );
+    assert_eq!(
+        request(server, person, Method::DELETE, &rm, json!({"confirm":true}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    (planned_child, planned_grandchild)
+}
+
+async fn seed_working_subtree(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    holder: &Value,
+    parent: &Value,
+) -> (Value, Value, Value, Value) {
+    let working_child = plan_with(
+        server,
+        agent,
+        parent,
+        json!({"title":"Working child","blocked_by":[parent["key"]]}),
+    )
+    .await;
+    call(
+        server,
+        holder,
+        "claim_task",
+        json!({"task_id":working_child["task_id"],"session_id":"sess-child"}),
+    )
+    .await;
+    let under_working_planned = plan_with(
+        server,
+        holder,
+        &working_child,
+        json!({"title":"Under working planned"}),
+    )
+    .await;
+    let under_working_working = plan_with(
+        server,
+        holder,
+        &working_child,
+        json!({"title":"Under working working"}),
+    )
+    .await;
+    let bystander = authorize_for(server, person, "Bystander").await;
+    call(
+        server,
+        &bystander,
+        "claim_task",
+        json!({"task_id":under_working_working["task_id"],"session_id":"sess-bystander"}),
+    )
+    .await;
+    (
+        working_child,
+        under_working_planned,
+        under_working_working,
+        bystander,
+    )
+}
+
+async fn assert_canceled_parent_children(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    (holder, pursuer): (&Value, &Value),
+    parent: &Value,
+) {
+    let (planned_child, planned_grandchild) =
+        seed_planned_grandchild(server, person, agent, parent).await;
+    let (working_child, under_working_planned, under_working_working, bystander) =
+        seed_working_subtree(server, person, agent, holder, parent).await;
+    cancel(server, agent, parent).await;
+    let p_key = parent["key"].as_str().unwrap();
+    let c_key = planned_child["key"].as_str().unwrap();
+    let canceled_child = read(server, person, c_key).await;
+    assert_eq!(canceled_child["state"], "canceled");
+    assert_eq!(
+        canceled_child["state_reason"],
+        format!("not needed: {p_key} was canceled")
+    );
+    let g_key = planned_grandchild["key"].as_str().unwrap();
+    let canceled_grand = read(server, person, g_key).await;
+    assert_eq!(canceled_grand["state"], "canceled");
+    assert_eq!(
+        canceled_grand["state_reason"],
+        format!("not needed: {c_key} was canceled")
+    );
+    let claim_err = call_error(
+        server,
+        holder,
+        "claim_task",
+        json!({"task_id":planned_child["task_id"],"session_id":"sess-child"}),
+    )
+    .await;
+    assert_eq!(claim_err["code"], "task.canceled");
+    assert_held_child_cascade_boundary(
+        server,
+        person,
+        (holder, pursuer, &bystander),
+        (
+            parent,
+            &working_child,
+            &under_working_planned,
+            &under_working_working,
+        ),
+    )
+    .await;
+}
+
+async fn assert_held_child_cascade_boundary(
+    server: &Server,
+    person: &Value,
+    (holder, pursuer, bystander): (&Value, &Value, &Value),
+    (parent, working_child, under_working_planned, under_working_working): (
+        &Value,
+        &Value,
+        &Value,
+        &Value,
+    ),
+) {
+    assert_eq!(
+        read(server, person, working_child["key"].as_str().unwrap()).await["state"],
+        "working"
+    );
+    assert_eq!(
+        read(
+            server,
+            person,
+            under_working_planned["key"].as_str().unwrap()
+        )
+        .await["state"],
+        "planned"
+    );
+    assert!(
+        arrived(server, bystander, under_working_working)
+            .await
+            .is_empty()
+    );
+    assert!(arrived(server, pursuer, parent).await.is_empty());
+
+    let moved = call(
+        server,
+        holder,
+        "add_checkpoint",
+        json!({"task_id":working_child["task_id"],"session_id":"sess-moved","headline":"Moving"}),
+    )
+    .await;
+    let items = moved["arrived"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["kind"], "upstream_canceled");
+    assert_eq!(items[0]["key"], working_child["key"]);
+    assert!(
+        items[0]["words"]
+            .as_str()
+            .unwrap()
+            .contains(parent["key"].as_str().unwrap()),
+        "{items:?}"
+    );
+    let old_sess = call(
+        server,
+        holder,
+        "get_task",
+        json!({"task_id":working_child["task_id"],"session_id":"sess-child"}),
+    )
+    .await;
+    assert!(old_sess.get("arrived").is_none());
 }
 
 #[tokio::test]

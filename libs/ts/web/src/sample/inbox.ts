@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import type { GoalListRequest } from "../views/spaces/goals/goals-list/goals-list-model";
 import type { InboxUpdate } from "../api/notifications";
 import type {
@@ -587,7 +588,7 @@ export function stateRequests(
           blocking: index % 8 === 0,
           question: writeSubject?.(subject) ?? subject,
           minutes,
-          age: ageText(minutes),
+          age: ageText(englishTranslator, minutes),
         };
       }),
     ];
@@ -623,6 +624,7 @@ export function stateRequests(
         return {
           ...request,
           target: spaceOnlyTarget(
+            englishTranslator,
             request.target.spaceId,
             request.asker,
             request.kind,
@@ -630,6 +632,11 @@ export function stateRequests(
         };
       if (request.id !== "R-33") return request;
       if (state === "refused") return { ...request, amount: "$1,310" };
+      if (state === "already-holds")
+        return {
+          ...request,
+          alreadyHolds: "Tidewater Print has already been paid for October.",
+        };
       if (state === "step-up")
         return {
           ...request,
@@ -1076,12 +1083,14 @@ const serverPayloads: readonly InboxUpdate[] = [
     id: "up_8d3h7c1x",
     kind: "result",
     label: "",
-    text: "Harbor delivered Crew FAQ and emails",
+    text: "Harbor delivered a result on T-19 · Crew launch",
     occurred_at: "2026-11-25T14:48:00Z",
     account: false,
     org: null,
     space: { id: "crew", name: "Crew launch", slug: "crew" },
     agent: { id: "harbor", name: "Harbor" },
+    record_id: null,
+    record_title: null,
     record_key: "T-19",
     short_link: null,
     position: "1",
@@ -1097,6 +1106,8 @@ const serverPayloads: readonly InboxUpdate[] = [
     org: null,
     space: { id: "research", name: "Customer research", slug: "research" },
     agent: null,
+    record_id: null,
+    record_title: null,
     record_key: null,
     short_link: null,
     position: "2",
@@ -1112,6 +1123,8 @@ const serverPayloads: readonly InboxUpdate[] = [
     org: null,
     space: { id: "research", name: "Customer research", slug: "research" },
     agent: { id: "lark", name: "Lark" },
+    record_id: null,
+    record_title: null,
     record_key: "T-28",
     short_link: null,
     position: "3",
@@ -1127,6 +1140,8 @@ const serverPayloads: readonly InboxUpdate[] = [
     org: null,
     space: null,
     agent: null,
+    record_id: null,
+    record_title: null,
     record_key: null,
     short_link: null,
     position: "4",
@@ -1142,6 +1157,8 @@ const serverPayloads: readonly InboxUpdate[] = [
     org: null,
     space: { id: "research", name: "Customer research", slug: "research" },
     agent: null,
+    record_id: null,
+    record_title: null,
     record_key: "G-3",
     short_link: null,
     position: "5",
@@ -1157,6 +1174,8 @@ const serverPayloads: readonly InboxUpdate[] = [
     org: null,
     space: { id: "crew", name: "Crew launch", slug: "crew" },
     agent: null,
+    record_id: null,
+    record_title: null,
     record_key: "G-1",
     short_link: null,
     position: "6",
@@ -1172,6 +1191,8 @@ const serverPayloads: readonly InboxUpdate[] = [
     org: { id: "rowanfield", name: "Rowanfield" },
     space: { id: "research", name: "Customer research", slug: "research" },
     agent: null,
+    record_id: null,
+    record_title: null,
     record_key: null,
     short_link: null,
     position: "7",
@@ -1181,6 +1202,51 @@ const serverPayloads: readonly InboxUpdate[] = [
 export const serverUpdates: readonly Activity[] = serverPayloads.map((item) =>
   listUpdateActivity(item, sampleNow),
 );
+
+function finished(
+  id: string,
+  name: string,
+  key: string,
+  title: string,
+  occurred_at: string,
+): Activity {
+  const payload: InboxUpdate = {
+    id,
+    kind: "result",
+    label: "",
+    text: `${name} delivered a result on ${key} · Crew launch`,
+    occurred_at,
+    account: false,
+    org: null,
+    space: { id: "crew", name: "Crew launch", slug: "crew" },
+    agent: { id: name.toLowerCase(), name },
+    record_id: id,
+    record_key: key,
+    record_title: title,
+    short_link: null,
+    position: id,
+    read: false,
+  };
+  return { ...listUpdateActivity(payload, sampleNow), href: task(key).href };
+}
+
+/** Finished results their reader hasn't opened. */
+export const newWork: readonly Activity[] = [
+  finished(
+    "new-faq",
+    "Harbor",
+    "T-19",
+    "Crew FAQ and emails",
+    "2026-11-25T14:48:00Z",
+  ),
+  finished(
+    "new-schedule",
+    "Lark",
+    "T-22",
+    "Launch email schedule",
+    "2026-11-25T13:25:00Z",
+  ),
+];
 const dayFormat = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -1198,7 +1264,7 @@ export function activityTime(minutes: number) {
   return {
     day:
       day === 25 ? "Today" : day === 24 ? "Yesterday" : dayFormat.format(date),
-    label: ageText(minutes),
+    label: ageText(englishTranslator, minutes),
     clock: timeFormat.format(date),
     dateTime: date.toISOString(),
   };
@@ -1224,6 +1290,7 @@ export function inboxPreset(state: string) {
         decision: "R-33",
         "step-up": "R-33",
         refused: "R-33",
+        "already-holds": "R-33",
         "ask-before": "R-33",
         "result-review": "R-35",
         "knowledge-review": "R-34",
@@ -1257,6 +1324,7 @@ export function inboxPreset(state: string) {
     "knowledge-review",
     "step-up",
     "refused",
+    "already-holds",
     "pick-error",
     "receipt",
     "not-me-effects",
@@ -1366,6 +1434,7 @@ type BaseInboxState =
   | "knowledge-review"
   | "step-up"
   | "refused"
+  | "already-holds"
   | "pick-error"
   | "resolved"
   | "receipt"
@@ -1578,9 +1647,6 @@ export function ownAgentApprove(
 export function ownAgentApproval(
   scenario: OwnAgentCase,
   state: OwnAgentState = "waiting",
-  namespace: string = scenario === "create"
-    ? world.me.personal
-    : world.org.slug,
   channel = "in Lorebay",
 ): OwnAgentApproval {
   const creates = scenario === "create";
@@ -1618,7 +1684,7 @@ export function ownAgentApproval(
         ? "Share the Crew FAQ"
         : `Share ${String(count)} launch items`,
     facts: creates
-      ? [{ label: "Namespace", value: namespace }]
+      ? [{ label: "Namespace", value: `${ownAgentViewer.name}'s org` }]
       : items.length > 1
         ? [{ label: "Items", value: items.join(", ") }]
         : [],
@@ -1651,7 +1717,7 @@ export function ownAgentRequest(
     target: {
       spaceId: personal ? "" : "crew",
       section: "tasks",
-      title: personal ? namespace : "Crew launch",
+      title: personal ? `${ownAgentViewer.name}'s org` : "Crew launch",
       href: personal
         ? routePath("namespace", { namespace })
         : routePath("tasks", { namespace, space: "crew" }),

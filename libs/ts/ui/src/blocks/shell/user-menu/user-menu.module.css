@@ -37,6 +37,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .railTrigger[data-current] .railAvatar {
@@ -76,6 +79,9 @@
   font: var(--type-label-md);
   font-weight: 600;
   line-height: 1.25;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .identity .email {
@@ -235,6 +241,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .chevron {
@@ -346,6 +355,15 @@
   cursor: pointer;
 }
 
+.helpLine {
+  padding-block-end: var(--space-2xs);
+  padding-inline: calc(
+      var(--nav-item-padding) + var(--space-icon-md) + var(--space-xs)
+    )
+    var(--nav-item-padding);
+  font: var(--type-body-sm);
+}
+
 .indexRow:has(.indexSummary) {
   display: grid;
   grid-template-columns: var(--space-icon-md) minmax(0, 1fr);
@@ -365,6 +383,9 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   line-height: 1.3;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .developerHeading {

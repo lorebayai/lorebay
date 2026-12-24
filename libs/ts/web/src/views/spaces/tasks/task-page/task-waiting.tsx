@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { longAge } from "../tasks-list/task-appearance";
 import { Button } from "@lorebay/ui/button";
 import { Dock } from "@lorebay/ui/dock";
@@ -15,7 +16,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Controls } from "./decision";
 import { AskForReview, AskSponsorDialog } from "./decision-dialogs";
 import { Mark, Name, useTaskActor } from "./frame";
-import { isAskForReader, isUnrequestedDelivery } from "./model";
+import { acceptWords, isAskForReader, isUnrequestedDelivery } from "./model";
 import { QuestionDetails } from "./request-details";
 import { Facts } from "./task-facts";
 import { AsksCount } from "./result-page";
@@ -128,6 +129,7 @@ export function AskSponsor({
 }
 
 export function DeliveredActs({ view }: { view: TaskView }) {
+  const t = useTranslations();
   const canRequestReview = view.canRequestReview && view.reviewers.length > 0;
   if (
     view.stale ||
@@ -139,7 +141,7 @@ export function DeliveredActs({ view }: { view: TaskView }) {
   )
     return null;
   return (
-    <WaitingNotice heading="No review asked">
+    <div className={css.noReview}>
       {!view.canAccept && view.canDecideResult && view.acceptanceAuthority && (
         <p>{view.acceptanceAuthority}</p>
       )}
@@ -152,9 +154,7 @@ export function DeliveredActs({ view }: { view: TaskView }) {
               view.showVerdictDialog("accepted");
             }}
           >
-            {view.nameVerdictVersion && view.version > 0
-              ? `Accept version ${String(view.version)}`
-              : "Accept result"}
+            {acceptWords(t, view.version, !!view.nameVerdictVersion)}
           </Button>
         )}
         {canRequestReview && (
@@ -166,11 +166,20 @@ export function DeliveredActs({ view }: { view: TaskView }) {
           />
         )}
       </div>
-    </WaitingNotice>
+    </div>
   );
 }
 
 export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
+  const t = useTranslations();
+  const { ask, viewer } = view.scene;
+  const alsoDecides =
+    !view.historyRequest &&
+    !view.verdict &&
+    view.supplementVerdicts &&
+    ask?.kind === "verdict" &&
+    Boolean(ask.answerer) &&
+    !isAskForReader(ask, viewer);
   const canRequestReview = view.canRequestReview && view.reviewers.length > 0;
   const deliveredShown =
     !view.stale &&
@@ -179,6 +188,24 @@ export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
     (view.canAccept || canRequestReview) &&
     !view.verdict &&
     !view.reviewer;
+  if (alsoDecides)
+    return (
+      <WaitingNotice heading={t("web.tasks.alsoDecide")}>
+        {!view.canAccept && view.acceptanceAuthority && (
+          <p>{view.acceptanceAuthority}</p>
+        )}
+        <Button
+          data-review-open=""
+          variant="secondary"
+          size={view.buttonSize}
+          onClick={() => {
+            view.openReview();
+          }}
+        >
+          Review
+        </Button>
+      </WaitingNotice>
+    );
   if (
     view.historyRequest ||
     view.stale ||
@@ -264,7 +291,7 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
         {!unavailableReason && (ask.requestKey || age) && (
           <small className={css.actionOrigin}>
             <RequestKeyLink ask={ask} view={view} hasTrailing={Boolean(age)} />
-            {age ? `${age} ago` : null}
+            {age ? <bdi>{age} ago</bdi> : null}
           </small>
         )}
       </>
@@ -366,7 +393,7 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
           />
           {ask.from ? <Link href={ask.from.href}>{ask.from.title}</Link> : null}
           {ask.from && ask.age ? ", " : ""}
-          {age && `${age} ago`}
+          {age && <bdi>{age} ago</bdi>}
         </small>
       </>
     ),
@@ -433,7 +460,12 @@ function reviewBarAction(view: TaskView): WaitingAction | undefined {
     subtitle: (
       <>
         <Name name={ask.who} label={ask.name} /> {ask.verb}
-        {ask.age ? ` · ${ask.age} ago` : null}
+        {ask.age ? (
+          <>
+            {" "}
+            · <bdi>{ask.age} ago</bdi>
+          </>
+        ) : null}
       </>
     ),
     openLabel: "Review",

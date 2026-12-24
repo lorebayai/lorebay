@@ -32,6 +32,7 @@ use crate::domain::person_sign_in::LoginError;
 use crate::domain::personal_context::personal_context_access_in_transaction;
 use crate::domain::stored::stored_id;
 use crate::domain::{authorization_server_metadata, mcp_resource};
+use crate::entity::session;
 use crate::fresh_sign_in::{FreshCaller, FreshParts, FreshSignIn, Freshness, freshness};
 use crate::notification_reads::{
     LiveAccountStatus, lock_notification_account_in, person_identities_in,
@@ -41,6 +42,7 @@ use crate::repository::account_person::{AccountPersonRepository, tenant_roles_se
 use crate::repository::session::SessionRepository;
 use crate::token_verifier::{
     AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, PASSKEY_METHOD, TokenVerifier, Verified,
+    is_own_passkey,
 };
 use crate::{
     AccountFeature, AccountStore, AgentSignInTimers, AuthState, Config, Identity, OrgTenant,
@@ -251,12 +253,16 @@ pub(crate) async fn verify_bearer(
         }
         return Ok(verified);
     }
-    Ok(verified.filter(|token| {
-        matches!(
+    Ok(verified.filter(is_cli_or_agent_sign_in))
+}
+
+// A Host's verifier may name any method, so a CLI or agent sign-in also names its tenant.
+fn is_cli_or_agent_sign_in(token: &Verified) -> bool {
+    token.tenant.is_some()
+        && matches!(
             token.method.as_str(),
             AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD
         )
-    }))
 }
 
 // Every answer but `off`, or `passed` with the pass recorded on the session, holds it.
@@ -265,14 +271,20 @@ async fn require_second_step(
     headers: &HeaderMap,
     token: &Verified,
 ) -> Result<()> {
-    if matches!(
-        token.method.as_str(),
-        AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD | PASSKEY_METHOD
-    ) || !access
-        .account_store
-        .capabilities()
-        .features
-        .contains(&AccountFeature::SecondStep)
+    if is_cli_or_agent_sign_in(token)
+        || !access
+            .account_store
+            .capabilities()
+            .features
+            .contains(&AccountFeature::SecondStep)
+    {
+        return Ok(());
+    }
+    // A hosted session always takes the second step, so only the session row can excuse a passkey.
+    if token.method == PASSKEY_METHOD
+        && recorded_session(access.connection, &token.session)
+            .await?
+            .is_some_and(|row| is_own_passkey(&row))
     {
         return Ok(());
     }
@@ -288,15 +300,22 @@ async fn require_second_step(
 }
 
 async fn pass_is_recorded(connection: &DatabaseConnection, session: &str) -> Result<bool> {
+    let row = recorded_session(connection, session).await?;
+    Ok(row.is_some_and(|row| row.second_step_passed_at.is_some()))
+}
+
+async fn recorded_session(
+    connection: &DatabaseConnection,
+    session: &str,
+) -> Result<Option<session::Model>> {
     let Ok(id) = Uuid::parse_str(session) else {
-        return Ok(false);
+        return Ok(None);
     };
-    let row = SessionRepository::builder()
+    Ok(SessionRepository::builder()
         .connection(connection)
         .build()
         .by_id(id)
-        .await?;
-    Ok(row.is_some_and(|row| row.second_step_passed_at.is_some()))
+        .await?)
 }
 
 async fn verify_for_audience(
@@ -718,7 +737,15 @@ impl CallerResolver for SignInResolver {
         caller: &'a Caller,
     ) -> BoxFuture<'a, Result<Option<Caller>>> {
         Box::pin(async move {
-            map_transaction_caller(refresh_caller_in_transaction(transaction, caller).await)
+            let refreshed =
+                map_transaction_caller(refresh_caller_in_transaction(transaction, caller).await)?;
+            // A disconnect takes the sponsor's link, so one that committed first shows here.
+            if refreshed.is_some() {
+                named_agents::refuse_disconnected_agent(transaction, caller)
+                    .await
+                    .map_err(map_receipt_error)?;
+            }
+            Ok(refreshed)
         })
     }
     fn verify_delivery_caller_in_transaction<'a>(

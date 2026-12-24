@@ -70,7 +70,7 @@ pub(crate) fn documents(
         .version(env!("CARGO_PKG_VERSION"))
         .description(Some(
             "An unsupported method on a recognized path returns 405 `validation.method_not_allowed`. An unknown path normally returns 404 `not_found.generic`.\n\n\
-             For the operations in this document, 401 responses send `WWW-Authenticate: Bearer` and 503 responses send `Retry-After`. Write requests accept optional `Idempotency-Key` (a UUIDv7) and `Idempotency-Item` (a decimal index from 0 to 2147483647). Keyed writes with a verified caller claim the key and replay their committed outcome after checking current access. CLI step decisions and polls record their state on the step. Writes without a verified caller check key format alone.",
+             For the operations in this document, 401 responses send `WWW-Authenticate: Bearer` and 503 responses send `Retry-After`. Write requests accept optional `Idempotency-Key` (a UUIDv7) and `Idempotency-Item` (a decimal index from 0 to 2147483647). Keyed writes with a verified caller claim the key and replay their committed outcome after checking current access. CLI step decisions and polls record their state on the step. Writes without a verified caller check key format alone, except `POST /v1/me/sign-in-attempts`, which requires a key and counts a repeated failure report once within one hour.",
         ))
         .build();
     let full = filter_openapi(&document, |path, method, _| {
@@ -245,6 +245,7 @@ fn attach_delivery_schemas(document: &mut OpenApi, routes: &[HostRoute]) {
             let surfaces = core_surfaces(path, method);
             if !surfaces.contains(&"web_api")
                 || surfaces.contains(&"home")
+                || surfaces.contains(&"overview")
                 || surfaces.contains(&"pins")
                 || surfaces.contains(&"previews")
             {
@@ -351,22 +352,8 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/namespaces/{namespace}/search" => &["web_api", "search_by_key", "search_by_name"],
         "/v1/discovery" => &[],
         "/v1/openapi.json" => &["api_reference"],
-        "/v1/me/notification-settings" => &["web_api", "notifications"],
-        "/v1/me/profile" => &["web_api", "profile"],
-        "/v1/me/account" => &["sign_in", "sign_up"],
-        "/v1/me/bot-checks" => &["sign_in", "sign_up", "recovery"],
-        "/v1/me/identities" | "/v1/me/identities/{identity}" => identity_surfaces(path, method),
-        "/v1/me/sessions" if method == "get" => &["web_api", "sign_in_security"],
-        "/v1/me/sessions/{session}" => &["web_api", "sign_in", "sign_in_security"],
-        "/v1/me/sessions"
-        | "/v1/me/sessions/refresh"
-        | "/v1/me/setup-links/by-code"
-        | "/v1/me/setup-links/{link}/confirm-links"
-        | "/v1/me/username/accept" => &["sign_in"],
-        "/v1/me/device-requests/{user_code}" => &["cli_sign_in"],
-        "/v1/me/cli-steps" | "/v1/me/cli-steps/{id}" => &["web_api", "cli_sign_in"],
+        path if path.starts_with("/v1/me/") => me_surfaces(path, method),
         "/v1/namespaces/{namespace}/links/{token}" => &["web_api", "short_links"],
-        "/v1/me/sign-in-requests/authorize" | "/v1/me/sign-in-requests/{request}" => &["oauth"],
         "/v1/namespaces/{namespace}/sign-ins" if method == "post" => &["oauth"],
         "/v1/namespaces/{namespace}/audit-events" => &["web_api", "audit_log"],
         "/v1/namespaces/{namespace}/inbox"
@@ -376,7 +363,32 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/namespaces/{namespace}/since-you-looked"
         | "/v1/namespaces/{namespace}/mark-seen"
         | "/v1/namespaces/{namespace}/spaces/{space}/mark-seen" => &["web_api", "seen_state"],
+        "/v1/namespaces/{namespace}/figures/{figure}" => &["web_api", "figures"],
         path if path.starts_with("/v1/namespaces/{namespace}/home/") => &["web_api", "home"],
+        "/v1/namespaces/{namespace}/spaces/{space}/layout"
+        | "/v1/namespaces/{namespace}/spaces/{space}/layout/restore"
+        | "/v1/namespaces/{namespace}/spaces/{space}/template" => &["web_api", "overview"],
+        _ => &["web_api"],
+    }
+}
+
+fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {
+    match path {
+        "/v1/me/notification-settings" => &["web_api", "notifications"],
+        "/v1/me/profile" => &["web_api", "profile"],
+        "/v1/me/account" => &["sign_in", "sign_up"],
+        "/v1/me/bot-checks" => &["sign_in", "sign_up", "recovery"],
+        "/v1/me/password" => &["recovery"],
+        "/v1/me/identities" | "/v1/me/identities/{identity}" => identity_surfaces(path, method),
+        "/v1/me/sessions" | "/v1/me/sessions/{session}" => session_surfaces(path, method),
+        "/v1/me/sessions/refresh"
+        | "/v1/me/setup-links/by-code"
+        | "/v1/me/setup-links/{link}/confirm-links"
+        | "/v1/me/sign-in-attempts"
+        | "/v1/me/username/accept" => &["sign_in"],
+        "/v1/me/device-requests/{user_code}" => &["cli_sign_in"],
+        "/v1/me/cli-steps" | "/v1/me/cli-steps/{id}" => &["web_api", "cli_sign_in"],
+        "/v1/me/sign-in-requests/authorize" | "/v1/me/sign-in-requests/{request}" => &["oauth"],
         _ => &["web_api"],
     }
 }
@@ -386,6 +398,16 @@ fn identity_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         &["web_api", "sign_in_security", "social_sign_in"]
     } else {
         &["web_api", "sign_in_security"]
+    }
+}
+
+fn session_surfaces(path: &str, method: &str) -> &'static [&'static str] {
+    if path == "/v1/me/sessions/{session}" {
+        &["web_api", "sign_in", "sign_in_security"]
+    } else if method == "get" {
+        &["web_api", "sign_in_security"]
+    } else {
+        &["sign_in"]
     }
 }
 

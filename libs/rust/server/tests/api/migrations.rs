@@ -257,6 +257,46 @@ async fn migration_refusal_preserves_schema_and_typed_reason() {
     }
 }
 
+#[tokio::test]
+async fn migrate_refuses_database_that_holds_earlier_tenancy_migration() {
+    for backend in selected_backends() {
+        let fixture = Fixture::open(backend).await;
+        let database = &fixture.database;
+        migrate(database, OssMigrator, HostMigrations::default())
+            .await
+            .unwrap();
+        let history = "lorebay_migration";
+        let first = versions(database, history).await.pop_first().unwrap();
+        let rename = Query::update()
+            .table(Alias::new(history))
+            .value(Alias::new("version"), "m20261201_01_create_tenancy")
+            .and_where(Expr::col(Alias::new("version")).eq(first))
+            .to_owned();
+        database.execute(&rename).await.unwrap();
+        // Sorts first, so the old name must be looked for before any unknown one.
+        let unknown = Query::insert()
+            .into_table(Alias::new(history))
+            .columns([Alias::new("version"), Alias::new("applied_at")])
+            .values_panic(["m20260101_00_unknown".into(), 0_i64.into()])
+            .to_owned();
+        database.execute(&unknown).await.unwrap();
+        let before = (tables(database).await, versions(database, history).await);
+
+        let error = migrate(database, OssMigrator, HostMigrations::of::<Host>())
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, MigrateError::Failed(error) if error.downcast_ref() == Some(&MigrationRefusal::EarlierSchema)),
+            "{error:#}"
+        );
+        let after = (tables(database).await, versions(database, history).await);
+        assert_eq!(after, before);
+        assert!(!after.0.contains("ref_run"), "host migrations ran");
+        fixture.close().await;
+    }
+}
+
 fn selected_backends() -> Vec<DbBackend> {
     match env::var("LOREBAY_TEST_DATABASE").as_deref() {
         Ok("sqlite") => vec![DbBackend::Sqlite],
@@ -725,7 +765,7 @@ async fn host_table_replacement_refuses_startup_and_preserves_rows_and_history()
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     let database = options.connect_for_migrations().await.unwrap();
     let before = tenant_names(&database).await;
-    assert_eq!(before, vec!["Team", "alice"]);
+    assert_eq!(before, vec!["Our organization", "alice"]);
     let history = versions(&database, "lorebay_migration").await;
     database.close().await.unwrap();
     let mut config = fixture.config.clone();

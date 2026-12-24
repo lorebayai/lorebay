@@ -20,8 +20,8 @@ use super::access::AccessError;
 use super::account::account_scoped_record;
 use super::account_deletion::refuse_deleted_account;
 use super::person_sign_in::{
-    LoginError, PasswordAttemptError, check_password_attempt, issue_tokens, new_refresh_token,
-    token_audiences,
+    LoginError, PasswordAge, PasswordAttemptError, check_password_attempt, holds_passwords,
+    issue_tokens, new_refresh_token, token_audiences,
 };
 use super::primary_key;
 use super::stored::{DAY_MILLIS, stored_time, truncate_hour};
@@ -32,8 +32,9 @@ use crate::entity::{account, session};
 use crate::fresh_sign_in::{FreshProof, bind_challenge};
 use crate::hosted::DeviceHeaders;
 use crate::inbound::{AccountEvent, AccountEventKind, InboundError, append_account_event};
-use crate::rate_limit::{RateLimitError, reset_rate_limit};
+use crate::rate_limit::{RateLimitError, SIGN_IN_PREFIX, reset_rate_limit};
 use crate::repository::account::AccountRepository;
+use crate::repository::account_password::AccountPasswordRepository;
 use crate::repository::device::{DeviceRepository, DeviceUpsert};
 use crate::repository::session::SessionRepository;
 
@@ -176,7 +177,7 @@ pub(crate) async fn create_password_session(
     state: &AuthState,
     input: PasswordSessionInput<'_>,
 ) -> Result<SessionCreated, SessionError> {
-    let (address_key, account_id) =
+    let (address_key, account_id, checked) =
         check_password_attempt(state, input.address, &input.login, &input.password)
             .await
             .map_err(|error| map_attempt_error(state, error))?;
@@ -186,14 +187,13 @@ pub(crate) async fn create_password_session(
         .device_id(input.device_id)
         .client_agent(input.client_agent)
         .build();
-    let outcome = write_session_and_device(
-        state,
-        &transaction,
-        account_id,
-        &device,
-        input.fresh_challenge.as_ref(),
-    )
-    .await
+    let outcome = match require_same_password(state, &transaction, account_id, checked).await {
+        Ok(()) => {
+            let challenge = input.fresh_challenge.as_ref();
+            write_session_and_device(state, &transaction, account_id, &device, challenge).await
+        }
+        Err(error) => Err(error),
+    }
     .map(|created| {
         let record = account_scoped_record(
             WriteOperation::CreateSession,
@@ -208,6 +208,45 @@ pub(crate) async fn create_password_session(
         .await
         .map_err(rate_limit_unavailable)?;
     Ok(created)
+}
+
+/// Clears the failed password sign-ins counted against a client address.
+pub(crate) async fn reset_address_limit(
+    state: &AuthState,
+    address: IpAddr,
+) -> Result<(), SessionError> {
+    let address_key = state.identity.address_limit_key(SIGN_IN_PREFIX, address);
+    reset_rate_limit(state.identity.rate_limits.as_ref(), &address_key)
+        .await
+        .map_err(rate_limit_unavailable)
+}
+
+/// Refuses a sign-in whose password changed since its check: that change's sign-outs missed it.
+/// A login can move to another account, so the account ID must match too.
+async fn require_same_password(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    checked: Option<PasswordAge>,
+) -> Result<(), SessionError> {
+    if !holds_passwords(state) {
+        return Ok(());
+    }
+    // The account lock orders this read after any password change.
+    AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_no_key_update(account_id)
+        .await?;
+    let set_at = AccountPasswordRepository::builder()
+        .connection(transaction)
+        .build()
+        .set_at(account_id)
+        .await?;
+    if checked != Some((account_id, set_at)) {
+        return Err(SessionError::Failed);
+    }
+    Ok(())
 }
 
 fn map_attempt_error(state: &AuthState, error: PasswordAttemptError) -> SessionError {
@@ -303,6 +342,9 @@ async fn insert_password_session(
             qualifying_method: Set(Some("password".to_owned())),
             fresh_challenge: Set(fresh_challenge),
             refresh_token_hash: Set(Some(sha256_hex(created.refresh_token.expose()))),
+            recovery_hash: Set(None),
+            recovery_expires_at: Set(None),
+            recovery_key: Set(None),
         })
         .await?;
     Ok(())
@@ -372,7 +414,7 @@ pub(crate) fn retry_at(clock: &dyn Clock, retry_after: Duration) -> anyhow::Resu
     ))
 }
 
-fn rate_limit_error(state: &AuthState, error: RateLimitError) -> SessionError {
+pub(super) fn rate_limit_error(state: &AuthState, error: RateLimitError) -> SessionError {
     match error {
         RateLimitError::Exceeded { retry_after } => {
             match retry_at(state.clock.as_ref(), retry_after) {
@@ -389,7 +431,7 @@ fn rate_limit_error(state: &AuthState, error: RateLimitError) -> SessionError {
     }
 }
 
-fn rate_limit_unavailable(error: RateLimitError) -> SessionError {
+pub(super) fn rate_limit_unavailable(error: RateLimitError) -> SessionError {
     match error {
         RateLimitError::Unavailable(error) => {
             SessionError::Internal(error.context("sign-in rate limiter is unavailable"))

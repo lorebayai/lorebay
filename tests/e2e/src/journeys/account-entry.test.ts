@@ -13,6 +13,7 @@ import {
   SetupLinkPage,
   SignUpPage,
 } from "../pages/account-entry";
+import { expectGenericPage } from "../pages/notices";
 import { SignInPage } from "../pages/sign-in";
 
 test("web/account/accounts: Sign up only where this server lets people in", async ({
@@ -29,7 +30,9 @@ test("web/account/accounts: Sign up only where this server lets people in", asyn
   if (signUpOffered(discovery)) {
     await test.step("the sign-in page links to Sign up, which offers account creation", async () => {
       await signInPage.openSignUp();
-      await signUpPage.expectOffered();
+      await signUpPage.expectOffered(
+        discovery.capabilities.flow_modes.sign_up === "hosted",
+      );
     });
   } else {
     await test.step("the sign-in page offers no Sign up, and its address takes no sign-up", async () => {
@@ -59,11 +62,12 @@ test("web/account/accounts: Ask for a password reset only where the account stor
     return;
   }
   if (!test.needs("account.recovery")) {
-    // TODO(#675): expect no "Forgot your password?" link and no form at its address.
-    await test.step("a reset request where the account store offers none sends no link", async () => {
+    await test.step("the sign-in page offers no Forgot your password?, and its address is unknown", async () => {
+      await signInPage.open();
+      await signInPage.expectShown();
+      await signInPage.expectNoRecovery();
       await recovery.open();
-      await recovery.request(email);
-      await recovery.expectRefused();
+      await expectGenericPage(page);
     });
     return;
   }
@@ -71,11 +75,10 @@ test("web/account/accounts: Ask for a password reset only where the account stor
     await signInPage.open();
     await signInPage.openRecovery();
   });
-  if (discovery.capabilities.flow_modes.recovery === "hosted") {
-    await test.step("Forgot password hands off to the platform", async () => {
-      await recovery.expectHandOff();
-    });
-  } else if (needsAll("flow_modes.recovery.run", "notifier_channels.email")) {
+  if (
+    discovery.capabilities.flow_modes.recovery === "hosted" ||
+    needsAll("flow_modes.recovery.run", "notifier_channels.email")
+  ) {
     await test.step("a reset request for an unknown address shows the receipt", async () => {
       await recovery.request(email);
       await recovery.expectReceipt();
@@ -96,10 +99,16 @@ test("web/account/accounts: Act on an emailed link only after Confirm", async ({
     return;
   const web = discovery.bases.web;
   const link = new EmailLinkPage(page, web);
+  const hosted = discovery.capabilities.flow_modes.sign_up === "hosted";
 
   await test.step("an emailed link's page asks to Confirm and drops the code from the address", async () => {
-    await link.open("sign_up", randomUUID());
+    await link.open(
+      "sign_up",
+      randomUUID(),
+      hosted ? "nobody@example.com" : undefined,
+    );
     await link.expectConfirm();
+    if (hosted) await link.nameAccount("Elena Ortiz", randomUUID());
   });
 
   await test.step("confirming an unknown code is refused and signs no one in", async () => {

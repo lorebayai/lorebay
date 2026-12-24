@@ -1,9 +1,9 @@
 # Native deployment
 
 Install one Lorebay server on x86_64 Debian 12 or Ubuntu 26.04 with systemd as
-PID 1. nginx serves HTTPS and caller limits; `lorebayd` and `lorebay-web`
-listen on loopback. Dedicated trusted-user hosts only: any local process can
-reach `lorebayd` on loopback without nginx's per-caller limits.
+PID 1. nginx serves HTTPS and caller limits; `lorebayd` and `lorebay-web`, where
+people approve what agents ask, listen on loopback. Dedicated trusted-user hosts
+only: any local process can reach `lorebayd` there without nginx's caller limits.
 
 ## Usage
 
@@ -90,7 +90,7 @@ over SSH. Origin changes invalidate tokens; restore HTTPS and restart both.
 
 Paths must be absolute (`[A-Za-z0-9_./-]`). Required: `--domain` (lowercase
 DNS), `--users`, `--certificate`, `--key`, `--data`, `--admin` (Server admin);
-`--org-slug`/`--org-name` default to `team`/`Team`. Loopback ports 8080–8083
+`--org-slug`/`--org-name` default to `team`/`Our organization`. Loopback ports 8080–8083
 must be free; select `--version` explicitly. `/etc/lorebay/lorebayd.json`
 (`root:lorebay`, 0640) and `/etc/lorebay/web.env` (`root:root`, 0600) hold
 addresses and keys (`previews.grant_key`). nginx forwards IPs (trust 127.0.0.1)

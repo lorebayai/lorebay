@@ -1,3 +1,4 @@
+import type { Translate } from "../../../messages";
 import type { WidgetGridItem } from "./layout";
 
 export interface WidgetGridLabels {
@@ -32,55 +33,70 @@ export interface WidgetGridLabels {
   sizeOf: (widget: string) => string;
   sizes: Record<WidgetGridItem["size"], string>;
   allSpaces: string;
+  /** A filter that names only spaces the reader can't choose here. */
+  otherSpaces: string;
   spacesFor: (widget: string) => string;
   remove: (widget: string) => string;
 }
 
 export function widgetGridLabels(
+  t: Translate,
   context: "home" | "overview",
-  spaceName = "this space",
+  spaceName?: string,
 ): WidgetGridLabels {
-  const board = context === "home" ? "Home" : "the Overview";
   return {
-    title: context === "home" ? "Home" : "Overview",
-    edit: "Edit layout",
-    editing: context === "home" ? "Editing your Home" : "Editing the Overview",
-    editHint: "Drag a handle, or press Space on it and use the arrow keys.",
-    addWidget: "Add widget",
-    gallery: "Add a widget",
-    resetToTemplate: "Reset to template",
-    resetTitle: (template) => `Reset ${board} to ${template}?`,
+    title: t("ui.patterns.widgetGrid.title", { context }),
+    edit: t("ui.patterns.widgetGrid.edit"),
+    editing: t("ui.patterns.widgetGrid.editing", { context }),
+    editHint: t("ui.patterns.widgetGrid.editHint"),
+    addWidget: t("ui.patterns.widgetGrid.addWidget"),
+    gallery: t("ui.patterns.widgetGrid.gallery"),
+    resetToTemplate: t("ui.patterns.widgetGrid.resetToTemplate"),
+    resetTitle: (template) =>
+      t("ui.patterns.widgetGrid.resetTitle", { context, template }),
     resetDescription: (changes) =>
-      `Your ${String(changes)} ${changes === 1 ? "change goes" : "changes go"} away.`,
-    reset: "Reset",
-    cancel: "Cancel",
-    save: "Save",
-    saveMine: "Save mine",
-    saveFailed: "Couldn’t save the layout. Try again.",
-    savedForEveryone: `Saved for everyone in ${spaceName}`,
+      t("ui.patterns.widgetGrid.resetDescription", { changes }),
+    reset: t("ui.patterns.widgetGrid.reset"),
+    cancel: t("ui.patterns.widgetGrid.cancel"),
+    save: t("ui.patterns.widgetGrid.save"),
+    saveMine: t("ui.patterns.widgetGrid.saveMine"),
+    saveFailed: t("ui.patterns.widgetGrid.saveFailed"),
+    savedForEveryone:
+      spaceName === undefined
+        ? t("ui.patterns.widgetGrid.savedForEveryoneHere")
+        : t("ui.patterns.widgetGrid.savedForEveryone", { space: spaceName }),
     showingLatest: (author) =>
-      `Showing ${author.split(" ")[0] ?? author}’s layout. Yours wasn’t saved.`,
-    added: (widget) => `Added ${widget} to ${board}`,
+      t("ui.patterns.widgetGrid.showingLatest", {
+        name: author.split(" ")[0] ?? author,
+      }),
+    added: (widget) => t("ui.patterns.widgetGrid.added", { context, widget }),
     removed: (widget, editing) =>
-      editing ? `Removed ${widget}` : `Removed ${widget} from ${board}`,
-    undo: "Undo",
-    removeFromBoard: `Remove from ${board}`,
-    newWidget: "New",
-    phonePreview: "On your phone",
-    room: (size) => `Room for an ${size} widget`,
-    move: (widget) => `Move ${widget}`,
-    moveUp: (widget) => `Move ${widget} up`,
-    moveDown: (widget) => `Move ${widget} down`,
+      editing
+        ? t("ui.patterns.widgetGrid.removed", { widget })
+        : t("ui.patterns.widgetGrid.removedFrom", { context, widget }),
+    undo: t("ui.patterns.widgetGrid.undo"),
+    removeFromBoard: t("ui.patterns.widgetGrid.removeFromBoard", { context }),
+    newWidget: t("ui.patterns.widgetGrid.newWidget"),
+    phonePreview: t("ui.patterns.widgetGrid.phonePreview"),
+    room: (size) => t("ui.patterns.widgetGrid.room", { size }),
+    move: (widget) => t("ui.patterns.widgetGrid.move", { widget }),
+    moveUp: (widget) => t("ui.patterns.widgetGrid.moveUp", { widget }),
+    moveDown: (widget) => t("ui.patterns.widgetGrid.moveDown", { widget }),
     movedTo: (widget, position, count) =>
-      `Moved ${widget} to position ${String(position)} of ${String(count)}.`,
-    sizeOf: (widget) => `Size of ${widget}`,
+      t("ui.patterns.widgetGrid.movedTo", {
+        widget,
+        position: String(position),
+        count: String(count),
+      }),
+    sizeOf: (widget) => t("ui.patterns.widgetGrid.sizeOf", { widget }),
     sizes: {
-      S: "S, a third of a row",
-      M: "M, two thirds of a row",
-      L: "L, a full row",
+      S: t("ui.patterns.widgetGrid.sizeSmall"),
+      M: t("ui.patterns.widgetGrid.sizeMedium"),
+      L: t("ui.patterns.widgetGrid.sizeLarge"),
     },
-    allSpaces: "All spaces",
-    spacesFor: (widget) => `Spaces for ${widget}`,
-    remove: (widget) => `Remove ${widget}`,
+    allSpaces: t("ui.patterns.widgetGrid.allSpaces"),
+    otherSpaces: t("ui.patterns.widgetGrid.otherSpaces"),
+    spacesFor: (widget) => t("ui.patterns.widgetGrid.spacesFor", { widget }),
+    remove: (widget) => t("ui.patterns.widgetGrid.remove", { widget }),
   };
 }

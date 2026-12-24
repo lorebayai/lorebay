@@ -20,6 +20,12 @@ use crate::{Allowance, CallContext, CallOperation, CallTarget};
 
 const EVENT_LIMIT: u64 = 500;
 const TOMBSTONE_LIMIT: u64 = 500;
+const OUTSIDE_OUTLINE: [&str; 4] = [
+    "request.opened",
+    "request.reminder_due",
+    "file.store_ended",
+    "file.bytes_freed",
+];
 
 #[derive(Default, PartialEq)]
 pub(super) struct Changes {
@@ -150,10 +156,7 @@ impl Changes {
         let count_reader = request_count_reader(read, &events);
         events.retain(|event| {
             event.refs.space_id == Some(read.task.space_id)
-                && !matches!(
-                    event.kind.as_str(),
-                    "request.reminder_due" | "file.store_ended" | "file.bytes_freed"
-                )
+                && !OUTSIDE_OUTLINE.contains(&event.kind.as_str())
         });
         let requests = request_tasks(read, &events).await?;
         let mut changes = Self::default();
@@ -331,8 +334,10 @@ fn resets_context(read: &OutlineRead<'_>, event: &Event) -> bool {
 fn request_count_reader(read: &OutlineRead<'_>, events: &[Event]) -> Option<Uuid> {
     if read.caller.is_agent()
         || !events.iter().any(|event| {
-            event.kind != "request.reminder_due"
-                && (event.kind.starts_with("request.") || request_id(event).is_some())
+            !matches!(
+                event.kind.as_str(),
+                "request.opened" | "request.reminder_due"
+            ) && (event.kind.starts_with("request.") || request_id(event).is_some())
         })
     {
         return None;
@@ -410,6 +415,7 @@ impl Guard {
             space: None,
             person_add: None,
             new_agent: false,
+            host_kind: None,
         });
         let allowed = read
             .state

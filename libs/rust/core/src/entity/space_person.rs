@@ -44,12 +44,16 @@ pub enum Relation {
     SpaceAgentFile,
     #[sea_orm(has_many = "super::space_agent_file_version::Entity")]
     SpaceAgentFileVersion,
+    #[sea_orm(has_many = "super::space_goal_finding::Entity")]
+    SpaceGoalFinding,
     #[sea_orm(has_many = "super::space_goal_pursuit::Entity")]
     SpaceGoalPursuit,
     #[sea_orm(has_many = "super::space_goal_term_check::Entity")]
     SpaceGoalTermCheck,
     #[sea_orm(has_many = "super::space_goal_terms::Entity")]
     SpaceGoalTerms,
+    #[sea_orm(has_many = "super::space_knowledge_proposal_revision::Entity")]
+    SpaceKnowledgeProposalRevision,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
     SpaceKnowledgeVersion,
     #[sea_orm(has_many = "super::space_personal_context_proposal::Entity")]
@@ -102,6 +106,12 @@ impl Related<super::space_agent_file_version::Entity> for Entity {
     }
 }
 
+impl Related<super::space_goal_finding::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalFinding.def()
+    }
+}
+
 impl Related<super::space_goal_pursuit::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalPursuit.def()
@@ -117,6 +127,12 @@ impl Related<super::space_goal_term_check::Entity> for Entity {
 impl Related<super::space_goal_terms::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalTerms.def()
+    }
+}
+
+impl Related<super::space_knowledge_proposal_revision::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceKnowledgeProposalRevision.def()
     }
 }
 
@@ -159,6 +175,19 @@ impl Related<super::space_task_verified_outcome::Entity> for Entity {
 impl Related<super::space_tenant::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTenant.def()
+    }
+}
+
+impl Related<super::space_knowledge_proposal::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::space_knowledge_proposal_revision::Relation::SpaceKnowledgeProposal.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(
+            super::space_knowledge_proposal_revision::Relation::SpacePerson
+                .def()
+                .rev(),
+        )
     }
 }
 

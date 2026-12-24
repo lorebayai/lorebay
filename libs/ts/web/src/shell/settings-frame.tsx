@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { IconButton } from "@lorebay/ui/icon-button";
 import {
   SettingsLayout,
@@ -47,6 +48,7 @@ import {
   routeIsVisible,
 } from "./route-navigation";
 import { FrameContext } from "./frame-context";
+import { FrameOfflineNotice } from "./frame-offline-notice";
 import styles from "./settings-frame.module.css";
 
 export type SettingsFrameData = Omit<
@@ -169,6 +171,7 @@ export function SettingsFrame({
   children,
   ...frame
 }: SettingsFrameProps) {
+  const t = useTranslations();
   const webBase = useContext(FrameWebBase);
   const controller = useContext(FrameContext);
   const frameRoot = useRef<HTMLDivElement>(null);
@@ -251,8 +254,7 @@ export function SettingsFrame({
         kind: "namespace",
         name: namespace.name,
         initial: namespace.initial,
-        caption:
-          activeNamespace?.kind === "personal" ? "Personal namespace" : "Org",
+        caption: "Org",
       }
     : { kind: "person", name: viewer.name, initial: viewer.initial };
 
@@ -350,7 +352,9 @@ export function SettingsFrame({
 
   const indexSections: SettingsIndexSection[] = visibleNamespace.flatMap(
     ({ id, route }) => {
-      const section = namespaceSettingsSections.find((core) => core.id === id);
+      const section = namespaceSettingsSections(t).find(
+        (core) => core.id === id,
+      );
       const href =
         activeNamespace &&
         basedRouteHref(webBase, route, { namespace: activeNamespace.slug });
@@ -441,17 +445,20 @@ export function SettingsFrame({
                   }
                 >
                   {inlineIndex ? (
-                    <SettingsOrganizationIndex
-                      label={namespaceSettingsLabel}
-                      current={screen}
-                      sections={indexSections}
-                      requests={
-                        personal.inbox
-                          ? { href: personal.inbox, count: counts.waiting }
-                          : undefined
-                      }
-                      onFollow={follow}
-                    />
+                    <>
+                      <FrameOfflineNotice />
+                      <SettingsOrganizationIndex
+                        label={namespaceSettingsLabel}
+                        current={screen}
+                        sections={indexSections}
+                        requests={
+                          personal.inbox
+                            ? { href: personal.inbox, count: counts.waiting }
+                            : undefined
+                        }
+                        onFollow={follow}
+                      />
+                    </>
                   ) : (
                     page
                   )}
@@ -498,6 +505,7 @@ export function SettingsFrame({
                       ? { notifications: phoneNotificationsSummary }
                       : undefined
                   }
+                  helpEmail={frame.helpEmail}
                   onNavigate={follow}
                   onHelp={() => {
                     skipMeFocus.current = true;

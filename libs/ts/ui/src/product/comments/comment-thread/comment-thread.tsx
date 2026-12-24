@@ -65,6 +65,7 @@ import {
   type CommentComposerMember,
 } from "../comment-composer/mentions";
 import styles from "./comment-thread.module.css";
+import { isolateValues } from "../../../primitives/ltr-value";
 
 export interface CommentAuthor {
   id: string;
@@ -170,7 +171,7 @@ function commentProse(text: string) {
         {part}
       </InlineOverflow>
     ) : (
-      part
+      isolateValues(part, String(index))
     ),
   );
 }
@@ -191,13 +192,14 @@ function CommentText({
             comment.mentions,
             styles.mentionPill,
             commentProse,
+            "bdi",
           )
         : mentions
           ? text.split(mentions).map((part, index) =>
               index % 2 === 1 ? (
-                <span className={styles.mention} key={index}>
+                <bdi className={styles.mention} key={index}>
                   {part}
-                </span>
+                </bdi>
               ) : (
                 <Fragment key={index}>{commentProse(part)}</Fragment>
               ),
@@ -501,7 +503,9 @@ function CommentItem({
                 {comment.age}
               </time>
             ) : (
-              <span className={styles.age}>{comment.age}</span>
+              <span className={styles.age}>
+                <bdi>{comment.age}</bdi>
+              </span>
             )}
             {comment.versionLabel && (
               <span className={styles.edited}>{comment.versionLabel}</span>

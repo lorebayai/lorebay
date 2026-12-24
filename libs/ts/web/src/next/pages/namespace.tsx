@@ -1,6 +1,6 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 
 import { getNamespacePersonRequest } from "../../api/requests";
@@ -21,8 +21,10 @@ import { readNamespaceNavigation } from "../../server/namespace-navigation";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
+import { inboxAddress } from "./notice-namespace";
 import { NamespaceClient, NamespaceLoading } from "./namespace-client";
 import {
   directorySpace,
@@ -114,16 +116,18 @@ async function readNamespacePage(requestQuery: string | undefined) {
     gate("namespace"),
     readReleasedSurfaces(),
   ]);
-  const requestRef =
-    requestQuery && isReleased("focused_view", released)
-      ? requestQuery
-      : undefined;
+  // A request without a space has this page alone, with or without the focused view.
+  const requestRef = requestQuery || undefined;
   if (access.kind === "notice" && !requestRef)
     return { kind: "notice" } as const;
   const namespace = await pageNamespace();
   const personalOff =
     namespace.kind === "personal" && !isReleased("personal_spaces", released);
-  if (personalOff && !requestRef) return { kind: "notice" } as const;
+  if (personalOff && !requestRef) {
+    if (!isReleased("inbox", released)) return { kind: "notice" } as const;
+    const { href } = inboxAddress(namespace.slug);
+    return { kind: "redirect", href } as const;
+  }
   let focusedRequest: FocusedRequestModel | undefined;
   if (requestRef) {
     if (
@@ -170,8 +174,10 @@ async function readNamespacePage(requestQuery: string | undefined) {
       }
       notFound();
     }
-    focusedRequest = projectFocusedRequest(focusedRaw, {
+    const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
+    focusedRequest = projectFocusedRequest(t, focusedRaw, {
       webBase: host.bases.web,
+      locale,
       now: Date.now(),
       timeZone,
       namespace: namespace.slug,
@@ -187,7 +193,7 @@ async function readNamespacePage(requestQuery: string | undefined) {
   } as const;
 }
 
-export default async function NamespacePage({
+async function NamespacePage({
   searchParams,
 }: {
   searchParams: Promise<Search>;
@@ -243,3 +249,8 @@ export default async function NamespacePage({
     </>
   );
 }
+
+export default withAreas(
+  ["agents", "files", "goals", "home", "requests", "spaces"],
+  NamespacePage,
+);

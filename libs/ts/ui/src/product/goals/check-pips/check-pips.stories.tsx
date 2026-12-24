@@ -1,3 +1,4 @@
+import { englishTranslator } from "../../story-data/translator";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Target } from "lucide-react";
 import { Card } from "../../../primitives/card";
@@ -141,7 +142,7 @@ export const EveryState: Story = {
       {samples.map(({ check, explanation }) => (
         <div className={styles.state} key={check.state}>
           <CheckPip state={check.state} aria-hidden="true" />
-          <strong>{checkPipWords(check)}</strong>
+          <strong>{checkPipWords(englishTranslator, check)}</strong>
           <span>{explanation}</span>
         </div>
       ))}

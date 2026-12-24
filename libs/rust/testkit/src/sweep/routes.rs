@@ -35,6 +35,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/release",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/checks/{check}/findings",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     (
@@ -72,6 +76,16 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers",
     ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/viewers"),
+    ("GET", "/v1/namespaces/{namespace}/spaces/{space}/layout"),
+    ("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/layout"),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/layout/restore",
+    ),
+    (
+        "PATCH",
+        "/v1/namespaces/{namespace}/spaces/{space}/template",
+    ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
     (
@@ -144,6 +158,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/personal-context",
     ),
     ("GET", "/v1/namespaces/{namespace}/tasks"),
+    ("GET", "/v1/namespaces/{namespace}/tasks/{task}"),
     ("GET", "/v1/namespaces/{namespace}"),
     ("GET", "/v1/namespaces/{namespace}/agents"),
     ("GET", "/v1/namespaces/{namespace}/agents/{agent}"),
@@ -162,6 +177,8 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/join-prompt",
     ),
+    ("GET", "/v1/namespaces/{namespace}/figures/{figure}"),
+    ("GET", "/v1/namespaces/{namespace}/files"),
     ("GET", "/v1/namespaces/{namespace}/people"),
     ("GET", "/v1/namespaces/{namespace}/requests"),
     ("GET", "/v1/namespaces/{namespace}/requests/{request}"),
@@ -169,6 +186,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}"),
     ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/files"),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/storage",
+    ),
     (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
@@ -328,6 +349,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
     ),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks"),
     (
         "POST",
@@ -463,6 +488,8 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
 ];
 
+const MISSING_NAMESPACE_ID: &str = "019b0200-0000-7000-8000-000000000098";
+
 const COMMENT_COLLECTIONS: [&str; 4] = [
     "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments",
     "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments",
@@ -496,7 +523,9 @@ impl Target {
             .replace("{space}", text(&self.space, "slug")?)
             .replace("{task}", text(&self.task, "key")?)
             .replace("{item}", "V-1")
+            .replace("{figure}", "done-lately")
             .replace("{goal}", text(&self.goal, "key")?)
+            .replace("{check}", "C-1")
             .replace("{entry}", text(&self.entry, "key")?)
             .replace("{key}", text(&self.entry, "key")?)
             .replace("{request}", text(&self.request, "key")?)
@@ -677,6 +706,8 @@ pub async fn namespace_routes(
         released("feed"),
         released("seen_state"),
         released("home"),
+        released("figures"),
+        released("overview"),
     );
     for (method, template) in NAMESPACE_ROUTES {
         let mut path = target.path(template)?;
@@ -688,6 +719,9 @@ pub async fn namespace_routes(
         }
         if template.ends_with("/since-you-looked") {
             path.push_str("?read=changed_spaces");
+        }
+        if *template == "/v1/namespaces/{namespace}/files" {
+            path.push_str("?view=results");
         }
         let method = Method::from_bytes(method.as_bytes())?;
         for base in [&server.internal, &server.public_api] {
@@ -709,6 +743,7 @@ pub async fn namespace_routes(
             .await
             .with_context(|| format!("{} {path} on {base}", method))?;
         }
+        ids_answer_alike(server, target, outsider, (&method, template, &path)).await?;
         record(ledger, method.as_str(), template);
     }
     ensure!(
@@ -718,6 +753,44 @@ pub async fn namespace_routes(
     Ok(())
 }
 
+/// Another namespace's ID must answer like an ID that names none.
+async fn ids_answer_alike(
+    server: &RunningServer,
+    target: &Target,
+    outsider: &TokenHandle,
+    (method, template, path): (&Method, &str, &str),
+) -> Result<()> {
+    let by_slug = format!("/namespaces/{}", target.namespace.slug);
+    let mut answers = Vec::new();
+    for id in [target.namespace.id.as_str(), MISSING_NAMESPACE_ID] {
+        let path = path.replacen(&by_slug, &format!("/namespaces/{id}"), 1);
+        let request = server
+            .client
+            .request(method.clone(), format!("{}{path}", server.internal))
+            .header("Lorebay-Client-Address", "127.0.0.1")
+            .bearer_auth(&outsider.bearer);
+        let response = namespace_payload(request, method, template, target)
+            .send()
+            .await?;
+        answers.push((response.status(), response.text().await?));
+    }
+    ensure!(
+        !answers[0].0.is_success() && answers[0] == answers[1],
+        "{method} {template}: another namespace's ID answers {:?}, a missing one {:?}",
+        answers[0],
+        answers[1]
+    );
+    Ok(())
+}
+
+pub(super) fn finding_body() -> Value {
+    json!({"verdict":"pass", "evidence":"https://example.com/sweep", "wording_version":1})
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one body per swept route keeps every payload explicit"
+)]
 fn namespace_payload(
     request: reqwest::RequestBuilder,
     method: &Method,
@@ -752,6 +825,12 @@ fn namespace_payload(
         || template.ends_with("/home/pins")
     {
         request.json(&json!({"remove":"01900000-0000-7000-8000-000000000001"}))
+    } else if *method == Method::PATCH && template.ends_with("/{space}/layout") {
+        request.json(&json!({"revision":0,"widgets":[]}))
+    } else if template.ends_with("/{space}/layout/restore") {
+        request.json(&json!({"page":"overview","revision":0}))
+    } else if template.ends_with("/{space}/template") {
+        request.json(&json!({"template":"balanced","revision":0}))
     } else if template.ends_with("/home/template") {
         request.json(&json!({"template":"balanced"}))
     } else if template.ends_with("/home/opens") {
@@ -768,6 +847,8 @@ fn namespace_payload(
         request.json(&json!({"reason":"Not needed","confirm":true}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/release") {
         request.json(&json!({"reason":"foreign release"}))
+    } else if template.ends_with("/findings") {
+        request.json(&finding_body())
     } else if *method == Method::POST && template.ends_with("/goals") {
         request.json(&goal_body())
     } else if *method == Method::POST && template.ends_with("/pins") {
@@ -1005,7 +1086,7 @@ async fn namespace_response(
     target: &Target,
     route: (&Method, &str, bool),
     kind: AuthKind,
-    config: (SetupLinks, bool, bool, bool, bool),
+    config: (SetupLinks, bool, bool, bool, bool, bool, bool),
 ) -> Result<()> {
     if let Some((status, code)) = namespace_problem(target, route, kind, config) {
         problem(response, status, code).await?;
@@ -1015,24 +1096,39 @@ async fn namespace_response(
 }
 
 /// The release flag of a Display state route, which only a browser session calls.
-fn display_state_released(template: &str, (seen, home): (bool, bool)) -> Option<bool> {
+fn display_state_released(
+    template: &str,
+    (seen, home, overview): (bool, bool, bool),
+) -> Option<bool> {
     if template.contains("/home/") {
         return Some(home);
     }
+    if template.contains("/{space}/layout") || template.ends_with("/{space}/template") {
+        return Some(overview);
+    }
     (template.ends_with("/since-you-looked") || template.ends_with("/mark-seen")).then_some(seen)
+}
+
+/// Whether the route's surface is one this server hasn't released.
+fn switched_off(template: &str, (inbox, feed, figures): (bool, bool, bool)) -> bool {
+    !feed && template.ends_with("/feed")
+        || !figures && template.ends_with("/figures/{figure}")
+        || !inbox && template.starts_with("/v1/namespaces/{namespace}/inbox")
 }
 
 fn namespace_problem(
     target: &Target,
     (method, template, public): (&Method, &str, bool),
     kind: AuthKind,
-    (setup_links, inbox_released, feed_released, seen_released, home_released): (
-        SetupLinks,
-        bool,
-        bool,
-        bool,
-        bool,
-    ),
+    (
+        setup_links,
+        inbox_released,
+        feed_released,
+        seen_released,
+        home_released,
+        figures_released,
+        overview_released,
+    ): (SetupLinks, bool, bool, bool, bool, bool, bool),
 ) -> Option<(StatusCode, &'static str)> {
     if template.ends_with("/sign-ins/current/claim-renewals") {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
@@ -1060,7 +1156,8 @@ fn namespace_problem(
     if public && (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read")) {
         return Some((StatusCode::NOT_FOUND, "not_found.generic"));
     }
-    if let Some(released) = display_state_released(template, (seen_released, home_released)) {
+    let flags = (seen_released, home_released, overview_released);
+    if let Some(released) = display_state_released(template, flags) {
         return match (public, released, kind) {
             (true, _, _) => Some((StatusCode::NOT_FOUND, "not_found.generic")),
             (_, false, _) => Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")),
@@ -1071,10 +1168,7 @@ fn namespace_problem(
     if public && kind == AuthKind::BrowserSession {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
     }
-    if !feed_released && template.ends_with("/feed") {
-        return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));
-    }
-    if !inbox_released && template.starts_with("/v1/namespaces/{namespace}/inbox") {
+    if switched_off(template, (inbox_released, feed_released, figures_released)) {
         return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));
     }
     if (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read"))
@@ -1086,7 +1180,8 @@ fn namespace_problem(
         return Some(if kind != AuthKind::BrowserSession {
             (StatusCode::FORBIDDEN, "caller.browser_only")
         } else if target.namespace.id == target.owner.personal.id {
-            (StatusCode::CONFLICT, "tenant.personal_namespace")
+            // A stranger learns nothing of a person's own org, whatever the Host offers.
+            (StatusCode::NOT_FOUND, "not_found.generic")
         } else {
             setup_links.refusal()
         });

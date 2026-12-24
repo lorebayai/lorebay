@@ -166,6 +166,33 @@ export const listSpaceFiles = endpoint({
   caller: "web_session",
 });
 
+export const getFileStorage = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/storage",
+  input: scope,
+  answer: z.object({
+    space_id: z.string(),
+    current: z.number().int().nonnegative(),
+    older: z.number().int().nonnegative(),
+    evidence: z.number().int().nonnegative(),
+    total: z.number().int().nonnegative(),
+    limits: z
+      .array(
+        z.object({
+          kind: z.string(),
+          used: z.number().int().nonnegative(),
+          included: z.number().int().nonnegative(),
+          stop: z.number().int().nonnegative(),
+          set_by: z.string(),
+        }),
+      )
+      .readonly()
+      .optional(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
 export const getSpaceFile = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
@@ -175,5 +202,36 @@ export const getSpaceFile = endpoint({
   }),
   answer: fileDetailSchema,
   surface: "web_api",
+  caller: "web_session",
+});
+
+const latestResultSchema = z.object({
+  space: spaceIdentitySchema,
+  task: fileTaskSchema,
+  version: z.number().int().positive(),
+  delivered_at: z.string(),
+  review: z.string(),
+  to_review: z.boolean(),
+  waits_on_you: z.boolean(),
+  agent: z.object({ id: z.string(), name: z.string() }),
+  files: z.array(spaceFileSummarySchema).readonly(),
+});
+
+export type LatestResultAnswer = z.output<typeof latestResultSchema>;
+
+export const listNamespaceResults = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/files",
+  input: z.object({
+    namespace: z.string(),
+    view: z.literal("results"),
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(latestResultSchema).readonly(),
+    next_cursor: z.string().nullable(),
+  }),
+  surface: "files_page",
   caller: "web_session",
 });

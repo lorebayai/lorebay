@@ -6,6 +6,7 @@ import {
   challengeDelivery,
   documentBotCheck,
   entryMethods,
+  recoveryOffered,
   releasedEntryAddress,
   signUpDrawn,
 } from "../auth/account-entry";
@@ -16,11 +17,12 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { SignInClient } from "./sign-in-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default withAuthPageRetry(async function SignInPage() {
+const Page = withAuthPageRetry(async function SignInPage() {
   const access = await gate("sign_in");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { url } = await authRequest();
@@ -46,7 +48,13 @@ export default withAuthPageRetry(async function SignInPage() {
           ? releasedEntryAddress("sign_up", released, next)
           : undefined
       }
-      recoveryHref={releasedEntryAddress("forgot_password", released, next)}
+      recoveryHref={
+        recoveryOffered(discovery)
+          ? releasedEntryAddress("forgot_password", released, next)
+          : undefined
+      }
     />
   );
 });
+
+export default withAreas(["account"], Page);

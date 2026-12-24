@@ -72,6 +72,9 @@
   scrollbar-width: thin;
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .optionLabel {
@@ -137,6 +140,40 @@
 .choice[data-disabled] {
   color: var(--color-on-surface-muted);
   cursor: default;
+}
+
+.detail {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  unicode-bidi: isolate;
+}
+
+/* In the popup, the note lines up with the options' own inset. */
+.status {
+  padding-inline: var(--space-xs);
+}
+
+.note {
+  display: block;
+  padding-block: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.note[data-loading] {
+  animation: reveal-loading var(--duration-loading-delay) step-end both;
+}
+
+@keyframes reveal-loading {
+  from {
+    visibility: hidden;
+  }
+}
+
+.retry {
+  justify-self: start;
 }
 
 .count {

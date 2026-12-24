@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::commands::api_path;
 use crate::constants::{
     AGENT_SHELL_ENV, AGENT_SHELLS_DIR, CALLER_PERSON_ONLY, CLAUDE_SESSION_ENV, CLI_LOGIN_REQUIRED,
-    CODEX_SESSION_ENV, HOME_FOLDER, NAMESPACES,
+    CODEX_SESSION_ENV, HOME_FOLDER, NAMESPACES, WEB_SURFACE,
 };
 use crate::credentials::{Bases, Credential, Session, SignIn, Store};
 use crate::error::{Failure, Result};
@@ -232,15 +232,16 @@ pub(crate) async fn refuse_person_only(
     store: &Store,
     agent: &AgentShell,
     command: &str,
+    web_page: Option<&str>,
 ) -> Result<Outcome> {
-    let names = read_names(store, agent).await?;
-    Err(Failure::local(
-        CALLER_PERSON_ONLY,
-        format!(
-            "lorebay {command} runs only as a person. Ask {} to run it from their own CLI sign-in.",
-            names.sponsor_name
-        ),
-    ))
+    let mut detail = format!("lorebay {command} runs only as a person.");
+    let web = agent.bases.web.trim_end_matches('/');
+    let served = !web.is_empty() && agent.surfaces.iter().any(|name| name == WEB_SURFACE);
+    if let Some(page) = web_page.filter(|_| served) {
+        let name = read_names(store, agent).await?.sponsor_name;
+        detail = format!("{detail} {name} can do this in Lorebay: {web}{page}.");
+    }
+    Err(Failure::local(CALLER_PERSON_ONLY, detail))
 }
 
 fn read_codex_pointer() -> Result<Option<Pointer>> {

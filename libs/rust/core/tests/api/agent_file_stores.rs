@@ -22,8 +22,8 @@ use lorebay_core::{
     StoreReport, TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
     TenantDetails, TenantKind, TombstoneDeliverableRole, WriteOperation, authorize_repeat,
     change_tenant, create_space, create_space_as_owner, create_task, delete_agent_file,
-    delete_task, delete_tenant, finish_task, link_agent_file, list_comments, list_space_files,
-    list_task_files, parse_link_status_at, put_agent_file_part, read_agent_file,
+    delete_task, delete_tenant, finish_task, get_file_storage, link_agent_file, list_comments,
+    list_space_files, list_task_files, parse_link_status_at, put_agent_file_part, read_agent_file,
     read_agent_file_content, read_linked_agent_file, read_space, read_space_file,
     read_started_agent_file, read_task, report_agent_file, start_agent_file_store, tenants_by_id,
 };
@@ -598,7 +598,7 @@ fn job_parts(store: &StoreFixture, state: &LibraryState) -> Parts {
     parts
 }
 
-async fn run_jobs_with(
+pub(super) async fn run_jobs_with(
     store: &StoreFixture,
     parts: Parts,
     jobs: Vec<Arc<dyn Job>>,
@@ -3830,4 +3830,73 @@ async fn purge_of_already_freed_bytes_frees_nothing_again_on_replay() {
         assert!(matches!(receipts.as_slice(), [receipt] if receipt["origin"] == "Inline" && receipt["effect"]["bytes"] == 12));
         assert!(read_events(&fixture.database, Position::START, 1_000).await.unwrap().iter().all(|e| e.kind != FILE_BYTES_FREED.name));
     }).await;
+}
+
+#[tokio::test]
+async fn get_file_storage_splits_current_and_older_bytes_for_leads_only() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Storage totals").await;
+        uploaded_named(store, &task, "notes.txt", b"first").await;
+        let latest = uploaded_named(store, &task, "notes.txt", b"second draft").await;
+        uploaded_named(store, &task, "other.txt", b"one").await;
+
+        let read = get_file_storage(&fixture.state, &fixture.person, SPACE)
+            .await
+            .unwrap();
+
+        assert_eq!(read.space_id, latest.space_id);
+        assert_eq!((read.current, read.older, read.total), (15, 5, 20));
+        assert_eq!(read.limits, None);
+        let tx = fixture.database.begin().await.unwrap();
+        let recount = space_storage_in(&tx, TENANT_ID, &read.space_id).await;
+        assert_eq!(recount.unwrap().held_bytes, read.total);
+        tx.rollback().await.unwrap();
+        let (contributor, _) = member(fixture, "writer", &[SPACE]).await;
+        let (outsider, _) = member(fixture, "visitor", &[]).await;
+        for (caller, code) in [
+            (&contributor, "access.role_not_allowed"),
+            (&fixture.agent, "caller.person_only"),
+            (&outsider, "space.not_found"),
+        ] {
+            let refused = get_file_storage(&fixture.state, caller, SPACE).await;
+            assert_eq!(refused.unwrap_err().code(), code);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_file_storage_admits_member_once_storage_limit_is_near() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let (contributor, _) = member(fixture, "writer", &[SPACE]).await;
+        let showing = |used, included| {
+            let entitlements = StoresRecorded {
+                storage_limit: Some((used, included)),
+                ..Default::default()
+            };
+            fixture.state_with(Gates {
+                entitlements: Some(Arc::new(entitlements)),
+                ..Default::default()
+            })
+        };
+
+        let refused = get_file_storage(&showing(79, 100), &contributor, SPACE).await;
+        let unused = get_file_storage(&showing(0, 0), &contributor, SPACE).await;
+        let read = get_file_storage(&showing(80, 100), &contributor, SPACE).await;
+
+        assert_eq!(refused.unwrap_err().code(), "access.role_not_allowed");
+        assert_eq!(unused.unwrap_err().code(), "access.role_not_allowed");
+        let limits = read.unwrap().limits.unwrap();
+        assert_eq!((limits[0].kind.as_str(), limits[0].used), ("storage", 80));
+    })
+    .await;
+}
+
+async fn member(fixture: &Fixture, name: &str, spaces: &[&str]) -> (Caller, String) {
+    let resolver = Default::default();
+    super::helpers::org_member(&fixture.state, &resolver, &fixture.person, name, spaces).await
 }

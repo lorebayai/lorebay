@@ -1,3 +1,4 @@
+use lorebay_types::{INDEXED_LINE_CEILING, LINE_CEILING, LINK_CEILING, TEXT_CEILING};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, big_integer_null, boolean, text, text_null, timestamp_with_time_zone,
@@ -5,7 +6,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::*;
-use super::{composite_fk, index, length};
+use super::{byte_length, composite_fk, index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -87,6 +88,15 @@ async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 async fn result_section_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     for definition in [
         index(
+            "space_task_result_tenant_id_review_state_review_changed_at_idx",
+            SpaceTaskResult::Table,
+            [
+                SpaceTaskResult::TenantId,
+                SpaceTaskResult::ReviewState,
+                SpaceTaskResult::ReviewChangedAt,
+            ],
+        ),
+        index(
             "space_task_verified_item_checkpoint_id_idx",
             SpaceTaskVerifiedItem::Table,
             [SpaceTaskVerifiedItem::CheckpointId],
@@ -165,7 +175,7 @@ fn task_brief_check(table: &mut TableCreateStatement) {
         "space_task_brief_check",
         Expr::col(SpaceTask::Brief)
             .is_null()
-            .or(length(SpaceTask::Brief).between(1, 4000)),
+            .or(length(SpaceTask::Brief).between(1, TEXT_CEILING)),
     ));
 }
 
@@ -319,6 +329,7 @@ fn task_ending_columns(table: &mut TableCreateStatement) {
         .col(text_null(SpaceTask::FailureNeeds))
         .col(text_null(SpaceTask::FailureNext))
         .col(text_null(SpaceTask::SideEffects))
+        .col(timestamp_with_time_zone_null(SpaceTask::SponsorOpenedAt))
         .col(text_null(SpaceTask::CancelCode))
         .col(text_null(SpaceTask::CancelWords))
         .col(uuid_null(SpaceTask::CancelOf))
@@ -341,13 +352,13 @@ fn task_checks(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_task_title_check",
-            length(SpaceTask::Title).between(1, 200),
+            length(SpaceTask::Title).between(1, LINE_CEILING),
         ))
         .check((
             "space_task_state_reason_check",
             Expr::col(SpaceTask::StateReason)
                 .is_null()
-                .or(length(SpaceTask::StateReason).between(1, 2000)),
+                .or(length(SpaceTask::StateReason).between(1, TEXT_CEILING)),
         ))
         .check(Expr::col(SpaceTask::State).is_in([
             "planned", "working", "waiting", "done", "failed", "canceled",
@@ -373,7 +384,7 @@ fn task_checks(table: &mut TableCreateStatement) {
             "space_task_latest_checkpoint_headline_check",
             Expr::col(SpaceTask::LatestCheckpointHeadline)
                 .is_null()
-                .or(length(SpaceTask::LatestCheckpointHeadline).between(1, 200)),
+                .or(length(SpaceTask::LatestCheckpointHeadline).between(1, LINE_CEILING)),
         ))
         .check((
             "space_task_checkpoint_count_check",
@@ -402,7 +413,7 @@ fn task_ending_checks(table: &mut TableCreateStatement) {
             name,
             Expr::col(column)
                 .is_null()
-                .or(length(column).between(1, 20000)),
+                .or(length(column).between(1, TEXT_CEILING)),
         ));
     }
     table
@@ -410,7 +421,7 @@ fn task_ending_checks(table: &mut TableCreateStatement) {
             "space_task_result_headline_check",
             Expr::col(SpaceTask::ResultHeadline)
                 .is_null()
-                .or(length(SpaceTask::ResultHeadline).between(1, 200)),
+                .or(length(SpaceTask::ResultHeadline).between(1, LINE_CEILING)),
         ))
         .check((
             "space_task_result_revision_check",
@@ -431,7 +442,7 @@ fn task_ending_checks(table: &mut TableCreateStatement) {
             "space_task_cancel_words_check",
             Expr::col(SpaceTask::CancelWords)
                 .is_null()
-                .or(length(SpaceTask::CancelWords).between(1, 2000)),
+                .or(length(SpaceTask::CancelWords).between(1, TEXT_CEILING)),
         ));
 }
 
@@ -501,7 +512,7 @@ fn task_result() -> TableCreateStatement {
             "space_task_result_headline_check",
             Expr::col(SpaceTaskResult::Headline)
                 .is_null()
-                .or(length(SpaceTaskResult::Headline).between(1, 200)),
+                .or(length(SpaceTaskResult::Headline).between(1, LINE_CEILING)),
         ))
         .check((
             "space_task_result_done_headline_check",
@@ -514,7 +525,7 @@ fn task_result() -> TableCreateStatement {
             "space_task_result_next_check",
             Expr::col(SpaceTaskResult::Next)
                 .is_null()
-                .or(length(SpaceTaskResult::Next).between(1, 20000)),
+                .or(length(SpaceTaskResult::Next).between(1, TEXT_CEILING)),
         ));
     add_task_result_confidence_and_meta(&mut statement);
     statement
@@ -534,7 +545,7 @@ fn add_task_result_confidence_and_meta(statement: &mut TableCreateStatement) {
             "space_task_result_confidence_reason_check",
             Expr::col(SpaceTaskResult::ConfidenceReason)
                 .is_null()
-                .or(length(SpaceTaskResult::ConfidenceReason).between(1, 20000)),
+                .or(length(SpaceTaskResult::ConfidenceReason).between(1, TEXT_CEILING)),
         ))
         .check((
             "space_task_result_confidence_pair_check",
@@ -633,7 +644,7 @@ fn task_verdict() -> TableCreateStatement {
             "space_task_verdict_decided_device_check",
             Expr::col(SpaceTaskVerdict::DecidedDevice)
                 .is_null()
-                .or(length(SpaceTaskVerdict::DecidedDevice).between(1, 200)),
+                .or(length(SpaceTaskVerdict::DecidedDevice).between(1, INDEXED_LINE_CEILING)),
         ))
         .col(boolean(SpaceTaskVerdict::OwnParty).default(false))
         .check((
@@ -670,7 +681,7 @@ fn task_verdict_checks(table: &mut TableCreateStatement) {
                     Cond::all()
                         .add(Expr::col(SpaceTaskVerdict::Verdict).eq("changes_requested"))
                         .add(Expr::col(SpaceTaskVerdict::Reason).is_not_null())
-                        .add(length(SpaceTaskVerdict::Reason).between(1, 2000)),
+                        .add(length(SpaceTaskVerdict::Reason).between(1, TEXT_CEILING)),
                 )
                 .add(
                     Cond::all()
@@ -766,7 +777,7 @@ fn task_verified_item() -> TableCreateStatement {
         .col(text(SpaceTaskVerifiedItem::What))
         .check((
             "space_task_verified_item_what_check",
-            length(SpaceTaskVerifiedItem::What).between(1, 20000),
+            length(SpaceTaskVerifiedItem::What).between(1, TEXT_CEILING),
         ))
         .col(text(SpaceTaskVerifiedItem::AgentOutcome))
         .check((
@@ -778,7 +789,7 @@ fn task_verified_item() -> TableCreateStatement {
             "space_task_verified_item_evidence_check",
             Expr::col(SpaceTaskVerifiedItem::Evidence)
                 .is_null()
-                .or(length(SpaceTaskVerifiedItem::Evidence).between(1, 20000)),
+                .or(length(SpaceTaskVerifiedItem::Evidence).between(1, TEXT_CEILING)),
         ))
         .col(uuid_null(SpaceTaskVerifiedItem::CheckpointId))
         .col(timestamp_with_time_zone(SpaceTaskVerifiedItem::CreatedAt))
@@ -878,7 +889,7 @@ fn decision_checks(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_task_result_decision_choice_check",
-            length(SpaceTaskResultDecision::Choice).between(1, 20000),
+            length(SpaceTaskResultDecision::Choice).between(1, TEXT_CEILING),
         ));
     for (name, column) in [
         (
@@ -898,7 +909,7 @@ fn decision_checks(table: &mut TableCreateStatement) {
             name,
             Expr::col(column)
                 .is_null()
-                .or(length(column).between(1, 20000)),
+                .or(length(column).between(1, TEXT_CEILING)),
         ));
     }
 }
@@ -964,13 +975,13 @@ fn open_note_checks(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_task_result_open_note_text_check",
-            length(SpaceTaskResultOpenNote::Text).between(1, 20000),
+            length(SpaceTaskResultOpenNote::Text).between(1, TEXT_CEILING),
         ))
         .check((
             "space_task_result_open_note_if_happens_check",
             Expr::col(SpaceTaskResultOpenNote::IfHappens)
                 .is_null()
-                .or(length(SpaceTaskResultOpenNote::IfHappens).between(1, 20000)),
+                .or(length(SpaceTaskResultOpenNote::IfHappens).between(1, TEXT_CEILING)),
         ))
         .check((
             "space_task_result_open_note_if_happens_kind_check",
@@ -1005,7 +1016,10 @@ fn open_note_checks(table: &mut TableCreateStatement) {
                                     Expr::col(SpaceTaskResultOpenNote::PassageEnd)
                                         .gte(Expr::col(SpaceTaskResultOpenNote::PassageStart)),
                                 )
-                                .and(length(SpaceTaskResultOpenNote::PassageQuote).between(1, 300))
+                                .and(
+                                    length(SpaceTaskResultOpenNote::PassageQuote)
+                                        .between(1, LINE_CEILING),
+                                )
                                 .and(Expr::col(SpaceTaskResultOpenNote::Kind).eq("note")),
                         ),
                 ),
@@ -1032,14 +1046,14 @@ fn task_verified_outcome() -> TableCreateStatement {
             "space_task_verified_outcome_evidence_check",
             Expr::col(SpaceTaskVerifiedOutcome::Evidence)
                 .is_null()
-                .or(length(SpaceTaskVerifiedOutcome::Evidence).between(1, 2048)),
+                .or(byte_length(SpaceTaskVerifiedOutcome::Evidence).between(1, LINK_CEILING)),
         ))
         .col(text_null(SpaceTaskVerifiedOutcome::Note))
         .check((
             "space_task_verified_outcome_note_check",
             Expr::col(SpaceTaskVerifiedOutcome::Note)
                 .is_null()
-                .or(length(SpaceTaskVerifiedOutcome::Note).between(1, 20000)),
+                .or(length(SpaceTaskVerifiedOutcome::Note).between(1, TEXT_CEILING)),
         ))
         .col(timestamp_with_time_zone(
             SpaceTaskVerifiedOutcome::CreatedAt,
@@ -1088,13 +1102,13 @@ fn checkpoint() -> TableCreateStatement {
         .col(big_integer(SpaceCheckpoint::Chapter))
         .check((
             "space_checkpoint_headline_check",
-            length(SpaceCheckpoint::Headline).between(1, 200),
+            length(SpaceCheckpoint::Headline).between(1, LINE_CEILING),
         ))
         .check((
             "space_checkpoint_body_check",
             Expr::col(SpaceCheckpoint::Body)
                 .is_null()
-                .or(length(SpaceCheckpoint::Body).lte(20000)),
+                .or(length(SpaceCheckpoint::Body).lte(TEXT_CEILING)),
         ))
         .check((
             "space_checkpoint_chapter_check",

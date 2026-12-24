@@ -33,6 +33,7 @@ import {
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
+import { LinkGlyph } from "@lorebay/ui/link-card";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
@@ -47,13 +48,13 @@ import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { usePinUndoOrigin } from "../../../../shell/pin-undo";
 import { OfflineNotice } from "../../../../shell/state-view";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import {
   ArrowLeft,
   ChevronRight,
   Copy,
   Ellipsis,
   ExternalLink,
-  FileText,
 } from "lucide-react";
 import {
   Fragment,
@@ -374,7 +375,11 @@ function LinkCard({
         />
       )}
       {!hideTitle && spaceBanner}
-      {offline && <OfflineNotice onRetry={onRetry} />}
+      {offline ? (
+        <OfflineNotice onRetry={onRetry} />
+      ) : (
+        !hideTitle && !(panel && !phone) && <FrameOfflineNotice />
+      )}
       {fileContext && hideTitle && (
         <p className={css.panelMeta}>{fileContext.metadata}</p>
       )}
@@ -429,7 +434,7 @@ function LinkCard({
       )}
       <Tray className={css.link} aria-label="Recorded link">
         <TrayHeader
-          icon={FileText}
+          mark={<LinkGlyph href={record.href} />}
           heading={
             <div className={css.linkSource}>
               {(record.source || record.kind) && (
@@ -466,7 +471,9 @@ function LinkCard({
               <div>
                 <dt>{record.author.name}’s summary</dt>
                 <dd>
-                  <blockquote>“{record.summary}”</blockquote>
+                  <blockquote>
+                    “<bdi>{record.summary}</bdi>”
+                  </blockquote>
                 </dd>
               </div>
             )}

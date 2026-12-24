@@ -76,6 +76,8 @@ export {
   type ConfirmEmailLinkViewProps,
   type EmailChangeConfirmedViewProps,
   type ExpiredEmailLinkViewProps,
+  SignUpUnfinishedView,
+  type SignUpUnfinishedViewProps,
   type ResendEmail,
 } from "./account/accounts/sign-up/email-link-view";
 export {
@@ -147,7 +149,6 @@ export type {
 export {
   JoinCard,
   JoinFlow,
-  JoinToolConnection,
   type JoinCardProps,
   type JoinFlowProps,
   type JoinTarget,
@@ -335,6 +336,10 @@ export {
   type CreateASpaceViewProps,
   type SpaceDraft,
 } from "./spaces/spaces/create-a-space/create-a-space-view";
+export {
+  AddPeopleAction,
+  useAddPeopleForm,
+} from "./spaces/spaces/members/add-people-form";
 export {
   MembersView as SpaceMembersView,
   type MembersViewProps as SpaceMembersViewProps,

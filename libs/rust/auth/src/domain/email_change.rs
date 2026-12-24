@@ -24,9 +24,10 @@ use crate::entity::{account, account_email_change};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_email_change::AccountEmailChangeRepository;
 
-const CLAIM_TTL_MILLIS: i64 = 30_000;
+pub(crate) const CLAIM_TTL_MILLIS: i64 = 30_000;
+pub(crate) const STORE_TIMEOUT: Duration = Duration::from_secs(10);
+
 const PENDING_TTL: TimeDelta = TimeDelta::hours(24);
-const STORE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -38,6 +39,14 @@ pub(crate) struct EmailChangeInput {
     pub key: IdempotencyKey,
     pub keyed: Option<KeyedWrite>,
     pub call: AccountCall,
+}
+
+/// The one change an account store can have in flight for an account.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct HostedClaim {
+    pub id: Uuid,
+    pub expires_at: DateTime<FixedOffset>,
 }
 
 #[derive(Debug, Error)]
@@ -127,6 +136,43 @@ pub(crate) async fn request_email_change(
     }
 }
 
+pub(crate) async fn set_claim(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    claim: Option<HostedClaim>,
+) -> Result<(), DbErr> {
+    AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .update(account::ActiveModel {
+            id: Unchanged(account_id),
+            hosted_change_claim_id: Set(claim.map(|claim| claim.id)),
+            hosted_change_claim_expires_at: Set(claim.map(|claim| claim.expires_at)),
+            ..Default::default()
+        })
+        .await?;
+    Ok(())
+}
+
+/// Whether an email or a password change is in flight at the account store.
+pub(crate) fn has_change_in_flight(account: &account::Model, now: DateTime<FixedOffset>) -> bool {
+    account
+        .hosted_change_claim_expires_at
+        .is_some_and(|expires_at| expires_at > now)
+}
+
+pub(crate) fn has_live_claim(
+    account: &account::Model,
+    claim_id: Uuid,
+    now: SystemTime,
+) -> anyhow::Result<bool> {
+    let now = stored_time(unix_millis(now)?)?;
+    Ok(account.hosted_change_claim_id == Some(claim_id)
+        && account
+            .hosted_change_claim_expires_at
+            .is_some_and(|expires_at| expires_at > now))
+}
+
 async fn acquire_email_change(
     state: &AuthState,
     input: &EmailChangeInput,
@@ -160,26 +206,20 @@ async fn acquire_in_tx(
     }
     let now_millis = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let now = stored_time(now_millis)?;
-    if account
-        .hosted_change_claim_expires_at
-        .is_some_and(|expires_at| expires_at > now)
-    {
+    if has_change_in_flight(&account, now) {
         return Err(EmailChangeError::Idempotency(IdempotencyError::InProgress));
     }
     state
         .library
         .allow_account_write(transaction, input.account_id, WriteOperation::ChangeProfile)
         .await??;
-    let claim_id = primary_key();
-    let claim_expires_at = stored_time(now_millis + CLAIM_TTL_MILLIS)?;
-    set_claim(
-        transaction,
-        input.account_id,
-        Some((claim_id, claim_expires_at)),
-    )
-    .await?;
+    let claim = HostedClaim::builder()
+        .id(primary_key())
+        .expires_at(stored_time(now_millis + CLAIM_TTL_MILLIS)?)
+        .build();
+    set_claim(transaction, input.account_id, Some(claim)).await?;
     Ok(WriteDecision::Commit(PreparedWrite::empty(ActiveClaim {
-        claim_id,
+        claim_id: claim.id,
         started_at: now,
     })))
 }
@@ -340,40 +380,6 @@ async fn store_pending_change(
         })
         .await?;
     Ok(pending_id)
-}
-
-async fn set_claim(
-    transaction: &DatabaseTransaction,
-    account_id: Uuid,
-    claim: Option<(Uuid, DateTime<FixedOffset>)>,
-) -> Result<(), DbErr> {
-    let (id, expires_at) = match claim {
-        Some((id, expires_at)) => (Some(id), Some(expires_at)),
-        None => (None, None),
-    };
-    AccountRepository::builder()
-        .connection(transaction)
-        .build()
-        .update(account::ActiveModel {
-            id: Unchanged(account_id),
-            hosted_change_claim_id: Set(id),
-            hosted_change_claim_expires_at: Set(expires_at),
-            ..Default::default()
-        })
-        .await?;
-    Ok(())
-}
-
-fn has_live_claim(
-    account: &account::Model,
-    claim_id: Uuid,
-    now: SystemTime,
-) -> Result<bool, EmailChangeError> {
-    let now = stored_time(unix_millis(now).map_err(anyhow::Error::from)?)?;
-    Ok(account.hosted_change_claim_id == Some(claim_id)
-        && account
-            .hosted_change_claim_expires_at
-            .is_some_and(|expires_at| expires_at > now))
 }
 
 async fn replay_or_in_progress(

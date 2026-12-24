@@ -1,22 +1,29 @@
 import { redirect } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import type { z } from "zod";
 
 import { createSignIn, getSignInRequest } from "../../api/accounts";
+import { isReleased } from "../../capabilities";
 import { call, WebApiError } from "../../server/caller";
+import { readReleasedSurfaces } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
+import { namespaceName } from "../../shell/namespace-name";
 import {
   ConsentView,
   type ConsentRequest,
   type ConsentTool,
 } from "../../views/agents/joining/consent-view";
 import { consentAction } from "../actions/consent";
+import { signOutAction } from "../actions/shell";
+import { appRefusal } from "../auth/app-refusal";
 import { documentAddress, signInAddress } from "../auth/auth-action";
 import {
   AuthLinkNotice,
   authRequest,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { ConsentClient } from "./consent-client";
 
 export { generateMetadata } from "../auth/auth-page";
@@ -60,6 +67,7 @@ function consentTool(
         : { kind: "web", domain: uri.host }
       : undefined,
     terms: safeTerms(data_terms, tool.vendor.name),
+    documentHost: tool.document_host,
   };
 }
 
@@ -110,31 +118,51 @@ async function consentPageContent({ token }: { token?: string }) {
   );
   if (!args.success) return <ConsentView state="lapsed" />;
   if (!access.viewer) redirect(signInAddress(path).href);
+  const switchAccount = signOutAction.bind(null, path);
 
   let record;
   try {
     record = await call(getSignInRequest, args.data);
   } catch (error) {
     endSessionOnRefusal(error, path);
-    if (error instanceof WebApiError && error.code === "not_found.generic")
+    if (!(error instanceof WebApiError)) throw error;
+    if (error.code === "not_found.generic")
       return <ConsentView state="lapsed" />;
+    if (error.code === "sign_in.wrong_account" && error.detail)
+      return (
+        <ConsentView
+          state="wrong_account"
+          message={error.detail}
+          action={switchAccount}
+        />
+      );
+    const refusal = appRefusal(error);
+    if (refusal) return <ConsentView state="refused" {...refusal} />;
     throw error;
   }
 
+  const t = await getTranslations();
   const prompt = consentRequest(record);
-  const allowed = record.tenant ? [record.tenant] : (record.namespaces ?? []);
+  const allowed = record.tenant
+    ? [{ ...record.tenant, read_only: record.read_only }]
+    : (record.namespaces ?? []);
   if (!prompt || allowed.length === 0) return <ConsentView state="lapsed" />;
   const choosePosts =
     record.kind === "first_sign_in" && record.posts_set_by !== "tool";
+  const declaredPosts =
+    record.kind === "first_sign_in" && !choosePosts ? record.posts : undefined;
   return (
     <ConsentClient
       request={prompt}
       tool={consentTool(record, request)}
-      namespaces={allowed.map(({ slug, name }) => ({
-        id: slug,
-        ...party(name),
+      namespaces={allowed.map((org) => ({
+        id: org.slug,
+        ...party(org.person_name ?? org.name),
+        name: namespaceName(t, org),
+        readOnly: org.read_only,
       }))}
-      readOnly={record.read_only}
+      myAgents={isReleased("my_agents", await readReleasedSurfaces())}
+      switchAccount={switchAccount}
       declaredPosting={
         choosePosts ? undefined : record.posts ? "shared" : "private"
       }
@@ -147,6 +175,7 @@ async function consentPageContent({ token }: { token?: string }) {
             record.kind === "second_sign_in" ? record.agent?.id : undefined,
           name: record.kind === "second_agent" ? record.name : undefined,
           choosePosts,
+          declaredPosts,
         },
         path,
       )}
@@ -156,6 +185,8 @@ async function consentPageContent({ token }: { token?: string }) {
 
 export const ConsentPageContent = withAuthPageRetry(consentPageContent);
 
-export default function ConsentPage() {
+function ConsentPage() {
   return <ConsentPageContent />;
 }
+
+export default withAreas(["account", "agents"], ConsentPage);

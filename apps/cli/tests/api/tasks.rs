@@ -9,8 +9,8 @@ use crate::helpers::{
     SECOND_USERNAME, Server, abandon_task, append_checkpoint, assert_planned_task_output,
     assert_success, assert_task_error, assert_task_opened, assert_unknown_links, assert_usage,
     assert_waiting_task_listed, body, create, create_task, finish_attempts, human_files,
-    human_time, list_items, next_command, output_args, read_task, result_page, space_path,
-    task_context, task_id_from_show, task_key, task_pages, task_waiting_for_review,
+    human_time, list_items, next_command, output_args, read_task, result_page, run_list_hint,
+    space_path, task_context, task_id_from_show, task_key, task_pages, task_waiting_for_review,
     task_with_agent_files, team, terminal_answer,
 };
 
@@ -31,6 +31,7 @@ async fn task_list_returns_tasks_in_activity_order() {
             let last_items = list_items(&last);
             assert_eq!(last_items.len(), 6);
             let items = list_items(&first);
+            assert!(!String::from_utf8_lossy(&first.stdout).contains("shown."));
             let keys: Vec<_> = items
                 .iter()
                 .chain(&last_items)
@@ -42,13 +43,15 @@ async fn task_list_returns_tasks_in_activity_order() {
             assert_task_list_summary(&server, &space, &items[0], title, &time).await;
         } else {
             let text = String::from_utf8(first.stdout).unwrap();
-            assert_eq!(text.lines().count(), 21);
+            assert_eq!(text.lines().count(), 22);
             assert!(text.starts_with("Group\tKey\t"));
             assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{200f}}\tUnfiled\tworking\t{}\tTask agent\tTask agent\t{claim}\t\t\t\t\t\t{time}\n", server.username)));
             assert!(!text.contains("T-2\tTask 2\t"));
+            assert!(text.ends_with("\nworking: 20 of 26 shown.\n"));
             let last_text = String::from_utf8_lossy(&last.stdout);
             assert_eq!(last_text.lines().count(), 7);
             assert!(last_text.contains("working\tT-2\tTask 2\tUnfiled\t"));
+            assert!(!last_text.contains("shown."));
         }
     }
     let empty = create(&server, "Empty").await;
@@ -58,6 +61,80 @@ async fn task_list_returns_tasks_in_activity_order() {
     assert_success(&list);
     assert!(list.stdout.is_empty());
     assert!(list.stderr.is_empty());
+}
+
+#[tokio::test]
+async fn task_list_prints_group_next_lines_in_json_and_group_counts_in_text() {
+    let (server, space, agent) = task_context().await;
+    let parent = create_task(&server, &space, &agent, "Working 1").await;
+    let (tasks_url, token) = (
+        format!("{}/tasks", space_path(&space)),
+        agent["access_token"].as_str(),
+    );
+    for number in 2..=21 {
+        create_task(&server, &space, &agent, &format!("Working {number}")).await;
+    }
+    for number in 1..=21 {
+        let body = json!({"title": format!("Planned {number}"), "parent": parent["task_id"]});
+        server.json(Method::POST, &tasks_url, body, token).await;
+    }
+    let json_out = server
+        .run(&["task", "list", "--space", &space, "--json"])
+        .await;
+    assert_success(&json_out);
+    assert!(json_out.stderr.is_empty());
+    assert_eq!(list_items(&json_out).len(), 40);
+    let json_text = String::from_utf8_lossy(&json_out.stdout);
+    assert!(!json_text.contains("shown."));
+    let nexts: Vec<_> = json_text
+        .lines()
+        .filter_map(|l| {
+            serde_json::from_str::<Value>(l)
+                .ok()?
+                .get("next")?
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(nexts.len(), 2);
+    let mut groups = Vec::new();
+    for hint in &nexts {
+        let next = run_list_hint(&server, hint).await;
+        assert_success(&next);
+        assert!(next.stderr.is_empty());
+        assert!(next_command(&next).is_none());
+        let items = list_items(&next);
+        assert_eq!(items.len(), 1);
+        groups.push(items[0]["group"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(groups, ["working", "planned"]);
+    let human = server.run(&["task", "list", "--space", &space]).await;
+    assert_success(&human);
+    let stdout = String::from_utf8_lossy(&human.stdout);
+    assert!(stdout.ends_with("\nworking: 20 of 21 shown.\nplanned: 20 of 21 shown.\n"));
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    let prefix = format!("lorebay task list --space 'team/{space}' --after ");
+    assert!(stderr.contains(&format!("Next page (working): {prefix}")));
+    assert!(stderr.contains(&format!("Next page (planned): {prefix}")));
+    assert!(!stderr.contains("--json"));
+}
+
+#[tokio::test]
+async fn task_list_prints_count_on_later_group_part_when_more_remain() {
+    let (server, space, agent) = task_context().await;
+    for number in 1..=41 {
+        create_task(&server, &space, &agent, &format!("Task {number}")).await;
+    }
+    let page1 = server.run(&["task", "list", "--space", &space]).await;
+    assert_success(&page1);
+    let next1 = String::from_utf8_lossy(&page1.stderr).trim().to_owned();
+    let page2 = run_list_hint(&server, &next1).await;
+    assert_success(&page2);
+    assert!(String::from_utf8_lossy(&page2.stdout).ends_with("\nworking: 20 of 41 shown.\n"));
+    let page2_json = run_list_hint(&server, &format!("{next1} --json")).await;
+    assert_success(&page2_json);
+    assert!(page2_json.stderr.is_empty());
+    assert!(!String::from_utf8_lossy(&page2_json.stdout).contains("shown."));
 }
 
 async fn assert_task_list_summary(
@@ -801,7 +878,7 @@ async fn assert_cli_structured_show(server: &Server, space: &str, cp_id: &str) {
     assert!(initial_text.contains("V-1 Unit tests ("), "{initial_text}");
     assert!(
         initial_text.contains(&format!(
-            "Open: Watch for: Pool lag; if happens: Increase connections [checkpoint: {cp_id}]"
+            "Open: Pool lag. If that happens: Increase connections [checkpoint: {cp_id}]"
         )),
         "{initial_text}"
     );

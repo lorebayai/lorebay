@@ -276,6 +276,15 @@
     font: var(--type-label-md);
   }
 
+  /* Content with its own phone header row holds the one way back. */
+  .pushPanel:has([data-phone-header]) .phoneToolbar {
+    display: none;
+  }
+
+  .pushPanel [data-phone-header] {
+    padding-block-start: max(var(--space-2xs), env(safe-area-inset-top));
+  }
+
   .phoneFooter {
     display: block;
     padding-block-end: env(safe-area-inset-bottom);
@@ -557,6 +566,15 @@
   display: flex;
   flex-direction: column;
   padding-block-end: 0;
+}
+
+/* The scroller's mask would fade a dock stuck to its end along with the text behind it. */
+.root[data-pinned]
+  > .split
+  > .pushPanel[popover]
+  .scroll:has([data-space-dock], [data-dock]) {
+  --fade-after: 0px;
+  --fade-after-edge: 0px;
 }
 
 .root[data-pinned] > .split > .pushPanel[popover] .body {

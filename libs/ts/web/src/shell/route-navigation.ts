@@ -179,6 +179,14 @@ function basedAddress(
   };
 }
 
+// Set only by a Storybook, whose stories draw pages ahead of their routes.
+let drawUnbuilt = false;
+
+/** Lets stories link to and draw the pages whose routes aren't `built` yet. */
+export function drawUnbuiltPages() {
+  drawUnbuilt = true;
+}
+
 export function routeIsVisible(
   navigation: Pick<RouteNavigation, "released" | "restrictedTo" | "pageRoutes">,
   route: string,
@@ -186,8 +194,31 @@ export function routeIsVisible(
   const entry = pageRoute(route, navigation.pageRoutes);
   return (
     entry !== undefined &&
+    (entry.built !== false || drawUnbuilt) &&
     (entry.surface === undefined || navigation.released.has(entry.surface)) &&
     (navigation.restrictedTo == null || navigation.restrictedTo.includes(route))
+  );
+}
+
+// The order the frame lists a space's sections in.
+const spaceSections = [
+  "goals",
+  "tasks",
+  "knowledge",
+  "files",
+  "space_feed",
+  "space_members",
+  "space_settings",
+] as const;
+
+/** The section a space's own address opens: the first one the frame shows. */
+export function firstSpaceSection(
+  navigation: Pick<RouteNavigation, "released" | "restrictedTo">,
+  lead: boolean,
+) {
+  return spaceSections.find(
+    (route) =>
+      routeIsVisible(navigation, route) && (route !== "space_settings" || lead),
   );
 }
 

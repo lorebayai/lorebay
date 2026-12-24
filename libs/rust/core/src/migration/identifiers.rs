@@ -297,6 +297,9 @@ pub(super) enum SpacePersonRequest {
     Meanwhile,
     Number,
     OpenTaskId,
+    OpenedAt,
+    OpenedBy,
+    OpeningId,
     Options,
     PickedUpAt,
     Prompt,
@@ -374,6 +377,28 @@ pub(super) enum SpaceKnowledgeProposal {
     Status,
     Table,
     TenantId,
+}
+
+#[derive(Clone, Copy, DeriveIden)]
+pub(super) enum SpaceKnowledgeProposalRevision {
+    AuthorAgentId,
+    AuthorPersonId,
+    BaseDisplayName,
+    BasePath,
+    BaseVersion,
+    ClearDisplayName,
+    NewContent,
+    NewDisplayName,
+    NewPath,
+    NewRule,
+    NewSummary,
+    ProposalId,
+    Rationale,
+    Remove,
+    Revision,
+    Table,
+    TenantId,
+    WrittenAt,
 }
 
 #[derive(DeriveIden)]
@@ -498,6 +523,7 @@ pub(super) enum SpaceTask {
     ResultVersion,
     SideEffects,
     SpaceId,
+    SponsorOpenedAt,
     StartedAt,
     State,
     StateChangedAgentId,
@@ -882,6 +908,31 @@ pub(super) enum SpaceGoal {
     TermsVersion,
     Title,
     UpdatedAt,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalFinding {
+    AgentId,
+    CheckId,
+    CreatedAt,
+    EvidenceLink,
+    EvidenceNote,
+    FailingSince,
+    Failures,
+    GoalId,
+    Id,
+    Independent,
+    Number,
+    PersonId,
+    ReadingUnit,
+    ReadingValue,
+    SetsState,
+    State,
+    StateFindingId,
+    Table,
+    TenantId,
+    Verdict,
+    WordingVersion,
 }
 
 #[derive(DeriveIden, Clone, Copy)]

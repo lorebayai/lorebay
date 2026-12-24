@@ -14,13 +14,14 @@ import {
 import { newIdempotencyKey } from "../../shell/action-result";
 import { FrameContext } from "../../shell/frame-context";
 import type { RouteNavigation } from "../../shell/route-navigation";
-import type {
-  AddPersonCandidate,
-  MemberChange,
-  MemberDialog,
-  RosterAgent,
-  RosterPerson,
-  SpaceRole,
+import {
+  agentAsMember,
+  type AddPersonCandidate,
+  type MemberChange,
+  type MemberDialog,
+  type RosterAgent,
+  type RosterPerson,
+  type SpaceRole,
 } from "../../views/spaces/spaces/members/members-model";
 import {
   MembersAddDock,
@@ -71,6 +72,8 @@ export function SpaceMembersClient({
   add,
   spaceBanner,
   personalSpaceLineEnd,
+  addPeopleOutside,
+  spaceMembersEnd,
 }: {
   namespace: {
     id: string;
@@ -97,6 +100,8 @@ export function SpaceMembersClient({
   };
   spaceBanner?: ReactNode;
   personalSpaceLineEnd?: ReactNode;
+  addPeopleOutside?: ReactNode;
+  spaceMembersEnd?: ReactNode;
 }) {
   const router = useRouter();
   const refresh = useAppRefresh();
@@ -111,7 +116,7 @@ export function SpaceMembersClient({
   const [removal, setRemoval] = useState<RemovalData>();
   const [confirmPending, setConfirmPending] = useState(false);
   const [confirmError, setConfirmError] = useState<string>();
-  const [receipt, setReceipt] = useState<string>();
+  const [receipt, setReceipt] = useState<ReactNode>();
   const [refusal, setRefusal] = useState<string>();
   const inFlightRef = useRef(false);
   const confirmKeyRef = useRef<{ scope: string; key: string } | undefined>(
@@ -207,7 +212,11 @@ export function SpaceMembersClient({
       if (answer.value.kind === "removed") {
         clearConfirmationState();
         setRecord(undefined);
-        setReceipt(`${person.name} was removed from ${space.name}.`);
+        setReceipt(
+          <>
+            <bdi>{person.name}</bdi> was removed from <bdi>{space.name}</bdi>.
+          </>,
+        );
         router.refresh();
         return;
       }
@@ -257,6 +266,7 @@ export function SpaceMembersClient({
               action: "changeRole",
               targetName: person.name,
               spaceName: space.name,
+              agent: isAgent(person.id),
             },
           ),
         });
@@ -325,7 +335,11 @@ export function SpaceMembersClient({
         );
         return;
       }
-      setReceipt(`${person.name} was added to ${space.name}.`);
+      setReceipt(
+        <>
+          <bdi>{person.name}</bdi> was added to <bdi>{space.name}</bdi>.
+        </>,
+      );
       router.refresh();
     } catch (error) {
       if (isRedirect(error)) return;
@@ -335,14 +349,34 @@ export function SpaceMembersClient({
     }
   }
 
+  function isAgent(id: string) {
+    return rows.some((entry) => entry.agents.some((agent) => agent.id === id));
+  }
+
+  // A person is named by username; an agent by its ID and its sponsor's.
+  function roleSubject(id: string) {
+    for (const person of rows) {
+      if (person.left || !person.username) continue;
+      if (person.id === id)
+        return { person, member: { member: person.username } };
+      const agent = person.agents.find((entry) => entry.id === id);
+      if (agent)
+        return {
+          person: agentAsMember(agent),
+          member: { member: agent.id, sponsor: person.id },
+        };
+    }
+    return undefined;
+  }
+
   async function handleRole(
     target: RosterPerson | RosterAgent,
     role: SpaceRole,
   ) {
-    if (!("username" in target) || !target.username) return;
-    if (target.role === role || inFlightRef.current) return;
+    const subject = roleSubject(target.id);
+    if (!subject || target.role === role || inFlightRef.current) return;
     if (role === "Viewer") {
-      void openViewerDialog(target);
+      void openViewerDialog(subject.person);
       return;
     }
     inFlightRef.current = true;
@@ -352,7 +386,7 @@ export function SpaceMembersClient({
       const answer = await changeMemberAction({
         namespace: namespace.slug,
         space: space.slug,
-        member: target.username,
+        ...subject.member,
         role: apiRole(role),
         idempotencyKey: newIdempotencyKey(),
       });
@@ -366,12 +400,17 @@ export function SpaceMembersClient({
               action: "changeRole",
               targetName: target.name,
               spaceName: space.name,
+              agent: isAgent(target.id),
             },
           ),
         );
         return;
       }
-      setReceipt(`${target.name} is now ${role}.`);
+      setReceipt(
+        <>
+          <bdi>{target.name}</bdi> is now {role}.
+        </>,
+      );
       router.refresh();
     } catch (error) {
       if (isRedirect(error)) return;
@@ -383,8 +422,9 @@ export function SpaceMembersClient({
 
   async function handleConfirmChange(change: MemberChange) {
     if (inFlightRef.current || change.kind === "leave") return;
-    const person = rows.find((entry) => entry.id === change.id && !entry.left);
-    if (!person?.username) return;
+    const subject = roleSubject(change.id);
+    if (!subject) return;
+    const { person } = subject;
 
     const scope = `${change.kind}:${person.id}`;
     const idempotencyKey = confirmKeyFor(scope);
@@ -398,7 +438,7 @@ export function SpaceMembersClient({
         const answer = await changeMemberAction({
           namespace: namespace.slug,
           space: space.slug,
-          member: person.username,
+          ...subject.member,
           role: "viewer",
           confirm: true,
           idempotencyKey,
@@ -406,7 +446,11 @@ export function SpaceMembersClient({
         if (answer.ok) {
           clearConfirmationState();
           setRefusal(undefined);
-          setReceipt(`${person.name} is now a Viewer.`);
+          setReceipt(
+            <>
+              <bdi>{person.name}</bdi> is now a Viewer.
+            </>,
+          );
           router.refresh();
           return;
         }
@@ -430,6 +474,7 @@ export function SpaceMembersClient({
               action: "changeRole",
               targetName: person.name,
               spaceName: space.name,
+              agent: isAgent(person.id),
             },
           ),
         });
@@ -439,7 +484,7 @@ export function SpaceMembersClient({
       const answer = await removeMemberAction({
         namespace: namespace.slug,
         space: space.slug,
-        member: person.username,
+        ...subject.member,
         confirm: true,
         idempotencyKey,
       });
@@ -447,7 +492,11 @@ export function SpaceMembersClient({
         clearConfirmationState();
         setRecord(undefined);
         setRefusal(undefined);
-        setReceipt(`${person.name} was removed from ${space.name}.`);
+        setReceipt(
+          <>
+            <bdi>{person.name}</bdi> was removed from <bdi>{space.name}</bdi>.
+          </>,
+        );
         router.refresh();
         return;
       }
@@ -496,7 +545,12 @@ export function SpaceMembersClient({
     dialog &&
     "id" in dialog &&
     removal?.refusal &&
-    !rows.some((entry) => entry.id === dialog.id && !entry.left)
+    !rows.some(
+      (entry) =>
+        !entry.left &&
+        (entry.id === dialog.id ||
+          entry.agents.some((agent) => agent.id === dialog.id)),
+    )
       ? removal.refusal
       : undefined;
 
@@ -518,6 +572,8 @@ export function SpaceMembersClient({
       }
       spaceBanner={spaceBanner}
       personalSpaceLineEnd={personalSpaceLineEnd}
+      addPeopleOutside={addPeopleOutside}
+      spaceMembersEnd={spaceMembersEnd}
       workspaceDock={showPhoneAddDock}
       rows={rows}
       address={membersAddress(shownQuery, { record, agentOffsets })}

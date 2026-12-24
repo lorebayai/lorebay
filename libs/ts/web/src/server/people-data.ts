@@ -4,6 +4,7 @@ import { cache } from "react";
 
 import { listAgents } from "../api/agents";
 import { listPeople, type Person } from "../api/people";
+import { listMembers, type SpaceMemberGroup } from "../api/space-members";
 import type { HostRoleAdapter, MemberPage } from "../host";
 import { call } from "./caller";
 import type {
@@ -63,7 +64,7 @@ export function projectMember(
 }
 
 export const readAllPeople = cache(
-  async (namespace: string): Promise<Person[]> => {
+  async (namespace: string, space?: string): Promise<Person[]> => {
     const people: Person[] = [];
     let cursor: string | undefined;
     do {
@@ -72,6 +73,7 @@ export const readAllPeople = cache(
         limit: maxPageLimit,
         cursor,
         former: true,
+        space,
       });
       people.push(...page.items);
       cursor = page.next_cursor ?? undefined;
@@ -208,4 +210,27 @@ export async function readHostMembersPage(
     return person ? [{ ...person, hostRoleId: roleId }] : [];
   });
   return { items, page };
+}
+
+export async function walkMembers(
+  namespace: string,
+  space: string,
+  former: boolean,
+): Promise<SpaceMemberGroup[]> {
+  const items: SpaceMemberGroup[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await call(listMembers, {
+      namespace,
+      space,
+      limit: 100,
+      cursor,
+      ...(former ? { former: true } : {}),
+    });
+    items.push(...page.items);
+    const next = page.next_cursor ?? undefined;
+    if (next === cursor) break;
+    cursor = next;
+  } while (cursor);
+  return items;
 }

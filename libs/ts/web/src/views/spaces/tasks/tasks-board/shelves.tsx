@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "#translator";
 import { Card } from "@lorebay/ui/card";
 import { CheckPip, type CheckPipState } from "@lorebay/ui/check-pips";
 import { Meter, MeterIndicator, MeterTrack } from "@lorebay/ui/meter";
@@ -109,6 +110,7 @@ function ShelfGoal({
   name: string;
   phone: boolean;
 }) {
+  const locale = useLocale();
   if (!goal) return <h3 className={shelves.goalName}>{name}</h3>;
   const failed = goal.checks.find((check) => check.state === "failed");
   const budget = !phone && "budget" in goal ? goal.budget : undefined;
@@ -129,19 +131,25 @@ function ShelfGoal({
             <CheckPip key={check.key} state={check.state} size="md" />
           ))}
           <span>
-            {goal.passed} of {goal.total} checks
+            <bdi>
+              {goal.passed} of {goal.total}
+            </bdi>{" "}
+            checks
           </span>
         </span>
         {budget && (
           <div className={shelves.goalBudget}>
             <span>
-              Spend {money(budget.used)} of {money(budget.cap)}
+              Spend{" "}
+              <bdi>
+                {money(locale, budget.used)} of {money(locale, budget.cap)}
+              </bdi>
             </span>
             <div className={shelves.goalSpend}>
               <Meter
                 className={shelves.spendMeter}
                 aria-label="Budget spent"
-                aria-valuetext={`${money(budget.used)} of ${money(budget.cap)}, ahead of today`}
+                aria-valuetext={`${money(locale, budget.used)} of ${money(locale, budget.cap)}, ahead of today`}
                 value={budget.used}
                 max={budget.cap}
               >
@@ -297,7 +305,11 @@ export function Shelves({
           }
           tone={tone(task)}
         />
-        {task.age && <small>{task.age}</small>}
+        {task.age && (
+          <small>
+            <bdi>{task.age}</bdi>
+          </small>
+        )}
       </span>
     );
   }
@@ -315,13 +327,15 @@ export function Shelves({
       >
         <span className={shelves.stripTitle}>
           <TaskMark task={task} />
-          <strong>{task.title}</strong>
+          <strong dir="auto">{task.title}</strong>
           {unseen?.has(task.key) && (
             <VisuallyHidden>Changed since you looked.</VisuallyHidden>
           )}
         </span>
         {task.status !== "quiet" && (
-          <span className={shelves.stripReason}>{task.reason}</span>
+          <span className={shelves.stripReason} dir="auto">
+            {task.reason}
+          </span>
         )}
         {!inRack && <CardAgent name={task.agent} info={task.agentInfo} />}
         {stateAndAge(task)}
@@ -392,7 +406,8 @@ export function Shelves({
                         <span title={latest.headline}>{latest.headline}</span>
                         <small title={latest.elapsed + " elapsed"}>
                           <VisuallyHidden>Elapsed </VisuallyHidden>
-                          {latest.elapsed} · {latest.updatedAge} ago
+                          <bdi>{latest.elapsed}</bdi> ·{" "}
+                          <bdi>{latest.updatedAge} ago</bdi>
                         </small>
                       </span>
                     )}

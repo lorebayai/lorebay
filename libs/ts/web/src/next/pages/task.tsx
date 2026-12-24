@@ -1,5 +1,6 @@
+import { getLocale, getTranslations } from "next-intl/server";
 import { host } from "@host";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
 import {
   getNamespacePersonRequest,
@@ -7,6 +8,7 @@ import {
 } from "../../api/requests";
 import { getTaskRequest, readTask } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
+import { readReleasedSurfaces } from "../../server/discovery";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
@@ -14,7 +16,9 @@ import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
+import { inboxAddress } from "./notice-namespace";
 import { readKnowledgeBatch } from "./knowledge-batch";
 import { words, type Search } from "./query-values";
 import { guardedRead } from "./read-guard";
@@ -98,7 +102,11 @@ async function readTaskPage(
     ((focusedRaw.space && focusedRaw.space.id !== task.space.id) ||
       focusedRaw.task?.task_id !== task.task_id)
   ) {
-    return { kind: "notice", request: focusedRaw.id } as const;
+    return {
+      kind: "other",
+      namespace: page.namespace.slug,
+      request: focusedRaw.id,
+    } as const;
   }
   const knowledgeProposal =
     focusedRaw != null && isKnowledgeProposal(focusedRaw);
@@ -127,10 +135,12 @@ async function readTaskPage(
     notFound();
   }
   const now = Date.now();
+  const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const focusedRequest =
     focusedRaw && (isSupportedFocusedRequest(focusedRaw) || knowledgeProposal)
-      ? projectFocusedRequest(focusedRaw, {
+      ? projectFocusedRequest(t, focusedRaw, {
           webBase: host.bases.web,
+          locale,
           now,
           timeZone,
           namespace: page.namespace.slug,
@@ -146,11 +156,11 @@ async function readTaskPage(
     waitingRequest,
     waitingRequests,
     focusedRequest,
-    clock: { now, timeZone },
+    clock: { locale, now, timeZone },
   } as const;
 }
 
-export default function TaskPage({
+function TaskPage({
   params,
   searchParams,
 }: {
@@ -187,12 +197,13 @@ export async function TaskRoute({
     ) : (
       <SpacePageFailure address={address} detail={result.detail} />
     );
-  if (result.value.kind === "notice")
-    return (
-      <LinkNoticePage
-        request={"request" in result.value ? result.value.request : undefined}
-      />
-    );
+  if (result.value.kind === "notice") return <LinkNoticePage />;
+  if (result.value.kind === "other") {
+    // Another task's request: the Inbox shows any request by its ID.
+    if (!isReleased("inbox", await readReleasedSurfaces()))
+      return <LinkNoticePage />;
+    redirect(inboxAddress(result.value.namespace, result.value.request).href);
+  }
   const {
     namespace,
     space,
@@ -212,6 +223,7 @@ export async function TaskRoute({
       <TaskClient
         key={viewStateKey(namespace.id, space.id, task.task_id)}
         layout={layout}
+        namespaceId={namespace.id}
         scene={{
           namespace: namespace.slug,
           spaceId: space.id,
@@ -238,3 +250,17 @@ export async function TaskRoute({
     </>
   );
 }
+
+export default withAreas(
+  [
+    "agents",
+    "comments",
+    "files",
+    "goals",
+    "knowledge",
+    "requests",
+    "spaces",
+    "tasks",
+  ],
+  TaskPage,
+);

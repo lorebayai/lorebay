@@ -10,6 +10,7 @@ use super::{Ledger, text};
 pub const TOOLS: &[&str] = &[
     "accept_task",
     "add_checkpoint",
+    "add_finding",
     "ask_approval",
     "ask_question",
     "cancel_task",
@@ -24,7 +25,6 @@ pub const TOOLS: &[&str] = &[
     "decline_knowledge",
     "not_me_request",
     "answer_request",
-    "approve_request",
     "decline_request",
     "finish_task",
     "get_file",
@@ -204,6 +204,8 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         }
         "get_goal" | "pursue_goal" => json!({"goal_id":target.goal["id"]}),
         "release_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign release"}),
+        "add_finding" => json!({"goal_id":target.goal["id"],
+            "check_id":target.goal["terms"]["checks"][0]["id"], "verdict":"pass"}),
         "get_knowledge" => json!({"entry_id":target.entry["id"]}),
         "get_file" | "get_file_url" => json!({"file_id":target.file["id"]}),
         "upload_file" => json!({"task_id":target.task["task_id"], "name":"foreign.txt",
@@ -252,7 +254,7 @@ fn request_arguments(name: &str, target: &Target) -> Option<Value> {
         "answer_request" => {
             json!({"request_id":target.request["id"],"text":"Yes","quote":"Please do that."})
         }
-        "approve_request" | "decline_request" => {
+        "decline_request" => {
             json!({"request_id":target.request["id"],"quote":"Please do that."})
         }
         "withdraw_request" | "get_request" => json!({"request_id":target.request["id"]}),

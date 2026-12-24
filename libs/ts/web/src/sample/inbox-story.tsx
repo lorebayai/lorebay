@@ -132,6 +132,8 @@ export type Scenario = {
   state: InboxStoryState;
 
   phone?: boolean;
+  /** Replaces the subjects of the named updates. */
+  subjects?: Readonly<Record<string, string>>;
   /** Replaces parts of the state's own request, such as the review it carries. */
   request?: Partial<Request>;
   /** Opens the goal confirmation over the state's own request. */
@@ -142,6 +144,8 @@ export type Scenario = {
   allTab?: InboxViewProps["allTab"];
   /** Rows the page projected from server answers, listed with the state's own. */
   served?: readonly Activity[];
+  /** New for you, above what waits. */
+  newWork?: readonly Activity[];
   startOffline?: boolean;
   refuseFirstApproval?: boolean;
   alsoQuestion?: boolean;
@@ -347,9 +351,11 @@ export function InboxStory({
 
   phone: phoneStory,
   request: replacement,
+  subjects,
   confirmation,
   allTab,
   served = [],
+  newWork = [],
   startOffline,
   refuseFirstApproval,
   alsoQuestion,
@@ -786,7 +792,12 @@ export function InboxStory({
       : older === "done" && state !== "all-server"
         ? [...sourceUpdates(state), ...updates.filter(({ earlier }) => earlier)]
         : sourceUpdates(state)
-  ).filter(({ space }) => visibleSpace(space));
+  )
+    .filter(({ space }) => visibleSpace(space))
+    .map((record) => ({
+      ...record,
+      object: subjects?.[record.id] ?? record.object,
+    }));
   const standaloneHistory = linkedQueue
     ? []
     : allRequests.flatMap((request) =>
@@ -1093,7 +1104,8 @@ export function InboxStory({
         resolved={resolved.filter(
           ({ request }) => !request || queueMatches(filters, request),
         )}
-        unread={visibleUnread}
+        unread={new Set([...visibleUnread, ...newWork.map(({ id }) => id)])}
+        newWork={newWork}
         spaces={currentSpaces}
         actors={
           me.frame.namespace.logo
@@ -1110,7 +1122,7 @@ export function InboxStory({
         provenance={provenance}
         readTime={activityTime}
         count={waiting.length}
-        counts={me.frame.counts}
+        counts={{ ...me.frame.counts, newWork: newWork.length }}
         namespaceId={world.org.slug}
         navigation={sampleNavigation(me.frame, navigateMounted, !offline)}
         decisions={Object.fromEntries(
@@ -1128,13 +1140,6 @@ export function InboxStory({
         filters={filters}
         filterChoices={filterChoices}
         markThrough={markThrough?.updateId}
-        head={{
-          blocking: waiting.filter(({ blocking }) => blocking).length,
-          verbs: Object.entries(requestVerbs).map(([kind, verb]) => ({
-            verb,
-            count: waiting.filter((request) => request.kind === kind).length,
-          })),
-        }}
         order={order}
         selected={selected}
         status={status}
@@ -1471,7 +1476,6 @@ export function useOwnAgentDecisionStory(
       kind === "create" && initial === "decided" && !personal.personalSettings
         ? "waiting"
         : initial,
-      namespace,
       channel,
     ),
   );
@@ -1528,7 +1532,6 @@ export function useOwnAgentDecisionStory(
     const next = ownAgentApproval(
       kind,
       verb === "Declined" ? "declined" : "decided",
-      namespace,
       decidedIn,
     );
     latest.current = next;

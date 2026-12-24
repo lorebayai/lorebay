@@ -6,6 +6,14 @@ The Tasks list screen's text wireframes, one state per heading. [Tasks screens](
 
 Crew launch’s tasks are grouped by whose move it is. Each row gives the task title, agent, one reason and state with its age. Open it for its key, sponsor, goal, deliverable and reported steps.
 
+While every group fits one page, the list has no search, filters or counts
+beside the group headings, unless the address holds one, and a Canceled line
+with its count ends it. While every task waiting on people waits on the
+reader, the group reads Waiting on you.
+
+The For filter searches the space's people by name, and two people with one
+name also show their usernames.
+
 On a phone, the Tasks title takes its own row. When view choices are
 available, they fill the next row in equal segments. The selected choice is
 raised.
@@ -19,6 +27,18 @@ Stories in Storybook
 - Worst case
 - Live now Tasks panel
 - Live now Tasks panel on a phone
+
+## Finished, not opened
+
+A finished task whose result the reader hasn't opened stays in view under
+Done, past the days Done otherwise keeps it, and folds in once opened. While
+one of them is older than those days, Done shows no count and the rest fold
+under More done. Past twenty, More in the Inbox leads to the rest.
+
+Stories in Storybook
+
+- Finished, not opened
+- Finished, not opened on a phone
 
 ## Tasks list, empty
 
@@ -50,6 +70,11 @@ Stories in Storybook
 - Long returned reason on a phone
 
 ## More than twenty reviews
+
+Once a group takes more than one page, search and a count strip head the
+list. The strip opens with the preset menu, Active by default with Done and
+Canceled, followed by each other group's full count; a count shows only its
+group.
 
 When `To review` holds more than twenty tasks (either expanded from the normal list or opened from the `To review` group filter):
 

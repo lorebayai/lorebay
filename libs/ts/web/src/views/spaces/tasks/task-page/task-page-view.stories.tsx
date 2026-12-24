@@ -307,7 +307,7 @@ export const ReviewSheetCheckSendsNoVerdict: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const submit = await page.findByRole("button", {
-      name: /^Accept version \d+$/u,
+      name: /^(Looks good|Accept version \d+)$/u,
     });
     const popup = submit.closest<HTMLElement>("[role='dialog']");
     if (!popup) throw new Error("The review sheet is not a dialog");
@@ -1849,7 +1849,9 @@ export const TaskReviewWrongSubject: Story = {
         }),
       ).toBeVisible();
       await expect(
-        page.queryByRole("button", { name: /^Accept version|^Decline…/u }),
+        page.queryByRole("button", {
+          name: /^Looks good|^Accept version|^Decline…/u,
+        }),
       ).not.toBeInTheDocument();
       await expect(
         page.getByLabelText("Recorded Task verdict count"),
@@ -3096,18 +3098,23 @@ export const PanelNoReviewer: Story = {
   },
 };
 
-export const TestedNoneStated: Story = {
-  name: "Tested · none stated",
+export const NothingTested: Story = {
+  name: "Nothing tested, no review",
   args: { state: "served-empty-tested" },
   async play({ canvasElement }) {
     const view = within(canvasElement);
-    await expect((await view.findAllByText("None stated"))[0]).toBeVisible();
+    await expect(
+      await view.findByRole("button", { name: "Looks good" }),
+    ).toBeVisible();
+    await expect(
+      view.queryByText(/Tested|None stated/u),
+    ).not.toBeInTheDocument();
   },
 };
 
-export const TestedNoneStatedPhone: Story = {
-  ...TestedNoneStated,
-  name: "Tested · none stated on a phone",
+export const NothingTestedPhone: Story = {
+  ...NothingTested,
+  name: "Nothing tested, no review on a phone",
   args: { state: "served-empty-tested", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
@@ -3129,7 +3136,7 @@ export const CompareAttempts: Story = {
     });
     await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
     await expect(
-      view.queryByRole("region", { name: "No review asked" }),
+      view.queryByRole("button", { name: /^Looks good$|^Accept version/u }),
     ).not.toBeInTheDocument();
     const versionSelect = await view.findByRole("button", {
       name: "Version 2",
@@ -3148,7 +3155,7 @@ export const CompareAttempts: Story = {
       ).toBeVisible();
     });
     await expect(
-      view.queryByRole("region", { name: "No review asked" }),
+      view.queryByRole("button", { name: /^Looks good$|^Accept version/u }),
     ).not.toBeInTheDocument();
     await userEvent.click(view.getByRole("button", { name: "Version 1" }));
     await userEvent.click(
@@ -3206,7 +3213,7 @@ export const NewAttemptInProgress: Story = {
       await page.findByRole("button", { name: "Check this" }),
     ).toBeEnabled();
     await expect(
-      view.queryByRole("region", { name: "No review asked" }),
+      view.queryByRole("button", { name: /^Looks good$|^Accept version/u }),
     ).not.toBeInTheDocument();
   },
 };
@@ -3246,7 +3253,7 @@ export const CheckCouldNotBeSaved: Story = {
     await expect(view.getByText(/Waiting on you/u)).toBeVisible();
     await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
     await expect(
-      view.queryByRole("region", { name: "No review asked" }),
+      view.queryByRole("button", { name: /^Looks good$|^Accept version/u }),
     ).not.toBeInTheDocument();
   },
 };
@@ -3347,10 +3354,10 @@ export const SomeoneElseDecided: Story = {
       await view.findByRole("button", { name: /^Review$/u }),
     );
     await userEvent.click(
-      await page.findByRole("radio", { name: "Accept version 1" }),
+      await page.findByRole("radio", { name: "Looks good" }),
     );
     await userEvent.click(
-      await page.findByRole("button", { name: "Accept version 1" }),
+      await page.findByRole("button", { name: "Looks good" }),
     );
     await waitFor(async () => {
       await expect(
@@ -3371,10 +3378,10 @@ export const SomeoneElseDecidedPhone: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await page.findByRole("button", { name: /Review/u }));
     await userEvent.click(
-      await page.findByRole("radio", { name: "Accept version 1" }),
+      await page.findByRole("radio", { name: "Looks good" }),
     );
     await userEvent.click(
-      await page.findByRole("button", { name: "Accept version 1" }),
+      await page.findByRole("button", { name: "Looks good" }),
     );
     await waitFor(async () => {
       await expect(
@@ -3395,10 +3402,10 @@ export const NewerResultArrived: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await view.findByRole("button", { name: /Review/u }));
     await userEvent.click(
-      await page.findByRole("radio", { name: "Accept version 1" }),
+      await page.findByRole("radio", { name: "Looks good" }),
     );
     await userEvent.click(
-      await page.findByRole("button", { name: "Accept version 1" }),
+      await page.findByRole("button", { name: "Looks good" }),
     );
     await expect(
       await page.findByText(
@@ -3419,10 +3426,10 @@ export const NewerResultArrivedSwitch: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await view.findByRole("button", { name: /Review/u }));
     await userEvent.click(
-      await page.findByRole("radio", { name: "Accept version 1" }),
+      await page.findByRole("radio", { name: "Looks good" }),
     );
     await userEvent.click(
-      await page.findByRole("button", { name: "Accept version 1" }),
+      await page.findByRole("button", { name: "Looks good" }),
     );
     await expect(
       await page.findByText(
@@ -3451,10 +3458,10 @@ export const NewerResultArrivedPhone: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await page.findByRole("button", { name: /Review/u }));
     await userEvent.click(
-      await page.findByRole("radio", { name: "Accept version 1" }),
+      await page.findByRole("radio", { name: "Looks good" }),
     );
     await userEvent.click(
-      await page.findByRole("button", { name: "Accept version 1" }),
+      await page.findByRole("button", { name: "Looks good" }),
     );
     await expect(
       await page.findByText(

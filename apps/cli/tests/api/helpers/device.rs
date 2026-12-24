@@ -152,7 +152,7 @@ pub fn expected_device_name() -> String {
             .chars()
             .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
     {
-        return "Lorebay CLI".to_owned();
+        return "Command line on an unnamed computer".to_owned();
     }
     let bounded: String = host.chars().take(100).collect();
     bounded.trim_end().to_owned()
@@ -527,6 +527,7 @@ pub fn add_namespace(server: &Server) -> Value {
     let mut other = server.credentials();
     other["id"] = json!(Uuid::now_v7());
     other["namespace"] = json!("other");
+    other["namespace_id"] = json!(Uuid::now_v7());
     other["pending"] = json!([{"command":["other write"], "input_digest":null, "key":Uuid::now_v7(), "created_at":0}]);
     let path = server.home().join(CREDENTIALS_FILE);
     let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();

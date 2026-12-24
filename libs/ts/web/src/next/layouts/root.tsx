@@ -14,7 +14,7 @@ import { call } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { getViewer } from "../../server/session";
 import { AppNavigation } from "../../shell/navigation";
-import { Messages } from "../messages";
+import { BaseMessages } from "../messages";
 
 export function generateMetadata(): Metadata {
   return { title: host.brand.name };
@@ -62,9 +62,9 @@ export default async function RootLayout({
       data-underline-links={appearance?.underline_links ? "" : undefined}
     >
       <body>
-        <Messages>
+        <BaseMessages>
           <AppNavigation>{children}</AppNavigation>
-        </Messages>
+        </BaseMessages>
       </body>
     </html>
   );

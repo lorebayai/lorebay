@@ -254,6 +254,13 @@ button.requestLine:hover {
   gap: var(--space-sm);
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
+  animation: show-slow var(--duration-loading-delay) step-end both;
+}
+
+@keyframes show-slow {
+  from {
+    visibility: hidden;
+  }
 }
 
 .slow span {
@@ -634,6 +641,11 @@ button.requestLine:hover {
   min-block-size: 3lh;
 }
 
+/* A clause follows the greeting once its source answers, on a second line. */
+.page[data-phone] .pageHead .sentence[data-settling] {
+  min-block-size: 2lh;
+}
+
 @container home (width < 39rem) {
   .columns {
     gap: var(--space-lg);
@@ -775,4 +787,9 @@ button.requestLine:hover {
 .widgetTitleAction {
   color: inherit;
   text-decoration: none;
+}
+
+.editLayout {
+  flex-shrink: 0;
+  white-space: nowrap;
 }

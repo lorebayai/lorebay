@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Accordion,
   AccordionHeader,
@@ -59,6 +60,7 @@ import { knowledgeLinks } from "../library/model";
 import css from "./focused-review.module.css";
 import {
   ReviewChangeActions,
+  UnapprovableRule,
   type FormDraft,
   type FormMode,
 } from "./review-change-actions";
@@ -163,6 +165,7 @@ export function FocusedReview({
   approveAll?: boolean;
   outcome?: WriteOutcome;
 }) {
+  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = context.webBase ?? inheritedBase;
   const { navigation } = context;
@@ -323,6 +326,8 @@ export function FocusedReview({
   const isViewed = (id: string) => seen.has(id) || Boolean(decisions[id]);
   const viewedCount = reviewable.filter(({ id }) => isViewed(id)).length;
   const hasPendingRule = pending.some(({ id }) => ruleIds.has(id));
+  const hasPendingUnapprovable = pending.some((change) => change.unapprovable);
+  const approvable = changes.some((change) => !change.unapprovable);
   const batchReady =
     !ownParty &&
     !viewer &&
@@ -333,7 +338,10 @@ export function FocusedReview({
   const confirmationRule =
     !ownParty && !viewer && !reversalBlocked
       ? pending.find(
-          ({ id }) => revisions.get(id) === confirmation && ruleIds.has(id),
+          ({ id, unapprovable }) =>
+            !unapprovable &&
+            revisions.get(id) === confirmation &&
+            ruleIds.has(id),
         )
       : undefined;
   const confirmationDraft =
@@ -887,7 +895,7 @@ export function FocusedReview({
         else closeComments();
       }}
     >
-      {commentLauncher(comments)}
+      {commentLauncher(t, comments)}
     </Button>
   );
   const commentsPanel = comments && commentsOpen && !phone && (
@@ -983,7 +991,8 @@ export function FocusedReview({
         )}
       </>,
       <div className={css.actions}>
-        {clean && (
+        {first.unapprovable && <UnapprovableRule />}
+        {clean && !first.unapprovable && (
           <Button
             size={actionSize}
             variant="primary"
@@ -1120,10 +1129,11 @@ export function FocusedReview({
     <>
       {proposal.condition === "revised" && (
         <p className={css.outcome} role="status">
-          Changed since you opened it. Read the updated words before approving.
+          Changed since you opened it. Read the updated words before{" "}
+          {approvable ? "approving" : "deciding"}.
         </p>
       )}
-      {ownParty && (
+      {ownParty && approvable && (
         <p className={css.outcome}>
           Your agent proposed this, so an owner or admin approves it.
         </p>
@@ -1307,23 +1317,27 @@ export function FocusedReview({
         </>,
         viewer && pending.length > 0
           ? viewerFoot
-          : !ownParty && approveAll && pending.length > 0 && (
-              <div className={css.phoneStack}>
-                <Button
-                  variant="primary"
-                  size="touch"
-                  disabled={!batchReady}
-                  onClick={submitBatch}
-                >
-                  {approvalLabel}
-                </Button>
-                {!batchReady && (
-                  <p className={css.outcome}>
-                    View every change you can approve to approve them together.
-                  </p>
-                )}
-              </div>
-            ),
+          : !ownParty &&
+              !hasPendingUnapprovable &&
+              approveAll &&
+              pending.length > 0 && (
+                <div className={css.phoneStack}>
+                  <Button
+                    variant="primary"
+                    size="touch"
+                    disabled={!batchReady}
+                    onClick={submitBatch}
+                  >
+                    {approvalLabel}
+                  </Button>
+                  {!batchReady && (
+                    <p className={css.outcome}>
+                      View every change you can approve to approve them
+                      together.
+                    </p>
+                  )}
+                </div>
+              ),
       );
     }
     const status = changeStatus(

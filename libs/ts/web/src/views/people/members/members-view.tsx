@@ -1,6 +1,7 @@
 "use client";
 
 import { Card } from "@lorebay/ui/card";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { Delayed } from "@lorebay/ui/delayed";
 import { FilterBar } from "@lorebay/ui/filter-bar";
 import {
@@ -194,6 +195,7 @@ export function MembersView({
       data-pane={children ? true : undefined}
       ref={content}
     >
+      {availability !== "stale" && <FrameOfflineNotice />}
       <section className={styles.roster} aria-label="Org members" ref={roster}>
         {membersHeader}
         {availability === "stale" && (
@@ -201,169 +203,174 @@ export function MembersView({
             <OfflineNotice onRetry={onRetry} />
           </div>
         )}
-        <div className={styles.filters} data-phone={phone || undefined}>
-          <SearchField
-            inputRef={search}
-            label="Find a member by name"
-            placeholder="Find by name"
-            value={query}
-            onValueChange={(q) => {
-              onFiltersChange({ ...filters, q });
-            }}
-          />
-          {phone ? (
-            <FilterBar
-              variant="staged"
-              fields={[
-                {
-                  id: "role",
-                  label: "Role",
-                  single: true,
-                  options: roleChoices,
-                },
-                {
-                  id: "former",
-                  label: "Show",
-                  single: true,
-                  options: [{ value: "former", label: "Former members" }],
-                },
-              ]}
-              value={{
-                role: role ? [`role:${role}`] : [],
-                former: former ? ["former"] : [],
+        <div className={styles.memberList}>
+          <div className={styles.filters} data-phone={phone || undefined}>
+            <SearchField
+              inputRef={search}
+              label="Find a member by name"
+              placeholder="Find by name"
+              value={query}
+              onValueChange={(q) => {
+                onFiltersChange({ ...filters, q });
               }}
-              onValueChange={(next) => {
-                onFiltersChange({
-                  ...filters,
-                  role: next.role?.[0]?.slice("role:".length),
-                  former: Boolean(next.former?.length),
-                });
+            />
+            {phone ? (
+              <FilterBar
+                variant="staged"
+                fields={[
+                  {
+                    id: "role",
+                    label: "Role",
+                    single: true,
+                    options: roleChoices,
+                  },
+                  {
+                    id: "former",
+                    label: "Show",
+                    single: true,
+                    options: [{ value: "former", label: "Former members" }],
+                  },
+                ]}
+                value={{
+                  role: role ? [`role:${role}`] : [],
+                  former: former ? ["former"] : [],
+                }}
+                onValueChange={(next) => {
+                  onFiltersChange({
+                    ...filters,
+                    role: next.role?.[0]?.slice("role:".length),
+                    former: Boolean(next.former?.length),
+                  });
+                }}
+              />
+            ) : (
+              <>
+                <div className={styles.choice}>
+                  <Choice
+                    label="Filter by role"
+                    value={role ? `role:${role}` : "all"}
+                    choices={[
+                      { value: "all", label: "All roles" },
+                      ...roleChoices,
+                    ]}
+                    onChange={(value) => {
+                      onFiltersChange({
+                        ...filters,
+                        role:
+                          value === "all"
+                            ? undefined
+                            : value.slice("role:".length),
+                      });
+                    }}
+                  />
+                </div>
+                <div className={styles.choice}>
+                  <Choice
+                    label="Membership"
+                    value={former ? "former" : "current"}
+                    choices={[
+                      { value: "current", label: "Current members" },
+                      { value: "former", label: "Current and former" },
+                    ]}
+                    onChange={(value) => {
+                      onFiltersChange({
+                        ...filters,
+                        former: value === "former",
+                      });
+                    }}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+          {availability === "loading" ? (
+            <RosterLoading phone={phone} />
+          ) : availability === "failed" ? (
+            <PageListState
+              pose="error"
+              title="Members couldn’t load"
+              line="Try again to see the org’s people."
+              action={{
+                label: "Try again",
+                onClick: () => {
+                  search.current?.focus();
+                  if (onRetry) onRetry();
+                  else window.location.reload();
+                },
               }}
             />
           ) : (
             <>
-              <div className={styles.choice}>
-                <Choice
-                  label="Filter by role"
-                  value={role ? `role:${role}` : "all"}
-                  choices={[
-                    { value: "all", label: "All roles" },
-                    ...roleChoices,
-                  ]}
-                  onChange={(value) => {
-                    onFiltersChange({
-                      ...filters,
-                      role:
-                        value === "all"
-                          ? undefined
-                          : value.slice("role:".length),
-                    });
+              {members.length ? (
+                <MemberRoster
+                  members={members}
+                  namespace={namespace.slug}
+                  viewerId={viewerId}
+                  roles={roles}
+                  selectedUsername={selectedUsername}
+                  phone={phone}
+                  navigation={{ ...navigation, webBase: webBase ?? frameBase }}
+                  memberRowEnd={memberRowEnd}
+                />
+              ) : page.number > 1 ? (
+                <p className={styles.muted} role="status">
+                  No members on this page
+                </p>
+              ) : (
+                <NoListMatches
+                  message="No match"
+                  onClear={() => {
+                    search.current?.focus();
+                    onFiltersChange({ former });
                   }}
                 />
-              </div>
-              <div className={styles.choice}>
-                <Choice
-                  label="Membership"
-                  value={former ? "former" : "current"}
-                  choices={[
-                    { value: "current", label: "Current members" },
-                    { value: "former", label: "Current and former" },
-                  ]}
-                  onChange={(value) => {
-                    onFiltersChange({ ...filters, former: value === "former" });
-                  }}
-                />
-              </div>
-            </>
-          )}
-        </div>
-        {availability === "loading" ? (
-          <RosterLoading phone={phone} />
-        ) : availability === "failed" ? (
-          <PageListState
-            pose="error"
-            title="Members couldn’t load"
-            line="Try again to see the org’s people."
-            action={{
-              label: "Try again",
-              onClick: () => {
-                search.current?.focus();
-                if (onRetry) onRetry();
-                else window.location.reload();
-              },
-            }}
-          />
-        ) : (
-          <>
-            {members.length ? (
-              <MemberRoster
-                members={members}
-                namespace={namespace.slug}
-                viewerId={viewerId}
-                roles={roles}
-                selectedUsername={selectedUsername}
-                phone={phone}
-                navigation={{ ...navigation, webBase: webBase ?? frameBase }}
-                memberRowEnd={memberRowEnd}
-              />
-            ) : page.number > 1 ? (
-              <p className={styles.muted} role="status">
-                No members on this page
-              </p>
-            ) : (
-              <NoListMatches
-                message="No match"
-                onClear={() => {
-                  search.current?.focus();
-                  onFiltersChange({ former });
-                }}
-              />
-            )}
-            {"total" in page && members.length ? (
-              <Pagination
-                className={styles.pagination}
-                aria-label="Members pages"
-                page={page.number}
-                total={page.total}
-                pageSize={page.size}
-                rangeTypography="body"
-                labels={labels}
-                onPageChange={onPageChange}
-              />
-            ) : (
-              (page.number > 1 || hasNext) && (
+              )}
+              {"total" in page && members.length ? (
                 <Pagination
                   className={styles.pagination}
                   aria-label="Members pages"
                   page={page.number}
-                  pageCount={page.number + Number(hasNext)}
+                  total={page.total}
+                  pageSize={page.size}
+                  rangeTypography="body"
                   labels={labels}
                   onPageChange={onPageChange}
-                >
-                  {({ page }) => (
-                    <PaginationList className={styles.pageSteps}>
-                      <PaginationItem>
-                        <PaginationPrevious
-                          label={labels.previous}
-                          aria-label={labels.previousPage}
-                        />
-                      </PaginationItem>
-                      <li className={styles.pageCount} aria-live="polite">
-                        Page {formatCount.format(page)}
-                      </li>
-                      <PaginationItem>
-                        <PaginationNext
-                          label={labels.next}
-                          aria-label={labels.nextPage}
-                        />
-                      </PaginationItem>
-                    </PaginationList>
-                  )}
-                </Pagination>
-              )
-            )}
-          </>
-        )}
+                />
+              ) : (
+                (page.number > 1 || hasNext) && (
+                  <Pagination
+                    className={styles.pagination}
+                    aria-label="Members pages"
+                    page={page.number}
+                    pageCount={page.number + Number(hasNext)}
+                    labels={labels}
+                    onPageChange={onPageChange}
+                  >
+                    {({ page }) => (
+                      <PaginationList className={styles.pageSteps}>
+                        <PaginationItem>
+                          <PaginationPrevious
+                            label={labels.previous}
+                            aria-label={labels.previousPage}
+                          />
+                        </PaginationItem>
+                        <li className={styles.pageCount} aria-live="polite">
+                          Page {formatCount.format(page)}
+                        </li>
+                        <PaginationItem>
+                          <PaginationNext
+                            label={labels.next}
+                            aria-label={labels.nextPage}
+                          />
+                        </PaginationItem>
+                      </PaginationList>
+                    )}
+                  </Pagination>
+                )
+              )}
+            </>
+          )}
+        </div>
         {membersFooter}
       </section>
       {children}

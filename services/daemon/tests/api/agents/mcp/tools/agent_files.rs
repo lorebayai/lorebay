@@ -282,7 +282,7 @@ async fn call_upload_agent_file_fails_when_task_is_outside_writable_party() {
         &server,
         &outsider,
         own["task_id"].as_str().unwrap(),
-        "space.permission_required",
+        "access.role_not_allowed",
     )
     .await;
     assert_eq!(
@@ -293,7 +293,7 @@ async fn call_upload_agent_file_fails_when_task_is_outside_writable_party() {
             json!({"store_id":own_store["id"],"sent":1})
         )
         .await["code"],
-        "space.permission_required"
+        "access.role_not_allowed"
     );
     tasks::space_member(&server, &person, Method::DELETE, "").await;
     assert_refused_start(

@@ -112,11 +112,8 @@ export const readTaskOutline = endpoint({
 });
 
 const viewerScope = z.object({ namespace: opaque, space: opaque });
-const taskViewers = z.object({ people: z.array(z.uuid()) });
-export const taskPresence = taskViewers.extend({
-  members: z
-    .array(spaceMemberGroup.shape.person.extend({ role: spaceRole }))
-    .optional(),
+export const taskPresence = z.object({
+  people: z.array(spaceMemberGroup.shape.person.extend({ role: spaceRole })),
 });
 
 export const outlineReaderHeader = "X-Lorebay-Reader";
@@ -125,7 +122,7 @@ export const readTaskViewers = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers",
   input: viewerScope.extend({ task: taskRef }),
-  answer: taskViewers,
+  answer: taskPresence,
   surface: "presence",
   caller: "web_session",
 });
@@ -134,7 +131,9 @@ export const readSpaceViewers = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/viewers",
   input: viewerScope.extend({ ids: z.string() }),
-  answer: z.object({ items: z.array(taskViewers.extend({ id: opaque })) }),
+  answer: z.object({
+    items: z.array(z.object({ id: opaque, people: z.array(z.uuid()) })),
+  }),
   surface: "presence",
   caller: "web_session",
 });

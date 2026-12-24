@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 
 import {
+  changePassword,
   createAccount,
   createSession,
   resendConfirmation,
@@ -16,9 +17,11 @@ import { startDevice } from "./device";
 import { safeNext } from "./safe-next";
 import {
   clearSessionCookies,
+  cookieChange,
   deviceCookie,
   encodeSessionCookies,
   ossSession,
+  recoveryCookie,
   type CookieChange,
   type CookieChanges,
   type SessionCookies,
@@ -50,21 +53,29 @@ export interface OidcCallback {
   freshChallenge?: string;
 }
 
-type SignUpDetails = {
+type RunSignUpForm = {
   name: string;
   email: string;
   password: string;
+  username: string;
   timeZone: string;
   botCheck?: string;
   /** The `signUp` receipt of the pending sign-up this one replaces. */
   replaces?: string;
+  next?: string;
 };
 
-type RunSignUpForm = SignUpDetails & { username: string; next?: string };
-
-/** The account details for a sign-up run by this server or by the account store. */
+/** The account details for a sign-up run by this server, or the address alone for one the account store runs. */
 export type SignUpForm =
-  RunSignUpForm | (SignUpDetails & { mode: "hosted"; next: string });
+  | RunSignUpForm
+  | {
+      mode: "hosted";
+      email: string;
+      next: string;
+      botCheck?: string;
+      /** The `signUp` receipt of the pending sign-up this one replaces. */
+      replaces?: string;
+    };
 
 /** Sends a confirmation link again, from the sign-up receipt or a refused sign-in. */
 export type ResendConfirmation =
@@ -79,13 +90,23 @@ export interface SetupLinkContext {
 /** Requests recovery, sets a new password, or confirms an account email link. */
 export type RecoveryForm =
   | { step: "request"; email: string; botCheck?: string }
-  | { step: "hosted_start"; botCheck?: string }
-  | { step: "new_password"; password: string }
+  | { step: "hosted_start"; email: string; botCheck?: string }
+  | {
+      step: "new_password";
+      password: string;
+      recoveryReference: string;
+      /** The form's idempotency key, repeated only by an unchanged form after an unsure save. */
+      key?: string;
+    }
   | { step: "setup_password"; code: string; password: string }
   | {
       step: "confirm_link";
       code: string;
       kind: ConfirmationKind;
+      /** These three come with a hosted sign-up's link alone. */
+      email?: string;
+      name?: string;
+      password?: string;
     };
 
 /** The purpose the issuer must include as kind on /auth/confirm?code=…&kind=…. */
@@ -122,6 +143,10 @@ export type AuthAnswer =
     ))
   | AuthRefusal;
 
+/** A recovery's answer, which alone may end on the new password page. */
+export type RecoveryAnswer =
+  AuthAnswer | { kind: "password_saved"; changes?: CookieChanges };
+
 /** The account's second step, its remaining backup codes and unmet namespace rules. */
 export interface SecondStepState {
   onSince: Date | null;
@@ -142,21 +167,62 @@ export interface WebAuth {
   signIn(form: SignInForm): Promise<AuthAnswer>;
   /** Exchanges the authorization code in the browser that started OIDC sign-in. */
   exchangeOidcCode(callback: OidcCallback): Promise<AuthAnswer>;
-  /** Runs sign-up, with any setup link. `check_email` always carries `signUp`, a later one's `replaces`, and is the same for every address. */
+  /**
+   * Runs sign-up, with any setup link. `check_email` always carries `signUp`, a later one's `replaces`, and is the same for every address.
+   *
+   * For a hosted sign-up:
+   * - The mailed link is `/auth/confirm?code=…&kind=sign_up&email=…`, percent-encoded (`+` is `%2B`).
+   * - The code is long, random, single-use and expires.
+   * - Any setup link and `next` stay in the signing-up browser alone, never on the pending sign-up or in the link.
+   * - A kept setup link is kept with its address, used only when the verified address is that one, and dropped at the next sign-up, Confirm or sign-out.
+   */
   handOffSignUp(
     form: SignUpForm,
     setupLink?: SetupLinkContext,
   ): Promise<AuthAnswer>;
   /**
    * Sends the confirmation link again. `email` is unverified: match it to the receipt or to the sign-in proof in `cookies`, and pace it.
+   * It answers the same for every address, pacing refusals included.
    * An adapter bounds each call it makes in time; `ossAuth` stops at 10 seconds.
    */
   resendConfirmation(
     form: ResendConfirmation,
     cookies: SessionCookies,
   ): Promise<{ kind: "sent"; changes?: CookieChanges } | AuthRefusal>;
-  /** Handles recovery and account email links. Issuers and adapters normalizing links supply the code and its exact purpose. */
-  recover(form: RecoveryForm): Promise<AuthAnswer>;
+  /**
+   * Handles recovery and account email links, supplied with their exact purpose.
+   *
+   * Where recovery is `hosted`:
+   * - `hosted_start` mails `/auth/confirm?code=…&kind=recovery` and answers `check_email` at `/forgot-password`, in the same words, time and limits for every address.
+   * - `hosted_start` checks `botCheck` before anything else.
+   * - `hosted_start` counts each try before it looks the account up.
+   * - A recovery `confirm_link` answers `signed_in` with `next` at the new password page, and keeps the reference for `readRecoveryReference`.
+   * - A recovery `confirm_link` accepts only a recovery's code.
+   * - A recovery `confirm_link` calls `create_session` with the link's own end as `recovery_expires_at` before any other request carries its token, and nothing extends that end.
+   * - The reference stays in an `HttpOnly` cookie named `recoveryCookie`, and out of addresses, logs, errors and HTML.
+   * - `new_password` forwards `key` as the write's idempotency key.
+   * - `new_password` answers `password_saved`; its `session.fresh_sign_in_required` and `session.provider_sign_in_required` refusals offer a new link.
+   * - `new_password` refuses as `unavailable` where the password may yet be saved.
+   *
+   * For a hosted sign-up's `confirm_link`:
+   * - A link without `email`, `name` and `password`, or breaking the adapter's own rules (`validation.failed` on `name` or `password`), is refused before it is used.
+   * - The code is verified as a sign-up's, never a recovery's, and the verified address is compared with `email`, ignoring case, before anything is saved.
+   * - A mismatch, a finished account, or an expired, used, replaced or unknown link answers `sign_in.failed` alike, without looking the address up first.
+   * - Nothing set for the address before Confirm stays valid after it, also when saving the new password fails.
+   * - A refusal ends any session the check opened, and neither writes nor clears a session cookie.
+   * - With no answer from its platform, the adapter asks once more.
+   * - Where the link may then be used, it never throws: it answers `signed_in`, or a refusal that is true either way, such as `sign_up.password_unsaved`.
+   * - It throws only while the link is surely unused, and passes on a refused account without `field`.
+   * - A platform that refuses the password after the link is used answers `sign_up.password_unsaved`; `unavailable` and `link.invalid` belong to the page.
+   * - `sign_up.password_unsaved` follows an unanswered link check only if the reset link also reaches a never-confirmed address, else `sign_in.failed`.
+   * - A session still held after such a failure answers `signed_in` to the new password page, where the web serves it.
+   * - A refusal sentence never names a button and never says the address is confirmed.
+   * - Every refusal other than `sign_up.password_unsaved` says why and what the person can do.
+   * - `code`, `email`, `name` and `password` stay out of logs and errors, and the code and address out of access logs on `/auth/confirm` and `/sign-in`.
+   */
+  recover(form: RecoveryForm): Promise<RecoveryAnswer>;
+  /** Gives the reference a confirmed recovery link left in this session, or null without one. */
+  readRecoveryReference(cookies: SessionCookies): Promise<string | null>;
   /**
    * Records a pass the account store holds, and says what the second step's page draws: `next` when no code is
    * needed, `setup` when the session may set up the authenticator, else `code`. It never refuses with
@@ -298,7 +364,39 @@ export const ossAuth: WebAuth = {
       };
     }
   },
-  recover: refuseUnsupported,
+  async recover(form) {
+    if (form.step !== "new_password") return unsupportedRefusal;
+    try {
+      await call(
+        changePassword,
+        { password: form.password, recovery_reference: form.recoveryReference },
+        {
+          idempotencyKey: form.key ?? newIdempotencyKey(),
+          timeoutMs: getConfig().api.passwordTimeoutMs,
+        },
+      );
+    } catch (error) {
+      if (!(error instanceof WebApiError) || error.kind !== "problem")
+        throw error;
+      const rule = error.fieldErrors?.find(({ field }) => field === "password");
+      // A server failure can follow the save; a capability it doesn't offer cannot.
+      const unsure =
+        error.status >= 500 && error.code !== "server.feature_unsupported";
+      return {
+        kind: "refused",
+        code: unsure ? "unavailable" : error.code,
+        sentence: rule?.detail ?? error.detail ?? "Your password wasn't saved.",
+        field:
+          rule || error.code === "password.unchanged" ? "password" : undefined,
+      };
+    }
+    return {
+      kind: "password_saved",
+      changes: { cookies: [cookieChange(recoveryCookie, "", 0)], headers: {} },
+    };
+  },
+  readRecoveryReference: (cookies) =>
+    Promise.resolve(cookies[recoveryCookie]?.trim() || null),
   resumeSecondStep: rejectUnsupported,
   verifySecondStep: refuseUnsupported,
   readSecondStep: rejectUnsupported,

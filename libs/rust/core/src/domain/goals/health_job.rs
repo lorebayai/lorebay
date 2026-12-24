@@ -14,7 +14,7 @@ use crate::domain::space_state::open_job_space;
 use crate::domain::tenants::lock_live_job_tenant;
 use crate::entity::space_goal;
 use crate::operation::object_refs;
-use crate::repository::{GoalRepository, GoalTermsRepository};
+use crate::repository::{GoalFindingRepository, GoalRepository, GoalTermsRepository};
 use crate::{LibraryState, Write, WriteOperation};
 
 /// Lease for the periodic goal-health job.
@@ -107,7 +107,12 @@ async fn refresh_health(
         .await?
         .context("Missing goal terms")?;
     let latest = latest_row(write, row.id).await?;
-    let derived = health::for_goal(&row, &terms, latest.as_ref(), now);
+    let standings = GoalFindingRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .states_at(&[(row.id, row.terms_version)])
+        .await?;
+    let derived = health::for_goal(&row, &terms, latest.as_ref(), &standings, now);
     let visible = row.health != derived.health() || row.health_rules != derived.rules_json();
     if !visible && row.health_due_at == derived.due_at.map(|at| at.fixed_offset()) {
         write.finish_without_record();

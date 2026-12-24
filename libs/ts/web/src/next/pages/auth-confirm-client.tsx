@@ -7,8 +7,9 @@ import { AccountFocused } from "../../views/account/accounts/sign-up/account-par
 import {
   ConfirmEmailLinkView,
   ExpiredEmailLinkView,
+  SignUpUnfinishedView,
 } from "../../views/account/accounts/sign-up/email-link-view";
-import type { AuthFlow, AuthForm } from "../auth/auth-action";
+import type { ConfirmResult } from "../actions/auth-confirm";
 import { DocumentContinuation, refusalNotice } from "../auth/auth-forms";
 import { useAuthSubmission, useStripCode } from "../auth/use-auth-submission";
 
@@ -27,24 +28,65 @@ export function InvalidAuthLink() {
   );
 }
 
+type NewAccount = {
+  email: string;
+  rule?: string;
+  continueHref: string;
+  signInHref?: string;
+  forgotPasswordHref?: string;
+  inviteOnly: boolean;
+};
+
 export function AuthConfirmClient({
   action,
   kind,
   newLinkHref,
+  newAccount,
 }: {
-  action: AuthForm<AuthFlow>;
+  action: (
+    previous: ConfirmResult | null,
+    form: FormData,
+  ) => Promise<ConfirmResult>;
   kind: ConfirmationKind;
   newLinkHref?: string;
+  /** Present for a hosted sign-up's link alone. */
+  newAccount?: NewAccount;
 }) {
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action, {
     stripCode: true,
   });
   const value = result?.ok ? result.value : undefined;
+  const refusal = result?.ok === false ? result : undefined;
+  if (refusal?.code === "link.invalid") return <InvalidAuthLink />;
   if (
-    result?.ok === false &&
-    (result.code === "not_found.generic" || result.code === "sign_in.failed")
+    refusal?.code === "not_found.generic" ||
+    refusal?.code === "sign_in.failed"
   )
-    return <ExpiredEmailLinkView href={newLinkHref} />;
+    return (
+      <DeadLink
+        href={newLinkHref}
+        newAccount={newAccount}
+        signedIn={refusal.signedIn}
+      />
+    );
+  const fields = refusal?.fields;
+  if (
+    newAccount &&
+    refusal &&
+    refusal.code !== "unavailable" &&
+    !fields?.name &&
+    !fields?.password
+  ) {
+    const unsaved = refusal.code === "sign_up.password_unsaved";
+    return (
+      <SignUpUnfinishedView
+        sentence={refusal.detail}
+        passwordUnsaved={unsaved}
+        forgotPasswordHref={unsaved ? newAccount.forgotPasswordHref : undefined}
+        signInHref={newAccount.signInHref}
+      />
+    );
+  }
   return (
     <>
       <DocumentContinuation
@@ -52,11 +94,43 @@ export function AuthConfirmClient({
       />
       <ConfirmEmailLinkView
         kind={kind}
+        newAccount={
+          newAccount && {
+            email: newAccount.email,
+            rule: newAccount.rule,
+            name: refusal?.draft?.name,
+            errors: fields,
+          }
+        }
         busy={pending}
         notice={refusalNotice(result)}
         controls={{ action: formAction, onSubmit }}
         onConfirm={() => {}}
       />
     </>
+  );
+}
+
+function DeadLink({
+  href,
+  newAccount,
+  signedIn,
+}: {
+  href?: string;
+  newAccount?: NewAccount;
+  signedIn?: boolean;
+}) {
+  if (!newAccount) return <ExpiredEmailLinkView href={href} />;
+  if (signedIn)
+    return (
+      <ExpiredEmailLinkView newerEmail continueHref={newAccount.continueHref} />
+    );
+  return (
+    <ExpiredEmailLinkView
+      newerEmail
+      href={href}
+      signInHref={href ? undefined : newAccount.signInHref}
+      setupLink={!href && newAccount.inviteOnly}
+    />
   );
 }

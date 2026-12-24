@@ -53,9 +53,21 @@ pub(crate) async fn issue_ok(server: &Server, caller: &Value, items: &[(&str, &s
         .iter()
         .map(|(version_id, purpose)| json!({"version_id": version_id, "purpose": purpose}))
         .collect();
-    let response = post_grants(server, caller, "team", "", json!({"items": payload})).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    response.json().await.unwrap()
+    // SQLite has one writer: a grant write that waits past its bound is answered for a retry.
+    timeout(TEST_TIMEOUT, async {
+        loop {
+            let response = post_grants(server, caller, "team", "", json!({"items": payload})).await;
+            let status = response.status();
+            let body: Value = response.json().await.unwrap();
+            if body["code"] != "server.timeout" {
+                assert_eq!(status, StatusCode::OK, "{body}");
+                return body;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap()
 }
 
 async fn renew_ok(server: &Server, caller: &Value, tokens: &[&str]) -> Value {

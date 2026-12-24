@@ -45,16 +45,6 @@
   overflow-wrap: anywhere;
 }
 
-.summary {
-  margin: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.headFact {
-  white-space: nowrap;
-}
-
 .effects {
   --consequence-list-count-columns: minmax(0, 1fr);
 }
@@ -116,6 +106,9 @@
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .failedAction {
@@ -326,6 +319,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .activitySentence {
@@ -440,10 +436,6 @@
   column-gap: var(--space-2xs);
 }
 
-.summary[data-loading] {
-  visibility: hidden;
-}
-
 .filterRetry svg {
   color: var(--color-danger);
 }
@@ -489,6 +481,9 @@
   inline-size: 94%;
   color: transparent;
   border-radius: var(--radius-sm);
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .loadingMark[data-variant="block"] {
@@ -540,16 +535,6 @@
 .page[data-phone] .markAll {
   inline-size: var(--space-target-touch);
   min-block-size: var(--space-target-touch);
-}
-
-.counts {
-  margin-inline-start: auto;
-}
-
-.page[data-phone] .counts {
-  order: -1;
-  flex-basis: 100%;
-  margin-inline-start: 0;
 }
 
 .foldTitle {

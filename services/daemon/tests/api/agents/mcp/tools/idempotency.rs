@@ -164,7 +164,7 @@ async fn assert_request_relay_replays(server: &Server, person: &Value, agent: &V
     let asker = authorize_for(server, person, "Asking agent").await;
     let spaces = call(server, agent, "list_spaces", json!({})).await;
     let to = &spaces["items"][0]["caller_person_id"];
-    for tool in ["answer_request", "approve_request", "decline_request"] {
+    for tool in ["answer_request", "decline_request"] {
         let (ask, input) = match tool {
             "answer_request" => ("ask_question", json!({"question":"Which road?"})),
             _ => ("ask_approval", json!({"action":"Deploy"})),

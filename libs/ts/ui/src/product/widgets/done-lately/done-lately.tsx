@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { CheckCheck, FileText } from "lucide-react";
 import { useState } from "react";
 import { BarSeries, barSeriesTable } from "../../../patterns/bar-series";
@@ -118,7 +119,9 @@ function AchievedGoal({ goal }: { goal: DoneLatelyGoal }) {
   return (
     <div className={styles.goal}>
       <div className={styles.goalText}>
-        <p className={styles.goalTitle}>{goal.title}</p>
+        <p className={styles.goalTitle} dir="auto">
+          {goal.title}
+        </p>
         <p className={styles.byline}>
           {goal.space.name} · achieved{" "}
           <time dateTime={goal.achievedOn}>
@@ -160,7 +163,9 @@ function AcceptedResult({ result }: { result: DoneLatelyResult }) {
         }
       />
       <div className={styles.resultText}>
-        <p className={styles.resultTitle}>{title}</p>
+        <p className={styles.resultTitle} dir="auto">
+          {title}
+        </p>
         <p className={styles.byline}>
           {agent && <AgentMark className={styles.agent} {...agent} />}
           {agent && (
@@ -252,6 +257,7 @@ export function DoneLatelyFigure({
   current?: number;
   stale?: boolean;
 }) {
+  const t = useTranslations();
   const points = doneLatelySeries(input);
   const average =
     points.reduce((sum, { value }) => sum + value, 0) / points.length;
@@ -270,7 +276,7 @@ export function DoneLatelyFigure({
       table={
         compact
           ? undefined
-          : barSeriesTable(points, {
+          : barSeriesTable(t, points, {
               caption: trendName,
               unit: "count",
               latestLabel: "this week",

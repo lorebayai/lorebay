@@ -5,7 +5,8 @@ The Waiting on you screen's text wireframes, one state per heading. [Requests sc
 ## Waiting on you, the Inbox's default tab
 
 The Inbox's default tab at `/inbox?namespace=acme`. Blocking requests
-lead and the bar counts requests by verb. Selecting
+lead, and only the tab counts what waits. Filters and the order show once
+what waits takes more than one page, or while the address holds a filter. Selecting
 a row opens its decision with the target in view. The asker's recommended
 answer comes first and is filled. A pick stays in view with Undo for ten
 seconds, including after reloading, and records when that time passes.
@@ -18,12 +19,16 @@ The chat hint sits under the question or approval actions when the request
 waits on the reader and they have a chat for it. The hint clears during Undo,
 in a receipt and while the request management form is open.
 
+When the kind of an Approval says nothing is left to change, the person who
+decides it reads that sentence above the actions.
+
 Stories in Storybook
 
 - Waiting on you, questions and results, then open the question
 - Waiting on you, every kind
 - Question · no target
 - Approval
+- Approval · nothing left to change
 - You can also decide
 
 ## The full review in the pane
@@ -95,6 +100,20 @@ Stories in Storybook
 - Not me with effects
 - Not me with effects on a phone
 
+## New for you
+
+The tab opens with New for you: the finished results the reader hasn't
+opened, newest first, each task once, in the All tab's row form. A row opens
+its task and leaves once opened. A result whose review waits on the reader
+stays with what waits instead. With nothing new there is no heading. Load more
+finished tasks, under the rows, adds the next page while there is one. Mark as
+read on a row reads every result of its task.
+
+Stories in Storybook
+
+- New for you
+- New for you on a phone
+
 ## Waiting on you on a phone
 
 The Inbox tab opens on Waiting on you. Opening any row shows the
@@ -106,3 +125,4 @@ Stories in Storybook
 - Waiting on you on a phone, questions and results, then open the question
 - Waiting on you on a phone, every kind
 - Question · no target · phone
+- Approval · nothing left to change · phone

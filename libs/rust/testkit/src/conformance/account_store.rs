@@ -1037,9 +1037,15 @@ macro_rules! __account_hosted_scenarios {
             let social = driver
                 .hosted_sign_in("alice", "social", driver.device())
                 .await?;
-            let passkey = driver
+            let outside_passkey = driver
                 .hosted_sign_in("alice", "passkey", driver.device())
                 .await?;
+            let passkey = driver.local_sign_in("alice").await?;
+            let database = &driver.state().database;
+            let write = database.begin_write().await?;
+            let marked = Uuid::parse_str(passkey.summary["id"].as_str().context("session")?)?;
+            $crate::mark_passkey_session(&write, marked).await?;
+            database.commit_write(write).await?;
             let keep =
                 Uuid::parse_str(sessions.browser.summary["id"].as_str().context("session")?)?;
             let except = matches!(reason, SessionsEnd::PasswordChanged).then_some(keep);
@@ -1052,12 +1058,12 @@ macro_rules! __account_hosted_scenarios {
                 .delete_account_sessions(sessions.browser.account, except, reason.clone(), driver.now())
                 .await?;
             let mut expected = Vec::new();
-            for session in [&sessions.browser, &social, &passkey] {
+            for session in [&sessions.browser, &social, &passkey, &outside_passkey] {
                 let should_end = match &reason {
                     SessionsEnd::IdentityUnlinked { provider } => {
                         session.summary["method"] == *provider
                     }
-                    SessionsEnd::PasskeyRemoved => session.summary["method"] == "passkey",
+                    SessionsEnd::PasskeyRemoved => session.summary["id"] == passkey.summary["id"],
                     SessionsEnd::PasswordChanged => session.summary["id"] != keep.to_string(),
                     SessionsEnd::PasswordRecovered
                     | SessionsEnd::SecondStepSetUp
@@ -2084,7 +2090,7 @@ macro_rules! __identity_account_support {
                             DateTime::<Utc>::from_timestamp_millis(person.created_at)
                                 .context("invalid person created_at")?,
                         ))?;
-                        Ok::<_, anyhow::Error>(json!({
+                        let mut item = json!({
                             "id": person.id,
                             "username": person.username,
                             "name": person.name,
@@ -2094,7 +2100,13 @@ macro_rules! __identity_account_support {
                             "left": null,
                             "agents": 0,
                             "photo": null,
-                        }))
+                        });
+                        if role == "admin" {
+                            item["space_role_cap"] = Value::Null;
+                            item["reach"] = Value::Bool(false);
+                            item["takes_ownerless"] = Value::Null;
+                        }
+                        Ok::<_, anyhow::Error>(item)
                     })
                     .collect::<Result<Vec<_>>>()?;
                 assert_eq!(

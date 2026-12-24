@@ -3,7 +3,7 @@ use std::slice::from_ref;
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_core::{TenantError, tenants_by_id};
+use lorebay_core::{TenantError, namespace_name, tenants_by_id};
 use lorebay_database::Database;
 use lorebay_types::{Clock, Secret, sha256_hex, unix_millis};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
@@ -13,8 +13,10 @@ use uuid::Uuid;
 
 use super::access::{
     AccessError, AgentTenantLock, account_has_active_person, linked_person, lock_account_link,
-    lock_agent_graph,
+    lock_agent_graph, tenant_kind,
 };
+use super::authorization::lists_redirect;
+use super::client_document::require_current_document;
 use super::device_sign_in::{DeviceError, exchange_device_code};
 use super::oauth_client::RegisteredClientMetadata;
 use super::person_sign_in::{
@@ -172,6 +174,7 @@ async fn exchange_code(
         return Err(TokenError::InvalidGrant);
     }
     active_account(&transaction, code.account_id, code.tenant_id).await?;
+    require_usable_app(state, &client, &code.redirect_uri)?;
     let live_count = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
@@ -179,12 +182,13 @@ async fn exchange_code(
         .await?;
     if live_count >= u64::from(state.config.agent_sign_in_limit) {
         let tenant_id = code.tenant_id.to_string();
-        let tenant_name = tenants_by_id(&transaction, from_ref(&tenant_id))
+        let tenant = tenants_by_id(&transaction, from_ref(&tenant_id))
             .await?
             .remove(&tenant_id)
-            .ok_or(TokenError::InvalidGrant)?
-            .name;
-        let detail = too_many_sign_ins_sentence(state.config.agent_sign_in_limit, &tenant_name);
+            .ok_or(TokenError::InvalidGrant)?;
+        let kind = tenant_kind(&transaction, &tenant_id).await?;
+        let namespace = namespace_name(kind, tenant.name).name;
+        let detail = too_many_sign_ins_sentence(state.config.agent_sign_in_limit, &namespace);
         let mut model: oauth_code::ActiveModel = code.into();
         model.exchanged_at = Set(Some(stored_time(now)?));
         model.agent_sign_in_id = Set(None);
@@ -199,6 +203,21 @@ async fn exchange_code(
     repository.update(model).await?;
     database.commit_write(transaction).await?;
     Ok(tokens)
+}
+
+// A document can be withdrawn, or change its list, between the consent and this first exchange.
+fn require_usable_app(
+    state: &AuthState,
+    client: &oauth_client::Model,
+    redirect_uri: &str,
+) -> Result<(), TokenError> {
+    let metadata =
+        RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
+    require_current_document(state, client).map_err(|_| TokenError::InvalidGrant)?;
+    if !lists_redirect(&metadata, redirect_uri) {
+        return Err(TokenError::InvalidGrant);
+    }
+    Ok(())
 }
 
 async fn lock_code(
@@ -369,7 +388,7 @@ fn agent_sign_in_model(
 ) -> Result<ActiveModel, TokenError> {
     let metadata =
         RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
-    let vendor = metadata.vendor_mark(&client.client_name);
+    let vendor = metadata.vendor_mark(&client);
     Ok(ActiveModel {
         id: Set(id),
         account_id: Set(code.account_id),

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Activity, FileText } from "lucide-react";
 import { useState } from "react";
 import { CountStrip } from "../../../patterns/count-strip";
@@ -22,7 +23,7 @@ const groups = [
   { id: "failed-or-quiet", label: "Failed or quiet" },
 ] as const;
 
-type Group = (typeof groups)[number]["id"];
+export type AtWorkNowGroup = (typeof groups)[number]["id"];
 type Person = { id: string; name: string };
 type Space = { id: string; name: string };
 type Age = { minutes: number; label: string };
@@ -44,7 +45,7 @@ export type AtWorkNowRecord = {
   headline?: string;
 } & (
   | { state: "waiting" | "working"; waitingOn?: Person }
-  | { state: "review"; waitingOn?: Person; file: string }
+  | { state: "review"; waitingOn?: Person; file?: string }
   | { state: "failed" | "quiet" }
 );
 
@@ -71,13 +72,19 @@ export type AtWorkNowProps = Omit<
   scopeIds?: readonly string[];
   viewer?: Person;
   order?: AtWorkNowOrder;
+  /** Orders offered. Without `goal` the rows name no goal; with fewer than two there is no order menu. */
+  orders?: readonly AtWorkNowOrder[];
   defaultOrder?: AtWorkNowOrder;
   onOrderChange?: (order: AtWorkNowOrder) => void;
   onOpen?: (record: AtWorkNowRecord) => void;
   seeAll?: SeeAllTarget;
+  /** The words of See all. */
+  seeAllLabel?: string;
+  /** Tasks in each group, where `records` holds only some of them. */
+  counts?: Readonly<Partial<Record<AtWorkNowGroup, number>>>;
 };
 
-const orders = [
+const orderOptions = [
   { value: "group", label: "By group" },
   { value: "goal", label: "By goal" },
 ] as const;
@@ -86,7 +93,7 @@ const limits = { S: 3, M: 5, L: 8, phone: 1 };
 const count = new Intl.NumberFormat("en-US");
 const alphabetic = new Intl.Collator("en-US");
 
-function groupOf(state: AtWorkNowRecord["state"]): Group {
+function groupOf(state: AtWorkNowRecord["state"]): AtWorkNowGroup {
   return state === "failed" || state === "quiet" ? "failed-or-quiet" : state;
 }
 
@@ -164,23 +171,27 @@ function WorkStatus({
 function WorkRow({
   record,
   compact,
+  namesGoal,
   viewer,
   onOpen,
 }: {
   record: AtWorkNowRecord;
   compact: boolean;
+  namesGoal: boolean;
   viewer: AtWorkNowProps["viewer"];
   onOpen: AtWorkNowProps["onOpen"];
 }) {
   const { agent } = record;
   const status = <WorkStatus record={record} viewer={viewer} />;
   const update =
-    record.state === "review" ? (
+    record.state === "review" && record.file ? (
       <Tag icon={FileText} className={styles.file} truncate={false}>
         {record.file}
       </Tag>
     ) : record.headline ? (
-      <span className={styles.quote}>“{record.headline}”</span>
+      <span className={styles.quote} dir="auto">
+        “{record.headline}”
+      </span>
     ) : null;
   const contents = (
     <>
@@ -214,7 +225,9 @@ function WorkRow({
               </Avatar>
             )}
           </span>
-          {!compact && <span className={styles.goal}>{goalOf(record)}</span>}
+          {!compact && namesGoal && (
+            <span className={styles.goal}>{goalOf(record)}</span>
+          )}
         </span>
         {update ? (
           <span className={styles.update}>{update}</span>
@@ -302,15 +315,26 @@ export function AtWorkNow({
   state,
   defaultOrder = "group",
   order,
+  orders,
   onOrderChange,
   onOpen,
   seeAll,
+  seeAllLabel,
+  counts,
   menu,
   ...frameProps
 }: AtWorkNowProps) {
+  const t = useTranslations();
   const [localOrder, setLocalOrder] = useState(defaultOrder);
-  const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = frameOrder?.value ?? order ?? localOrder;
+  const options = orderOptions.filter(
+    ({ value }) => orders?.includes(value) ?? true,
+  );
+  const namesGoal = options.some(({ value }) => value === "goal");
+  const frameOrder = options.find(({ value }) => value === menu?.order?.value);
+  const chosenOrder = frameOrder?.value ?? order ?? localOrder;
+  const activeOrder = options.some(({ value }) => value === chosenOrder)
+    ? chosenOrder
+    : (options[0]?.value ?? "group");
   const inScope = (id: string) => !scopeIds?.length || scopeIds.includes(id);
   const scopedRecords = records.filter(({ space }) => inScope(space.id));
   const scopedPresence = presence.filter(({ space }) => inScope(space.id));
@@ -348,6 +372,7 @@ export function AtWorkNow({
       key={record.id}
       record={record}
       compact={compact}
+      namesGoal={namesGoal}
       viewer={viewer}
       onOpen={onOpen}
     />
@@ -371,7 +396,7 @@ export function AtWorkNow({
       <div className={styles.main}>
         {agentCount > 0 && (
           <div className={styles.summary}>
-            <p className={styles.lead}>
+            <p className={styles.lead} dir="auto">
               {count.format(agentCount)} {agentCount === 1 ? "agent" : "agents"}{" "}
               at work
               {spaceName ? (
@@ -389,7 +414,7 @@ export function AtWorkNow({
               items={grouped.map(({ id, label, records: rows }) => ({
                 id,
                 label: label.toLowerCase(),
-                count: rows.length,
+                count: counts?.[id] ?? rows.length,
               }))}
             />
           </div>
@@ -413,7 +438,7 @@ export function AtWorkNow({
               return rows.length ? (
                 <div key={id}>
                   <p className={styles.groupLabel}>
-                    {label} · {count.format(all.length)}
+                    {label} · {count.format(counts?.[id] ?? all.length)}
                   </p>
                   <ul className={styles.rows} role="list" aria-label={label}>
                     {rows.map(workRow)}
@@ -448,21 +473,35 @@ export function AtWorkNow({
           ? { shape: "rows", ...displayState }
           : displayState
       }
-      menu={{
-        ...menu,
-        order: {
-          value: activeOrder,
-          options: orders,
-          onChange: (value) => {
-            const next = orders.find((item) => item.value === value)?.value;
-            if (!next) return;
-            setLocalOrder(next);
-            onOrderChange?.(next);
-            menu?.order?.onChange(next);
-          },
-        },
-      }}
-      seeAll={seeAll && { ...seeAll, label: "See all on the board" }}
+      menu={
+        menu || options.length > 1
+          ? {
+              ...menu,
+              order:
+                options.length > 1
+                  ? {
+                      value: activeOrder,
+                      options,
+                      onChange: (value) => {
+                        const next = options.find(
+                          (item) => item.value === value,
+                        )?.value;
+                        if (!next) return;
+                        setLocalOrder(next);
+                        onOrderChange?.(next);
+                        menu?.order?.onChange(next);
+                      },
+                    }
+                  : undefined,
+            }
+          : undefined
+      }
+      seeAll={
+        seeAll && {
+          ...seeAll,
+          label: seeAllLabel ?? t("ui.widgets.seeAllOnBoard"),
+        }
+      }
       loadingPlaceholder={
         state?.kind === "loading" && (agentCount || quiet.length)
           ? body

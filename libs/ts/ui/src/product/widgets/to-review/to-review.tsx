@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Archive, Eye, FileSpreadsheet, FileText } from "lucide-react";
 import { Icon } from "../../../icon";
 import {
@@ -197,7 +198,7 @@ function Shelf({
               }
             />
           </span>
-          <p className={styles.cardTitle} title={result.title}>
+          <p className={styles.cardTitle} title={result.title} dir="auto">
             {result.title}
           </p>
           <ResultMeta result={result} />
@@ -235,7 +236,9 @@ function PhoneResults({
             />
           </span>
           <div className={styles.rowText}>
-            <p className={styles.rowTitle}>{result.title}</p>
+            <p className={styles.rowTitle} dir="auto">
+              {result.title}
+            </p>
             <ResultMeta result={result} phone />
           </div>
           <ReviewAction
@@ -256,11 +259,12 @@ function WaitHistory({
   counts: ReturnType<typeof countWaitAges>;
   words: string;
 }) {
+  const t = useTranslations();
   return (
     <Figure
       name="To review, by how long each has waited"
       takeaway={words}
-      table={ageHistogramTable(counts, "Results")}
+      table={ageHistogramTable(t, counts, "Results")}
     >
       <AgeHistogram counts={counts} name={ageName} height={64} />
     </Figure>
@@ -268,6 +272,7 @@ function WaitHistory({
 }
 
 function ByGoal({ results }: { results: readonly ToReviewPendingResult[] }) {
+  const t = useTranslations();
   const goals = new Map<string, BarListRow>();
   for (const { goal } of results) {
     const value = (goals.get(goal.id)?.value ?? 0) + 1;
@@ -284,7 +289,7 @@ function ByGoal({ results }: { results: readonly ToReviewPendingResult[] }) {
     <Figure
       name={goalsName}
       takeaway={`${first.label} has the most, ${number.format(first.value ?? 0)}.`}
-      table={barListTable(rows, {
+      table={barListTable(t, rows, {
         caption: goalsName,
         rowColumn: "Goal",
         valueColumn: "Results",
@@ -306,6 +311,7 @@ function ReviewResults({
   size: NonNullable<ToReviewProps["size"]>;
   onReview?: ToReviewProps["onReview"];
 }) {
+  const t = useTranslations();
   const isAssigned = ({ waitsOn }: ToReviewPendingResult) =>
     waitsOn.id === readerId;
   const myCount = results.filter(isAssigned).length;
@@ -320,7 +326,7 @@ function ReviewResults({
     results.reduce((max, result) => Math.max(max, result.ageMinutes), 0),
   );
   const counts = countWaitAges(results.map(({ ageMinutes }) => ageMinutes));
-  const words = ageHistogramWords(counts, oldest);
+  const words = ageHistogramWords(t, counts, oldest);
   const [oldestWords] = words.split(" · ");
   const waitHistory = <WaitHistory counts={counts} words={words} />;
 
@@ -349,7 +355,7 @@ function ReviewResults({
   const count = results.length;
   return (
     <>
-      <p className={styles.lead}>
+      <p className={styles.lead} dir="auto">
         {number.format(count)} {count === 1 ? "result" : "results"} to review.{" "}
         <span>
           {number.format(myCount)} wait on you · {oldestWords}

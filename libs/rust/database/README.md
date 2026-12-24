@@ -3,15 +3,22 @@
 `lorebay-database` opens SQLite and Postgres pools from `DatabaseOptions`. Pools
 wait up to 30 seconds for a connection; opening a pool gives up after 5 seconds.
 `is_database_timeout` recognizes pool and backend write timeouts through an
-error's sources. Use `Database::connection` for reads and
-`cursor_timestamp` for keyset cursors. `Database::write` gives work inside
+error's sources, and `rolled_back_code` returns the Postgres code of an error
+that rolled its transaction back, which can be tried again. Use
+`Database::connection` for reads and `cursor_timestamp` for keyset cursors.
+`one_unless_held` reads a row for a write, locked on Postgres, and finds nothing
+while another transaction holds it. `Database::write` gives work inside
 each transaction 1 second on either backend. A timeout rolls back the write.
 A commit that starts within the bound can run past it. On SQLite, the
 write-lock wait has its own 1-second timeout. `WriteError<E>` exposes its
 operation or database cause through `std::error::Error::source` when `E`
 implements `Error + 'static`. `begin_write` and `commit_write` bound work in a
-caller-managed transaction on the database side, without a client-side timeout
-or slow-write timer. Migration code opens a separate read-write connection
+caller-managed transaction on the database side, without a client-side timeout.
+A write open past 500 ms, however it was started and ended, adds one to
+`database.write_transactions.slow` and logs a warning with `open_ms` and
+`begin_ms`, the wait for a connection and, on SQLite, for the write lock. A
+write that waited as long to begin and never did is reported with `open_ms` 0.
+Migration code opens a separate read-write connection
 through `DatabaseOptions::connect_for_migrations`. `RetentionRule` specifies a
 table, its age column, and its retention window. `migrate` runs the supplied OSS
 migrator, then `HostMigrations::of::<M>()`, in one transaction under

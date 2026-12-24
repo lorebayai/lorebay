@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { useState, type ComponentProps } from "react";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import {
@@ -22,6 +23,10 @@ import {
   ReturnedAndFailed,
   type ReturnedAndFailedProps,
 } from "@lorebay/ui/returned-and-failed";
+import {
+  SinceYouLooked,
+  type SinceYouLookedProps,
+} from "@lorebay/ui/since-you-looked";
 import { StateChip, type StateChipTone } from "@lorebay/ui/state-chip";
 import { RequestAges } from "@lorebay/ui/waiting-on-people";
 import { Count, RequestCounts, Rows } from "@lorebay/ui/widget-content";
@@ -55,6 +60,8 @@ import {
 import type { useQuestionAcceptance } from "../../tasks/task-page/use-task";
 import { InlineDecision } from "../../requests/waiting-on-you/inline-decision";
 import css from "../space-content.module.css";
+type SeeAllTarget =
+  { href: string; onClick?: never } | { onClick: () => void; href?: never };
 type SummaryRow = {
   id: string;
   title: string;
@@ -96,6 +103,8 @@ export function overviewQuestionSubject(
 type Waiting = {
   type: "waiting";
   reader: string;
+  /** Decides with each row's `whoId` which rows are the reader's, whatever the names. */
+  readerId?: string;
   waitCount: number;
   ownCount: number;
   verbCounts: readonly { count: number; label: string }[];
@@ -115,6 +124,12 @@ type Waiting = {
     who: string;
     age: string;
     minutes?: number;
+    /** The recipient's ID. */
+    whoId?: string;
+    /** The request behind the row, which makes the row a link to it. */
+    request?: Request;
+    /** The request's own address, where it has one. */
+    href?: string;
   }[];
   actors: Readonly<Record<string, ChapterActor | undefined>>;
   shortcuts: boolean;
@@ -148,7 +163,10 @@ export type OverviewBody =
         | "viewer"
         | "onOpen"
         | "seeAll"
+        | "seeAllLabel"
+        | "counts"
         | "order"
+        | "orders"
         | "defaultOrder"
         | "onOrderChange"
       >;
@@ -182,12 +200,14 @@ export type OverviewBody =
         LatestResultsProps,
         | "results"
         | "historicalArrivals"
+        | "arrivals"
         | "today"
         | "readerId"
         | "spaceId"
         | "state"
         | "seeAll"
         | "order"
+        | "orders"
         | "defaultOrder"
         | "onOrderChange"
       >;
@@ -204,6 +224,7 @@ export type OverviewBody =
       type: "deadlines";
       today: string;
       viewer: string;
+      viewerId?: string;
       records: readonly DeadlineRecord[];
       rows: readonly SummaryRow[];
     }
@@ -213,6 +234,15 @@ export type OverviewBody =
       empty: string;
       count?: number;
       limit?: number;
+      /** See all, to the space's Feed. */
+      seeAll?: SeeAllTarget;
+    }
+  | {
+      type: "since";
+      data: Pick<
+        SinceYouLookedProps,
+        "changes" | "space" | "orders" | "seeAll"
+      >;
     }
   | {
       type: "spend";
@@ -228,6 +258,7 @@ export type OverviewWidget = {
   content: OverviewBody;
   empty: boolean;
   open?: () => void;
+  loading?: boolean;
   retry?: () => void;
   addToHome?: () => void;
 };
@@ -238,6 +269,7 @@ type OverviewScope = {
   params: { namespace: string; space: string };
   spaceId: string;
   canWrite: boolean;
+  lead: boolean;
   questionActions: ReturnType<typeof useQuestionAcceptance>;
 };
 
@@ -251,7 +283,7 @@ export function scopeOverviewWidget(
   scope: OverviewScope,
   kind: string,
 ): OverviewWidget | undefined {
-  const { base, navigation, params, spaceId, canWrite } = scope;
+  const { base, navigation, params, spaceId, canWrite, lead } = scope;
   const released = navigation.released;
   const content = widget.content;
   const data = scopedBody(content);
@@ -368,6 +400,19 @@ export function scopeOverviewWidget(
           subject,
           held,
           hasReceipt: !!held,
+          others: body.others.map((other) => {
+            const { request } = other;
+            if (request?.target.spaceId !== spaceId)
+              return { ...other, href: undefined };
+            // A step-up link decides, so a reader who can't write gets the request's own page.
+            const opened = canWrite
+              ? request
+              : { ...request, requiresStepUp: false, stepUpHref: undefined };
+            return {
+              ...other,
+              href: peopleRequestHref(base, navigation, opened, other.href),
+            };
+          }),
           reviewHref,
           reviewRequest:
             reviewRequest?.target.spaceId === spaceId
@@ -578,7 +623,7 @@ export function scopeOverviewWidget(
                     },
                   ];
                 }),
-                onUnpin: canWrite ? body.data.onUnpin : undefined,
+                onUnpin: lead && canWrite ? body.data.onUnpin : undefined,
                 seeAll: seeAll(body.data.seeAll, "space"),
               },
             }
@@ -591,11 +636,26 @@ export function scopeOverviewWidget(
         };
       case "rows":
         if (
-          (kind === "feed" && !routeIsVisible(navigation, "space_feed")) ||
+          (kind === "feed" && !isReleased("feed", released)) ||
           (kind === "changes" && !isReleased("seen_state", released))
         )
           return;
-        return { ...body, rows: scopedRows(body.rows) };
+        return {
+          ...body,
+          rows: scopedRows(body.rows),
+          seeAll: seeAll(body.seeAll, "space_feed"),
+        };
+      case "since":
+        return isReleased("seen_state", released)
+          ? {
+              ...body,
+              data: {
+                ...body.data,
+                changes: body.data.changes.filter(({ id }) => id === spaceId),
+                seeAll: seeAll(body.data.seeAll, "space_feed"),
+              },
+            }
+          : undefined;
       case "spend":
         return isReleased("figures", released) ? body : undefined;
       case "knowledge":
@@ -621,8 +681,8 @@ function resultsState(
 
 function PersonFace({ name }: { name: string }) {
   return (
-    <span className={css.actor} role="img" aria-label={name}>
-      <Avatar size="sm" aria-hidden="true">
+    <span className={css.actor} aria-hidden="true">
+      <Avatar size="sm">
         <AvatarFallback>{name[0]}</AvatarFallback>
       </Avatar>
     </span>
@@ -664,6 +724,7 @@ function SummaryRows({ rows }: { rows: readonly SummaryRow[] }) {
 const rowLimits = { S: 3, M: 5, L: 8, phone: 1 };
 
 function WaitingAges({ data }: { data: Waiting }) {
+  const t = useTranslations();
   const ageById = new Map(data.others.map(({ id, minutes }) => [id, minutes]));
   for (const request of [data.question, data.reviewRequest]) {
     if (request) ageById.set(request.id, request.minutes);
@@ -673,7 +734,10 @@ function WaitingAges({ data }: { data: Waiting }) {
   );
   if (!data.waitCount || ages.length !== data.waitCount) return null;
   return (
-    <RequestAges ages={ages} oldest={ageText(Math.floor(Math.max(...ages)))} />
+    <RequestAges
+      ages={ages}
+      oldest={ageText(t, Math.floor(Math.max(...ages)))}
+    />
   );
 }
 
@@ -727,6 +791,7 @@ function WaitingOnPeople({
     blockingCount,
     oldestWait,
     reader,
+    readerId,
     others,
     question,
     reviewRequest,
@@ -739,15 +804,29 @@ function WaitingOnPeople({
     undo,
     openQuestion,
   } = data;
-  const people = new Map<string, number>();
-  for (const { who } of others) {
-    if (who !== reader) people.set(who, (people.get(who) ?? 0) + 1);
+  const isReader = ({ who, whoId }: Waiting["others"][number]) =>
+    readerId === undefined && whoId === undefined
+      ? who === reader
+      : readerId !== undefined && whoId === readerId;
+  const actorOf = (askerId: string | undefined, asker: string) => {
+    if (askerId !== undefined) return actors[askerId];
+    return readerId === undefined ? actors[asker] : undefined;
+  };
+  const people = new Map<string, { who: string; count: number }>();
+  for (const other of others) {
+    if (isReader(other)) continue;
+    const key = other.whoId ?? other.who;
+    const count = (people.get(key)?.count ?? 0) + 1;
+    people.set(key, { who: other.who, count });
   }
   const visible = [...others]
     .sort(
       (a, b) =>
-        Number(b.who === reader) - Number(a.who === reader) ||
-        (data.order === "person" ? a.who.localeCompare(b.who) : 0) ||
+        Number(isReader(b)) - Number(isReader(a)) ||
+        (data.order === "person"
+          ? a.who.localeCompare(b.who) ||
+            (a.whoId ?? "").localeCompare(b.whoId ?? "")
+          : 0) ||
         (b.minutes ?? 0) - (a.minutes ?? 0) ||
         Number(b.preview) - Number(a.preview),
     )
@@ -768,7 +847,13 @@ function WaitingOnPeople({
         <p className={css.actor}>
           {phone && <span>{waitCount} waiting · </span>}
           <span>
-            {blockingCount} blocking{oldestWait && ` · oldest ${oldestWait}`}
+            <bdi>{blockingCount} blocking</bdi>
+            {oldestWait && (
+              <>
+                {" "}
+                · <bdi>oldest {oldestWait}</bdi>
+              </>
+            )}
           </span>
           {!phone && size !== "S" && (
             <>
@@ -778,11 +863,11 @@ function WaitingOnPeople({
                 </span>
               )}
               {Array.from(people)
-                .sort(([a], [b]) => a.localeCompare(b))
+                .sort(([, a], [, b]) => a.who.localeCompare(b.who))
                 .slice(0, ownCount > 0 ? 4 : 5)
-                .map(([who, count]) => (
-                  <span key={who} className={css.actor}>
-                    <PersonFace name={who} /> {count} on {who}
+                .map(([key, { who, count }]) => (
+                  <span key={key} className={css.actor}>
+                    <PersonFace name={who} /> {count} on <bdi>{who}</bdi>
                   </span>
                 ))}
             </>
@@ -793,10 +878,15 @@ function WaitingOnPeople({
         <>
           <p className={css.spread}>
             <span className={css.actor}>
-              <Identity actor={actors[question.asker]} name={question.asker} />{" "}
+              <Identity
+                actor={actorOf(question.askerId, question.asker)}
+                name={question.asker}
+              />{" "}
               asks
             </span>
-            <span>{question.age}</span>
+            <span>
+              <bdi>{question.age}</bdi>
+            </span>
           </p>
           <CardTitle level={3} variant="question">
             {question.question}
@@ -851,25 +941,49 @@ function WaitingOnPeople({
           }}
         >
           <Identity
-            actor={actors[reviewRequest.asker]}
+            actor={actorOf(reviewRequest.askerId, reviewRequest.asker)}
             name={reviewRequest.asker}
           />{" "}
-          Review · {reviewRequest.target.title} · {reviewRequest.age}
+          Review · <bdi>{reviewRequest.target.title}</bdi> ·{" "}
+          <bdi>{reviewRequest.age}</bdi>
         </Button>
       )}
       {!phone &&
         size !== "S" &&
-        visible.map(({ id, agent, q, who, age }) => (
-          <div className={css.spread} key={id}>
-            <span className={css.actor}>
-              <Identity actor={actors[agent]} name={agent} /> {q} · for {who}
-            </span>
-            <span>{age}</span>
-          </div>
-        ))}
-      {size === "L" && isReleased("figures", navigation.released) && (
-        <WaitingAges data={data} />
-      )}
+        visible.map((other) => {
+          const { id, agent, q, who, age, request, href } = other;
+          const row = (
+            <>
+              <span className={css.actor}>
+                <Identity
+                  actor={actorOf(request?.askerId, agent)}
+                  name={agent}
+                />{" "}
+                <bdi>{q}</bdi> · for <bdi>{isReader(other) ? "you" : who}</bdi>
+              </span>
+              <span className={css.waitingAge}>
+                <bdi>{age}</bdi>
+              </span>
+            </>
+          );
+          return href ? (
+            <a
+              className={[css.spread, css.waitingRow].join(" ")}
+              key={id}
+              href={href}
+              onClick={(event) => {
+                followRouteLink(event, href, navigation.onNavigate);
+              }}
+            >
+              {row}
+            </a>
+          ) : (
+            <div className={css.spread} key={id}>
+              {row}
+            </div>
+          );
+        })}
+      {size === "L" && <WaitingAges data={data} />}
     </div>
   ) : (
     <p className={css.actor}>
@@ -988,6 +1102,14 @@ export function OverviewWidgetBody({
           headingLevel={2}
         />
       );
+    case "since":
+      return (
+        <SinceYouLooked
+          {...data.data}
+          size={phone ? "phone" : "L"}
+          headingLevel={2}
+        />
+      );
     case "pinned":
       return (
         <Pinned
@@ -1065,6 +1187,7 @@ export function OverviewWidgetFrame({
   preview?: boolean;
   navigation: RouteNavigation;
 }) {
+  const t = useTranslations();
   const [goalOrder, setGoalOrder] = useState<"health" | "deadline">("health");
   const [waitingOrder, setWaitingOrder] = useState<"yours-first" | "person">(
     "yours-first",
@@ -1108,18 +1231,21 @@ export function OverviewWidgetFrame({
     widget.addToHome || order
       ? { onAddToHome: widget.addToHome, order }
       : undefined;
-  const title = preview ? undefined : widget.open;
-  const failed =
-    !preview && widget.retry
+  const title = preview || widget.loading ? undefined : widget.open;
+  const pending = preview
+    ? undefined
+    : widget.retry
       ? { kind: "failed" as const, onRetry: widget.retry }
-      : undefined;
+      : widget.loading
+        ? { kind: "loading" as const }
+        : undefined;
   if (data.type === "live")
     return (
       <LiveNow
         {...frame}
         {...data.data}
         onTitleOpen={title}
-        state={failed}
+        state={pending}
         menu={preview ? { disabled: true } : menu}
         onOpen={preview ? undefined : data.data.onOpen}
         seeAll={preview ? undefined : data.data.seeAll}
@@ -1131,7 +1257,7 @@ export function OverviewWidgetFrame({
         {...frame}
         {...data.data}
         onTitleOpen={title}
-        state={failed ?? resultsState(data.data, frame.size)}
+        state={pending ?? resultsState(data.data, frame.size)}
         menu={preview ? { disabled: true } : menu}
         seeAll={preview ? undefined : data.data.seeAll}
       />
@@ -1142,7 +1268,7 @@ export function OverviewWidgetFrame({
         {...frame}
         {...data.data}
         onTitleOpen={title}
-        state={failed}
+        state={pending}
         seeAll={preview ? undefined : data.data.seeAll}
         onUnpin={preview ? undefined : data.data.onUnpin}
       />
@@ -1152,6 +1278,7 @@ export function OverviewWidgetFrame({
       <AtWorkNow
         {...frame}
         {...data.data}
+        state={pending}
         onOpen={preview ? undefined : data.data.onOpen}
         menu={preview ? { disabled: true } : menu}
         seeAll={preview ? undefined : data.data.seeAll}
@@ -1162,19 +1289,33 @@ export function OverviewWidgetFrame({
       <ReturnedAndFailed
         {...frame}
         {...data.data}
+        state={pending}
         menu={preview ? { disabled: true } : menu}
         seeAll={preview ? undefined : data.data.seeAll}
       />
     );
-  if (!preview && data.type === "deadlines" && data.records.length)
+  // The timeline keeps its date axis behind a loading or failed state, so the plain frame draws those.
+  if (!preview && !pending && data.type === "deadlines" && data.records.length)
     return (
       <Deadlines
         {...frame}
         today={data.today}
         viewer={data.viewer}
+        viewerId={data.viewerId}
         records={data.records}
-        onTitleOpen={widget.open}
-        seeAll={widget.open && { onClick: widget.open }}
+        onTitleOpen={title}
+        seeAll={title && { onClick: title }}
+      />
+    );
+  if (data.type === "since")
+    return (
+      <SinceYouLooked
+        {...frame}
+        {...data.data}
+        onTitleOpen={title}
+        state={pending}
+        menu={preview ? { disabled: true } : menu}
+        seeAll={preview ? undefined : data.data.seeAll}
       />
     );
   const body = (
@@ -1192,11 +1333,19 @@ export function OverviewWidgetFrame({
       icon={widget.icon}
       onTitleOpen={title}
       state={
-        failed ?? (widget.empty ? { kind: "empty", content: body } : undefined)
+        pending?.kind === "loading"
+          ? { ...pending, shape: "rows" }
+          : (pending ??
+            (widget.empty ? { kind: "empty", content: body } : undefined))
       }
       menu={preview ? undefined : menu}
+      seeAll={
+        !preview && data.type === "rows" && data.rows.length && data.seeAll
+          ? { ...data.seeAll, label: t("web.spaces.overview.seeAllInFeed") }
+          : undefined
+      }
     >
-      {widget.empty ? undefined : body}
+      {widget.empty || widget.loading ? undefined : body}
     </WidgetFrame>
   );
 }

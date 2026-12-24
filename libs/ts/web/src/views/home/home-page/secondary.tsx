@@ -1,6 +1,8 @@
+import { useLocale, useTranslations } from "#translator";
 import type { Activity } from "../../catch-up/notifications/inbox/activity";
 import { routePath, type RouteId } from "../../../routes";
 import { ageText, type Request } from "../../spaces/requests/request";
+import { AgentMark } from "@lorebay/ui/agent-mark";
 import {
   HomeAgentSpend,
   type AgentSpendProps,
@@ -10,6 +12,12 @@ import { HomeAskedByYou } from "@lorebay/ui/asked-by-you";
 import { Button } from "@lorebay/ui/button";
 import type { CantOpenProps } from "@lorebay/ui/cant-open";
 import type { ConnectedToolsProps } from "@lorebay/ui/connected-tools";
+import {
+  signInAgents,
+  toolStates,
+  toolStateWords,
+  type HomeTool,
+} from "./widget-order";
 import {
   HomeDoneLately,
   doneLatelyTotals,
@@ -32,7 +40,6 @@ import {
 } from "@lorebay/ui/storage";
 import { HomeThisWeek } from "@lorebay/ui/this-week";
 import {
-  Agent,
   Count,
   Empty,
   Person,
@@ -43,12 +50,13 @@ import {
   inScope,
   minute,
   sizeLimit,
+  widgetTint,
   type HomeGoal,
   type WidgetContentProps,
 } from "@lorebay/ui/widget-content";
 import { BookOpen, Link2Off, Radio, Target } from "lucide-react";
-import type { ReactNode } from "react";
-import { healthWords, linkedRequests, requestHref } from "./model";
+import type { ComponentProps, ReactNode } from "react";
+import { agentEntry, healthWords, linkedRequests, requestHref } from "./model";
 import { PinUndoScope, usePinUndoFeedback } from "../../../shell/pin-undo";
 
 export type { ResultCard } from "@lorebay/ui/latest-results";
@@ -88,6 +96,32 @@ type AcceptedResult = Activity & {
   href: string;
 };
 
+/** `byId` and `byHarness` are the acting agent's; `by` is only its name. */
+export type HomeFeedRow = Activity & { byId?: string; byHarness?: string };
+
+function HomeAgentMark({
+  agent,
+  contributors,
+}: {
+  agent: {
+    id?: string;
+    name: string;
+    harness?: string;
+    tone?: ComponentProps<typeof AgentMark>["tone"];
+  };
+  contributors: WidgetContentProps["contributors"];
+}) {
+  const tint = agentEntry(contributors, agent.id)?.tint;
+  return (
+    <AgentMark
+      name={agent.name}
+      tone={agent.tone ?? (tint && widgetTint[tint])}
+      harness={agent.harness}
+      nested
+    />
+  );
+}
+
 export type HomeSecondaryData = {
   today: string;
   asOf: number;
@@ -96,7 +130,7 @@ export type HomeSecondaryData = {
   latestResults: readonly ResultCard[];
   reviewedResultId?: string;
   askedByYou: readonly { person: string; request: Request }[];
-  feed: readonly Activity[];
+  feed: readonly HomeFeedRow[];
   live: readonly LiveReading[];
   spend: readonly HomeSpendReading[];
   spendDays?: AgentSpendProps["days"];
@@ -112,7 +146,7 @@ export type HomeSecondaryData = {
     })[];
   };
   pinned: Pick<PinnedProps, "pins" | "onUnpin">;
-  tools: ConnectedToolsProps["records"];
+  tools: readonly HomeTool[];
   inaccessible: CantOpenProps["links"];
   storage?: Pick<StorageProps, "usage" | "breakdowns"> & {
     goalBreakdowns?: StorageProps["breakdowns"];
@@ -187,17 +221,16 @@ export function secondaryHidden(
   followAlong?: boolean,
   verdict?: Props["resultReview"],
 ) {
-  const scopeIds = scope?.length ? scope : undefined;
   const counts = doneLatelyTotals({
     today: data.today,
     weeks: data.done.weeks,
-    scopeIds,
+    scopeIds: scope,
   });
   return (
     !counts.goalsAchieved &&
     !counts.resultsAccepted &&
-    !acceptedThisWeek(data, scopeIds, followAlong).length &&
-    !(verdict === "accepted" && inScope(scopeIds, data.decidedResult?.space))
+    !acceptedThisWeek(data, scope, followAlong).length &&
+    !(verdict === "accepted" && inScope(scope, data.decidedResult?.space))
   );
 }
 
@@ -336,7 +369,14 @@ function Feed({
         id: record.id,
         title: record.object ?? record.title ?? record.text ?? record.note,
         note: record.by ? (
-          <Agent name={record.by} contributors={contributors} />
+          <HomeAgentMark
+            agent={{
+              id: record.byId,
+              name: record.by,
+              harness: record.byHarness,
+            }}
+            contributors={contributors}
+          />
         ) : record.actor && record.actor !== "Lorebay" ? (
           <Person name={record.actor} contributors={contributors} />
         ) : (
@@ -371,6 +411,7 @@ function Knowledge({
   order,
   filters,
 }: BodyProps) {
+  const t = useTranslations();
   const waitingRequests = preview ? undefined : waiting;
   const currentRequests = new Map(
     (waitingRequests ?? data.galleryRequests).map((request) => [
@@ -429,7 +470,7 @@ function Knowledge({
       <StatFigure
         name="Knowledge changes to decide"
         value={String(total)}
-        label={`to decide · oldest ${ageText(oldest)}`}
+        label={`to decide · oldest ${ageText(t, Math.floor(oldest))}`}
       />
       {(phone || preview || size !== "S") && (
         <Rows
@@ -447,8 +488,8 @@ function Knowledge({
                 title,
                 note:
                   batch.proposer.kind === "agent" ? (
-                    <Agent
-                      name={batch.proposer.name}
+                    <HomeAgentMark
+                      agent={batch.proposer}
                       contributors={contributors}
                     />
                   ) : (
@@ -518,6 +559,7 @@ function Pinned({
   filters,
   offline,
 }: BodyProps) {
+  const words = healthWords(useTranslations());
   const feedback = usePinUndoFeedback();
   const removePin = data.pinned.onUnpin;
   const records = homePinRecords(
@@ -579,7 +621,7 @@ function Pinned({
               ),
               note:
                 pin.kind === "goal"
-                  ? `${pin.space?.name ?? "Goal"} · ${healthWords[pin.state] ?? pin.state}`
+                  ? `${pin.space?.name ?? "Goal"} · ${words[pin.state] ?? pin.state}`
                   : pin.kind === "live-view"
                     ? pin.summary
                     : pin.space?.name,
@@ -629,13 +671,18 @@ function GetStarted({
   );
 }
 
-const toolStateOrder = [
-  "needs-sign-in",
-  "waiting-ok",
-  "unused",
-  "disconnected",
-  "live",
-];
+/** A sign-in nobody has used yet has no dates to show. */
+function usedWords({
+  firstUsed,
+  lastUsed,
+}: ConnectedToolsProps["records"][number]) {
+  return [
+    firstUsed && `First used ${firstUsed}`,
+    lastUsed && `Last used ${lastUsed}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 function Connected({
   size,
@@ -656,16 +703,20 @@ function Connected({
       (record) =>
         !readOnly &&
         (!filters?.state || record.status.state === filters.state) &&
-        (!filters?.agent || record.agent.name === filters.agent) &&
-        record.spaceIds.some((id) => inScope(scope, id)),
+        (!filters?.agent ||
+          signInAgents(record).some(({ name }) => name === filters.agent)) &&
+        // An agent still waiting for its first space has none to match.
+        (record.spaceIds.length
+          ? record.spaceIds.some((id) => inScope(scope, id))
+          : !scope),
     )
     .sort((a, b) =>
       order === "tool"
         ? a.name.localeCompare(b.name)
         : order === "agent"
           ? a.agent.name.localeCompare(b.agent.name)
-          : toolStateOrder.indexOf(a.status.state) -
-            toolStateOrder.indexOf(b.status.state),
+          : toolStates.indexOf(a.status.state) -
+            toolStates.indexOf(b.status.state),
     );
   const needsAttention = records.filter(
     ({ status }) => status.state !== "live",
@@ -675,7 +726,9 @@ function Connected({
   const connected = records.filter(
     ({ status }) => status.state !== "disconnected",
   );
-  const agents = new Set(connected.map((record) => record.agent.id)).size;
+  const agents = new Set(
+    connected.flatMap((record) => signInAgents(record).map(({ id }) => id)),
+  ).size;
   return (
     <>
       <StatFigure
@@ -699,21 +752,18 @@ function Connected({
             title: record.name,
             note: (
               <>
-                <Agent name={record.agent.name} contributors={contributors} />
-                {size === "L" && (
-                  <span>
-                    First used {record.firstUsed} · Last used {record.lastUsed}
-                  </span>
-                )}
+                {signInAgents(record).map((agent) => (
+                  <HomeAgentMark
+                    key={agent.id}
+                    agent={agent}
+                    contributors={contributors}
+                  />
+                ))}
+                {size === "L" && <span>{usedWords(record)}</span>}
                 {size === "M" && "note" in record && <span>{record.note}</span>}
               </>
             ),
-            mark:
-              "label" in record.status
-                ? record.status.label
-                : record.status.state === "live"
-                  ? "Connected"
-                  : "Needs sign-in",
+            mark: record.status.label ?? toolStateWords[record.status.state],
             open: offline
               ? undefined
               : () => {
@@ -722,8 +772,7 @@ function Connected({
                     [
                       record.machine,
                       "note" in record && record.note,
-                      `First used ${String(record.firstUsed)}`,
-                      `Last used ${String(record.lastUsed)}`,
+                      usedWords(record),
                     ]
                       .filter(Boolean)
                       .join(" · "),
@@ -748,6 +797,7 @@ function CantOpen({
   contributors,
   order,
 }: BodyProps) {
+  const dayFormat = date(useLocale());
   const records = data.inaccessible
     .filter((record) => inScope(scope, record.spaceId))
     .sort(
@@ -814,7 +864,7 @@ function CantOpen({
               ),
             mark: (
               <time dateTime={record.date}>
-                {date.format(new Date(record.date))}
+                {dayFormat.format(new Date(record.date))}
               </time>
             ),
             icon: <Icon icon={Link2Off} />,

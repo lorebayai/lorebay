@@ -1,10 +1,13 @@
+import { getLocale } from "next-intl/server";
 import { host } from "@host";
 import { notFound } from "next/navigation";
 
 import { getKnowledgeRequest } from "../../api/knowledge";
+import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { decodeSegment } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
+import { readDiscovery } from "../../server/discovery";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
 import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
@@ -16,9 +19,11 @@ import {
 import { readKnowledgeReviewData } from "../../server/knowledge-review";
 import { requireViewer } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
+import { slotContext } from "../../slots";
 import { noticeDate } from "../../tables/notice-change";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import { KnowledgeClient } from "./knowledge-client";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
@@ -73,14 +78,18 @@ async function redirectUnpublishedProposal(
 }
 
 async function readKnowledgePage(params: Params, search: Search) {
-  const [{ frame }, page, timeZone] = await Promise.all([
+  const [{ frame }, page, timeZone, discovery] = await Promise.all([
     readFrameProjection(),
     readSpacePage({ namespace: params.namespace, space: params.space }),
     readFrameTimeZone(),
+    host.slots.spaceBanner ? readDiscovery() : undefined,
   ]);
   const requestedVersion = parseVersionQuery(search.r);
   const reviewView = singleQuery(search.view) === "review";
-  const requestKey = singleQuery(search.request);
+  // A request opens here only in the focused view.
+  const requestKey = isReleased("focused_view", page.navigation.released)
+    ? singleQuery(search.request)
+    : undefined;
   const scope = { namespace: page.namespace.slug, space: page.space.slug };
   const resolvedBase = await resolveKnowledgeAddress({
     ...scope,
@@ -148,11 +157,12 @@ async function readKnowledgePage(params: Params, search: Search) {
       initials: frame.viewer.initial,
     },
     webBase: host.bases.web,
-    today: noticeDate(new Date().toISOString(), timeZone),
+    today: noticeDate(await getLocale(), new Date().toISOString(), timeZone),
+    discovery,
   } as const;
 }
 
-export default async function KnowledgePage({
+async function KnowledgePage({
   params,
   searchParams,
 }: {
@@ -172,10 +182,6 @@ export default async function KnowledgePage({
   const result = await guardedRead(address, async () => {
     const access = await gate("knowledge");
     if (access.kind === "notice") return { kind: "notice" } as const;
-    if (singleQuery(resolvedSearch.request)) {
-      const focused = await gate("request");
-      if (focused.kind === "notice") return { kind: "notice" } as const;
-    }
     return readKnowledgePage(resolvedParams, resolvedSearch);
   });
   if (result.kind === "failed") {
@@ -194,6 +200,7 @@ export default async function KnowledgePage({
     viewer,
     webBase,
     today,
+    discovery,
   } = result.value;
   // Not the request's address: the space redirect strips `notice` from it.
   const addressKey = viewStateKey(
@@ -217,6 +224,8 @@ export default async function KnowledgePage({
     space,
   );
 
+  const locale = await getLocale();
+  const readOnly = space.state === "archived" || space.held === true;
   const personalContext:
     { sessionKey: string; access: PersonalContextAccess } | undefined =
     namespace.person_id
@@ -228,7 +237,15 @@ export default async function KnowledgePage({
                   kind: "read",
                   reason: `Viewer in ${space.name} · set by ${space.name}. You can only read Personal context.`,
                 }
-              : { kind: "write" },
+              : readOnly
+                ? {
+                    kind: "clear",
+                    // The server refuses an archived space's writes before a hold's.
+                    reason:
+                      (space.state !== "archived" && space.hold?.sentence) ||
+                      "This space is read-only.",
+                  }
+                : { kind: "write" },
         }
       : undefined;
 
@@ -246,6 +263,7 @@ export default async function KnowledgePage({
         webBase={webBase}
         spaceName={space.name}
         role={space.role}
+        readOnly={readOnly}
         personalContext={personalContext}
         viewer={viewer}
         resolved={resolved}
@@ -255,7 +273,23 @@ export default async function KnowledgePage({
         reviewMode={reviewMode}
         focusedRequestKey={focusedRequestKey}
         today={today}
+        hostBanner={
+          discovery &&
+          host.slots.spaceBanner?.(
+            slotContext(
+              discovery,
+              namespace,
+              { id: space.id, slug: space.slug },
+              locale,
+            ),
+          )
+        }
       />
     </>
   );
 }
+
+export default withAreas(
+  ["agents", "comments", "knowledge", "requests", "spaces"],
+  KnowledgePage,
+);

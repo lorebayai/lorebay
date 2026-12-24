@@ -14,7 +14,7 @@ import {
   PopoverTrigger,
 } from "@lorebay/ui/popover";
 import { Textarea } from "@lorebay/ui/textarea";
-import { Check, FileText, X } from "lucide-react";
+import { Check, ChevronRight, FileText, X } from "lucide-react";
 import {
   Fragment,
   useContext,
@@ -23,6 +23,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useTranslations } from "#translator";
 import {
   allowedRouteHref,
   allowedSourceHref,
@@ -38,7 +39,12 @@ import {
   TaskNavigation,
   Who,
 } from "./frame";
-import type { Tested, TestedOutcome } from "./model";
+import {
+  isUnrequestedDelivery,
+  type Tested,
+  type TestedOutcome,
+} from "./model";
+import { showsTested } from "./review-bar";
 import { Row, StaticRow, WhenAppeared } from "./tabs";
 import { checkedWords, type TaskView } from "./use-task";
 import tested from "./tested-popover.module.css";
@@ -655,6 +661,24 @@ export function TestedContent({
   );
 }
 
+/** A finished task nobody checked says so in words, not as an empty figure. */
+export function isUnchecked(view: TaskView) {
+  return (
+    (isUnrequestedDelivery(view.scene) || view.scene.status === "accepted") &&
+    view.tested.length > 0 &&
+    view.tested.every(
+      ({ state }) => state === "claimed" || state === "unchecked",
+    )
+  );
+}
+
+/** The line's message when nothing is checked: an accepted result no longer asks for a check. */
+export function uncheckedKey(view: TaskView) {
+  return view.scene.status === "accepted"
+    ? "web.tasks.seeTested"
+    : "web.tasks.notChecked";
+}
+
 function checksWords(view: TaskView) {
   return view.tested.length
     ? (view.verifiedCount ?? checkedWords(view.tested))
@@ -669,7 +693,12 @@ export function ChecksSummary({
   view: TaskView;
   className?: string;
 }) {
-  const words = checksWords(view);
+  const t = useTranslations();
+  const unchecked = isUnchecked(view);
+  const words = unchecked ? t("web.tasks.notChecked") : checksWords(view);
+  // Only the line that opens the list changes; the list still says nothing was checked.
+  const line = unchecked ? t(uncheckedKey(view)) : words;
+  const figure = view.tested.length > 0 && !unchecked;
   const [open, setOpen] = useState(
     Boolean(view.initialTested || view.initialCheck || view.initialTestedRow),
   );
@@ -683,21 +712,20 @@ export function ChecksSummary({
     setOpen(false);
     view.openResultFile(file);
   };
+  if (!showsTested(view)) return null;
   const summary = (
     <span className={tested.body}>
-      {view.tested.length > 0 ? (
-        <Pips items={view.tested} />
-      ) : (
-        <span>Tested</span>
-      )}
-      <bdi>{words}</bdi>
+      {figure && <Pips items={view.tested} />}
+      {!view.tested.length && <span>Tested</span>}
+      <bdi>{line}</bdi>
+      {unchecked && <Icon icon={ChevronRight} />}
     </span>
   );
   const title = (
     <span className={tested.title}>
       <span>Tested</span>
       <span className={tested.figure}>
-        {view.tested.length > 0 && <Pips items={view.tested} />}
+        {figure && <Pips items={view.tested} />}
         {view.tested.length > 0 && <bdi>{words}</bdi>}
       </span>
     </span>
@@ -709,7 +737,7 @@ export function ChecksSummary({
           variant="ghost"
           size="touch"
           className={[tested.summary, className].filter(Boolean).join(" ")}
-          aria-label={view.tested.length > 0 ? `Tested, ${words}` : undefined}
+          aria-label={view.tested.length > 0 ? `Tested, ${line}` : undefined}
           aria-haspopup="dialog"
           onClick={() => {
             setOpen(true);
@@ -752,7 +780,7 @@ export function ChecksSummary({
           <Button
             variant="ghost"
             className={[tested.summary, className].filter(Boolean).join(" ")}
-            aria-label={view.tested.length > 0 ? `Tested, ${words}` : undefined}
+            aria-label={view.tested.length > 0 ? `Tested, ${line}` : undefined}
           />
         }
       >

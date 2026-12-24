@@ -325,7 +325,7 @@
 }
 .root:not([data-phone]) {
   container: file-view / inline-size;
-  padding: var(--space-lg);
+  padding-block: var(--space-lg);
 }
 
 .root[data-panel]:not([data-phone]) {
@@ -336,11 +336,6 @@
   margin-block-end: var(--space-sm);
 }
 
-@container file-view (width < 5rem) {
-  .root:not([data-panel]) .toolbar {
-    margin-inline: calc(var(--space-xs) - var(--space-lg));
-  }
-}
 @container file-view (width < 42rem) {
   .layout {
     grid-template-columns: minmax(0, 1fr);

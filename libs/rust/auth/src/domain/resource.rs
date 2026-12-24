@@ -1,4 +1,4 @@
-use lorebay_core::{TenantError, resolve_tenant_slug};
+use lorebay_core::{TenantError, tenants_by_slug};
 use lorebay_types::Bases;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -26,11 +26,11 @@ impl From<TenantError> for ResourceError {
     }
 }
 
-pub(crate) async fn resolve_resource(
-    transaction: &DatabaseTransaction,
+/// The namespace slug an MCP address names, whether or not one holds it.
+pub(crate) fn resource_slug<'a>(
     bases: &Bases,
-    resource: &str,
-) -> Result<String, ResourceError> {
+    resource: &'a str,
+) -> Result<&'a str, ResourceError> {
     let Some(slug) = resource
         .strip_prefix(&mcp_resource(bases))
         .and_then(|rest| rest.strip_prefix('/'))
@@ -40,6 +40,19 @@ pub(crate) async fn resolve_resource(
     if slug.is_empty() || slug.contains(['/', '?', '#']) {
         return Err(ResourceError::InvalidTarget);
     }
-    let tenant = resolve_tenant_slug(transaction, slug).await?;
+    Ok(slug)
+}
+
+pub(crate) async fn resolve_resource(
+    transaction: &DatabaseTransaction,
+    bases: &Bases,
+    resource: &str,
+) -> Result<String, ResourceError> {
+    let slug = resource_slug(bases, resource)?;
+    // An MCP address names a namespace by slug, as consent and the MCP endpoint read it.
+    let tenant = tenants_by_slug(transaction, &[slug.to_owned()])
+        .await?
+        .remove(slug)
+        .ok_or(TenantError::NotFound)?;
     Ok(tenant.id)
 }

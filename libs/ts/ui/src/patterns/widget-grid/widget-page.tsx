@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { GripVertical, LayoutGrid, Plus, RotateCcw } from "lucide-react";
 import {
   useEffect,
@@ -110,7 +111,8 @@ function Columns({
     say,
     saveRef,
   });
-  const labels = widgetGridLabels("overview");
+  const t = useTranslations();
+  const labels = widgetGridLabels(t, "overview");
   const arranged =
     variant === "configurable" && items.every(({ size }) => size === "M");
   const canStack = !edit && !phone && arranged;
@@ -296,7 +298,8 @@ export function WidgetPage({
           close: "Close templates",
         }
       : undefined;
-  const labels = widgetGridLabels("overview");
+  const t = useTranslations();
+  const labels = widgetGridLabels(t, "overview");
   const saving = useRef(false);
   const isEditing = editing !== undefined;
   useEffect(() => {

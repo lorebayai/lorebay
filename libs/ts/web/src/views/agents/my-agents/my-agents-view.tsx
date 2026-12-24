@@ -4,6 +4,7 @@ import {
   NamedOrderMotion,
   useNamedOrderMotion,
 } from "../../../shell/list-motion";
+import { namespaceName } from "../../../shell/namespace-name";
 import { OverlayPresence } from "../../../shell/overlay-presence";
 import { AgentFace, AgentRow } from "@lorebay/ui/at-work-now";
 import { AgentSpend, type AgentSpendProps } from "@lorebay/ui/agent-spend";
@@ -43,6 +44,7 @@ import {
   ToastTitle,
 } from "@lorebay/ui/toast";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { Bot, Check, Ellipsis, Search } from "lucide-react";
 import {
   useContext,
@@ -89,6 +91,8 @@ import {
   type JoinCardProps,
   type JoinFlowProps,
 } from "../join-prompt/join-view";
+import { useTranslations } from "#translator";
+
 import { AgentDetail, statusTones } from "./agent-detail";
 import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
 import {
@@ -405,7 +409,11 @@ function AgentRequest({
   navigation: RouteNavigation;
 }) {
   if (!phone)
-    return <p className={styles.inlineQuestion}>{request.question}</p>;
+    return (
+      <p className={styles.inlineQuestion} dir="auto">
+        {request.question}
+      </p>
+    );
   const shown = shownTarget(request.target);
   const space = record.spaces.find(({ id }) => id === request.target.spaceId);
   return (
@@ -433,11 +441,11 @@ function AgentRequest({
         </p>
       )}
       <DialogTitle className={styles.question} render={<h2 />}>
-        “{request.question}”
+        “<bdi>{request.question}</bdi>”
       </DialogTitle>
       {request.meanwhile && (
         <p className={styles.meanwhile}>
-          Meanwhile{"\u00a0"}· “{request.meanwhile}”
+          Meanwhile{"\u00a0"}· “<bdi>{request.meanwhile}</bdi>”
         </p>
       )}
     </div>
@@ -576,6 +584,7 @@ export function MyAgentsView({
   agentRefusalEnd,
   setupCardLine,
 }: MyAgentsViewProps) {
+  const t = useTranslations();
   const webBase = useContext(FrameWebBase);
   const rosterHeading = useId();
   const rosterId = useId();
@@ -710,7 +719,10 @@ export function MyAgentsView({
         ? [
             {
               slug: username,
-              name: "your personal namespace",
+              name: namespaceName(t, {
+                name: frame.viewer.name,
+                person_name: frame.viewer.name,
+              }),
               count: personalAgents,
             },
           ]
@@ -1104,7 +1116,7 @@ export function MyAgentsView({
       </p>
       {answer.request.meanwhile && (
         <p className={styles.meanwhile}>
-          Meanwhile{"\u00a0"}· “{answer.request.meanwhile}”
+          Meanwhile{"\u00a0"}· “<bdi>{answer.request.meanwhile}</bdi>”
         </p>
       )}
     </AgentPane>
@@ -1200,10 +1212,12 @@ export function MyAgentsView({
           )}
         </div>
       </header>
-      {offline && (
+      {offline ? (
         <div className={styles.notice}>
           <OfflineNotice onRetry={onRefresh} />
         </div>
+      ) : (
+        <FrameOfflineNotice />
       )}
       <div className={styles.main}>
         {more && hasMore && (
@@ -1249,7 +1263,8 @@ export function MyAgentsView({
                   followRouteLink(event, href, frame.onNavigate);
                 }}
               >
-                {count} more {count === 1 ? "agent" : "agents"} in {name}
+                {count} more {count === 1 ? "agent" : "agents"} in{" "}
+                <bdi>{name}</bdi>
                 {" "}
                 <span aria-hidden="true">›</span>
               </Link>
@@ -1361,6 +1376,7 @@ export function MyAgentsView({
                           >
                             <span
                               className={styles.countChip}
+                              dir="auto"
                               data-mark={value}
                             >
                               {count === undefined

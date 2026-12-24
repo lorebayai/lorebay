@@ -5,14 +5,19 @@ import { FocusedPageLead } from "@lorebay/ui/focused-page";
 import { Icon } from "@lorebay/ui/icon";
 import { Seal } from "@lorebay/ui/seal";
 import { Check } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
+import { EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountAlert,
   AccountFocused,
+  AccountForm,
   AccountLink,
+  AccountPasswordField,
+  AccountTextField,
   challengeNotice,
   ChallengeStatus,
   holdForChallenge,
+  isChecking,
   type AccountFormAction,
   type AccountFormControls,
   type AccountNotice,
@@ -52,7 +57,7 @@ export function EmailSentView({
   after,
 }: EmailSentViewProps) {
   const resendId = useId();
-  const checking = challenge?.state === "checking";
+  const checking = isChecking(challenge);
 
   return (
     <AccountFocused
@@ -133,7 +138,11 @@ export type SignUpEmailSentViewProps = {
   changeEmailForm?: string;
   resend?: ResendEmail;
   notice?: AccountNotice;
+  /** The names of the sign-in providers to try when nothing arrives. */
+  providers?: readonly string[];
 };
+
+const eitherOf = new Intl.ListFormat("en", { type: "disjunction" });
 
 export function SignUpEmailSentView({
   email,
@@ -141,12 +150,18 @@ export function SignUpEmailSentView({
   changeEmailForm,
   resend,
   notice,
+  providers = [],
 }: SignUpEmailSentViewProps) {
   return (
     <EmailSentView
       title="Check your email"
       resend={resend}
       notice={notice}
+      after={
+        providers.length > 0 && (
+          <p>Nothing after a few minutes? Try {eitherOf.format(providers)}.</p>
+        )
+      }
       before={
         (onChangeEmail || changeEmailForm) && (
           <p>
@@ -200,18 +215,29 @@ const confirmation = {
   },
 };
 
+type NewAccountDraft = { name: string; password: string };
+
 export type ConfirmEmailLinkViewProps = {
   kind: keyof typeof confirmation;
+  /** Asks for the name and password of the account the link creates. */
+  newAccount?: {
+    email: string;
+    rule?: string;
+    /** The name kept across a refusal. */
+    name?: string;
+    errors?: Partial<NewAccountDraft>;
+  };
   busy?: boolean;
   offline?: boolean;
   notice?: AccountNotice;
-  onConfirm: () => void;
+  onConfirm: (account?: NewAccountDraft) => void;
   controls?: AccountFormControls;
   formAction?: AccountFormAction;
 };
 
 export function ConfirmEmailLinkView({
   kind,
+  newAccount,
   busy,
   offline,
   notice,
@@ -222,12 +248,25 @@ export function ConfirmEmailLinkView({
   const { title, lead } = confirmation[kind];
   const formId = useId();
   const action = controls?.action ?? formAction;
+  const [name, setName] = useState(newAccount?.name ?? "");
+  const [password, setPassword] = useState("");
 
   return (
     <AccountFocused
       title={title}
       titleSize={kind === "recovery" ? "headline" : "section"}
-      description={<FocusedPageLead>{lead}</FocusedPageLead>}
+      description={
+        <FocusedPageLead>
+          {newAccount ? (
+            <>
+              For <EmailAddress address={newAccount.email} />. Enter your name,
+              choose a password and press Confirm. The link works once.
+            </>
+          ) : (
+            lead
+          )}
+        </FocusedPageLead>
+      }
       actionLayout="stack"
       primaryAction={
         <Button
@@ -236,10 +275,10 @@ export function ConfirmEmailLinkView({
           loading={busy}
           disabled={offline}
           loadingLabel="Confirming…"
-          type={action ? "submit" : "button"}
-          form={action ? formId : undefined}
+          type={action || newAccount ? "submit" : "button"}
+          form={action || newAccount ? formId : undefined}
           onClick={
-            controls
+            controls || newAccount
               ? undefined
               : (event) => {
                   if (formAction) event.preventDefault();
@@ -251,12 +290,51 @@ export function ConfirmEmailLinkView({
         </Button>
       }
     >
-      {action && (
+      {action && !newAccount && (
         <form id={formId} action={action} onSubmit={controls?.onSubmit} hidden>
           {controls?.hidden}
         </form>
       )}
       <AccountAlert offline={offline} notice={notice} />
+      {newAccount && (
+        <AccountForm
+          id={formId}
+          busy={busy || offline}
+          errors={newAccount.errors}
+          action={formAction}
+          controls={controls}
+          onSubmit={() => {
+            onConfirm({ name, password });
+          }}
+        >
+          {/* A password manager saves this address as the login, not the person's name. */}
+          <input
+            type="email"
+            autoComplete="username"
+            value={newAccount.email}
+            readOnly
+            hidden
+          />
+          <AccountTextField
+            label="Name"
+            name="name"
+            autoComplete="name"
+            value={name}
+            onChange={setName}
+            error={newAccount.errors?.name}
+            readOnly={busy}
+          />
+          <AccountPasswordField
+            label="Password"
+            autoComplete="new-password"
+            value={password}
+            onChange={setPassword}
+            error={newAccount.errors?.password}
+            hint={newAccount.rule}
+            readOnly={busy}
+          />
+        </AccountForm>
+      )}
     </AccountFocused>
   );
 }
@@ -284,26 +362,89 @@ export function EmailChangeConfirmedView({
 export type ExpiredEmailLinkViewProps = {
   onSendNewLink?: () => void;
   href?: string;
+  /** Points to a newer link that may have been mailed. */
+  newerEmail?: boolean;
+  setupLink?: boolean;
+  /** Where a signed-in person goes on, in place of a new link. */
+  continueHref?: string;
+  signInHref?: string;
 };
 
 export function ExpiredEmailLinkView({
   onSendNewLink,
   href,
+  newerEmail,
+  setupLink,
+  continueHref,
+  signInHref,
 }: ExpiredEmailLinkViewProps) {
+  const lines = [
+    newerEmail && "If a newer email from us arrived, use its link.",
+    setupLink && "If you signed up with a setup link, open it again.",
+  ].filter(Boolean) as string[];
+  const [label, target] = continueHref
+    ? ["Continue", continueHref]
+    : signInHref
+      ? ["Sign in", signInHref]
+      : ["Send a new link", href];
   return (
     <AccountFocused
       title="This link expired, or was used already"
       titleSize="section"
+      description={
+        lines.length > 0 ? <FocusedPageLead lines={lines} /> : undefined
+      }
       actionLayout="stack"
       primaryAction={
-        (href || onSendNewLink) && (
+        (target || onSendNewLink) && (
           <Button
             size="lg"
             variant="primary"
-            render={href ? <a href={href} /> : undefined}
-            onClick={href ? undefined : onSendNewLink}
+            render={target ? <a href={target} /> : undefined}
+            onClick={target ? undefined : onSendNewLink}
           >
-            Send a new link
+            {label}
+          </Button>
+        )
+      }
+    />
+  );
+}
+
+export type SignUpUnfinishedViewProps = {
+  /** The account store's own words. */
+  sentence?: string;
+  passwordUnsaved?: boolean;
+  forgotPasswordHref?: string;
+  signInHref?: string;
+};
+
+export function SignUpUnfinishedView({
+  sentence,
+  passwordUnsaved,
+  forgotPasswordHref,
+  signInHref,
+}: SignUpUnfinishedViewProps) {
+  const lines = [
+    sentence,
+    passwordUnsaved &&
+      (forgotPasswordHref
+        ? "Choose Forgot password to set a password."
+        : "Try to sign in with the password you chose."),
+  ].filter(Boolean) as string[];
+  const href = forgotPasswordHref ?? signInHref;
+  return (
+    <AccountFocused
+      title="Sign-up didn’t finish"
+      titleSize="section"
+      description={
+        lines.length > 0 ? <FocusedPageLead lines={lines} /> : undefined
+      }
+      actionLayout="stack"
+      primaryAction={
+        href && (
+          <Button size="lg" variant="primary" render={<a href={href} />}>
+            {forgotPasswordHref ? "Forgot password" : "Sign in"}
           </Button>
         )
       }

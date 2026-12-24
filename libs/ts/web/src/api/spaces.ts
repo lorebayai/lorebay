@@ -20,6 +20,7 @@ const memberCounts = z.object({
   knowledge: z.number().int().nonnegative(),
   files: z.number().int().nonnegative(),
 });
+const memberPreview = z.array(z.object({ id: z.string(), name: z.string() }));
 export const foundSpace = z.strictObject({
   id: z.string(),
   slug: z.string(),
@@ -30,6 +31,7 @@ export const openSpace = foundSpace.extend({
   visibility: z.literal("open"),
   about: z.string().nullable(),
   counts: discoveryCounts,
+  member_preview: memberPreview,
 });
 export const memberSpace = z.object({
   id: z.string(),
@@ -39,6 +41,7 @@ export const memberSpace = z.object({
   visibility: spaceVisibility.nullable(),
   about: z.string().nullable(),
   counts: memberCounts,
+  member_preview: memberPreview,
 });
 
 export const listSpaces = {

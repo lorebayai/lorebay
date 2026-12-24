@@ -22,6 +22,7 @@ mod image;
 mod image_process;
 mod kinds;
 mod markdown;
+mod outage;
 mod plain_text;
 mod purge;
 mod read;

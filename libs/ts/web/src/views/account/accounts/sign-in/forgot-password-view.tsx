@@ -22,7 +22,6 @@ export type ForgotPasswordViewProps = {
   offline?: boolean;
   busy?: boolean;
   onSubmit: (entry: AccountEntry & { email: string }) => void;
-  onHostedStart?: (entry: AccountEntry) => void;
   onSignIn?: (entry: AccountEntry) => void;
   signInHref?: string | null;
   controls?: AccountFormControls;
@@ -37,7 +36,6 @@ export function ForgotPasswordView({
   offline,
   busy,
   onSubmit,
-  onHostedStart,
   onSignIn,
   signInHref,
   controls,
@@ -56,11 +54,10 @@ export function ForgotPasswordView({
       notice={notice}
       offline={offline}
       busy={busy ? "submit" : undefined}
-      submitLabel={onHostedStart ? "Continue" : "Send the link"}
-      loadingLabel={onHostedStart ? "Opening…" : "Sending the link…"}
+      submitLabel="Send the link"
+      loadingLabel="Sending the link…"
       onSubmit={() => {
-        if (onHostedStart) onHostedStart({ returnTo: entry?.returnTo });
-        else onSubmit(currentEntry);
+        onSubmit(currentEntry);
       }}
       footer={
         signInHref !== null &&
@@ -80,18 +77,16 @@ export function ForgotPasswordView({
         )
       }
     >
-      {!onHostedStart && (
-        <AccountTextField
-          label="Email"
-          name="email"
-          type="email"
-          autoComplete="email"
-          value={email}
-          onChange={setEmail}
-          error={error}
-          readOnly={busy}
-        />
-      )}
+      <AccountTextField
+        label="Email"
+        name="email"
+        type="email"
+        autoComplete="email"
+        value={email}
+        onChange={setEmail}
+        error={error}
+        readOnly={busy}
+      />
       {challengeField}
     </AccountAuthPanel>
   );

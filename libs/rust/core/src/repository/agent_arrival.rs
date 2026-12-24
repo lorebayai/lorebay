@@ -87,17 +87,55 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         key: AckSessionKey<'_>,
         now: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
-        let exists = agent_arrival_ack::Entity::find()
+        if !self.has_ack(key).await? {
+            let floor = self.max_seq(key.tenant_id).await?;
+            self.insert_ack_if_absent(key, (floor, floor), now).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn has_ack(&self, key: AckSessionKey<'_>) -> Result<bool, DbErr> {
+        let row = agent_arrival_ack::Entity::find()
             .filter(agent_arrival_ack::Column::TenantId.eq(key.tenant_id))
             .filter(agent_arrival_ack::Column::AgentId.eq(key.agent_id))
             .filter(agent_arrival_ack::Column::SignInId.eq(key.sign_in_id))
             .filter(agent_arrival_ack::Column::SessionKey.eq(key.session_key))
             .one(self.connection)
             .await?;
-        if exists.is_none() {
-            let floor = self.max_seq(key.tenant_id).await?;
-            self.insert_ack_if_absent(key, (floor, floor), now).await?;
+        Ok(row.is_some())
+    }
+
+    /// Return and decline rows no session start has named yet, oldest first.
+    pub async fn unnamed_sent_back(
+        &self,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(sent_back_scope(tenant_id, agent_id))
+            .filter(Column::Acknowledged.eq(false))
+            .order_by_asc(Column::Seq)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn mark_sent_back_named(
+        &self,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+        ids: &[Uuid],
+    ) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
         }
+        // Delivery never acknowledges agent-route rows, so the flag is free to record the naming.
+        Entity::update_many()
+            .col_expr(Column::Acknowledged, Expr::value(true))
+            .filter(sent_back_scope(tenant_id, agent_id))
+            .filter(Column::Route.eq("agent"))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
         Ok(())
     }
 
@@ -206,7 +244,19 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
                 Condition::all()
                     .add(Column::TenantId.eq(*tenant))
                     .add(Column::AgentId.eq(*agent))
-                    .add(Column::TaskId.eq(*task))
+                    .add(
+                        Condition::any()
+                            .add(
+                                Condition::all()
+                                    .add(Column::Kind.ne("upstream_canceled"))
+                                    .add(Column::TaskId.eq(*task)),
+                            )
+                            .add(
+                                Condition::all()
+                                    .add(Column::Kind.eq("upstream_canceled"))
+                                    .add(Column::SourceId.eq(*task)),
+                            ),
+                    )
                     .add(Column::Route.is_in(["session", "task"]))
                     .add(
                         Condition::any()
@@ -453,6 +503,13 @@ fn session_scope(key: AckSessionKey<'_>) -> Condition {
         .add(Column::Route.eq("session"))
         .add(Column::TargetSignInId.eq(key.sign_in_id))
         .add(Column::TargetSessionKey.eq(key.session_key))
+}
+
+fn sent_back_scope(tenant_id: Uuid, agent_id: Uuid) -> Condition {
+    Condition::all()
+        .add(Column::TenantId.eq(tenant_id))
+        .add(Column::AgentId.eq(agent_id))
+        .add(Column::Kind.is_in(["return", "decline"]))
 }
 
 fn audience_scope(agent: Uuid, person: Uuid) -> Condition {

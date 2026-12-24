@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "#translator";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { Dock } from "@lorebay/ui/dock";
 import { FactList, FactMeter, type Fact } from "@lorebay/ui/fact-list";
@@ -58,6 +59,7 @@ import {
 import { UpdatesTab, type UpdatesTabProps } from "./updates-tab";
 import { WorkTab, type WorkTabProps } from "./work-tab";
 import css from "./goal-page-view.module.css";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 
 type HeldGoalDecision = { requestId: string; version: number };
 
@@ -111,7 +113,7 @@ const tabLabels = {
 };
 const tabs = ["checks", "updates", "work", "details"] as const;
 
-function goalFacts(props: GoalPageViewProps): Fact[] {
+function goalFacts(locale: string, props: GoalPageViewProps): Fact[] {
   const { checks, due, now, spend, working } = props;
   const states = checks.checks.map(({ state }) =>
     state === "claimed" ? "says" : state,
@@ -123,7 +125,7 @@ function goalFacts(props: GoalPageViewProps): Fact[] {
   else if (due && left !== undefined)
     facts.push({
       label: "Due",
-      value: dateLabel(due.date),
+      value: dateLabel(locale, due.date),
       detail:
         left > 0
           ? `${String(left)} ${left === 1 ? "day" : "days"} left`
@@ -153,11 +155,11 @@ function goalFacts(props: GoalPageViewProps): Fact[] {
   if (spend)
     facts.push({
       label: spend.used === undefined ? "Budget" : "Spent",
-      value: money(spend.used ?? spend.limit, spend.currency),
+      value: money(locale, spend.used ?? spend.limit, spend.currency),
       detail:
         spend.used === undefined
           ? undefined
-          : `of ${money(spend.limit, spend.currency)}`,
+          : `of ${money(locale, spend.limit, spend.currency)}`,
       figure: (
         <FactMeter
           share={
@@ -203,6 +205,7 @@ export function GoalPageView(input: GoalPageViewProps) {
 }
 
 function GoalPage(input: GoalPageViewProps) {
+  const locale = useLocale();
   const { navigation, spaceId, goalKey, webBase = "" } = input;
   const canWrite =
     navigation.permissions?.has("write_content") && !input.availability;
@@ -353,7 +356,9 @@ function GoalPage(input: GoalPageViewProps) {
           waitingPosition.onMove(-1);
         }}
       />
-      <span aria-live="polite">{count}</span>
+      <span aria-live="polite">
+        <LtrValue>{count}</LtrValue>
+      </span>
       <IconButton
         icon={ChevronRight}
         label="Next request"
@@ -472,7 +477,7 @@ function GoalPage(input: GoalPageViewProps) {
           {!phone && (
             <WaitingCard action={waiting} receipt={receipt} pager={pager} />
           )}
-          <FactList facts={goalFacts(props)} phone={phone} />
+          <FactList facts={goalFacts(locale, props)} phone={phone} />
         </aside>
         <div className={css.main}>
           <Tabs

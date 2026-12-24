@@ -2,9 +2,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use lorebay_renderer::{FileKind, PreviewKind, RenderRequest, RenditionKind, SandboxConfig};
+use lorebay_renderer::{
+    FileKind, PreviewKind, PreviewRenderer, RenderError, RenderRequest, RendererClient,
+    RenditionKind, SIDECAR_KINDS, SandboxConfig,
+};
 use reqwest::header::RETRY_AFTER;
-use reqwest::{Client, StatusCode};
+use reqwest::{Client, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::io::{self, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -40,13 +43,7 @@ async fn render_releases_unacknowledged_sandbox_capacity() -> Result<()> {
     for _ in 0..2 {
         let request = pdf_request(&source, 3, RenditionKind::Still, 1024)?;
         let response = post_render(&http, &app.base, &request).await?;
-        read_problem(
-            response,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "server.internal",
-            "Something went wrong on lorebay-renderer. Try again.",
-        )
-        .await?;
+        assert_unavailable(response).await?;
     }
     let request = pdf_request(&source, 3, RenditionKind::Still, 1024)?;
     let base = app.base.clone();
@@ -72,6 +69,64 @@ async fn render_releases_unacknowledged_sandbox_capacity() -> Result<()> {
         StatusCode::SERVICE_UNAVAILABLE,
         "render.busy",
         "Every sandbox is busy. Try again in a second.",
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn render_fails_to_connect_when_peer_stays_silent() -> Result<()> {
+    // The backlog completes each TCP connection, and nothing answers the TLS handshake.
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = Url::parse(&format!("https://{}", listener.local_addr()?))?;
+    let client = RendererClient::new(base, SIDECAR_KINDS.to_vec())?;
+    let source = MockServer::start().await;
+    let request = pdf_request(&source, 3, RenditionKind::Still, 1024)?;
+    let answer = timeout(CONNECT_WITNESS, client.render(&request))
+        .await
+        .context("the client gives up on a peer that opens no connection")?;
+    let error = answer.err().context("a silent peer renders nothing")?;
+    assert!(
+        matches!(&error, RenderError::Transport(cause) if cause.is_connect()),
+        "{error:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn render_refuses_as_unavailable_when_docker_hangs() -> Result<()> {
+    let engine = MockServer::start().await;
+    mount_engine_ready(&engine).await;
+    Mock::given(method("POST"))
+        .and(path_regex("/containers/create$"))
+        .respond_with(ResponseTemplate::new(201).set_delay(HANG_WITNESS * 2))
+        .mount(&engine)
+        .await;
+    let source = MockServer::start().await;
+    mount_source(&source, ResponseTemplate::new(200).set_body_string("pdf")).await;
+    let app = TestSidecar::with_sandbox(SandboxConfig::builder().docker_host(engine.uri()).build())
+        .await?;
+    let http = Client::builder().timeout(HANG_WITNESS).build()?;
+    let request = pdf_request(&source, 3, RenditionKind::Still, 1024)?;
+    let response = post_render(&http, &app.base, &request).await?;
+    assert_unavailable(response).await?;
+    app.stop().await
+}
+
+async fn assert_unavailable(response: Response) -> Result<()> {
+    assert_eq!(
+        response
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|value| value.to_str().ok()),
+        Some("60"),
+        "a renderer that is down asks for a minute"
+    );
+    read_problem(
+        response,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "render.unavailable",
+        "The renderer can't start a sandbox. Try again in a minute.",
     )
     .await?;
     Ok(())
@@ -156,6 +211,9 @@ async fn render_refuses_extra_source_bytes_after_converter_head() -> Result<()> 
 }
 
 const WITNESS_TIMEOUT: Duration = Duration::from_secs(15);
+const CONNECT_WITNESS: Duration = Duration::from_secs(10);
+// Past the job's 50 seconds, so the client's own limit never stands in for the answer.
+const HANG_WITNESS: Duration = Duration::from_secs(60);
 const OPEN_SOURCE_WINDOW: Duration = Duration::from_secs(2);
 const HEAD_AND_BYTE: &[u8] = b"{\"length\":1,\"facts\":{}}\ny";
 

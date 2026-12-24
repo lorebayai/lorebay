@@ -68,6 +68,7 @@ pub struct Model {
     pub failure_next: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub side_effects: Option<String>,
+    pub sponsor_opened_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub cancel_code: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]

@@ -151,6 +151,7 @@ export const discoverySchema = z.object({
   capabilities: capabilitiesSchema,
   extensions: z.array(z.unknown()),
   commands: z.array(z.unknown()),
+  help_email: z.string().nullish(),
 });
 
 /** The public discovery answer shared by signed-in and signed-out callers. */

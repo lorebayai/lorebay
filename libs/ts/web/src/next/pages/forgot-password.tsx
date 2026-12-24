@@ -1,3 +1,5 @@
+import { notFound } from "next/navigation";
+
 import { releasedSurfaces } from "../../capabilities";
 import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
@@ -14,24 +16,26 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { ForgotPasswordClient } from "./forgot-password-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default withAuthPageRetry(async function ForgotPasswordPage() {
+const Page = withAuthPageRetry(async function ForgotPasswordPage() {
+  const discovery = await readAccountDiscovery();
+  const { capabilities } = discovery;
+  // Ahead of the gate: without recovery this address is unknown, never "not on the web yet".
+  if (!capabilities.flow_modes.recovery) notFound();
   const access = await gate("forgot_password");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { url } = await authRequest();
   const supplied = singleQuery(url.searchParams, "next");
   const next = supplied === undefined ? undefined : returnPath(supplied);
-  const discovery = await readAccountDiscovery();
-  const { capabilities } = discovery;
   const botCheck = await documentBotCheck(capabilities.bot_check);
   return (
     <ForgotPasswordClient
       action={forgotPasswordAction.bind(null, next)}
       entry={{ returnTo: next }}
-      hosted={capabilities.flow_modes.recovery === "hosted"}
       signInHref={releasedEntryAddress(
         "sign_in",
         releasedSurfaces(discovery),
@@ -42,3 +46,5 @@ export default withAuthPageRetry(async function ForgotPasswordPage() {
     />
   );
 });
+
+export default withAreas(["account"], Page);

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Unlink } from "lucide-react";
 import { useState } from "react";
 import { Icon } from "../../../icon";
@@ -246,6 +247,7 @@ function AccessSummary({
 }
 
 function SourceFigure({ links }: { links: readonly CantOpenLink[] }) {
+  const t = useTranslations();
   const rows: BarListRow[] = groupBySource(links)
     .map(([source, entries]) => {
       const reported = entries.filter(
@@ -273,7 +275,7 @@ function SourceFigure({ links }: { links: readonly CantOpenLink[] }) {
     <Figure
       name={sourceFigureName}
       takeaway={`${largest.label} has the most, ${numberFormat.format(largest.value ?? 0)}.`}
-      table={barListTable(rows, {
+      table={barListTable(t, rows, {
         caption: sourceFigureName,
         rowColumn: "Source",
         valueColumn: "Links",

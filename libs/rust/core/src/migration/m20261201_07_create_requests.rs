@@ -1,3 +1,4 @@
+use lorebay_types::{INDEXED_LINE_CEILING, LINE_CEILING, TEXT_CEILING};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, big_integer_null, boolean, boolean_null, json_binary_null, text, text_null,
@@ -18,6 +19,17 @@ impl MigrationTrait for Migration {
         create_attachment_spans(manager).await?;
         create_hold_indexes(manager).await?;
         manager.create_table(knowledge_proposal()).await?;
+        manager.create_table(knowledge_proposal_revision()).await?;
+        manager
+            .create_index(index(
+                "space_knowledge_proposal_revision_tenant_id_author_idx",
+                SpaceKnowledgeProposalRevision::Table,
+                [
+                    SpaceKnowledgeProposalRevision::TenantId,
+                    SpaceKnowledgeProposalRevision::AuthorPersonId,
+                ],
+            ))
+            .await?;
         create_request_relay(manager).await?;
         manager.create_table(agent_approval()).await?;
         manager.create_table(assignment()).await?;
@@ -319,25 +331,19 @@ fn knowledge_proposal() -> TableCreateStatement {
         .col(text_null(SpaceKnowledgeProposal::NewPath))
         .col(text_null(SpaceKnowledgeProposal::Rationale))
         .col(text_null(SpaceKnowledgeProposal::NewDisplayName))
-        .check((
-            "space_knowledge_proposal_new_display_name_check",
-            Expr::col(SpaceKnowledgeProposal::NewDisplayName)
-                .is_null()
-                .or(length(SpaceKnowledgeProposal::NewDisplayName).between(1, 200)),
-        ))
         .col(text_null(SpaceKnowledgeProposal::NewSummary))
         .check((
             "space_knowledge_proposal_new_summary_check",
             Expr::col(SpaceKnowledgeProposal::NewSummary)
                 .is_null()
-                .or(length(SpaceKnowledgeProposal::NewSummary).between(1, 120)),
+                .or(length(SpaceKnowledgeProposal::NewSummary).between(1, LINE_CEILING)),
         ))
         .col(text_null(SpaceKnowledgeProposal::NewContent))
         .check((
             "space_knowledge_proposal_new_content_check",
             Expr::col(SpaceKnowledgeProposal::NewContent)
                 .is_null()
-                .or(length(SpaceKnowledgeProposal::NewContent).between(1, 50000)),
+                .or(length(SpaceKnowledgeProposal::NewContent).between(1, TEXT_CEILING)),
         ))
         .col(boolean_null(SpaceKnowledgeProposal::NewRule))
         .col(uuid(SpaceKnowledgeProposal::RequestedBy))
@@ -367,30 +373,37 @@ fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
             .col(SpaceKnowledgeProposal::TenantId)
             .col(SpaceKnowledgeProposal::Id),
     );
+    table.check((
+        "space_knowledge_proposal_new_display_name_check",
+        Expr::col(SpaceKnowledgeProposal::NewDisplayName)
+            .is_null()
+            .or(length(SpaceKnowledgeProposal::NewDisplayName).between(1, INDEXED_LINE_CEILING)),
+    ));
     table
         .check((
             "space_knowledge_proposal_new_path_check",
             Expr::col(SpaceKnowledgeProposal::NewPath)
                 .is_null()
-                .or(length(SpaceKnowledgeProposal::NewPath).between(1, 200)),
+                .or(length(SpaceKnowledgeProposal::NewPath).between(1, INDEXED_LINE_CEILING)),
         ))
         .check((
             "space_knowledge_proposal_rationale_check",
             Expr::col(SpaceKnowledgeProposal::Rationale)
                 .is_null()
-                .or(length(SpaceKnowledgeProposal::Rationale).between(1, 200)),
+                .or(length(SpaceKnowledgeProposal::Rationale).between(1, LINE_CEILING)),
         ))
         .check((
             "space_knowledge_proposal_base_path_check",
             Expr::col(SpaceKnowledgeProposal::BasePath)
                 .is_null()
-                .or(length(SpaceKnowledgeProposal::BasePath).between(1, 200)),
+                .or(length(SpaceKnowledgeProposal::BasePath).between(1, INDEXED_LINE_CEILING)),
         ))
         .check((
             "space_knowledge_proposal_base_display_name_check",
             Expr::col(SpaceKnowledgeProposal::BaseDisplayName)
                 .is_null()
-                .or(length(SpaceKnowledgeProposal::BaseDisplayName).between(1, 200)),
+                .or(length(SpaceKnowledgeProposal::BaseDisplayName)
+                    .between(1, INDEXED_LINE_CEILING)),
         ))
         .check(Expr::col(SpaceKnowledgeProposal::Action).is_in(["create", "change", "delete"]))
         .check((
@@ -532,6 +545,81 @@ fn knowledge_proposal_action() -> Condition {
         )
 }
 
+fn knowledge_proposal_revision() -> TableCreateStatement {
+    use SpaceKnowledgeProposalRevision as R;
+    let mut table = Table::create()
+        .table(R::Table)
+        .col(uuid(R::ProposalId))
+        .col(big_integer(R::Revision))
+        .col(uuid(R::TenantId))
+        .col(big_integer_null(R::BaseVersion))
+        .col(text_null(R::BasePath))
+        .col(text_null(R::BaseDisplayName))
+        .col(boolean(R::Remove))
+        .col(text_null(R::Rationale))
+        .col(boolean(R::ClearDisplayName))
+        .col(text_null(R::NewPath))
+        .col(text_null(R::NewDisplayName))
+        .col(text_null(R::NewSummary))
+        .col(text_null(R::NewContent))
+        .col(boolean_null(R::NewRule))
+        .col(uuid(R::AuthorPersonId))
+        .col(uuid_null(R::AuthorAgentId))
+        .col(timestamp_with_time_zone(R::WrittenAt))
+        .primary_key(
+            Index::create()
+                .name("space_knowledge_proposal_revision_pkey")
+                .col(R::ProposalId)
+                .col(R::Revision),
+        )
+        .check((
+            "space_knowledge_proposal_revision_revision_check",
+            Expr::col(R::Revision).gte(1),
+        ))
+        .to_owned();
+    knowledge_proposal_revision_checks(&mut table);
+    table
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_revision_tenant_id_proposal_id_fkey",
+            R::Table,
+            (R::TenantId, R::ProposalId),
+            SpaceKnowledgeProposal::Table,
+            (SpaceKnowledgeProposal::TenantId, SpaceKnowledgeProposal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_revision_tenant_id_author_fkey",
+            R::Table,
+            (R::TenantId, R::AuthorPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
+    table
+}
+
+fn knowledge_proposal_revision_checks(table: &mut TableCreateStatement) {
+    use SpaceKnowledgeProposalRevision as R;
+    for (name, column, max) in [
+        ("base_path", R::BasePath, INDEXED_LINE_CEILING),
+        (
+            "base_display_name",
+            R::BaseDisplayName,
+            INDEXED_LINE_CEILING,
+        ),
+        ("rationale", R::Rationale, LINE_CEILING),
+        ("new_path", R::NewPath, INDEXED_LINE_CEILING),
+        ("new_display_name", R::NewDisplayName, INDEXED_LINE_CEILING),
+        ("new_summary", R::NewSummary, LINE_CEILING),
+        ("new_content", R::NewContent, TEXT_CEILING),
+    ] {
+        table.check((
+            Alias::new(format!("space_knowledge_proposal_revision_{name}_check")),
+            Expr::col(column)
+                .is_null()
+                .or(length(column).between(1, max)),
+        ));
+    }
+}
+
 fn knowledge_version() -> TableCreateStatement {
     let mut table = Table::create()
         .table(SpaceKnowledgeVersion::Table)
@@ -629,13 +717,13 @@ fn knowledge_version_checks(table: &mut TableCreateStatement) {
             "space_knowledge_version_content_check",
             Expr::col(SpaceKnowledgeVersion::Content)
                 .is_null()
-                .or(length(SpaceKnowledgeVersion::Content).between(1, 50000)),
+                .or(length(SpaceKnowledgeVersion::Content).between(1, TEXT_CEILING)),
         ))
         .check((
             "space_knowledge_version_summary_check",
             Expr::col(SpaceKnowledgeVersion::Summary)
                 .is_null()
-                .or(length(SpaceKnowledgeVersion::Summary).between(1, 120)),
+                .or(length(SpaceKnowledgeVersion::Summary).between(1, LINE_CEILING)),
         ));
 }
 
@@ -738,6 +826,36 @@ fn request_columns(table: &mut TableCreateStatement) {
         ));
     request_text_columns(table);
     request_resolution_columns(table);
+    request_opening_columns(table);
+}
+
+fn request_opening_columns(table: &mut TableCreateStatement) {
+    table
+        .col(uuid_null(SpacePersonRequest::OpenedBy))
+        .col(timestamp_with_time_zone_null(SpacePersonRequest::OpenedAt))
+        .col(uuid_null(SpacePersonRequest::OpeningId))
+        .check((
+            "space_person_request_opened_check",
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpacePersonRequest::OpenedBy).is_null())
+                        .add(Expr::col(SpacePersonRequest::OpenedAt).is_null())
+                        .add(Expr::col(SpacePersonRequest::OpeningId).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpacePersonRequest::OpenedBy).is_not_null())
+                        .add(Expr::col(SpacePersonRequest::OpenedAt).is_not_null()),
+                ),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_person_request_tenant_id_opened_by_fkey",
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::OpenedBy),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
 }
 
 fn request_resolution_columns(table: &mut TableCreateStatement) {
@@ -771,12 +889,12 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
                         .add(
                             Expr::col(SpacePersonRequest::ResolutionDecision).eq("decline_request"),
                         )
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, 2000)),
+                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
                 )
                 .add(
                     Cond::all()
                         .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("answer_request"))
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, 20000)),
+                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
                 ),
         ));
 }
@@ -1019,19 +1137,19 @@ fn request_text_columns(table: &mut TableCreateStatement) {
         "space_person_request_prompt_check",
         Expr::col(SpacePersonRequest::Prompt)
             .is_null()
-            .or(length(SpacePersonRequest::Prompt).between(1, 20000)),
+            .or(length(SpacePersonRequest::Prompt).between(1, TEXT_CEILING)),
     ));
     table.col(text_null(SpacePersonRequest::Why)).check((
         "space_person_request_why_check",
         Expr::col(SpacePersonRequest::Why)
             .is_null()
-            .or(length(SpacePersonRequest::Why).between(1, 200)),
+            .or(length(SpacePersonRequest::Why).between(1, LINE_CEILING)),
     ));
     table.col(text_null(SpacePersonRequest::Meanwhile)).check((
         "space_person_request_meanwhile_check",
         Expr::col(SpacePersonRequest::Meanwhile)
             .is_null()
-            .or(length(SpacePersonRequest::Meanwhile).between(1, 200)),
+            .or(length(SpacePersonRequest::Meanwhile).between(1, LINE_CEILING)),
     ));
     table
         .col(text_null(SpacePersonRequest::IfNoAnswerText))
@@ -1039,7 +1157,7 @@ fn request_text_columns(table: &mut TableCreateStatement) {
             "space_person_request_if_no_answer_text_check",
             Expr::col(SpacePersonRequest::IfNoAnswerText)
                 .is_null()
-                .or(length(SpacePersonRequest::IfNoAnswerText).between(1, 200)),
+                .or(length(SpacePersonRequest::IfNoAnswerText).between(1, LINE_CEILING)),
         ));
     table
         .col(text_null(SpacePersonRequest::DecidedDevice))
@@ -1047,7 +1165,7 @@ fn request_text_columns(table: &mut TableCreateStatement) {
             "space_person_request_decided_device_check",
             Expr::col(SpacePersonRequest::DecidedDevice)
                 .is_null()
-                .or(length(SpacePersonRequest::DecidedDevice).between(1, 200)),
+                .or(length(SpacePersonRequest::DecidedDevice).between(1, INDEXED_LINE_CEILING)),
         ));
 }
 
@@ -1219,10 +1337,14 @@ fn arrival_checks(table: &mut TableCreateStatement) {
                 "cancellation",
                 "request",
                 "acceptance",
+                "return",
+                "decline",
                 "goal_changed",
                 "goal_dropped",
                 "pursuit_released",
                 "upstream_canceled",
+                "check_flipped",
+                "withdrawal",
             ]),
         ))
         .check((
@@ -1258,7 +1380,9 @@ fn arrival_checks(table: &mut TableCreateStatement) {
             "agent_arrival_acknowledged_check",
             Expr::col(AgentArrival::Acknowledged)
                 .eq(false)
-                .or(Expr::col(AgentArrival::Route).eq("session")),
+                .or(Expr::col(AgentArrival::Route).eq("session"))
+                // A session start flags the returns and declines it has named.
+                .or(Expr::col(AgentArrival::Kind).is_in(["return", "decline"])),
         ));
 }
 
@@ -1390,7 +1514,7 @@ fn knowledge_proposal_decline_checks(table: &mut TableCreateStatement) {
             "space_knowledge_proposal_reject_reason_check",
             Expr::col(SpaceKnowledgeProposal::RejectReason)
                 .is_null()
-                .or(length(SpaceKnowledgeProposal::RejectReason).between(1, 2000)),
+                .or(length(SpaceKnowledgeProposal::RejectReason).between(1, TEXT_CEILING)),
         ))
         .check((
             "space_knowledge_proposal_decline_reason_check",
@@ -1496,7 +1620,7 @@ fn request_relay() -> TableCreateStatement {
         ))
         .check((
             "space_request_relay_quote_check",
-            length(R::Quote).between(1, 20000),
+            length(R::Quote).between(1, TEXT_CEILING),
         ))
         .to_owned();
     request_relay_checks(&mut table);

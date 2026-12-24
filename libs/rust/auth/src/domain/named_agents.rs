@@ -6,11 +6,12 @@ use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AgentWaiting, Allowance,
     CallTarget, Caller, CallerError, CreatedAgentSpace, DeliveryAgentCheck, DeliveryAgentSource,
     DeliveryError, DeliveryMode, DeliveryRequest, LinkKind, NamespaceTaskSummary, NewSpace,
-    PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery, SessionSponsor,
-    SessionStart, SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError,
-    VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, and_list,
-    create_space_for_agent_in, deliver_join_session, is_host_declined_agent, read_space,
-    rename_agent_memberships, reserve_link_token, space_address, space_for_join, valid_link_token,
+    PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery,
+    SessionNamespace, SessionSponsor, SessionStart, SessionStartMore, Space, SpaceError,
+    SpaceIdentity, TenantError, VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent,
+    and_list, create_space_for_agent_in, deliver_join_session, is_admitted_agent, namespace_name,
+    read_space, rename_agent_memberships, reserve_link_token, space_address, space_for_join,
+    valid_link_token,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -32,7 +33,9 @@ use super::access::{
 };
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence, person_name};
 use super::agent_session_start::discover_agent_caller;
-use super::authorization::{AuthorizationDecision, validate_agent_name};
+use super::authorization::{
+    AuthorizationDecision, refuse_id_shaped_agent_name, validate_agent_name,
+};
 use super::caller::VerifiedCaller;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
@@ -235,6 +238,9 @@ pub struct NamedJoin {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentIdentity>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<SessionNamespace>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sponsor: Option<SessionSponsor>,
@@ -605,6 +611,7 @@ async fn attach_join_part5(
 }
 
 fn apply_join_session_start(answer: &mut NamedJoin, start: SessionStart) {
+    answer.namespace = Some(start.namespace);
     answer.sponsor = Some(start.sponsor);
     answer.binding = Some(start.binding);
     answer.spaces = Some(start.spaces);
@@ -1059,7 +1066,8 @@ async fn try_create_space_for_agent(
                 write.finish_without_record();
                 return Ok(CreateSpaceAttempt::repeated(space_id, fresh_caller));
             }
-            let space = create_space_for_agent_in(write, &fresh_caller, input).await?;
+            let new_agent = carried_agent_is_new(write.transaction(), &fresh_caller).await?;
+            let space = create_space_for_agent_in(write, &fresh_caller, input, new_agent).await?;
             if let Some(run) = run {
                 run.record(
                     write.transaction(),
@@ -2025,10 +2033,18 @@ async fn agent_counts_as_new(
     let Some(row) = existing else {
         return Ok(true);
     };
-    if row.refusal_code.is_some() {
-        return Ok(true);
-    }
-    Ok(is_host_declined_agent(transaction, tenant_id, row.id).await?)
+    Ok(!is_admitted_agent(transaction, tenant_id, row.id).await?)
+}
+
+async fn carried_agent_is_new(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<bool, NamedAgentError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let agent = require_stored_id(caller.agent()?)?;
+    let repo = AgentRepository::builder().connection(transaction).build();
+    let existing = repo.by_ids(tenant, &[agent]).await?.into_iter().next();
+    agent_counts_as_new(transaction, &caller.tenant_id, existing.as_ref()).await
 }
 
 async fn join_new_agent(
@@ -2483,6 +2499,30 @@ async fn prepare_hand_off(
     Ok((agent_caller, input))
 }
 
+/// Refuses a disconnected agent, leaving its sign-in to the authentication that read it.
+pub(crate) async fn refuse_disconnected_agent(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<(), NamedAgentError> {
+    let sign_in = caller.agent_sign_in_id.as_deref().and_then(stored_id);
+    let Some((agent_id, sign_in)) = caller.agent_id().zip(sign_in) else {
+        return Ok(());
+    };
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let disconnected = AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(tenant, &[agent_id])
+        .await?
+        .iter()
+        .any(|agent| agent.disconnected_at.is_some());
+    if disconnected {
+        let refusal = disconnected_refusal(transaction, tenant, sign_in, agent_id).await?;
+        return Err(refusal.into());
+    }
+    Ok(())
+}
+
 pub(super) async fn disconnected_refusal(
     transaction: &DatabaseTransaction,
     tenant: Uuid,
@@ -2635,6 +2675,8 @@ async fn finish_join(
         ))
         .await;
     }
+    refuse_id_shaped_agent_name(&intent.input.name)
+        .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
     if !carried.is_empty() {
         return Box::pin(hand_off_second_agent(write, caller, intent, None, &carried)).await;
     }
@@ -2660,6 +2702,8 @@ async fn rename_join(
     (named, carried): (Option<agent::Model>, Vec<agent::Model>),
     mut intent: JoinIntent,
 ) -> Result<JoinAttempt, NamedAgentError> {
+    refuse_id_shaped_agent_name(&intent.input.name)
+        .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
     let target = carried
         .iter()
         .find(|agent| Some(agent.id.to_string()).as_ref() == intent.input.rename_of.as_ref())
@@ -3750,7 +3794,7 @@ async fn require_sponsored_manage_agents(
             &lorebay_core::ServerWordsInput::builder()
                 .agent(target.name.clone())
                 .sponsor(person.name)
-                .tenant(tenant.name)
+                .tenant(namespace_name(fresh_caller.tenant_kind, tenant.name).name)
                 .action("disconnect")
                 .build(),
         );

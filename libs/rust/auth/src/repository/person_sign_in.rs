@@ -1,4 +1,5 @@
 use lorebay_core::CliSignInEndReason;
+use lorebay_database::one_unless_held;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, LockType};
 use sea_orm::{
@@ -178,18 +179,21 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
         model.update(self.connection).await
     }
 
+    /// Moves a live sign-in's last use forward, unless another transaction holds its row.
     pub async fn touch_last_used(
         &self,
         id: Uuid,
         last_used_at: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
-        Entity::update_many()
-            .col_expr(Column::LastUsedAt, Expr::value(last_used_at))
-            .filter(Column::Id.eq(id))
-            .filter(Column::EndedAt.is_null())
-            .filter(Column::LastUsedAt.lt(last_used_at))
-            .exec(self.connection)
-            .await?;
+        let live = Entity::find_by_id(id).filter(Column::EndedAt.is_null());
+        if one_unless_held(self.connection, live).await?.is_some() {
+            Entity::update_many()
+                .col_expr(Column::LastUsedAt, Expr::value(last_used_at))
+                .filter(Column::Id.eq(id))
+                .filter(Column::LastUsedAt.lt(last_used_at))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 

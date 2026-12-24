@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@lorebay/ui/tooltip";
 import { useState, type ReactNode } from "react";
@@ -41,11 +42,11 @@ const healths = new Map<string, DirectorySpace["goals"][number]>([
 function DateLeft({ due, day }: { due?: string; day: string }) {
   if (!due) return null;
   const days = Math.round((Date.parse(due) - Date.parse(day)) / 86_400_000);
-  if (!Number.isFinite(days)) return <span>{due}</span>;
+  if (!Number.isFinite(days)) return <span dir="auto">{due}</span>;
   if (!days) return <span>Due today</span>;
   const absolute = Math.abs(days);
   return (
-    <span>
+    <span dir="auto">
       {absolute} {absolute === 1 ? "day" : "days"}{" "}
       {days > 0 ? "left" : "overdue"}
     </span>
@@ -127,6 +128,8 @@ export function HomeGoals({
   limit?: number;
   variant?: "check-progress";
 }) {
+  const t = useTranslations();
+  const words = healthWords(t);
   if (!goals.length)
     return (
       <p className={css.empty}>
@@ -145,7 +148,7 @@ export function HomeGoals({
       data-variant={variant}
     >
       {visibleGoals.map((goal) => {
-        const word = healthWords[goal.state] ?? "On track";
+        const word = words[goal.state] ?? t("ui.widgets.healthWords.onTrack");
         const href = `${spaces.find(({ id }) => id === goal.space)?.href ?? "/spaces"}/goals/${goal.key}`;
         const states = checkStates(goal);
         const passed = states.filter((state) => state === "passed").length;
@@ -160,7 +163,7 @@ export function HomeGoals({
         const weeks = !phone && history ? goal.history?.slice(-7) : undefined;
         const historyWords = weeks?.map(
           ({ label, health }) =>
-            `${label}: ${(health && (healthWords[health] ?? health)) || "No report"}`,
+            `${label}: ${(health && (words[health] ?? health)) || "No report"}`,
         );
         const body = (
           <>
@@ -179,7 +182,7 @@ export function HomeGoals({
                   <DateLeft due={goal.due} day={day} />
                 )}
                 {detail && goal.reason && (
-                  <span>
+                  <span dir="auto">
                     {goal.reason.replace(
                       /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})\b/gu,
                       "$1\u00A0$2",
@@ -201,7 +204,9 @@ export function HomeGoals({
                     title={checksLabel}
                   >
                     <span>
-                      {passed} of {states.length}
+                      <bdi>
+                        {passed} of {states.length}
+                      </bdi>
                     </span>
                     <CheckPipsTrack
                       variant="pips"

@@ -20,6 +20,7 @@ import { Dock } from "@lorebay/ui/dock";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { SearchField } from "@lorebay/ui/search-field";
 import { Separator } from "@lorebay/ui/separator";
 import { TrackRecord } from "@lorebay/ui/track-record";
@@ -445,10 +446,12 @@ export function AgentView({
               }
             />
           )}
-          {offline && (
+          {offline ? (
             <OfflineNotice onRetry={offline}>
               You’re offline. This is the last saved copy.
             </OfflineNotice>
+          ) : (
+            <FrameOfflineNotice />
           )}
           {readOnlyNote && (
             <p className={css.note} role="status">
@@ -490,7 +493,7 @@ export function AgentView({
             waiting.onOpenChange(false);
           }}
         >
-          <p>{inline.question}</p>
+          <p dir="auto">{inline.question}</p>
           <InlineDecision
             request={inline}
             phone={phone}

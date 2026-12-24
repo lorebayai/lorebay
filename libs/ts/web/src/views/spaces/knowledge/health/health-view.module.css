@@ -6,7 +6,6 @@
   inline-size: 100%;
   max-inline-size: 1640px;
   min-inline-size: 0;
-  margin-inline: auto;
   padding-block: var(--space-lg) var(--space-3xl);
   overflow-wrap: anywhere;
 }

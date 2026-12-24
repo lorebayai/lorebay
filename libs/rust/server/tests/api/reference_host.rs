@@ -1,4 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, ensure};
 use lorebay_auth::TenantDeletionError;
@@ -17,6 +17,7 @@ use reqwest::{Method, Response, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use self::confirmation::{SlugMismatch, confirmed_org};
@@ -196,6 +197,35 @@ async fn delete_org_repeat_answers_first_outcome_and_spares_new_org_at_address()
     assert_eq!(confirmed_org(&tx, &id, slug).await?.id, id);
     tx.rollback().await?;
     database.connection().clone().close().await?;
+    server.finish().await
+}
+
+#[tokio::test]
+async fn namespace_routes_answer_by_id_as_by_slug() -> Result<()> {
+    let server = start(TestConfig::from_environment(NamespaceMode::OrgAndPersonal)).await?;
+    let fixture = two_tenants(&server).await?;
+    let org = fixture.org_a.as_ref().unwrap();
+    let owner = &fixture.alice.browser;
+    // A consumer writes the audit log after the commit; bob's addition is the fixture's last event.
+    let log = format!("/v1/namespaces/{}/audit-events", org.slug);
+    timeout(Duration::from_secs(5), async {
+        while read(&server, &log, owner).await?["items"][0]["target"]["name"] != "bob" {
+            sleep(Duration::from_millis(25)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await??;
+    // One route each of the auth, audit, notifications and Web API crates.
+    for route in ["people", "audit-events", "inbox", "spaces"] {
+        let by_slug = format!("/v1/namespaces/{}/{route}", org.slug);
+        let by_id = format!("/v1/namespaces/{}/{route}", org.id);
+        let answer = read(&server, &by_id, owner).await?;
+        assert_eq!(answer, read(&server, &by_slug, owner).await?, "{route}");
+    }
+    // The live crate's route is a stream, so only its opening is compared.
+    let changes = format!("/v1/namespaces/{}/changes", org.id);
+    let opened = server.request(Method::GET, &changes, Some(owner)).send();
+    assert_eq!(opened.await?.status(), StatusCode::OK);
     server.finish().await
 }
 
@@ -930,13 +960,13 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
     let before = read(server, &space_path, &owner.browser).await?;
     let prompt = read(
         server,
-        &format!("{space_path}/join-prompt?tool=chatgpt"),
+        &format!("{space_path}/join-prompt?tool=claude-app"),
         &owner.browser,
     )
     .await?;
     let connect = text(&prompt, "connect_step")?;
     ensure!(
-        connect.contains("chatgpt connects from its vendor's network."),
+        connect.contains("Claude connects from its vendor's network."),
         "{prompt}"
     );
     ensure!(connect.contains("public HTTPS"), "{prompt}");

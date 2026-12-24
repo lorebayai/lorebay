@@ -1,3 +1,4 @@
+import { rightToLeft } from "@lorebay/ui/story-data";
 import { expect, waitFor, within } from "storybook/test";
 import { routePath, type RouteId } from "../../../../routes";
 import { SampleRouteScope } from "../../../../sample/sample-destination";
@@ -30,12 +31,29 @@ export const CaughtUpPhone: Story = {
   name: "Caught up · phone",
 };
 export const Default: Story = {
+  tags: ["rtl"],
   ...story("default"),
   name: "Unseen first",
 };
 export const DefaultPhone: Story = {
+  tags: ["rtl"],
   ...story("default", true),
   name: "Unseen first · phone",
+};
+const arabicNames = {
+  space: rightToLeft.titles.short,
+  agent: rightToLeft.people[0] ?? "",
+};
+export const ArabicNames: Story = {
+  tags: ["rtl"],
+  args: { state: "default", names: arabicNames },
+  name: "Arabic names",
+};
+export const ArabicNamesPhone: Story = {
+  tags: ["rtl"],
+  args: { state: "default", phone: true, names: arabicNames },
+  name: "Arabic names · phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 export const CardMenu: Story = {
   ...story("default"),
@@ -83,6 +101,14 @@ export const Filtered: Story = {
 export const FilteredPhone: Story = {
   ...story("filtered", true),
   name: "Filtered · phone",
+};
+export const LateVerdict: Story = {
+  ...story("late-verdict"),
+  name: "Late verdict",
+};
+export const LateVerdictPhone: Story = {
+  ...story("late-verdict", true),
+  name: "Late verdict · phone",
 };
 export const Loading: Story = {
   ...story("loading"),

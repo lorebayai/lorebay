@@ -21,7 +21,13 @@ import {
   PasswordInputToggle,
 } from "@lorebay/ui/password-input";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import type { ComponentProps, Ref, SubmitEventHandler, ReactNode } from "react";
+import type {
+  ComponentProps,
+  Ref,
+  SubmitEvent,
+  SubmitEventHandler,
+  ReactNode,
+} from "react";
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import styles from "./account-parts.module.css";
@@ -47,10 +53,12 @@ export type AccountNotice = {
 };
 
 export type AuthChallenge = {
-  /** "refused" is the server's answer to a check; it holds nothing, because the next check already runs. */
-  state: "refused" | "failed" | "checking" | "ready";
+  /** "running" is unseen, "waiting" holds a press, "refused" is the server's answer while the next check runs. */
+  state: "running" | "waiting" | "refused" | "failed" | "checking" | "ready";
   /** Absent where the check can't run again in this document. */
   onRetry?: () => void;
+  /** Keeps a submission until the running check ends, then sends it once. */
+  hold?: (form: HTMLFormElement, submitter: HTMLElement | null) => void;
 };
 
 export { passwordRule } from "./account-validation";
@@ -107,12 +115,28 @@ export function AccountAlert({
   );
 }
 
-/** True while an action must wait for the check; a failed check runs again. */
-export function holdForChallenge(challenge: AuthChallenge | undefined) {
-  if (challenge?.state === "checking") return true;
+/** True while the person sees an action wait: for a retry, or with a press held. */
+export function isChecking(challenge: AuthChallenge | undefined) {
+  return challenge?.state === "checking" || challenge?.state === "waiting";
+}
+
+/** True while an action must wait for the check, which keeps a submission given as `event`; a failed check runs again. */
+export function holdForChallenge(
+  challenge: AuthChallenge | undefined,
+  event?: SubmitEvent<HTMLFormElement>,
+) {
+  if (isChecking(challenge)) return true;
+  if (challenge?.hold && event) {
+    challenge.hold(event.currentTarget, event.nativeEvent.submitter);
+    return true;
+  }
   if (challenge?.state !== "failed" || !challenge.onRetry) return false;
   challenge.onRetry();
   return true;
+}
+
+function showsCheckNotice({ state }: AuthChallenge) {
+  return state === "refused" || state === "failed" || state === "checking";
 }
 
 export function challengeNotice(
@@ -131,8 +155,8 @@ export function challengeNotice(
     next: string;
   },
 ): AccountNotice | undefined {
-  if (!challenge || (refusal && !challenge.onRetry)) return refusal;
-  if (challenge.state === "ready") return refusal;
+  if (!challenge || !showsCheckNotice(challenge)) return refusal;
+  if (refusal && !challenge.onRetry) return refusal;
   const detail = offline ? accountOfflineMessage : refusal?.message;
   return {
     message: (
@@ -207,10 +231,9 @@ export function ChallengeStatus({ challenge }: { challenge?: AuthChallenge }) {
 
   // Once shown it stays: a live region reads out only words that go into it later.
   if (!last) return null;
-  const unseen =
-    state === "checking"
-      ? "Checking…"
-      : last.retryFailed && securityCheckMessage;
+  const unseen = isChecking(challenge)
+    ? "Checking…"
+    : last.retryFailed && securityCheckMessage;
   return (
     <p role="status" className={styles.challengeStatus} data-state={state}>
       {state === "ready"
@@ -466,7 +489,7 @@ export function AccountPasswordField({
         <PasswordInputControl aria-required />
         <PasswordInputToggle />
       </PasswordInput>
-      {hint && <FieldDescription>{hint}</FieldDescription>}
+      {hint && hint !== error && <FieldDescription>{hint}</FieldDescription>}
       <FieldNote error={error} />
     </Field>
   );
@@ -528,7 +551,7 @@ export function AccountForm({
         const checked =
           submitter?.getAttribute("name") !== "intent" ||
           (checksEmailLink && submitter.getAttribute("value") === "email_link");
-        if (busy || (checked && holdForChallenge(challenge)))
+        if (busy || (checked && holdForChallenge(challenge, event)))
           event.preventDefault();
         else if (controls) controls.onSubmit?.(event);
         else {
@@ -593,8 +616,8 @@ export function AccountAuthPanel({
   const generatedId = useId();
   const id = formId ?? generatedId;
   const submitId = useId();
-  const checking = challenge?.state === "checking" && busy === undefined;
-  const needsCheck = challenge !== undefined && challenge.state !== "ready";
+  const checking = isChecking(challenge) && busy === undefined;
+  const needsCheck = challenge !== undefined && showsCheckNotice(challenge);
   const alertFirst = noticeBeforeProviders || needsCheck;
   const disabled = busy !== undefined || offline || submitDisabled;
   const alert = (

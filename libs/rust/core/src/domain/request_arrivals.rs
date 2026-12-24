@@ -13,17 +13,19 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{
     agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval, space_goal,
     space_goal_pursuit, space_knowledge_proposal, space_person_request, space_request_assignment,
-    space_request_hold, space_request_relay, space_task,
+    space_request_hold, space_request_relay, space_task, space_task_verdict,
 };
 use crate::operation::{ArrivalRoute, OperationHandle};
 use crate::repository::{
-    AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, GoalPursuitRepository,
-    GoalRepository, KnowledgeProposalRepository, MemberRepository, PersonRequestRepository,
-    RequestAssignmentRepository, RequestHoldRepository, RequestRelayRepository,
-    SpaceSlugRepository, TaskRepository, WaitingAccess, WaitingRequestRepository, unique_uuids,
+    AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, GoalCheckRepository,
+    GoalFindingRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
+    MemberRepository, PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
+    RequestRelayRepository, SpaceSlugRepository, TaskRepository, TaskVerdictRepository,
+    WaitingAccess, WaitingRequestRepository, unique_uuids,
 };
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
+    CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience,
+    ServerWordsInput, Write,
 };
 
 use super::agent_names::agent_names;
@@ -34,13 +36,17 @@ use super::live::readable_live_tasks;
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
-    ArrivalLookups, format_acceptance, format_answer, format_cancellation, format_goal_changed,
-    format_goal_dropped, format_handoff, format_pursuit_released, format_readable_request,
-    format_unreadable_request, format_upstream_canceled,
+    ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
+    format_check_flipped, format_goal_changed, format_goal_dropped, format_handoff,
+    format_pursuit_released, format_readable_request, format_sent_back, format_unreadable_request,
+    format_upstream_canceled, format_withdrawal,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::apply_due_void;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
+
+/// The arrival kind that names a finding in `source_id`.
+const CHECK_FLIPPED: &str = "check_flipped";
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -169,6 +175,7 @@ impl NewArrival {
         (space_id, agent_id): (Uuid, Uuid),
         task_id: Uuid,
         blocker_id: Uuid,
+        target_session: Option<(Uuid, String)>,
         created_at: DateTimeWithTimeZone,
     ) -> Self {
         Self {
@@ -181,7 +188,7 @@ impl NewArrival {
             task_id: Some(blocker_id),
             source_id: Some(task_id),
             actor_person_id: None,
-            captured_target: None,
+            captured_target: target_session,
             version: None,
             created_at,
         }
@@ -276,6 +283,43 @@ impl NewArrival {
         }
     }
 
+    /// Tells a goal's pursuing agent a check changed state, naming the finding in place of a task.
+    pub(super) fn check_flipped(
+        (space_id, agent_id): (Uuid, Uuid),
+        finding_id: Uuid,
+        actor_person_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self::pursuit_notice(
+            "check_flipped",
+            (space_id, agent_id),
+            (finding_id, None),
+            actor_person_id,
+            created_at,
+        )
+    }
+
+    fn withdrawal(
+        (space_id, agent_id): (Option<Uuid>, Uuid),
+        request_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id,
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "withdrawal",
+            request_id: Some(request_id),
+            // A task's route would hold the words back until the agent claims it again.
+            task_id: None,
+            source_id: None,
+            actor_person_id: None,
+            captured_target: None,
+            version: None,
+            created_at,
+        }
+    }
+
     pub(super) fn request(
         space_id: Option<Uuid>,
         person_id: Uuid,
@@ -297,6 +341,23 @@ impl NewArrival {
             created_at,
         }
     }
+}
+
+/// Tells a request's asking agent of its withdrawal, unless that agent's own write made it.
+pub(super) fn queue_withdrawal(
+    write: &mut Write<'_>,
+    row: &space_person_request::Model,
+    now: DateTimeWithTimeZone,
+) {
+    let own = write.caller().and_then(Caller::agent_id);
+    let Some(agent) = row
+        .requester_agent_id
+        .filter(|&agent| row.kind != "agent_join" && own != Some(agent))
+    else {
+        return;
+    };
+    let item = NewArrival::withdrawal((row.space_id, agent), row.id, now);
+    write.queue_arrival(row.tenant_id, item);
 }
 
 /// Lists arrivals strictly after `seen` (or the session's stored watermark) without advancing the watermark past returned items.
@@ -338,17 +399,31 @@ pub async fn open_session_cursor(
         .await
 }
 
-/// Records the request floor of the Part 4 snapshot without advancing the seen position.
+pub(super) async fn session_cursor_is_open(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    agent: Uuid,
+) -> Result<bool, DbErr> {
+    AgentArrivalRepository::builder()
+        .connection(transaction)
+        .build()
+        .has_ack(session_key_of(caller, agent)?)
+        .await
+}
+
+/// Records the request floor of the Part 4 snapshot without advancing the seen position, and
+/// flags the `named` return and decline arrivals so no later session start lists their tasks.
 pub async fn record_session_start_floor(
     state: &LibraryState,
     caller: &Caller,
     floor_seq: i64,
+    named: &[Uuid],
 ) -> Result<(), PersonRequestError> {
     state
         .run_write(async |write| {
             write.begin_server_operation()?;
             super::space_access::check_active_person(write.handle(), caller).await?;
-            record_session_start_floor_in(write, caller, floor_seq).await?;
+            record_session_start_floor_in(write, caller, floor_seq, named).await?;
             write.finish_without_record();
             Ok::<_, PersonRequestError>(())
         })
@@ -359,6 +434,7 @@ pub(super) async fn record_session_start_floor_in(
     write: &mut crate::Write<'_>,
     caller: &Caller,
     floor_seq: i64,
+    named: &[Uuid],
 ) -> Result<(), PersonRequestError> {
     open_session_cursor(write, caller).await?;
     let key = session_key_of(caller, require_stored_id(caller.agent()?)?)?;
@@ -367,6 +443,8 @@ pub(super) async fn record_session_start_floor_in(
         .build();
     let ack = required_ack(&repo, key).await?;
     repo.advance_request_floor(ack, floor_seq, stored_time(write.now_millis()?)?)
+        .await?;
+    repo.mark_sent_back_named(key.tenant_id, key.agent_id, named)
         .await?;
     Ok(())
 }
@@ -391,6 +469,7 @@ struct ArrivalContext {
     words_input: ServerWordsInput,
     allowed_agent_spaces: HashSet<Uuid>,
     join_answer_spaces: HashSet<Uuid>,
+    withdrawal_spaces: HashSet<Uuid>,
     eligible_sponsor_spaces: HashSet<Uuid>,
     readable_waiting_spaces: HashSet<Uuid>,
 }
@@ -401,10 +480,13 @@ struct LoadedLookups {
     tasks: HashMap<Uuid, space_task::Model>,
     goals: HashMap<Uuid, space_goal::Model>,
     pursuits: HashMap<Uuid, space_goal_pursuit::Model>,
+    flips: HashMap<Uuid, FlippedCheck>,
     requests: HashMap<Uuid, space_person_request::Model>,
     assignments: HashMap<Uuid, space_request_assignment::Model>,
     proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    duplicates: HashMap<Uuid, String>,
     relays: HashMap<Uuid, space_request_relay::Model>,
+    verdicts: HashMap<Uuid, space_task_verdict::Model>,
     agents: HashMap<Uuid, String>,
     expired_picks: HashSet<Uuid>,
     pending_approvals: HashSet<Uuid>,
@@ -501,6 +583,7 @@ async fn allow_arrivals_call(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await?
@@ -522,8 +605,9 @@ async fn render_rows(
         });
     }
     let context = load_context(state, handle, caller, (agent_id, person_id), &rows).await?;
-    let mut lookups = load_lookups(handle, caller, &context, &rows).await?;
+    let mut lookups = load_lookups(state, handle, caller, &context, &rows).await?;
     lookups.readable_links = readable_links(state, handle, caller, (&rows, &lookups.tasks)).await?;
+    hide_unreadable_duplicates(state, handle, caller, &mut lookups).await?;
     let filtered = filter_rows(&context, &lookups, rows);
     if filtered.is_empty() {
         return Ok(RenderedArrivals {
@@ -540,6 +624,30 @@ async fn render_rows(
     )
     .await?;
     assemble_items(&context, &lookups, filtered)
+}
+
+/// Unlinks a duplicate's target the agent cannot read, so that no decline names it.
+async fn hide_unreadable_duplicates(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    lookups: &mut LoadedLookups,
+) -> Result<(), PersonRequestError> {
+    let targets: Vec<_> = lookups
+        .verdicts
+        .values()
+        .filter_map(|verdict| lookups.tasks.get(&verdict.decline_of_task_id?).cloned())
+        .collect();
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let readable = readable_live_tasks(state, handle.transaction(), Some(caller), &targets).await?;
+    for verdict in lookups.verdicts.values_mut() {
+        verdict.decline_of_task_id = verdict
+            .decline_of_task_id
+            .filter(|id| readable.contains(id));
+    }
+    Ok(())
 }
 
 async fn readable_links(
@@ -582,7 +690,7 @@ async fn load_context(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let (allowed_agent_spaces, join_answer_spaces) =
+    let spaces =
         load_agent_arrival_spaces(state, tx, caller, (agent_id, person_id), &space_ids).await?;
     let eligible = WaitingRequestRepository::builder()
         .now(now)
@@ -600,11 +708,21 @@ async fn load_context(
         audience,
         now,
         words_input,
-        allowed_agent_spaces,
-        join_answer_spaces,
+        allowed_agent_spaces: spaces.active,
+        join_answer_spaces: spaces.join_answer,
+        withdrawal_spaces: spaces.withdrawal,
         eligible_sponsor_spaces: eligible.into_iter().collect(),
         readable_waiting_spaces: readable.into_iter().collect(),
     })
+}
+
+/// The agent's spaces its policy lets it read, by what each still tells it.
+#[derive(Default)]
+struct AgentArrivalSpaces {
+    active: HashSet<Uuid>,
+    join_answer: HashSet<Uuid>,
+    /// Every membership, since a space the agent has lost still tells it of a withdrawal.
+    withdrawal: HashSet<Uuid>,
 }
 
 async fn load_agent_arrival_spaces(
@@ -613,38 +731,37 @@ async fn load_agent_arrival_spaces(
     caller: &Caller,
     (agent_id, person_id): (Uuid, Uuid),
     space_ids: &[Uuid],
-) -> Result<(HashSet<Uuid>, HashSet<Uuid>), PersonRequestError> {
+) -> Result<AgentArrivalSpaces, PersonRequestError> {
+    let mut spaces = AgentArrivalSpaces::default();
     if space_ids.is_empty() {
-        return Ok((HashSet::new(), HashSet::new()));
+        return Ok(spaces);
     }
     let memberships = MemberRepository::builder()
         .connection(tx)
         .build()
         .agent_memberships(agent_id, space_ids)
         .await?;
-    let mut allowed = HashSet::new();
-    let mut join_answer = HashSet::new();
     for membership in memberships {
-        if membership.account_id != person_id {
-            continue;
-        }
-        let active = membership.state == "active";
-        let join_eligible = active || matches!(membership.state.as_str(), "pending" | "declined");
-        if !join_eligible
+        if membership.account_id != person_id
             || !allow_waiting_space_policy(state, tx, caller, "list_arrivals", membership.space_id)
                 .await?
         {
             continue;
         }
-        join_answer.insert(membership.space_id);
+        spaces.withdrawal.insert(membership.space_id);
+        let active = membership.state == "active";
+        if active || matches!(membership.state.as_str(), "pending" | "declined") {
+            spaces.join_answer.insert(membership.space_id);
+        }
         if active {
-            allowed.insert(membership.space_id);
+            spaces.active.insert(membership.space_id);
         }
     }
-    Ok((allowed, join_answer))
+    Ok(spaces)
 }
 
 async fn load_lookups(
+    state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     context: &ArrivalContext,
@@ -666,11 +783,14 @@ async fn load_lookups(
             .into_iter()
             .map(|row| (row.id, row))
             .collect();
-    let tasks = load_tasks(tx, rows, &requests).await?;
+    let mut tasks = load_tasks(tx, rows, &requests).await?;
+    let verdicts = load_sent_back(tx, rows, &mut tasks).await?;
     let pursuits = load_pursuits(tx, rows).await?;
-    let goals = load_goals(tx, rows, &tasks, &pursuits).await?;
+    let flips = load_flips(tx, rows).await?;
+    let goals = load_goals(tx, rows, &tasks, (&pursuits, &flips)).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
+    let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
     let relays = load_missed_relays(tx, rows, &requests, &proposals).await?;
     let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
@@ -690,10 +810,13 @@ async fn load_lookups(
         tasks,
         goals,
         pursuits,
+        flips,
         requests,
         assignments,
         proposals,
+        duplicates,
         relays,
+        verdicts,
         agents,
         expired_picks,
         pending_approvals,
@@ -702,13 +825,35 @@ async fn load_lookups(
     })
 }
 
+async fn load_duplicate_entries(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    proposals: &HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+) -> Result<HashMap<Uuid, String>, PersonRequestError> {
+    let raw: Vec<_> = proposals
+        .values()
+        .flatten()
+        .filter_map(|p| p.decline_duplicate_of)
+        .collect();
+    Ok(
+        super::person_request_list::duplicate_entries(state, tx, Some(caller), &unique_uuids(&raw))
+            .await?
+            .into_iter()
+            .map(|entry| (entry.id, entry.path))
+            .collect(),
+    )
+}
+
 async fn load_pursuits(
     tx: &DatabaseTransaction,
     rows: &[agent_arrival::Model],
 ) -> Result<HashMap<Uuid, space_goal_pursuit::Model>, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
-        .filter(|row| row.task_id.is_none() && is_goal_notice(&row.kind))
+        .filter(|row| {
+            row.task_id.is_none() && is_goal_notice(&row.kind) && row.kind != CHECK_FLIPPED
+        })
         .filter_map(|row| row.source_id)
         .collect();
     Ok(GoalPursuitRepository::builder()
@@ -721,18 +866,54 @@ async fn load_pursuits(
         .collect())
 }
 
-fn is_goal_notice(kind: &str) -> bool {
-    matches!(kind, "goal_changed" | "goal_dropped" | "pursuit_released")
+async fn load_flips(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+) -> Result<HashMap<Uuid, FlippedCheck>, DbErr> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.kind == CHECK_FLIPPED)
+        .filter_map(|row| row.source_id)
+        .collect();
+    let findings = GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&unique_uuids(&ids))
+        .await?;
+    let checks: Vec<_> = findings.iter().map(|finding| finding.check_id).collect();
+    let numbers: HashMap<_, _> = GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&unique_uuids(&checks))
+        .await?
+        .into_iter()
+        .map(|check| (check.id, check.number))
+        .collect();
+    Ok(findings
+        .into_iter()
+        .filter_map(|finding| {
+            let number = *numbers.get(&finding.check_id)?;
+            Some((finding.id, FlippedCheck { finding, number }))
+        })
+        .collect())
 }
 
-/// The goal a notice is about, through its task or else its pursuit.
+fn is_goal_notice(kind: &str) -> bool {
+    matches!(
+        kind,
+        CHECK_FLIPPED | "goal_changed" | "goal_dropped" | "pursuit_released"
+    )
+}
+
+/// The goal a notice is about, through its task, or else its finding or pursuit.
 fn notice_goal_id(
     row: &agent_arrival::Model,
     tasks: &HashMap<Uuid, space_task::Model>,
-    pursuits: &HashMap<Uuid, space_goal_pursuit::Model>,
+    (pursuits, flips): GoalSources<'_>,
 ) -> Option<Uuid> {
     match row.task_id {
         Some(task) => tasks.get(&task)?.goal_id,
+        None if row.kind == CHECK_FLIPPED => Some(flips.get(&row.source_id?)?.finding.goal_id),
         None => Some(pursuits.get(&row.source_id?)?.goal_id),
     }
 }
@@ -741,12 +922,12 @@ async fn load_goals(
     tx: &DatabaseTransaction,
     rows: &[agent_arrival::Model],
     tasks: &HashMap<Uuid, space_task::Model>,
-    pursuits: &HashMap<Uuid, space_goal_pursuit::Model>,
+    sources: GoalSources<'_>,
 ) -> Result<HashMap<Uuid, space_goal::Model>, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
         .filter(|row| is_goal_notice(&row.kind))
-        .filter_map(|row| notice_goal_id(row, tasks, pursuits))
+        .filter_map(|row| notice_goal_id(row, tasks, sources))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -819,6 +1000,35 @@ async fn load_tasks(
         .into_iter()
         .map(|row| (row.id, row))
         .collect())
+}
+
+/// Loads the standing return and decline verdicts, adding each duplicate's target to `tasks`.
+async fn load_sent_back(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+    tasks: &mut HashMap<Uuid, space_task::Model>,
+) -> Result<HashMap<Uuid, space_task_verdict::Model>, DbErr> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| matches!(row.kind.as_str(), "return" | "decline"))
+        .filter_map(|row| row.source_id)
+        .collect();
+    let verdicts = TaskVerdictRepository::builder()
+        .connection(tx)
+        .build()
+        .standing_by_ids(&ids)
+        .await?;
+    let targets: Vec<Uuid> = verdicts
+        .iter()
+        .filter_map(|row| row.decline_of_task_id)
+        .collect();
+    let targets = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&unique_uuids(&targets))
+        .await?;
+    tasks.extend(targets.into_iter().map(|row| (row.id, row)));
+    Ok(verdicts.into_iter().map(|row| (row.id, row)).collect())
 }
 
 /// Returns the requests a due pick has answered, and reopens in memory those a due Not me has.
@@ -1031,6 +1241,10 @@ async fn load_space_slugs(
         .collect())
 }
 
+type GoalSources<'a> = (
+    &'a HashMap<Uuid, space_goal_pursuit::Model>,
+    &'a HashMap<Uuid, FlippedCheck>,
+);
 type PeopleSources<'a> = (
     &'a HashMap<Uuid, space_person_request::Model>,
     &'a HashMap<Uuid, space_task::Model>,
@@ -1105,15 +1319,18 @@ fn row_reaches_caller(
     }
     match row.kind.as_str() {
         "handoff" => handoff_reaches_caller(lookups, row),
-        "answer" => answer_reaches_caller(lookups, row),
+        "answer" | "withdrawal" => answer_reaches_caller(lookups, row),
         "cancellation" | "acceptance" => row
             .task_id
             .is_some_and(|id| lookups.tasks.contains_key(&id)),
         "upstream_canceled" => upstream_canceled_reaches_caller(lookups, row),
-        "goal_changed" | "goal_dropped" | "pursuit_released" => {
-            notice_goal_id(row, &lookups.tasks, &lookups.pursuits)
+        CHECK_FLIPPED | "goal_changed" | "goal_dropped" | "pursuit_released" => {
+            notice_goal_id(row, &lookups.tasks, (&lookups.pursuits, &lookups.flips))
                 .is_some_and(|id| lookups.goals.contains_key(&id))
         }
+        "return" | "decline" => row
+            .source_id
+            .is_some_and(|id| lookups.verdicts.contains_key(&id)),
         _ => false,
     }
 }
@@ -1136,8 +1353,13 @@ fn space_reaches_non_request(
     if context.allowed_agent_spaces.contains(&space) {
         return true;
     }
+    if row.agent_id != Some(context.agent_id) {
+        return false;
+    }
+    if row.kind == "withdrawal" {
+        return context.withdrawal_spaces.contains(&space);
+    }
     row.kind == "answer"
-        && row.agent_id == Some(context.agent_id)
         && row
             .request_id
             .and_then(|id| lookups.requests.get(&id))
@@ -1210,10 +1432,13 @@ fn assemble_items(
         tasks: &lookups.tasks,
         goals: &lookups.goals,
         pursuits: &lookups.pursuits,
+        flips: &lookups.flips,
         requests: &lookups.requests,
         assignments: &lookups.assignments,
         proposals: &lookups.proposals,
+        duplicates: &lookups.duplicates,
         relays: &lookups.relays,
+        verdicts: &lookups.verdicts,
         agents: &lookups.agents,
         words_input: &context.words_input,
         audience: context.audience,
@@ -1283,12 +1508,15 @@ fn render_agent_row(
     match row.kind.as_str() {
         "handoff" => format_handoff(row, lookups),
         "answer" => Ok(format_answer(row, lookups)),
+        "withdrawal" => Ok(format_withdrawal(row, lookups)),
         "cancellation" => Ok(format_cancellation(row, lookups)),
         "acceptance" => Ok(format_acceptance(row, lookups)),
         "upstream_canceled" => Ok(format_upstream_canceled(row, lookups)),
+        CHECK_FLIPPED => Ok(format_check_flipped(row, lookups)),
         "goal_changed" => Ok(format_goal_changed(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
         "pursuit_released" => Ok(format_pursuit_released(row, lookups)),
+        "return" | "decline" => Ok(format_sent_back(row, lookups)),
         _ => Ok(None),
     }
 }

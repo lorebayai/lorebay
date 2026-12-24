@@ -1,3 +1,5 @@
+import { getLocale, getTranslations } from "next-intl/server";
+import type { Translate } from "@lorebay/ui/messages";
 import "server-only";
 
 import {
@@ -49,6 +51,8 @@ export interface KnowledgeReviewData {
   bindings: Readonly<Record<string, ProposalChangeBinding>>;
   focusedKey?: string;
   focusedRequestId?: string;
+  /** Request IDs by review row, for the rows that wait on the viewer. */
+  waitingOnViewer: Readonly<Record<string, string>>;
   ruleLimit?: RuleLimit;
 }
 
@@ -96,13 +100,13 @@ const entryRefOf = (item: KnowledgeProposalItem) =>
 const baseKeyOf = (item: KnowledgeProposalItem) =>
   `${entryRefOf(item)}:${String(item.base_version ?? "")}`;
 
-function ageAndHours(createdAt: string, nowMs: number) {
+function ageAndHours(t: Translate, createdAt: string, nowMs: number) {
   const minutes = Math.max(
     0,
     Math.floor((nowMs - Date.parse(createdAt)) / 60_000),
   );
   return {
-    age: ageText(minutes),
+    age: ageText(t, minutes),
     hours: minutes / 60,
   };
 }
@@ -142,6 +146,7 @@ function declineReasonText(item: KnowledgeProposalItem): string | undefined {
 }
 
 function mapDecision(
+  locale: string,
   item: KnowledgeProposalItem,
   req: SpaceRequestDetail,
   timeZone: string,
@@ -170,7 +175,7 @@ function mapDecision(
               name: actor,
               initials: initials(actor),
             },
-            at: noticeDate(at, timeZone),
+            at: noticeDate(locale, at, timeZone),
           },
         }
       : {}),
@@ -210,6 +215,7 @@ function withdrawalCause(req: SpaceRequestDetail): string | undefined {
 }
 
 function mapWithdrawal(
+  locale: string,
   req: SpaceRequestDetail,
   timeZone: string,
   nowMs: number,
@@ -226,7 +232,7 @@ function mapWithdrawal(
   const clock = at ? withdrawalClock(at, timeZone) : undefined;
   const date =
     at && !sameDayInZone(at, timeZone, nowMs)
-      ? noticeDate(at, timeZone, nowMs)
+      ? noticeDate(locale, at, timeZone, nowMs)
       : undefined;
   const wholeRequest = !item || req.proposals.length <= 1;
   return {
@@ -284,6 +290,7 @@ export async function readKnowledgeReviewData({
   focusRequestKey?: string;
   includeAllOpen: boolean;
 }): Promise<KnowledgeReviewData> {
+  const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const pending = await collectPages((cursor) =>
     call(listKnowledgeRequests, {
       namespace,
@@ -302,9 +309,10 @@ export async function readKnowledgeReviewData({
   );
   const waiting: Waiting | undefined = waitingRow && {
     title: proposalTitle(waitingRow),
-    age: ageAndHours(waitingRow.created_at, nowMs).age,
+    age: ageAndHours(t, waitingRow.created_at, nowMs).age,
     actor: waitingRow.requester_agent_name ?? waitingRow.requested_by,
-    harness: "",
+    agent: Boolean(waitingRow.requester_agent_name),
+    harness: waitingRow.asker?.vendor?.name,
   };
   const hiddenRules = proposalRows.filter(hidesRule).length;
   const otherWaits = proposalRows
@@ -316,7 +324,7 @@ export async function readKnowledgeReviewData({
           row.proposals.some((p) => canDeclineProposal(p))
         ),
     )
-    .map((row) => ageAndHours(row.created_at, nowMs).hours);
+    .map((row) => ageAndHours(t, row.created_at, nowMs).hours);
 
   const readDetail = (request: string) =>
     safeGet(async () => {
@@ -402,13 +410,13 @@ export async function readKnowledgeReviewData({
 
   let nextRoot = root;
   for (const live of liveEntries.values()) {
-    nextRoot = mergeEntry(nextRoot, projectEntry(live, timeZone)).root;
+    nextRoot = mergeEntry(nextRoot, projectEntry(locale, live, timeZone)).root;
   }
   const decisions: Record<string, Decision> = {};
   const bindings: Record<string, ProposalChangeBinding> = {};
   const proposals: ReviewProposal[] = detailed.map((req) => {
     const requestKey = req.key ?? req.id;
-    const { age, hours } = ageAndHours(req.created_at, nowMs);
+    const { age, hours } = ageAndHours(t, req.created_at, nowMs);
     const canApprove = canApproveRequest(req);
     const canDeclineOwn =
       hasOp(req.decisions, "decline_knowledge", "dismiss_knowledge") ||
@@ -421,7 +429,7 @@ export async function readKnowledgeReviewData({
       (req.proposals.length > 0 &&
         req.proposals.every((p) => p.status === "withdrawn"));
     const withdrawal = withdrawn
-      ? mapWithdrawal(req, timeZone, nowMs)
+      ? mapWithdrawal(locale, req, timeZone, nowMs)
       : undefined;
     const condition: ReviewProposal["condition"] = withdrawn
       ? "decided"
@@ -463,7 +471,7 @@ export async function readKnowledgeReviewData({
       const fromSegments = parentSegments(basePath);
       const targetSegments = parentSegments(proposedPath);
       const placementFolder = folderPathLabel(nextRoot, targetSegments);
-      const decision = mapDecision(item, req, timeZone);
+      const decision = mapDecision(locale, item, req, timeZone);
       if (decision) decisions[item.id] = decision;
       bindings[item.id] = {
         proposalUuid: item.id,
@@ -539,9 +547,11 @@ export async function readKnowledgeReviewData({
               }
             : {}),
         ...(!withdrawn && item.status === "withdrawn"
-          ? { withdrawn: mapWithdrawal(req, timeZone, nowMs, item) }
+          ? { withdrawn: mapWithdrawal(locale, req, timeZone, nowMs, item) }
           : {}),
         revision: String(item.revision),
+        // A Rule change takes a step-up, and this server offers none.
+        ...(item.rule_change ? { unapprovable: true } : {}),
       };
     });
     const person = req.requester_agent_name
@@ -558,7 +568,7 @@ export async function readKnowledgeReviewData({
       age,
       hours,
       agent: req.requester_agent_name ?? req.requested_by,
-      harness: "",
+      harness: req.asker?.vendor?.name,
       sponsor: req.requested_by,
       ...(person ? { person } : {}),
       rationale: first?.rationale ?? "",
@@ -582,8 +592,22 @@ export async function readKnowledgeReviewData({
     waiting,
     hiddenRules,
     bindings,
+    waitingOnViewer: Object.fromEntries(
+      detailed
+        .filter(
+          (req) =>
+            req.status === "pending" &&
+            !!viewerPersonId &&
+            req.waits_on?.id === viewerPersonId,
+        )
+        .map((req) => [req.key ?? req.id, req.id]),
+    ),
     ...(focusedKey ? { focusedKey } : {}),
-    ...(focus ? { focusedRequestId: focus.id } : {}),
+    ...(focus
+      ? {
+          focusedRequestId: focus.id,
+        }
+      : {}),
     ...(ruleLimit ? { ruleLimit } : {}),
   };
 }

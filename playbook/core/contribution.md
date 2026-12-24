@@ -73,9 +73,9 @@ Applies to every change in the repo. Issues follow [issues.md](issues.md).
   builds, `deny` and the suites, on the databases
   [testing.md](../topics/testing.md#databases) sets. Run one of them locally
   only when changing it or reproducing its failure.
-- Nightly runs the E2E journeys, the Storybook sweep and the renderer's image
-  build, and `image-smoke.yml` the deployment images. A change to what only
-  they cover needs a passing run of that workflow on its branch before landing.
+- Nightly (journeys, story sweep, renderer image) runs on `main` for a batch of
+  merges, not per pull request; whoever starts it fixes its failures forward.
+  Only a change to deployment images runs `image-smoke.yml` before landing.
 - Push as soon as the fast checks pass, with every known fix in one push. A
   merge of `main` without conflicts needs no local check.
 - Read and classify a CI failure before acting. Rerun unchanged code only for

@@ -15,7 +15,7 @@ use super::super::helpers::{
 };
 use super::driver::IdentityDriver;
 
-async fn hosted_driver(db: &TestDatabase) -> Result<IdentityDriver> {
+pub(super) async fn hosted_driver(db: &TestDatabase) -> Result<IdentityDriver> {
     let driver = IdentityDriver::hosted(
         db,
         ClaimsConfig::builder()
@@ -31,29 +31,37 @@ async fn hosted_driver(db: &TestDatabase) -> Result<IdentityDriver> {
     Ok(driver)
 }
 
-async fn sign_in_hosted(
+pub(super) async fn outside_claims(
     driver: &IdentityDriver,
     username: &str,
-) -> Result<(Secret<String>, String, String)> {
+    method: &str,
+) -> Result<Value> {
     let check = driver
         .provider_request(
             "check",
             json!({"username": username, "password": "test-password"}),
         )
         .await?;
-    let subject = check["subject"].as_str().context("subject")?.to_owned();
     let now = driver
         .state()
         .clock
         .now()
         .duration_since(UNIX_EPOCH)?
         .as_secs();
-    let claims = json!({
-        "iss": driver.issuer()?.url, "aud": "identity-conformance", "sub": subject,
+    Ok(json!({
+        "iss": driver.issuer()?.url, "aud": "identity-conformance", "sub": check["subject"],
         "platform_session": Uuid::now_v7().to_string(), "iat": now, "exp": now + 3600,
-        "authentication": ["password"], "auth_time": now, "email": check["email"],
+        "authentication": [method], "auth_time": now, "email": check["email"],
         "email_verified": true, "preferred_username": username, "name": username,
-    });
+    }))
+}
+
+pub(super) async fn sign_in_hosted(
+    driver: &IdentityDriver,
+    username: &str,
+) -> Result<(Secret<String>, String, String)> {
+    let claims = outside_claims(driver, username, "password").await?;
+    let subject = claims["sub"].as_str().context("subject")?.to_owned();
     let outside = driver.issue(&claims).await?;
     let created = auth_json(
         driver.state(),
@@ -615,6 +623,42 @@ async fn change_profile_skips_waiting_row_when_retry_follows_confirmation() -> R
             get_profile(&driver, bearer.expose()).await?["email_change"],
             Value::Null
         );
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_account_email_clears_waiting_change_when_store_time_is_not_later() -> Result<()> {
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let (bearer, _, _) = sign_in_hosted(&driver, "alice").await?;
+        let profile = get_profile(&driver, bearer.expose()).await?;
+        let account = Uuid::parse_str(profile["id"].as_str().context("id")?)?;
+        let inbound = AccountInbound::new(driver.state().clone());
+        let requested = driver.state().clock.now();
+        let behind = requested - Duration::from_secs(1);
+        let ask = async |address: &str| {
+            let body = json!({"email": address});
+            let answer =
+                patch_email(&driver, bearer.expose(), body, IdempotencyKey::mint()).await?;
+            response_json(answer, StatusCode::OK).await
+        };
+        ask("one@example.com").await?;
+
+        inbound
+            .change_account_email(account, "one@example.com", behind.into())
+            .await?;
+
+        let confirmed = get_profile(&driver, bearer.expose()).await?;
+        assert_eq!(confirmed["email_change"], Value::Null);
+        driver.set_time(requested + Duration::from_secs(1));
+        ask("two@example.com").await?;
+        inbound
+            .change_account_email(account, "one@example.com", behind.into())
+            .await?;
+        let waiting = get_profile(&driver, bearer.expose()).await?;
+        assert_eq!(waiting["email_change"]["new_address"], "two@example.com");
         driver.finish().await
     })
     .await

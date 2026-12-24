@@ -1,5 +1,7 @@
 "use client";
 
+import type { Translate } from "@lorebay/ui/messages";
+import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
@@ -248,7 +250,7 @@ function Receipt({
   );
 }
 
-function reasonFor(request: DecisionRequest): DecisionReason {
+function reasonFor(t: Translate, request: DecisionRequest): DecisionReason {
   const fallback: Omit<DecisionReason, "submit"> = {
     label: "Why decline?",
     variant: "optional",
@@ -268,7 +270,7 @@ function reasonFor(request: DecisionRequest): DecisionReason {
       return {
         label: "Note",
         variant: "optional",
-        options: declineKnowledge,
+        options: declineKnowledge(t),
         submit: "Decline Rule change",
       };
     case "gate":
@@ -321,6 +323,7 @@ function DecisionScreen({
   claimDecision: () => boolean;
   receipt?: StepUpReceipt;
 }) {
+  const t = useTranslations();
   const { subject } = request;
   const rule = ruleReviewFor(request);
   const goalChange = goalChangeFor(request);
@@ -462,7 +465,7 @@ function DecisionScreen({
     const intent: StepUpDecision = {
       requestId: request.id,
       action,
-      channel: stepUpChannel(request.openedFrom),
+      channel: stepUpChannel(t, request.openedFrom),
       version: decisionVersion(subject),
       knowledge: rule?.knowledge.binding,
       taskId: subject.kind === "result" ? subject.taskId : undefined,
@@ -611,7 +614,7 @@ function DecisionScreen({
             />
           ) : form ? (
             <ReasonForm
-              form={reasonFor(request)}
+              form={reasonFor(t, request)}
               phone={phone}
               stacked={phone}
               actionSize={size}
@@ -720,8 +723,9 @@ function OwnAgentScreen({
   decisionAccepted: boolean;
   claimDecision: () => boolean;
 }) {
+  const t = useTranslations();
   const page = useRef<HTMLElement>(null);
-  const channel = stepUpChannel(request.openedFrom);
+  const channel = stepUpChannel(t, request.openedFrom);
   const open = !receipt && !ownAgentApprovalSettled(approval);
   const disabled = !canDecide || !online || !open;
 
@@ -823,6 +827,7 @@ function RelayScreen({
   onAccept: (run: () => void) => void;
   submitted: boolean;
 }) {
+  const t = useTranslations();
   const { state, question, relay } = view;
   const action = useRef<HTMLButtonElement>(null);
   const acted = useRef(false);
@@ -933,6 +938,7 @@ function RelayScreen({
       {canDecide && state === "reopened" && (
         <OpenQuestionActions
           key={viewStateKey(
+            question.id,
             ...question.options.map(({ id, label }) => viewStateKey(id, label)),
           )}
           question={question}
@@ -946,7 +952,7 @@ function RelayScreen({
                 action: "answered",
                 version: question.version,
                 answer,
-                channel: stepUpChannel(question.openedFrom),
+                channel: stepUpChannel(t, question.openedFrom),
               });
             });
           }}
@@ -962,6 +968,8 @@ function RelayScreen({
     </Frame>
   );
 }
+
+const ownAnswer = { id: "own", label: "Write my own answer" };
 
 function OpenQuestionActions({
   question,
@@ -979,6 +987,8 @@ function OpenQuestionActions({
   ) => void;
 }) {
   const [selection, setSelection] = useState<string>();
+  // Kept until the question is answered, so a failed send costs no words.
+  const [draft, setDraft] = useState("");
   const options = useRef<HTMLDivElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
   const returningTo = useRef<string>(undefined);
@@ -1033,15 +1043,16 @@ function OpenQuestionActions({
   return (
     <div ref={options} className={css.questionOptions}>
       <AnswerOptions
-        options={[
-          ...question.options,
-          { id: "own", label: "Write my own answer" },
-        ]}
+        options={[...question.options, ownAnswer]}
         disabled={disabled}
         canSendWrittenAnswer={!disabled}
         variant="stacked"
         shortcuts={false}
         labels={{ ownAnswerSubmit: "Send answer" }}
+        draft={draft}
+        onDraftChange={setDraft}
+        keepOpenOnPick
+        initialState={draft ? { kind: "editor", option: ownAnswer } : undefined}
         onPick={({ option, text }) => {
           if (disabled) return;
           if (text !== undefined) send({ text });

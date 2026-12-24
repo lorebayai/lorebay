@@ -22,6 +22,7 @@ use crate::{
 };
 
 /// Allows or refuses each call before Core locks a row. An agent's join first locks its sponsor's account, tenant and link.
+/// An agent's create asks its join too, before it writes the space.
 /// It answers from rows only: it locks and writes nothing and makes no outside call.
 /// Namespace All marks have an early policy check. Each `MarkSeen` space check runs under the caller, space and member locks.
 pub trait CallerPolicy: Send + Sync {
@@ -91,6 +92,9 @@ pub struct CallContext<'a> {
     pub person_add: Option<PersonAddVia>,
     #[builder(default = false)]
     pub new_agent: bool,
+    /// The server's request kind, when an `ApproveRequest` is asked again about its request.
+    #[builder(default = None)]
+    pub host_kind: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -239,6 +243,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::AskQuestion
             | WriteOperation::DeclineRequest
             | WriteOperation::RecordRequestPickup
+            | WriteOperation::MarkRequestOpened
             | WriteOperation::RecordSpaceContextDelivery
             | WriteOperation::BindAgentSession
             | WriteOperation::CreateAgentSignIn
@@ -267,6 +272,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ChangeMember
             | WriteOperation::ChangePerson
             | WriteOperation::ChangePersonGrants
+            | WriteOperation::ChangePassword
             | WriteOperation::ChangeProfile
             | WriteOperation::ChangeNotificationSettings
             | WriteOperation::ChangeSpace
@@ -284,12 +290,16 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddRenditions
             | WriteOperation::ChangeGoalHealth
             | WriteOperation::DropGoal
+            | WriteOperation::AddFinding
             | WriteOperation::PursueGoal
             | WriteOperation::ReleaseGoal
             | WriteOperation::ReopenGoal
             | WriteOperation::SetGoal
             | WriteOperation::MovePin
             | WriteOperation::RemovePin
+            | WriteOperation::ChangeSpaceLayout
+            | WriteOperation::ChangeSpaceTemplate
+            | WriteOperation::RestoreSpaceLayout
             | WriteOperation::RemoveComment
             | WriteOperation::DeleteComment
             | WriteOperation::EditComment

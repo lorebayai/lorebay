@@ -2,19 +2,21 @@ use std::cmp::Ordering;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
-    AgentIdentity, Caller, CallerError, OrgRole, Person, RequestAudience, ServerWords, Tenant,
-    TenantError, TenantKind, lock_tenant_for_write, person_by_id, person_matches_identity,
-    require_live_tenant, tenants_by_id,
+    AgentIdentity, Caller, CallerError, OrgRole, Person, RequestAudience, ServerWords, SpaceRole,
+    Tenant, TenantError, TenantKind, lock_tenant_for_write, namespace_name, person_by_id,
+    person_matches_identity, require_live_tenant, tenants_by_id,
 };
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
 use thiserror::Error;
+use tracing::warn;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account_deletion::refuse_deleted_account;
 use super::agent_ending::sign_in_ended_sentence;
 use super::named_agents::{NamedAgentError, live_agent_in_connection};
+use super::person_sign_in::Identity;
 use super::token::{Claims, TokenKind};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{account_person, agent_sign_in};
@@ -96,6 +98,7 @@ pub(crate) struct ActiveNamespace {
     pub org_role: Option<OrgRole>,
     pub person_id: String,
     pub joined_at: DateTime<FixedOffset>,
+    pub reads_only: bool,
 }
 
 #[derive(Clone, Copy, TypedBuilder)]
@@ -103,6 +106,15 @@ pub(crate) struct AgentVerifyContext<'a> {
     pub clock: &'a dyn Clock,
     pub timers: &'a AgentSignInTimers,
     pub words: &'a ServerWords,
+    pub identity: &'a Identity,
+}
+
+/// Whether the person's Space-role cap leaves their tools nothing to do but read.
+pub(crate) fn reads_only(person: &Person) -> bool {
+    person
+        .space_role_cap
+        .as_ref()
+        .is_some_and(|cap| cap.role == SpaceRole::Viewer)
 }
 
 pub(crate) async fn active_account_namespaces(
@@ -180,8 +192,10 @@ async fn active_namespace(
     } else {
         None
     };
+    let reads_only = reads_only(&person);
     Ok(Some(
         ActiveNamespace::builder()
+            .reads_only(reads_only)
             .tenant(tenant)
             .kind(kind)
             .org_role(org_role)
@@ -194,24 +208,18 @@ async fn active_namespace(
 pub(crate) async fn verify_agent(
     database: &lorebay_database::Database,
     claims: Claims,
-    clock: &dyn Clock,
-    timers: &AgentSignInTimers,
-    words: &ServerWords,
+    ctx: &AgentVerifyContext<'_>,
 ) -> Result<AgentCaller, AccessError> {
     let (account_id, sign_in_id) = agent_token_ids(&claims)?;
-    let discovered = AgentSignInRepository::builder()
-        .connection(database.connection())
+    let snapshot = lorebay_database::begin_read(database.connection()).await?;
+    let sign_in = AgentSignInRepository::builder()
+        .connection(&snapshot)
         .build()
         .read_by_id(sign_in_id)
         .await?
         .filter(|sign_in| sign_in.account_id == account_id)
         .ok_or(AccessError::Unauthorized)?;
-    let ctx = AgentVerifyContext::builder()
-        .clock(clock)
-        .timers(timers)
-        .words(words)
-        .build();
-    verify_agent_sign_in_locked(database, &discovered, None, &ctx).await
+    accept_agent_sign_in(database, snapshot, sign_in, ctx).await
 }
 
 pub(crate) async fn verify_renewal_token(
@@ -219,67 +227,54 @@ pub(crate) async fn verify_renewal_token(
     hash: &str,
     ctx: &AgentVerifyContext<'_>,
 ) -> Result<AgentCaller, AccessError> {
-    let discovered = AgentSignInRepository::builder()
-        .connection(database.connection())
+    let snapshot = lorebay_database::begin_read(database.connection()).await?;
+    let sign_in = AgentSignInRepository::builder()
+        .connection(&snapshot)
         .build()
         .read_by_renewal_hash(hash)
         .await?
         .ok_or(AccessError::Unauthorized)?;
-    let mut caller = verify_agent_sign_in_locked(database, &discovered, Some(hash), ctx).await?;
+    let mut caller = accept_agent_sign_in(database, snapshot, sign_in, ctx).await?;
     caller.channel = Some(lorebay_core::ActorChannel::WebApi);
     Ok(caller)
 }
 
-async fn verify_agent_sign_in_locked(
+/// Checks `sign_in` in the snapshot that found it, taking no lock, then saves its use apart.
+async fn accept_agent_sign_in(
     database: &lorebay_database::Database,
-    discovered: &agent_sign_in::Model,
-    expected_renewal_hash: Option<&str>,
+    snapshot: DatabaseTransaction,
+    sign_in: agent_sign_in::Model,
     ctx: &AgentVerifyContext<'_>,
 ) -> Result<AgentCaller, AccessError> {
-    let transaction = database.begin_write().await?;
-    if discovered.end_reason.is_none()
-        && !account_has_active_person(&transaction, discovered.account_id, discovered.tenant_id)
-            .await?
+    if sign_in.end_reason.is_none()
+        && !account_has_active_person(&snapshot, sign_in.account_id, sign_in.tenant_id).await?
     {
-        return Err(departed_sponsor(&transaction, discovered, "removed", ctx.words).await?);
+        return Err(departed_sponsor(&snapshot, &sign_in, "removed", ctx.words).await?);
     }
-    let tenant_id = discovered.tenant_id.to_string();
-    lock_account_link(&transaction, discovered.account_id, &tenant_id).await?;
-    let sign_in = AgentSignInRepository::builder()
-        .connection(&transaction)
-        .build()
-        .lock_for_update(discovered.id)
-        .await?
-        .ok_or(AccessError::Unauthorized)?;
-    if let Some(expected_hash) = expected_renewal_hash
-        && sign_in.renewal_token_hash.as_deref() != Some(expected_hash)
-    {
-        return Err(AccessError::Unauthorized);
-    }
+    refuse_deleted_account(&snapshot, sign_in.account_id).await?;
+    let tenant_id = sign_in.tenant_id.to_string();
+    require_live_tenant(&snapshot, &tenant_id).await?;
     let now = unix_millis(ctx.clock.now()).map_err(anyhow::Error::from)?;
     if sign_in.ended_at.is_some() || sign_in.end_reason.is_some() {
         return Err(
-            ended_sign_in_error(&transaction, &sign_in, ctx.timers, ctx.words, ctx.clock).await?,
+            ended_sign_in_error(&snapshot, &sign_in, ctx.timers, ctx.words, ctx.clock).await?,
         );
     }
     if wire_time(sign_in.refresh_expires_at) <= now {
         return Err(AccessError::Unauthorized);
     }
-    AgentSignInRepository::builder()
-        .connection(&transaction)
-        .build()
-        .touch(&sign_in, now, ctx.timers.deadline(now)?)
-        .await?;
-    refuse_deleted_account(&transaction, sign_in.account_id).await?;
-    if !account_has_active_person(&transaction, sign_in.account_id, sign_in.tenant_id).await? {
-        return Err(departed_sponsor(&transaction, &sign_in, "removed", ctx.words).await?);
+    let kind = tenant_kind(&snapshot, &tenant_id).await?;
+    let (person, org_role) = linked_caller_person(&snapshot, sign_in.account_id, &tenant_id, kind)
+        .await?
+        .ok_or(AccessError::Unauthorized)?;
+    snapshot.commit().await?;
+    let every = use_saved_every(ctx)?;
+    if use_is_due(&sign_in, now, every) {
+        save_use(database, async |write| {
+            record_use(write, sign_in.id, (now, every), ctx.timers).await
+        })
+        .await;
     }
-    let kind = tenant_kind(&transaction, &tenant_id).await?;
-    let (person, org_role) =
-        linked_caller_person(&transaction, sign_in.account_id, &tenant_id, kind)
-            .await?
-            .ok_or(AccessError::Unauthorized)?;
-    database.commit_write(transaction).await?;
     Ok(AgentCaller::builder()
         .tenant_id(tenant_id)
         .account_id(sign_in.account_id.to_string())
@@ -291,6 +286,43 @@ async fn verify_agent_sign_in_locked(
         .build())
 }
 
+/// Milliseconds between saves: the setting, but at most half of each inactivity limit.
+fn use_saved_every(ctx: &AgentVerifyContext<'_>) -> anyhow::Result<i64> {
+    let every = ctx
+        .identity
+        .agent_use_saved_every
+        .min(ctx.timers.unused / 2)
+        .min(ctx.timers.disconnect / 2);
+    Ok(i64::try_from(every.as_millis())?)
+}
+
+fn use_is_due(sign_in: &agent_sign_in::Model, now: i64, every: i64) -> bool {
+    sign_in.first_used_at.is_none()
+        || sign_in.unused_notified_at.is_some()
+        || sign_in
+            .last_used_at
+            .is_none_or(|used| wire_time(used) <= now - every)
+}
+
+async fn record_use(
+    write: &DatabaseTransaction,
+    id: Uuid,
+    (now, every): (i64, i64),
+    timers: &AgentSignInTimers,
+) -> anyhow::Result<()> {
+    let sign_ins = AgentSignInRepository::builder().connection(write).build();
+    // An ending or another call may hold the row; this call then saves nothing.
+    let Some(row) = sign_ins
+        .lock_unless_held(id)
+        .await?
+        .filter(|row| use_is_due(row, now, every))
+    else {
+        return Ok(());
+    };
+    sign_ins.touch(&row, now, timers.deadline(now)?).await?;
+    Ok(())
+}
+
 fn agent_token_ids(claims: &Claims) -> Result<(Uuid, Uuid), AccessError> {
     if claims.kind != TokenKind::AgentSignIn {
         return Err(AccessError::Unauthorized);
@@ -298,6 +330,22 @@ fn agent_token_ids(claims: &Claims) -> Result<(Uuid, Uuid), AccessError> {
     let account_id = stored_id(&claims.sub).ok_or(AccessError::Unauthorized)?;
     let sign_in_id = stored_id(&claims.sid).ok_or(AccessError::Unauthorized)?;
     Ok((account_id, sign_in_id))
+}
+
+/// Saves a sign-in's last use in a write of its own; the call has passed, so a failure only warns.
+pub(crate) async fn save_use(
+    database: &lorebay_database::Database,
+    save: impl AsyncFnOnce(&DatabaseTransaction) -> anyhow::Result<()>,
+) {
+    // Only the database bounds the write: dropping it midway can pool a connection still in use.
+    let write = async {
+        let transaction = database.begin_write().await?;
+        save(&transaction).await?;
+        anyhow::Ok(database.commit_write(transaction).await?)
+    };
+    if let Err(error) = write.await {
+        warn!(error = %format_args!("{error:#}"), "could not save a sign-in's last use");
+    }
 }
 
 pub(super) async fn lock_account_link(
@@ -719,6 +767,8 @@ pub(super) async fn departed_sponsor(
     .await?
     .ok_or(AccessError::Unauthorized)?;
     let subject = carried_agent_subject(transaction, sign_in).await?;
+    let kind = tenant_kind(transaction, &sign_in.tenant_id.to_string()).await?;
+    let namespace = namespace_name(kind, tenant.name).name;
     let action = if reason == "left" || sponsor.left {
         "left"
     } else {
@@ -728,7 +778,7 @@ pub(super) async fn departed_sponsor(
         lorebay_core::ServerWordPlace::DepartedSponsorBringBack,
         &lorebay_core::ServerWordsInput::builder()
             .sponsor(&sponsor.name)
-            .tenant(&tenant.name)
+            .tenant(&namespace)
             .build(),
     );
     let tail = if bring_back.is_empty() {
@@ -738,7 +788,7 @@ pub(super) async fn departed_sponsor(
     };
     Ok(AccessError::AgentSponsorDeparted(format!(
         "{} {action} {}. {subject} can't work there now{tail}",
-        sponsor.name, tenant.name
+        sponsor.name, namespace
     )))
 }
 

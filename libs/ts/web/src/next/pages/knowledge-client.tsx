@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
-import { Opening } from "../../shell/opening";
+import { OpenedSignal, Opening } from "../../shell/opening";
 import {
   cloneElement,
   startTransition,
@@ -14,6 +14,7 @@ import {
   useState,
   type ComponentProps,
   type ReactElement,
+  type ReactNode,
 } from "react";
 
 import {
@@ -33,6 +34,7 @@ import { routePath, type RouteId } from "../../routes";
 import type { ResolvedKnowledge } from "../../server/knowledge";
 import type { KnowledgeReviewData } from "../../server/knowledge-review";
 import { newIdempotencyKey, thrownWrite } from "../../shell/action-result";
+import { leaveBackStep, useBackStep } from "../../shell/back-step";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
 import { useAppNavigate } from "../../shell/navigation";
@@ -97,6 +99,7 @@ import {
 } from "../actions/knowledge";
 import css from "./knowledge.module.css";
 import { personalContextSource } from "./personal-context-source";
+import { filled } from "../../slots";
 import { usePhone } from "./use-phone";
 
 export interface KnowledgeClientProps {
@@ -109,6 +112,8 @@ export interface KnowledgeClientProps {
   webBase: string;
   spaceName: string;
   role: "owner" | "admin" | "contributor" | "viewer" | null;
+  /** The space is archived or held. */
+  readOnly?: boolean;
   personalContext?: {
     sessionKey: string;
     access: PersonalContextAccess;
@@ -122,6 +127,8 @@ export interface KnowledgeClientProps {
   reviewMode: boolean;
   focusedRequestKey?: string;
   today: string;
+  /** A host's line, above the page's own notices. */
+  hostBanner?: ReactNode;
 }
 
 type EditorSession = {
@@ -262,6 +269,7 @@ function KnowledgeWorkspace({
   webBase,
   spaceName,
   role,
+  readOnly,
   personalContext,
   viewer,
   resolved,
@@ -271,6 +279,7 @@ function KnowledgeWorkspace({
   reviewMode,
   focusedRequestKey,
   today,
+  hostBanner,
 }: WorkspaceProps) {
   const router = useRouter();
   const navigate = useAppNavigate();
@@ -405,6 +414,28 @@ function KnowledgeWorkspace({
     };
   }, []);
 
+  const unsaved =
+    editor !== undefined && hasDraftChanges(editor.draft, editor.base);
+  useEffect(() => {
+    if (!unsaved) return;
+    const ask = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => {
+      window.removeEventListener("beforeunload", ask);
+    };
+  }, [unsaved]);
+  useBackStep(editor !== undefined, true, () => {
+    if (unsaved) {
+      setDialog("discard");
+      return true;
+    }
+    setEditor(undefined);
+    setConflict(undefined);
+    return false;
+  });
+
   const attemptRef = useRef<
     { marker: string; keys: Map<string, string> } | undefined
   >(undefined);
@@ -413,6 +444,7 @@ function KnowledgeWorkspace({
     latestEditorRef.current = editor;
   }, [editor]);
   const canWrite =
+    !readOnly &&
     scene.navigation.permissions?.has("write_content") === true &&
     role !== null &&
     role !== "viewer";
@@ -490,6 +522,21 @@ function KnowledgeWorkspace({
     return key;
   }
 
+  // Going back cancels a navigation, so the editor's history step leaves first, even once closed.
+  function leaveEditorFor(go: () => void) {
+    void leaveBackStep().then(() => {
+      setEditor(undefined);
+      setConflict(undefined);
+      go();
+    });
+  }
+
+  function openReview() {
+    leaveEditorFor(() => {
+      navigate(`${knowledgeBase}?view=review`);
+    });
+  }
+
   function navigateToLocation(next: Location) {
     pendingReceipt = undefined;
     const sameTarget =
@@ -510,16 +557,18 @@ function KnowledgeWorkspace({
     const target = next.entryId
       ? allEntries.find((item) => item.id === next.entryId)
       : undefined;
-    setLeaving("away");
-    navigate(
-      target
-        ? knowledgeHref(
-            knowledgeBase,
-            levelsAt(resolved.root, target.canonicalPath ?? next.path),
-            target,
-          )
-        : knowledgeHref(knowledgeBase, levelsAt(resolved.root, next.path)),
-    );
+    leaveEditorFor(() => {
+      setLeaving("away");
+      navigate(
+        target
+          ? knowledgeHref(
+              knowledgeBase,
+              levelsAt(resolved.root, target.canonicalPath ?? next.path),
+              target,
+            )
+          : knowledgeHref(knowledgeBase, levelsAt(resolved.root, next.path)),
+      );
+    });
   }
 
   function handleLocation(next: Location) {
@@ -551,7 +600,7 @@ function KnowledgeWorkspace({
       return;
     }
     if (action === "/review") {
-      navigate(`${knowledgeBase}?view=review`);
+      openReview();
       return;
     }
     if (action === "/history" && entryHref) {
@@ -762,6 +811,7 @@ function KnowledgeWorkspace({
         }}
         onConfirm={async () => {
           if (dialog === "discard") {
+            await leaveBackStep();
             const nextLocation = pendingLocation;
             setPendingLocation(undefined);
             setEditor(undefined);
@@ -1030,6 +1080,7 @@ function KnowledgeWorkspace({
 
           if (result.value.kind === "proposed") {
             if (isUnchangedDraft(latestEditorRef.current, submitted)) {
+              await leaveBackStep();
               setEditor(undefined);
               setDialog(undefined);
               setConflict(undefined);
@@ -1077,6 +1128,7 @@ function KnowledgeWorkspace({
             return undefined;
           }
 
+          await leaveBackStep();
           setEditor(undefined);
           setDialog(undefined);
           setConflict(undefined);
@@ -1099,11 +1151,14 @@ function KnowledgeWorkspace({
     </ConfirmDialogPresence>
   );
 
-  const hasBanner = Boolean(
-    (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
-  );
+  const hasBanner =
+    filled(hostBanner) ||
+    Boolean(
+      (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
+    );
   const spaceBanner = hasBanner ? (
     <>
+      {hostBanner}
       {olderVersion && entryHref && (
         <Notice variant="tinted" tone="info">
           Version {olderVersion.viewing}. Version {olderVersion.latest} is in
@@ -1170,8 +1225,6 @@ function KnowledgeWorkspace({
     ];
   }, [review, revisedProposals, settledProposals]);
 
-  const unsaved =
-    editor !== undefined && hasDraftChanges(editor.draft, editor.base);
   // Sticky: typing the text back must not drop the page.
   if (gone && unsaved && !kept) setKept(true);
   if (kept && !editor) setKept(false);
@@ -1291,6 +1344,14 @@ function KnowledgeWorkspace({
         initial={focusedRequestKey}
         opening={{ viewed: [] }}
         hiddenRules={review.hiddenRules}
+        signal={(proposal) => {
+          const request = review.waitingOnViewer[proposal.id];
+          return (
+            request && (
+              <OpenedSignal namespace={scene.namespace} request={request} />
+            )
+          );
+        }}
         editOnApprove={false}
         approveAll={false}
         context={buildReviewContext}
@@ -1306,6 +1367,9 @@ function KnowledgeWorkspace({
       />
     );
   }
+
+  const focusedWaiting =
+    review?.focusedKey && review.waitingOnViewer[review.focusedKey];
 
   const focusNode = focusedProposal && (
     <FocusedReview
@@ -1357,11 +1421,15 @@ function KnowledgeWorkspace({
           request={review?.focusedRequestId}
         />
       )}
+      {focusedWaiting && (
+        <OpenedSignal namespace={scene.namespace} request={focusedWaiting} />
+      )}
       <KnowledgeView
         {...scene}
         webBase={webBase}
         spaceName={spaceName}
         root={resolved.root}
+        edge={readOnly ? "readonly" : undefined}
         personalContext={
           personalContext && contextSource
             ? { ...personalContext, source: contextSource }
@@ -1535,9 +1603,7 @@ function KnowledgeWorkspace({
         onLocation={handleLocation}
         onQuery={setQuery}
         onAction={handleAction}
-        onReview={() => {
-          navigate(`${knowledgeBase}?view=review`);
-        }}
+        onReview={openReview}
         onHealth={() => {}}
         onFix={() => {}}
       />

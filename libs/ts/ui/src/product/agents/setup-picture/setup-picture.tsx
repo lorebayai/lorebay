@@ -21,8 +21,10 @@ import {
 } from "react";
 import { Icon } from "../../../icon";
 import { Button, type ButtonProps } from "../../../primitives/button";
-import { IconButton } from "../../../primitives/icon-button";
-import { LtrValue } from "../../../primitives/ltr-value";
+import {
+  IconButton,
+  type IconButtonProps,
+} from "../../../primitives/icon-button";
 import { Link } from "../../../primitives/link";
 import {
   Popover,
@@ -42,7 +44,7 @@ import {
 import styles from "./setup-picture.module.css";
 
 const toolNames = {
-  "claude-app": "Claude app",
+  "claude-app": "Claude",
   "claude-code": "Claude Code",
   codex: "Codex",
 };
@@ -53,7 +55,7 @@ const availableTools = ["claude-app", "claude-code", "codex"] as const;
 const narrowQuery = "(max-width: 640px)";
 
 type Path = "app" | "code" | "admin" | "waiting" | "connected";
-type CopyKey = ConnectorField | "admin" | "command" | "prompt";
+type CopyKey = ConnectorField | "admin" | "message" | "prompt";
 type CopyResult = "copied" | "failed";
 type FocusTarget = "copy" | "tool" | "status" | "prompt";
 
@@ -64,10 +66,10 @@ export interface SetupPictureProps {
   connectorName: string;
   connectorAddress: string;
   adminLink: string;
-  commands: Record<Exclude<SetupPictureTool, "claude-app">, string>;
+  /** What a coding tool is pasted to connect itself. */
+  messages: Record<Exclude<SetupPictureTool, "claude-app">, string>;
   joinPrompt: string;
   connectHref: string;
-  commandsHref: string;
   skillHref: string;
   agentsHref: string;
   defaultOpen?: boolean;
@@ -116,17 +118,35 @@ function CopyAction({
   );
 }
 
-function CopyField({
+function CopyValue({
   value,
-  children,
-}: {
+  label,
+  result,
+  ...props
+}: Omit<IconButtonProps, "icon" | "label" | "value"> & {
   value: string;
-  children: ReactNode;
+  label: string;
+  result?: CopyResult;
 }) {
+  const text = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    // The clipboard refused, so the value is selected for copying by hand.
+    if (result === "failed" && text.current)
+      text.current.ownerDocument
+        .getSelection()
+        ?.selectAllChildren(text.current);
+  }, [result]);
   return (
-    <div className={styles.copyField}>
-      <code>{value}</code>
-      {children}
+    <div className={styles.copyValue}>
+      <span dir="ltr" ref={text}>
+        {value}
+      </span>
+      <IconButton
+        {...props}
+        size="sm"
+        icon={result === "copied" ? Check : Copy}
+        label={label}
+      />
     </div>
   );
 }
@@ -137,10 +157,9 @@ export function SetupPicture({
   connectorName,
   connectorAddress,
   adminLink,
-  commands,
+  messages,
   joinPrompt,
   connectHref,
-  commandsHref,
   skillHref,
   agentsHref,
   defaultOpen,
@@ -206,12 +225,12 @@ export function SetupPicture({
   const joinedThisTime = joinProgress.tool === tool && joinProgress.confirmed;
   const stepDone =
     (path === "app" && copied.name && copied.address) ||
-    (path === "code" && copied.command) ||
+    (path === "code" && copied.message) ||
     (path === "admin" && copied.admin);
   const ready = path === "connected" || path === "waiting" || Boolean(stepDone);
   const reason =
     path === "code"
-      ? "Copy the command first"
+      ? "Copy the message first"
       : path === "admin"
         ? "Copy the link for your admin first"
         : "Copy the name and address first";
@@ -363,7 +382,7 @@ export function SetupPicture({
       return;
 
     const unseen =
-      key === "command" ||
+      key === "message" ||
       key === "prompt" ||
       (key === "admin" && path === "waiting");
     setManual(
@@ -465,7 +484,7 @@ export function SetupPicture({
             }}
           />
           <span className={styles.count} aria-live="polite">
-            <LtrValue>{page + 1} of 2</LtrValue>
+            <bdi>{page + 1} of 2</bdi>
           </span>
           <IconButton
             icon={ChevronRight}
@@ -512,27 +531,19 @@ export function SetupPicture({
       <>
         {pictures}
         <div className={styles.fields}>
-          <CopyField value={connectorName}>
-            <CopyAction
-              ref={firstCopy}
-              aria-label="Copy connector name"
-              size="sm"
-              result={feedback.name}
-              onClick={() => void copyValue("name", connectorName)}
-            >
-              Copy
-            </CopyAction>
-          </CopyField>
-          <CopyField value={connectorAddress}>
-            <CopyAction
-              aria-label="Copy connector address"
-              size="sm"
-              result={feedback.address}
-              onClick={() => void copyValue("address", connectorAddress)}
-            >
-              Copy
-            </CopyAction>
-          </CopyField>
+          <CopyValue
+            ref={firstCopy}
+            value={connectorName}
+            label="Copy name"
+            result={feedback.name}
+            onClick={() => void copyValue("name", connectorName)}
+          />
+          <CopyValue
+            value={connectorAddress}
+            label="Copy address"
+            result={feedback.address}
+            onClick={() => void copyValue("address", connectorAddress)}
+          />
         </div>
         <Link
           className={styles.inlineAction}
@@ -551,16 +562,13 @@ export function SetupPicture({
         <p>
           Your workspace admin adds connectors in Claude. Send them this link.
         </p>
-        <CopyField value={adminLink}>
-          <CopyAction
-            ref={firstCopy}
-            size="sm"
-            result={feedback.admin}
-            onClick={() => void copyValue("admin", adminLink)}
-          >
-            Copy link
-          </CopyAction>
-        </CopyField>
+        <CopyValue
+          ref={firstCopy}
+          value={adminLink}
+          label="Copy link"
+          result={feedback.admin}
+          onClick={() => void copyValue("admin", adminLink)}
+        />
         <Link
           className={styles.inlineAction}
           render={<button className={styles.textButton} type="button" />}
@@ -596,25 +604,19 @@ export function SetupPicture({
       </>
     );
   } else if (path === "code" && tool !== "claude-app") {
-    const command = commands[tool];
+    const message = messages[tool];
     instructions = (
       <>
         <div className={styles.actions}>
           <CopyAction
             leadingIcon={Copy}
-            result={feedback.command}
-            onClick={() => void copyValue("command", command)}
+            result={feedback.message}
+            onClick={() => void copyValue("message", message)}
           >
-            Copy the command
+            Copy the message
           </CopyAction>
-          <span className={styles.subtle}>installs Lorebay&apos;s plugin</span>
         </div>
-        <p className={styles.subtle}>
-          Run it in a terminal, then restart {toolName}.
-        </p>
-        <Link className={styles.inlineAction} href={commandsHref}>
-          Plugin commands ›
-        </Link>
+        <p className={styles.subtle}>Paste it into {toolName}.</p>
       </>
     );
   }

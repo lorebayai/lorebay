@@ -129,6 +129,15 @@
   scrollbar-color: var(--color-outline) transparent;
 }
 
+/* A search opens empty: keep one divider between the field and the footer, not two. */
+.list:empty {
+  padding-block-end: 0;
+}
+
+.bar + .list:empty + .footer {
+  border-block-start: 0;
+}
+
 .group {
   display: grid;
   gap: var(--space-3xs);
@@ -211,6 +220,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .key {
@@ -417,7 +429,7 @@
   line-height: 1.35;
 }
 
-.content[data-layout="phone"] .sectionSearch {
+.content[data-layout="phone"] .action {
   min-height: var(--space-target-touch);
   font: var(--type-label-button-touch);
 }

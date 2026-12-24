@@ -18,6 +18,7 @@ pub(crate) fn build(
     routes: &[HostRoute],
     surfaces: &[Surface],
     edition: &str,
+    help_email: Option<&str>,
 ) -> Result<Bytes> {
     let bases = parts.get::<Bases>().context("missing Bases")?;
     let released = parts.get::<Released>().context("missing Released")?;
@@ -33,6 +34,7 @@ pub(crate) fn build(
         "capabilities":capabilities::read(parts, routes, &released)?,
         "extensions":[],
         "commands":[],
+        "help_email":help_email,
     });
     serde_json::to_vec(&answer)
         .map(Bytes::from)

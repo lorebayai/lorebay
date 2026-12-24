@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Clock } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../../../icon";
@@ -136,6 +137,7 @@ function UpdateAge({ update }: { update: UpdateRecord & { age: string } }) {
 }
 
 export function UpdateCard(props: UpdateCardProps) {
+  const t = useTranslations();
   if (props.variant === "history") {
     const { variant, className, nextDue, history, ...cardProps } = props;
     return (
@@ -217,7 +219,7 @@ export function UpdateCard(props: UpdateCardProps) {
     nowLine,
     ...cardProps
   } = props;
-  const reported = resolveStatusLabel({
+  const reported = resolveStatusLabel(t, {
     object: "goal",
     state: update.reportedState,
   });
@@ -252,7 +254,9 @@ export function UpdateCard(props: UpdateCardProps) {
           <figcaption className={styles.meta}>
             {update.author}'s update
           </figcaption>
-          <blockquote className={styles.words}>“{update.text}”</blockquote>
+          <blockquote className={styles.words}>
+            “<bdi>{update.text}</bdi>”
+          </blockquote>
         </figure>
       )}
       {reason && <p className={styles.secondary}>{reason}</p>}

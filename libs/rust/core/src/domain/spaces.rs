@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::CallerError;
 use super::TaskKeyword;
+use super::agent_members::check_agent_name;
 use super::agent_waiting::{SESSION_START_OPERATION, session_start_space_allowed};
 use super::id::primary_key;
 use super::pagination::{
@@ -43,8 +44,9 @@ use crate::repository::{
 };
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
-    MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TenantKind, Write,
-    WriteOperation, WriteSubject, lock_tenant_for_space_state, read_memberships, space_of_target,
+    MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TargetSpace,
+    TenantKind, Write, WriteOperation, WriteSubject, lock_tenant_for_space_state, read_memberships,
+    space_of_target,
 };
 
 mod discovery;
@@ -117,7 +119,7 @@ pub enum SpaceInputError {
     #[error("A person joins as admin, contributor or viewer.")]
     InvalidJoiningRole,
     #[error(
-        "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit, other than {SETTINGS_SLUG}."
+        "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit, other than {SETTINGS_SLUG} or the shape of an ID."
     )]
     InvalidSlug,
     #[error("Use open or private.")]
@@ -130,9 +132,9 @@ pub enum SpaceInputError {
     NoChanges,
     #[error("Must not contain NUL bytes.")]
     NulByte(&'static str),
-    #[error("Spaces in a Personal namespace don't choose who adds people.")]
+    #[error("Spaces in a person's own org don't choose who adds people.")]
     PersonalAdders,
-    #[error("Spaces in a Personal namespace don't have visibility.")]
+    #[error("Spaces in a person's own org don't have visibility.")]
     PersonalVisibility,
     #[error("Give a slug: the name has no letters or digits to make one.")]
     SlugRequired,
@@ -353,6 +355,7 @@ pub struct SpaceNamespace {
     pub slug: String,
 }
 
+/// People by the role their cap allows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceRoleCounts {
@@ -371,6 +374,13 @@ pub struct SpaceCounts {
     pub tasks: u64,
     pub knowledge: u64,
     pub files: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceMemberPreview {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -401,6 +411,10 @@ pub struct Space {
     pub agent_ok: bool,
     pub agent_role: String,
     pub counts: SpaceCounts,
+    // MCP results serialize this struct; agents read people with `list_members`.
+    #[serde(skip_serializing)]
+    #[builder(default = Vec::new())]
+    pub member_preview: Vec<SpaceMemberPreview>,
     pub created_at: i64,
     #[builder(default = "active".into())]
     pub state: String,
@@ -447,6 +461,7 @@ async fn build_spaces(
     let namespace = space_namespace(transaction, tenant_id).await?;
     let space_ids: Vec<Uuid> = items.iter().map(|item| item.space.id).collect();
     let counts = space_counts_by_id(transaction, tenant_id, &space_ids).await?;
+    let mut previews = member_previews_by_id(transaction, tenant_id, &space_ids).await?;
     let space_role_cap = SpaceRoleCap::of(caller_person);
     let identities = SpaceRepository::builder()
         .connection(transaction)
@@ -486,6 +501,7 @@ async fn build_spaces(
                 agent_ok: authorized.space.agent_ok,
                 agent_role: authorized.space.agent_role,
                 counts: counts.get(&space_id).cloned().unwrap_or_default(),
+                member_preview: previews.remove(&space_id).unwrap_or_default(),
                 created_at: wire_time(authorized.space.created_at),
                 state: identity.state.clone(),
                 archived_by: identity.archived_by.clone(),
@@ -538,6 +554,18 @@ pub(super) async fn space_namespace(
         id: tenant.id,
         slug: tenant.slug,
     })
+}
+
+async fn member_previews_by_id(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    space_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<SpaceMemberPreview>>, DbErr> {
+    MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .space_member_previews(tenant_id, space_ids)
+        .await
 }
 
 async fn space_counts_by_id(
@@ -738,7 +766,8 @@ pub async fn create_space(
     input: NewSpace,
 ) -> Result<(Space, SpaceReference), SpaceError> {
     let input = begin_space_creation(write, caller, input).await?;
-    let (authorized, caller_person, reference) = create_begun_space(write, caller, input).await?;
+    let (authorized, caller_person, reference) =
+        create_begun_space(write, caller, input, primary_key()).await?;
     let space = build_space(
         write.transaction(),
         write.state().settings(),
@@ -755,6 +784,7 @@ pub(crate) async fn create_begun_space(
     write: &mut Write<'_>,
     caller: &Caller,
     input: NewSpace,
+    space_id: Uuid,
 ) -> Result<(AuthorizedSpace, space_person::Model, SpaceReference), SpaceError> {
     let caller_person = PersonRepository::builder()
         .connection(write.transaction())
@@ -763,7 +793,7 @@ pub(crate) async fn create_begun_space(
         .await?
         .ok_or(TenantError::NotFound)?;
     let now = write.now_millis()?;
-    let space = insert_space(write, caller, &input, now).await?;
+    let space = insert_space(write, caller, &input, space_id, now).await?;
     let reference = SpaceReference {
         id: space.id.to_string(),
     };
@@ -822,6 +852,7 @@ pub(super) async fn read_agent_session_start_spaces_in(
         space: None,
         person_add: None,
         new_agent: false,
+        host_kind: None,
     };
     state
         .allow_call(handle.transaction(), &call)
@@ -1379,6 +1410,14 @@ async fn authorize_repeat_target(
             }
             .into());
         }
+        if matches!(
+            operation,
+            WriteOperation::ChangeSpaceLayout
+                | WriteOperation::ChangeSpaceTemplate
+                | WriteOperation::RestoreSpaceLayout
+        ) {
+            super::space_layout::require_lead(&authorized)?;
+        }
         if operation == WriteOperation::RemoveComment {
             super::comments::require_removal_owner(&authorized)?;
         }
@@ -1479,6 +1518,7 @@ async fn insert_space(
     write: &Write<'_>,
     caller: &Caller,
     input: &NewSpace,
+    space_id: Uuid,
     now: i64,
 ) -> Result<space::Model, SpaceError> {
     let link_token = reserve_link_token(write.transaction(), LinkKind::Space).await?;
@@ -1486,7 +1526,7 @@ async fn insert_space(
         .connection(write.transaction())
         .build()
         .insert(space::ActiveModel {
-            id: Set(primary_key()),
+            id: Set(space_id),
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             name: Set(input.name.clone()),
             about: Set(None),
@@ -1662,18 +1702,32 @@ pub fn space_address(web_base: &str, namespace: &str, slug: &str) -> String {
 }
 
 /// Creates a space and admits an already verified agent in the same write.
+///
+/// Asks the join policy, with `new_agent` as a join of this agent would have it.
 pub async fn create_space_for_agent_in(
     write: &mut Write<'_>,
     caller: &Caller,
     mut input: NewSpace,
+    new_agent: bool,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     caller.agent()?;
     check_personal_release(write.state().settings(), caller.tenant_kind)?;
+    let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
+    check_agent_name(&agent.name)?;
     input.visibility = input.resolved_visibility(caller.tenant_kind)?;
     write
         .begin_space_for_agent(caller, input.visibility)
         .await?;
-    let (authorized, caller_person, _) = create_begun_space(write, caller, input).await?;
+    let space_id = primary_key();
+    let target = TargetSpace {
+        id: space_id.to_string(),
+        name: input.name.clone(),
+    };
+    write
+        .ask_created_space_join(caller, &target, (&agent.name, new_agent))
+        .await?;
+    write.charge_agent_write(&agent.id, &agent.name).await??;
+    let (authorized, caller_person, _) = create_begun_space(write, caller, input, space_id).await?;
     super::agent_members::admit_created_agent(write, caller, authorized.space.clone())
         .await
         .map_err(anyhow::Error::from)?;
@@ -1700,10 +1754,11 @@ pub async fn create_space_for_agent(
     state: &LibraryState,
     caller: &Caller,
     input: NewSpace,
+    new_agent: bool,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     caller.agent()?;
     state
-        .run_write(async |write| create_space_for_agent_in(write, caller, input).await)
+        .run_write(async |write| create_space_for_agent_in(write, caller, input, new_agent).await)
         .await
 }
 
@@ -1728,11 +1783,12 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace,
         AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeHomeLayout, ChangeHomePins,
         ChangeHomeTemplate, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
-        ChangeNotificationSettings, ChangePerson, ChangePersonGrants, ChangeProfile,
-        ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold, ChangeSpaceRoleCap,
-        ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
-        CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry,
-        CreateSession, CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
+        ChangeNotificationSettings, ChangePassword, ChangePerson, ChangePersonGrants,
+        ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold,
+        ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask, ChangeTenant,
+        ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn,
+        CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry, CreateSession,
+        CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
         DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
         DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
         DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
@@ -1740,23 +1796,24 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, EditComment,
         EndAbandonedStores, FinishTask, HideHomeSuggestion, JoinSpace, JoinSpaceAsOwner, LinkFile,
-        MarkInboxRead, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest,
-        OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal, RecordRequestPickup,
-        RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
-        ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin,
-        RestoreHomeLayout, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
-        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
-        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge,
+        NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal,
+        RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
+        RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson,
+        RemovePin, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask,
+        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask,
+        WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
         | WriteOperation::DropGoal
         | WriteOperation::ReopenGoal => Ok(RepeatAccess::GoalOwner),
-        WriteOperation::ChangeGoalHealth | PursueGoal | ReleaseGoal => {
-            Ok(RepeatAccess::Roles(WRITE_ROLES))
-        }
+        WriteOperation::AddFinding
+        | WriteOperation::ChangeGoalHealth
+        | PursueGoal
+        | ReleaseGoal => Ok(RepeatAccess::Roles(WRITE_ROLES)),
         AddPin | MovePin | RemovePin => {
             caller.person()?;
             Ok(RepeatAccess::Pin)
@@ -1794,7 +1851,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         }
         MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
         | ChangeHomePins | ChangeHomeTemplate | CreateHomeLayout | HideHomeSuggestion
-        | RestoreHomeLayout => {
+        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
@@ -1826,6 +1883,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | ChangeNotificationSettings
         | ChangePerson
         | ChangePersonGrants
+        | ChangePassword
         | ChangeProfile
         | ChangeQuietFlags
         | ChangeSpaceHold
@@ -1864,6 +1922,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | MarkUnusedAgentSignIn
         | PassPersonRequest
         | RecordRequestPickup
+        | MarkRequestOpened
         | RecordSpaceContextDelivery
         | RefuseAgentFile
         | RemoveAgent

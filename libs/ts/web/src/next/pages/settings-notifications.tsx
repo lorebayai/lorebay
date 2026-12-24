@@ -10,11 +10,12 @@ import { pageNamespace } from "../../server/namespace";
 import { requireViewer } from "../../server/session";
 import { SettingsReadFailure } from "../../shell/settings-section";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import { SettingsNotificationsClient } from "./settings-notifications-client";
 
-export default async function SettingsNotificationsPage() {
+async function SettingsNotificationsPage() {
   const address = await requestAddress();
   const result = await guardedRead(address, async () => {
     const access = await gate("settings_notifications");
@@ -64,3 +65,8 @@ export default async function SettingsNotificationsPage() {
     </>
   );
 }
+
+export default withAreas(
+  ["account", "agents", "catchUp"],
+  SettingsNotificationsPage,
+);

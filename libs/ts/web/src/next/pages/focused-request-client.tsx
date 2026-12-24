@@ -1,11 +1,13 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
-import { Opening } from "../../shell/opening";
+import { OpenedSignal, Opening } from "../../shell/opening";
 import type { RouteNavigation } from "../../shell/route-navigation";
+import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
 import type {
   DecisionDetails,
   Outcome,
@@ -36,6 +38,7 @@ import { usePhone } from "./use-phone";
 
 function normalizeAlreadyDecidedText(detail: string): string {
   return detail
+    .replaceAll(` CLI, ${unnamedComputer} `, " via CLI ")
     .replaceAll(" CLI, Lorebay CLI ", " via CLI ")
     .replace(/ CLI, ([^:]+?) at (\d{2}:\d{2}):/u, " via CLI ($1) at $2:")
     .replace(/ CLI at (\d{2}:\d{2}):/u, " via CLI at $1:");
@@ -137,6 +140,7 @@ export function FocusedRequestClient({
   back?: { href: string; label: string };
   onClose?: () => void;
 }) {
+  const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
   const pathname = usePathname();
@@ -221,13 +225,13 @@ export function FocusedRequestClient({
           setFailedWrite({
             intent,
             idempotencyKey,
-            detail: result.detail ?? requestUnavailable,
+            detail: result.detail ?? requestUnavailable(t),
           });
           return;
         }
         setFailedWrite(undefined);
         setErrorCode(result.code);
-        setError(result.detail ?? requestUnavailable);
+        setError(result.detail ?? requestUnavailable(t));
         if (
           refreshErrorCodes.has(result.code) ||
           intent.kind === "approve_knowledge" ||
@@ -286,7 +290,7 @@ export function FocusedRequestClient({
             setError(
               "detail" in value && typeof value.detail === "string"
                 ? value.detail
-                : requestUnavailable,
+                : requestUnavailable(t),
             );
             router.refresh();
             return;
@@ -449,6 +453,12 @@ export function FocusedRequestClient({
           namespace={currentModel.namespace}
           space={currentModel.spaceSlug}
           object={{ kind: "request", id: currentModel.id }}
+        />
+      )}
+      {currentModel.waitsOnReader && (
+        <OpenedSignal
+          namespace={currentModel.namespace}
+          request={currentModel.id}
         />
       )}
       {view}

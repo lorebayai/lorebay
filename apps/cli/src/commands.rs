@@ -10,6 +10,7 @@ use crate::output::Outcome;
 mod agent_files;
 mod agents;
 mod audit;
+mod comments;
 mod content;
 mod context;
 mod exports;
@@ -20,6 +21,7 @@ mod knowledge_rules;
 mod namespaces;
 mod open;
 mod pages;
+mod person_remove;
 mod person_requests;
 mod pins;
 mod profile;
@@ -33,7 +35,8 @@ mod tasks;
 mod users;
 
 pub(super) use pages::{
-    Listing, api_path, display_field, display_value, list_page, next_page, page_outcome, read_page,
+    Listing, api_path, display_field, display_value, list_page, list_page_with_total, next_page,
+    page_outcome, read_page, shown_of_total,
 };
 
 pub(crate) async fn run(
@@ -53,6 +56,7 @@ pub(crate) async fn run(
     };
     match command {
         Command::Audit { command } => audit::run(command, &store, json).await,
+        Command::Comment { command } => comments::run(command, &store, mode).await,
         Command::AgentFile { command } => agent_files::run(command, &store).await,
         Command::Context { command } => context::run(command, &store, mode).await,
         Command::Export { space, to, .. } => {
@@ -79,17 +83,17 @@ pub(crate) async fn run(
         Command::Search { words, space } => search::run(&store, &words, space.as_deref()).await,
         Command::Space { command } => spaces::run(command, &store, mode).await,
         Command::Status => status::run(&store).await,
-        Command::Task { command } => tasks::run(command, &store).await,
+        Command::Task { command } => tasks::run(command, &store, mode).await,
         Command::Unsupported(arguments) => Err(unsupported(&arguments)),
-        Command::Person { command } => users::run(command, &store).await,
+        Command::Person { command } => users::run(command, &store, mode).await,
         Command::Logout => {
             if let Some(agent) = &store.agent {
-                return agent_shell::refuse_person_only(&store, agent, "logout").await;
+                return agent_shell::refuse_person_only(&store, agent, "logout", None).await;
             }
             http::logout(&store).await?;
             Ok(Outcome::completion("Signed out."))
         }
-        Command::Agent { command } => agents::run(command, &store).await,
+        Command::Agent { command } => agents::run(command, &store, mode).await,
     }
 }
 

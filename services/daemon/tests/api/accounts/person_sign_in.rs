@@ -429,7 +429,7 @@ async fn log_out_ends_person_sign_in() {
         ended["detail"]
             .as_str()
             .unwrap()
-            .contains("Lorebay CLI was signed out.")
+            .contains("Command line on an unnamed computer was signed out.")
     );
     assert_oauth_error(
         server
@@ -1074,6 +1074,8 @@ async fn assert_refresh_openapi(server: &Server) {
         .unwrap();
     assert!(repeated["paths"].get("/v1/me/sessions/refresh").is_none());
     assert!(internal["paths"]["/v1/sign-in"]["delete"].is_object());
+    assert!(internal["paths"]["/v1/me/password"]["patch"].is_object());
+    assert!(repeated["paths"].get("/v1/me/password").is_none());
     let public = server.get("/api/v1/openapi.json").await;
     assert_eq!(public.status(), StatusCode::OK);
     let public: Value = public.json().await.unwrap();
@@ -1716,7 +1718,7 @@ async fn assert_browser_namespaces(server: &Server, access: &str, team_id: &str)
     let items = body["items"].as_array().unwrap();
     assert_eq!(items.len(), 2, "{body}");
     assert_eq!(items[0]["slug"], TEST_USERNAME);
-    assert_eq!(items[0]["name"], TEST_USERNAME);
+    assert_eq!(items[0]["name"], format!("{TEST_USERNAME}'s org"));
     assert_eq!(items[0]["kind"], "personal");
     assert_eq!(items[0]["role"], Value::Null);
     assert_eq!(items[0]["waiting"], 0);

@@ -44,8 +44,8 @@ pub(crate) use agent_activity::AgentActivityRepository;
 pub(crate) use agent_approval::AgentApprovalRepository;
 pub(crate) use agent_arrival::{AckSessionKey, AgentArrivalRepository};
 pub(crate) use agent_file::{
-    AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter, task_file_rank,
-    visible_files_query,
+    AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter,
+    listed_file_condition, live_version_condition, task_file_rank, visible_files_query,
 };
 pub(crate) use agent_file_version::{AgentFileVersionRepository, NamedVersion, live_versions};
 pub(crate) use checkpoint::CheckpointRepository;
@@ -63,7 +63,7 @@ pub(crate) use member::{
 };
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{
-    PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
+    OutsideAsker, PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
 };
 pub(crate) use personal_context::PersonalContextRepository;
 pub(crate) use short_link::ShortLinkRepository;
@@ -107,7 +107,9 @@ mod export;
 pub(crate) use export::{ExportContent, ExportRepository, contents_match, export_read_guard};
 mod knowledge;
 mod knowledge_proposal;
+mod knowledge_proposal_revision;
 pub(crate) use knowledge_proposal::{KnowledgeProposalRepository, OpenProposalMeta};
+pub(crate) use knowledge_proposal_revision::KnowledgeProposalRevisionRepository;
 mod knowledge_version;
 mod member;
 mod person;
@@ -299,8 +301,10 @@ mod goal;
 pub(crate) use goal::{GoalPageQuery, GoalRepository, goal_rank};
 
 mod goal_check;
+mod goal_finding;
 mod goal_pursuit;
 pub(crate) use goal_check::GoalCheckRepository;
+pub(crate) use goal_finding::{CheckStanding, GoalFindingRepository};
 pub(crate) use goal_pursuit::GoalPursuitRepository;
 
 mod goal_terms;

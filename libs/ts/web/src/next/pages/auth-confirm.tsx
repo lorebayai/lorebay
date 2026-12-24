@@ -1,7 +1,17 @@
-import { readReleasedSurfaces } from "../../server/discovery";
+import { host } from "@host";
+
+import { releasedSurfaces, signUpOffered } from "../../capabilities";
+import { readAccountDiscovery } from "../../server/discovery";
 import { gateConfirmation } from "../../server/gate";
+import { emailInput } from "../../views/account/accounts/sign-up/account-validation";
 import { confirmAuthAction } from "../actions/auth-confirm";
-import { releasedEntryAddress } from "../auth/account-entry";
+import {
+  emailSignUpOffered,
+  entryAddress,
+  hostedSignUpLink,
+  recoveryOffered,
+  releasedEntryAddress,
+} from "../auth/account-entry";
 import { confirmationKind, opaqueCode } from "../auth/auth-action";
 import {
   AuthLinkNotice,
@@ -9,11 +19,12 @@ import {
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { withAreas } from "../messages";
 import { AuthConfirmClient, InvalidAuthLink } from "./auth-confirm-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default withAuthPageRetry(async function AuthConfirmPage() {
+const Page = withAuthPageRetry(async function AuthConfirmPage() {
   const { url } = await authRequest();
   const code = opaqueCode.safeParse(singleQuery(url.searchParams, "code"));
   const kind = confirmationKind.safeParse(
@@ -22,14 +33,45 @@ export default withAuthPageRetry(async function AuthConfirmPage() {
   const access = await gateConfirmation(kind.success ? kind.data : undefined);
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   if (!code.success || !kind.success) return <InvalidAuthLink />;
+  const discovery = await readAccountDiscovery();
+  const released = releasedSurfaces(discovery);
+  const link = { code: code.data, kind: kind.data };
+  const forgotPassword = recoveryOffered(discovery)
+    ? releasedEntryAddress("forgot_password", released)
+    : undefined;
+  if (!hostedSignUpLink(kind.data, discovery))
+    return (
+      <AuthConfirmClient
+        action={confirmAuthAction.bind(null, link)}
+        kind={kind.data}
+        newLinkHref={
+          kind.data === "recovery"
+            ? forgotPassword
+            : releasedEntryAddress("sign_in", released)
+        }
+      />
+    );
+  const email = emailInput.safeParse(singleQuery(url.searchParams, "email"));
+  if (!email.success) return <InvalidAuthLink />;
+  const signUpAgain =
+    signUpOffered(discovery, false) && emailSignUpOffered(discovery)
+      ? releasedEntryAddress("sign_up", released)
+      : undefined;
   return (
     <AuthConfirmClient
-      action={confirmAuthAction.bind(null, code.data, kind.data)}
+      action={confirmAuthAction.bind(null, { ...link, email: email.data })}
       kind={kind.data}
-      newLinkHref={releasedEntryAddress(
-        kind.data === "recovery" ? "forgot_password" : "sign_in",
-        await readReleasedSurfaces(),
-      )}
+      newLinkHref={signUpAgain}
+      newAccount={{
+        email: email.data,
+        rule: host.passwordRule?.sentence,
+        continueHref: entryAddress("start"),
+        signInHref: releasedEntryAddress("sign_in", released),
+        forgotPasswordHref: forgotPassword,
+        inviteOnly: discovery.capabilities.sign_up === "invite_only",
+      }}
     />
   );
 });
+
+export default withAreas(["account"], Page);

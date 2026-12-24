@@ -9,19 +9,20 @@ use lorebay_core::{
     DecisionInput, DeclineTaskInput, FileContentRead, LibraryState, NewAgentFileStore,
     NewCheckpoint, NewSpace, OpenNoteInput, OpenNoteKind, PageOptions, PersonDetails,
     REQUEST_CREATED, REQUEST_RESOLVED, ResultConfidence, ResultDeliverable, ResultSection,
-    ReturnTaskInput, ReviewTaskInput, ReviewerRef, Space, SpaceChanges, SpaceIdentity, SpaceRole,
-    States, TASK_ACCEPTED, TASK_DECLINED, TASK_FINISHED, TASK_ITEM_VERIFIED, TASK_RETURNED,
-    TASK_REVIEW_ASKED, TaskChanges, TaskDeclineReason, TaskEnding, TaskError, TaskFilterError,
-    TaskFinishInput, TaskGroup, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskOutline,
-    TaskOutlineContent, TaskOutlineInput, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskReturnTag, TaskReviewState, TaskState, TaskTarget, TaskTextError, TaskTitle, TenantKind,
-    TombstoneDeliverableRole, VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState,
-    VerifyTaskInput, WriteOperation, accept_task, add_checkpoint, add_person, add_space_member,
-    cancel_task, change_space, change_task, create_space, create_space_for_agent, create_task,
-    decline_task, delete_task, finish_task, list_namespace_tasks, list_task_groups, plan_task,
-    read_agent_file_content, read_agent_session_start_tasks, read_space,
-    read_space_knowledge_part5, read_task, read_task_by_id, read_task_outline, read_task_results,
-    remove_person, resolve_space, return_task, review_task, start_agent_file_store, verify_task,
+    ReturnTaskInput, ReviewTaskInput, ReviewerRef, Space, SpaceChanges, SpaceError, SpaceIdentity,
+    SpaceInputError, SpaceRole, States, TASK_ACCEPTED, TASK_DECLINED, TASK_FINISHED,
+    TASK_ITEM_VERIFIED, TASK_RETURNED, TASK_REVIEW_ASKED, TaskChanges, TaskDeclineReason,
+    TaskEnding, TaskError, TaskFilterError, TaskFinishInput, TaskGroup, TaskGroupQuery,
+    TaskInclude, TaskKeyword, TaskNote, TaskOutline, TaskOutlineContent, TaskOutlineInput,
+    TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskReviewState, TaskState,
+    TaskTarget, TaskTextError, TaskTitle, TenantKind, TombstoneDeliverableRole,
+    VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation,
+    accept_task, add_checkpoint, add_person, add_space_member, cancel_task, change_space,
+    change_task, create_space, create_space_for_agent, create_task, decline_task, delete_task,
+    finish_task, list_namespace_tasks, list_task_groups, plan_task, read_agent_file_content,
+    read_agent_session_start_tasks, read_space, read_space_knowledge_part5, read_task,
+    read_task_by_id, read_task_outline, read_task_results, remove_person, resolve_space,
+    return_task, review_task, start_agent_file_store, verify_task,
 };
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -33,6 +34,7 @@ use helpers::{
     Gates, POSTGRES_CONNECTIONS, Pause, Records, RefuseRead, SPACE, agent_file_input, append,
     complete as complete_agent_file, delete as remove_agent_file, filters, new_task, next_pid,
     now_millis, page, put, register, spawn_completion, target, wait_until_after, with_postgres,
+    with_sqlite,
 };
 
 #[expect(
@@ -88,6 +90,11 @@ mod isolation;
     reason = "integration fixture assertions must fail the scenario"
 )]
 mod knowledge;
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario setup and outcome assertions must fail the test"
+)]
+mod latest_results;
 mod person_requests;
 #[expect(
     clippy::unwrap_used,
@@ -111,6 +118,11 @@ mod space_delete;
     reason = "assertion failures fail the hold scenarios"
 )]
 mod space_hold;
+#[expect(
+    clippy::unwrap_used,
+    reason = "assertion failures fail the layout scenarios"
+)]
+mod space_layout;
 mod task_claims;
 #[expect(
     clippy::unwrap_used,
@@ -129,6 +141,11 @@ mod task_passages;
 )]
 mod tenant_foreign_keys;
 mod tenants;
+#[expect(
+    clippy::unwrap_used,
+    reason = "text ceiling assertions fail the scenario"
+)]
+mod text_ceilings;
 mod transactions;
 mod vendors;
 
@@ -181,6 +198,26 @@ fn assert_result_text_guards() {
             ..
         })
     ));
+}
+
+#[tokio::test]
+async fn create_space_for_agent_refuses_agent_name_over_100_characters() {
+    with_sqlite(async |fixture, _| {
+        let mut agent = fixture.agent.clone();
+        agent.agent.as_mut().unwrap().name = "a".repeat(101);
+        let input = NewSpace::new("Team".to_owned(), None).unwrap();
+
+        let refused = create_space_for_agent(&fixture.state, &agent, input, false).await;
+
+        assert!(matches!(
+            refused,
+            Err(SpaceError::Input(SpaceInputError::TooManyChars(
+                "agent_name",
+                100
+            )))
+        ));
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -806,7 +843,7 @@ async fn assert_namespace_task_batches(fixture: &helpers::Fixture) -> anyhow::Re
             .agent_named(person, &format!("Worker {number}"))
             .await;
         let input = NewSpace::new(format!("Batch {number}"), None)?;
-        let space = create_space_for_agent(state, &agent, input).await?;
+        let space = create_space_for_agent(state, &agent, input, false).await?;
         wait_until_after(now_millis()).await;
         let task = state
             .run_write(async |write| {
@@ -2726,6 +2763,7 @@ async fn assert_solo_no_reviewer(fixture: &helpers::Fixture, state: &LibraryStat
         state,
         &fixture.agent,
         NewSpace::new("Solo".to_owned(), Some("solo".to_owned())).unwrap(),
+        false,
     )
     .await
     .unwrap();

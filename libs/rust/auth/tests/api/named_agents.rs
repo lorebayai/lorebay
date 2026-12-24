@@ -18,18 +18,18 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
-    ActorChannel, AllowAll, Allowance, ApproveRequestOutcome, CallContext, CallOperation,
-    CallTarget, Caller, CallerPolicy, ChangeConsumer, DecidedRequest, Event, HeldJoin,
-    HostRequestKind, IneligibleReason, KindDecision, KindDecisionAsk, KindOperation,
-    KnowledgeTarget, NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm,
-    RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole, SpaceVisibility, VersionedKnowledgeTarget,
-    WaitingRequestFilters, Write, WriteOperation, approve_request_in_namespace,
-    create_knowledge_entry, create_space_as_owner, get_space_join_prompt, list_waiting_requests,
-    read_person_request_by_id, read_space, remove_person, rotate_space_join_code, rule_knowledge,
-    submit_person_request,
+    ActorChannel, AllowAll, Allowance, ApproveRequestOutcome, AskHostRequest, CallContext,
+    CallOperation, CallTarget, Caller, CallerPolicy, ChangeConsumer, DecidedRequest, Event,
+    HeldJoin, HostRequestKind, HostRequestWords, IneligibleReason, KindDecision, KindDecisionAsk,
+    KindOperation, KnowledgeTarget, NewKnowledgeEntry, NewSpace, OrgRole, PageOptions,
+    PersonRequestContent, PersonRequestSource, PersonRequestStatus, PersonalContextAccess,
+    RequestApproval, RequestForm, RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole,
+    SpaceVisibility, VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation,
+    approve_request_in_namespace, ask_request, create_knowledge_entry, create_space_as_owner,
+    get_space_join_prompt, list_waiting_requests, read_person_request_by_id, read_space,
+    remove_person, rotate_space_join_code, rule_knowledge, submit_person_request,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_problem::Problem;
@@ -46,7 +46,7 @@ use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, TestDatabase, UNVERIFIED, aligned_now, assert_personal_access,
     auth_json, auth_request, auth_request_with_headers, change_space_member_role, cli_sign_in,
     create_browser_session, hold_row, join_agent_setup, past_org_id, register_and_authorize,
-    register_and_authorize_with, resolve_agent, response_json, token, token_sid,
+    register_and_authorize_with, resolve_agent, response_json, token, token_sid, verify_token,
     wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
@@ -1194,6 +1194,60 @@ async fn agent_writes_refuse_disconnected_identity_on_live_connection() -> Resul
     .await
 }
 
+#[tokio::test]
+async fn ask_request_is_refused_when_disconnect_commits_before_its_lock() -> Result<()> {
+    with_database(async |db| {
+        let Some(observer) = &db.observer else {
+            return Ok(());
+        };
+        let (harness, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Asker").await?;
+        let id = seed_joined_agent(&auth, &prompt, &tool, "First").await?;
+        let agent = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("agent")?;
+        let library = join_hold_state(&harness, &agent.person_id, None, "Held")?;
+        let ask = AskHostRequest {
+            kind: "test.host_join".into(),
+            space: None,
+            to: agent.person_id.clone(),
+            target: None,
+            words: HostRequestWords::Approval {
+                action: "Invite one person".into(),
+                values: Vec::new(),
+                meanwhile: None,
+            },
+            task_id: None,
+            blocking: None,
+        };
+        // Stops the disconnect once it holds the sponsor's link and before it commits.
+        let row = ("id", Uuid::parse_str(&id)?);
+        let held = hold_row(observer, "agent", row, LockType::Update).await?;
+        let (worker, sponsor) = (auth.clone(), verified(&auth, token(&alice)?).await?);
+        let leaving = tokio::spawn(async move {
+            lorebay_auth::disconnect_agent(&worker, &sponsor, &id, true).await
+        });
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |_| true).await?;
+        let asking = tokio::spawn(async move {
+            library
+                .run_write(async |w| ask_request(w, &agent, ask).await)
+                .await
+        });
+        wait_for_database_lock_waiters(auth.database.connection(), 2, |q| {
+            q.iter().any(|query| query.contains("account_person"))
+        })
+        .await?;
+        held.rollback().await?;
+        timeout(Duration::from_secs(10), leaving).await???;
+        let asked = timeout(Duration::from_secs(10), asking).await??;
+        assert_eq!(asked.unwrap_err().code(), "agent.disconnected");
+        Ok(())
+    })
+    .await
+}
+
 async fn assert_write_refusals(
     auth: &AuthState,
     (agent, raw): (&Caller, &AgentCaller),
@@ -1473,8 +1527,7 @@ async fn pending_join_requires_lead_and_host_before_admission() -> Result<()> {
         };
         let request = agent_host_request(&auth.library, &host, alpha).await?;
         let approved = decide(&auth, "alice", alpha, &prompt.space.id, "ok").await?;
-        assert_eq!(approved["state"], "pending");
-        assert_eq!(approved["waiting_on"], json!([host.person_id]));
+        assert_eq!(approved["agent"]["connection"], "waiting_for_ok");
         assert_eq!(
             read_space(&auth.library, &waiting, &prompt.space.id)
                 .await
@@ -1488,6 +1541,103 @@ async fn pending_join_requires_lead_and_host_before_admission() -> Result<()> {
             "viewer"
         );
         assert_admission_events(&auth, Uuid::parse_str(&prompt.space.id)?).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn disconnect_agent_answers_no_spaces_when_agent_is_named() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let alpha = seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let answer = post_keyed_json(
+            &auth,
+            "/namespaces/org-a/agents/alpha/disconnect",
+            json!({"confirm":true}),
+            (token(&alice)?, &Uuid::now_v7().to_string()),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(answer["agent"]["id"], alpha);
+        assert_eq!(answer["agent"]["connection"], "disconnected");
+        assert_eq!(answer["agent"]["spaces"], json!([]));
+        assert_eq!(answer["agent"]["private_spaces"], 0);
+        assert_eq!(answer["agent"]["sign_ins"], json!([]));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn decline_agent_counts_only_private_spaces_reader_cannot_find() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let sponsor = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let lead = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let private =
+            NewSpace::new("Private room".into(), None)?.with_visibility(SpaceVisibility::Private);
+        let open = NewSpace::new("Open room".into(), None)?;
+        let mut alpha = String::new();
+        for space in [private, open] {
+            let space = create_space_as_owner(&auth.library, &sponsor, space).await?;
+            let prompt = get_space_join_prompt(&auth.library, &sponsor, &space.id).await?;
+            alpha = seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        }
+        let team = team_requiring_lead(&auth, &lead).await?;
+        lorebay_core::add_space_member(
+            &auth.library,
+            &lead,
+            &team.space.id,
+            "alice",
+            SpaceRole::Contributor,
+        )
+        .await?;
+        join(
+            &auth,
+            token(&tool)?,
+            (&team.space.id, &team.join_code),
+            "Alpha",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let declined = decide(&auth, "bob", &alpha, &team.space.id, "decline").await?;
+        let listed = declined["agent"]["spaces"].as_array().context("spaces")?;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["name"], "Open room");
+        assert_eq!(declined["agent"]["private_spaces"], 1);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn ok_agent_answers_same_record_for_sponsor_and_other_decider() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let lead = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let prompt = team_requiring_lead(&auth, &lead).await?;
+        let (_, agent_ids) = join_sponsor_agents(&auth, &lead, &prompt, &["Alpha"]).await?;
+        change_space_member_role(
+            &auth.library,
+            &lead,
+            &prompt.space.id,
+            "alice",
+            SpaceRole::Owner,
+        )
+        .await?;
+        let decided = decide(&auth, "bob", &agent_ids[0], &prompt.space.id, "ok").await?;
+        let repeated = decide(&auth, "alice", &agent_ids[0], &prompt.space.id, "ok").await?;
+        assert_eq!(decided["agent"]["spaces"][0]["id"], prompt.space.id);
+        assert_eq!(decided["agent"]["sign_ins"], json!([]));
+        assert_eq!(repeated["agent"], decided["agent"]);
+        Ok(())
     })
     .await
 }
@@ -1752,7 +1902,7 @@ async fn cli_ok_leaves_join_pending_until_browser_approval() -> Result<()> {
         let browser = create_browser_session(&auth, "alice").await?;
         let approved =
             post_keyed_json(&auth, &path, body, (token(&browser)?, &key), StatusCode::OK).await?;
-        assert_eq!(approved["state"], "active");
+        assert_eq!(approved["agent"]["spaces"][0]["id"], prompt.space.id);
         Ok(())
     })
     .await
@@ -2029,7 +2179,7 @@ async fn assert_closed_and_solo_ok(
         StatusCode::OK,
     )
     .await?;
-    assert_eq!(by_name["state"], "active");
+    assert_eq!(by_name["agent"]["spaces"][0]["id"], space_id);
     Ok(())
 }
 
@@ -2112,9 +2262,13 @@ async fn approve_host_request(
     caller: &Caller,
     request_id: &str,
 ) -> Result<DecidedRequest> {
+    let browser = Caller {
+        channel: Some(ActorChannel::Web),
+        ..caller.clone()
+    };
     let ApproveRequestOutcome::Done(decided) = library
         .run_write(async |write| {
-            approve_request_in_namespace(write, caller, request_id, RequestApproval::default())
+            approve_request_in_namespace(write, &browser, request_id, RequestApproval::default())
                 .await
         })
         .await?
@@ -3365,9 +3519,14 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
         )
         .await?;
         assert_eq!(super::tokens::run_cleanup(&auth).await?.agent_sign_ins, 0);
+        let unused_sign_in = connection_history(&auth, &person, sid).await?;
+        assert_eq!(unused_sign_in["state"], "unused");
+        let time = |member: &str| -> Result<DateTime<Utc>> {
+            Ok(unused_sign_in[member].as_str().context("time")?.parse()?)
+        };
         assert_eq!(
-            connection_history(&auth, &person, sid).await?["state"],
-            "unused"
+            time("disconnects_at")? - time("created_at")?,
+            TimeDelta::days(90)
         );
         let owner = token_caller(&auth, token(&person)?, "org-a").await?;
         let (org_s, pid) = (org.to_string(), owner.person_id.as_str());
@@ -3405,6 +3564,7 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
         assert_eq!(active["first_used_at"], expected);
         assert_eq!(active["last_used_at"], expected);
         assert_eq!(active["state"], "live");
+        assert_eq!(active.get("disconnects_at"), None);
         let space = create_space_as_owner(
             &auth.library,
             &owner,
@@ -3489,13 +3649,54 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
         )
         .await?;
         response_json(refused, StatusCode::BAD_REQUEST).await?;
-        activity_cleanup_races(db, &harness, &auth, &person).await?;
+        activity_and_racing_refresh_survive_cleanup(db, &harness, &auth, &person).await?;
         Ok(())
     })
     .await
 }
 
-async fn connection_history(
+#[tokio::test]
+async fn verify_token_keeps_unused_notice_when_its_use_predates_last_one() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let person = cli_sign_in(&auth, "alice").await?;
+        let (client, code) = register_and_authorize(&auth, token(&person)?, "Slow clock").await?;
+        let exchanged = exchange_code_response(&auth, &client, &code).await?;
+        let tool = response_json(exchanged, StatusCode::OK).await?;
+        assert!(verify_token(&parts, token(&tool)?).await?.is_some());
+        harness.clock.set(t0 + Duration::from_secs(45 * 86_400));
+        super::tokens::run_cleanup(&auth).await?;
+        assert_unused_record(&harness, 1);
+
+        // A server whose clock is behind saves a use older than the saved one.
+        harness.clock.set(t0 - Duration::from_secs(1));
+        assert!(verify_token(&parts, token(&tool)?).await?.is_some());
+
+        harness.clock.set(t0 + Duration::from_secs(45 * 86_400 + 1));
+        super::tokens::run_cleanup(&auth).await?;
+        assert_unused_record(&harness, 0);
+        Ok(())
+    })
+    .await
+}
+
+async fn call_session_start(auth: &lorebay_auth::AuthState, tool: &Value) -> Result<Response> {
+    auth_request(
+        auth,
+        Method::GET,
+        "/namespaces/org-a/session-start",
+        Value::Null,
+        Some(token(tool)?),
+    )
+    .await
+}
+
+pub(super) async fn connection_history(
     auth: &lorebay_auth::AuthState,
     person: &Value,
     id: uuid::Uuid,
@@ -3757,9 +3958,9 @@ async fn declared_connection(
 
 #[expect(
     clippy::too_many_lines,
-    reason = "activity and refresh each overlap cleanup, followed by terminal cleanup"
+    reason = "a call before cleanup and a refresh beside it, followed by terminal cleanup"
 )]
-async fn activity_cleanup_races(
+async fn activity_and_racing_refresh_survive_cleanup(
     db: &super::helpers::TestDatabase,
     harness: &AuthHarness,
     original: &lorebay_auth::AuthState,
@@ -3781,42 +3982,30 @@ async fn activity_cleanup_races(
     for refresh in [false, true] {
         harness.clock.set(auth.clock.now() + Duration::from_secs(1));
         let at = auth.clock.now();
-        let (activity, cleanup) = (auth.clone(), auth.clone());
-        let credential = if refresh {
-            tool["refresh_token"]
+        // A call's check takes no lock, so only a refresh can queue behind cleanup.
+        let cleaned = if refresh {
+            let (activity, cleanup, client_id) = (auth.clone(), auth.clone(), client.clone());
+            let credential = tool["refresh_token"]
                 .as_str()
                 .context("refresh credential")?
-        } else {
-            token(&tool)?
-        }
-        .to_owned();
-        let client_id = client.clone();
-        let (accepted, cleaned) = super::tokens::race_with_parent_lock(
-            db,
-            &auth,
-            ("account", super::helpers::token_sub(person)?),
-            move || async move {
-                if refresh {
+                .to_owned();
+            let (accepted, cleaned) = super::tokens::race_with_parent_lock(
+                db,
+                &auth,
+                ("account", super::helpers::token_sub(person)?),
+                move || async move {
                     super::tokens::refresh_oauth_response(&activity, &client_id, &credential).await
-                } else {
-                    auth_request(
-                        &activity,
-                        Method::GET,
-                        "/namespaces/org-a/session-start",
-                        Value::Null,
-                        Some(&credential),
-                    )
-                    .await
-                }
-            },
-            move || async move { super::tokens::run_cleanup(&cleanup).await },
-        )
-        .await?;
+                },
+                move || async move { super::tokens::run_cleanup(&cleanup).await },
+            )
+            .await?;
+            tool = response_json(accepted, StatusCode::OK).await?;
+            cleaned
+        } else {
+            response_json(call_session_start(&auth, &tool).await?, StatusCode::OK).await?;
+            super::tokens::run_cleanup(&auth).await?
+        };
         assert_eq!(cleaned.agent_sign_ins, 0);
-        let accepted = response_json(accepted, StatusCode::OK).await?;
-        if refresh {
-            tool = accepted;
-        }
         let row = connection_history(&auth, person, sid).await?;
         assert_eq!(row["state"], "live");
         let called_at = serde_json::to_value(lorebay_http::ApiTime(
@@ -3835,26 +4024,8 @@ async fn activity_cleanup_races(
     harness
         .clock
         .set(auth.clock.now() + Duration::from_secs(20));
-    let (cleanup, activity) = (auth.clone(), auth.clone());
-    let bearer = token(&tool)?.to_owned();
-    let (ended, refused) = super::tokens::race_with_parent_lock(
-        db,
-        &auth,
-        ("account", super::helpers::token_sub(person)?),
-        move || async move { super::tokens::run_cleanup(&cleanup).await },
-        move || async move {
-            auth_request(
-                &activity,
-                Method::GET,
-                "/namespaces/org-a/session-start",
-                Value::Null,
-                Some(&bearer),
-            )
-            .await
-        },
-    )
-    .await?;
-    assert_eq!(ended.agent_sign_ins, 1);
+    assert_eq!(super::tokens::run_cleanup(&auth).await?.agent_sign_ins, 1);
+    let refused = call_session_start(&auth, &tool).await?;
     response_json(refused, StatusCode::UNAUTHORIZED).await?;
     let ending = connection_history(&auth, person, sid).await?["ending"].clone();
     assert_eq!(ending["reason"], "unused");
@@ -3901,7 +4072,7 @@ impl CallerPolicy for JoinLimit {
                     );
                     join
                 }
-                Self::LockedRole(_) => false,
+                Self::LockedRole(_) | Self::Members => false,
                 Self::Observe(calls) => {
                     if join {
                         calls.fetch_add(1, Ordering::SeqCst);
@@ -3915,10 +4086,11 @@ impl CallerPolicy for JoinLimit {
 }
 
 #[derive(Debug)]
-enum JoinLimit {
+pub(super) enum JoinLimit {
     Admissions,
     Join,
     LockedRole(Uuid),
+    Members,
     Observe(Arc<AtomicUsize>),
 }
 
@@ -3960,7 +4132,8 @@ impl lorebay_core::Entitlements for JoinLimit {
             Ok(join_limit_answer(
                 matches!(self, Self::Join)
                     && ask.operation == WriteOperation::JoinSpace
-                    && ask.space_id.is_some(),
+                    && ask.space_id.is_some()
+                    || matches!(self, Self::Members) && ask.operation == WriteOperation::AddMember,
             ))
         })
     }
@@ -3975,9 +4148,14 @@ impl lorebay_core::Entitlements for JoinLimit {
     }
 
     fn capabilities(&self) -> lorebay_core::EntitlementsCapabilities {
+        let operations: &[WriteOperation] = if matches!(self, Self::Members) {
+            &[WriteOperation::AddMember]
+        } else {
+            &[WriteOperation::JoinSpace, WriteOperation::ChangePerson]
+        };
         lorebay_core::EntitlementsCapabilities::builder()
             .limits_shown(false)
-            .operations(&[WriteOperation::JoinSpace, WriteOperation::ChangePerson][..])
+            .operations(operations)
             .build()
     }
 
@@ -3994,7 +4172,12 @@ impl lorebay_core::Entitlements for JoinLimit {
         _connection: &'a sea_orm::DatabaseExecutor<'a>,
         ask: &'a lorebay_core::WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<lorebay_core::Preview>> {
-        let refusal = (ask.operation == WriteOperation::JoinSpace).then(|| {
+        let limited = if matches!(self, Self::Members) {
+            WriteOperation::AddMember
+        } else {
+            WriteOperation::JoinSpace
+        };
+        let refusal = (ask.operation == limited).then(|| {
             lorebay_core::Refusal::builder()
                 .kind(lorebay_core::RefusalKind::Limit)
                 .code("test.join_limit")
@@ -4811,9 +4994,9 @@ async fn seed_sign_in_order(
     let (used_once, _) = linked_sign_in(auth, &person, (&prompt, &agent)).await?;
     at(40);
     let never_newer = connection(auth, token(&person)?, "Never newer").await?;
-    at(50);
+    at(80);
     start(auth, token(&tool)?, "").await?;
-    at(60);
+    at(90);
     let mut tied = Vec::new();
     for _ in 0..2 {
         let (sid, _) = linked_sign_in(auth, &person, (&prompt, &agent)).await?;
@@ -7067,22 +7250,24 @@ async fn setup_check_sign_in(
     Ok((auth, person, team, other, conn, browser))
 }
 
+async fn session_start_get(
+    auth: &lorebay_auth::AuthState,
+    conn: &Value,
+    path: &str,
+) -> Result<Value> {
+    response_json(
+        auth_request(auth, Method::GET, path, Value::Null, Some(token(conn)?)).await?,
+        StatusCode::OK,
+    )
+    .await
+}
+
 #[tokio::test]
 async fn check_session_start_resolves_agent_and_space_without_side_effects() -> Result<()> {
     with_database(async |db| {
         let (auth, _person, team, _other, conn, browser) = setup_check_sign_in(db).await?;
-        let sole = response_json(
-            auth_request(
-                &auth,
-                Method::GET,
-                "/namespaces/org-a/session-start?check=true",
-                Value::Null,
-                Some(token(&conn)?),
-            )
-            .await?,
-            StatusCode::OK,
-        )
-        .await?;
+        let sole =
+            session_start_get(&auth, &conn, "/namespaces/org-a/session-start?check=true").await?;
         assert_eq!(sole["agent"]["name"], "Harbor");
 
         let waiting = join_new_agent(
@@ -7098,29 +7283,30 @@ async fn check_session_start_resolves_agent_and_space_without_side_effects() -> 
             .as_str()
             .context("tern ID")?;
         for agent_query in [tern_id, "Tern"] {
-            let checked = response_json(
-                auth_request(
-                    &auth,
-                    Method::GET,
-                    &format!(
-                        "/namespaces/org-a/session-start?check=true&agent_id={agent_query}&space=team"
-                    ),
-                    Value::Null,
-                    Some(token(&conn)?),
-                )
-                .await?,
-                StatusCode::OK,
-            )
-            .await?;
+            let path = format!(
+                "/namespaces/org-a/session-start?check=true&agent_id={agent_query}&space=team"
+            );
+            let checked = session_start_get(&auth, &conn, &path).await?;
             assert_eq!(checked["agent"]["id"], tern_id);
             assert_eq!(checked["agent"]["name"], "Tern");
             assert_eq!(checked["space"]["id"], team.space.id);
             assert_eq!(checked["space"]["slug"], "team");
         }
 
-        let plain = start(&auth, token(&conn)?, "").await?;
-        assert_eq!(plain["agents"].as_array().context("selection")?.len(), 2);
-        assert!(plain.get("agent").is_none());
+        for path in [
+            "/namespaces/org-a/session-start",
+            "/namespaces/org-a/session-start?check=true",
+        ] {
+            let plain = session_start_get(&auth, &conn, path).await?;
+            assert_eq!(plain["agents"].as_array().context("selection")?.len(), 2);
+            assert_eq!(
+                plain["instruction"],
+                "This tool is connected as Harbor and Tern; ask alice which one this chat is."
+            );
+            assert!(plain.get("agent").is_none());
+            assert!(plain.get("spaces").is_none());
+            assert!(plain.get("tasks").is_none());
+        }
         Ok(())
     })
     .await
@@ -7267,10 +7453,8 @@ async fn lead_decision_names_sponsor_as_recipient() -> Result<()> {
         let prompt = team_requiring_lead(&auth, &lead).await?;
         let (sponsor_id, agent_ids) =
             join_sponsor_agents(&auth, &lead, &prompt, &["Alpha", "Beta"]).await?;
-        assert_eq!(
-            decide(&auth, "bob", &agent_ids[0], &prompt.space.id, "ok").await?["state"],
-            "active"
-        );
+        let approved = decide(&auth, "bob", &agent_ids[0], &prompt.space.id, "ok").await?;
+        assert_eq!(approved["agent"]["spaces"][0]["id"], prompt.space.id);
         assert_eq!(
             decide(&auth, "bob", &agent_ids[1], &prompt.space.id, "decline").await?["outcome"],
             "done"
@@ -7304,7 +7488,7 @@ async fn lead_ok_names_no_recipient_while_server_ok_is_pending() -> Result<()> {
         let prompt = held_team(&harness, &mut auth, (&lead, &host)).await?;
         let (_, agent_ids) = join_sponsor_agents(&auth, &lead, &prompt, &["Alpha"]).await?;
         let approved = decide(&auth, "bob", &agent_ids[0], &prompt.space.id, "ok").await?;
-        assert_eq!(approved["state"], "pending");
+        assert_eq!(approved["agent"]["connection"], "waiting_for_ok");
         let space = Uuid::parse_str(&prompt.space.id)?;
         let events = wait_for_events(auth.database.connection(), 1, |event| {
             event.refs.space_id == Some(space) && event.kind == "agent.ok_given"

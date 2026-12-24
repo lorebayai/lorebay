@@ -1,1 +1,14 @@
-{}
+{
+  "linkChange": {
+    "removed": "Removed.",
+    "removedBy": "It was removed by {name} · {date}. Its History stays at this address.",
+    "newer": "v{version} is newer.",
+    "linkIsFor": "This link is for v{version}."
+  },
+  "newPassword": {
+    "confirm": "Confirm new password",
+    "continue": "Continue",
+    "mismatch": "Passwords don't match.",
+    "unconfirmed": "We don't know yet whether your password was saved. Press Save password again in a moment."
+  }
+}

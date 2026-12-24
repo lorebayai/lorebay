@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { AuditActor } from "@lorebay/ui/audit-row";
 import { DateRangePicker, type DateRangeValue } from "@lorebay/ui/date-picker";
 import { Button } from "@lorebay/ui/button";
@@ -28,8 +29,8 @@ import {
   type RouteNavigation,
 } from "../../../shell/route-navigation";
 import { OfflineNotice, PageListState } from "../../../shell/state-view";
+import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import {
-  counted,
   followPeopleLink,
   formatCount,
   peopleText,
@@ -210,6 +211,7 @@ export function AuditLogView({
   webBase,
   ...navigation
 }: AuditLogViewProps) {
+  const t = useTranslations();
   const frameBase = useContext(FrameWebBase);
   const dateLabel = useId();
   const whoChoice = useRef<HTMLDivElement>(null);
@@ -234,8 +236,10 @@ export function AuditLogView({
   const privateCount = hidden && hidden.events > 0 && (
     <p className={styles.hiddenEvents}>
       <bdi>
-        {counted(hidden.events, "event")} in{" "}
-        {counted(hidden.private_spaces, "private space")}
+        {t("web.audit.hidden.events", {
+          events: hidden.events,
+          spaces: hidden.private_spaces,
+        })}
       </bdi>
     </p>
   );
@@ -366,7 +370,11 @@ export function AuditLogView({
       aria-label="Audit log"
       data-phone={phone || undefined}
     >
-      {availability === "stale" && <OfflineNotice onRetry={onRetry} />}
+      {availability === "stale" ? (
+        <OfflineNotice onRetry={onRetry} />
+      ) : (
+        <FrameOfflineNotice />
+      )}
       <div
         className={styles.filters}
         role="group"

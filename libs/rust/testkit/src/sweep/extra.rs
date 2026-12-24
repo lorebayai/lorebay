@@ -36,7 +36,7 @@ pub async fn consent(
         .bearer_auth(&fixture.bob.browser.bearer)
         .send()
         .await?;
-    problem(foreign, StatusCode::NOT_FOUND, "not_found.generic").await?;
+    problem(foreign, StatusCode::FORBIDDEN, "sign_in.wrong_account").await?;
     record(ledger, "GET", "/v1/me/sign-in-requests/authorize");
     let path = format!("/v1/namespaces/{}/sign-ins", fixture.personal_a.slug);
     let response: Value = server

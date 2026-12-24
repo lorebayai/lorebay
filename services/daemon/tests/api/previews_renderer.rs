@@ -5,7 +5,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::header::TRAILER;
 use axum::http::{HeaderMap, StatusCode as Answer};
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
@@ -13,6 +13,7 @@ use futures_util::stream;
 use http_body_util::BodyExt;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
@@ -37,6 +38,7 @@ const PAGES: &[(&str, &[u8])] = &[("1", b"page one"), ("2", b"page two")];
 const JPEG: &str = "image/jpeg";
 const JSON: &str = "application/json";
 const PNG: &str = "image/png";
+const DOWN_WARNING: &str = "the preview renderer is down; its files wait";
 
 #[tokio::test]
 async fn render_preview_reads_ready_when_renderer_offers_pdf() {
@@ -293,6 +295,65 @@ async fn render_preview_reads_ready_when_renderer_was_busy() {
         .answer(rendered(pack(PNG, STILL), json!({})));
     let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
     assert_eq!(body["state"], "ready");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn plain_preview_reads_ready_while_files_wait_for_renderer() {
+    let mut renderer = Renderer::start().await;
+    let mut server = renderer.lorebayd().await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    for number in 0..8 {
+        let name = format!("{number}.html");
+        store_inline(&server, &agent, &task, &name, HTML).await;
+    }
+    // All four places are taken before an answer, so no pause starts early.
+    let mut calls = Vec::new();
+    for _ in 0..4 {
+        calls.push(renderer.call().await);
+    }
+    for call in calls {
+        let page = Html("<html>Service Unavailable</html>");
+        call.answer((Answer::SERVICE_UNAVAILABLE, page).into_response());
+    }
+    let notes = store_inline(&server, &agent, &task, "notes.txt", b"ok").await;
+    let body = ready_state(&server, &browser, notes["id"].as_str().unwrap()).await;
+    assert_eq!(body["state"], "ready");
+    let warning = server.wait_for_worker_event(DOWN_WARNING).await;
+    assert_eq!(warning["key"], "previews.renderer_url");
+    assert!(renderer.calls.try_recv().is_err(), "a fifth try");
+    let later = server.worker_events_so_far();
+    assert!(
+        later.iter().all(|event| event["message"] != DOWN_WARNING),
+        "{later:?}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn render_preview_reads_failed_when_call_breaks_off() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = Server::configured(|settings| {
+        settings["release"]["previews"] = json!(true);
+        settings["previews"]["renderer_url"] = json!(url);
+    })
+    .await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let file = store_inline(&server, &agent, &task, "index.html", HTML).await;
+    for _ in 0..3 {
+        let accepted = timeout(TEST_TIMEOUT, listener.accept()).await;
+        let (mut socket, _) = accepted.unwrap().unwrap();
+        // Part of the request, so the call breaks off after it connected.
+        socket.read_exact(&mut [0; 16]).await.unwrap();
+    }
+    // A fourth try would find the renderer down and leave the file preparing.
+    drop(listener);
+    let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
+    assert_eq!(body["state"], "failed");
+    assert_eq!(body["reason"], "failed");
     server.stop().await;
 }
 

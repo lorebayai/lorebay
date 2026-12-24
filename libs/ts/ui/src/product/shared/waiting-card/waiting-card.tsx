@@ -62,9 +62,13 @@ export function WaitingBody({ action, pager, animate }: WaitingBodyProps) {
         </div>
       )}
       <div className={styles.words}>
-        {action.figure && <div className={styles.figure}>{action.figure}</div>}
+        {action.figure && (
+          <div className={styles.figure} dir="auto">
+            {action.figure}
+          </div>
+        )}
         {action.title && (
-          <h2 tabIndex={-1} data-waiting-title="">
+          <h2 tabIndex={-1} data-waiting-title="" dir="auto">
             {action.title}
           </h2>
         )}

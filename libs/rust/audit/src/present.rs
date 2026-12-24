@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::SecondsFormat;
 use lorebay_auth::audit_agent_names;
-use lorebay_core::{ActorKind, AuditNames, AuditNamesRequest, TARGET_PUBLIC_ID, read_audit_names};
+use lorebay_core::{
+    ActorKind, AuditContext, AuditNames, AuditNamesRequest, TARGET_PUBLIC_ID, read_audit_names,
+};
 use lorebay_http::ApiTime;
 use sea_orm::{ConnectionTrait, DbErr};
 use serde::Serialize;
@@ -55,20 +57,32 @@ pub(crate) struct AuditNamedId {
     pub name: Option<String>,
 }
 
+/// A person in the audit log; `former` is present only once they have left or been removed.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AuditPerson {
+    pub id: String,
+    #[schema(required = true)]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub former: Option<bool>,
+}
+
 /// Who performed the audited action.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum AuditActor {
     Agent {
         agent: AuditNamedId,
-        sponsor: AuditNamedId,
+        sponsor: AuditPerson,
     },
     Lorebay,
     Person {
-        person: AuditNamedId,
+        person: AuditPerson,
     },
     Token {
-        person: AuditNamedId,
+        person: AuditPerson,
         token: AuditNamedId,
     },
 }
@@ -83,6 +97,10 @@ pub(crate) struct AuditTarget {
     pub key: Option<String>,
     #[schema(required = true)]
     pub name: Option<String>,
+    /// Present only for a `person` target who has left or been removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub former: Option<bool>,
     #[schema(required = true)]
     pub short_link: Option<String>,
 }
@@ -101,14 +119,14 @@ pub(crate) struct AuditSpace {
 /// Batch-hydrates actors, targets, and spaces for one page or CSV chunk of entries.
 pub(crate) async fn hydrate_audit_items(
     connection: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    web_base: &str,
+    context: &AuditContext,
     entries: &[AuditEntry],
 ) -> Result<Vec<AuditEventItem>, DbErr> {
     if entries.is_empty() {
         return Ok(Vec::new());
     }
     let ids = LookupIds::collect(entries);
+    let tenant_id = context.tenant_id;
     let request = AuditNamesRequest {
         tenant_id,
         event_ids: &ids.events,
@@ -123,7 +141,10 @@ pub(crate) async fn hydrate_audit_items(
         token_ids: &ids.tokens,
         extra_targets: &ids.extra_targets,
     };
-    let core_names = read_audit_names(connection, &request).await?;
+    let mut core_names = read_audit_names(connection, &request).await?;
+    if let Some(name) = core_names.tenants.get_mut(&tenant_id) {
+        name.clone_from(&context.tenant_name);
+    }
     let agent_names = if core_names.erased.contains(&tenant_id) {
         HashMap::new()
     } else {
@@ -131,7 +152,7 @@ pub(crate) async fn hydrate_audit_items(
     };
     Ok(entries
         .iter()
-        .map(|entry| present_item(entry, &core_names, &agent_names, web_base))
+        .map(|entry| present_item(entry, &core_names, &agent_names, &context.web_base))
         .collect())
 }
 
@@ -344,6 +365,9 @@ fn present_target(
         id: public_id,
         key,
         name,
+        former: (kind == "person")
+            .then(|| former_mark(id, core_names))
+            .flatten(),
         short_link,
     })
 }
@@ -392,8 +416,8 @@ fn named_person(
     id: Uuid,
     core_names: &AuditNames,
     facts: Option<&BTreeMap<Uuid, String>>,
-) -> AuditNamedId {
-    AuditNamedId {
+) -> AuditPerson {
+    AuditPerson {
         id: id.to_string(),
         name: (!core_names.erased.contains(&id))
             .then(|| {
@@ -404,7 +428,12 @@ fn named_person(
                     .or_else(|| fact_name(facts, id))
             })
             .flatten(),
+        former: former_mark(id, core_names),
     }
+}
+
+fn former_mark(id: Uuid, core_names: &AuditNames) -> Option<bool> {
+    core_names.former.contains(&id).then_some(true)
 }
 
 fn named_agent(

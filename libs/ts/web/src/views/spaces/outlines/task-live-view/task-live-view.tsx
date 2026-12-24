@@ -52,6 +52,7 @@ import {
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../../shell/state-view";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { Pips } from "../../tasks/task-page/frame";
 import { ChapterBody } from "./chapter-body";
 import {
@@ -1331,6 +1332,7 @@ function ScopedTaskLive(
         }
       />
       {!loading && props.spaceBanner}
+      {!loading && scene.notice?.kind !== "offline" && <FrameOfflineNotice />}
       {!loading && copy.manual}
     </>
   );

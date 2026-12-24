@@ -9,7 +9,7 @@ use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{
     ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DeriveIden, FromQueryResult,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -206,7 +206,8 @@ pub struct StoreAsk<'a> {
     pub caller: &'a Caller,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum TenantKind {
     Org,
     Personal,
@@ -429,6 +430,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AskQuestion
         | WriteOperation::DeclineRequest
         | WriteOperation::RecordRequestPickup
+        | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
         | WriteOperation::BindAgentSession
         | WriteOperation::CreateAgentSignIn
@@ -456,6 +458,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ChangeMember
         | WriteOperation::ChangePerson
         | WriteOperation::ChangePersonGrants
+        | WriteOperation::ChangePassword
         | WriteOperation::ChangeProfile
         | WriteOperation::ChangeNotificationSettings
         | WriteOperation::ChangeSpace
@@ -473,12 +476,16 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AddRenditions
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
+        | WriteOperation::AddFinding
         | WriteOperation::PursueGoal
         | WriteOperation::ReleaseGoal
         | WriteOperation::ReopenGoal
         | WriteOperation::SetGoal
         | WriteOperation::MovePin
         | WriteOperation::RemovePin
+        | WriteOperation::ChangeSpaceLayout
+        | WriteOperation::ChangeSpaceTemplate
+        | WriteOperation::RestoreSpaceLayout
         | WriteOperation::RemoveComment
         | WriteOperation::DeleteComment
         | WriteOperation::EditComment

@@ -1,11 +1,12 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    integer, text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
-    uuid_null,
+    integer, json_binary, text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null,
+    uuid, uuid_null,
 };
 
 use super::identifiers::{
-    Account, SetupLink, SetupLinkConfirm, SignUpAllowlist, SpacePerson, SpaceTenant,
+    Account, SetupLink, SetupLinkConfirm, SignInAttemptReceipt, SignUpAllowlist, SpacePerson,
+    SpaceTenant,
 };
 use super::{index, length};
 
@@ -16,6 +17,14 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(sign_up_allowlist()).await?;
+        manager.create_table(sign_in_attempt_receipt()).await?;
+        manager
+            .create_index(index(
+                "sign_in_attempt_receipt_received_at_idx",
+                SignInAttemptReceipt::Table,
+                [SignInAttemptReceipt::ReceivedAt],
+            ))
+            .await?;
         manager.create_table(setup_link()).await?;
         manager
             .create_index(index(
@@ -75,6 +84,19 @@ fn sign_up_allowlist() -> TableCreateStatement {
         .to_owned()
 }
 
+fn sign_in_attempt_receipt() -> TableCreateStatement {
+    Table::create()
+        .table(SignInAttemptReceipt::Table)
+        .col(uuid(SignInAttemptReceipt::Key))
+        .col(timestamp_with_time_zone(SignInAttemptReceipt::ReceivedAt))
+        .primary_key(
+            Index::create()
+                .name("sign_in_attempt_receipt_pkey")
+                .col(SignInAttemptReceipt::Key),
+        )
+        .to_owned()
+}
+
 fn setup_link() -> TableCreateStatement {
     let mut table = Table::create();
     table
@@ -86,6 +108,7 @@ fn setup_link() -> TableCreateStatement {
         .col(text_null(SetupLink::Email))
         .col(text_null(SetupLink::EmailKey))
         .col(uuid_null(SetupLink::IssuedBy))
+        .col(json_binary(SetupLink::Spaces).default("[]"))
         .col(text(SetupLink::CodeHash))
         .col(integer(SetupLink::Revision))
         .col(timestamp_with_time_zone(SetupLink::ExpiresAt))

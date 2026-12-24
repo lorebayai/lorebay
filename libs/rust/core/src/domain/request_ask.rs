@@ -1,6 +1,7 @@
 use super::stored::stored_time;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
+use std::fmt::Display;
 use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
@@ -12,9 +13,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
+use super::people::people_names;
+use super::person_request_list::effective_requests;
 use super::person_requests::person_request_result;
-use super::request_decide::{is_task_holding_caller, request_event};
-use super::request_routing::lock_request_space;
+use super::request_decide::{is_task_holding_caller, live_database_now, request_event};
+use super::request_routing::{lock_caller, lock_caller_for_people_change, lock_request_space};
 use super::space_access::{SpaceAccessError, WRITE_ROLES, check_active_person};
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::space_address;
@@ -29,8 +32,9 @@ use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, HostTarget, RequestForm, RequestWordClass, ServerWordPlace,
-    ServerWordsInput, TextSanitizer, Write, WriteOperation, lock_tenant_for_write,
+    CallTarget, Caller, HostRequestKind, HostTarget, LibraryState, RequestForm, RequestWordClass,
+    ServerWordPlace, ServerWordsInput, TargetKind, TextSanitizer, Write, WriteOperation,
+    lock_tenant_for_write,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -162,6 +166,7 @@ pub async fn ask_request(
             ));
         }
     };
+    check_people_change(kind.as_ref(), input.space.as_deref())?;
     let target = input
         .space
         .as_deref()
@@ -183,7 +188,7 @@ pub async fn ask_request(
                 write,
                 caller,
                 (&input.to, input.task_id.as_ref()),
-                kind.form().as_str(),
+                kind.as_ref(),
             )
             .await?
         }
@@ -270,6 +275,11 @@ pub(crate) fn inbox_destination(web_base: &str, namespace_slug: &str) -> String 
     )
 }
 
+/// Opens one request of no space in an Inbox address.
+pub(crate) fn inbox_with_request(inbox: &str, request: impl Display) -> String {
+    format!("{inbox}&request={request}")
+}
+
 pub(crate) async fn space_request_destination(
     transaction: &DatabaseTransaction,
     web_base: &str,
@@ -323,6 +333,81 @@ async fn space_record_destination(
         "{}/{segment}/{record_key}",
         space_address(web_base, &namespace.slug, &space.slug)
     ))
+}
+
+/// The page where this request's person approves it; none where this server shows no such page.
+pub(super) async fn approval_page(
+    (transaction, state): (&DatabaseTransaction, &LibraryState),
+    tenant_id: &str,
+    row: &space_person_request::Model,
+) -> Result<Option<String>, PersonRequestError> {
+    let settings = state.settings();
+    let pages = settings.decision_pages;
+    let base = &settings.web_base;
+    if let Some((space_id, number)) = row.space_id.zip(row.number)
+        && pages.space
+    {
+        return space_request_destination(transaction, base, tenant_id, space_id, number)
+            .await
+            .map(Some);
+    }
+    if !pages.inbox {
+        return Ok(None);
+    }
+    let key = tenant_id.to_owned();
+    let namespace = super::tenants_by_id(transaction, from_ref(&key))
+        .await
+        .map_err(anyhow::Error::from)?
+        .remove(tenant_id)
+        .ok_or(PersonRequestError::NotFound)?;
+    // TODO(#1528): send the namespace's ID here in place of its slug.
+    let inbox = inbox_destination(base, &namespace.slug);
+    Ok(Some(inbox_with_request(&inbox, row.id)))
+}
+
+/// Said of a waiting Approval where this server shows no page to approve it on.
+pub(super) fn unapprovable(row: &space_person_request::Model) -> String {
+    let named = row.number.map_or_else(
+        || "this request".to_owned(),
+        |number| format_key(KeyKind::Request, number),
+    );
+    format!(
+        "Nobody can approve {named} now: this Lorebay server shows no page for it. It can still be declined."
+    )
+}
+
+/// What an agent tells its person about a request it reads: where a waiting Approval is clicked.
+pub async fn approval_words(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &PersonRequest,
+) -> Result<Option<String>, PersonRequestError> {
+    let id = request.details.id.as_str();
+    if !caller.is_agent() || request.details.kind != "approval" {
+        return Ok(None);
+    }
+    state
+        .run_read(
+            caller,
+            "get_request",
+            CallTarget::Object(TargetKind::Request, id),
+            async |handle| {
+                let row = PersonRequestRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .read_in_tenant(&caller.tenant_id, id)
+                    .await?
+                    .ok_or(PersonRequestError::NotFound)?;
+                // A due held Not me reads as waiting before its job runs.
+                let now = live_database_now(handle.transaction()).await?;
+                let row = effective_requests(handle.transaction(), from_ref(&row), now)
+                    .await?
+                    .pop()
+                    .ok_or(PersonRequestError::NotFound)?;
+                waiting_approval_words((handle.transaction(), state), caller, &row).await
+            },
+        )
+        .await
 }
 
 pub(super) fn invalid(field: &'static str, detail: &str) -> PersonRequestError {
@@ -393,7 +478,7 @@ pub(super) async fn waiting_words(
         .into_iter()
         .next()
         .ok_or(PersonRequestError::NotFound)?;
-    let destination = waiting_destination(write, caller, space_id, number).await?;
+    let destination = waiting_destination(write, caller, row, (space_id, number)).await?;
     let has_chat = write
         .state()
         .connected_agent_in_space(
@@ -422,9 +507,16 @@ pub(super) async fn waiting_words(
 async fn waiting_destination(
     write: &Write<'_>,
     caller: &Caller,
-    space_id: Uuid,
-    number: i64,
+    row: &space_person_request::Model,
+    (space_id, number): (Uuid, i64),
 ) -> Result<String, PersonRequestError> {
+    let at = (write.transaction(), write.state());
+    // One Approval never gives two links: this is the one its click sentence gives.
+    if row.kind == "approval"
+        && let Some(page) = approval_page(at, &caller.tenant_id, row).await?
+    {
+        return Ok(page);
+    }
     space_request_destination(
         write.transaction(),
         &write.state().settings().web_base,
@@ -433,6 +525,81 @@ async fn waiting_destination(
         number,
     )
     .await
+}
+
+async fn ask_words(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<Option<String>, PersonRequestError> {
+    let waiting = waiting_words(write, caller, row, RequestWordClass::Urgent).await?;
+    let at = (write.transaction(), write.state());
+    let approval = waiting_approval_words(at, caller, row).await?;
+    Ok(match (waiting, approval) {
+        (Some(waiting), Some(approval)) => Some(format!("{waiting} {approval}")),
+        (waiting, approval) => waiting.or(approval),
+    })
+}
+
+async fn waiting_approval_words(
+    (transaction, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<Option<String>, PersonRequestError> {
+    let waiting = caller.is_agent() && row.kind == "approval" && row.status == "pending";
+    let Some(to) = row.waits_on.filter(|_| waiting) else {
+        return Ok(None);
+    };
+    let Some(link) = approval_page((transaction, state), &caller.tenant_id, row).await? else {
+        return Ok(Some(unapprovable(row)));
+    };
+    let person = approver_name(transaction, caller, to).await?;
+    let key = row
+        .number
+        .map(|number| format_key(KeyKind::Request, number));
+    Ok(Some(
+        match (Some(to) == stored_id(caller.person_id()), key) {
+            (true, Some(key)) => format!(
+                "{key} waits for {person}. Give {person} this link and ask for a click on Approve: {link}. A yes in chat doesn't approve it. Don't do it until Lorebay says {key} was approved."
+            ),
+            (true, None) => format!(
+                "This request waits for {person}. Give {person} this link and ask for a click on Approve: {link}. A yes in chat doesn't approve it."
+            ),
+            (false, Some(key)) => format!(
+                "Only {person}'s click on Approve at {link} counts. Don't do it until Lorebay says {key} was approved."
+            ),
+            (false, None) => format!("Only {person}'s click on Approve at {link} counts."),
+        },
+    ))
+}
+
+async fn approver_name(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    person: Uuid,
+) -> Result<String, PersonRequestError> {
+    let id = person.to_string();
+    people_names(transaction, &caller.tenant_id, from_ref(&id))
+        .await?
+        .remove(&id)
+        .ok_or_else(|| anyhow::anyhow!("Missing approver name").into())
+}
+
+/// Refuses an ask for an Approval that no page of this server could approve.
+async fn check_approval_page(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    let pages = write.state().settings().decision_pages;
+    let shown = pages.inbox || (row.space_id.is_some() && pages.space);
+    let Some(recipient) = row.waits_on.filter(|_| row.kind == "approval" && !shown) else {
+        return Ok(());
+    };
+    let person = approver_name(write.transaction(), caller, recipient).await?;
+    Err(PersonRequestError::NoApprovalPage(format!(
+        "Nothing was asked. A person approves only on the web, and this Lorebay server shows no page for it. Don't do it on a yes in chat. Tell {person} that whoever runs this server has to turn on its web pages first."
+    )))
 }
 
 fn clean_options(
@@ -533,12 +700,21 @@ async fn opening_in_tenant(
     write: &Write<'_>,
     caller: &Caller,
     (to, task): (&str, Option<&Secret<String>>),
-    kind: &str,
+    kind: &dyn HostRequestKind,
 ) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
-    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
-        .await
-        .map_err(SpaceAccessError::from)?;
-    check_active_person(write.handle(), caller).await?;
+    // An unnamed agent's request would pass for its sponsor's own and outlast the agent.
+    if caller.is_agent() {
+        caller.agent()?;
+    }
+    let caller = &if kind.changes_people() {
+        lock_caller_for_people_change(write, caller).await?
+    } else {
+        let locked = lock_caller(write, caller).await?;
+        lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+            .await
+            .map_err(SpaceAccessError::from)?;
+        locked
+    };
     if task.is_some() {
         return Err(invalid(
             "task_id",
@@ -547,20 +723,26 @@ async fn opening_in_tenant(
     }
     let recipient =
         stored_id(to).ok_or_else(|| invalid("to", "Ask an active person in this workspace."))?;
-    let active = PersonRepository::builder()
+    // Both rows are held to the commit, so removing either person waits and then sees this request.
+    let people = PersonRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_ids(&caller.tenant_id, &[recipient.to_string()])
-        .await?
-        .into_iter()
-        .any(|person| person.removed_at.is_none() && !person.left);
+        .share_ids(
+            &caller.tenant_id,
+            &[caller.person_id().to_owned(), recipient.to_string()],
+        )
+        .await?;
+    check_active_person(write.handle(), caller).await?;
+    let active = people
+        .iter()
+        .any(|person| person.id == recipient && person.removed_at.is_none() && !person.left);
     if !active {
         return Err(invalid("to", "Ask an active person in this workspace."));
     }
     let row = new_request(
         caller,
         (None, None),
-        (kind, None),
+        (kind.form().as_str(), None),
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
@@ -584,6 +766,9 @@ fn new_request(
         reverses_decision: None,
         from_task_id: task.as_ref().map(|task| task.id),
         open_task_id: None,
+        opened_by: None,
+        opened_at: None,
+        opening_id: None,
         waits_on: Some(recipient),
         status: "pending".into(),
         kind: kind.into(),
@@ -623,6 +808,7 @@ async fn persist_ask(
     operation: WriteOperation,
     cleaner: TextSanitizer,
 ) -> Result<AskedRequest, PersonRequestError> {
+    check_approval_page(write, caller, &row).await?;
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -642,23 +828,15 @@ async fn persist_ask(
     }
     request_event(write, caller, &row, operation, None).await?;
     let (say, inbox) = match row.space_id {
-        Some(_) => (
-            waiting_words(write, caller, &row, RequestWordClass::Urgent).await?,
-            None,
-        ),
+        Some(_) => (ask_words(write, caller, &row).await?, None),
         None => {
             let namespace = super::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
                 .await
                 .map_err(anyhow::Error::from)?
                 .remove(&caller.tenant_id)
                 .ok_or(PersonRequestError::NotFound)?;
-            (
-                None,
-                Some(inbox_destination(
-                    &write.state().settings().web_base,
-                    &namespace.slug,
-                )),
-            )
+            let inbox = inbox_destination(&write.state().settings().web_base, &namespace.slug);
+            (None, Some(inbox_with_request(&inbox, row.id)))
         }
     };
     let request = person_request_result(
@@ -828,6 +1006,20 @@ fn prepare_host_words(
             },
         ),
     }
+}
+
+// A held Question settles later without the tenant lock a change to people needs.
+fn check_people_change(
+    kind: &dyn HostRequestKind,
+    space: Option<&str>,
+) -> Result<(), PersonRequestError> {
+    if kind.changes_people() && (kind.form() != RequestForm::Approval || space.is_some()) {
+        return Err(invalid(
+            "kind",
+            "A kind that changes people asks only for an Approval outside a space.",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_host_target_kind(kind: &str) -> Result<(), PersonRequestError> {

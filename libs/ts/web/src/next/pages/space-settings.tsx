@@ -10,6 +10,7 @@ import { readJoinPrompt } from "../../server/join-prompt";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import {
@@ -19,7 +20,7 @@ import {
 } from "./space-page";
 import { SpaceSettingsClient } from "./space-settings-client";
 
-export default async function SpaceSettingsPage({
+async function SpaceSettingsPage({
   params,
 }: {
   params: Promise<{ namespace: string; space: string }>;
@@ -44,7 +45,7 @@ export default async function SpaceSettingsPage({
     const [joinPrompt, discovery, timeZone] = await Promise.all([
       page.space.state === "archived"
         ? null
-        : readJoinPrompt(page.namespace.slug, page.space.slug),
+        : readJoinPrompt(page.namespace.slug, page.space.id),
       readDiscovery(),
       readFrameTimeZone(),
     ]);
@@ -122,3 +123,5 @@ export default async function SpaceSettingsPage({
     </>
   );
 }
+
+export default withAreas(["agents", "spaces"], SpaceSettingsPage);

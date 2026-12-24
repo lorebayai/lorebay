@@ -19,6 +19,7 @@ import { longAge } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import {
   canActInSpace,
   type TaskClock,
+  type TaskReading,
   type TaskSpaceAccess,
 } from "./task-projection";
 
@@ -34,13 +35,13 @@ export const DECLINE_REASON_LABELS: Record<TaskDeclineReason, string> = {
   wrong_approach: "Wrong approach",
 };
 
-function day(at: string, { now, timeZone }: TaskClock) {
-  return noticeDate(at, timeZone, now);
+function day(at: string, { locale, now, timeZone }: TaskClock) {
+  return noticeDate(locale, at, timeZone, now);
 }
 
-function age(at: string, { now }: TaskClock) {
+function age(at: string, { t, now }: TaskReading) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
-  return longAge(ageText(minutes)) ?? "";
+  return longAge(ageText(t, minutes)) ?? "";
 }
 
 function firstName(name: string) {
@@ -66,7 +67,7 @@ export function returnedSponsorAsk(
   standing: TaskVerdictResponse | undefined,
   isSponsor: boolean,
   isCurrentSelection: boolean,
-  clock: TaskClock,
+  clock: TaskReading,
   taskHref?: string,
 ): Ask | undefined {
   if (
@@ -254,7 +255,7 @@ export function projectCompletedReview(
     space: TaskSpaceAccess;
     writable: boolean;
     isSponsor: boolean;
-    clock: TaskClock;
+    clock: TaskReading;
     taskHref?: string;
   },
 ): CompletedReviewProjection {
@@ -459,7 +460,7 @@ export function projectCompletedReview(
     status: {
       kind: "delivered",
       tone: "ok",
-      word: "Delivered",
+      word: "Done",
       why:
         reviewWords && !reviewWords.startsWith("Delivered ")
           ? reviewWords

@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   CheckPip,
@@ -13,6 +14,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
+import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { Notice } from "@lorebay/ui/notice";
@@ -254,7 +256,7 @@ function VerifiedItem({
                     )}
                     <RelativeTime dateTime={outcome.at} />
                   </p>
-                  {outcome.note && <p>{outcome.note}</p>}
+                  {outcome.note && <p dir="auto">{outcome.note}</p>}
                   {outcome.evidence && (
                     <Evidence {...context} fact={outcome.evidence} />
                   )}
@@ -394,7 +396,7 @@ export function ResultReview({
             <ul className={css.items} role="list">
               {result.decisions.map(({ text, checkpoint }, index) => (
                 <li key={index}>
-                  <p>{text}</p>
+                  <p dir="auto">{text}</p>
                   {checkpoint && renderCheckpoint?.(checkpoint)}
                 </li>
               ))}
@@ -440,7 +442,7 @@ export function ResultReview({
             <ul className={css.items} role="list">
               {notes.map(({ text, checkpoint }, index) => (
                 <li key={index}>
-                  <p>{text}</p>
+                  <p dir="auto">{text}</p>
                   {checkpoint && renderCheckpoint?.(checkpoint)}
                 </li>
               ))}
@@ -501,13 +503,24 @@ export function ResultReview({
   );
 }
 
+// The named logo writes Lorebay's name for a tool, which can differ from the one sent.
+function AgentAuthor({ name, tool }: { name: string; tool: string }) {
+  return (
+    <>
+      <bdi>{name}</bdi> (
+      <span aria-hidden="true">
+        <HarnessLogo harness={tool} presentation="nested" />
+        {"\u00A0"}
+      </span>
+      <bdi>{tool}</bdi>)
+    </>
+  );
+}
+
 function proposalAuthor(proposer: KnowledgeReview["proposed_by"]) {
   if (proposer.kind === "lorebay") return "Lorebay";
-  if (proposer.kind === "agent") {
-    return proposer.vendor
-      ? `${proposer.name} (${proposer.vendor.name})`
-      : proposer.name;
-  }
+  if (proposer.kind === "agent" && proposer.vendor)
+    return <AgentAuthor name={proposer.name} tool={proposer.vendor.name} />;
   return proposer.name;
 }
 
@@ -525,7 +538,7 @@ function ProposedBy({
   person,
   at,
 }: {
-  author: string;
+  author: ReactNode;
   person: string;
   at: string;
 }) {
@@ -595,6 +608,7 @@ export function KnowledgeProposal({
   decline?: ReturnType<KnowledgeReviewActions["decline"]>;
   suspended?: boolean;
 }) {
+  const t = useTranslations();
   const [declining, setDeclining] = useState(false);
   const heading = useRef<HTMLButtonElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
@@ -701,7 +715,7 @@ export function KnowledgeProposal({
                   <p>
                     <strong>{entry.name}</strong>
                   </p>
-                  <p>{entry.summary}</p>
+                  <p dir="auto">{entry.summary}</p>
                   {typeof entry.body === "string" ? (
                     <MarkdownView
                       markdown={entry.body}
@@ -741,7 +755,7 @@ export function KnowledgeProposal({
                 form={{
                   label: "Why decline?",
                   variant: "optional",
-                  options: declineKnowledge,
+                  options: declineKnowledge(t),
                   duplicatePlaceholder: "Enter the entry key",
                   submit: "Decline change",
                 }}
@@ -913,9 +927,12 @@ const cadences = {
 
 const noBudget = "No budget";
 
-function budgetAmount({ amount, unit }: { amount: number; unit: string }) {
+function budgetAmount(
+  locale: string,
+  { amount, unit }: { amount: number; unit: string },
+) {
   return unit === "usd"
-    ? money(amount)
+    ? money(locale, amount)
     : `${amount.toLocaleString("en-US")} ${unit}`;
 }
 
@@ -955,6 +972,7 @@ export function GoalProposal({
   review: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
   showPreview?: boolean;
 }) {
+  const locale = useLocale();
   const Title = headingTags[headingLevel];
   const Sub = headingTags[headingLevel === 2 ? 3 : 4];
   if (review.kind === "goal-terms") {
@@ -972,7 +990,7 @@ export function GoalProposal({
               term: "Budget",
               description: terms.budget ? (
                 <>
-                  {budgetAmount(terms.budget)}
+                  {budgetAmount(locale, terms.budget)}
                   {terms.period && ` per ${terms.period.replaceAll("_", " ")}`}
                   <p>
                     <TermWords value={terms.budget.words} />
@@ -1009,7 +1027,7 @@ export function GoalProposal({
                       </span>
                       <p className={css.muted}>
                         Evidence:{" "}
-                        {check.evidence_needed.trim() || "a link or a note"}
+                        {check.evidence_needed?.trim() || "a link or a note"}
                       </p>
                     </li>
                   ))}
@@ -1049,7 +1067,7 @@ export function GoalProposal({
         {keepTogether(`${change.title} · version ${String(change.version)}`)}
       </Title>
       <ProposedBy
-        author={`${agent.name} (${agent.vendor.name})`}
+        author={<AgentAuthor name={agent.name} tool={agent.vendor.name} />}
         person={person.name}
         at={at}
       />

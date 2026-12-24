@@ -35,6 +35,12 @@ assert rows == [
 assert re.search(r"log_format lorebay_redacted [^;]*\$lorebay_logged_uri\b", rendered), "log_format"
 for name in ("docker/lorebayd.json", "native/install.py"):
     assert "device_verification_rate_limit" not in (HERE.parent / name).read_text(), name
+dockerfile = (HERE.parent / "docker/Dockerfile").read_text()
+assert "&& node .moon/web-notices.mjs\n" in dockerfile, "Dockerfile must run .moon/web-notices.mjs without arguments"
+assert (
+    "COPY --from=web /repo/apps/app/.next/THIRD-PARTY-NOTICES-WEB.txt /usr/share/doc/lorebayd/\n"
+    in dockerfile
+), "Dockerfile must copy THIRD-PARTY-NOTICES-WEB.txt"
 if "--no-docker" in sys.argv[1:]:
     print("Deployment Python syntax, device map and default wrong-code limit passed; Docker checks skipped")
     raise SystemExit(0)

@@ -5,12 +5,14 @@ import { removeBasePath } from "next/dist/client/remove-base-path";
 import {
   usePathname,
   useRouter,
+  useSearchParams,
   useSelectedLayoutSegments,
 } from "next/navigation";
 import {
   startTransition,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useOptimistic,
@@ -32,11 +34,15 @@ import {
   withinBasePath,
   withPageQuery,
 } from "../../routes/web-address";
+import { routeIsVisible } from "../../shell/route-navigation";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
+import { useRecordSearch } from "./record-search";
 import { DropMovedNotice } from "./space-moved";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
+import { latestNavigation } from "../../live/navigation-start";
+import { liveStreamAddress } from "../../live/scope";
 import {
   useLiveOutline,
   type LiveOutlinePage,
@@ -64,7 +70,12 @@ import {
   FrameWebBase,
   type SpaceSection,
 } from "../../shell/app-frame";
-import { AppNavigateScope, AppRefreshScope } from "../../shell/navigation";
+import {
+  AppNavigateScope,
+  AppRefreshScope,
+  noteChange,
+  refreshPage,
+} from "../../shell/navigation";
 import {
   CountOfflineNotice,
   FrameOfflineRetry,
@@ -126,6 +137,7 @@ const structuralSwitcherHints: Partial<Record<RouteId, readonly HintKind[]>> = {
 
 const countsSchema = z.object({
   unread: z.number().int().nonnegative(),
+  newWork: z.number().int().nonnegative(),
   waiting: z.number().int().nonnegative(),
   spaces: z.record(z.string(), z.number().int().nonnegative()),
   changedSpaces: z.array(z.uuid()).optional(),
@@ -138,6 +150,9 @@ type CountsScope = {
   pending: Set<string>;
   full: boolean;
 };
+
+// No goal page is on the web, so search leads to none.
+const unbuiltRoutes: ReadonlySet<string> = new Set(["goal", "goals"]);
 
 function canOpen(
   audience: Audience,
@@ -201,7 +216,12 @@ export default function FrameRoute({
 }: {
   frame: FrameData;
   reader: string;
-  namespace: { id: string; slug: string; permissions: ReadonlySet<string> };
+  namespace: {
+    id: string;
+    slug: string;
+    kind: string;
+    permissions: ReadonlySet<string>;
+  };
   namespaceBanner?: ReactNode;
   personalBanner?: ReactNode;
   webBase: string;
@@ -315,11 +335,18 @@ export default function FrameRoute({
     if (!signal?.aborted) setOffline(!answer);
     return answer;
   }, []);
+  // A refresh also drops the pages Next keeps for Back and Forward, so only a later hint ages one.
+  const hinted = useRef(false);
+  const reread = useCallback(() => {
+    hinted.current = false;
+    router.refresh();
+  }, [router]);
   const refresh = useCallback(() => {
+    const change = noteChange();
     void askServer(countsAddress(base, namespace)).then((response) => {
-      if (response) router.refresh();
+      if (response) refreshPage(reread, change);
     });
-  }, [askServer, base, namespace, router]);
+  }, [askServer, base, namespace, reread]);
   // Losing the network can leave the live stream open for minutes; the browser knows at once.
   useEffect(() => {
     const lost = () => {
@@ -346,7 +373,23 @@ export default function FrameRoute({
   const leavingNamespace = useRef<string | undefined>(undefined);
   const pendingPost = useRef<Promise<void>>(Promise.resolve());
   const pendingNavigation = useRef<() => void>(undefined);
+  // The stream outlives a navigation, so the new page can have been read before a hint arrives.
+  const drawn = useRef(latestNavigation());
+  type Shows = (page: typeof entry, at: typeof match) => boolean;
+  // Keyed by hint, since a navigation that keeps the path never draws a route to clear them.
+  const missed = useRef(new Map<string, [during: object, shows: Shows]>());
+  const refreshIfMissed = useEffectEvent(() => {
+    drawn.current = latestNavigation();
+    const stale = [...missed.current.values()].some(
+      ([during, shows]) =>
+        during === drawn.current &&
+        (shows(entry, match) || shows(panelEntry, panelMatch)),
+    );
+    missed.current.clear();
+    if (stale) refresh();
+  });
   useLayoutEffect(() => {
+    refreshIfMissed();
     pendingNavigation.current?.();
     pendingNavigation.current = undefined;
     return () => {
@@ -525,13 +568,14 @@ export default function FrameRoute({
     onRefused: onLiveRefused,
   });
 
+  const liveScope = {
+    namespace: live ? namespace.slug : "",
+    space: currentSpace ? openSpace : undefined,
+    liveView: liveOutline.snapshot.visible ? livePage?.key : undefined,
+    switcher,
+  };
   useLiveStream(
-    {
-      namespace: live ? namespace.slug : "",
-      space: currentSpace ? openSpace : undefined,
-      liveView: liveOutline.snapshot.visible ? livePage?.key : undefined,
-      switcher,
-    },
+    liveScope,
     (hint) => {
       const kind = hint.kind === "scope_lost" ? "resync" : hint.kind;
       function showingNamespace() {
@@ -545,6 +589,7 @@ export default function FrameRoute({
       if (!showingNamespace()) return;
       const consumed = liveOutline.session?.onHint(hint) ?? false;
       if (kind === "open" || (hint.kind === "scope_lost" && consumed)) return;
+      hinted.current = true;
       const resync = kind === "resync";
       const reconcileSeen =
         seenState &&
@@ -588,6 +633,12 @@ export default function FrameRoute({
                 structuralSwitcherHints[shownMatch.id]?.includes(hint) ===
                   true)),
         );
+      const during = latestNavigation();
+      if (during !== drawn.current)
+        missed.current.set(JSON.stringify([kind, scopes]), [
+          during,
+          (page, at) => resync || accessChanged || shows(kind, page, at),
+        ]);
       const pageShowsHint =
         !openingFailed &&
         !resync &&
@@ -610,6 +661,7 @@ export default function FrameRoute({
       const active = countsScope.current;
       if (!active || active.id !== countsKey) return;
       const readNumber = ++active.latest;
+      const change = noteChange();
       for (const id of hintedSpaces) active.pending.add(id);
       if (
         reconcileSeen ||
@@ -623,7 +675,7 @@ export default function FrameRoute({
         return countsScope.current === active && showingNamespace();
       }
       function finish() {
-        if (stillActive() && refreshAfterCounts) router.refresh();
+        if (stillActive() && refreshAfterCounts) refreshPage(reread, change);
       }
 
       void askServer(url)
@@ -688,6 +740,23 @@ export default function FrameRoute({
     reader,
   );
 
+  const streamAddress = liveStreamAddress(liveScope);
+  // Pages also change the query through `history`, so each navigation counts once.
+  const left = useRef<[address: string, navigation: object]>(undefined);
+  const query = useSearchParams().toString();
+  const rereadKeptPage = useEffectEvent(() => {
+    const [address, counted] = left.current ?? [];
+    const arrived = latestNavigation();
+    left.current = [streamAddress, arrived];
+    // A new stream rereads by itself; one that stayed already sent what a kept page lacks.
+    const returned = arrived.kept && arrived !== counted;
+    if (live && returned && address === streamAddress && hinted.current)
+      refresh();
+  });
+  useLayoutEffect(() => {
+    rereadKeptPage();
+  }, [pathname, query, streamAddress]);
+
   const navigation = {
     released: frame.released,
     restrictedTo: frame.restrictedTo,
@@ -732,6 +801,34 @@ export default function FrameRoute({
     frame.hostPages.length && isReleased("search_by_name", frame.released)
       ? pageSearchTargets(base, pages, navigation, params)
       : undefined;
+  const personalOff =
+    namespace.kind === "personal" &&
+    !isReleased("personal_spaces", frame.released);
+  const recordSearch = useRecordSearch(
+    base,
+    {
+      namespace: { id: namespaceId, slug: namespace.slug },
+      space:
+        spaceId && activeSpace ? { id: spaceId, slug: activeSpace } : undefined,
+    },
+    (route) => {
+      const found = pageRoute(route, pages);
+      return (
+        !!found &&
+        !unbuiltRoutes.has(route) &&
+        !(personalOff && route === "namespace") &&
+        routeIsVisible(navigation, route) &&
+        (typeof found.audience !== "object" ||
+          namespace.permissions.has(found.audience.permission))
+      );
+    },
+    onLiveRefused,
+  );
+  // A role held to some pages keeps to those pages' search.
+  const searchesRecords =
+    frame.restrictedTo == null &&
+    (isReleased("search_by_key", frame.released) ||
+      isReleased("search_by_name", frame.released));
   const area = pageArea(
     match?.id,
     match?.params.namespace !== undefined,
@@ -781,16 +878,29 @@ export default function FrameRoute({
     pageNav,
     spacePageHrefs,
     pageRoutes: pages,
+    pageKey: `${namespaceId}:${path}`,
     filteredPageSearch: targets !== undefined && targets.length > 0,
     searchGroups: targets
       ? [{ id: "pages", label: "Pages", items: targets }]
-      : undefined,
-    onSearchSelect: targets
-      ? (item) => {
-          const target = targets.find((target) => target.id === item.id);
-          if (target) void follow(target.href);
-        }
-      : undefined,
+      : searchesRecords
+        ? []
+        : undefined,
+    onSearchSelect:
+      targets || searchesRecords
+        ? (item) => {
+            const href =
+              recordSearch.hrefs.get(item.id) ??
+              targets?.find((target) => target.id === item.id)?.href;
+            if (href) void follow(href);
+          }
+        : undefined,
+    ...(searchesRecords && {
+      onSearchQuery: recordSearch.onQueryChange,
+      searchFound: recordSearch.found,
+      searchPending: recordSearch.pending,
+      searchFailed: recordSearch.failed,
+      onSearchRetry: recordSearch.retry,
+    }),
     counts,
     spaces: frame.spaces.map((space) => ({
       ...space,

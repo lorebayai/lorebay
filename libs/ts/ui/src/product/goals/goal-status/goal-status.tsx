@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -116,7 +117,7 @@ export function GoalStatusProgress({
         className={styles.pips}
         states={checkStates(checks, frozen)}
       />
-      <span className={styles.fraction} aria-hidden="true">
+      <span className={styles.fraction} aria-hidden="true" dir="auto">
         {checks.kind === "proposed"
           ? `${String(checks.total)} checks`
           : `${String(checks.passed)} of ${String(checks.total)}`}
@@ -132,10 +133,11 @@ function GoalState({
   state: GoalStatusData["state"];
   className?: string;
 }) {
+  const t = useTranslations();
   if (state === "new") {
     return (
       <span className={partClassName(styles.newState, className)}>
-        {resolveStatusLabel({ object: "goal", state })?.label}
+        {resolveStatusLabel(t, { object: "goal", state })?.label}
       </span>
     );
   }
@@ -166,7 +168,7 @@ function GoalUpdate({ update }: { update: string }) {
   return (
     <span className={styles.update}>
       <Icon icon={Clock} className={styles.clock} />
-      <span>{update}</span>
+      <span dir="auto">{update}</span>
     </span>
   );
 }
@@ -194,7 +196,9 @@ export function GoalStatus({
                   <Metadata goal={goal} showLate />
                 </small>
                 {goal.reason && (
-                  <small className={styles.reason}>{goal.reason}</small>
+                  <small className={styles.reason} dir="auto">
+                    {goal.reason}
+                  </small>
                 )}
                 {goal.update && (
                   <small>
@@ -361,7 +365,9 @@ export function GoalStatusBand({
     children: (
       <>
         <div className={styles.bandHeading}>
-          <span className={styles.bandName}>{goal.name}</span>
+          <span className={styles.bandName} dir="auto">
+            {goal.name}
+          </span>
           <span className={styles.bandKey}>{goal.key}</span>
           <InlineOverflow as="span" className={styles.bandMeta}>
             <Metadata goal={goal} />
@@ -424,7 +430,9 @@ function PlainDetail({ goal }: { goal: GoalStatusData }) {
   const { checks } = goal;
   const count = (
     <span className={styles.wordCount}>
-      {checks.passed} of {checks.total}
+      <bdi>
+        {checks.passed} of {checks.total}
+      </bdi>
     </span>
   );
   if (checks.kind === "recurring") return <>held {count} weeks</>;
@@ -443,7 +451,8 @@ export function GoalStatusWords({
   render,
   ...props
 }: GoalStatusWordsProps) {
-  const state = resolveStatusLabel({ object: "goal", state: goal.state });
+  const t = useTranslations();
+  const state = resolveStatusLabel(t, { object: "goal", state: goal.state });
   const own = {
     className: partClassName(styles.words, className),
     "data-variant": "words",
@@ -518,7 +527,7 @@ export function GoalStatusRollup({
           ) : (
             <span className={styles.rollupEmpty} aria-hidden="true" />
           )}
-          <span className={styles.wordsLine}>
+          <span className={styles.wordsLine} dir="auto">
             {parts.length > 0
               ? parts.map(({ id, label, count }, index) => (
                   <Fragment key={id}>

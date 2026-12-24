@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -67,6 +68,7 @@ import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { usePinUndoOrigin } from "../../../../shell/pin-undo";
 import { PageListState, OfflineNotice } from "../../../../shell/state-view";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import {
   ArrowDown,
   ArrowLeft,
@@ -110,6 +112,7 @@ import type {
 import css from "./file-view.module.css";
 
 import { fileRoutes, fileSource, tombstoneWords } from "./file-record";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 
 export interface FileViewProps extends SceneNavigation {
   phone: boolean;
@@ -415,7 +418,7 @@ function Confirmation({
         {dialog.kind === "chapter" && file.live && (
           <>
             <Author actor={copy.author} />
-            <p>{file.live.question}</p>
+            <p dir="auto">{file.live.question}</p>
           </>
         )}
       </Modal>
@@ -475,7 +478,7 @@ function Confirmation({
           <ul className={css.deleteFacts}>
             {versionRecord?.result && file.task && (
               <li>
-                Result {versionRecord.result} of {file.task.title}
+                Result {versionRecord.result} of <bdi>{file.task.title}</bdi>
               </li>
             )}
             {backingChecks(file, versionRecord)?.map(({ id, title }) => (
@@ -513,11 +516,16 @@ function Confirmation({
             : `Delete file v${String(version)}?`
       }
       description={
-        removing
-          ? `The finding stays on “${file.checks?.[0]?.title ?? "this check"}”. Its evidence link will say that the attachment was removed.`
-          : restoring
-            ? "Restore a copy as the latest version. The earlier version stays in the trail."
-            : `${file.filename} · file v${String(version)} · ${copy.size}`
+        removing ? (
+          `The finding stays on “${file.checks?.[0]?.title ?? "this check"}”. Its evidence link will say that the attachment was removed.`
+        ) : restoring ? (
+          "Restore a copy as the latest version. The earlier version stays in the trail."
+        ) : (
+          <>
+            <LtrValue>{file.filename}</LtrValue> · file{" "}
+            <LtrValue>v{version}</LtrValue> · <LtrValue>{copy.size}</LtrValue>
+          </>
+        )
       }
       tone={restoring ? "default" : "danger"}
       confirmLabel={
@@ -709,6 +717,7 @@ function FileRecordView({
   retiredDialog: boolean;
   operations: ReturnType<typeof useFileOperations>;
 }) {
+  const t = useTranslations();
   const dialog = offeredDialog?.action;
   const released = navigation.released;
   const scope = { namespace, spaceId, spaceSlug, navigation, webBase };
@@ -1230,8 +1239,12 @@ function FileRecordView({
                     ) : (
                       <>
                         <Author actor={version.author} />
-                        <span>{keepTogether(version.date)}</span>
-                        <span>{keepTogether(version.size)}</span>
+                        <span>
+                          <LtrValue>{keepTogether(version.date)}</LtrValue>
+                        </span>
+                        <span>
+                          <LtrValue>{keepTogether(version.size)}</LtrValue>
+                        </span>
                         {version.scanned === false && (
                           <span>Not scanned for secrets</span>
                         )}
@@ -1609,7 +1622,7 @@ function FileRecordView({
   if (commentRecord)
     fileActions.push({
       label: commentCount(commentRecord)
-        ? commentLauncher(commentRecord)
+        ? commentLauncher(t, commentRecord)
         : "Comments",
       run: () => {
         offer({ kind: "comments" });
@@ -1781,7 +1794,11 @@ function FileRecordView({
         />
       )}
       {!paneHeader && spaceBanner}
-      {offline && <OfflineNotice onRetry={onRetry} />}
+      {offline ? (
+        <OfflineNotice onRetry={onRetry} />
+      ) : (
+        !paneHeader && !(panel && !phone) && <FrameOfflineNotice />
+      )}
       {receipt && (
         <Notice tone="success" role="status">
           {receipt}

@@ -1,7 +1,8 @@
-import { requestAddress } from "@lorebay/ui/widget-content";
+import type { Translate } from "@lorebay/ui/messages";
+import { requestAddress } from "@lorebay/ui/request-address";
 import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
 import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
-import { requestPhrase, type RequestKind } from "@lorebay/ui/request-chip";
+import type { RequestKind } from "@lorebay/ui/request-chip";
 import type { DecisionReview } from "../../../api/decision-review";
 import type { OwnAgentApproval } from "./own-agent-approval/model";
 
@@ -17,6 +18,7 @@ export type Target = {
 };
 
 export function spaceOnlyTarget(
+  t: Translate,
   spaceId: string,
   asker: string,
   kind: RequestKind,
@@ -25,7 +27,9 @@ export function spaceOnlyTarget(
   return {
     spaceId,
     section: "tasks",
-    title: name ? `${name} ${requestPhrase(kind)}` : kind,
+    title: name
+      ? t("web.requests.name.spaceOnly", { name, kind })
+      : t("web.requests.name.spaceOnlyUnnamed", { kind }),
     spaceOnly: true,
   };
 }
@@ -34,20 +38,18 @@ export function shownTarget(target: Target): Target | undefined {
   return target.spaceOnly ? undefined : target;
 }
 
-export function requestByline(
-  request: Pick<Request, "asker" | "who" | "target">,
-): string {
-  return request.target.spaceOnly
-    ? request.target.title
-    : [request.who ?? request.asker, request.target.title]
-        .filter(Boolean)
-        .join(" · ");
-}
-
-export function ageText(minutes: number) {
-  if (minutes >= 1440) return `${String(Math.floor(minutes / 1440))} d`;
-  if (minutes >= 60) return `${String(Math.floor(minutes / 60))} h`;
-  return `${String(Math.max(1, minutes))} min`;
+export function ageText(t: Translate, minutes: number) {
+  if (minutes >= 1440)
+    return t("web.requests.age.days", {
+      count: String(Math.floor(minutes / 1440)),
+    });
+  if (minutes >= 60)
+    return t("web.requests.age.hours", {
+      count: String(Math.floor(minutes / 60)),
+    });
+  return t("web.requests.age.minutes", {
+    count: String(Math.max(1, minutes)),
+  });
 }
 
 export type Option = { id: string; label: string; recommended?: boolean };
@@ -91,6 +93,9 @@ export type Request = {
   submittedVersion?: number;
   kind: RequestKind;
   asker: string;
+  /** The asking agent's ID; `asker` is only its name. */
+  askerId?: string;
+  askerHarness?: string;
   age: string;
   minutes: number;
   question: string;
@@ -126,6 +131,7 @@ export type Request = {
     source: string;
   }[];
   heldSpaceDetail?: string;
+  alreadyHolds?: string;
   review?: DecisionReview;
   reviewError?: string;
   achievement?: {

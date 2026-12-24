@@ -40,7 +40,7 @@ export interface AppShellScopeSwitcherProps {
   scopes: readonly AppShellScope[];
   current: AppShellScope;
   label: string;
-  parentLabel?: string;
+  parentLabel?: ReactNode;
   groupLabel: string;
   allLabel: string;
   createLabel: string;

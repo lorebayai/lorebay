@@ -32,5 +32,50 @@
     "knowledge": "Knowledge",
     "files": "Files",
     "space_feed": "Feed"
+  },
+  "inboxMark": {
+    "newResults": "New results",
+    "waitingAndNew": "Waiting on you, and new results"
+  },
+  "stateView": {
+    "offline": "You’re offline. Your last view is shown here.",
+    "noMatches": "No matches",
+    "clear": "Clear"
+  },
+  "dialogParts": {
+    "noMatches": "No matches",
+    "cancel": "Cancel"
+  },
+  "settingsSection": {
+    "failedTitle": "{section} didn't load",
+    "failedDetail": "The server couldn’t load {section} right now. Try again or reload the page.",
+    "tryAgain": "Try again"
+  },
+  "cachedAccount": {
+    "offline": "You’re offline. Changes are unavailable until you reconnect."
+  },
+  "linkNotice": {
+    "space": "A space",
+    "goal": "A goal",
+    "task": "A task",
+    "request": "A request",
+    "knowledge": "A Knowledge entry",
+    "file": "A file",
+    "suggestion": "A suggestion",
+    "unavailable": "This page isn’t on the web yet",
+    "onHost": "On {host}",
+    "inSpace": "{kind, select, space {A space in {space}} goal {A goal in {space}} task {A task in {space}} request {A request in {space}} knowledge {A Knowledge entry in {space}} file {A file in {space}} other {A suggestion in {space}}}",
+    "notInSpace": "You’re not in this space yet.",
+    "unsupported": "This isn’t on the web yet.",
+    "pageUnsupported": "This page isn’t on the web yet.",
+    "ask": "Ask your agent:",
+    "show": "Show me what’s at {address}",
+    "copy": "Copy",
+    "open": "Open <v>{name}</v>",
+    "openInbox": "Open Inbox",
+    "goBack": "Go back"
+  },
+  "namespaceName": {
+    "personal": "<person>{name}</person>'s org"
   }
 }

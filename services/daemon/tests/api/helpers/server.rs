@@ -38,13 +38,16 @@ mod start;
 
 pub use start::{TestIssuer, link_org, start};
 
+/// Asks for approval need a web process. Nothing listens here, so a forwarded page answers 500.
+const WEB_PROCESS_URL: &str = "http://127.0.0.1:9";
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Settings {
     #[builder(default = 900)]
     pub access_seconds: u64,
-    #[builder(default = 2_592_000)]
-    pub refresh_seconds: u64,
+    #[builder(default = None, setter(strip_option))]
+    pub refresh_seconds: Option<u64>,
 }
 
 pub struct Server {
@@ -103,7 +106,7 @@ impl Server {
             "server_admins": [{"name": TEST_USERNAME, "username": TEST_USERNAME}],
             "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
             "org": {"name":"Team", "slug":"team"},
-            "identity": {"hash_key": Server::TEST_HASH_KEY}
+            "identity": {"hash_key": Server::TEST_HASH_KEY}, "web_process_url": WEB_PROCESS_URL
         });
         configure(&mut settings);
         fs::write(&config, serde_json::to_vec(&settings).unwrap()).unwrap();
@@ -177,7 +180,9 @@ impl Server {
     pub async fn start_with_settings(settings: Settings) -> Self {
         Self::configured(|config| {
             config["identity"]["access_token_lifetime_seconds"] = json!(settings.access_seconds);
-            config["identity"]["refresh_token_lifetime_seconds"] = json!(settings.refresh_seconds);
+            if let Some(seconds) = settings.refresh_seconds {
+                config["identity"]["refresh_token_lifetime_seconds"] = json!(seconds);
+            }
         })
         .await
     }
@@ -807,7 +812,8 @@ async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {
         "bases":{"web":public_url},
         "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
         "org": {"name":"Team", "slug":"team"},
-        "identity": {"hash_key": Server::TEST_HASH_KEY}, "telemetry": {}
+        "identity": {"hash_key": Server::TEST_HASH_KEY}, "telemetry": {},
+        "web_process_url": WEB_PROCESS_URL
     })
 }
 

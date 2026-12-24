@@ -1,4 +1,4 @@
-import { scenarioAgents } from "../story-data/scenario-cast";
+import { scenarioAgents, scenarioPeople } from "../story-data/scenario-cast";
 import {
   researchListRows,
   researchStressRows,
@@ -6,7 +6,12 @@ import {
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, within } from "storybook/test";
-import type { FilterSelections } from "../../patterns/filter-bar";
+import {
+  FilterBar,
+  type FilterFind,
+  type FilterOption,
+  type FilterSelections,
+} from "../../patterns/filter-bar";
 import { FilterExample } from "../../patterns/filter-bar/filter-bar.examples";
 import { AgentMark } from "../shared/agent-mark";
 import { StatusLabel } from "../shared/status-label";
@@ -49,6 +54,7 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type StoryContext = Parameters<NonNullable<Story["play"]>>[0];
 
 export const LabeledChips: Story = {};
 export const WorstCase: Story = {
@@ -82,6 +88,157 @@ export const OpenOnPhone: Story = {
     defaultOpen: true,
   },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+const priya = person("priya")?.name ?? world.me.name;
+const sampleNames = [
+  ...world.people.map(({ id, name }) => ({ value: id, label: name })),
+  ...Object.values(scenarioPeople).map(({ id, name }) => ({
+    value: id,
+    label: name,
+  })),
+].sort((a, b) => a.label.localeCompare(b.label));
+// Two people can share a name; their usernames tell them apart.
+const samplePeople: readonly FilterOption[] = sampleNames.flatMap((option) =>
+  option.label === priya
+    ? [
+        { ...option, detail: option.value },
+        { value: "priya-nair", label: priya, detail: "priya-nair" },
+      ]
+    : [option],
+);
+
+function peopleFinder(fails: boolean): FilterFind {
+  return {
+    label: "Find a person",
+    loading: "Loading people…",
+    more: "Type a name to find others",
+    none: (query) => `No one called “${query}” in this space`,
+    failed: "Couldn’t load people.",
+    load: (query) => {
+      if (fails) return Promise.reject(new Error("offline"));
+      const words = query.toLowerCase().split(/\s+/u);
+      return Promise.resolve({
+        items: samplePeople.filter(({ label = "" }) =>
+          words.every((word) => label.toLowerCase().includes(word)),
+        ),
+        hasMore: !query,
+      });
+    },
+  };
+}
+
+function FindsPeopleExample({
+  phone,
+  fails = false,
+}: {
+  phone?: boolean;
+  fails?: boolean;
+}) {
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<FilterSelections>({
+    for: ["dana"],
+  });
+  const fields = [
+    {
+      id: "for",
+      label: "For",
+      single: true,
+      // Like the Tasks page, which knows a chosen person by name alone.
+      options: samplePeople
+        .filter(({ value }) => filters.for?.includes(value))
+        .map(({ value, label }) => ({ value, label })),
+      find: peopleFinder(fails),
+    },
+  ];
+  // A filter after the people, which a long list must leave in reach.
+  const state = {
+    id: "state",
+    label: "State",
+    single: true,
+    options: ["Planned", "Working", "Waiting", "Done"].map((value) => ({
+      value,
+    })),
+  };
+  return phone ? (
+    <PhoneListTools
+      label="Search tasks"
+      query={query}
+      onQueryChange={setQuery}
+      fields={[...fields, state]}
+      filters={filters}
+      onFiltersChange={setFilters}
+    />
+  ) : (
+    <FilterBar fields={fields} value={filters} onValueChange={setFilters} />
+  );
+}
+
+async function openPeople({ canvas, userEvent }: StoryContext) {
+  await userEvent.click(canvas.getByRole("button", { name: /^For:/ }));
+}
+
+export const FindsPeople: Story = {
+  render: () => <FindsPeopleExample />,
+  parameters: { layout: "padded" },
+  play: async (context) => {
+    await openPeople(context);
+    await within(context.canvasElement.ownerDocument.body).findByText(
+      "Type a name to find others",
+    );
+  },
+};
+
+export const FindsPeopleNoMatch: Story = {
+  render: () => <FindsPeopleExample />,
+  parameters: { layout: "padded" },
+  play: async (context) => {
+    await openPeople(context);
+    const body = within(context.canvasElement.ownerDocument.body);
+    await context.userEvent.type(
+      await body.findByRole("combobox", { name: "Find a person" }),
+      "zel",
+    );
+    await body.findByText("No one called “zel” in this space");
+  },
+};
+
+export const FindsPeopleFailed: Story = {
+  render: () => <FindsPeopleExample fails />,
+  parameters: { layout: "padded" },
+  play: async (context) => {
+    await openPeople(context);
+    await within(context.canvasElement.ownerDocument.body).findByRole(
+      "button",
+      {
+        name: "Try again",
+      },
+    );
+  },
+};
+
+export const FindsPeopleFailedOnPhone: Story = {
+  render: () => <FindsPeopleExample phone fails />,
+  parameters: { layout: "padded" },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Filters · 1" }));
+    await within(canvasElement.ownerDocument.body).findByRole("button", {
+      name: "Try again",
+    });
+  },
+};
+
+export const FindsPeopleOnPhone: Story = {
+  render: () => <FindsPeopleExample phone />,
+  parameters: { layout: "padded" },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Filters · 1" }));
+    await within(canvasElement.ownerDocument.body).findByText(
+      "Type a name to find others",
+    );
+  },
 };
 
 function PhoneFilterExclusion() {

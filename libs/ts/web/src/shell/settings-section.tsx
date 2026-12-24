@@ -1,11 +1,13 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { createContext, useContext, type ReactNode } from "react";
 import { isRouteId, matchRoute, routes, type RouteId } from "../routes";
 import { currentSettingsItem } from "../routes/settings";
 import type { NavEntry } from "../slots";
 import { FrameWebBase } from "./app-frame";
-import { FrameContext } from "./frame-context";
+import { FrameContext, SettingsHeading } from "./frame-context";
+import { FrameOfflineNotice } from "./frame-offline-notice";
 import { AddressStateView } from "./not-found/address-state-view";
 import { ErrorState } from "@lorebay/ui/error-state";
 import styles from "./settings-frame.module.css";
@@ -81,24 +83,27 @@ export function SettingsSection({
   const pages = frame.pageRoutes ?? routes;
   const entry = currentSettingsItem(base, path, data.settingsNavItems, pages);
   const match = matchRoute(path, pages);
+  const title = entry?.label ?? props.title;
   return (
-    <SettingsFrame
-      {...frame}
-      {...frameOverrides}
-      {...props}
-      personalLinks={frame.accountLinks?.personal ?? {}}
-      settingsNamespace={data.settingsNamespace}
-      settingsNavItems={data.settingsNavItems}
-      composition={data.scope === "namespace" ? "organization" : "shell"}
-      screen={
-        entry
-          ? `host:${entry.id}`
-          : match && isRouteId(match.id)
-            ? screens[match.id]
-            : undefined
-      }
-      title={entry?.label ?? props.title}
-    />
+    <SettingsHeading value={title}>
+      <SettingsFrame
+        {...frame}
+        {...frameOverrides}
+        {...props}
+        personalLinks={frame.accountLinks?.personal ?? {}}
+        settingsNamespace={data.settingsNamespace}
+        settingsNavItems={data.settingsNavItems}
+        composition={data.scope === "namespace" ? "organization" : "shell"}
+        screen={
+          entry
+            ? `host:${entry.id}`
+            : match && isRouteId(match.id)
+              ? screens[match.id]
+              : undefined
+        }
+        title={title}
+      />
+    </SettingsHeading>
   );
 }
 
@@ -107,6 +112,7 @@ export function SettingsUnavailable({
 }: {
   children: SettingsFrameProps["children"];
 }) {
+  const t = useTranslations();
   const context = useContext(FrameContext);
   if (!context?.scope)
     return typeof children === "function"
@@ -118,7 +124,7 @@ export function SettingsUnavailable({
       {...frame}
       personalLinks={frame.accountLinks?.personal ?? {}}
       composition={scope === "namespace" ? "organization" : "shell"}
-      title="Settings"
+      title={t("web.shell.pageNames.settings")}
       unavailable
     >
       {children}
@@ -135,19 +141,25 @@ export function SettingsReadFailure({
   retryHref: string;
   sectionTitle?: string;
 }) {
+  const t = useTranslations();
   if (sectionTitle)
     return (
       <SettingsSection title={sectionTitle}>
+        <FrameOfflineNotice />
         <ErrorState
           className={styles.sectionFailure}
           variant="error"
           headingLevel={2}
           appearance="shell"
-          title={`${sectionTitle} didn't load`}
-          detail={`The server couldn’t load ${sectionTitle} right now. Try again or reload the page.`}
+          title={t("web.shell.settingsSection.failedTitle", {
+            section: sectionTitle,
+          })}
+          detail={t("web.shell.settingsSection.failedDetail", {
+            section: sectionTitle,
+          })}
           action={
             <Button variant="primary" render={<a href={retryHref} />}>
-              Try again
+              {t("web.shell.settingsSection.tryAgain")}
             </Button>
           }
         />

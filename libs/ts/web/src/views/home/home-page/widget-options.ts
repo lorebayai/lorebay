@@ -1,6 +1,13 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { WidgetKind } from "./catalog";
 import type { HomePageViewProps } from "./home-page-view";
 import { changeKinds, healthWords } from "./model";
+import {
+  agentInSpace,
+  signInAgents,
+  toolStates,
+  toolStateWords,
+} from "./widget-order";
 
 export type Option = { value: string; label: string };
 export type Filter = { key: string; label: string; options: readonly Option[] };
@@ -98,6 +105,7 @@ const values = (options: readonly (string | undefined)[]) =>
   named([...new Set(options.filter((item): item is string => !!item))].sort());
 
 export function widgetOptions(
+  t: Translate,
   kind: WidgetKind,
   data: Pick<
     HomePageViewProps,
@@ -109,7 +117,7 @@ export function widgetOptions(
   const allowed = (spaceId: string) =>
     data.spaces.some(({ id }) => id === spaceId);
   const goals = data.goals.filter(({ space }) => allowed(space));
-  const agents = data.agents.filter(({ space }) => allowed(space));
+  const agents = data.agents.filter((agent) => agentInSpace(agent, allowed));
   const widgets = {
     ...data.widgets,
     askedByYou: data.widgets.askedByYou.filter(({ request }) =>
@@ -128,6 +136,15 @@ export function widgetOptions(
     },
     tools: data.widgets.tools.filter(({ spaceIds }) => spaceIds.some(allowed)),
   };
+  // An option is offered only where the page holds what it reads.
+  const hasGoals = goals.length > 0 || widgets.allGoals.length > 0;
+  const hasOutcomes =
+    widgets.done.goals.length > 0 || widgets.accepted.length > 0;
+  const hasSpend = agents.some(({ spendToday }) => spendToday !== undefined);
+  const orders = (orderOptions[kind] ?? []).filter(
+    ({ value }) =>
+      (kind !== "done" || hasOutcomes) && (value !== "spend" || hasSpend),
+  );
   const domains: Partial<Record<WidgetKind, readonly Filter[]>> = {
     waiting: [
       {
@@ -151,10 +168,12 @@ export function widgetOptions(
       {
         key: "kind",
         label: "Kind",
-        options: key([
-          ["goal", "Goals"],
-          ["request", "Requests"],
-        ]),
+        options: hasGoals
+          ? key([
+              ["goal", "Goals"],
+              ["request", "Requests"],
+            ])
+          : [],
       },
     ],
     goals: [
@@ -162,7 +181,7 @@ export function widgetOptions(
         key: "health",
         label: "Health",
         options: key(
-          Object.entries(healthWords).filter(([state]) =>
+          Object.entries(healthWords(t)).filter(([state]) =>
             goals.some((goal) => goal.state === state),
           ),
         ),
@@ -181,10 +200,12 @@ export function widgetOptions(
       {
         key: "kind",
         label: "Kind",
-        options: key([
-          ["goal", "Goals"],
-          ["result", "Results"],
-        ]),
+        options: widgets.done.goals.length
+          ? key([
+              ["goal", "Goals"],
+              ["result", "Results"],
+            ])
+          : [],
       },
     ],
     agents: [
@@ -232,7 +253,7 @@ export function widgetOptions(
       {
         key: "kind",
         label: "Kind",
-        options: changeKinds.map((kind, index) => ({
+        options: changeKinds(t).map((kind, index) => ({
           value: String(index),
           label: kind.charAt(0).toUpperCase() + kind.slice(1),
         })),
@@ -291,23 +312,27 @@ export function widgetOptions(
       {
         key: "agent",
         label: "Agent",
-        options: values(widgets.tools.map((item) => item.agent.name)),
+        options: values(
+          widgets.tools.flatMap((item) =>
+            signInAgents(item).map(({ name }) => name),
+          ),
+        ),
       },
       {
         key: "state",
         label: "State",
-        options: key([
-          ["needs-sign-in", "Needs sign-in"],
-          ["waiting-ok", "Waiting for an OK"],
-          ["unused", "Unused"],
-          ["disconnected", "Disconnected"],
-          ["live", "Connected"],
-        ]),
+        options: key(
+          toolStates
+            .filter((state) =>
+              widgets.tools.some(({ status }) => status.state === state),
+            )
+            .map((state) => [state, toolStateWords[state]] as const),
+        ),
       },
     ],
   };
   return {
-    orders: kind === "changes" && !fullList ? [] : (orderOptions[kind] ?? []),
+    orders: kind === "changes" && !fullList ? [] : orders,
     filters: (domains[kind] ?? []).filter(({ options }) => options.length),
   };
 }

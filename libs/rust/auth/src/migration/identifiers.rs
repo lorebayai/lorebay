@@ -69,6 +69,9 @@ pub(super) enum OauthClient {
     FirstAuthorizedAt,
     Id,
     Metadata,
+    MetadataFetchedAt,
+    MetadataRefusal,
+    MetadataUrl,
     Table,
 }
 
@@ -185,6 +188,7 @@ pub(super) enum AccountChange {
     FinishedTenantId,
     Id,
     Kind,
+    ReleaseSlug,
     Revision,
     Table,
     UpdatedAt,
@@ -246,6 +250,9 @@ pub(super) enum Session {
     OutsideSession,
     QualifyingMethod,
     QualifyingSignedInAt,
+    RecoveryExpiresAt,
+    RecoveryHash,
+    RecoveryKey,
     RefreshTokenHash,
     SecondStepPassedAt,
     SignedInAt,
@@ -270,6 +277,13 @@ pub(super) enum TokenSigningKey {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum SignInAttemptReceipt {
+    Key,
+    ReceivedAt,
+    Table,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum SignUpAllowlist {
     AddressKey,
     CreatedAt,
@@ -288,6 +302,7 @@ pub(super) enum SetupLink {
     Revision,
     Role,
     SignedUpAccountId,
+    Spaces,
     Table,
     TenantId,
     UpdatedAt,

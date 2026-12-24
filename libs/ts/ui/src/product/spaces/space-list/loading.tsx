@@ -147,6 +147,7 @@ export function SpacePageLoading({
           showOverview
           showFilters={false}
           showPeopleFaces={false}
+          showGoals={false}
           title="Your spaces"
           onOpen={() => {}}
         />

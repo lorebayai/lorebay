@@ -228,20 +228,28 @@ fn audit_field(item: &Value, field: &str) -> String {
             .unwrap_or("")
             .to_owned()
     };
+    let marked = |value: &Value, label: String| {
+        if value["former"] == true {
+            format!("{label}, former member")
+        } else {
+            label
+        }
+    };
+    let person = |value: &Value| marked(value, named(value));
     match field {
         "actor" => {
             let actor = &item["actor"];
             match actor["kind"].as_str() {
                 Some("agent") => {
-                    format!("{} ({})", named(&actor["agent"]), named(&actor["sponsor"]))
+                    format!("{} ({})", named(&actor["agent"]), person(&actor["sponsor"]))
                 }
                 Some("token") => format!(
                     "{} via token {}",
-                    named(&actor["person"]),
+                    person(&actor["person"]),
                     named(&actor["token"])
                 ),
                 Some("lorebay") => "Lorebay".to_owned(),
-                _ => named(&actor["person"]),
+                _ => person(&actor["person"]),
             }
         }
         "space" => ["name", "slug", "id"]
@@ -256,7 +264,7 @@ fn audit_field(item: &Value, field: &str) -> String {
                 .filter_map(|field| target[field].as_str().filter(|value| !value.is_empty()))
                 .collect::<Vec<_>>()
                 .join(" · ");
-            if text.is_empty() {
+            let label = if text.is_empty() {
                 format!(
                     "{}:{}",
                     display_value(&target["kind"]),
@@ -264,7 +272,8 @@ fn audit_field(item: &Value, field: &str) -> String {
                 )
             } else {
                 text
-            }
+            };
+            marked(target, label)
         }
         "target" => String::new(),
         _ => display_field(item, field),

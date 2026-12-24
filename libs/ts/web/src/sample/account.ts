@@ -9,6 +9,7 @@ import type {
 } from "../views/account/accounts/sign-in-and-security/security-model";
 import { world } from "@lorebay/ui/story-data";
 import { personalSettingsLinks } from "./personal-settings-links";
+import { personalSpaceNamespace } from "./personal-space";
 import type {
   TokenDraft,
   TokenRecord,
@@ -293,7 +294,7 @@ const ordinaryTokens: readonly Token[] = [
     kind: "token",
     id: "notes-sync",
     name: "notes-sync",
-    namespace: "Personal namespace",
+    namespace: personalSpaceNamespace.name,
     scope: "write",
     expiry: ends("2027-01-04"),
     lastUsed: "Never used",
@@ -434,7 +435,7 @@ export const accountTerminals: readonly Extract<
     kind: "terminal",
     id: "build-box",
     name: "build-box",
-    namespace: "Personal namespace",
+    namespace: personalSpaceNamespace.name,
     lastUsed: "3 days ago",
   },
 ];
@@ -442,7 +443,7 @@ export const accountTerminals: readonly Extract<
 export function tokenNamespaces(state: string): TokenNamespace[] {
   const personal: TokenNamespace = {
     id: "personal",
-    name: "Personal namespace",
+    name: personalSpaceNamespace.name,
     spaces: [{ id: "notes", name: "Notes" }],
     expiries: sampleExpiries,
   };
@@ -522,4 +523,4 @@ export function tokenDraftFor(state: string): TokenDraft {
 export const tokenRefusal =
   "Your token couldn’t be created. Your choices are still here. Try again.";
 export const tokenPolicyChanged =
-  "Rowanfield turned personal tokens off. Choose another organization or your personal namespace.";
+  "Rowanfield turned personal tokens off. Choose another organization.";

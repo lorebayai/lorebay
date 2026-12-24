@@ -1,16 +1,17 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use lorebay_database::cursor_timestamp;
 use lorebay_types::{KeysetPosition, SortKey};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LockBehavior, LockType, Order, Query,
     SelectStatement, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, UpdateMany,
+    QueryFilter, QueryOrder, QuerySelect, Set, UpdateMany,
 };
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -31,6 +32,13 @@ use crate::entity::{
     space_agent_approval, space_hold as hold, space_knowledge as entry,
     space_knowledge_proposal as proposal, space_request_attachment_span as span, space_task,
 };
+
+/// Whose requests outside any space end with them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum OutsideAsker {
+    Agent(Uuid),
+    Person(Uuid),
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -342,7 +350,15 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await?;
         Ok(())
     }
-    pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
+    /// Stores `model`; a request that stops waiting on whoever opened it is unopened again.
+    pub async fn update(&self, mut model: ActiveModel) -> Result<Model, DbErr> {
+        let opener = model.opened_by.try_as_ref().copied().flatten();
+        let waiter = model.waits_on.try_as_ref();
+        if opener.is_some() && waiter.is_some_and(|waiter| *waiter != opener) {
+            model.opened_by = Set(None);
+            model.opened_at = Set(None);
+            model.opening_id = Set(None);
+        }
         model.update(self.connection).await
     }
     pub async fn locked(&self, space: &str, item: ItemRef<'_>) -> Result<Option<Model>, DbErr> {
@@ -420,6 +436,26 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                             .add(spaces.filter(Column::TenantId, Column::SpaceId)),
                     ),
             )
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    /// The open requests an asker has outside any space, with those a held Not me may reopen.
+    pub async fn open_outside_spaces(
+        &self,
+        tenant: Uuid,
+        asker: OutsideAsker,
+    ) -> Result<Vec<Model>, DbErr> {
+        let asked = match asker {
+            OutsideAsker::Agent(agent) => Column::RequesterAgentId.eq(agent),
+            OutsideAsker::Person(person) => Column::RequestedBy.eq(person),
+        };
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.is_null())
+            .filter(asked)
+            .filter(held_void_scope())
             .order_by_asc(Column::Id)
             .all(self.connection)
             .await
@@ -510,6 +546,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .col_expr(Column::Reason, reason)
             .col_expr(Column::OpenTaskId, Expr::value(Option::<Uuid>::None))
             .col_expr(Column::WaitsOn, Expr::value(Option::<Uuid>::None))
+            .col_expr(Column::OpenedBy, Expr::value(Option::<Uuid>::None))
+            .col_expr(
+                Column::OpenedAt,
+                Expr::value(Option::<DateTimeWithTimeZone>::None),
+            )
+            .col_expr(Column::OpeningId, Expr::value(Option::<Uuid>::None))
             .col_expr(Column::DecidedBy, Expr::value(actor))
             .col_expr(Column::DecidedAt, Expr::value(stored_time(at)?))
             .filter(Column::Status.eq("pending")))
@@ -561,6 +603,22 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                 value.finally(Expr::col(Column::WaitsOn)).into(),
             )
             .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .exec(self.connection)
+            .await?;
+        // As in `update`; a join can pass its lead and keep its waiter.
+        Entity::update_many()
+            .col_expr(Column::OpenedBy, Expr::value(Option::<Uuid>::None))
+            .col_expr(
+                Column::OpenedAt,
+                Expr::value(Option::<DateTimeWithTimeZone>::None),
+            )
+            .col_expr(Column::OpeningId, Expr::value(Option::<Uuid>::None))
+            .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .filter(
+                Column::WaitsOn
+                    .is_null()
+                    .or(Expr::col(Column::WaitsOn).ne(Expr::col(Column::OpenedBy))),
+            )
             .exec(self.connection)
             .await?;
         Ok(())
@@ -660,25 +718,6 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             ))
     }
 
-    pub async fn pending_for_agents(
-        &self,
-        spaces: &[Uuid],
-        agents: &[Uuid],
-        _now: DateTime<Utc>,
-    ) -> Result<Vec<Model>, DbErr> {
-        if spaces.is_empty() || agents.is_empty() {
-            return Ok(Vec::new());
-        }
-        Entity::find()
-            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
-            .filter(Column::Kind.eq("agent_join"))
-            .filter(Column::RequesterAgentId.is_in(agents.iter().copied()))
-            .filter(Column::Status.eq("pending"))
-            .order_by_asc(Column::Id)
-            .all(self.connection)
-            .await
-    }
-
     pub async fn resolved_for_agents_page(
         &self,
         (tenant, reader): (Uuid, Uuid),
@@ -733,12 +772,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     pub async fn private_resolved_agent_spaces_count(
         &self,
         tenant: Uuid,
-        reader: Uuid,
+        findable: &HashSet<Uuid>,
     ) -> Result<u64, DbErr> {
-        let visible = reader_active_spaces(reader);
         let count: i64 = resolved_agent_requests_query(tenant)
             .filter(Column::SpaceId.is_not_null())
-            .filter(Column::SpaceId.not_in_subquery(visible))
+            .filter(Column::SpaceId.is_not_in(findable.iter().copied()))
             .select_only()
             .expr(Func::count_distinct(Expr::col(Column::SpaceId)))
             .into_tuple()
@@ -819,6 +857,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(Column::Status.eq("pending"))
             .filter(Column::RemindedAt.is_null())
             .filter(Column::WaitsOn.is_not_null())
+            // Opened by the person it waits on, so it owes them no reminder.
+            .filter(
+                Column::OpenedBy
+                    .is_null()
+                    .or(Expr::col(Column::OpenedBy).ne(Expr::col(Column::WaitsOn))),
+            )
             .filter(Column::CreatedAt.lte(cutoff))
             .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
             .filter(

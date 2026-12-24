@@ -7,6 +7,7 @@ use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::{Serialize, Serializer};
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_names::agent_names;
@@ -161,16 +162,18 @@ pub struct KnowledgeProposalActor {
     pub name: String,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeProposalVendor {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub code: Option<String>,
     pub name: String,
     #[serde(
         skip_serializing_if = "Option::is_none",
         serialize_with = "serialize_optional_strength"
     )]
+    #[schema(value_type = Option<String>, nullable = false)]
     pub strength: Option<VendorStrength>,
 }
 
@@ -1207,7 +1210,10 @@ fn build_proposer(
             .get(&agent_id)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("Agent name is missing"))?;
-        let vendor = lookups.marks.get(&agent_id).map(vendor_from_mark);
+        let vendor = lookups
+            .marks
+            .get(&agent_id)
+            .map(KnowledgeProposalVendor::from);
         Ok(KnowledgeProposalProposer::Agent {
             id: agent_id.to_string(),
             name,
@@ -1240,25 +1246,27 @@ fn wire_time_dt(time: DateTimeWithTimeZone) -> DateTime<Utc> {
     time.with_timezone(&Utc)
 }
 
-pub(super) fn vendor_from_mark(mark: &AgentVendorMark) -> KnowledgeProposalVendor {
-    let code = mark
-        .strength
-        .filter(|strength| {
-            matches!(
-                strength,
-                VendorStrength::Verified | VendorStrength::Declared
-            )
-        })
-        .and_then(|_| {
-            VENDORS
-                .iter()
-                .find(|vendor| vendor.name == mark.vendor_name)
-                .map(|vendor| vendor.code.to_owned())
-        });
-    KnowledgeProposalVendor {
-        code,
-        name: mark.vendor_name.clone(),
-        strength: mark.strength,
+impl From<&AgentVendorMark> for KnowledgeProposalVendor {
+    fn from(mark: &AgentVendorMark) -> Self {
+        let code = mark
+            .strength
+            .filter(|strength| {
+                matches!(
+                    strength,
+                    VendorStrength::Verified | VendorStrength::Declared
+                )
+            })
+            .and_then(|_| {
+                VENDORS
+                    .iter()
+                    .find(|vendor| vendor.name == mark.vendor_name)
+                    .map(|vendor| vendor.code.to_owned())
+            });
+        Self {
+            code,
+            name: mark.vendor_name.clone(),
+            strength: mark.strength,
+        }
     }
 }
 
@@ -1357,15 +1365,20 @@ fn proposal_effects(
     } else {
         0
     };
-    if !old_is_rule && !new_is_rule {
-        return Vec::new();
+    let mut effects = Vec::new();
+    if old_is_rule || new_is_rule {
+        let after_chars = current_rule_chars
+            .saturating_sub(old_chars)
+            .saturating_add(new_chars);
+        let before_share = usage(0, current_rule_chars).share;
+        let after_share = usage(0, after_chars).share;
+        effects.push(rules_effect(before_share, after_share, new_is_rule));
     }
-    let after_chars = current_rule_chars
-        .saturating_sub(old_chars)
-        .saturating_add(new_chars);
-    let before_share = usage(0, current_rule_chars).share;
-    let after_share = usage(0, after_chars).share;
-    vec![rules_effect(before_share, after_share, new_is_rule)]
+    // The page offers no way to approve a Rule change, so it says why.
+    if super::knowledge_rules::is_rule_change(entry, child) {
+        effects.push(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned());
+    }
+    effects
 }
 
 fn build_change(

@@ -39,6 +39,7 @@ import {
   NoListMatches,
   OfflineNotice,
 } from "../../../../shell/state-view";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { Ellipsis, Plus } from "lucide-react";
 import {
   useContext,
@@ -48,14 +49,15 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { filled, type AddPeopleForm } from "../../../../slots";
+import { filled } from "../../../../slots";
 import { keepTogether } from "../../space-words";
 import {
   RemoveSomeoneView,
   type RemovalData,
 } from "../remove-someone/remove-someone-view";
-import { AddPeople } from "./add-people";
+import { AddPeople, type AddPeopleFill } from "./add-people";
 import {
+  agentAsMember,
   roles,
   roleDescriptions,
   type AddPersonCandidate,
@@ -114,7 +116,9 @@ export interface MembersViewProps {
   unavailableReason?: string;
   spaceBanner?: ReactNode;
   personalSpaceLineEnd?: ReactNode;
-  addPeopleOutside?: (form: AddPeopleForm) => ReactNode;
+  /** A host's own rows after the members. */
+  spaceMembersEnd?: ReactNode;
+  addPeopleOutside?: AddPeopleFill;
   recordUnavailableReason?: string;
   workspaceDock?: boolean;
   rows: readonly RosterPerson[];
@@ -132,7 +136,7 @@ export interface MembersViewProps {
   >;
   leaveId?: string;
   joinPrompt?: string;
-  receipt?: string;
+  receipt?: ReactNode;
   refusal?: string;
   confirmPending?: boolean;
   confirmError?: string;
@@ -347,6 +351,7 @@ function Roster({
   unavailableReason,
   spaceBanner,
   personalSpaceLineEnd,
+  spaceMembersEnd,
   addPeopleOutside,
   recordUnavailableReason,
   workspaceDock,
@@ -453,8 +458,13 @@ function Roster({
   const selectedAgent = sponsor
     ? allAgentsOf(sponsor).find(({ id }) => id === address.record)
     : undefined;
-  const changingPerson =
+  const changingAgent =
     dialog && "id" in dialog
+      ? rows.flatMap(({ agents }) => agents).find(({ id }) => id === dialog.id)
+      : undefined;
+  const changingPerson = changingAgent
+    ? agentAsMember(changingAgent)
+    : dialog && "id" in dialog
       ? rows.find(({ id }) => id === dialog.id)
       : undefined;
   const query = address.query.toLocaleLowerCase().trim();
@@ -548,8 +558,8 @@ function Roster({
             name={record.name}
             phone={phone}
             note={
-              "lockReason" in record
-                ? (record.lockReason ?? record.capReason)
+              "agents" in record
+                ? (record.lockReason ?? record.capNote ?? record.capReason)
                 : undefined
             }
             onChange={(role) => {
@@ -760,6 +770,13 @@ function Roster({
     </p>
   );
   const rowSet = filtered.slice(page * pageSize, (page + 1) * pageSize);
+  const refusalNotice = refusal && (
+    <Notice role="alert" tone="warning" className={css.notice}>
+      {refusal}
+    </Notice>
+  );
+  // The phone's record sheet covers the page, so the sheet says it.
+  const refusalInRecord = phone && Boolean(selectedPerson || selectedAgent);
   const list = (
     <div className={css.roster}>
       {rowSet.length ? (
@@ -798,7 +815,12 @@ function Roster({
                       <span className={css.staticStatus}>
                         {person.left ? "Former" : person.role}
                         {person.capReason && !person.left && (
-                          <span> · read-only in {organization}</span>
+                          <span>
+                            {" · "}
+                            {person.role === "Viewer"
+                              ? `read-only in ${organization}`
+                              : person.capReason}
+                          </span>
                         )}
                         {person.throughReach && (
                           <span> · Joined through reach</span>
@@ -930,6 +952,7 @@ function Roster({
           </Button>
         </nav>
       )}
+      {spaceMembersEnd}
     </div>
   );
   const candidate = selectedAgent?.waiting;
@@ -1052,17 +1075,13 @@ function Roster({
           label="Join prompt to copy by hand"
         />
       )}
-      {offline && <OfflineNotice onRetry={onRetry} />}
+      {offline ? <OfflineNotice onRetry={onRetry} /> : <FrameOfflineNotice />}
       {receipt && (
         <Notice role="status" tone="success" className={css.notice}>
           {receipt}
         </Notice>
       )}
-      {refusal && (
-        <Notice role="alert" tone="warning" className={css.notice}>
-          {refusal}
-        </Notice>
-      )}
+      {!refusalInRecord && refusalNotice}
       {rows.length > 0 && (
         <ListToolbar
           phone={phone}
@@ -1271,6 +1290,7 @@ function Roster({
                   receipt={receiptForAnswer}
                 />
               )}
+              {refusalInRecord && refusalNotice}
               <FactList
                 variant="detail"
                 valueStyle="plain"
@@ -1337,7 +1357,7 @@ function Roster({
           phone && !data.refusal ? "full" : "dialog"
         }
         selection={
-          !personal &&
+          (!personal || changingAgent) &&
           dialog &&
           "id" in dialog &&
           changingPerson &&

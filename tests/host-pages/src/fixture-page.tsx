@@ -1,4 +1,5 @@
 import { endpoint } from "@lorebay/web/api";
+import { Messages } from "@lorebay/web/next/messages";
 import {
   call,
   gate,
@@ -117,12 +118,14 @@ export async function readFixturePage(
           </Link>
         )}
       {(query.roles === "1" || query.roles === "filter") && (
-        <FixtureRoles
-          roles={host.roles("en")}
-          released={new Set(discovery.surfaces)}
-          filter={query.roles === "filter"}
-          phone={query.phone === "1"}
-        />
+        <Messages areas={["agents", "people", "spaces"]}>
+          <FixtureRoles
+            roles={host.roles("en")}
+            released={new Set(discovery.surfaces)}
+            filter={query.roles === "filter"}
+            phone={query.phone === "1"}
+          />
+        </Messages>
       )}
     </section>
   );

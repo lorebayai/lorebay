@@ -22,7 +22,7 @@ use crate::problem::{AuthProblem, field_problem, internal_problem, read_json};
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AcceptUsernameRequest {
-    /// Nonempty username to confirm as the slug of the Personal namespace.
+    /// Nonempty username to confirm as the slug of the person's own org.
     #[schema(required = true, nullable = false, min_length = 1)]
     username: Option<String>,
 }
@@ -38,7 +38,7 @@ pub(crate) struct AcceptUsernameRequest {
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "profile.username_fixed; tenant.slug_taken. tenant.slug_taken includes a suggestion.", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "profile.username_fixed; tenant.slug_limit; tenant.slug_taken. tenant.slug_taken includes a suggestion.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),

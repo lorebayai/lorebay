@@ -7,7 +7,8 @@ use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 
 use lorebay_core::{
-    Caller, CallerError, LibraryState, TenantError, TenantSlug, tenants_by_id, tenants_by_slug,
+    Caller, CallerError, LibraryState, TenantError, TenantSlug, namespace_name, tenants_by_id,
+    tenants_by_slug,
 };
 use lorebay_database::{begin_read, is_database_timeout};
 use lorebay_http::{
@@ -47,7 +48,7 @@ pub async fn verify_call(state: &McpState, parts: &mut Parts) -> Result<Caller, 
 pub(crate) async fn address_slug(parts: &mut Parts) -> Option<String> {
     mark_target_namespace(parts).await;
     let TargetNamespace(slug) = parts.extensions.get::<TargetNamespace>()?;
-    TenantSlug::try_from(slug.clone())
+    TenantSlug::stored(slug.clone())
         .is_ok()
         .then(|| slug.clone())
 }
@@ -66,13 +67,8 @@ async fn wrong_address(state: &McpState, caller: &Caller, slug: &str) -> Result<
             .await?
             .remove(&caller.tenant_id)
             .ok_or(TenantError::NotFound)?;
-        Some(
-            CallerError::OtherNamespace {
-                own: own.name,
-                called: slug.to_owned(),
-            }
-            .to_string(),
-        )
+        let own = namespace_name(caller.tenant_kind, own.name).name;
+        Some(CallerError::OtherNamespace { own }.to_string())
     };
     transaction.commit().await?;
     Ok(detail)

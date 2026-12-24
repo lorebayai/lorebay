@@ -15,12 +15,12 @@ import { Tray } from "../../primitives/tray";
 import { HarnessLogo } from "../agents/harness-logo";
 import { ManualCopy } from "../shared/manual-copy";
 import {
-  examplePluginCommands,
   exampleServerOrigin,
   namespaceMcpAddress,
 } from "../story-data/agent-connection";
 import {
   exampleAgentJoinPrompt,
+  exampleConnectMessage,
   exampleJoinCodes,
 } from "../story-data/agent-join-prompt";
 import { agent, space, world } from "../story-data/world";
@@ -29,10 +29,20 @@ const research = space("research");
 if (!research) throw new Error("The join steps require their sample space.");
 const spaceName = research.name;
 const harbor = agent("harbor");
-const connectorName = `Lorebay · ${world.org.name}`;
+const connectorName = `Lorebay · ${world.org.slug}`;
 const joinedMessage = `${harbor?.name ?? "Harbor"} joined ${spaceName}.`;
 const address = namespaceMcpAddress(exampleServerOrigin, world.org.slug);
-const commands = examplePluginCommands(address);
+const message = (tool: "claude-code" | "codex") =>
+  exampleConnectMessage(
+    tool,
+    { name: spaceName, slug: research.id },
+    world.org,
+    exampleJoinCodes.research,
+  );
+const messages = {
+  "claude-code": message("claude-code"),
+  codex: message("codex"),
+};
 const prompt = exampleAgentJoinPrompt(
   { name: spaceName, slug: research.id },
   world.org,
@@ -40,7 +50,7 @@ const prompt = exampleAgentJoinPrompt(
 );
 
 const tools = {
-  "claude-app": { name: "Claude app", kind: "Chat app" },
+  "claude-app": { name: "Claude", kind: "Chat app" },
   "claude-code": { name: "Claude Code", kind: "Coding tool" },
   codex: { name: "Codex", kind: "Coding tool" },
 };
@@ -269,19 +279,13 @@ function JoinRail({ state, phone }: { state: JoinState; phone: boolean }) {
                     </div>
                   ) : (
                     <div className={styles.instructions}>
-                      <div>
-                        <strong>Run in a terminal</strong>
-                        <span>
-                          Installs Lorebay's plugin for {tools[tool].name}.
-                        </span>
-                      </div>
-                      <CopyField
+                      <StepCopy
                         key={tool}
-                        variant="fact"
-                        mono
-                        value={commands[tool]}
-                        copyLabel="Copy command"
+                        value={messages[tool]}
+                        label="Copy the message"
+                        manualLabel="Message to copy by hand"
                       />
+                      <span>Paste it into {tools[tool].name}.</span>
                     </div>
                   )}
                   {adminStep === "connect" && (

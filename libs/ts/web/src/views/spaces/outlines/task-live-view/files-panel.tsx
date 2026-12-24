@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
 import { Link } from "@lorebay/ui/link";
@@ -18,8 +20,8 @@ import { PageLink, PanelFrame } from "./panel-frame";
 import { TaskFileCover } from "./task-now";
 import css from "./task-panel.module.css";
 
-export function fileDetail(file: TaskLiveFile) {
-  return [versionText(file), file.asOf && `as of ${file.asOf}`]
+export function fileDetail(t: Translate, file: TaskLiveFile) {
+  return [versionText(t, file), file.asOf && `as of ${file.asOf}`]
     .filter(Boolean)
     .join(" · ");
 }
@@ -55,13 +57,14 @@ export function FileRows({
   files: readonly TaskLiveFile[];
   view: TaskPanelContext;
 }) {
+  const t = useTranslations();
   return (
     <RecordList>
       {files.map((file) => (
         <RecordRow
           key={file.id}
           title={file.title}
-          line={[fileDetail(file), file.summary].filter(Boolean).join(" · ")}
+          line={[fileDetail(t, file), file.summary].filter(Boolean).join(" · ")}
           mark={<TaskFileCover file={file} />}
           onClick={() => {
             view.open({ kind: "file", id: file.id });
@@ -113,6 +116,7 @@ export function FilePanel({
   view: TaskPanelContext;
   file: TaskLiveFile;
 }) {
+  const t = useTranslations();
   const paper = file.paper ?? file.document;
   const download = file.url ? undefined : fileDownload(file);
   const passage =
@@ -148,7 +152,7 @@ export function FilePanel({
     <PanelFrame
       view={view}
       title={file.title}
-      context={[fileKindName(file.kind), fileDetail(file)]
+      context={[fileKindName(t, file.kind), fileDetail(t, file)]
         .filter(Boolean)
         .join(" · ")}
       document
@@ -179,7 +183,7 @@ export function FilePanel({
     >
       <div className={css.fileLead}>
         <TaskFileCover file={file} />
-        {file.summary && <p>{file.summary}</p>}
+        {file.summary && <p dir="auto">{file.summary}</p>}
       </div>
       <FileWarning file={file} />
       {file.versions.length > 0 && (

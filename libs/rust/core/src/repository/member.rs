@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    CaseStatement, Cond, Expr, ExprTrait, Func, IntoColumnRef, IntoIden, JoinType, LockType, Order,
-    Query, SelectStatement,
+    Alias, CaseStatement, Cond, Expr, ExprTrait, Func, IntoColumnRef, IntoIden, JoinType, LockType,
+    Order, Query, SelectStatement, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
     EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait,
+    Select,
 };
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -21,8 +22,8 @@ use crate::entity::member::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{space, space_person};
 use crate::members::PersonMemberRoles;
 use crate::{
-    MembershipPage, SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceRoleCounts,
-    person_name_search_key,
+    MembershipPage, SpaceMemberFilters, SpaceMemberKind, SpaceMemberPreview, SpaceRole,
+    SpaceRoleCounts, person_name_search_key,
 };
 
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
@@ -36,9 +37,16 @@ pub struct SpaceMemberCounts {
 #[derive(Debug, FromQueryResult)]
 struct SpaceMemberCountRow {
     space_id: Uuid,
-    own_role: String,
+    role: String,
     kind: String,
     total: i64,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct SpaceMemberPreviewRow {
+    space_id: Uuid,
+    person_id: Uuid,
+    name: String,
 }
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
@@ -240,7 +248,16 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
             .col_expr(Column::RemovedCause, Expr::value(cause))
             .col_expr(Column::RemovedActorName, Expr::value(actor))
-            .col_expr(Column::RemovedAt, Expr::value(stored_time(now)?))
+            .col_expr(
+                Column::RemovedAt,
+                // A waiting rejoin keeps its admission date, so no leave date lists it as former.
+                Expr::case(
+                    Expr::col(Column::State).eq("pending"),
+                    Expr::col(Column::RemovedAt),
+                )
+                .finally(stored_time(now)?)
+                .into(),
+            )
             .filter(Column::Id.is_in(ids.iter().copied()))
             .filter(Column::AgentId.is_not_null())
             .filter(Column::State.is_in(["active", "pending"]))
@@ -536,6 +553,22 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    pub async fn pending_for_agents(
+        &self,
+        spaces: &[Uuid],
+        agents: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if spaces.is_empty() || agents.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::AgentId.is_in(agents.iter().copied()))
+            .filter(Column::State.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn active_sponsors_in_spaces(
         &self,
         spaces: &[Uuid],
@@ -623,6 +656,25 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    /// Every person membership of these accounts in these spaces, whatever its state.
+    pub async fn people_in_spaces(
+        &self,
+        tenant: Uuid,
+        spaces: &[Uuid],
+        accounts: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if spaces.is_empty() || accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::AccountId.is_in(accounts.iter().copied()))
+            .filter(Column::AgentId.is_null())
+            .all(self.connection)
+            .await
+    }
+
     pub async fn removed_people_in_spaces(
         &self,
         spaces: &[Uuid],
@@ -691,14 +743,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     ) -> Result<Vec<(Uuid, String, String)>, DbErr> {
         use space_person::Column as Person;
 
-        let base = Entity::find()
-            .join(JoinType::InnerJoin, Relation::SpacePerson.def())
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::SpaceId.eq(space_id))
-            .filter(Column::AgentId.is_null())
-            .filter(Column::State.eq("active"))
-            .filter(Person::RemovedAt.is_null())
-            .select_only()
+        let base = active_people(tenant_id, space_id)
             .columns([Person::Id, Person::Username])
             .column(Column::Role);
         let names = usernames_lower.chunks(500).map(|batch| {
@@ -714,6 +759,32 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             people.extend(
                 base.clone()
                     .filter(filter)
+                    .into_tuple()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(people)
+    }
+
+    /// The IDs, usernames, names and roles of those in `ids` who are active members of the space.
+    pub async fn active_space_viewers(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, String, String, String)>, DbErr> {
+        use space_person::Column as Person;
+
+        let base = active_people(tenant_id, space_id)
+            .filter(Person::TenantId.eq(tenant_id))
+            .columns([Person::Id, Person::Username, Person::Name])
+            .column(Column::Role);
+        let mut people = Vec::new();
+        for batch in ids.chunks(500) {
+            people.extend(
+                base.clone()
+                    .filter(Column::AccountId.is_in(batch.iter().copied()))
                     .into_tuple()
                     .all(self.connection)
                     .await?,
@@ -829,7 +900,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         let mut query = active_roster_base(tenant);
         query
             .column((Entity, Column::SpaceId))
-            .column((Entity, Column::OwnRole))
+            .column((Entity, Column::Role))
             .expr_as(
                 CaseStatement::new()
                     .case(
@@ -841,7 +912,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             )
             .expr_as(Expr::col((Entity, Column::Id)).count(), Roster::Total)
             .and_where(Expr::col((Entity, Column::SpaceId)).is_in(spaces.iter().copied()))
-            .group_by_columns([(Entity, Column::SpaceId), (Entity, Column::OwnRole)])
+            .group_by_columns([(Entity, Column::SpaceId), (Entity, Column::Role)])
             .group_by_col(Roster::Kind);
         let rows = SpaceMemberCountRow::find_by_statement(
             self.connection.get_database_backend().build(&query),
@@ -854,7 +925,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             let entry = counts.entry(row.space_id).or_default();
             if row.kind == "human" {
                 entry.people += total;
-                match row.own_role.as_str() {
+                match row.role.as_str() {
                     "owner" => entry.by_role.owner += total,
                     "admin" => entry.by_role.admin += total,
                     "contributor" => entry.by_role.contributor += total,
@@ -866,6 +937,65 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             }
         }
         Ok(counts)
+    }
+
+    /// The first four active people of each space, by own role, name and person ID.
+    pub async fn space_member_previews(
+        &self,
+        tenant: &str,
+        spaces: &[Uuid],
+    ) -> Result<HashMap<Uuid, Vec<SpaceMemberPreview>>, DbErr> {
+        if spaces.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let backend = self.connection.get_database_backend();
+        let position = Alias::new("position");
+        let mut ranked = active_roster_base(tenant);
+        ranked
+            .column((Entity, Column::SpaceId))
+            .expr_as(
+                Expr::col((SpacePerson::Table, SpacePerson::Id)),
+                Alias::new("person_id"),
+            )
+            .column((SpacePerson::Table, SpacePerson::Name))
+            .expr_window_as(
+                Func::cust(Alias::new("row_number")),
+                WindowStatement::partition_by((Entity, Column::SpaceId))
+                    .order_by_expr(own_role_rank(), Order::Asc)
+                    .order_by_expr(
+                        collated(backend, Expr::col((SpacePerson::Table, SpacePerson::Name))),
+                        Order::Asc,
+                    )
+                    .order_by((SpacePerson::Table, SpacePerson::Id), Order::Asc)
+                    .take(),
+                position.clone(),
+            )
+            .and_where(Expr::col((Entity, Column::SpaceId)).is_in(spaces.iter().copied()))
+            .and_where(Expr::col((Entity, Column::AgentId)).is_null());
+        let mut query = Query::select();
+        query
+            .columns([
+                Alias::new("space_id"),
+                Alias::new("person_id"),
+                Alias::new("name"),
+            ])
+            .from_subquery(ranked, Alias::new("ranked"))
+            .and_where(Expr::col(position.clone()).lte(4))
+            .order_by(Alias::new("space_id"), Order::Asc)
+            .order_by(position, Order::Asc);
+        let rows = SpaceMemberPreviewRow::find_by_statement(backend.build(&query))
+            .all(self.connection)
+            .await?;
+        let mut previews = HashMap::<Uuid, Vec<SpaceMemberPreview>>::new();
+        for row in rows {
+            previews.entry(row.space_id).or_default().push(
+                SpaceMemberPreview::builder()
+                    .id(row.person_id.to_string())
+                    .name(row.name)
+                    .build(),
+            );
+        }
+        Ok(previews)
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
@@ -1035,7 +1165,7 @@ fn grouped_match(backend: DbBackend, roster: &GroupedRosterQuery<'_>) -> Conditi
         person = person.add(Expr::col((Entity, Column::State)).eq("removed"));
     }
     if let Some(role) = filters.role {
-        person = person.add(Expr::col((Entity, Column::OwnRole)).eq(role.as_str()));
+        person = person.add(capped_role_condition(role));
     }
     let agents = agent_match_query(backend, roster, names);
     let matches = match filters.kind {
@@ -1081,6 +1211,35 @@ fn agent_match_query(
         });
     }
     agents
+}
+
+// A former member's `role` column keeps its value from when they left, so the cap is applied here.
+fn capped_role_condition(role: SpaceRole) -> Condition {
+    let own_role = Expr::col((Entity, Column::OwnRole));
+    let cap = Expr::col((SpacePerson::Table, SpacePerson::SpaceRoleCap));
+    let (below, above): (Vec<_>, Vec<_>) = [
+        SpaceRole::Owner,
+        SpaceRole::Admin,
+        SpaceRole::Contributor,
+        SpaceRole::Viewer,
+    ]
+    .into_iter()
+    .filter(|other| *other != role)
+    .partition(|other| other.rank() < role.rank());
+    Cond::any()
+        .add(
+            Cond::all().add(own_role.clone().eq(role.as_str())).add(
+                Cond::any().add(cap.clone().is_null()).add(
+                    cap.clone()
+                        .is_not_in(below.into_iter().map(SpaceRole::as_str)),
+                ),
+            ),
+        )
+        .add(
+            Cond::all()
+                .add(cap.eq(role.as_str()))
+                .add(own_role.is_in(above.into_iter().map(SpaceRole::as_str))),
+        )
 }
 
 fn agent_role_condition(role: SpaceRole) -> Condition {
@@ -1132,6 +1291,16 @@ fn agent_states(table_former: bool, table: impl IntoIden) -> Condition {
 #[derive(DeriveIden)]
 enum RosterAgents {
     Table,
+}
+
+fn own_role_rank() -> Expr {
+    let own_role = Expr::col((Entity, Column::OwnRole));
+    CaseStatement::new()
+        .case(own_role.clone().eq(SpaceRole::Owner.as_str()), 0)
+        .case(own_role.clone().eq(SpaceRole::Admin.as_str()), 1)
+        .case(own_role.eq(SpaceRole::Contributor.as_str()), 2)
+        .finally(3)
+        .into()
 }
 
 fn active_roster_base(tenant: &str) -> SelectStatement {
@@ -1196,4 +1365,16 @@ pub(crate) fn readable_spaces_subquery(person_id: &str, agent_id: Option<Uuid>) 
         query.filter(Column::AgentId.is_null())
     };
     query.into_query()
+}
+
+/// A space's active, unremoved people, joined to their member rows, with no column selected yet.
+fn active_people(tenant_id: Uuid, space_id: Uuid) -> Select<Entity> {
+    Entity::find()
+        .join(JoinType::InnerJoin, Relation::SpacePerson.def())
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::SpaceId.eq(space_id))
+        .filter(Column::AgentId.is_null())
+        .filter(Column::State.eq("active"))
+        .filter(space_person::Column::RemovedAt.is_null())
+        .select_only()
 }

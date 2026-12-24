@@ -4,7 +4,7 @@ use utoipa::openapi::OpenApi as Document;
 
 use super::{
     accounts, agents, authorization, bot_checks, cli_steps, device_sign_in, people, person_sign_in,
-    sessions, setup_links, username, users,
+    sessions, setup_links, sign_in_attempts, username, users,
 };
 use crate::me::{self, namespaces};
 
@@ -36,11 +36,13 @@ use crate::me::{self, namespaces};
         accounts::create,
         bot_checks::verify,
         sessions::refresh,
+        sign_in_attempts::record,
         setup_links::read,
         setup_links::create_confirm_link,
         username::accept,
         person_sign_in::log_out,
         me::read,
+        me::password::change,
         me::profile::change,
         me::identities::list,
         me::identities::add,

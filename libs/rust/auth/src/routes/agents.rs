@@ -17,12 +17,12 @@ use lorebay_core::{
     PageOptions, SessionRule, SpaceError, decode_task_id,
     resolve_caller_namespace as read_namespace,
 };
+use lorebay_http::WriteOutcome;
 use lorebay_http::{
     ApiTime, DEFAULT_BODY_LIMIT, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall,
     malformed, payload_too_large, server_internal,
 };
 use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
-use lorebay_http::{WriteOutcome, WriteResult};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use lorebay_types::Secret;
 use sea_orm::TransactionTrait;
@@ -36,7 +36,7 @@ use crate::AuthState;
 use crate::caller::bearer;
 use crate::domain::access::AgentCaller;
 use crate::domain::agents::{
-    self, Agent, AgentConnection, AgentDetail, AgentError, AgentListOptions, AgentListPage,
+    self, AgentConnection, AgentDetail, AgentError, AgentListOptions, AgentListPage,
     AgentPromptKind, AgentPromptResponse, AgentSort, AgentStatus,
 };
 use crate::domain::caller::VerifiedCaller;
@@ -108,7 +108,7 @@ pub(crate) struct OkAgentWaitingResponse {
 #[derive(Clone, Debug, Serialize)]
 #[serde(untagged)]
 pub(crate) enum OkAgentResponse {
-    Done(WriteResult<AdmissionResponse>),
+    Done(Box<DecidedAgentResponse>),
     Waiting(OkAgentWaitingResponse),
 }
 
@@ -122,9 +122,9 @@ pub(crate) struct AgentDeclineRequest {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct DeclinedAgentResponse {
+pub(crate) struct DecidedAgentResponse {
     outcome: WriteOutcome,
-    agent: Agent,
+    agent: AgentDetail,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -191,6 +191,8 @@ pub(crate) struct JoinResponse {
     join: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<NamedAgentResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    namespace: Option<SessionNamespaceResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sponsor: Option<NamedAgentResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -260,6 +262,11 @@ pub(crate) struct AgentControlResponse {
     agents: Vec<NamedAgentResponse>,
     connections: Vec<String>,
     effects: Option<AgentEffectsResponse>,
+}
+
+enum OkDecision {
+    Done(String),
+    Waiting(OkAgentWaitingResponse),
 }
 
 impl From<AgentDepartureKey> for AgentEffectKeyResponse {
@@ -347,6 +354,8 @@ pub struct NamedStartResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     notice: Option<String>,
     agent: NamedAgentResponse,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    namespace: Option<SessionNamespaceResponse>,
     sponsor: NamedAgentResponse,
     binding: SessionBindingResponse,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -457,6 +466,18 @@ pub(crate) struct SessionStartTaskResponse {
     last_activity_at: ApiTime,
     #[schema(required = true)]
     latest_checkpoint: Option<SessionStartLatestCheckpointResponse>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionNamespaceResponse {
+    id: String,
+    slug: String,
+    name: String,
+    kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    person_name: Option<String>,
+    shown_name: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -758,7 +779,7 @@ fn single_value_problem(field: &str) -> ProblemResponse {
     path = "/v1/namespaces/{namespace}/agents",
     operation_id = "list_agents",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         PageQuery,
         ListAgentsQuery,
     ),
@@ -826,12 +847,12 @@ pub(crate) struct AgentControlRequest {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DisconnectedAgentResponse {
     outcome: String,
-    agent: Agent,
+    agent: AgentDetail,
     connections: Vec<String>,
     effects: Option<AgentEffectsResponse>,
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/disconnect",operation_id="disconnect_agent",params(("namespace"=String,Path),("agent"=String,Path)),request_body=AgentControlRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=DisconnectedAgentResponse)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/disconnect",operation_id="disconnect_agent",params(("namespace"=String,Path,description="The namespace's slug or ID"),("agent"=String,Path)),request_body=AgentControlRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=DisconnectedAgentResponse)))]
 pub(crate) async fn disconnect(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -840,8 +861,21 @@ pub(crate) async fn disconnect(
     Json(input): Json<AgentControlRequest>,
 ) -> Result<Json<DisconnectedAgentResponse>, AuthProblem> {
     let Path(path) = path.map_err(|_| not_found_problem())?;
-    read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
+    let namespace =
+        read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
     caller.person()?;
+    let can_manage = namespace
+        .permissions
+        .iter()
+        .any(|permission| permission == "manage_agents");
+    let agent_id = agents::find_agent_id(
+        &state,
+        &caller,
+        (&path.agent, input.sponsor.as_deref()),
+        (can_manage, &namespace.name),
+    )
+    .await
+    .map_err(agent_problem)?;
     let keyed = agent_write_key(
         &state,
         &caller,
@@ -853,7 +887,7 @@ pub(crate) async fn disconnect(
                 Uuid::parse_str(&caller.library_caller().tenant_id).map_err(anyhow::Error::from)?,
             )
             .object_ids(if key.is_some() {
-                vec![Uuid::parse_str(&path.agent).map_err(|_| not_found_problem())?]
+                vec![Uuid::parse_str(&agent_id).map_err(|_| not_found_problem())?]
             } else {
                 Vec::new()
             })
@@ -863,13 +897,13 @@ pub(crate) async fn disconnect(
     let result = named_agents::disconnect_agent_keyed(
         &state,
         &caller,
-        &path.agent,
+        &agent_id,
         (input.confirm, input.sponsor.as_deref()),
         keyed.as_ref(),
     )
     .await
     .map_err(named_problem)?;
-    let agent = agents::read_agent(&state, &caller, &path.agent, input.sponsor.is_some())
+    let agent = agents::read_written_agent(&state, &caller, &agent_id)
         .await
         .map_err(agent_problem)?;
     let result = readable_control(&state, &caller, result).await?;
@@ -886,7 +920,7 @@ pub(crate) async fn disconnect(
     post,
     path = "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",
     operation_id = "disconnect_sign_in",
-    params(("namespace" = String, Path), ("sign_in" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("sign_in" = String, Path)),
     request_body = ControlRequest,
     responses(
         (status = 200, body = AgentControlResponse),
@@ -969,7 +1003,7 @@ enum JoinedSpace {
 
 #[utoipa::path(
     post, path = "/v1/namespaces/{namespace}/spaces/{space}/join", operation_id = "join_space",
-    params(("namespace" = String, Path), ("space" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)),
     request_body = JoinBody,
     responses(
         (status = 200, body = JoinedSpace),
@@ -1084,11 +1118,11 @@ fn no_store_header() -> [(header::HeaderName, &'static str); 1] {
     post,
     path = "/v1/namespaces/{namespace}/agents/{agent}/ok",
     operation_id = "ok_agent",
-    params(("namespace" = String, Path), ("agent" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("agent" = String, Path)),
     request_body = JoinDecision,
     responses(
         (status = 503, description = "idempotency.in_progress", body = ProblemDocument, headers(("Retry-After" = u64, description = "Seconds before retrying"))),
-        (status = 200, body = WriteResult<AdmissionResponse>),
+        (status = 200, body = DecidedAgentResponse),
         (status = 202, body = OkAgentWaitingResponse),
         (status = 403, description = "caller.person_only or access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1113,20 +1147,36 @@ pub(crate) async fn approve(
         input.space.as_deref(),
     )
     .await;
-    match pending {
-        Ok(pending) => Box::pin(ok_pending(&state, &caller, pending, (input, key))).await,
-        Err(error) => Box::pin(ok_recorded(&state, &caller, (&path, &input), (key, error))).await,
-    }
+    let decision = match pending {
+        Ok(pending) => Box::pin(ok_pending(&state, &caller, pending, (input, key))).await?,
+        Err(error) => OkDecision::Done(
+            Box::pin(ok_recorded(&state, &caller, (&path, &input), (key, error))).await?,
+        ),
+    };
+    let agent_id = match decision {
+        OkDecision::Done(agent_id) => agent_id,
+        OkDecision::Waiting(waiting) => {
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(OkAgentResponse::Waiting(waiting)),
+            ));
+        }
+    };
+    let response = decided_agent(&state, &caller, &agent_id).await?;
+    Ok((
+        StatusCode::OK,
+        Json(OkAgentResponse::Done(Box::new(response))),
+    ))
 }
 
 #[utoipa::path(
     post,
     path = "/v1/namespaces/{namespace}/agents/{agent}/decline",
     operation_id = "decline_agent",
-    params(("namespace" = String, Path), ("agent" = String, Path)),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("agent" = String, Path)),
     request_body = AgentDeclineRequest,
     responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),
-        (status = 200, body = DeclinedAgentResponse),
+        (status = 200, body = DecidedAgentResponse),
         (status = 403, description = "caller.person_only or access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "agent.not_waiting; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1139,7 +1189,7 @@ pub(crate) async fn decline(
     Path(path): Path<AgentPath>,
     key: Option<IdempotencyKey>,
     Json(input): Json<AgentDeclineRequest>,
-) -> Result<Json<DeclinedAgentResponse>, AuthProblem> {
+) -> Result<Json<DecidedAgentResponse>, AuthProblem> {
     caller.person()?;
     let library = caller.library_caller();
     read_namespace(&state.library, &library, &path.namespace).await?;
@@ -1154,13 +1204,21 @@ pub(crate) async fn decline(
         Ok(pending) => decline_pending(&state, &caller, pending, (input, key)).await?,
         Err(error) => decline_recorded(&state, &caller, (&path, &input), (key, error)).await?,
     };
-    let agent = agents::read_decided_agent(&state, &caller, &agent_id)
+    Ok(Json(decided_agent(&state, &caller, &agent_id).await?))
+}
+
+async fn decided_agent(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    agent_id: &str,
+) -> Result<DecidedAgentResponse, AuthProblem> {
+    let agent = agents::read_written_agent(state, caller, agent_id)
         .await
         .map_err(agent_problem)?;
-    Ok(Json(DeclinedAgentResponse {
+    Ok(DecidedAgentResponse {
         outcome: WriteOutcome::Done,
         agent,
-    }))
+    })
 }
 
 impl From<SpaceError> for AuthProblem {
@@ -1285,7 +1343,7 @@ pub(crate) struct SessionQuery {
     path="/v1/namespaces/{namespace}/session-start",
     operation_id="get_session_start",
     params(
-        ("namespace"=String,Path),
+        ("namespace"=String,Path,description="The namespace's slug or ID"),
         ("agent_id"=Option<String>,Query),
         ("check"=Option<bool>,Query),
         ("session_id"=Option<String>,Query),
@@ -1361,7 +1419,7 @@ pub(crate) struct ArrivalsQuery {
     path="/v1/namespaces/{namespace}/agents/{agent}/arrivals",
     operation_id="list_arrivals",
     params(
-        ("namespace"=String,Path),
+        ("namespace"=String,Path,description="The namespace's slug or ID"),
         ("agent"=String,Path),
         ArrivalsQuery,
     ),
@@ -1398,7 +1456,7 @@ pub(crate) async fn agent_arrivals(
     path="/v1/namespaces/{namespace}/agents/{agent}/session-start",
     operation_id="get_agent_session_start",
     params(
-        ("namespace"=String,Path),
+        ("namespace"=String,Path,description="The namespace's slug or ID"),
         ("agent"=String,Path),
         ("session_id"=Option<String>,Query),
         ("space"=Option<String>,Query)
@@ -1463,7 +1521,7 @@ pub(crate) struct GetAgentQuery {
     path = "/v1/namespaces/{namespace}/agents/{agent}",
     operation_id = "get_agent",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("agent" = String, Path, description = "The agent's ID or name"),
         GetAgentQuery,
     ),
@@ -1514,7 +1572,7 @@ pub(crate) async fn read(
     path = "/v1/namespaces/{namespace}/agents/{agent}/prompt",
     operation_id = "get_agent_prompt",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("agent" = String, Path, description = "The agent's ID or name"),
         ("kind" = inline(AgentPromptKind), Query, description = "Prompt kind (`stop`, `follow_up`, `retry`, or `rename`)."),
         ("task" = Option<String>, Query, description = "Failed task ID or key; required when `kind` is `retry` and ignored otherwise."),
@@ -1550,7 +1608,7 @@ pub(crate) async fn prompt(
     Ok(Json(response))
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/sign-ins",operation_id="list_sign_ins",params(("namespace"=String,Path),PageQuery),responses((status=200,body=Page<agents::AgentSignIn>)))]
+#[utoipa::path(get,path="/v1/namespaces/{namespace}/sign-ins",operation_id="list_sign_ins",params(("namespace"=String,Path,description="The namespace's slug or ID"),PageQuery),responses((status=200,body=Page<agents::AgentSignIn>)))]
 pub(crate) async fn list_sign_ins(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -1574,7 +1632,7 @@ pub(crate) async fn list_sign_ins(
     path = "/v1/namespaces/{namespace}/agents/{agent}/sign-ins",
     operation_id = "list_agent_sign_ins",
     params(
-        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("agent" = String, Path, description = "The agent's ID or name"),
         PageQuery,
         GetAgentQuery,
@@ -1623,7 +1681,7 @@ pub(crate) async fn list_agent_sign_ins(
     ))
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/sign-ins/{sign_in}",operation_id="get_agent_sign_in",params(("namespace"=String,Path),("sign_in"=String,Path)),responses((status=200,body=agents::AgentSignIn)))]
+#[utoipa::path(get,path="/v1/namespaces/{namespace}/sign-ins/{sign_in}",operation_id="get_agent_sign_in",params(("namespace"=String,Path,description="The namespace's slug or ID"),("sign_in"=String,Path)),responses((status=200,body=agents::AgentSignIn)))]
 pub(crate) async fn read_sign_in(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -1649,7 +1707,7 @@ pub(crate) async fn read_sign_in(
     post,
     path = "/v1/namespaces/{namespace}/sign-ins/current/renewal-token",
     operation_id = "mint_renewal_token",
-    params(("namespace" = String, Path, description = "The namespace's slug")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")),
     request_body = Option<RenewalTokenRequest>,
     responses(
         (status = 200, body = RenewalTokenResponse, headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))),
@@ -1701,7 +1759,7 @@ pub(crate) async fn mint_renewal_token(
     post,
     path = "/v1/namespaces/{namespace}/sign-ins/current/claim-renewals",
     operation_id = "renew_claim",
-    params(("namespace" = String, Path, description = "The namespace's slug")),
+    params(("namespace" = String, Path, description = "The namespace's slug or ID")),
     request_body = ClaimRenewalRequest,
     responses(
         (status = 200, body = ClaimRenewalResponse),
@@ -1884,26 +1942,25 @@ async fn ok_pending(
     caller: &VerifiedCaller,
     pending: lorebay_core::PendingAgentJoin,
     (input, key): (JoinDecision, Option<IdempotencyKey>),
-) -> Result<(StatusCode, Json<OkAgentResponse>), AuthProblem> {
+) -> Result<OkDecision, AuthProblem> {
     let library = caller.library_caller();
     if caller.web_session(&state.bases.web).is_err() {
         let handoff = lorebay_core::read_pending_join_handoff(&state.library, &library, &pending)
             .await
             .map_err(|error| named_problem(error.into()))?;
-        return Ok((
-            StatusCode::ACCEPTED,
-            Json(OkAgentResponse::Waiting(OkAgentWaitingResponse {
-                outcome: WriteOutcome::Waiting,
-                waiting_on: handoff.waiting_on,
-                destination: handoff.destination,
-                request_id: pending.request,
-                key: handoff.key,
-                space: handoff.space,
-                agent: pending.agent.name,
-            })),
-        ));
+        return Ok(OkDecision::Waiting(OkAgentWaitingResponse {
+            outcome: WriteOutcome::Waiting,
+            waiting_on: handoff.waiting_on,
+            destination: handoff.destination,
+            request_id: pending.request,
+            key: handoff.key,
+            space: handoff.space,
+            agent: pending.agent.name,
+        }));
     }
-    Box::pin(commit_ok_pending(state, caller, pending, (input, key))).await
+    Box::pin(commit_ok_pending(state, caller, pending, (input, key)))
+        .await
+        .map(OkDecision::Done)
 }
 
 async fn commit_ok_pending(
@@ -1911,7 +1968,7 @@ async fn commit_ok_pending(
     caller: &VerifiedCaller,
     pending: lorebay_core::PendingAgentJoin,
     (input, key): (JoinDecision, Option<IdempotencyKey>),
-) -> Result<(StatusCode, Json<OkAgentResponse>), AuthProblem> {
+) -> Result<String, AuthProblem> {
     let library = caller.library_caller();
     let keyed = decision_key(
         state,
@@ -1929,7 +1986,7 @@ async fn commit_ok_pending(
         operation: WriteOperation::OkAgent,
         target: CallTarget::Object(lorebay_core::TargetKind::Request, &pending.request),
     };
-    let admission = match write_once(&state.library, call, async |write| {
+    match write_once(&state.library, call, async |write| {
         let admission = Box::pin(lorebay_core::decide_agent_join_in(
             write,
             &library,
@@ -1949,17 +2006,13 @@ async fn commit_ok_pending(
             ],
             erasure_entry_id: None,
         };
-        Ok::<_, AuthProblem>((admission, outcome))
+        Ok::<_, AuthProblem>((admission.agent_id, outcome))
     })
     .await?
     {
-        Written::First(admission) => admission,
-        Written::Repeated(outcome) => replay_ok_outcome(state, &library, &outcome).await?,
-    };
-    Ok((
-        StatusCode::OK,
-        Json(OkAgentResponse::Done(WriteResult::done(admission.into()))),
-    ))
+        Written::First(agent_id) => Ok(agent_id),
+        Written::Repeated(outcome) => replay_ok_outcome(state, &library, &outcome).await,
+    }
 }
 
 async fn ok_recorded(
@@ -1967,7 +2020,7 @@ async fn ok_recorded(
     caller: &VerifiedCaller,
     (path, input): (&AgentPath, &JoinDecision),
     (key, first_err): (Option<IdempotencyKey>, AgentMembershipError),
-) -> Result<(StatusCode, Json<OkAgentResponse>), AuthProblem> {
+) -> Result<String, AuthProblem> {
     let library = caller.library_caller();
     let may_check_active = matches!(
         first_err,
@@ -1988,13 +2041,10 @@ async fn ok_recorded(
         return Err(named_problem(first_err.into()));
     };
     if let Some(key) = key
-        && let Some(admission) =
+        && let Some(agent_id) =
             ok_replay(state, caller, &target, (key, input.space.is_some())).await?
     {
-        return Ok((
-            StatusCode::OK,
-            Json(OkAgentResponse::Done(WriteResult::done(admission.into()))),
-        ));
+        return Ok(agent_id);
     }
     if may_check_active {
         let admission = read_join_admission(
@@ -2005,10 +2055,7 @@ async fn ok_recorded(
         )
         .await?;
         if admission.state == "active" {
-            return Ok((
-                StatusCode::OK,
-                Json(OkAgentResponse::Done(WriteResult::done(admission.into()))),
-            ));
+            return Ok(admission.agent_id);
         }
     }
     Err(named_problem(first_err.into()))
@@ -2019,7 +2066,7 @@ async fn ok_replay(
     caller: &VerifiedCaller,
     target: &lorebay_core::AgentJoinReplayTarget,
     (key, scoped): (IdempotencyKey, bool),
-) -> Result<Option<lorebay_core::AgentAdmission>, AuthProblem> {
+) -> Result<Option<String>, AuthProblem> {
     let library = caller.library_caller();
     let keyed = decision_key(
         state,
@@ -2035,15 +2082,14 @@ async fn ok_replay(
     let Some(outcome) = find_outcome(state.database.connection(), &keyed).await? else {
         return Ok(None);
     };
-    let admission = replay_ok_outcome(state, &library, &outcome).await?;
-    Ok(Some(admission))
+    Ok(Some(replay_ok_outcome(state, &library, &outcome).await?))
 }
 
 async fn replay_ok_outcome(
     state: &AuthState,
     library: &lorebay_core::Caller,
     outcome: &RecordedOutcome,
-) -> Result<lorebay_core::AgentAdmission, AuthProblem> {
+) -> Result<String, AuthProblem> {
     authorize_decision_replay(
         state,
         library,
@@ -2051,13 +2097,7 @@ async fn replay_ok_outcome(
         outcome.result_ids[2],
     )
     .await?;
-    read_join_admission(
-        state,
-        &library.tenant_id,
-        &outcome.result_ids[0].to_string(),
-        &outcome.result_ids[1].to_string(),
-    )
-    .await
+    Ok(outcome.result_ids[0].to_string())
 }
 
 async fn decline_pending(

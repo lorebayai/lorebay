@@ -8,6 +8,7 @@ import type {
 import { noticeDate } from "../../tables/notice-change";
 import {
   roles,
+  withinCap,
   type AddPersonCandidate,
   type RoleChoice,
   type RosterAgent,
@@ -213,6 +214,44 @@ function mayRemoveMember(
   return readerRole === "admin" && targetRole !== "owner";
 }
 
+// A role above a Host's cap would have no effect, and a single role left reads as plain text.
+function choicesUnderCap(
+  choices: readonly RoleChoice[] | undefined,
+  cap: SpaceMemberRole | undefined,
+): readonly RoleChoice[] | undefined {
+  if (!choices || !cap) return choices;
+  const allowed = choices.filter(({ role }) => withinCap(role, viewRole(cap)));
+  return allowed.length > 1 ? allowed : undefined;
+}
+
+function capReason(
+  item: SpaceMemberGroup,
+  organization: string,
+): string | undefined {
+  const cap = item.space_role_cap;
+  if (cap?.role !== authorizedRole(item)) return undefined;
+  const first = item.person.name.split(" ")[0] ?? item.person.name;
+  return cap.role === "viewer"
+    ? `${first} is read-only in ${organization}, so Viewer is the only role available.`
+    : `set by ${cap.set_by}`;
+}
+
+function pickerRoles(
+  item: SpaceMemberGroup,
+  choices: readonly RoleChoice[] | undefined,
+) {
+  const cap = item.space_role_cap;
+  const roleChoices = choicesUnderCap(choices, cap?.role);
+  return {
+    roleChoices,
+    ...(cap && roleChoices
+      ? {
+          capNote: `${viewRole(cap.role)} is the highest role available, set by ${cap.set_by}.`,
+        }
+      : {}),
+  };
+}
+
 function authorizedRole(item: SpaceMemberGroup): SpaceMemberRole {
   const cap = item.space_role_cap?.role;
   if (
@@ -225,10 +264,12 @@ function authorizedRole(item: SpaceMemberGroup): SpaceMemberRole {
 }
 
 function projectAgent(
+  locale: string,
   entry: SpaceMemberAgent,
   sponsorRole: SpaceMemberRole,
   timeZone: string,
   clock: number,
+  mayChangeRole = false,
 ): RosterAgent {
   const effectiveRole: SpaceMemberRole =
     sponsorRole === "viewer" ? "viewer" : entry.role;
@@ -252,12 +293,19 @@ function projectAgent(
   return {
     id: entry.agent.id,
     name: entry.agent.name,
+    harness: entry.agent.vendor?.name,
     role,
     status,
     ...(tone ? { tone } : {}),
     reason: "",
-    ...(joinedIso ? { joined: noticeDate(joinedIso, timeZone, clock) } : {}),
-    ...(leftIso ? { left: noticeDate(leftIso, timeZone, clock) } : {}),
+    // An agent holds Contributor or Viewer, never above its sponsor.
+    ...(mayChangeRole && entry.state !== "pending" && sponsorRole !== "viewer"
+      ? { roleChoices: [{ role: "Contributor" }, { role: "Viewer" }] as const }
+      : {}),
+    ...(joinedIso
+      ? { joined: noticeDate(locale, joinedIso, timeZone, clock) }
+      : {}),
+    ...(leftIso ? { left: noticeDate(locale, leftIso, timeZone, clock) } : {}),
   };
 }
 
@@ -267,11 +315,14 @@ export function rosterRows(
   options: {
     reader?: string;
     role?: SpaceMemberRole | null;
+    organization: string;
+    locale: string;
     timeZone: string;
     clock: number;
   },
 ): RosterPerson[] {
-  const { reader, role, timeZone, clock } = options;
+  const { reader, role, organization, locale, timeZone, clock } = options;
+  const mayChangeAgents = role === "owner" || role === "admin";
 
   // The `former: true` query also returns active people who have removed agents without `item.former`.
   const formerAgentsBySponsor = new Map<string, RosterAgent[]>();
@@ -281,7 +332,7 @@ export function rosterRows(
       if (item.agents.length > 0) {
         const list = formerAgentsBySponsor.get(item.person.id) ?? [];
         for (const agent of item.agents) {
-          list.push(projectAgent(agent, sponsorRole, timeZone, clock));
+          list.push(projectAgent(locale, agent, sponsorRole, timeZone, clock));
         }
         formerAgentsBySponsor.set(item.person.id, list);
       }
@@ -292,11 +343,11 @@ export function rosterRows(
         id: item.person.id,
         username: item.person.username,
         name: item.person.name,
-        role: viewRole(item.role),
-        joined: noticeDate(item.former.joined_at, timeZone, clock),
-        left: noticeDate(item.former.left_at, timeZone, clock),
+        role: viewRole(sponsorRole),
+        joined: noticeDate(locale, item.former.joined_at, timeZone, clock),
+        left: noticeDate(locale, item.former.left_at, timeZone, clock),
         agents: item.agents.map((agent) =>
-          projectAgent(agent, sponsorRole, timeZone, clock),
+          projectAgent(locale, agent, sponsorRole, timeZone, clock),
         ),
         mayRemove: false,
       },
@@ -307,20 +358,29 @@ export function rosterRows(
     const samePerson = reader !== undefined && item.person.id === reader;
     const formerAgents = formerAgentsBySponsor.get(item.person.id);
     const sponsorRole = authorizedRole(item);
+    const reason = capReason(item, organization);
     return {
       id: item.person.id,
       username: item.person.username,
       name: item.person.name,
-      role: viewRole(item.role),
-      joined: noticeDate(item.joined_at, timeZone, clock),
+      role: viewRole(sponsorRole),
+      ...(reason ? { capReason: reason } : {}),
+      joined: noticeDate(locale, item.joined_at, timeZone, clock),
       agents: item.agents.map((agent) =>
-        projectAgent(agent, sponsorRole, timeZone, clock),
+        projectAgent(
+          locale,
+          agent,
+          sponsorRole,
+          timeZone,
+          clock,
+          mayChangeAgents,
+        ),
       ),
       ...(formerAgents?.length ? { formerAgents } : {}),
-      roleChoices: roleChoicesFor(role, item.role, {
-        samePerson,
-        former: false,
-      }),
+      ...pickerRoles(
+        item,
+        roleChoicesFor(role, item.role, { samePerson, former: false }),
+      ),
       mayRemove: mayRemoveMember(role, item.role, {
         samePerson,
         former: false,
@@ -334,10 +394,11 @@ export function rosterRows(
 export function candidates(people: readonly Person[]): AddPersonCandidate[] {
   return people
     .filter((person) => person.removed_at === null)
-    .map((person) => ({
-      id: person.id,
-      name: person.name,
-      email: person.username,
+    .map(({ id, name, username, space_role_cap: cap }) => ({
+      id,
+      name,
+      email: username,
+      ...(cap ? { cap: { role: viewRole(cap.role), setBy: cap.set_by } } : {}),
     }));
 }
 
@@ -353,17 +414,17 @@ function agentEffects(item: {
   const effects: { label: string }[] = [];
   if (item.tasks_canceled > 0) {
     effects.push({
-      label: `${pluralCount(item.tasks_canceled, "task", "tasks")} canceled`,
+      label: `${pluralCount(item.tasks_canceled, "task", "tasks")} will be canceled`,
     });
   }
   if (item.planned_tasks_returned > 0) {
     effects.push({
-      label: `${pluralCount(item.planned_tasks_returned, "planned task", "planned tasks")} returned to Planned`,
+      label: `${pluralCount(item.planned_tasks_returned, "planned task", "planned tasks")} will be free for others to take`,
     });
   }
   if (item.requests_withdrawn > 0) {
     effects.push({
-      label: `${pluralCount(item.requests_withdrawn, "request", "requests")} withdrawn`,
+      label: `${pluralCount(item.requests_withdrawn, "request", "requests")} will be withdrawn`,
     });
   }
   return effects;
@@ -394,10 +455,9 @@ export function buildRemovalData(
         "open request",
         "open requests",
       );
-      const verb = group.count === 1 ? "passes" : "pass";
       return {
         id: `requests:${group.recipient.id}`,
-        label: `${countWord} ${verb} to ${group.recipient.name}`,
+        label: `${countWord} will pass to ${group.recipient.name}`,
         defaultName: group.recipient.name,
       };
     });
@@ -448,11 +508,10 @@ export function buildViewerRemovalData(
             "open request",
             "open requests",
           );
-          const verb = preview.passingRequests === 1 ? "passes" : "pass";
           return [
             {
               id: "requests",
-              label: `${countWord} ${verb} to ${targetName}`,
+              label: `${countWord} will pass to ${targetName}`,
             },
           ];
         })()
@@ -476,16 +535,19 @@ export function memberActionRefusal(
     action: "remove" | "changeRole" | "add";
     targetName?: string;
     spaceName: string;
+    agent?: boolean;
   },
 ): string {
   if (code === "access.role_not_allowed") {
+    if (detail && detail !== genericRoleRefusal) return detail;
+    const target = context.targetName ?? "this person";
     if (context.action === "remove") {
-      return `Your role doesn’t allow removing ${context.targetName ?? "this person"} from ${context.spaceName}. Ask a space Owner to do it.`;
+      return `Your role doesn’t allow removing ${target} from ${context.spaceName}. Ask a space Owner to do it.`;
     }
     if (context.action === "changeRole") {
-      return `Your role doesn’t allow changing ${context.targetName ?? "this person"}’s role in ${context.spaceName}. Ask a space Owner to do it.`;
+      const asked = context.agent ? "Owner or Admin" : "Owner";
+      return `Your role doesn’t allow changing ${target}’s role in ${context.spaceName}. Ask a space ${asked} to do it.`;
     }
-    if (detail && detail !== genericRoleRefusal) return detail;
     return `Your role doesn’t allow adding ${context.targetName ?? "people"} to ${context.spaceName}. Ask a space Owner or Admin to do it.`;
   }
   if (code === "space.last_owner") {

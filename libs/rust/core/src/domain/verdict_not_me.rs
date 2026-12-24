@@ -15,7 +15,7 @@ use crate::entity::{
     space_task_result as result, space_task_verdict as verdict,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
-use crate::{Caller, Write};
+use crate::{Caller, Write, WriteOperation};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RequestAfter {
@@ -39,7 +39,8 @@ pub(super) async fn not_me_verdict(
     target: super::PersonRequestTarget<'_>,
     (recorded, step, input): (&relay::Model, NotMeStep, NotMeRequestInput),
 ) -> Result<DecidedRequest, PersonRequestError> {
-    let (row, _) = lock_decision_target(write, caller, target).await?;
+    let (row, _) =
+        lock_decision_target(write, caller, target, WriteOperation::NotMeRequest).await?;
     let relay = locked_relay(write, caller, row.id, recorded).await?;
     if step != NotMeStep::Void {
         let field = if step == NotMeStep::Hold {

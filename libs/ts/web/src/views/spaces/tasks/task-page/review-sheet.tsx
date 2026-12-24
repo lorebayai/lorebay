@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Icon } from "@lorebay/ui/icon";
@@ -32,6 +33,7 @@ import {
 import type { DecisionDetails } from "../../requests/request";
 import type { ResultVerdict } from "../../requests/waiting-on-you/result-verdict";
 import { Pips } from "./frame";
+import { acceptWords } from "./model";
 import { TestedContent } from "./tested-popover";
 import { isOtherTaskKey } from "./task-verdict-reason";
 import { checkedWords, type TaskView } from "./use-task";
@@ -97,6 +99,7 @@ export function ReviewSheetBody({
   onSubmit,
   onCancel,
 }: ReviewSheetBodyProps) {
+  const t = useTranslations();
   const [pickedState, setPicked] = useState<ResultVerdict | null>(chosen);
   const picked =
     (pickedState === "accepted" && !mayAccept) ||
@@ -124,7 +127,7 @@ export function ReviewSheetBody({
   const duplicateIsOther = isOtherTaskKey(duplicateTrimmed, currentTaskKey);
   const duplicateInvalid =
     duplicate && Boolean(duplicateTrimmed) && !duplicateIsOther;
-  const declineTag = declineResult.find(
+  const declineTag = declineResult(t).find(
     ({ id }) => id === declineValue.selectedId,
   );
   const canDecline =
@@ -139,7 +142,7 @@ export function ReviewSheetBody({
       canDecline);
   const submitLabel =
     picked === "accepted"
-      ? `Accept version ${String(version)}`
+      ? acceptWords(t, version, true)
       : picked === "changes"
         ? "Send changes"
         : picked === "declined"
@@ -156,7 +159,7 @@ export function ReviewSheetBody({
       return;
     }
     if (picked === "changes") {
-      const tag = changeTags.find(({ id }) => id === changeValue.selectedId);
+      const tag = changeTags(t).find(({ id }) => id === changeValue.selectedId);
       const reason = [tag?.label, changeWords].filter(Boolean).join(" · ");
       onSubmit("changes", reason, pointer, {
         reasonChoice: changeValue.selectedId,
@@ -283,7 +286,7 @@ export function ReviewSheetBody({
                 value="accepted"
                 icon={Check}
                 disabled={pending}
-                label={`Accept version ${String(version)}`}
+                label={acceptWords(t, version, true)}
                 description={
                   <>
                     Closes this review and tells {agent}.
@@ -312,7 +315,7 @@ export function ReviewSheetBody({
                       label="What should change?"
                       variant="required"
                       size={phone ? "phone" : "default"}
-                      options={changeTags}
+                      options={changeTags(t)}
                       placeholder="Say it in your own words"
                       hint={`${agent} gets your words at its next call.`}
                       maxLength={2_000}
@@ -337,7 +340,7 @@ export function ReviewSheetBody({
                       label="Why decline?"
                       variant="required"
                       size={phone ? "phone" : "default"}
-                      options={declineResult}
+                      options={declineResult(t)}
                       written={false}
                       disabled={pending}
                       value={declineValue}

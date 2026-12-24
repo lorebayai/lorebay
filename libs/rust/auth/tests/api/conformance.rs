@@ -7,6 +7,7 @@ use driver::IdentityDriver;
 mod driver;
 mod email_change;
 pub(crate) mod keys;
+mod password_change;
 mod setup_links;
 
 lorebay_testkit::identity_fixture!();

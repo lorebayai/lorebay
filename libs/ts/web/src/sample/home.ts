@@ -1,3 +1,4 @@
+import { englishTranslator } from "./translator";
 import { routePath } from "../routes";
 import type { HomeKnowledgeReview } from "../views/home/home-page/knowledge-focus";
 import type { HomeContributor } from "../views/home/home-page/model";
@@ -99,6 +100,15 @@ const spaceHref = (id: string) =>
   routePath("namespace", { namespace: world.org.slug });
 
 const crewFaqTitle = "Crew FAQ and emails";
+
+const sampleAgent = (name: string) =>
+  world.agents.find((agent) => agent.name === name);
+// Sample agents are listed by name, so a name stands for the ID here.
+const withAsker = (request: Request): Request => ({
+  ...request,
+  askerId: request.asker,
+  askerHarness: sampleAgent(request.asker)?.harness,
+});
 export const requests: readonly Request[] = inboxRequests
   .filter(({ id }) => ["R-31", "R-34", "R-35"].includes(id))
   .map((request: Request) => {
@@ -108,7 +118,8 @@ export const requests: readonly Request[] = inboxRequests
       target: { ...request.target, title: crewFaqTitle },
       result: request.result && { ...request.result, name: crewFaqTitle },
     };
-  });
+  })
+  .map(withAsker);
 
 const currentGoals: readonly HomeGoal[] = ["G-1", "G-2", "G-5"].flatMap((key) =>
   world.goals.filter((goal) => goal.key === key),
@@ -181,7 +192,7 @@ export const stressRequests: readonly Request[] = [
         title: stressNames[index % stressNames.length] ?? stressNames[0],
       },
       minutes: 1610 + index * 30,
-      age: ageText(1610 + index * 30),
+      age: ageText(englishTranslator, 1610 + index * 30),
       due: source.due === undefined ? undefined : source.due + index + 1,
     };
   }),
@@ -212,7 +223,7 @@ const myAgents: readonly HomeAgent[] = [
     spendLabel: "No spend reported today",
   },
 ];
-export const larkQuestion: Request = {
+export const larkQuestion: Request = withAsker({
   ...crewQuestion,
   id: "home-lark-checklist",
   asker: "Lark",
@@ -233,7 +244,7 @@ export const larkQuestion: Request = {
     },
     { id: "add-help", label: "Add the Help Center update" },
   ],
-};
+});
 const waitingLark: readonly HomeAgent[] = [
   { ...lark, state: "Waiting", requestId: larkQuestion.id, task: larkWork },
 ];
@@ -542,11 +553,12 @@ const recentResults: readonly ResultCard[] = [
     id: "T-19",
     title: crewFaqTitle,
     agent: delivery.actor ?? "Harbor",
+    agentId: delivery.actor ?? "Harbor",
     spaceId: "crew",
     href: `${spaceHref("crew")}/files?view=all&task=T-19`,
     cover: "letter",
     state: "to-review",
-    age: ageText(delivery.minutes),
+    age: ageText(englishTranslator, delivery.minutes),
     ageMinutes: 0,
     reviewer: true,
     goal: "Crew launch",
@@ -559,6 +571,7 @@ const recentResults: readonly ResultCard[] = [
       id: record.id,
       title: record.title,
       agent: record.agent.name,
+      agentId: record.agent.name,
       spaceId: record.space.id,
       href: record.href,
       state: record.review,
@@ -578,9 +591,12 @@ export const homeWidgets: HomeSecondaryData = {
   latestResults: recentResults,
   reviewedResultId: "T-19",
   askedByYou,
-  feed: updates.map((item) =>
-    item.id === "result" ? { ...item, object: crewFaqTitle } : item,
-  ),
+  feed: updates.map((item) => ({
+    ...item,
+    ...(item.id === "result" && { object: crewFaqTitle }),
+    byId: item.by,
+    byHarness: item.by ? sampleAgent(item.by)?.harness : undefined,
+  })),
   live: [
     ...(launchRun
       ? [
@@ -590,7 +606,10 @@ export const homeWidgets: HomeSecondaryData = {
             spaceId: launchRun.spaceId,
             agent: launchRun.agent.name,
             headline: launchRun.headline,
-            age: ageText((asOf - launchRun.reportedAt) / 60_000),
+            age: ageText(
+              englishTranslator,
+              (asOf - launchRun.reportedAt) / 60_000,
+            ),
             sponsor: launchRun.agent.sponsor?.name,
             viewers: launchRun.viewers?.map(({ name }) => name) ?? [],
             chapters: launchRun.tally?.chapters.length,
@@ -690,7 +709,7 @@ const phoneSupport = entriesIn(knowledgeLibrary.root).find(
 );
 if (!crewClaims || !crewBatch || !phoneSupport)
   throw new Error("Missing same-space Knowledge review fixtures");
-const crewClaimsRequest: Request = {
+const crewClaimsRequest: Request = withAsker({
   id: crewClaims.id,
   kind: "Review",
   asker: crewClaims.agent,
@@ -704,7 +723,7 @@ const crewClaimsRequest: Request = {
     href: `${spaceHref(crewBatch.space.id)}/knowledge/crew-plan-claims`,
   },
   changes: crewClaims.changes,
-};
+});
 const sameSpaceKnowledgeWidgets: HomeSecondaryData = {
   ...homeWidgets,
   galleryRequests: [

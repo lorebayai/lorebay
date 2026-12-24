@@ -78,6 +78,8 @@ export function RequestDetail({
   initialDecisionForm,
   initialKnowledgeDecline,
   initialWriteAnswer,
+  written,
+  onWrite,
   notice,
   management,
   actionOverride,
@@ -118,6 +120,9 @@ export function RequestDetail({
   initialDecisionForm?: number;
   initialKnowledgeDecline?: boolean;
   initialWriteAnswer?: boolean;
+  /** A half-written answer to start the box with. */
+  written?: string;
+  onWrite?: (text: string) => void;
   notice?: Receipt;
   management?: ReactNode;
   actionOverride?: ReactNode;
@@ -148,6 +153,10 @@ export function RequestDetail({
     initialKnowledgeDecline ? (request.changes?.[0]?.id ?? "") : "",
   );
   if (actionOverride && declining) setDeclining("");
+  // Held here because the box leaves the page while the answer is being sent.
+  const [draft, setDraft] = useState(written ?? "");
+  // A recorded answer ends the draft; a held pick can still be undone.
+  if (draft && outcome && !held) setDraft("");
   const changes = request.changes;
   const evidence = useRef<HTMLDivElement>(null);
   const resolved = currentReceipt ? (
@@ -244,7 +253,7 @@ export function RequestDetail({
     (!stepUp && request.kind === "Question" ? (
       isDecisionAllowed("Answered") && (
         <AnswerOptions
-          key={editorKeys?.Answered}
+          key={editorKeys?.Answered ?? request.id}
           options={[
             ...(request.options ?? []),
             { id: "own", label: "Write my own answer" },
@@ -260,8 +269,14 @@ export function RequestDetail({
           labels={{
             ownAnswerSubmit: offline ? "Reconnect to send" : "Send answer",
           }}
+          draft={draft}
+          onDraftChange={(text) => {
+            setDraft(text);
+            onWrite?.(text);
+          }}
+          keepOpenOnPick
           initialState={
-            initialWriteAnswer
+            draft || initialWriteAnswer
               ? { kind: "editor", option: ownAnswer }
               : undefined
           }
@@ -370,7 +385,9 @@ export function RequestDetail({
         {request.person ? (
           isolateValues(request.question)
         ) : (
-          <>“{isolateValues(request.question)}”</>
+          <>
+            “<bdi>{isolateValues(request.question)}</bdi>”
+          </>
         )}
       </h2>
       {request.why && (
@@ -483,8 +500,14 @@ export function RequestDetail({
       )}
       {!receipt && request.meanwhile && (
         <p className={css.subdued} dir="auto">
-          Meanwhile · <bdi>“{isolateValues(request.meanwhile)}”</bdi>
+          Meanwhile ·{" "}
+          <bdi>
+            “<bdi>{isolateValues(request.meanwhile)}</bdi>”
+          </bdi>
         </p>
+      )}
+      {waiting && request.alreadyHolds && (
+        <Notice>{isolateValues(request.alreadyHolds)}</Notice>
       )}
     </RequestPane>
   );

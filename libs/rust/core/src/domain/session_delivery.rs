@@ -1,3 +1,4 @@
+use std::slice;
 use std::sync::{Arc, Mutex};
 
 use lorebay_types::Secret;
@@ -24,7 +25,7 @@ use super::space_state::{SpaceEntry, open_space};
 use super::spaces::{Space, SpaceError, SpaceIdentity, read_agent_session_start_spaces_in};
 use super::stored::{stored_id, stored_time};
 use super::task_access::TaskAccessError;
-use super::tenants::TenantError;
+use super::tenants::{NamespaceIdentity, TenantError, tenants_by_id};
 use super::{
     CallerError, KnowledgeError, NamespaceTaskSummary, PersonRequestError, TaskError,
     validate_agent_session_key,
@@ -83,10 +84,21 @@ pub struct SessionSponsor {
     pub name: String,
 }
 
+/// The namespace a session works in.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SessionNamespace {
+    #[serde(flatten)]
+    pub identity: NamespaceIdentity,
+    /// The name its person's web shows for it, in their language.
+    pub shown_name: String,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SessionStart {
     pub agent: AgentIdentity,
+    pub namespace: SessionNamespace,
     pub sponsor: SessionSponsor,
     pub binding: SessionBinding,
     pub spaces: Vec<Space>,
@@ -106,6 +118,9 @@ pub struct SessionStart {
     #[serde(skip)]
     #[builder(default = 0)]
     pub arrival_floor_seq: i64,
+    #[serde(skip)]
+    #[builder(default = Vec::new())]
+    pub sent_back_arrivals: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug)]
@@ -206,6 +221,23 @@ impl DeliveryError {
     }
 }
 
+pub async fn session_namespace(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<SessionNamespace, TenantError> {
+    let tenant = tenants_by_id(transaction, slice::from_ref(&caller.tenant_id))
+        .await?
+        .remove(&caller.tenant_id)
+        .ok_or(TenantError::NotFound)?;
+    let identity = NamespaceIdentity::new(caller.tenant_kind, tenant);
+    // The web has English alone, so it shows what every answer gives as `name`.
+    let shown_name = identity.name.clone();
+    Ok(SessionNamespace {
+        identity,
+        shown_name,
+    })
+}
+
 /// Delivers session start after a committed join, omitting it if a caller check refuses.
 pub async fn deliver_join_session(
     state: &LibraryState,
@@ -255,8 +287,13 @@ pub async fn deliver_session(
     let plan = match snapshot {
         SnapshotOutcome::FastPath(delivery) => {
             if let Some(SessionDelivery::Start(ref start)) = delivery {
-                record_session_start_floor(state, &selected_caller, start.arrival_floor_seq)
-                    .await?;
+                record_session_start_floor(
+                    state,
+                    &selected_caller,
+                    start.arrival_floor_seq,
+                    &start.sent_back_arrivals,
+                )
+                .await?;
             }
             return Ok(delivery);
         }
@@ -354,6 +391,7 @@ async fn allow_session_start_space(
                 space: None,
                 person_add: None,
                 new_agent: false,
+                host_kind: None,
             },
         )
         .await?
@@ -728,7 +766,13 @@ async fn build_delivery_result(
     let start =
         assemble_session_start_in(state, read_handle, caller, (agent, sponsor, posts), part5)
             .await?;
-    record_session_start_floor_in(write, caller, start.arrival_floor_seq).await?;
+    record_session_start_floor_in(
+        write,
+        caller,
+        start.arrival_floor_seq,
+        &start.sent_back_arrivals,
+    )
+    .await?;
     Ok(SessionDelivery::Start(Box::new(start)))
 }
 
@@ -834,6 +878,7 @@ async fn assemble_session_start_in(
     };
     Ok(SessionStart {
         agent: agent.clone(),
+        namespace: session_namespace(handle.transaction(), caller).await?,
         sponsor: SessionSponsor {
             id: sponsor.id.to_string(),
             name: sponsor.name.clone(),
@@ -852,5 +897,6 @@ async fn assemble_session_start_in(
         map: part5.map,
         text: Secret::from(text),
         arrival_floor_seq: waiting.arrival_floor_seq,
+        sent_back_arrivals: part2.sent_back_arrivals,
     })
 }

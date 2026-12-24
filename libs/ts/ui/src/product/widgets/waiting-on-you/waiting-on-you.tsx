@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Inbox } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
@@ -182,6 +183,7 @@ function SpaceBreakdown({
   spaces: readonly Space[];
   counts: readonly WaitingOnYouCount[];
 }) {
+  const t = useTranslations();
   const bySpace = new Map(
     spaces.map((space) => [
       space.id,
@@ -222,7 +224,7 @@ function SpaceBreakdown({
     <Figure
       name={name}
       takeaway={`${formatter.format(top.count)} of ${formatter.format(total)} are in ${top.label}.`}
-      table={barListTable(rows, {
+      table={barListTable(t, rows, {
         caption: name,
         rowColumn: "Space",
         valueColumn: "Requests",
@@ -492,7 +494,7 @@ export function WaitingOnYou({
     <div className={styles.body} data-size={size}>
       <div className={styles.main}>
         <div className={styles.summary}>
-          <p className={styles.lead}>
+          <p className={styles.lead} dir="auto">
             {total > 99 ? "99+" : formatter.format(total)}{" "}
             {total === 1 ? "waits" : "wait"} on you.
           </p>

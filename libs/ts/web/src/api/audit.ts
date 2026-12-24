@@ -7,10 +7,12 @@ const named = z.object({
   name: z.string().nullable(),
 });
 
+const person = named.extend({ former: z.boolean().optional() });
+
 const auditActor = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("person"), person: named }),
-  z.object({ kind: z.literal("agent"), agent: named, sponsor: named }),
-  z.object({ kind: z.literal("token"), person: named, token: named }),
+  z.object({ kind: z.literal("person"), person }),
+  z.object({ kind: z.literal("agent"), agent: named, sponsor: person }),
+  z.object({ kind: z.literal("token"), person, token: named }),
   z.object({ kind: z.literal("lorebay") }),
 ]);
 
@@ -19,6 +21,7 @@ const auditTarget = z.object({
   id: z.string(),
   key: z.string().nullish(),
   name: z.string().nullish(),
+  former: z.boolean().optional(),
   short_link: z.string().nullish(),
 });
 
