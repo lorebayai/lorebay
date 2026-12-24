@@ -17,7 +17,6 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { PeopleAgentsStory } from "../../../sample/people-agents-story";
 import { agentServer, joinTools } from "../../../sample/people";
-import { routePath } from "../../../routes";
 import { ConnectAiCard } from "../connect-ai/connect-ai";
 
 const meta = {
@@ -252,7 +251,7 @@ const connectCard = (phone: boolean) => (
   <ConnectAiCard
     tools={joinTools(agentServer)}
     phone={phone}
-    address={`https://${agentServer}${routePath("my_agents")}?namespace=01981c3e-7b10-7cc2-9f0e-4a7d2b6c8e15`}
+    address={agentServer}
     onChoose={() => undefined}
   />
 );

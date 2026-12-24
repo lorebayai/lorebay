@@ -145,7 +145,8 @@ one line under the card, in its `inboxEmpty` place.
 The card offers Claude, Claude Code and Codex, with the rest under More. A
 choice opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
 over the page. On a phone the card first says to set this up on the computer,
-with this page's address to copy.
+with an address short enough to type there, and to copy. It shows no
+`https://` and holds no ID.
 
 The card reads the connection again when the page is focused and when the
 steps close. With a tool signed in and no agent in a space it says the next

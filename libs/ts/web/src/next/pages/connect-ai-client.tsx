@@ -11,7 +11,7 @@ import {
 import { isReleased } from "../../capabilities";
 import type { RouteId } from "../../routes";
 import { useAppRefresh } from "../../shell/navigation";
-import { basedRouteHref } from "../../shell/route-navigation";
+import { basedRouteHref, routeIsVisible } from "../../shell/route-navigation";
 import {
   AgentsAtWork,
   ConnectAiCard,
@@ -74,7 +74,7 @@ function useReadOnReturn(watching: boolean, read: () => void) {
 }
 
 export function ConnectAi({
-  data: { namespace, state },
+  data: { namespace, state, onlyNamespace },
   webBase,
   released,
   phone,
@@ -217,7 +217,16 @@ export function ConnectAi({
     );
   }
 
-  const href = basedRouteHref(webBase, route) ?? webBase;
+  // A personal Home without personal spaces lists Inbox updates, with no place for the card.
+  const rootShowsCard = routeIsVisible({ released }, "home")
+    ? namespace.kind === "org" ||
+      space !== undefined ||
+      isReleased("personal_spaces", released)
+    : isReleased("inbox", released);
+  const address =
+    onlyNamespace && rootShowsCard
+      ? webBase.replace(/\/+$/u, "")
+      : `${basedRouteHref(webBase, route) ?? webBase}?namespace=${namespace.slug}`;
   return (
     <>
       {state.kind === "card" && (
@@ -225,7 +234,7 @@ export function ConnectAi({
           organization={namespace.kind === "org" ? namespace.name : undefined}
           tools={tools}
           phone={phone}
-          address={`${href}?namespace=${namespace.id}`}
+          address={address.replace(/^https:\/\//u, "")}
           onChoose={choose}
           line={line}
         />

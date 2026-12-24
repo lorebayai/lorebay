@@ -7,7 +7,7 @@ import {
 } from "../../api/space-settings";
 import { call, WebApiError } from "../../server/caller";
 import { readAllSpaces } from "../../server/frame";
-import type { PageNamespace } from "../../server/namespace";
+import { readNamespaces, type PageNamespace } from "../../server/namespace";
 import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
@@ -41,6 +41,8 @@ export type Connect = {
     readonly kind: PageNamespace["kind"];
   };
   readonly state: ConnectState;
+  /** The reader has no other namespace, so `/` cannot open a different one. */
+  readonly onlyNamespace: boolean;
 };
 
 async function readConnectState(
@@ -91,8 +93,10 @@ export async function readConnect(
   try {
     // A renamed org's slug can pass to another; the ID stays this one.
     const state = await readConnectState(namespace.id);
+    if (!state) return undefined;
+    const onlyNamespace = (await readNamespaces()).length === 1;
     const { id, slug, name, kind } = namespace;
-    return state && { namespace: { id, slug, name, kind }, state };
+    return { namespace: { id, slug, name, kind }, state, onlyNamespace };
   } catch (error) {
     endSessionOnRefusal(error, address);
     if (
