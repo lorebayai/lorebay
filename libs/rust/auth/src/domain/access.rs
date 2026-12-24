@@ -21,7 +21,7 @@ use super::named_agents::{NamedAgentError, identity, live_agent_in_connection};
 use super::person_sign_in::Identity;
 use super::token::{Claims, TokenKind};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use crate::entity::{account_person, agent_sign_in};
+use crate::entity::{account_person, agent, agent_sign_in};
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::{account::AccountRepository, account_person::AccountPersonRepository};
 use crate::{AgentSignInTimers, QualifyingSignIn};
@@ -463,14 +463,26 @@ pub(crate) async fn verified_agent_sign_in(
         .build()
         .read_by_id(id)
         .await?
-        .filter(|row| {
-            row.tenant_id.to_string() == caller.tenant_id
-                && row.sponsor_person_id.to_string() == caller.person_id
-                && caller.account_id.as_deref() == Some(row.account_id.to_string().as_str())
-        })
         .ok_or(AccessError::Unauthorized)?;
+    live_sign_in_agent(transaction, caller, &row, (clock, timers, words)).await?;
+    Ok(row)
+}
+
+/// The agent `caller` names under its sign-in `row`, refused once either can't act.
+async fn live_sign_in_agent(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    row: &agent_sign_in::Model,
+    (clock, timers, words): (&dyn Clock, &AgentSignInTimers, &ServerWords),
+) -> anyhow::Result<agent::Model> {
+    if row.tenant_id.to_string() != caller.tenant_id
+        || row.sponsor_person_id.to_string() != caller.person_id
+        || caller.account_id.as_deref() != Some(row.account_id.to_string().as_str())
+    {
+        return Err(AccessError::Unauthorized.into());
+    }
     if row.ended_at.is_some() || row.end_reason.is_some() {
-        return Err(ended_sign_in_error(transaction, &row, timers, words, clock)
+        return Err(ended_sign_in_error(transaction, row, timers, words, clock)
             .await?
             .into());
     }
@@ -492,7 +504,7 @@ pub(crate) async fn verified_agent_sign_in(
     if agent.account_id != row.account_id || agent.sponsor_person_id != row.sponsor_person_id {
         return Err(CallerError::AgentNotFound.into());
     }
-    Ok(row)
+    Ok(agent)
 }
 
 /// The caller `agent` is under its sign-in `sign_in`, checked as that sign-in's own token is.
@@ -529,10 +541,7 @@ pub(crate) async fn signed_in_agent(
         }))
         .build();
     let mut caller = VerifiedCaller::Agent(agent_caller).library_caller();
-    verified_agent_sign_in(transaction, &caller, clock, timers, words).await?;
-    let named = live_agent_in_connection(transaction, tenant_id, sign_in, agent)
-        .await
-        .map_err(anyhow::Error::from)?;
+    let named = live_sign_in_agent(transaction, &caller, &row, (clock, timers, words)).await?;
     caller.agent = Some(identity(&named));
     Ok(caller)
 }
