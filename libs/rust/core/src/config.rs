@@ -25,6 +25,9 @@ pub struct Config {
     /// The old slugs a namespace keeps, positive, 10 by default. Lowering it frees none; a namespace at or past it adds none.
     #[builder(default = None)]
     pub kept_slugs_max: Option<u32>,
+    /// The tasks of a person's other agents a session start names before it counts the rest: 1 to 100, 5 by default.
+    #[builder(default = None)]
+    pub other_agent_tasks_named: Option<usize>,
 }
 
 /// Core's checked numbers, each unset one at its default.
@@ -35,6 +38,7 @@ pub struct Settings {
     pub check_findings_shown: NonZeroU32,
     pub exports_at_once: NonZeroUsize,
     pub kept_slugs_max: NonZeroU32,
+    pub other_agent_tasks_named: NonZeroUsize,
     /// From `timers`: `TimersConfig::check` sets it.
     pub request_reminder: Duration,
     /// From `timers`: `TimersConfig::check` sets it.
@@ -85,12 +89,20 @@ impl Config {
             defaults.kept_slugs_max.get(),
             1..,
         );
+        let named = group.count(
+            "other_agent_tasks_named",
+            self.other_agent_tasks_named,
+            defaults.other_agent_tasks_named.get(),
+            1..=OTHER_AGENT_TASKS_NAMED_MAX,
+        );
         Settings {
             agent_activity_saved_every: every.value,
             check_findings_shown: NonZeroU32::new(findings.value)
                 .unwrap_or(defaults.check_findings_shown),
             exports_at_once: NonZeroUsize::new(exports.value).unwrap_or(defaults.exports_at_once),
             kept_slugs_max: NonZeroU32::new(slugs.value).unwrap_or(defaults.kept_slugs_max),
+            other_agent_tasks_named: NonZeroUsize::new(named.value)
+                .unwrap_or(defaults.other_agent_tasks_named),
             ..defaults
         }
     }
@@ -103,6 +115,7 @@ impl Default for Settings {
             check_findings_shown: DEFAULT_CHECK_FINDINGS_SHOWN,
             exports_at_once: DEFAULT_EXPORTS_AT_ONCE,
             kept_slugs_max: DEFAULT_KEPT_SLUGS_MAX,
+            other_agent_tasks_named: DEFAULT_OTHER_AGENT_TASKS_NAMED,
             request_reminder: DEFAULT_REQUEST_REMINDER,
             task_timers: TaskTimers::default(),
         }
@@ -150,4 +163,6 @@ const DEFAULT_EXPORTS_AT_ONCE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1
 // A build holds about 25 MiB, so more would crowd out the rest of the server.
 const EXPORTS_AT_ONCE_MAX: usize = 16;
 const DEFAULT_KEPT_SLUGS_MAX: NonZeroU32 = NonZeroU32::MIN.saturating_add(9);
+const DEFAULT_OTHER_AGENT_TASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4);
+const OTHER_AGENT_TASKS_NAMED_MAX: usize = 100;
 const DEFAULT_REQUEST_REMINDER: Duration = Duration::from_secs(4 * 3600);

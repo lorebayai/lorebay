@@ -19,6 +19,7 @@ pub use read::get_space_layout;
 pub use setup_card::{
     SetupAgent, SetupCard, SetupCardAnswer, SetupCardChange, SetupCardDismissal, hide_setup_card,
 };
+pub(crate) use write::ago;
 pub use write::{LayoutSave, change_space_layout, change_space_template, restore_space_layout};
 
 mod purge;

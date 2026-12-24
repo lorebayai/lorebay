@@ -367,8 +367,8 @@ fn offered(widget: &LayoutWidget) -> Result<(), SpaceLayoutError> {
         .map_err(|field| invalid(field, "Choose a widget the Overview offers."))
 }
 
-/// A past time as a refusal words it.
-fn ago(elapsed: TimeDelta) -> String {
+/// A past time in words, such as "11 minutes ago".
+pub(crate) fn ago(elapsed: TimeDelta) -> String {
     let (count, unit) = match elapsed.num_minutes() {
         ..1 => return "just now".to_owned(),
         minutes @ 1..60 => (minutes, "minute"),
