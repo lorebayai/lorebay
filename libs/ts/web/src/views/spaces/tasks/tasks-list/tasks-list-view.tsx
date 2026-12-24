@@ -1260,12 +1260,21 @@ function ScopedTasksList(props: TasksListViewProps) {
             task.goal === burst.goal,
         );
         const toStart = batch.filter((task) => task.group === "planned").length;
+        const oneTool = batch.every(
+          (task) => task.agentInfo?.harness === burst.agentInfo?.harness,
+        );
         return (
           <Group key={key} title={heading(key)} count={count}>
             <RowGroup>
               <TaskFold
                 label={`${burst.agent} planned ${String(batch.length)} for ${burst.goalLabel ?? "this space"}, ${String(batch.length - toStart)} started, ${String(toStart)} to start`}
-                leading={<TaskAgent name={burst.agent} {...burst.agentInfo} />}
+                leading={
+                  <TaskAgent
+                    name={burst.agent}
+                    {...burst.agentInfo}
+                    harness={oneTool ? burst.agentInfo?.harness : undefined}
+                  />
+                }
               >
                 <PagedRows {...paging} />
               </TaskFold>

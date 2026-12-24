@@ -353,11 +353,11 @@ export function Shelves({
           const assigned = records.filter((task) => task.agent === agent);
           const [lead] = assigned;
           if (!lead) return null;
+          const agentTasks = allTasks.filter((task) => task.agent === agent);
           // Agents of one name share a rack, so it shows a tool only if all run on it.
-          const oneTool = assigned.every(
+          const oneTool = agentTasks.every(
             (task) => task.agentInfo?.harness === lead.agentInfo?.harness,
           );
-          const agentTasks = allTasks.filter((task) => task.agent === agent);
           const context =
             groupBy === "goal"
               ? agentTasks.filter((task) => task.goal === lead.goal)
