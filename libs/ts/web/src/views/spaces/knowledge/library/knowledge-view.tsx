@@ -11,6 +11,7 @@ import {
 } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
+  followRouteLink,
   routeIsVisible,
   sceneScopeKey,
   viewStateKey,
@@ -19,6 +20,7 @@ import {
 import { DailyBars } from "@lorebay/ui/cover-numbers";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { Button } from "@lorebay/ui/button";
+import { Link } from "@lorebay/ui/link";
 import { TrailRow, useTrailMotion, type TrailItem } from "@lorebay/ui/column";
 import { Cover } from "@lorebay/ui/cover";
 import { readerPin, type RecordPinControls } from "@lorebay/ui/pin-button";
@@ -50,7 +52,7 @@ import {
 import { ReadMost, RulesLimit } from "./folder-pane";
 import { KnowledgeColumn, trailEntry } from "./knowledge-column";
 import { KnowledgeHeader } from "./knowledge-header";
-import { KnowledgeReading } from "./knowledge-reading";
+import { KnowledgeReading, type ChangeLink } from "./knowledge-reading";
 import { KnowledgeWaiting } from "./knowledge-waiting";
 import {
   countsFor,
@@ -91,6 +93,10 @@ export interface KnowledgeViewProps extends SceneNavigation {
   asOf?: string;
   spaceName?: string;
   waiting?: Waiting;
+  /** The reader's own pending changes written by hand, told on the first page. */
+  sent?: { waiting: number; redo: number };
+  /** Where the open entry's waiting line leads this reader. */
+  changeLink?: ChangeLink;
   entryComments?: { entryId: string; record: RecordComments };
   entryActions?: readonly { id: string; label: string; disabled?: boolean }[];
   pin?: RecordPinControls;
@@ -112,6 +118,16 @@ export interface KnowledgeViewProps extends SceneNavigation {
   onReview: (entry?: Entry) => void;
   onHealth: () => void;
   onFix: (entry: Entry) => void;
+}
+
+function sentSentence({ waiting, redo }: { waiting: number; redo: number }) {
+  if (redo)
+    return redo === 1
+      ? "1 change you sent needs redoing."
+      : `${String(redo)} changes you sent need redoing.`;
+  return waiting === 1
+    ? "1 change you sent is waiting for approval."
+    : `${String(waiting)} changes you sent are waiting for approval.`;
 }
 
 function retryKnowledge() {
@@ -191,6 +207,7 @@ function KnowledgeLibrary(
     canFix,
     canSeeProposed = canReview,
     waiting,
+    sent,
     edge,
     asOf,
     baseHref,
@@ -236,6 +253,7 @@ function KnowledgeLibrary(
   const pendingReview =
     !listBlocked && canReview && canWrite ? waiting : undefined;
   const searching = Boolean(shownQuery.trim());
+  const reviewHref = `${baseHref}?view=review`;
   const results = searching
     ? searchKnowledge(at, levels, shownQuery, canSeeProposed)
     : undefined;
@@ -557,6 +575,7 @@ function KnowledgeLibrary(
               onAction,
               onFix,
               waiting,
+              changeLink: props.changeLink,
               asOf,
               baseHref,
               destination: { base: webBase, navigation },
@@ -830,6 +849,27 @@ function KnowledgeLibrary(
           }}
         />
       )}
+      {sent &&
+        canWrite &&
+        !listBlocked &&
+        !searching &&
+        !path.length &&
+        !entry &&
+        !props.entryEditor && (
+          <p className={styles.notice}>
+            <Link
+              variant="prose"
+              href={reviewHref}
+              onClick={(event) => {
+                followRouteLink(event, reviewHref, () => {
+                  onReview();
+                });
+              }}
+            >
+              {sentSentence(sent)}
+            </Link>
+          </p>
+        )}
       {loadError ? (
         <PageListState
           title="Knowledge couldn’t load"

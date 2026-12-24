@@ -89,6 +89,14 @@ export const RuleOwnPhone: Story = {
   ...story("rule-own", true),
   name: "Own agent’s work on a phone",
 };
+export const RuleSent: Story = {
+  ...story("rule-sent"),
+  name: "Rule change · Sender",
+};
+export const RuleSentPhone: Story = {
+  ...story("rule-sent", true),
+  name: "Rule change · Sender on a phone",
+};
 export const Provenance: Story = {
   ...story("provenance"),
   name: "Entry provenance",

@@ -61,6 +61,22 @@ export const QuietPhone: Story = {
   ...story("quiet", true),
   name: "Nothing waiting on a phone",
 };
+export const Sent: Story = {
+  ...story("sent"),
+  name: "A change you sent is waiting",
+};
+export const SentPhone: Story = {
+  ...story("sent", true),
+  name: "A change you sent is waiting on a phone",
+};
+export const SentRedo: Story = {
+  ...story("sent-redo"),
+  name: "A change you sent needs redoing",
+};
+export const SentRedoPhone: Story = {
+  ...story("sent-redo", true),
+  name: "A change you sent needs redoing on a phone",
+};
 export const KnowledgeWithNoEntries: Story = {
   ...story("empty"),
   name: "Knowledge with no entries",

@@ -32,7 +32,10 @@ import { X } from "lucide-react";
 
 import { routePath, type RouteId } from "../../routes";
 import type { ResolvedKnowledge } from "../../server/knowledge";
-import type { KnowledgeReviewData } from "../../server/knowledge-review";
+import type {
+  KnowledgeReviewData,
+  readWayToChange,
+} from "../../server/knowledge-review";
 import { newIdempotencyKey, thrownWrite } from "../../shell/action-result";
 import { leaveBackStep, useBackStep } from "../../shell/back-step";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
@@ -126,6 +129,7 @@ export interface KnowledgeClientProps {
   address: string;
   reader: string;
   review?: KnowledgeReviewData;
+  wayToChange?: Awaited<ReturnType<typeof readWayToChange>>;
   reviewMode: boolean;
   focusedRequestKey?: string;
   today: string;
@@ -151,6 +155,8 @@ type BannerReceipt = {
   detail?: string;
   backHref?: string;
   backLabel?: string;
+  /** Where the reader finds what they just sent. */
+  seeHref?: string;
   /** Holds the page while its address is empty. */
   keeps?: boolean;
   /** Goes when the editor closes or the next publish is answered. */
@@ -279,6 +285,7 @@ function KnowledgeWorkspace({
   gone,
   reader,
   review,
+  wayToChange,
   reviewMode,
   focusedRequestKey,
   today,
@@ -550,6 +557,24 @@ function KnowledgeWorkspace({
     });
   }
 
+  const changeHref =
+    wayToChange && wayToChange.entryId === currentEntry?.id
+      ? wayToChange.request && entryHref
+        ? `${entryHref}?request=${encodeURIComponent(wayToChange.request)}`
+        : `${knowledgeBase}?view=review`
+      : undefined;
+  const changeLink = changeHref
+    ? {
+        label: wayToChange?.approves ? "Review" : "See your change",
+        href: changeHref,
+        open: () => {
+          leaveEditorFor(() => {
+            navigate(changeHref);
+          });
+        },
+      }
+    : undefined;
+
   function navigateToLocation(next: Location) {
     pendingReceipt = undefined;
     const sameTarget =
@@ -730,7 +755,10 @@ function KnowledgeWorkspace({
   }
 
   function applyProposedReceipt(
-    { removed }: { removed: readonly string[] },
+    {
+      removed,
+      requestKey,
+    }: { removed: readonly string[]; requestKey: string | null },
     backHref?: string,
     backLabel?: string,
   ) {
@@ -740,6 +768,9 @@ function KnowledgeWorkspace({
       detail: removed.join(" ") || undefined,
       backHref,
       backLabel,
+      seeHref: requestKey
+        ? `${knowledgeBase}?view=review&request=${encodeURIComponent(requestKey)}`
+        : undefined,
       keeps: true,
     });
     router.refresh();
@@ -1210,6 +1241,22 @@ function KnowledgeWorkspace({
                 </UiLink>
               </>
             )}
+          {receipt.seeHref && !reviewMode && (
+            <>
+              {" "}
+              <UiLink
+                variant="prose"
+                render={<Link href={receipt.seeHref} />}
+                onClick={(event) => {
+                  if (receipt.seeHref) {
+                    followRouteLink(event, receipt.seeHref, navigate);
+                  }
+                }}
+              >
+                See your change
+              </UiLink>
+            </>
+          )}
         </Notice>
       )}
       {copiedMessage && (
@@ -1457,6 +1504,8 @@ function KnowledgeWorkspace({
         phone={phone}
         canReview={canWrite && Boolean(review)}
         waiting={review?.waiting}
+        sent={canWrite ? review?.sent : undefined}
+        changeLink={changeLink}
         canEdit={canEditHere}
         canFix={false}
         canSeeProposed={

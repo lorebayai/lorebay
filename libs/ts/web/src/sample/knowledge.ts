@@ -1125,7 +1125,7 @@ export function knowledgeSample(state: string) {
     "proposal-comments-viewer",
     "proposal-comments-decided-viewer",
   ].includes(state);
-  const contributor = state === "contributor";
+  const contributor = state === "contributor" || state.startsWith("sent");
   const readOnly = state === "readonly" || state === "offline";
   const empty = ["empty", "empty-connect", "empty-proposed"].includes(state);
   const waiting =

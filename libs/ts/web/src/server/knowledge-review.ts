@@ -51,6 +51,8 @@ export interface KnowledgeReviewData {
   bindings: Readonly<Record<string, ProposalChangeBinding>>;
   focusedKey?: string;
   focusedRequestId?: string;
+  /** Pending changes the reader wrote by hand. */
+  sent?: { waiting: number; redo: number };
   /** Request IDs by review row, for the rows that wait on the viewer. */
   waitingOnViewer: Readonly<Record<string, string>>;
   ruleLimit?: RuleLimit;
@@ -368,6 +370,68 @@ const isKnowledgeRequest = (row: {
   proposals: readonly unknown[];
 }) => row.kind === "proposal" || row.proposals.length > 0;
 
+async function readPendingChanges(namespace: string, space: string) {
+  const pending = await collectPages((cursor) =>
+    call(listKnowledgeRequests, {
+      namespace,
+      space,
+      status: "pending",
+      limit: 100,
+      cursor,
+    }),
+  );
+  return pending.filter(isKnowledgeRequest);
+}
+
+/** Where an entry's waiting line leads this reader; `request` is set when there is one. */
+export async function readWayToChange({
+  namespace,
+  space,
+  entryId,
+  viewerPersonId,
+  opensRequest,
+}: {
+  namespace: string;
+  space: string;
+  entryId: string;
+  viewerPersonId?: string;
+  /** Whether an entry's address can open one request. */
+  opensRequest: boolean;
+}) {
+  const here = (p: KnowledgeProposalItem) =>
+    p.status === "pending" && p.target.id === entryId;
+  const open = (await readPendingChanges(namespace, space)).filter((row) =>
+    row.proposals.some(here),
+  );
+  const approvable = open.filter((row) =>
+    row.proposals.some((p) => here(p) && !p.outdated && canApproveProposal(p)),
+  );
+  const shown = approvable.length
+    ? approvable
+    : open.filter((row) => whoseChange(row, viewerPersonId));
+  const [first] = shown;
+  if (!first) return undefined;
+  return {
+    entryId,
+    approves: approvable.length > 0,
+    ...(opensRequest && shown.length === 1
+      ? { request: first.key ?? first.id }
+      : {}),
+  };
+}
+
+function sentByHand(
+  rows: readonly SpaceRequest[],
+  viewerPersonId: string | undefined,
+) {
+  const open = rows
+    .filter((row) => whoseChange(row, viewerPersonId) === "person")
+    .flatMap((row) => row.proposals.filter((p) => p.status === "pending"));
+  if (!open.length) return undefined;
+  const redo = open.filter((p) => p.outdated).length;
+  return { waiting: open.length - redo, redo };
+}
+
 export async function readKnowledgeReviewData({
   namespace,
   space,
@@ -386,17 +450,8 @@ export async function readKnowledgeReviewData({
   includeAllOpen: boolean;
 }): Promise<KnowledgeReviewData> {
   const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
-  const pending = await collectPages((cursor) =>
-    call(listKnowledgeRequests, {
-      namespace,
-      space,
-      status: "pending",
-      limit: 100,
-      cursor,
-    }),
-  );
+  const proposalRows = await readPendingChanges(namespace, space);
   const nowMs = Date.now();
-  const proposalRows = pending.filter(isKnowledgeRequest);
   const waiting = waitingBar(t, proposalRows, viewerPersonId, nowMs);
   const theirs = proposalRows.filter(
     (row) => !whoseChange(row, viewerPersonId),
@@ -682,7 +737,9 @@ export async function readKnowledgeReviewData({
     };
   });
 
+  const sent = sentByHand(proposalRows, viewerPersonId);
   return {
+    ...(sent ? { sent } : {}),
     root: nextRoot,
     proposals,
     decisions,

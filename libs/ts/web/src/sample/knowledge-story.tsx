@@ -685,6 +685,13 @@ function KnowledgeScenario({
 
             edge={libraryEdges.has(edge) ? edge : undefined}
             waiting={waiting}
+            sent={
+              state === "sent"
+                ? { waiting: 1, redo: 0 }
+                : state === "sent-redo"
+                  ? { waiting: 0, redo: 1 }
+                  : undefined
+            }
             spaceName={space.name}
             personalContext={personalContext}
             asOf={knowledgeDate}
