@@ -42,6 +42,7 @@ pub(super) struct ChapterItem {
     pub rank: (i64, u8, i64, usize),
     pub text: String,
     pub canonical_len: usize,
+    pub canon_text: Option<String>,
     pub waiting: Option<WaitingMeta>,
 }
 
@@ -56,6 +57,7 @@ pub(super) struct OutlineMeta {
     pub revision: String,
     pub newest: bool,
     pub task_line: String,
+    pub task_line_worst_delta: usize,
     pub end_line: Option<String>,
 }
 
@@ -67,6 +69,7 @@ pub(super) struct FittedPart {
 struct PackItem {
     text: String,
     canonical_len: usize,
+    canon_text: Option<String>,
     label_breaks: bool,
 }
 
@@ -94,6 +97,7 @@ pub(super) fn fit_whole_outline(
                 PackItem {
                     text: format!("{prefix}{}", item.text),
                     canonical_len: canon,
+                    canon_text: item.canon_text.as_ref().map(|c| format!("{prefix}{c}")),
                     label_breaks: true,
                 },
             ))
@@ -114,9 +118,7 @@ pub(super) fn fit_whole_outline(
         return fit_waiting_parts(&meta, &chapters, &waiting_blocks, requested_part);
     }
     let (single_text, single_worst) = fit_single_whole(&meta, &chapters);
-    if single_text.chars().count().max(single_worst) > OUTLINE_TEXT_MAX_CHARS
-        && !waiting_blocks.is_empty()
-    {
+    if single_worst > OUTLINE_TEXT_MAX_CHARS && !waiting_blocks.is_empty() {
         return fit_waiting_parts(&meta, &chapters, &waiting_blocks, requested_part);
     }
     (requested_part == 1).then_some(FittedPart {
@@ -138,6 +140,9 @@ pub(super) fn fit_single_chapter(
                 let prefix = format!("{hdr}\n");
                 item.canonical_len += prefix.chars().count();
                 item.text = format!("{prefix}{}", item.text);
+                if let Some(canon) = &mut item.canon_text {
+                    *canon = format!("{prefix}{canon}");
+                }
             }
         }
     }
@@ -153,6 +158,7 @@ pub(super) fn fit_single_chapter(
         .map(|i| PackItem {
             text: i.text,
             canonical_len: i.canonical_len,
+            canon_text: i.canon_text,
             label_breaks: i.is_waiting,
         })
         .collect();
@@ -191,8 +197,8 @@ pub(super) fn fit_single_chapter(
 fn single_chapter_if_fits(meta: &OutlineMeta, chapter: &WholeChapter) -> Option<String> {
     let mut sections = vec![meta.task_line.clone(), chapter.heading.clone()];
     sections.extend(chapter.items.iter().map(|i| i.text.clone()));
-    let full = sections.join("\n\n");
     let worst = meta.task_line.chars().count()
+        + meta.task_line_worst_delta
         + 2
         + chapter.heading.chars().count()
         + chapter
@@ -200,12 +206,12 @@ fn single_chapter_if_fits(meta: &OutlineMeta, chapter: &WholeChapter) -> Option<
             .iter()
             .map(|i| 2 + i.canonical_len)
             .sum::<usize>();
-    (full.chars().count().max(worst) <= OUTLINE_TEXT_MAX_CHARS).then_some(full)
+    (worst <= OUTLINE_TEXT_MAX_CHARS).then(|| sections.join("\n\n"))
 }
 
 fn fit_single_whole(meta: &OutlineMeta, chapters: &[WholeChapter]) -> (String, usize) {
     let full = render_whole(meta, chapters, &[]);
-    if full.0.chars().count().max(full.1) <= OUTLINE_TEXT_MAX_CHARS {
+    if full.1 <= OUTLINE_TEXT_MAX_CHARS {
         return full;
     }
     let mut droppable: Vec<_> = chapters
@@ -223,8 +229,8 @@ fn fit_single_whole(meta: &OutlineMeta, chapters: &[WholeChapter]) -> (String, u
     let (mut lo, mut hi) = (1_usize, droppable.len());
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        let (text, worst) = render_whole(meta, chapters, &droppable[..mid]);
-        if text.chars().count().max(worst) <= OUTLINE_TEXT_MAX_CHARS {
+        let (_, worst) = render_whole(meta, chapters, &droppable[..mid]);
+        if worst <= OUTLINE_TEXT_MAX_CHARS {
             hi = mid;
         } else {
             lo = mid + 1;
@@ -275,7 +281,7 @@ fn render_whole(
     }
     sections.extend(meta.end_line.clone());
     let text = sections.join("\n\n");
-    let worst = text.chars().count() + worst_delta;
+    let worst = text.chars().count() + meta.task_line_worst_delta + worst_delta;
     (text, worst)
 }
 
@@ -346,7 +352,7 @@ fn pack_parts(items: &[PackItem], part1_max: usize, part_n_max: usize) -> Vec<Pa
                 raw.push((take(&mut current), processed, false));
                 used = 0;
             }
-            let chunks = split_oversized_text(&item.text, part_n_max, item.label_breaks);
+            let chunks = split_pack_item(item, part_n_max);
             let last = chunks.len().saturating_sub(1);
             for (idx, chunk) in chunks.into_iter().enumerate() {
                 let mid = idx < last;
@@ -377,8 +383,8 @@ fn pack_parts(items: &[PackItem], part1_max: usize, part_n_max: usize) -> Vec<Pa
         .collect()
 }
 
-fn split_oversized_text(text: &str, max_chars: usize, label_breaks: bool) -> Vec<String> {
-    let (cont_note, cont_head) = if label_breaks {
+fn split_pack_item(item: &PackItem, max_chars: usize) -> Vec<String> {
+    let (cont_note, cont_head) = if item.label_breaks {
         (
             "\n(continued in next part)",
             "(continued from previous part)\n",
@@ -388,12 +394,31 @@ fn split_oversized_text(text: &str, max_chars: usize, label_breaks: bool) -> Vec
     };
     let reserve = cont_note.chars().count().max(cont_head.chars().count()) + 1;
     let chunk_cap = max_chars.saturating_sub(reserve * 2).max(1);
+    let raw = match &item.canon_text {
+        Some(canon) => {
+            let canon_slices = raw_split_bounds(canon, chunk_cap);
+            project_splits(&item.text, &canon_slices)
+        }
+        None => raw_split_bounds(&item.text, chunk_cap),
+    };
+    let last = raw.len().saturating_sub(1);
+    raw.into_iter()
+        .enumerate()
+        .map(|(i, chunk)| {
+            let head = if i > 0 { cont_head } else { "" };
+            let tail = if i < last { cont_note } else { "" };
+            format!("{head}{chunk}{tail}")
+        })
+        .collect()
+}
+
+fn raw_split_bounds(text: &str, chunk_cap: usize) -> Vec<&str> {
     let mut chunks = Vec::new();
     let mut rest = text;
     while !rest.is_empty() {
         let rest_chars = rest.chars().count();
         if rest_chars <= chunk_cap && !chunks.is_empty() {
-            chunks.push(format!("{cont_head}{rest}"));
+            chunks.push(rest);
             break;
         }
         let cap = if rest_chars <= chunk_cap {
@@ -402,14 +427,57 @@ fn split_oversized_text(text: &str, max_chars: usize, label_breaks: bool) -> Vec
             chunk_cap
         };
         let (head, tail) = rest.split_at(find_split_byte(rest, cap));
-        chunks.push(if chunks.is_empty() {
-            format!("{head}{cont_note}")
-        } else {
-            format!("{cont_head}{head}{cont_note}")
-        });
+        chunks.push(head);
         rest = tail;
     }
     chunks
+}
+
+fn project_splits<'a>(viewer: &'a str, canon_slices: &[&str]) -> Vec<&'a str> {
+    let mut out = Vec::with_capacity(canon_slices.len());
+    let mut v_rest = viewer;
+    for (i, slice) in canon_slices.iter().enumerate() {
+        if i + 1 == canon_slices.len() {
+            out.push(v_rest);
+            break;
+        }
+        let nl = slice.bytes().filter(|&b| b == b'\n').count();
+        let split_at = if nl > 0 && slice.ends_with('\n') {
+            nth_newline_byte(v_rest, nl).unwrap_or(v_rest.len())
+        } else {
+            let no_nl = canon_slices[i + 1..]
+                .iter()
+                .take_while(|s| !s.contains('\n'))
+                .count();
+            let next_has_nl = canon_slices
+                .get(i + 1 + no_nl)
+                .is_some_and(|s| !s.starts_with('\n'));
+            let rem_same_line = no_nl + usize::from(next_has_nl);
+            let v_line_chars = v_rest
+                .split_once('\n')
+                .map_or(v_rest, |(line, _)| line)
+                .chars()
+                .count();
+            let take_chars = slice
+                .chars()
+                .count()
+                .min(v_line_chars.saturating_sub(rem_same_line));
+            v_rest
+                .char_indices()
+                .nth(take_chars)
+                .map_or(v_rest.len(), |(idx, _)| idx)
+        };
+        let (head, tail) = v_rest.split_at(split_at);
+        out.push(head);
+        v_rest = tail;
+    }
+    out
+}
+
+fn nth_newline_byte(text: &str, count: usize) -> Option<usize> {
+    text.match_indices('\n')
+        .nth(count - 1)
+        .map(|(idx, _)| idx + 1)
 }
 
 fn find_split_byte(text: &str, max_chars: usize) -> usize {

@@ -6,7 +6,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use self::fit::{OutlineMeta, fit_single_chapter, fit_whole_outline};
-use self::render::{format_end_line, format_task_line, render_chapters};
+use self::render::{format_end_line, format_task_line, render_chapters, with_canon};
 use self::revision::{RebuiltChanges, issue_revision, open_and_read_changes};
 use super::super::people::people_names;
 use super::super::spaces::{space_identity, space_namespace};
@@ -203,7 +203,10 @@ async fn serve_outline_text(
         .is_agent()
         .then(|| read.caller.agent_id().map(|id| id.to_string()))
         .flatten();
-    let task_line = format_task_line(&loaded.header.summary, task_state, viewer_id.as_deref());
+    let (task_line, task_line_canon, _) = with_canon(viewer_id.as_deref(), |m| {
+        format_task_line(&loaded.header.summary, task_state, m)
+    });
+    let task_line_worst_delta = task_line_canon.saturating_sub(task_line.chars().count());
     let task_id = encode_task_id(read.task.random_id);
     let key = format_key(KeyKind::Task, read.task.number);
     if loaded.chapters.is_empty() {
@@ -223,7 +226,13 @@ async fn serve_outline_text(
     build_started_text(
         read,
         query,
-        (rev, task_id, key, task_line, viewer_id),
+        (
+            rev,
+            task_id,
+            key,
+            (task_line, task_line_worst_delta),
+            viewer_id,
+        ),
         &loaded,
     )
 }
@@ -231,7 +240,13 @@ async fn serve_outline_text(
 fn build_started_text(
     read: &OutlineRead<'_>,
     query: &TextQuery,
-    (rev, task_id, key, task_line, viewer_id): (String, String, String, String, Option<String>),
+    (rev, task_id, key, (task_line, task_line_worst_delta), viewer_id): (
+        String,
+        String,
+        String,
+        (String, usize),
+        Option<String>,
+    ),
     loaded: &LoadedOutline,
 ) -> Result<TaskOutlineText, TaskError> {
     let end_line = loaded
@@ -256,6 +271,7 @@ fn build_started_text(
         revision: rev.clone(),
         newest: query.newest,
         task_line,
+        task_line_worst_delta,
         end_line,
     };
     let fitted = match query.chapter {

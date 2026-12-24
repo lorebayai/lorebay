@@ -21,9 +21,12 @@ const BOUNDED_NAME_CHARS: usize = 100;
 const BOUNDED_TITLE_CHARS: usize = 200;
 // Every server must cut and shorten identically so shared revision numbers stay valid.
 const WHOLE_DECISION_MAX_CHARS: usize = 2_000;
+const CANON_SPLIT_THRESHOLD: usize = 7_000;
+
+pub(super) type CanonRendered = (String, usize, Option<String>);
 
 #[derive(Clone, Copy)]
-enum MarkMode<'a> {
+pub(super) enum MarkMode<'a> {
     None,
     Viewer(&'a str),
     WorstCase,
@@ -39,9 +42,8 @@ pub(super) struct RenderedChapter {
 pub(super) fn format_task_line(
     summary: &TaskSummary,
     state: TaskState,
-    viewer_agent_id: Option<&str>,
+    mode: MarkMode<'_>,
 ) -> String {
-    let mode = viewer_agent_id.map_or(MarkMode::None, MarkMode::Viewer);
     let title = truncate_chars(&summary.title, BOUNDED_TITLE_CHARS);
     let state_word = task_state_word(state);
     let sponsor = truncate_chars(&summary.person, BOUNDED_NAME_CHARS);
@@ -163,18 +165,31 @@ fn number_items<'a, T>(
         .collect()
 }
 
-fn with_canon(viewer: Option<&str>, render: impl Fn(MarkMode<'_>) -> String) -> (String, usize) {
+pub(super) fn with_canon(
+    viewer: Option<&str>,
+    render: impl Fn(MarkMode<'_>) -> String,
+) -> CanonRendered {
     let text = render(viewer.map_or(MarkMode::None, MarkMode::Viewer));
-    (text, render(MarkMode::WorstCase).chars().count())
+    let worst = render(MarkMode::WorstCase);
+    let none = render(MarkMode::None);
+    let worst_len = worst.chars().count();
+    let none_len = none.chars().count();
+    let (canon, canonical_len) = if none_len > worst_len {
+        (none, none_len)
+    } else {
+        (worst, worst_len)
+    };
+    let overflow = (canonical_len > CANON_SPLIT_THRESHOLD && canon != text).then_some(canon);
+    (text, canonical_len, overflow)
 }
 
-type TimedEntry = (i64, usize, (String, usize));
-type AskedEntry = (i64, usize, bool, (String, usize), Option<WaitingMeta>);
-type TailEntry = (bool, (String, usize), Option<WaitingMeta>);
+type TimedEntry = (i64, usize, CanonRendered);
+type AskedEntry = (i64, usize, bool, CanonRendered, Option<WaitingMeta>);
+type TailEntry = (bool, CanonRendered, Option<WaitingMeta>);
 
 #[derive(Default)]
 struct ChapterBuckets {
-    events: Vec<(i64, (String, usize))>,
+    events: Vec<(i64, CanonRendered)>,
     asked: Vec<AskedEntry>,
     checked: Vec<TimedEntry>,
     files: Vec<TimedEntry>,
@@ -185,7 +200,7 @@ fn push_item(
     items: &mut Vec<ChapterItem>,
     ch_num: i64,
     (section, kind_rank, at, is_waiting): (Section, u8, i64, bool),
-    (text, canonical_len): (String, usize),
+    (text, canonical_len, canon_text): CanonRendered,
     waiting: Option<WaitingMeta>,
 ) {
     let seq = items.len() + 1;
@@ -195,6 +210,7 @@ fn push_item(
         rank: (ch_num, kind_rank, at, seq),
         text,
         canonical_len,
+        canon_text,
         waiting,
     });
 }
@@ -371,7 +387,7 @@ fn collect_extra_asked(
                 let len = line.chars().count();
                 let meta =
                     whole_outline.then(|| (ch_num, chapter_base_name(ch), *at, id.to_string()));
-                asked.push((*at, 0, true, (line, len), meta));
+                asked.push((*at, 0, true, (line, len, None), meta));
             }
         }
         return;
@@ -502,7 +518,7 @@ fn collect_live_or_end_tail(ctx: &RenderCtx<'_>, ch: &Chapter) -> Vec<TailEntry>
         }
         if is_live && let Some(mw) = meanwhile_block(&ctx.loaded.header.waits) {
             let len = mw.chars().count();
-            tail.push((false, (mw, len), None));
+            tail.push((false, (mw, len, None), None));
         }
     }
     for child in &ctx.loaded.header.children {

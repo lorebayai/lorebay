@@ -784,34 +784,7 @@ async fn read_all_chapter_parts(
     task: &CreatedTask,
     chapter: i64,
 ) -> Vec<TaskOutlineText> {
-    let ch_arg = Some(PageArgument::Text(chapter.to_string()));
-    let first = read_text(
-        fixture,
-        &fixture.agent,
-        task,
-        TaskOutlineTextInput::builder()
-            .chapter(ch_arg.clone())
-            .build(),
-    )
-    .await
-    .unwrap();
-    let mut parts = vec![first.clone()];
-    for part_num in 2..=first.parts {
-        let next = read_text(
-            fixture,
-            &fixture.agent,
-            task,
-            TaskOutlineTextInput::builder()
-                .chapter(ch_arg.clone())
-                .part(PageArgument::Text(part_num.to_string()))
-                .revision(PageArgument::Text(first.revision.clone()))
-                .build(),
-        )
-        .await
-        .unwrap();
-        parts.push(next);
-    }
-    parts
+    read_all_chapter_parts_as(fixture, &fixture.agent, task, chapter).await
 }
 
 fn rejoin_parts(parts: &[TaskOutlineText]) -> String {
@@ -918,4 +891,196 @@ async fn assert_section_order_and_headers(fixture: &Fixture) {
     assert!(asked_pos < notes_pos, "{}", whole.text);
     assert!(whole.text.contains("Keep second note"));
     assert!(!whole.text.contains("Drop first note"));
+}
+
+#[tokio::test]
+async fn read_task_outline_text_keeps_same_split_and_cap_with_long_agent_checks() {
+    with_postgres(async |fixture| assert_long_agent_check_parts_and_cap(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_long_agent_check_parts_and_cap(fixture).await).await;
+}
+
+async fn assert_long_agent_check_parts_and_cap(fixture: &Fixture) {
+    fixture.space().await;
+    let long_agent = fixture.agent_named(&fixture.person, &"a".repeat(80)).await;
+    let task = create_claimed_task(fixture, &long_agent, "Long agent checks").await;
+    save_checkpoint(fixture, &long_agent, &task, "Checks step", None).await;
+    let checks: Vec<_> = (1..=75)
+        .map(|i| {
+            VerifiedItemInput::builder()
+                .what(format!("check item {i:02}"))
+                .outcome(VerifiedAgentOutcome::Pass)
+                .build()
+        })
+        .collect();
+    let result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("All checks".to_owned()))
+            .verified(checks)
+            .build(),
+    )
+    .unwrap();
+    let finish_in = TaskFinishInput::builder()
+        .result(result)
+        .ending(TaskEnding::Done)
+        .build();
+    fixture
+        .state
+        .run_write(async |w| finish_task(w, &long_agent, key_target(&task), finish_in).await)
+        .await
+        .unwrap();
+
+    let person_parts = read_all_chapter_parts_as(fixture, &fixture.person, &task, 2).await;
+    let holder_parts = read_all_chapter_parts_as(fixture, &long_agent, &task, 2).await;
+    assert!(person_parts.len() >= 2, "{}", person_parts.len());
+    assert_eq!(person_parts.len(), holder_parts.len());
+    for part in &person_parts {
+        assert!(
+            part.text.chars().count() <= 8_000,
+            "{}",
+            part.text.chars().count()
+        );
+    }
+}
+
+#[tokio::test]
+async fn read_task_outline_text_splits_oversized_draft_same_for_all_readers() {
+    with_postgres(async |fixture| assert_oversized_draft_split_parity(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_oversized_draft_split_parity(fixture).await).await;
+}
+
+async fn assert_oversized_draft_split_parity(fixture: &Fixture) {
+    fixture.space().await;
+    let long_agent = fixture.agent_named(&fixture.person, &"b".repeat(80)).await;
+    let task = create_claimed_task(fixture, &long_agent, "Oversized draft").await;
+    save_checkpoint(fixture, &long_agent, &task, "Draft step", None).await;
+    let checks: Vec<_> = (1..=140)
+        .map(|i| {
+            VerifiedItemInput::builder()
+                .what(format!("draft check item {i:03}"))
+                .outcome(VerifiedAgentOutcome::Pass)
+                .build()
+        })
+        .collect();
+    let draft = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Large draft".to_owned()))
+            .verified(checks)
+            .build(),
+    )
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |w| {
+            change_task(
+                w,
+                &long_agent,
+                key_target(&task),
+                TaskChanges::builder().result(draft).build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+
+    let person_parts = read_all_chapter_parts_as(fixture, &fixture.person, &task, 2).await;
+    let holder_parts = read_all_chapter_parts_as(fixture, &long_agent, &task, 2).await;
+    assert!(person_parts.len() >= 3, "{}", person_parts.len());
+    assert_eq!(person_parts.len(), holder_parts.len());
+    for part in person_parts.iter().chain(&holder_parts) {
+        assert!(
+            part.text.chars().count() <= 8_000,
+            "{}",
+            part.text.chars().count()
+        );
+    }
+}
+
+#[tokio::test]
+async fn read_task_outline_text_matches_whole_omission_near_cap() {
+    with_postgres(async |fixture| assert_whole_omission_near_cap(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_whole_omission_near_cap(fixture).await).await;
+}
+
+async fn assert_whole_omission_near_cap(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Whole boundary task").await;
+    let base_body = "x".repeat(7_600);
+    save_checkpoint(fixture, &fixture.agent, &task, "Boundary", Some(&base_body)).await;
+    let initial = read_text(fixture, &fixture.person, &task, empty_input())
+        .await
+        .unwrap();
+    let pad = 7_991_usize.saturating_sub(initial.text.chars().count());
+    let task2 = fixture.task("Whole boundary exact").await;
+    let exact_body = format!("{base_body}{}", "y".repeat(pad));
+    save_checkpoint(
+        fixture,
+        &fixture.agent,
+        &task2,
+        "Boundary",
+        Some(&exact_body),
+    )
+    .await;
+
+    let person = read_text(fixture, &fixture.person, &task2, empty_input())
+        .await
+        .unwrap();
+    let holder = read_text(fixture, &fixture.agent, &task2, empty_input())
+        .await
+        .unwrap();
+    assert!(person.text.chars().count() <= 8_000);
+    assert!(holder.text.chars().count() <= 8_000);
+    assert_eq!(holder.text.replace(" (you)", ""), person.text);
+}
+
+async fn create_claimed_task(fixture: &Fixture, agent: &Caller, title: &str) -> CreatedTask {
+    let input = NewTask::builder()
+        .title(TaskTitle::try_from(title.to_owned()).unwrap())
+        .build();
+    let task = fixture
+        .state
+        .run_write(async |w| lorebay_core::create_task(w, agent, SPACE, input).await)
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |w| claim_task(w, agent, key_target(&task)).await)
+        .await
+        .unwrap();
+    task
+}
+
+async fn read_all_chapter_parts_as(
+    fixture: &Fixture,
+    caller: &Caller,
+    task: &CreatedTask,
+    chapter: i64,
+) -> Vec<TaskOutlineText> {
+    let ch_arg = Some(PageArgument::Text(chapter.to_string()));
+    let first = read_text(
+        fixture,
+        caller,
+        task,
+        TaskOutlineTextInput::builder()
+            .chapter(ch_arg.clone())
+            .build(),
+    )
+    .await
+    .unwrap();
+    let mut parts = vec![first.clone()];
+    for part_num in 2..=first.parts {
+        let next = read_text(
+            fixture,
+            caller,
+            task,
+            TaskOutlineTextInput::builder()
+                .chapter(ch_arg.clone())
+                .part(PageArgument::Text(part_num.to_string()))
+                .revision(PageArgument::Text(first.revision.clone()))
+                .build(),
+        )
+        .await
+        .unwrap();
+        parts.push(next);
+    }
+    parts
 }
