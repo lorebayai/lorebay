@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 
 import { at, isSignInFor } from "../address";
 
-/** The shared sign-in page, which takes a username or an email and a password. */
+/** The shared sign-in page, which takes a password and an email or, on some servers, a username. */
 export class SignInPage {
   private submittedIdentifier: "email" | "username" = "username";
 
@@ -24,9 +24,7 @@ export class SignInPage {
   }
 
   async submit(login: string, password: string): Promise<void> {
-    await this.page
-      .getByLabel("Username or email", { exact: true })
-      .fill(login);
+    await this.page.getByLabel(/^(Username or email|Email)$/).fill(login);
     await this.page.getByLabel("Password", { exact: true }).fill(password);
     await this.page
       .getByRole("button", { name: "Sign in", exact: true })
