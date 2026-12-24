@@ -548,7 +548,7 @@ pub(crate) async fn signed_in_agent(
         .await?
         .filter(|row| row.tenant_id == tenant_id)
         .ok_or(AccessError::Unauthorized)?;
-    refuse_deleted_account(transaction, row.account_id).await?;
+    refuse_inactive_account(transaction, row.account_id).await?;
     let tenant = tenant_id.to_string();
     let kind = tenant_kind(transaction, &tenant).await?;
     let (person, org_role) = linked_caller_person(transaction, row.account_id, &tenant, kind)
