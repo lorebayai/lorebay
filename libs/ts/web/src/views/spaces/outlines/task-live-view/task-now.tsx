@@ -6,7 +6,6 @@ import {
 import {
   LatestFilesShelf,
   NowChapterCard,
-  RecordHarness,
   RecordMark,
   TaskRow,
   TaskSteps,
@@ -58,16 +57,9 @@ export function TaskShelf({
       files={files.map((file) => ({ ...file, preview: previewOf(file) }))}
       supporting={scene.files.length - files.length}
       empty={
-        isStopped(scene) ? (
-          "No files were added."
-        ) : (
-          <>
-            {actor.name}
-            {actor.harness && " "}
-            <RecordHarness actor={actor} />
-            ’s files will appear here.
-          </>
-        )
+        isStopped(scene)
+          ? "No files were added."
+          : `${actor.name}’s files will appear here.`
       }
       proposal={scene.proposal}
       outline={outline}
@@ -96,7 +88,7 @@ export function TaskNow({
 }: {
   scene: TaskLiveScene;
   chapter: TaskLiveChapter;
-  actor: (name: string) => RoadActor;
+  actor: (name: string, harness?: string) => RoadActor;
   open: OpenTaskRecord;
   onDetail: () => void;
   incoming: boolean;
@@ -136,10 +128,7 @@ export function TaskNow({
       </p>
       {scene.steps && !isStopped(scene) && (
         <div className={css.nowRow}>
-          <span>
-            {scene.agent} <RecordHarness actor={actor(scene.agent)} />
-            ’s steps
-          </span>
+          <span>{scene.agent}’s steps</span>
           <TaskSteps {...scene.steps} />
         </div>
       )}

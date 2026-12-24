@@ -40,6 +40,11 @@ export function liveTask(
   return {
     ...detail,
     ...header.summary,
+    // A summary leaves out an unknown tool, so the first read's must not outlive it.
+    ...(header.summary && {
+      agent_vendor: header.summary.agent_vendor,
+      planner_agent_vendor: header.summary.planner_agent_vendor,
+    }),
     parent: header.summary?.parent ?? detail.parent,
     started_at: header.started_at ?? detail.started_at,
     ended_at: header.ended_at === undefined ? detail.ended_at : header.ended_at,
@@ -200,9 +205,35 @@ export function requestWording({ words, verb }: OutlineRequest) {
   return verb;
 }
 
+/** A name the page shows, with the tool its agent works in. */
+interface Named {
+  name: string;
+  harness?: string;
+}
+
+function liveAgent(task: TaskDetail): Named {
+  if (task.agent_name)
+    return { name: task.agent_name, harness: task.agent_vendor?.name };
+  if (task.planner_agent_name)
+    return {
+      name: task.planner_agent_name,
+      harness: task.planner_agent_vendor?.name,
+    };
+  return { name: task.person };
+}
+
+function requester(request: OutlineRequest, agent: Named): Named {
+  const { asker, requester_agent_name: name } = request;
+  if (!name) return agent;
+  return {
+    name,
+    harness: asker?.kind === "agent" ? asker.vendor?.name : undefined,
+  };
+}
+
 function record(
   row: OutlineObject,
-  agent: string,
+  agent: Named,
   clock: TaskClock,
   checks: ReadonlyMap<string, string>,
 ): TaskLiveRecord | undefined {
@@ -210,14 +241,15 @@ function record(
     id: recordKey(row),
     revision: row.result_version ?? 1,
     when: moment(row.at, clock),
-    actor: agent,
+    actor: agent.name,
+    harness: agent.harness,
   };
   switch (row.kind) {
     case "request":
       return {
         ...base,
         kind: "event",
-        actor: row.record.requester_agent_name ?? agent,
+        ...actorOf(requester(row.record, agent)),
         title: requestWording(row.record),
         mark: isReview(row.record)
           ? "Review asked"
@@ -233,7 +265,7 @@ function record(
       return {
         ...base,
         kind: "answer",
-        actor: by ?? agent,
+        ...(by !== null && actorOf({ name: by })),
         title: answer ?? asked,
         mark,
         detail:
@@ -277,7 +309,7 @@ function record(
       return {
         ...base,
         kind: "check",
-        actor: by.name,
+        ...actorOf({ name: by.name, harness: by.vendor?.name }),
         title: check ?? note ?? (pass ? "Passed" : "Failed"),
         mark: pass ? "Passed" : "Failed",
         detail:
@@ -288,7 +320,10 @@ function record(
       return {
         ...base,
         kind: "event",
-        actor: row.record.agent_name,
+        ...actorOf({
+          name: row.record.agent_name,
+          harness: row.record.agent_vendor?.name,
+        }),
         title:
           row.record.result.headline ??
           `Version ${String(row.record.version)} of the result`,
@@ -298,7 +333,7 @@ function record(
       return {
         ...base,
         kind: "event",
-        actor: row.record.by.name,
+        ...actorOf({ name: row.record.by.name }),
         title: row.record.words,
         detail: row.record.reason ?? undefined,
       };
@@ -309,7 +344,10 @@ function record(
         kind: "file",
         // A file record opens the version it saved, not the result's.
         revision: row.record.version ?? 1,
-        actor: row.record.agent_name,
+        ...actorOf({
+          name: row.record.agent_name,
+          harness: row.record.agent_vendor?.name,
+        }),
         title: row.record.title,
         fileId: row.record.id,
         mark:
@@ -323,6 +361,10 @@ function record(
     default:
       return undefined;
   }
+}
+
+function actorOf({ name, harness }: Named) {
+  return { actor: name, harness };
 }
 
 function checkKey(version: number | undefined, item: string | undefined) {
@@ -357,7 +399,7 @@ export interface OpenChapter {
 function sceneChapters(
   index: Outline | null,
   open: OpenChapter,
-  agent: string,
+  agent: Named,
   clock: TaskClock,
   chapterHref: (chapter: number) => string | undefined,
   task: TaskDetail,
@@ -423,11 +465,12 @@ function sceneChapters(
 function questions(
   task: TaskDetail,
   requests: readonly OutlineRequest[],
-  agent: string,
+  agent: Named,
   clock: TaskReading,
   taskHref: string,
 ): TaskLiveQuestion[] {
   return requests.map((request) => {
+    const asker = requester(request, agent);
     const words = request.words;
     const title = requestWording(request);
     return {
@@ -437,7 +480,8 @@ function questions(
       spaceId: task.space.id,
       title,
       short: title,
-      asker: request.requester_agent_name ?? agent,
+      asker: asker.name,
+      askerHarness: asker.harness,
       answerer: request.waits_on?.name ?? "Not assigned yet",
       answererId: request.waits_on?.id,
       age: age(request.created_at, clock),
@@ -491,6 +535,7 @@ function children(
                 : "Working",
     chapter: String(planned.get(child.task_id) ?? ""),
     actor: child.agent_name ?? child.person,
+    harness: child.agent_name ? child.agent_vendor?.name : undefined,
     waitingOn: child.waiting_request?.waits_on?.name,
     href: taskHref(child.key),
   }));
@@ -575,7 +620,7 @@ export function projectLiveScene({
   fileHref: FileSource["fileHref"];
 }): TaskLiveScene {
   const task = liveTask(detail, index);
-  const agent = task.agent_name ?? task.planner_agent_name ?? task.person;
+  const agent = liveAgent(task);
   const chapters = sceneChapters(index, open, agent, clock, chapterHref, task);
   const waits = index?.header?.waits ?? [];
   const terminal =
@@ -603,7 +648,8 @@ export function projectLiveScene({
     href: taskHref,
     liveHref,
     status: status(task),
-    agent,
+    agent: agent.name,
+    harness: agent.harness,
     sponsor: task.person,
     viewer: task.person_id === reader ? task.person : "",
     goal: "Unfiled",
@@ -619,7 +665,7 @@ export function projectLiveScene({
     version: task.result_version || undefined,
     steps: steps ? { done: steps.done, total: steps.of } : undefined,
     tested: task.result
-      ? projectTested(task.result.verified, agent, clock)
+      ? projectTested(task.result.verified, agent.name, clock, agent.harness)
       : [],
     chapters,
     files: shelfFiles(

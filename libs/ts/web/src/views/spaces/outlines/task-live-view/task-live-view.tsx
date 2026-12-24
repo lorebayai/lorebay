@@ -893,7 +893,11 @@ function ScopedTaskLive(
     () => (snapshot && paused ? projectScene(snapshot.scene) : scene),
     [paused, snapshot, projectScene, scene],
   );
-  const actor = (name: string) => actors[name] ?? { name };
+  // Each record brings its own agent's tool; the name picks only the tile.
+  const actor = (name: string, harness?: string) => ({
+    ...(actors[name] ?? { name }),
+    harness,
+  });
   const chapters = useMemo<readonly Chapter[]>(
     () =>
       displayed.chapters.map((chapter, index) => ({
@@ -1275,7 +1279,10 @@ function ScopedTaskLive(
   const taskDetail = (
     <>
       <p>
-        <PersonLine name={scene.agent} actor={actor(scene.agent)} />{" "}
+        <PersonLine
+          name={scene.agent}
+          actor={actor(scene.agent, scene.harness)}
+        />{" "}
         <span>for</span>{" "}
         <PersonLine name={scene.sponsor} actor={actor(scene.sponsor)} />
       </p>
@@ -1460,7 +1467,7 @@ function ScopedTaskLive(
                 shelf={
                   <TaskShelf
                     scene={content}
-                    actor={actor(scene.agent)}
+                    actor={actor(scene.agent, scene.harness)}
                     open={open}
                   />
                 }

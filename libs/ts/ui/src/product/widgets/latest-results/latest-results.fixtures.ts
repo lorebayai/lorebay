@@ -120,7 +120,12 @@ const dayMs = 86_400_000;
 
 function storyResult(input: StoryResultData) {
   const { taskKey, file, kind, facts, ageMinutes, age } = input;
-  const { name, tint, space: agentSpace } = required(agent(input.agent));
+  const {
+    name,
+    harness,
+    tint,
+    space: agentSpace,
+  } = required(agent(input.agent));
   const goal = world.goals.find(({ name }) => name === input.goal);
   const task = world.tasks.find(({ key }) => key === taskKey);
   const spaceId = task?.space ?? goal?.space ?? input.space ?? agentSpace;
@@ -140,7 +145,7 @@ function storyResult(input: StoryResultData) {
     reviewHref: `/${org}/${id}/tasks/${taskKey}?view=review`,
     space: { id, name: spaceName },
     goal: goal?.name ?? input.goal,
-    agent: { name, tone: tones[tint] },
+    agent: { name, harness, tone: tones[tint] },
     file: { name: file, kind, facts, preview: storyLatestResultPreviews[file] },
     review: input.review,
     waitsOn,
@@ -211,7 +216,11 @@ export const storyLatestResultsWorstCase = {
       title: resultScenarios.novemberInvoices.title,
       href: `/${org}/${finance.id}/files?view=all&task=${resultScenarios.novemberInvoices.taskKey}`,
       space: { id: finance.id, name: finance.name },
-      agent: { name: resultScenarios.novemberInvoices.agent, tone: "tint-1" },
+      agent: {
+        name: resultScenarios.novemberInvoices.agent,
+        harness: agent(resultScenarios.novemberInvoices.agent)?.harness,
+        tone: "tint-1",
+      },
       goal: resultScenarios.novemberInvoices.goal,
       file: resultScenarios.novemberInvoices.file,
       review: "to-review",

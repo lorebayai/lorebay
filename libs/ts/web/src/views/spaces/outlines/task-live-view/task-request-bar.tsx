@@ -26,7 +26,7 @@ export function TaskRequestBar({
   | "phone"
   | "readerId"
 > & {
-  actor: (name: string) => RoadActor;
+  actor: (name: string, harness?: string) => RoadActor;
   outlined: boolean;
   open: OpenTaskRecord;
 }) {
@@ -77,7 +77,13 @@ export function TaskRequestBar({
       : (result?.title ?? selectedQuestion?.short));
   return (
     <WaitingRequestBar
-      actor={actor(theirs?.answerer ?? selectedQuestion?.asker ?? scene.agent)}
+      actor={
+        theirs
+          ? actor(theirs.answerer)
+          : selectedQuestion
+            ? actor(selectedQuestion.asker, selectedQuestion.askerHarness)
+            : actor(scene.agent, scene.harness)
+      }
       title={title ?? ""}
       amount={question?.amount}
       action={

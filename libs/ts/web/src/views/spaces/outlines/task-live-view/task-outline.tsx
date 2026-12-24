@@ -36,7 +36,7 @@ export function TaskOutline({
   scene: TaskLiveScene;
   chapters: readonly Chapter[];
   byId: ReadonlyMap<string, TaskLiveChapter>;
-  actor: (name: string) => RoadActor;
+  actor: (name: string, harness?: string) => RoadActor;
   phone: boolean;
   open: OpenTaskRecord;
   active?: string;
@@ -121,7 +121,7 @@ export function TaskOutline({
         shelf: (
           <TaskShelf
             scene={scene}
-            actor={actor(scene.agent)}
+            actor={actor(scene.agent, scene.harness)}
             open={open}
             outline
           />

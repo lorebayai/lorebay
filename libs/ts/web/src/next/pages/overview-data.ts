@@ -235,7 +235,10 @@ async function readResults(context: OverviewContext) {
       title: result.task.title,
       href: page(context, "task", { key: result.task.key }),
       space,
-      agent: agentMark(result.agent.id, result.agent.name),
+      agent: {
+        ...agentMark(result.agent.id, result.agent.name),
+        harness: result.agent.vendor?.name,
+      },
       file: {
         name: file.title,
         kind: spaceFileKindLabel(file.kind),

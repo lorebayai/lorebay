@@ -443,6 +443,7 @@ function resultCard(
     title: result.task.title,
     agent: result.agent.name,
     agentId: result.agent.id,
+    harness: result.agent.vendor?.name,
     spaceId: result.space.id,
     href: new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/")).href,
     cover: covers[file.kind] ?? "page",

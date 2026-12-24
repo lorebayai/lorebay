@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { fn } from "storybook/test";
 import { Card } from "../../../primitives/card";
 import { SlotPlaceholder } from "../../../primitives/slot-placeholder";
-import { world } from "../../story-data/world";
+import { agent, world } from "../../story-data/world";
 import type { AgentSpendRecord } from "../agent-spend/agent-spend";
 import {
   storyAgentSpendInput,
@@ -86,6 +86,7 @@ const latestResults = storyLatestResults.map((result): ResultCard => ({
   title: result.title,
   agent: result.agent.name,
   agentId: result.agent.name,
+  harness: agent(result.agent.name)?.harness,
   spaceId: result.space.id,
   href: result.href,
   cover: /csv|sheet/i.test(result.file.kind) ? "grid" : "page",

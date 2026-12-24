@@ -151,7 +151,7 @@ export function TaskPanel(props: PanelProps) {
                 line={
                   <PersonLine
                     name={scene.agent}
-                    actor={view.actor(scene.agent)}
+                    actor={view.actor(scene.agent, scene.harness)}
                   >
                     {" "}
                     · {chapter.time}
@@ -171,7 +171,10 @@ export function TaskPanel(props: PanelProps) {
           view={view}
           title={child.title}
           context={
-            <PersonLine name={child.actor} actor={view.actor(child.actor)}>
+            <PersonLine
+              name={child.actor}
+              actor={view.actor(child.actor, child.harness)}
+            >
               {" "}
               · {child.status}
             </PersonLine>

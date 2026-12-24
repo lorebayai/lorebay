@@ -24,6 +24,7 @@ export type ResultCard = {
   title: string;
   agent: string;
   agentId?: string;
+  harness?: string;
   spaceId: string;
   href: string;
   cover: CoverKind;
@@ -90,10 +91,12 @@ function ResultCover({ kind }: { kind: CoverKind }) {
 function ResultByline({
   name,
   agentId,
+  harness,
   contributors,
 }: {
   name: string;
   agentId?: string;
+  harness?: string;
   contributors: WidgetContentProps["contributors"];
 }) {
   const record = agentId === undefined ? undefined : contributors[agentId];
@@ -108,12 +111,8 @@ function ResultByline({
       />
       <span>
         <bdi>{name}</bdi>{" "}
-        {record?.harness && (
-          <HarnessLogo
-            harness={record.harness}
-            presentation="nested"
-            size="row"
-          />
+        {harness && (
+          <HarnessLogo harness={harness} presentation="nested" size="row" />
         )}
       </span>
     </span>
@@ -205,6 +204,7 @@ export function HomeLatestResults({
               <ResultByline
                 name={record.agent}
                 agentId={record.agentId}
+                harness={record.harness}
                 contributors={contributors}
               />
               <span className={css.resultState} data-review={state}>

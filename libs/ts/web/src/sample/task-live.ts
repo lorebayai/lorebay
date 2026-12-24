@@ -809,6 +809,34 @@ function withChapterLinks(scene: Scene): Scene {
   };
 }
 
+/** Gives each sample agent's name its tool, as the server does for each record. */
+export function withHarnesses(scene: Scene): Scene {
+  const of = (name: string) => taskLiveActors[name]?.harness;
+  return {
+    ...scene,
+    harness: of(scene.agent),
+    chapters: scene.chapters.map((chapter) => ({
+      ...chapter,
+      records: chapter.records.map((entry) => ({
+        ...entry,
+        harness: of(entry.actor),
+      })),
+    })),
+    requests: scene.requests.map((ask) => ({
+      ...ask,
+      askerHarness: of(ask.asker),
+    })),
+    children: scene.children.map((child) => ({
+      ...child,
+      harness: of(child.actor),
+    })),
+    tested: scene.tested.map((item) => ({
+      ...item,
+      harness: item.who === undefined ? undefined : of(item.who),
+    })),
+  };
+}
+
 export function isTaskOutlineRequest(
   { target, kind }: Request,
   spaceId: string,

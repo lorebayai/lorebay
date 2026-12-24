@@ -37,6 +37,8 @@ export interface TaskLiveRecord {
   title: string;
   kind: RecordKind;
   actor: string;
+  /** The tool `actor` works in; a person has none. */
+  harness?: string;
   when: string;
   detail?: string;
   mark?: string;
@@ -77,6 +79,7 @@ export interface TaskLiveQuestion {
   title: string;
   short: string;
   asker: string;
+  askerHarness?: string;
   answerer: string;
   /** Names only label; IDs decide who may answer. */
   answererId?: string;
@@ -115,6 +118,7 @@ export interface TaskLiveChild {
   status: "Done" | "Waiting" | "Failed" | "Canceled" | "Planned" | "Working";
   chapter: string;
   actor: string;
+  harness?: string;
   waitingOn?: string;
   href?: string;
 }
@@ -201,6 +205,7 @@ export interface TaskLiveScene {
     | "Returned"
     | "Declined";
   agent: string;
+  harness?: string;
   sponsor: string;
   viewer: string;
   goal: string;

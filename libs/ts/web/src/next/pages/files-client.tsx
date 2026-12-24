@@ -339,7 +339,12 @@ export function FilesClient({
         href,
         space: { id: result.space.id, name: space.name },
         goal: "",
-        agent: { name: actor.name, letter: actor.letter, tone: actor.tone },
+        agent: {
+          name: actor.name,
+          letter: actor.letter,
+          tone: actor.tone,
+          harness: chosen.agent_vendor?.name,
+        },
         file: {
           name: chosen.title,
           kind: kindLabel,
