@@ -43,15 +43,13 @@ export function deadlineWord(locale: string, date: ISODate, today: ISODate) {
   const preset = deadlinePresets(today)
     .slice(0, 3)
     .find(([, day]) => date === day);
-  return (
-    preset?.[0] ??
-    formats(locale).dateTime(date, {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      year: date.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric",
-    })
-  );
+  if (preset) return preset[0];
+  return formats(locale).dateTime(date, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: date.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric",
+  });
 }
 
 export function deadlineLabel(
