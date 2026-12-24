@@ -306,7 +306,8 @@ async fn add_run_is_refused_once_the_agents_tool_sign_in_expires() {
     let path = namespace_path("/agents/Juno/sign-ins");
     let listed = list_page(&sponsor.server, &sponsor.alice, &path, &[]).await;
     let tool = Uuid::parse_str(listed["items"][0]["id"].as_str().unwrap()).unwrap();
-    add_run(&sponsor).await;
+    let run = add_run(&sponsor).await;
+    exchanged(&sponsor.server, &sponsor.client, &run).await;
     let past = (Utc::now() - TimeDelta::seconds(1)).fixed_offset();
     let column = ("agent_sign_in", "refresh_expires_at");
     sponsor.server.set_timestamp_by_id(column, tool, past).await;

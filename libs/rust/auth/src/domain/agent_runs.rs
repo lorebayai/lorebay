@@ -22,7 +22,7 @@ use super::access::{
     AccessError, AgentTenantLock, PersonCaller, active_linked_person, lock_agent_graph,
 };
 use super::agents::{
-    AgentError, coding_tool, is_live_connection, resolve_agent_target, tool_vendor,
+    AgentError, is_live_connection, resolve_agent_target, sign_in_tool, tool_vendor,
 };
 use super::authorization::{AuthorizationError, charge_sign_in_start, check_sign_in_cap};
 use super::caller::VerifiedCaller;
@@ -248,8 +248,8 @@ async fn newest_run_tool(
         .into_iter()
         .map(|(row, _)| row)
         .filter(|row| {
-            let tool = coding_tool(row.tool_code.as_deref(), &row.tool_name);
-            is_live_connection(row, now) && RUN_TOOLS.contains(&tool)
+            is_live_connection(row, now)
+                && sign_in_tool(row).is_some_and(|tool| RUN_TOOLS.contains(&tool))
         })
         .max_by_key(|row| (row.created_at, row.id)))
 }
