@@ -99,20 +99,98 @@ struct ValidatedFinding<'a> {
     evidence_note: Option<String>,
 }
 
-async fn validate_finding<'a>(
+/// What tells a reopening from a rewording, for findings that name an older wording version.
+#[derive(Default)]
+struct OlderWordings {
+    reopened_versions: HashSet<i64>,
+    read: Vec<space_goal_term_check::Model>,
+}
+
+/// Checks the findings in order, so a refusal names the first one refused.
+async fn validate_findings<'a>(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_goal::Model,
+    items: Vec<FindingInput<'a>>,
+) -> Result<Vec<ValidatedFinding<'a>>, (Option<usize>, GoalError)> {
+    let older = load_older_wordings(write, &items)
+        .await
+        .map_err(|err| (None, err))?;
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            validate_finding(caller, row, &older, item).map_err(|err| (Some(idx), err))
+        })
+        .collect()
+}
+
+async fn load_older_wordings(
+    write: &Write<'_>,
+    items: &[FindingInput<'_>],
+) -> Result<OlderWordings, GoalError> {
+    let older: Vec<_> = items
+        .iter()
+        .filter_map(|item| {
+            let given = item.input.wording_version?;
+            (1..item.check.wording_version)
+                .contains(&given)
+                .then_some((item.check, given))
+        })
+        .collect();
+    if older.is_empty() {
+        return Ok(OlderWordings::default());
+    }
+    let mut current: Vec<_> = older
+        .iter()
+        .map(|(check, _)| (check.goal_id, check.wording_version))
+        .collect();
+    current.sort_unstable();
+    current.dedup();
+    let reopened_versions: HashSet<_> = GoalTermsRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .current_for(&current)
+        .await?
+        .into_iter()
+        .filter(|terms| terms.reopened_from_achieved)
+        .map(|terms| terms.version)
+        .collect();
+    let mut given: Vec<_> = older
+        .iter()
+        .filter(|(check, _)| reopened_versions.contains(&check.wording_version))
+        .map(|&(check, given)| (check.goal_id, given))
+        .collect();
+    given.sort_unstable();
+    given.dedup();
+    let read = if given.is_empty() {
+        Vec::new()
+    } else {
+        GoalTermCheckRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .for_versions(&given)
+            .await?
+    };
+    Ok(OlderWordings {
+        reopened_versions,
+        read,
+    })
+}
+
+fn validate_finding<'a>(
+    caller: &Caller,
+    row: &space_goal::Model,
+    older: &OlderWordings,
     item: FindingInput<'a>,
 ) -> Result<ValidatedFinding<'a>, GoalError> {
     require_wording(
-        write,
         caller,
         row,
+        older,
         (item.number, item.check),
         item.input.wording_version,
-    )
-    .await?;
+    )?;
     let (verdict, reading) = judge(
         item.number,
         item.check,
@@ -245,13 +323,7 @@ pub(super) async fn record_findings(
     if items.is_empty() {
         return Ok(Vec::new());
     }
-    let mut validated = Vec::with_capacity(items.len());
-    for (idx, item) in items.into_iter().enumerate() {
-        let item = validate_finding(write, caller, row, item)
-            .await
-            .map_err(|err| (Some(idx), err))?;
-        validated.push(item);
-    }
+    let validated = validate_findings(write, caller, row, items).await?;
     let mut context = load_write_context(write, caller, row, &validated)
         .await
         .map_err(|err| (None, err))?;
@@ -425,10 +497,10 @@ pub(super) fn check_by_reference<'a>(
     Ok((number, check))
 }
 
-async fn require_wording(
-    write: &Write<'_>,
+fn require_wording(
     caller: &Caller,
     row: &space_goal::Model,
+    older: &OlderWordings,
     (number, check): (i64, &space_goal_term_check::Model),
     given: Option<i64>,
 ) -> Result<(), GoalError> {
@@ -451,7 +523,7 @@ async fn require_wording(
             ),
         ));
     }
-    if given >= check.wording_version || only_reopened(write, check, given).await? {
+    if given >= check.wording_version || only_reopened(older, check, given)? {
         return Ok(());
     }
     let again = if check.kind == "target" {
@@ -468,34 +540,24 @@ async fn require_wording(
 }
 
 /// Whether reopening alone moved the check past the version given, so its words still hold.
-async fn only_reopened(
-    write: &Write<'_>,
+fn only_reopened(
+    older: &OlderWordings,
     check: &space_goal_term_check::Model,
     given: i64,
 ) -> Result<bool, GoalError> {
-    let tx = write.transaction();
-    let reopened = GoalTermsRepository::builder()
-        .connection(tx)
-        .build()
-        .at_version(check.goal_id, check.wording_version)
-        .await?
-        .is_some_and(|terms| terms.reopened_from_achieved);
-    if !reopened {
+    if !older.reopened_versions.contains(&check.wording_version) {
         return Ok(false);
     }
-    let read = GoalTermCheckRepository::builder()
-        .connection(tx)
-        .build()
-        .at_version(check.goal_id, given)
-        .await?
-        .into_iter()
-        .find(|read| read.check_id == check.check_id);
+    let read = older
+        .read
+        .iter()
+        .find(|read| read.version == given && read.check_id == check.check_id);
     let Some(read) = read else {
         return Ok(false);
     };
     let mut kept = check.clone();
     kept.wording_version = 0;
-    preserve_check(&read, &mut kept, &None)?;
+    preserve_check(read, &mut kept, &None)?;
     Ok(kept.wording_version == read.wording_version)
 }
 

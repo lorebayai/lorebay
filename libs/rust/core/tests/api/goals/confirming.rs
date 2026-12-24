@@ -1,17 +1,24 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use lorebay_core::{
     Caller, ConfirmGoalOutcome, Goal, GoalConfirm, GoalConfirmation, GoalError, GoalNotYetAnswer,
-    GoalQuery, GoalState, NewRound, NewRoundFinding, PersonRequestStatus, PersonRequestTarget,
-    TaskState, WaitingRequestFilters, add_round, archive_space, confirm_goal,
-    deliver_ordinary_arrivals, list_arrivals, list_goals, list_waiting_requests, not_yet_goal,
-    read_person_request, reopen_goal, restore_space, set_goal, withdraw_person_request,
+    GoalQuery, GoalState, LibraryState, NewFinding, NewRound, NewRoundFinding, PersonRequestStatus,
+    PersonRequestTarget, RecordedRound, TaskState, WaitingRequestFilters, add_round, archive_space,
+    confirm_goal, deliver_ordinary_arrivals, list_arrivals, list_goals, list_waiting_requests,
+    not_yet_goal, read_person_request, reopen_goal, restore_space, set_goal,
+    withdraw_person_request,
 };
 use serde_json::{Value, json};
 
-use super::findings::{Team, goal, pass, pass_fail, record, start, team, try_record};
+use super::findings::{
+    Team, change, check, goal, pass, pass_fail, record, start, team, try_record,
+};
 use super::health::tick;
 use super::pursuit::{arrivals, assert_refused, at, disconnect, read, release};
 use super::tasks::{start as start_task, try_plan};
 use super::*;
+use crate::helpers::Gates;
 use crate::isolation::other_tenant;
 
 const DAY: u64 = 24 * 3600;
@@ -419,6 +426,93 @@ async fn reopened_goal_counts_only_later_findings() {
         // The pass names the wording read before the reopening.
         record(&t, &t.dana, "C-1", pass()).await;
         assert_eq!(goal(f, &t).await.waiting.len(), 1);
+    })
+    .await;
+}
+
+/// G-1 reopened after it was achieved, with C-3 reworded at version 2, before that.
+async fn reopened(f: &Fixture) -> Team {
+    let t = team(f).await;
+    let checks = ["The release is usable", "It is documented", "It is priced"];
+    start(f, &t, checks.map(pass_fail).into()).await;
+    change(f, &t, "C-3", "It is priced for teams").await;
+    for (check, version) in [("C-1", 1), ("C-2", 1), ("C-3", 2)] {
+        record(&t, &t.dana, check, passed_at(version)).await;
+    }
+    achieve(&t, &f.person).await;
+    t.state
+        .run_write(async |write| reopen_goal(write, &f.person, SPACE, "G-1").await)
+        .await
+        .unwrap();
+    super::pursuit::pursue(&t.state, &t.quill, "G-1")
+        .await
+        .unwrap();
+    t
+}
+
+fn passed_at(version: i64) -> NewFinding {
+    NewFinding {
+        wording_version: Some(version),
+        ..pass()
+    }
+}
+
+async fn send_passes(
+    state: &LibraryState,
+    t: &Team,
+    passes: &[(&str, i64)],
+) -> Result<RecordedRound, GoalError> {
+    let findings = passes.iter().map(|&(check, version)| NewRoundFinding {
+        check: check.into(),
+        finding: passed_at(version),
+    });
+    let round = NewRound {
+        headline: "Checked the release".into(),
+        findings: findings.collect(),
+        ..NewRound::default()
+    };
+    state
+        .run_write(async |write| add_round(write, &t.quill, at("G-1"), round.clone()).await)
+        .await
+}
+
+/// A state on the team's clock that counts the statements reading a goal's terms and their checks.
+fn counting_terms_reads(f: &Fixture, t: &Team) -> (LibraryState, Arc<AtomicUsize>) {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let count = reads.clone();
+    let mut database = f.database.clone();
+    database.set_metric_callback(move |info| {
+        if info.statement.sql.contains("FROM \"space_goal_term") {
+            count.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    let gates = Gates {
+        clock: Some(t.clock.clone()),
+        ..Gates::default()
+    };
+    (f.state_on(&database, gates), reads)
+}
+
+#[tokio::test]
+async fn round_on_reopened_goal_reads_older_wordings_once_for_all_findings() {
+    databases(async |f| {
+        let t = reopened(f).await;
+        let (state, reads) = counting_terms_reads(f, &t);
+        assert_refused(
+            send_passes(&state, &t, &[("C-1", 1), ("C-3", 1), ("C-2", 2)]).await,
+            "goal.check_changed",
+            "C-3 changed since you read it. At version 3 it reads: 'It is priced for teams'.",
+        );
+        assert_eq!(check(f, &t, 1).await.state, "not_checked");
+
+        reads.store(0, Ordering::Relaxed);
+        send_passes(&state, &t, &[("C-1", 1)]).await.unwrap();
+        let for_one = reads.swap(0, Ordering::Relaxed);
+        send_passes(&state, &t, &[("C-1", 1), ("C-2", 2)])
+            .await
+            .unwrap();
+        assert_eq!(reads.load(Ordering::Relaxed), for_one);
+        assert_eq!(check(f, &t, 2).await.state, "claimed_pass");
     })
     .await;
 }
