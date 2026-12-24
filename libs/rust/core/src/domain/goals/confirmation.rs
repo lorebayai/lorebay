@@ -509,6 +509,7 @@ async fn new_request(
         values: Some(json!(values)),
         decided_channel: None,
         decided_device: None,
+        decided_tool: None,
         decision_id: None,
         resolution_decision: None,
         resolution_option_id: None,

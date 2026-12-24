@@ -411,6 +411,15 @@ function ruleLength(root: Folder) {
 
 const initialPublishedVersion = 2;
 
+function writerOf({ writtenBy }: Entry): EntryVersion["writer"] {
+  return (
+    writtenBy && {
+      name: writtenBy.name,
+      forWhom: writtenBy.forWhom?.name,
+    }
+  );
+}
+
 function versionsFor(
   entry: Entry,
   folder: string,
@@ -455,7 +464,9 @@ function versionsFor(
       draft: current,
       facts,
       relayApproval,
-      kind: relayed ? "relayed" : "approved",
+      kind: "approved",
+      writer: writerOf(entry),
+      channel: relayed ? "in chat, relayed by Lark (ChatGPT)" : "on the web",
       relayedBy: relayApproval?.name,
       reply: relayed ? "Yes, approve this change." : undefined,
       person: relayApproval?.forWhom.name ?? entry.approver?.name ?? who,
@@ -1319,6 +1330,8 @@ function KnowledgeRecordStory({
           draft: seedDraft(approved, folder),
           facts: versionFacts(approved),
           kind: approved.removed ? "removed" : "approved",
+          writer: writerOf(approved),
+          channel: "on the web",
           person: approved.approver.name,
           date: approved.approver.date,
         },
@@ -1913,8 +1926,8 @@ function KnowledgeRecordStory({
       }
       setVersions((history) =>
         history.map((version) =>
-          version.n === chosen.n && version.kind === "relayed"
-            ? { ...version, kind: "relayed-taken-back" }
+          version.n === chosen.n
+            ? { ...version, relayedBy: undefined }
             : version,
         ),
       );
@@ -2180,7 +2193,7 @@ function KnowledgeRecordStory({
         : []),
   ];
   const canVoid = (version: EntryVersion) =>
-    version.kind === "relayed" && version.person === actionActor;
+    Boolean(version.relayedBy) && version.person === actionActor;
   function navigateRecord(href: string) {
     if (
       pinJourney &&

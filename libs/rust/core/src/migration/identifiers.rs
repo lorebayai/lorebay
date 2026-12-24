@@ -284,6 +284,7 @@ pub(super) enum SpacePersonRequest {
     DecidedBy,
     DecidedChannel,
     DecidedDevice,
+    DecidedTool,
     DecisionId,
     FromTaskDeleted,
     FromTaskId,
@@ -333,6 +334,16 @@ pub(super) enum SpaceRequestAssignment {
     Table,
     TenantId,
     ToPersonId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceRequestOpener {
+    PersonId,
+    RequestId,
+    SentAt,
+    Table,
+    TenantId,
+    ToolName,
 }
 
 #[derive(DeriveIden)]
@@ -401,6 +412,21 @@ pub(super) enum SpaceKnowledgeProposalRevision {
     Table,
     TenantId,
     WrittenAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceStepUp {
+    CreatedAt,
+    Decision,
+    ExpiresAt,
+    Id,
+    ProposalHash,
+    ProposalId,
+    RequestId,
+    SessionId,
+    SpentAt,
+    Table,
+    TenantId,
 }
 
 #[derive(DeriveIden)]

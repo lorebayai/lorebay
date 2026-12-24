@@ -3,6 +3,7 @@ import "server-only";
 
 import { host } from "@host";
 import type { ConnectedToolRecord } from "@lorebay/ui/connected-tools";
+import { unstable_rethrow } from "next/navigation";
 
 import type { ListedAgent } from "../../api/agents";
 import { listAgents } from "../../api/agents";
@@ -443,6 +444,7 @@ function resultCard(
     title: result.task.title,
     agent: result.agent.name,
     agentId: result.agent.id,
+    harness: result.agent.vendor?.name,
     spaceId: result.space.id,
     href: new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/")).href,
     cover: covers[file.kind] ?? "page",
@@ -520,6 +522,7 @@ export async function attempt<T>(
   try {
     return { ok: true, value: await read() };
   } catch (error) {
+    unstable_rethrow(error);
     endSessionOnRefusal(error, address);
     return { ok: false };
   }

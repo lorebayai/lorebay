@@ -103,16 +103,23 @@ Stories in Storybook
 ## New for you
 
 The tab opens with New for you: the finished results the reader hasn't
-opened, newest first, each task once, in the All tab's row form. A row opens
-its task and leaves once opened. A result whose review waits on the reader
-stays with what waits instead. With nothing new there is no heading. Load more
-finished tasks, under the rows, adds the next page while there is one. Mark as
-read on a row reads every result of its task.
+opened, newest first, each task once, in the All tab's row form. The heading
+says how many there are. It shows the newest three; with more, "Show all N",
+under them, opens the rest in place, and they stay open until the page is
+loaded again. With more than three, a phone shows two where a third would
+leave the first waiting item off the first screen. A row opens its task and
+leaves once opened. A result whose review waits on the reader stays with what
+waits instead. With nothing new there is no heading. With the rest open, Load
+more finished tasks, under the rows, adds the next page while there is one.
+Mark as read on a row reads every result of its task.
 
 Stories in Storybook
 
 - New for you
 - New for you on a phone
+- New for you with 30 results
+- New for you with 30 results on a phone
+- New for you, then show all
 
 ## Connect your AI
 
@@ -121,10 +128,12 @@ in gets the Connect your AI card in place of "Nothing is waiting on you". Where
 Home is released, a person in no space gets it on
 [Home](../../../catch-up/catch-up/home/wireframes.md#in-no-space-yet). It
 shows with no filter set, nothing waiting and nothing resolved today, to
-someone who may write in a space or create one. Where the server shows a
-banner above the Inbox, such as an invitation, the banner shows and the card
-doesn't. In an organization the card's title names the organization. A server
-may put one line under the card, in its `inboxEmpty` place.
+someone who may write in a space or create one. A banner the server shows
+above the Inbox, such as an invitation, stands above the card, and the card's
+main button is secondary while it shows. The Inbox then never says "Nothing is
+waiting on you": with no card or next step, nothing stands under the banner.
+In an organization the card's title names the organization. A server may put
+one line under the card, in its `inboxEmpty` place.
 
 The card offers Claude, Claude Code and Codex, with the rest under More. A
 choice opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
@@ -164,6 +173,12 @@ Stories in Storybook
 - Codex connected on a phone
 - Another tool connected
 - Another tool connected on a phone
+- Connect your AI with an invitation waiting
+- Connect your AI with an invitation waiting on a phone
+- Codex connected with an invitation waiting
+- Codex connected with an invitation waiting on a phone
+- Invitation waiting with no card
+- Invitation waiting with no card on a phone
 - One agent at work
 - One agent at work on a phone
 - Several agents at work

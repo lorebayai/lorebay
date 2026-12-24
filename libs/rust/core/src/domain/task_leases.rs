@@ -51,7 +51,6 @@ const DAY_MS: i64 = 86_400_000;
 pub type LapseCursor = (Option<DateTime<Utc>>, Uuid);
 
 const LAPSE_PAGE_SIZE: u64 = 32;
-const LAPSE_FAILURE: &str = "Ended without a result: nothing recorded for 24 h";
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -555,7 +554,7 @@ async fn lapsed_refusal(
         .await?
         .and_then(|claim| claim.grace_ends_at)
         .map(Into::into);
-    ended.state_reason = Some(LAPSE_FAILURE.into());
+    ended.state_reason = Some(lapse_failure(write.task_timers().lapse));
     ended_refusal((write.state(), write.handle(), caller), &ended, error).await
 }
 
@@ -1145,6 +1144,23 @@ fn millis(duration: Duration) -> anyhow::Result<i64> {
     Ok(i64::try_from(duration.as_millis())?)
 }
 
+fn lapse_failure(lapse: Duration) -> String {
+    let lapse = lapse_words(lapse);
+    format!("Ended without a result: nothing recorded for {lapse}")
+}
+
+/// The lapse timer in the largest unit up to hours that keeps it whole: "48 h", "90 min".
+fn lapse_words(lapse: Duration) -> String {
+    let seconds = lapse.as_secs();
+    if seconds.is_multiple_of(3600) {
+        format!("{} h", seconds / 3600)
+    } else if seconds.is_multiple_of(60) {
+        format!("{} min", seconds / 60)
+    } else {
+        format!("{seconds} s")
+    }
+}
+
 fn age(millis: i64) -> String {
     let minutes = Ord::max(Ord::max(millis, 0) / 60_000, 1);
     if minutes >= 1440 {
@@ -1292,20 +1308,22 @@ async fn lapse_outcome(
                 row.person_id = planner;
                 row.state = "planned".into();
                 row.ended_at = None;
+                let lapse = write.task_timers().lapse;
                 row.state_reason = Some(format!(
-                    "{} recorded nothing for 24 h",
+                    "{} recorded nothing for {}",
                     super::agent_names::agent_name(
                         &super::agent_names::agent_names(write.transaction(), &[row.space_id])
                             .await?,
                         row.agent_id.context("Missing previous agent")?
-                    )?
+                    )?,
+                    lapse_words(lapse)
                 ));
                 TASK_UNCLAIMED
             }
         } else {
             row.state = "failed".into();
             row.ended_at = Some(row.state_changed_at);
-            row.state_reason = Some(LAPSE_FAILURE.into());
+            row.state_reason = Some(lapse_failure(write.task_timers().lapse));
             TASK_FINISHED
         }
     })
@@ -1509,4 +1527,21 @@ pub(super) fn suspend_claim(row: &mut task::Model) {
 enum LeaseRenewal {
     HolderWrite,
     LeaseOnly,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, lapse_words};
+
+    #[test]
+    fn lapse_words_names_largest_whole_unit_up_to_hours() {
+        for (seconds, words) in [
+            (86_400, "24 h"),
+            (172_800, "48 h"),
+            (5_400, "90 min"),
+            (90, "90 s"),
+        ] {
+            assert_eq!(lapse_words(Duration::from_secs(seconds)), words);
+        }
+    }
 }

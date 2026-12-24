@@ -93,7 +93,10 @@ function siblingFileRecord(
           : sibling.size !== undefined
             ? sizeText(locale, sibling.size)
             : "",
-        author: spaceActor(sibling.agent_name),
+        author: {
+          ...spaceActor(sibling.agent_name),
+          harness: sibling.agent_vendor?.name,
+        },
       },
     ],
   };
@@ -125,7 +128,7 @@ function versionCopy(
     basis: 1,
     date: noticeDate(locale, version.created_at, timeZone, readAt),
     size: sizeText(locale, version.size),
-    author: { ...spaceActor(author.name), harness: author.vendor?.code },
+    author: { ...spaceActor(author.name), harness: author.vendor?.name },
     state: version.state,
     scanned: version.scanned,
     href: address,
@@ -256,7 +259,10 @@ function FileDetailView({
     ? sceneRouteHref(webBase, scene, "task", file.task.key)
     : undefined;
   const created = noticeDate(locale, file.created_at, timeZone, readAt);
-  const actor = spaceActor(file.agent_name);
+  const actor = {
+    ...spaceActor(file.agent_name),
+    harness: file.agent_vendor?.name,
+  };
   const selected = file.versions.find(({ number }) => number === file.version);
   const sponsor =
     selected && "author" in selected ? selected.author.for.name : undefined;

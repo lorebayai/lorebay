@@ -860,6 +860,7 @@ async fn load_agent_vendor_marks(
                 agent.id,
                 AgentVendorMark::builder()
                     .vendor_name(agent.vendor_name)
+                    .vendor_code(agent.vendor_code)
                     .strength(strengths.get(&agent.id).copied())
                     .build(),
             )

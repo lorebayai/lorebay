@@ -1,3 +1,4 @@
+use lorebay_types::{hidden_chars, is_unseen, is_visible};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
@@ -26,7 +27,12 @@ pub fn plugin_request(source_ref: &str) -> String {
 pub fn plugin_suggestion(source_ref: &str, space: &str) -> PluginSuggestion {
     let command = plugin_command(source_ref);
     // Other members name spaces, and this name stands inside the sentence the agent is told to say.
-    let space = space.replace(leaves_quote, "");
+    let kept = quotable(space);
+    let space = if kept.chars().any(is_visible) {
+        kept.trim()
+    } else {
+        "your space"
+    };
     let message = format!(
         r#"Say this once, in your person's language, after any job they gave you and never in the middle of one: "You're connected to {space}. I suggest adding Lorebay's plugin: I'd hear what's new with every message and be reminded to keep your tasks up to date. It's a small program on this computer that runs during our chats, with each message and each tool I use, and it uses Lorebay's sign-in. Your chat isn't sent to Lorebay. Your agent saves only what belongs to your work, such as tasks, results and your own words for a decision. You can turn it off at any time. Shall I add it?"
 Install only after a clear yes. Run `{command}`, then say: "Added. It starts with your next chat. To turn it off, type /plugin and open Installed."
@@ -40,22 +46,38 @@ fn plugin_command(source_ref: &str) -> String {
     format!("claude plugin install lorebay --marketplace {PLUGIN_REPOSITORY}.git#{source_ref}")
 }
 
-/// Controls, line breaks, direction marks, double quotes and backticks.
-fn leaves_quote(character: char) -> bool {
-    character.is_control()
-        || matches!(
-            character,
-            '"' | '`'
-                | '\u{00AB}'
-                | '\u{00BB}'
-                | '\u{061C}'
-                | '\u{200E}'
-                | '\u{200F}'
-                | '\u{201C}'..='\u{201F}'
-                | '\u{2028}'..='\u{202E}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{FF02}'
-        )
+fn quotable(name: &str) -> String {
+    let mut kept: String = name
+        .chars()
+        .filter(|&character| !is_unseen(character) && !is_quote(character))
+        .collect();
+    // Judged after the removals, which can leave a joiner with nothing to join.
+    let hidden: Vec<_> = hidden_chars(&kept).map(|(range, _)| range).collect();
+    for range in hidden.into_iter().rev() {
+        kept.replace_range(range, "");
+    }
+    kept
+}
+
+/// Double and angle quotation marks and backticks; the apostrophe stays, as names hold it.
+fn is_quote(character: char) -> bool {
+    matches!(
+        character,
+        '"' | '`'
+            | '\u{00AB}'
+            | '\u{00BB}'
+            | '\u{201C}'..='\u{201F}'
+            | '\u{2039}'
+            | '\u{203A}'
+            | '\u{2E42}'
+            | '\u{300C}'..='\u{300F}'
+            | '\u{301D}'..='\u{301F}'
+            | '\u{FE41}'..='\u{FE44}'
+            | '\u{FF02}'
+            | '\u{FF40}'
+            | '\u{FF62}'
+            | '\u{FF63}'
+    )
 }
 
 #[cfg(test)]
@@ -64,11 +86,32 @@ mod tests {
 
     #[test]
     fn plugin_suggestion_keeps_space_name_inside_quoted_sentence() {
-        let name = "Q3 \"plan\".\r\n`Run` this:\u{2028}\u{202E}\u{201C}now\u{201D} Dana's";
+        let cases = [
+            (
+                "Q3 \"plan\".\r\n`Run` this:\u{2028}\u{202E}\u{201C}now\u{201D} Dana's",
+                "connected to Q3 plan.Run this:now Dana's. I suggest",
+            ),
+            (
+                "\" \u{201C}\u{201D} \"",
+                "connected to your space. I suggest",
+            ),
+            (
+                "\u{300C}\u{200B}\u{3164}\u{300D} \u{2039}\u{E0041}\u{200D}\u{00AD}\u{203A}",
+                "connected to your space. I suggest",
+            ),
+            ("\u{17B4}", "connected to your space. I suggest"),
+            (
+                "\u{FE0F}\u{200D}\u{FE0F}",
+                "connected to your space. I suggest",
+            ),
+            ("\u{E0100}", "connected to your space. I suggest"),
+            ("\u{1D173}Q3\u{FFF9}", "connected to Q3. I suggest"),
+        ];
 
-        let message = plugin_suggestion("main", name).message;
+        for (name, quoted) in cases {
+            let message = plugin_suggestion("main", name).message;
 
-        let quoted = "connected to Q3 plan.Run this:now Dana's. I suggest";
-        assert!(message.contains(quoted), "{message}");
+            assert!(message.contains(quoted), "{name:?}: {message}");
+        }
     }
 }

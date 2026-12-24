@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
-use lorebay_core::CallerError;
+use lorebay_core::{CallerError, STEP_UP_SURFACE, valid_link_token};
 use lorebay_http::{ApiTime, ClientIp, check_idempotency_headers, feature_unsupported, malformed};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{Secret, Surface};
@@ -76,6 +76,10 @@ struct SessionFields {
     #[serde(default, deserialize_with = "present_field")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
     provider: Option<Value>,
+    /// Token of the request link this sign-in started from.
+    #[serde(default, deserialize_with = "present_field")]
+    #[schema(value_type = Option<String>, nullable = false, min_length = 8, max_length = 8)]
+    request_link: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -244,6 +248,7 @@ pub(crate) async fn create(
     // A gated field answers for its surface before any field is checked.
     require_provider_surface(&state, &request)?;
     require_recovery_surface(&state, &request)?;
+    require_step_up_surface(&state, &request)?;
     check_idempotency_headers(&headers)?;
     let device = device_headers(&headers)?;
     match request.method.as_str() {
@@ -252,6 +257,7 @@ pub(crate) async fn create(
             let fresh_challenge = parse_fresh_challenge(&request)?;
             let login = password_field(request.login.as_ref())?;
             let password = password_field(request.password.as_ref().map(Secret::expose))?;
+            let request_link = parse_request_link(request.request_link.as_ref())?;
             if method != PASSWORD_METHOD {
                 return Err(
                     field_problem("method", "invalid", "Unsupported sign-in method.").into(),
@@ -269,6 +275,7 @@ pub(crate) async fn create(
                     .login(login)
                     .password(Secret::from(password.to_owned()))
                     .fresh_challenge(fresh_challenge)
+                    .request_link(request_link)
                     .build(),
             )
             .await
@@ -343,6 +350,7 @@ async fn create_hosted(
         .map(String::as_str)
         .or(request.login.is_some().then_some("login"))
         .or(request.password.is_some().then_some("password"))
+        .or(request.request_link.is_some().then_some("request_link"))
         // A recovery start names no provider.
         .or(request
             .recovery_expires_at
@@ -462,6 +470,33 @@ fn require_provider_surface(state: &AuthState, request: &SessionFields) -> Resul
         return Err(feature_unsupported("social_sign_in").into());
     }
     Ok(())
+}
+
+fn require_step_up_surface(state: &AuthState, request: &SessionFields) -> Result<(), AuthProblem> {
+    let gated = request.method == PASSWORD_METHOD && request.request_link.is_some();
+    let released = &state.library.settings().released;
+    if gated && !released.contains(STEP_UP_SURFACE) {
+        return Err(feature_unsupported("step_up").into());
+    }
+    Ok(())
+}
+
+fn parse_request_link(value: Option<&Value>) -> Result<Option<&str>, AuthProblem> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    value
+        .as_str()
+        .filter(|token| valid_link_token(token))
+        .map(Some)
+        .ok_or_else(|| {
+            field_problem(
+                "request_link",
+                "invalid",
+                "Send an eight-character request link token.",
+            )
+            .into()
+        })
 }
 
 fn listed_provider<'a>(

@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::SecondsFormat;
-use lorebay_auth::audit_agent_names;
+use lorebay_auth::{AuthState, audit_agent_names};
 use lorebay_core::{
-    ActorKind, AuditContext, AuditNames, AuditNamesRequest, TARGET_PUBLIC_ID, read_audit_names,
+    ActorKind, AuditContext, AuditNames, AuditNamesRequest, KnowledgeProposalVendor,
+    TARGET_PUBLIC_ID, read_audit_names,
 };
 use lorebay_http::ApiTime;
-use sea_orm::{ConnectionTrait, DbErr};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -57,6 +58,19 @@ pub(crate) struct AuditNamedId {
     pub name: Option<String>,
 }
 
+/// An agent in the audit log.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AuditAgent {
+    pub id: String,
+    #[schema(required = true)]
+    pub name: Option<String>,
+    /// The agent's tool, in the JSON log alone and only where `name` shows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub vendor: Option<KnowledgeProposalVendor>,
+}
+
 /// A person in the audit log; `former` is present only once they have left or been removed.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -74,7 +88,7 @@ pub(crate) struct AuditPerson {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum AuditActor {
     Agent {
-        agent: AuditNamedId,
+        agent: AuditAgent,
         sponsor: AuditPerson,
     },
     Lorebay,
@@ -103,6 +117,10 @@ pub(crate) struct AuditTarget {
     pub former: Option<bool>,
     #[schema(required = true)]
     pub short_link: Option<String>,
+    /// Present only for an `agent` target, as on an agent actor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub vendor: Option<KnowledgeProposalVendor>,
 }
 
 /// Space associated with an audit event.
@@ -157,6 +175,41 @@ pub(crate) async fn hydrate_audit_items(
         .iter()
         .map(|entry| present_item(entry, &core_names, &agent_names, link_base))
         .collect())
+}
+
+/// Adds each named agent's tool to `items`, which answer `entries` in order, from one read.
+pub(crate) async fn add_agent_marks(
+    auth: &AuthState,
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    entries: &[AuditEntry],
+    items: &mut [AuditEventItem],
+) -> anyhow::Result<()> {
+    let mut slots = Vec::new();
+    for (entry, item) in entries.iter().zip(items) {
+        if let (Some(id), AuditActor::Agent { agent, .. }) = (entry.actor_agent_id, &mut item.actor)
+            && agent.name.is_some()
+        {
+            slots.push((id, &mut agent.vendor));
+        }
+        if let (Some(id), Some(target)) = (entry.target_id, &mut item.target)
+            && target.kind == "agent"
+            && target.name.is_some()
+        {
+            slots.push((id, &mut target.vendor));
+        }
+    }
+    let ids: BTreeSet<Uuid> = slots.iter().map(|(id, _)| *id).collect();
+    let ids: Vec<Uuid> = ids.into_iter().collect();
+    let now = auth.clock.now().into();
+    let marks = auth
+        .library
+        .agent_vendor_marks(tx, tenant_id, &ids, now)
+        .await?;
+    for (id, vendor) in slots {
+        *vendor = marks.get(&id).map(Into::into);
+    }
+    Ok(())
 }
 
 pub(crate) fn item_occurred_at_string(item: &AuditEventItem) -> String {
@@ -374,6 +427,7 @@ fn present_target(
             .then(|| former_mark(id, core_names))
             .flatten(),
         short_link,
+        vendor: None,
     })
 }
 
@@ -447,8 +501,8 @@ fn named_agent(
     agent_names: &HashMap<Uuid, String>,
     facts: Option<&BTreeMap<Uuid, String>>,
     space_erased: bool,
-) -> AuditNamedId {
-    AuditNamedId {
+) -> AuditAgent {
+    AuditAgent {
         id: id.to_string(),
         name: (!space_erased && !core_names.erased.contains(&id))
             .then(|| {
@@ -458,6 +512,7 @@ fn named_agent(
                     .or_else(|| fact_name(facts, id))
             })
             .flatten(),
+        vendor: None,
     }
 }
 

@@ -1,15 +1,16 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use lorebay_http::{NOT_FOUND_GENERIC, SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
+use lorebay_http::{ApiTime, NOT_FOUND_GENERIC, SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
 use lorebay_messages::Message;
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
 use serde_json::{Value, json};
 
 use crate::{
-    AgentMembershipError, CallerError, CommentError, HomeError, KnowledgeError, PassingGoalPreview,
-    PersonalContextError, PersonalContextSharePreview, PinError, Refusal, RefusalKind, SearchError,
-    SpaceAccessError, SpaceLayoutError, SpaceRoleCapError, SpaceRoleCapPreview, TenantError,
+    AgentMembershipError, CallerError, CommentError, HomeError, KnowledgeError, KnowledgeProposal,
+    PassingGoalPreview, PersonalContextError, PersonalContextSharePreview, PinError, Refusal,
+    RefusalKind, SearchError, SpaceAccessError, SpaceLayoutError, SpaceRoleCapError,
+    SpaceRoleCapPreview, TenantError,
 };
 
 impl crate::ExportError {
@@ -747,7 +748,28 @@ impl crate::PersonRequestError {
                 problem.preview = Some(preview.iter().map(preview_line).collect());
                 Some(problem)
             }
+            Self::ProposalChanged { proposal } => proposal_changed_problem(proposal),
             _ => None,
         }
     }
+}
+
+fn proposal_changed_problem(proposal: &KnowledgeProposal) -> Option<Problem> {
+    let mut value = serde_json::to_value(proposal).ok()?;
+    let object = value.as_object_mut()?;
+    for field in ["created_at", "revised_at", "decided_at"] {
+        if let Some(millis) = object.get(field).and_then(Value::as_i64) {
+            let formatted = serde_json::to_value(ApiTime::from_millis(millis)?).ok()?;
+            object.insert(field.to_owned(), formatted);
+        }
+    }
+    let mut problem = refusal(
+        "knowledge.proposal_changed",
+        409,
+        "Proposal changed",
+        1,
+        "Proposal changed since you opened it.",
+    );
+    problem.proposal = Some(value);
+    Some(problem)
 }

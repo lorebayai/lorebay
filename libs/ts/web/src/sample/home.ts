@@ -79,6 +79,9 @@ export const states = {
   "personal-empty": "Personal namespace · No space",
   "connect-ai": "No space yet · Connect your AI",
   "connect-ai-org": "No space yet · Connect your AI to an organization",
+  invited: "Invitation waiting",
+  "invited-personal": "No space yet · Invitation waiting",
+  "invited-connected": "No space yet · Codex connected, invitation waiting",
 
   suggested: "Suggested template",
   "suggested-widget": "Suggested widget",
@@ -272,6 +275,8 @@ const noActionStates = [
   "personal-empty",
   "connect-ai",
   "connect-ai-org",
+  "invited-personal",
+  "invited-connected",
   "loading",
 ];
 export const initialEdit = [
@@ -388,6 +393,8 @@ export function sampleHomeData(state: keyof typeof states) {
     "personal-empty",
     "connect-ai",
     "connect-ai-org",
+    "invited-personal",
+    "invited-connected",
   ].includes(state);
   const accessibleSpaces = spaces
     .filter(
@@ -560,6 +567,7 @@ const recentResults: readonly ResultCard[] = [
     title: crewFaqTitle,
     agent: delivery.actor ?? "Harbor",
     agentId: delivery.actor ?? "Harbor",
+    harness: sampleAgent(delivery.actor ?? "Harbor")?.harness,
     spaceId: "crew",
     href: `${spaceHref("crew")}/files?view=all&task=T-19`,
     cover: "letter",
@@ -578,6 +586,7 @@ const recentResults: readonly ResultCard[] = [
       title: record.title,
       agent: record.agent.name,
       agentId: record.agent.name,
+      harness: sampleAgent(record.agent.name)?.harness,
       spaceId: record.space.id,
       href: record.href,
       state: record.review,
