@@ -40,6 +40,26 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         self.connected_with(tenant, person, now, Tools::All).await
     }
 
+    /// Lists the sponsor's non-refused, non-disconnected agents with a live tool sign-in.
+    pub async fn connected_tools_for(
+        &self,
+        tenant: Uuid,
+        person: Uuid,
+        now: i64,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut connections = live_connections(tenant);
+        connections
+            .and_where(sign_in::Column::Kind.eq(SignInKind::Tool.to_value()))
+            .and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?));
+        connected_agents(tenant, connections)
+            .filter(Column::SponsorPersonId.eq(person))
+            .filter(Column::RefusalCode.is_null())
+            .order_by_asc(Column::NameKey)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn relaying_for(
         &self,
         tenant: Uuid,
@@ -51,7 +71,7 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
     }
 
     pub async fn count_live_in_tenant(&self, tenant: Uuid, now: i64) -> Result<u64, DbErr> {
-        let mut connections = live_connections();
+        let mut connections = live_connections(tenant);
         connections.and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?));
         connected_agents(tenant, connections)
             .filter(Column::SponsorPersonId.in_subquery(live_member_ids(tenant)))
@@ -66,7 +86,7 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         now: i64,
         tools: Tools,
     ) -> Result<Vec<Model>, DbErr> {
-        let mut connections = live_connections();
+        let mut connections = live_connections(tenant);
         connections
             .and_where(sign_in::Column::Kind.eq(SignInKind::Tool.to_value()))
             .and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?));
@@ -221,10 +241,11 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
     }
 }
 
-fn live_connections() -> SelectStatement {
+fn live_connections(tenant: Uuid) -> SelectStatement {
     Query::select()
         .column(sign_in::Column::Id)
         .from(sign_in::Entity)
+        .and_where(sign_in::Column::TenantId.eq(tenant))
         .and_where(sign_in::Column::EndedAt.is_null())
         // A waiting run holds no credential, so it connects no agent.
         .and_where(sign_in::Column::RefreshTokenHash.is_not_null())
@@ -235,6 +256,7 @@ fn connected_agents(tenant: Uuid, connections: SelectStatement) -> Select<Entity
     let agents = Query::select()
         .column(link::Column::AgentId)
         .from(link::Entity)
+        .and_where(link::Column::TenantId.eq(tenant))
         .and_where(link::Column::EndedAt.is_null())
         .and_where(link::Column::AgentSignInId.in_subquery(connections))
         .to_owned();

@@ -270,6 +270,6 @@ async function MyAgentsPage({
 }
 
 export default withAreas(
-  ["agents", "catchUp", "files", "goals", "requests", "spaces", "widgets"],
+  ["agents", "ui.files", "goals", "requests", "spaces", "widgets"],
   MyAgentsPage,
 );

@@ -291,6 +291,7 @@ fn assert_task_flag_schema(document: &Value, summary: &Value) {
             "agent_silent",
             "blocked",
             "claim_lapsed",
+            "not_in_plan",
             "not_started",
             "quiet",
             "upstream_canceled"

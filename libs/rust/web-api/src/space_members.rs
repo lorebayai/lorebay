@@ -18,7 +18,7 @@ use lorebay_core::{
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteResult;
-use lorebay_http::{ApiTime, PageQuery};
+use lorebay_http::{ApiTime, PageQuery, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
@@ -35,8 +35,7 @@ use crate::person_requests::WaitingApprovalResponse;
 use crate::person_requests_actions::ask_for_change;
 use crate::problems::ApiProblem;
 use crate::problems::text_problem;
-use crate::spaces::{SpacePath, SpaceRoleCapResponse, SpaceRoleCountsResponse, present_string};
-use crate::tasks::present;
+use crate::spaces::{SpacePath, SpaceRoleCapResponse, SpaceRoleCountsResponse};
 use crate::times::{api_time, optional_time};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -47,7 +46,7 @@ pub(crate) struct AddMemberRequest {
     #[builder(default = None)]
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false)]

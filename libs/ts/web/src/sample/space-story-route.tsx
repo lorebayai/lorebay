@@ -187,12 +187,8 @@ import { type FileViewRecord } from "../views/spaces/files/file-view/file-record
 import type { FileRecord as TaskFile } from "../views/spaces/tasks/task-page/files-model";
 import type { Task as SpaceTask } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import type { LibraryFile } from "./space-files-data";
-import {
-  addressedSampleFile,
-  fileFixtures,
-  fileHref,
-  tombstoneWords,
-} from "./space-files";
+import { tombstoneWords } from "./file-tombstone";
+import { addressedSampleFile, fileFixtures, fileHref } from "./space-files";
 import { sampleFileAddress } from "./file-address";
 import {
   hasSpaceKnowledgeFile,

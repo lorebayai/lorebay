@@ -1842,7 +1842,9 @@ export function decisionActions(request: Request) {
             ? request.submittedVersion === undefined
               ? {}
               : { Confirmed: "confirm_goal", "Not yet": "not_yet_goal" }
-            : { Answered: "answer_request" };
+            : request.taskFinished
+              ? { Answered: "answer_request", Dismissed: "decline_request" }
+              : { Answered: "answer_request" };
   const version = request.submittedVersion ?? 1;
   const action = (operation: string) => ({
     operation,

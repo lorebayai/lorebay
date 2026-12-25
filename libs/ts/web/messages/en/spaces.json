@@ -156,5 +156,12 @@
   },
   "settings": {
     "nameChanged": "Another change renamed this space. Showing the saved name."
+  },
+  "filesPage": {
+    "title": "Files",
+    "loading": "Loading Files"
+  },
+  "filePanelError": {
+    "title": "This file didn’t load"
   }
 }

@@ -1128,9 +1128,14 @@ fn task_waiting_requests(requests: &Value) -> String {
 }
 
 fn format_waiting_request(request: &Value) -> String {
-    format!(
+    let base = format!(
         "{} ({})",
         display_field(request, "key"),
         display_field(&request["waits_on"], "name")
-    )
+    );
+    if request["blocking"] == false {
+        format!("{base} · not blocking")
+    } else {
+        base
+    }
 }

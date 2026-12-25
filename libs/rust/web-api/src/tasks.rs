@@ -1,30 +1,32 @@
 use std::fmt::{self, Formatter};
 
-use axum::extract::{FromRequestParts, Query, State};
+use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
     AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, AgentIdentity, AgentMark,
-    Caller, CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointLack, CheckpointResult,
-    CheckpointResultAdded, CheckpointSteps, ConfidenceLevel, CreatedTask, DecisionInput,
-    DecisionItem, DeclineTaskInput, HistoryPageInput, KnowledgeProposalVendor, LatestCheckpoint,
-    NamespaceTaskSummary, NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote,
-    OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask, PersonRef, RequestRelay,
-    ResultConfidence, ResultDeliverable, ResultDeliverableTombstone, ResultSection,
-    ReturnTaskInput, ReviewTaskInput, ReviewTaskResult, ReviewerRef, SpaceIdentity, TargetKind,
-    TaskCancelCode, TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason,
-    TaskEnding, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput,
-    TaskFlag, TaskGoal, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory,
-    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskNote,
-    TaskOutlineInput, TaskOutlineTextInput, TaskRead, TaskReason, TaskResult, TaskResultDraft,
-    TaskResultInput, TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary,
-    TaskTarget, TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson,
-    TaskWrite, TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
-    VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
-    accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
-    decode_task_id, encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
+    AgentMembershipError, Caller, CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointLack,
+    CheckpointResult, CheckpointResultAdded, CheckpointSteps, ConfidenceLevel, ConnectStep,
+    CreatedTask, DecisionInput, DecisionItem, DeclineTaskInput, HistoryPageInput,
+    JoinPromptRequest, KnowledgeProposalVendor, LatestCheckpoint, NamespaceTaskSummary,
+    NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
+    PageArgument, PageOptions, ParentTask, PersonRef, RequestRelay, ResultConfidence,
+    ResultDeliverable, ResultDeliverableTombstone, ResultSection, ReturnTaskInput, ReviewTaskInput,
+    ReviewTaskResult, ReviewerRef, SpaceAccessError, SpaceIdentity, TargetKind, TaskCancelCode,
+    TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding,
+    TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag,
+    TaskGoal, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude,
+    TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskListPrompt,
+    TaskListPromptAgent, TaskNote, TaskOutlineInput, TaskOutlineTextInput, TaskRead, TaskReason,
+    TaskResult, TaskResultDraft, TaskResultInput, TaskResultVersion, TaskReturnTag,
+    TaskReviewState, TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskVerdict,
+    TaskVerdictOutcome, TaskVerdictPerson, TaskWrite, TenantError, TombstoneDeliverableRole,
+    VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState,
+    VerifiedOutcome, VerifyTaskInput, VerifyTaskResult, accept_task, add_checkpoint, cancel_task,
+    change_task, claim_task, create_task, decline_task, decode_task_id, encode_task_id,
+    finish_task, get_space_join_prompt_for_tool, list_namespace_tasks, list_task_groups, plan_task,
     read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
     read_task_outline, read_task_outline_text, read_task_verdict, read_verified_item,
     record_task_opening_if_needed, resolve_result_passages, return_task as core_return_task,
@@ -33,7 +35,7 @@ use lorebay_core::{
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, find_repeat, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
-use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, malformed, validation_failed};
+use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, present, validation_failed};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_messages::message;
 use lorebay_problem::{InvalidField, ProblemDocument};
@@ -999,6 +1001,42 @@ pub(crate) struct SpaceTaskSummaryResponse {
     state_changed_at: ApiTime,
 }
 
+/// The sole eligible connected writing agent named by a copy prompt.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskListPromptAgentResponse {
+    id: String,
+    name: String,
+}
+
+/// The action the Tasks list offers its reader for starting work in the space.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum TaskListPromptResponse {
+    Connect {
+        /// The message to paste into a live Claude Code, Codex, or Antigravity tool, or null.
+        #[schema(required = true)]
+        connect_message: Option<String>,
+        /// Always null until a person's last-named tool is stored.
+        #[schema(required = true)]
+        connect_step: Option<String>,
+        /// The reader's most recently used live tool, or null.
+        #[schema(required = true)]
+        connected_tool: Option<String>,
+        /// The space's join prompt for a live tool, or null.
+        #[schema(required = true)]
+        join_prompt: Option<String>,
+        label: String,
+    },
+    Copy {
+        /// The sole eligible agent, or null when there are several.
+        #[schema(required = true)]
+        agent: Option<TaskListPromptAgentResponse>,
+        label: String,
+        text: String,
+    },
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskGroupsResponse {
@@ -1012,6 +1050,10 @@ pub(crate) struct TaskGroupsResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     groups: Option<Vec<TaskGroupResponse>>,
+    /// The prompt or connect action for a non-Viewer person reader in an active space.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    prompt: Option<TaskListPromptResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1915,9 +1957,8 @@ impl<S: Send + Sync> FromRequestParts<S> for ListTasksQuery {
     type Rejection = ApiProblem;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiProblem> {
-        let Query(values) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
-            .await
-            .map_err(|_| ApiProblem::from(malformed()))?;
+        let ApiQuery(values) =
+            ApiQuery::<Vec<(String, String)>>::from_request_parts(parts, state).await?;
         if values.iter().any(|(key, _)| key == "own_open") {
             return Err(ApiProblem::invalid(
                 "own_open",
@@ -2081,6 +2122,40 @@ impl TryFrom<NamespaceTaskSummary> for NamespaceTaskSummaryResponse {
     }
 }
 
+impl From<TaskListPromptAgent> for TaskListPromptAgentResponse {
+    fn from(agent: TaskListPromptAgent) -> Self {
+        Self {
+            id: agent.id,
+            name: agent.name,
+        }
+    }
+}
+
+impl From<TaskListPrompt> for TaskListPromptResponse {
+    fn from(prompt: TaskListPrompt) -> Self {
+        match prompt {
+            TaskListPrompt::Connect {
+                connect_message,
+                connect_step,
+                connected_tool,
+                join_prompt,
+                label,
+            } => Self::Connect {
+                connect_message,
+                connect_step,
+                connected_tool,
+                join_prompt,
+                label,
+            },
+            TaskListPrompt::Copy { agent, label, text } => Self::Copy {
+                agent: agent.map(Into::into),
+                label,
+                text,
+            },
+        }
+    }
+}
+
 impl TryFrom<TaskGroups> for TaskGroupsResponse {
     type Error = ApiProblem;
 
@@ -2100,6 +2175,7 @@ impl TryFrom<TaskGroups> for TaskGroupsResponse {
                     .map(TaskGroupResponse::from)
                     .collect::<Vec<_>>()
             }))
+            .prompt(page.prompt.map(TaskListPromptResponse::from))
             .build())
     }
 }
@@ -2141,6 +2217,7 @@ pub(crate) struct TaskWaitingRequestResponse {
     id: String,
     key: String,
     kind: String,
+    blocking: bool,
     #[schema(required = true)]
     waits_on: Option<TaskWaitingPersonResponse>,
     asked_at: ApiTime,
@@ -2154,6 +2231,7 @@ impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
             id: request.id,
             key: request.key,
             kind: request.kind,
+            blocking: request.blocking,
             asked_at: request.asked_at,
             short_link: request.short_link,
             waits_on: request.waits_on.map(|person| TaskWaitingPersonResponse {
@@ -2496,7 +2574,7 @@ pub(crate) async fn list<S: WebApiState>(
         .page_size(u64::from(page.limit_or(DEFAULT_TASK_PAGE_LIMIT)))
         .cursor(page.cursor().map(str::to_owned))
         .build();
-    let page = list_task_groups(
+    let mut page = list_task_groups(
         state.library(),
         &caller,
         &path.space,
@@ -2504,7 +2582,69 @@ pub(crate) async fn list<S: WebApiState>(
         query.try_into()?,
     )
     .await?;
+    let space = page
+        .space
+        .as_ref()
+        .map_or(path.space.as_str(), |space| space.id.as_str());
+    fill_connect_prompt(&state, &caller, space, &mut page.prompt).await?;
     Ok(Json(page.try_into()?))
+}
+
+async fn fill_connect_prompt<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    space: &str,
+    prompt: &mut Option<TaskListPrompt>,
+) -> Result<(), ApiProblem> {
+    let Some(TaskListPrompt::Connect {
+        connect_message,
+        connect_step,
+        connected_tool,
+        join_prompt,
+        ..
+    }) = prompt
+    else {
+        return Ok(());
+    };
+    let tools = state
+        .live_agent_tools(&caller.tenant_id, caller.person_id())
+        .await
+        .map_err(|error| ApiProblem::internal(error.as_ref()))?;
+    // TODO(#774): no last-named tool is stored yet, so readers with no live tool get null fields.
+    if tools.is_empty() {
+        return Ok(());
+    }
+    match get_space_join_prompt_for_tool(
+        state.library(),
+        caller,
+        space,
+        JoinPromptRequest::builder()
+            .tool(None)
+            .connect_step(ConnectStep::UnlessLive)
+            .build(),
+        &tools,
+    )
+    .await
+    {
+        Ok(join) => {
+            *connect_message = join.connect_message;
+            *connect_step = join.connect_step;
+            *connected_tool = join.connected_tool;
+            *join_prompt = Some(join.prompt);
+            Ok(())
+        }
+        Err(
+            error @ (AgentMembershipError::Database(_)
+            | AgentMembershipError::Internal(_)
+            | AgentMembershipError::Space(
+                SpaceAccessError::Database(_)
+                | SpaceAccessError::Internal(_)
+                | SpaceAccessError::StalePlan
+                | SpaceAccessError::Tenant(TenantError::Database(_) | TenantError::Internal(_)),
+            )),
+        ) => Err(error.into()),
+        Err(_) => Ok(()),
+    }
 }
 
 #[utoipa::path(
@@ -2657,7 +2797,7 @@ pub(crate) async fn read<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
     page: Result<PageQuery, ProblemResponse>,
-    query: Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
+    query: Result<ApiQuery<ReadTaskQuery>, ProblemResponse>,
 ) -> Result<Json<TaskResponse>, ApiProblem> {
     let (include, opening) = read_arguments(&state, &caller, (page, query))?;
     let task = read_task(
@@ -2702,7 +2842,7 @@ pub(crate) async fn read_by_id<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<NamespaceTaskPath>,
     page: Result<PageQuery, ProblemResponse>,
-    query: Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
+    query: Result<ApiQuery<ReadTaskQuery>, ProblemResponse>,
 ) -> Result<Json<TaskResponse>, ApiProblem> {
     let (include, opening) = read_arguments(&state, &caller, (page, query))?;
     let task = read_task_by_id(state.library(), &caller, path.task.expose(), include).await?;
@@ -3295,7 +3435,7 @@ fn read_arguments<S: WebApiState>(
     caller: &Caller,
     (page, query): (
         Result<PageQuery, ProblemResponse>,
-        Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
+        Result<ApiQuery<ReadTaskQuery>, ProblemResponse>,
     ),
 ) -> Result<(Option<TaskInclude>, Option<Uuid>), ApiProblem> {
     let opening = match &query {
@@ -4141,12 +4281,6 @@ fn parse_cancel_duplicate_of(
             "Name another task in this space.",
         )),
     }
-}
-
-pub(crate) fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
 }
 
 fn present_non_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {

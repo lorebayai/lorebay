@@ -353,7 +353,7 @@ function TaskPage({
   if (view.stepUp && view.approvalStepUp) return <ApprovalStepUp view={view} />;
   const action = currentAction(view, t);
   const receipt = view.historyRequest ? undefined : decisionReceipt(view);
-  const readOnlyWaiting = !receipt ? readOnlyRequest(view) : undefined;
+  const readOnlyWaiting = !receipt ? readOnlyRequest(view, t) : undefined;
   const readOnlyPanelWaiting =
     !view.decisionAsk &&
     !receipt &&
@@ -427,7 +427,7 @@ function TaskPage({
     const waiting =
       scene.kind === "failed" || scene.word === "Returned"
         ? undefined
-        : (action ?? (receipt ? undefined : readOnlyRequest(view)));
+        : (action ?? (receipt ? undefined : readOnlyRequest(view, t)));
     const earlier = view.earlierVerdicts.filter(
       ({ version }) => version <= view.version,
     );
