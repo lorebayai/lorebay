@@ -461,15 +461,15 @@ impl PersonalContextError {
             Self::Caller(error) => return Some(error.problem()),
             Self::Archived(_) => (self.code(), 409, "Conflict", 1),
             Self::ConfirmRequired(preview) => {
-                let mut problem = join_validation("confirm", "required", self.to_string());
-                problem.preview = Some(vec![PreviewItem::Record(BTreeMap::from([
-                    ("space".to_owned(), json!(preview.space)),
-                    ("effect".to_owned(), json!(preview.effect)),
-                ]))]);
+                let mut problem = join_validation("confirm", "required", self.message());
+                problem.preview = Some(vec![PreviewItem::Worded {
+                    record: BTreeMap::from([("space".to_owned(), json!(preview.space))]),
+                    words: BTreeMap::from([("effect", preview.effect.clone())]),
+                }]);
                 return Some(problem);
             }
             Self::Database(_) | Self::Internal(_) => return None,
-            Self::Held { reason, .. } => return Some(held_problem(reason, self.to_string())),
+            Self::Held { reason, .. } => return Some(held_problem(reason, self.message())),
             Self::Knowledge(error) => {
                 return match error {
                     KnowledgeError::Access(error) => error.problem(),
@@ -488,7 +488,7 @@ impl PersonalContextError {
                             title: "Not found",
                             exit_code: 4,
                         })
-                        .detail(self.to_string())
+                        .detail(self.message())
                         .build(),
                 );
             }
@@ -496,7 +496,7 @@ impl PersonalContextError {
                 (self.code(), 409, "Conflict", 1)
             }
             Self::ShareConfirmRequired(preview) => {
-                return Some(share_confirm_preview_problem(preview, self.to_string()));
+                return Some(share_confirm_preview_problem(preview, self.message()));
             }
             Self::Validation {
                 code,
@@ -511,7 +511,7 @@ impl PersonalContextError {
                 return Some(problem);
             }
         };
-        Some(refusal(code, status, title, exit_code, self.to_string()))
+        Some(refusal(code, status, title, exit_code, self.message()))
     }
 }
 
@@ -525,16 +525,21 @@ impl RefusalKind {
     }
 }
 
-fn share_confirm_preview_problem(preview: &PersonalContextSharePreview, detail: String) -> Problem {
+fn share_confirm_preview_problem(
+    preview: &PersonalContextSharePreview,
+    detail: Message,
+) -> Problem {
     let mut problem = join_validation("confirm", "required", detail);
-    problem.preview = Some(vec![PreviewItem::Record(BTreeMap::from([
-        ("path".to_owned(), json!(preview.path)),
-        ("name".to_owned(), json!(preview.name)),
-        ("summary".to_owned(), json!(preview.summary)),
-        ("body".to_owned(), json!(preview.body)),
-        ("audience".to_owned(), json!(preview.audience)),
-        ("removed".to_owned(), json!(preview.removed)),
-    ]))]);
+    problem.preview = Some(vec![PreviewItem::Worded {
+        record: BTreeMap::from([
+            ("path".to_owned(), json!(preview.path)),
+            ("name".to_owned(), json!(preview.name)),
+            ("summary".to_owned(), json!(preview.summary)),
+            ("body".to_owned(), json!(preview.body)),
+            ("removed".to_owned(), json!(preview.removed)),
+        ]),
+        words: BTreeMap::from([("audience", preview.audience.clone())]),
+    }]);
     problem
 }
 
