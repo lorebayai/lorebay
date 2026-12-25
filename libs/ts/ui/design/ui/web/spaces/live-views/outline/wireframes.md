@@ -17,7 +17,7 @@ a phone sheet with every action the computer canvas offers on it:
 - Record sheet: Open record, Suggest to agent, linked files, related
   record, related request.
 - Child task sheet: Open details, Open live view.
-- File sheet: Open file, View result, Latest files, Open file link,
+- File sheet: Open details, View result, Latest files, Open file link,
   Download.
 - Proposal sheet: Review proposal.
 

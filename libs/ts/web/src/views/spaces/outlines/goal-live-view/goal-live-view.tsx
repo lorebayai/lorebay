@@ -999,6 +999,7 @@ function LiveSurface({
 
   function open(target: Open, origin?: HTMLElement) {
     if (!canOpen(target)) return;
+    setSuggestTarget(undefined);
     if (!selected) {
       const active = origin ?? document.activeElement;
       if (active instanceof HTMLElement) opener.current = active;
@@ -1027,9 +1028,10 @@ function LiveSurface({
       null
     );
   }
-  function openSuggest(target: Open, id: string) {
+  function openSuggest(target: Open, id: string, origin?: HTMLElement) {
+    if (!canOpen(target)) return;
+    open(target, origin);
     setSuggestTarget(id);
-    open(target);
   }
   function close() {
     setSuggestTarget(undefined);
@@ -1478,6 +1480,7 @@ function LiveSurface({
                         target={shown}
                         close={close}
                         open={open}
+                        onSuggest={openSuggest}
                         returnFocus={returnFocus}
                         lifecycle={lifecycle}
                       />

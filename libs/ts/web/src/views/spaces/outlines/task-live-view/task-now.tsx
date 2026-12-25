@@ -27,7 +27,10 @@ import {
 } from "./model";
 import css from "./task-live-view.module.css";
 
-export type OpenTaskRecord = (selection: TaskLiveSelection) => void;
+export type OpenTaskRecord = (
+  selection: TaskLiveSelection,
+  origin?: HTMLElement,
+) => void;
 
 function previewOf(file: TaskLiveFile): FileThumbnailPreview {
   return {

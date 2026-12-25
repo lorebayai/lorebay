@@ -11,6 +11,7 @@ import {
 } from "@lorebay/ui/goal-live-road";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   ArrowUpRight,
   ChevronLeft,
@@ -25,17 +26,13 @@ import {
   MessageSquarePlus,
   StickyNote,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { copyText } from "../../../../shell/copy-text";
-import {
-  allowedRouteHref,
-  allowedSourceHref,
-  type SceneNavigation,
-} from "../../../../shell/route-navigation";
+import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { fileDownload } from "../../tasks/task-page/file-download";
 import { OutlineActionMenu, OutlineCardMenu } from "../outline-menu";
 import { ChapterBody, recordSelection } from "./chapter-body";
-import { fileAtVersion } from "./files-panel";
+import { fileAtVersion, resolveFileLinks } from "./files-panel";
 import {
   checkpointTally,
   isStopped,
@@ -45,6 +42,7 @@ import {
   type TaskLiveScene,
 } from "./model";
 import { TaskNow, TaskShelf, type OpenTaskRecord } from "./task-now";
+import { useTaskLiveLookup } from "./task-panel";
 import css from "./task-live-view.module.css";
 
 export function TaskOutline({
@@ -88,33 +86,13 @@ export function TaskOutline({
     value: string;
     attempt: number;
   }>();
+  const [copiedAttempt, setCopiedAttempt] = useState(0);
   const latest = scene.chapters.at(-1);
   // A phone reads one chapter at a time.
   const latestOpen =
     phone && active ? latest?.id === active : expanded || latest?.id === active;
   const anchor = latest?.records[0];
-
-  const { latestRecords, fileIndex } = useMemo(() => {
-    const latestMap = new Map<
-      string,
-      { record: TaskLiveRecord; chapter: TaskLiveChapter }
-    >();
-    for (const chapter of scene.chapters) {
-      for (const record of chapter.records) {
-        const previous = latestMap.get(record.id);
-        if (!previous || previous.record.revision <= record.revision) {
-          latestMap.set(record.id, { record, chapter });
-        }
-      }
-    }
-    const files = new Map(scene.files.map((file) => [file.id, file]));
-    for (const file of scene.files) {
-      if (file.filename && !files.has(file.filename)) {
-        files.set(file.filename, file);
-      }
-    }
-    return { latestRecords: latestMap, fileIndex: files };
-  }, [scene.chapters, scene.files]);
+  const { latest: latestRecords, files: fileIndex } = useTaskLiveLookup(scene);
 
   function copyChapterLink(chapter: TaskLiveChapter) {
     const href = chapter.href;
@@ -124,9 +102,11 @@ export function TaskOutline({
       .then(
         () => {
           setManualCopy(undefined);
+          setCopiedAttempt((attempt) => attempt + 1);
           onCopyLink?.(href);
         },
         () => {
+          setCopiedAttempt(0);
           setManualCopy((current) => ({
             chapter: chapter.id,
             value,
@@ -135,6 +115,17 @@ export function TaskOutline({
         },
       )
       .catch(() => {});
+  }
+
+  function renderManualCopy(chapterId: string) {
+    if (manualCopy?.chapter !== chapterId) return null;
+    return (
+      <ManualCopy
+        key={manualCopy.attempt}
+        label={t("web.outlines.menu.chapterLinkManual")}
+        value={manualCopy.value}
+      />
+    );
   }
 
   function recordMenu(record: TaskLiveRecord) {
@@ -165,58 +156,70 @@ export function TaskOutline({
         title={record.title}
         context={[record.actor, record.when].filter(Boolean).join(" · ")}
       >
-        <PhoneSheetAction
-          icon={FileText}
-          onClick={() => {
-            open(recordSelection(record));
-          }}
-        >
-          {t("web.outlines.menu.openRecord")}
-        </PhoneSheetAction>
-        {canSuggest && (
-          <PhoneSheetAction
-            icon={MessageSquarePlus}
-            onClick={() => {
-              open({
-                kind: "suggest",
-                id: record.id,
-                revision: record.revision,
-              });
-            }}
-          >
-            {t("web.outlines.menu.suggestTo", { agent: scene.agent })}
-          </PhoneSheetAction>
-        )}
-        {files.map((file) => (
-          <PhoneSheetAction
-            key={file.id}
-            icon={FileText}
-            onClick={() => {
-              open({ kind: "file", id: file.id, version: file.version });
-            }}
-          >
-            {t("web.outlines.menu.openNamed", { title: file.title })}
-          </PhoneSheetAction>
-        ))}
-        {related && (
-          <PhoneSheetAction
-            icon={ArrowUpRight}
-            onClick={() => {
-              open(recordSelection(related.record));
-            }}
-          >
-            {t("web.outlines.menu.openNamed", { title: related.record.title })}
-          </PhoneSheetAction>
-        )}
-        {request && (
-          <PhoneSheetAction
-            icon={ArrowUpRight}
-            onClick={() => {
-              open({ kind: "request", id: request.id });
-            }}
-          >
-            {t("web.outlines.menu.openRequest")}
-          </PhoneSheetAction>
+        {(getOrigin) => (
+          <>
+            <PhoneSheetAction
+              icon={FileText}
+              onClick={() => {
+                open(recordSelection(record), getOrigin());
+              }}
+            >
+              {t("web.outlines.menu.openRecord")}
+            </PhoneSheetAction>
+            {canSuggest && (
+              <PhoneSheetAction
+                icon={MessageSquarePlus}
+                onClick={() => {
+                  open(
+                    {
+                      kind: "suggest",
+                      id: record.id,
+                      revision: record.revision,
+                    },
+                    getOrigin(),
+                  );
+                }}
+              >
+                {t("web.outlines.menu.suggestTo", { agent: scene.agent })}
+              </PhoneSheetAction>
+            )}
+            {files.map((file) => (
+              <PhoneSheetAction
+                key={file.id}
+                icon={FileText}
+                onClick={() => {
+                  open(
+                    { kind: "file", id: file.id, version: file.version },
+                    getOrigin(),
+                  );
+                }}
+              >
+                {t("web.outlines.menu.openNamed", { title: file.title })}
+              </PhoneSheetAction>
+            ))}
+            {related && (
+              <PhoneSheetAction
+                icon={ArrowUpRight}
+                onClick={() => {
+                  open(recordSelection(related.record), getOrigin());
+                }}
+              >
+                {t("web.outlines.menu.openNamed", {
+                  title: related.record.title,
+                })}
+              </PhoneSheetAction>
+            )}
+            {request && (
+              <PhoneSheetAction
+                icon={ArrowUpRight}
+                onClick={() => {
+                  open({ kind: "request", id: request.id }, getOrigin());
+                }}
+              >
+                {t("web.outlines.menu.openRequest")}
+              </PhoneSheetAction>
+            )}
+          </>
         )}
       </OutlineActionMenu>
     );
@@ -230,23 +233,27 @@ export function TaskOutline({
         title={child.title}
         context={[child.actor, child.status].filter(Boolean).join(" · ")}
       >
-        <PhoneSheetAction
-          icon={FileText}
-          onClick={() => {
-            open({ kind: "child", id: child.id });
-          }}
-        >
-          {t("web.outlines.menu.openDetails")}
-        </PhoneSheetAction>
-        {child.href && onNavigate && (
-          <PhoneSheetAction
-            icon={ExternalLink}
-            onClick={() => {
-              if (child.href) onNavigate(child.href);
-            }}
-          >
-            {t("web.outlines.menu.openLiveView")}
-          </PhoneSheetAction>
+        {(getOrigin) => (
+          <>
+            <PhoneSheetAction
+              icon={FileText}
+              onClick={() => {
+                open({ kind: "child", id: child.id }, getOrigin());
+              }}
+            >
+              {t("web.outlines.menu.openDetails")}
+            </PhoneSheetAction>
+            {child.href && onNavigate && (
+              <PhoneSheetAction
+                icon={ExternalLink}
+                onClick={() => {
+                  if (child.href) onNavigate(child.href);
+                }}
+              >
+                {t("web.outlines.menu.openLiveView")}
+              </PhoneSheetAction>
+            )}
+          </>
         )}
       </OutlineActionMenu>
     );
@@ -256,16 +263,9 @@ export function TaskOutline({
     if (!phone) return undefined;
     const file = fileIndex.get(shelfFile.id);
     if (!file) return undefined;
-    const paper = file.paper ?? file.document;
-    const address = file.url ?? (paper ? undefined : file.href);
-    const routes = ["file", "file_link", "goal_check_file"] as const;
-    const routeHref =
-      navigation && address && spaceId
-        ? allowedRouteHref(webBase, navigation, address, routes, { spaceId })
-        : undefined;
-    const sourceHref =
-      navigation && address && spaceId
-        ? allowedSourceHref(webBase, navigation, address, routes, { spaceId })
+    const links =
+      navigation && spaceId
+        ? resolveFileLinks(file, webBase, navigation, spaceId)
         : undefined;
     const download = file.url ? undefined : fileDownload(file);
     return (
@@ -274,56 +274,65 @@ export function TaskOutline({
         title={file.title}
         context={file.summary || undefined}
       >
-        <PhoneSheetAction
-          icon={FileText}
-          onClick={() => {
-            open({ kind: "file", id: file.id });
-          }}
-        >
-          {t("web.outlines.menu.openFile")}
-        </PhoneSheetAction>
-        {scene.version && (
-          <PhoneSheetAction
-            icon={ArrowUpRight}
-            onClick={() => {
-              open({ kind: "result" });
-            }}
-          >
-            {t("web.outlines.menu.viewResult")}
-          </PhoneSheetAction>
-        )}
-        <PhoneSheetAction
-          icon={FolderOpen}
-          onClick={() => {
-            open({ kind: "files" });
-          }}
-        >
-          {t("web.outlines.menu.latestFiles")}
-        </PhoneSheetAction>
-        {routeHref && onNavigate && (
-          <PhoneSheetAction
-            icon={ExternalLink}
-            onClick={() => {
-              onNavigate(routeHref);
-            }}
-          >
-            {t("web.outlines.menu.openNamed", { title: file.title })}
-          </PhoneSheetAction>
-        )}
-        {!routeHref && sourceHref && (
-          <PhoneSheetAction
-            icon={ExternalLink}
-            onClick={() => {
-              window.open(sourceHref, "_blank", "noopener,noreferrer");
-            }}
-          >
-            {t("web.outlines.menu.openNamed", { title: file.title })}
-          </PhoneSheetAction>
-        )}
-        {download && (
-          <PhoneSheetAction icon={Download} onClick={download}>
-            {t("web.outlines.menu.download")}
-          </PhoneSheetAction>
+        {(getOrigin) => (
+          <>
+            <PhoneSheetAction
+              icon={FileText}
+              onClick={() => {
+                open({ kind: "file", id: file.id }, getOrigin());
+              }}
+            >
+              {t("web.outlines.menu.openDetails")}
+            </PhoneSheetAction>
+            {scene.version && (
+              <PhoneSheetAction
+                icon={ArrowUpRight}
+                onClick={() => {
+                  open({ kind: "result" }, getOrigin());
+                }}
+              >
+                {t("web.outlines.menu.viewResult")}
+              </PhoneSheetAction>
+            )}
+            <PhoneSheetAction
+              icon={FolderOpen}
+              onClick={() => {
+                open({ kind: "files" }, getOrigin());
+              }}
+            >
+              {t("web.outlines.menu.latestFiles")}
+            </PhoneSheetAction>
+            {links?.routeHref && onNavigate && (
+              <PhoneSheetAction
+                icon={ExternalLink}
+                onClick={() => {
+                  if (links.routeHref) onNavigate(links.routeHref);
+                }}
+              >
+                {t("web.outlines.menu.openFileLink")}
+              </PhoneSheetAction>
+            )}
+            {!links?.routeHref && links?.sourceHref && (
+              <PhoneSheetAction
+                icon={ExternalLink}
+                onClick={() => {
+                  if (links.sourceHref)
+                    window.open(
+                      links.sourceHref,
+                      "_blank",
+                      "noopener,noreferrer",
+                    );
+                }}
+              >
+                {t("web.outlines.menu.openFileLink")}
+              </PhoneSheetAction>
+            )}
+            {download && (
+              <PhoneSheetAction icon={Download} onClick={download}>
+                {t("web.outlines.menu.download")}
+              </PhoneSheetAction>
+            )}
+          </>
         )}
       </OutlineActionMenu>
     );
@@ -345,99 +354,107 @@ export function TaskOutline({
           .filter(Boolean)
           .join(" · ")}
       >
-        <PhoneSheetAction
-          icon={FileText}
-          onClick={() => {
-            open({ kind: "chapter", id: chapter.id });
-          }}
-        >
-          {t("web.outlines.menu.openChapter")}
-        </PhoneSheetAction>
-        <PhoneSheetAction
-          icon={isOpen ? EyeOff : Eye}
-          onClick={() => {
-            if (isLatest) {
-              if (active === chapter.id || !latestOpen) onChapter(undefined);
-              setExpanded(!latestOpen);
-            } else {
-              onChapter(isOpen ? undefined : chapter.id);
-            }
-          }}
-        >
-          {t(
-            isOpen
-              ? "web.outlines.menu.hideRecords"
-              : "web.outlines.menu.showRecords",
-          )}
-        </PhoneSheetAction>
-        {previous && (
-          <PhoneSheetAction
-            icon={ChevronLeft}
-            onClick={() => {
-              onChapter(previous.id);
-            }}
-          >
-            {t("web.outlines.menu.previousChapter")}
-          </PhoneSheetAction>
-        )}
-        {next && (
-          <PhoneSheetAction
-            icon={ChevronRight}
-            onClick={() => {
-              if (next.id === latest?.id) {
-                onChapter(undefined);
-                setExpanded(true);
-              } else {
-                onChapter(next.id);
-              }
-            }}
-          >
-            {t("web.outlines.menu.nextChapter")}
-          </PhoneSheetAction>
-        )}
-        {chapter.href && (
-          <PhoneSheetAction
-            icon={Copy}
-            onClick={() => {
-              copyChapterLink(chapter);
-            }}
-          >
-            {t("web.outlines.menu.copyLink")}
-          </PhoneSheetAction>
-        )}
-        {chapter.notes.length > 0 && (
-          <PhoneSheetAction
-            icon={StickyNote}
-            onClick={() => {
-              open({ kind: "notes", id: chapter.id });
-            }}
-          >
-            {t("web.outlines.menu.notes", { count: chapter.notes.length })}
-          </PhoneSheetAction>
-        )}
-        {scene.canSuggest && !isStopped(scene) && chapterAnchor && (
-          <PhoneSheetAction
-            icon={MessageSquarePlus}
-            onClick={() => {
-              open({
-                kind: "suggest",
-                id: chapterAnchor.id,
-                revision: chapterAnchor.revision,
-              });
-            }}
-          >
-            {t("web.outlines.menu.suggestTo", { agent: scene.agent })}
-          </PhoneSheetAction>
-        )}
-        {scene.files.length > 0 && (
-          <PhoneSheetAction
-            icon={FolderOpen}
-            onClick={() => {
-              open({ kind: "files" });
-            }}
-          >
-            {t("web.outlines.menu.latestFiles")}
-          </PhoneSheetAction>
+        {(getOrigin) => (
+          <>
+            <PhoneSheetAction
+              icon={FileText}
+              onClick={() => {
+                open({ kind: "chapter", id: chapter.id }, getOrigin());
+              }}
+            >
+              {t("web.outlines.menu.openChapter")}
+            </PhoneSheetAction>
+            <PhoneSheetAction
+              icon={isOpen ? EyeOff : Eye}
+              onClick={() => {
+                if (isLatest) {
+                  if (active === chapter.id || !latestOpen)
+                    onChapter(undefined);
+                  setExpanded(!latestOpen);
+                } else {
+                  onChapter(isOpen ? undefined : chapter.id);
+                }
+              }}
+            >
+              {t(
+                isOpen
+                  ? "web.outlines.menu.hideRecords"
+                  : "web.outlines.menu.showRecords",
+              )}
+            </PhoneSheetAction>
+            {previous && (
+              <PhoneSheetAction
+                icon={ChevronLeft}
+                onClick={() => {
+                  onChapter(previous.id);
+                }}
+              >
+                {t("web.outlines.menu.previousChapter")}
+              </PhoneSheetAction>
+            )}
+            {next && (
+              <PhoneSheetAction
+                icon={ChevronRight}
+                onClick={() => {
+                  if (next.id === latest?.id) {
+                    setExpanded(true);
+                    onChapter(undefined);
+                  } else {
+                    onChapter(next.id);
+                  }
+                }}
+              >
+                {t("web.outlines.menu.nextChapter")}
+              </PhoneSheetAction>
+            )}
+            {chapter.href && (
+              <PhoneSheetAction
+                icon={Copy}
+                onClick={() => {
+                  copyChapterLink(chapter);
+                }}
+              >
+                {t("web.outlines.menu.copyLink")}
+              </PhoneSheetAction>
+            )}
+            {chapter.notes.length > 0 && (
+              <PhoneSheetAction
+                icon={StickyNote}
+                onClick={() => {
+                  open({ kind: "notes", id: chapter.id }, getOrigin());
+                }}
+              >
+                {t("web.outlines.menu.notes", { count: chapter.notes.length })}
+              </PhoneSheetAction>
+            )}
+            {scene.canSuggest && !isStopped(scene) && chapterAnchor && (
+              <PhoneSheetAction
+                icon={MessageSquarePlus}
+                onClick={() => {
+                  open(
+                    {
+                      kind: "suggest",
+                      id: chapterAnchor.id,
+                      revision: chapterAnchor.revision,
+                    },
+                    getOrigin(),
+                  );
+                }}
+              >
+                {t("web.outlines.menu.suggestTo", { agent: scene.agent })}
+              </PhoneSheetAction>
+            )}
+            {scene.files.length > 0 && (
+              <PhoneSheetAction
+                icon={FolderOpen}
+                onClick={() => {
+                  open({ kind: "files" }, getOrigin());
+                }}
+              >
+                {t("web.outlines.menu.latestFiles")}
+              </PhoneSheetAction>
+            )}
+          </>
         )}
       </OutlineActionMenu>
     );
@@ -465,26 +482,26 @@ export function TaskOutline({
         title={scene.proposal.title}
         context={scene.proposal.target}
       >
-        <PhoneSheetAction
-          icon={FileText}
-          onClick={() => {
-            open({ kind: "proposal" });
-          }}
-        >
-          {t("web.outlines.menu.reviewProposal")}
-        </PhoneSheetAction>
+        {(getOrigin) => (
+          <PhoneSheetAction
+            icon={FileText}
+            onClick={() => {
+              open({ kind: "proposal" }, getOrigin());
+            }}
+          >
+            {t("web.outlines.menu.reviewProposal")}
+          </PhoneSheetAction>
+        )}
       </OutlineActionMenu>
     ) : undefined;
 
   return (
     <>
-      {manualCopy && (
-        <ManualCopy
-          key={manualCopy.attempt}
-          label={t("web.outlines.menu.chapterLinkManual")}
-          value={manualCopy.value}
-        />
-      )}
+      <VisuallyHidden role="status">
+        {copiedAttempt > 0 ? (
+          <span key={copiedAttempt}>{t("web.outlines.menu.copied")}</span>
+        ) : null}
+      </VisuallyHidden>
       <GoalOutline
         task={{
           chapters,
@@ -504,6 +521,7 @@ export function TaskOutline({
                 return record && chapterMenu(record);
               }
             : undefined,
+          chapterFooter: (chapter) => renderManualCopy(chapter.id),
           current: latest && (
             <>
               <OutlineCardMenu menu={phone ? chapterMenu(latest) : undefined}>
@@ -523,6 +541,7 @@ export function TaskOutline({
                   outline
                 />
               </OutlineCardMenu>
+              {renderManualCopy(latest.id)}
               {latestOpen && chapterBody(latest)}
               {scene.canSuggest && !isStopped(scene) && anchor && (
                 <Button

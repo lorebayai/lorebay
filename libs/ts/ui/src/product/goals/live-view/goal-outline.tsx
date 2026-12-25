@@ -71,7 +71,7 @@ function GoalReading({
                 .join(" · ")
           : undefined
       }
-      action={chapterAction?.(chapter, isEarlier)}
+      action={chapterAction?.(chapter)}
     >
       {renderChapter(chapter)}
     </OutlineChapter>
@@ -249,7 +249,7 @@ interface GoalOutlineProps {
   open: (target: RoadDestination) => void;
   renderNow: (chapter: Chapter) => ReactNode;
   renderChapter: (chapter: Chapter) => ReactNode;
-  chapterAction?: (chapter: Chapter, isEarlier: boolean) => ReactNode;
+  chapterAction?: (chapter: Chapter) => ReactNode;
   stepAction?: (step: Step) => ReactNode;
 }
 
@@ -265,6 +265,7 @@ export interface TaskOutlineProps {
     current: ReactNode;
     renderChapter: (chapter: Chapter) => ReactNode;
     chapterAction?: (chapter: Chapter) => ReactNode;
+    chapterFooter?: (chapter: Chapter) => ReactNode;
     tally: (chapter: Chapter) => string;
     onChapter: (chapterId?: string) => void;
     /** Set when chapters arrive by page; without it the list folds locally. */
@@ -319,6 +320,7 @@ function TaskOutline({ task }: TaskOutlineProps) {
                   onChange: task.onChapter,
                 }}
                 action={task.chapterAction?.(chapter)}
+                footer={task.chapterFooter?.(chapter)}
               >
                 {task.active === chapter.id
                   ? task.renderChapter(chapter)
@@ -396,6 +398,7 @@ function OutlineChapter({
   period,
   tally,
   action,
+  footer,
   children,
 }: {
   chapter: Chapter;
@@ -403,6 +406,7 @@ function OutlineChapter({
   period?: boolean;
   tally?: string;
   action?: ReactNode;
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const details = (
@@ -443,16 +447,24 @@ function OutlineChapter({
       {children}
     </details>
   );
-  if (!action) return details;
-  return (
+  if (!action && !footer) return details;
+  const row = action ? (
     <div
       className={
         control ? local.taskOutlineChapterRow : local.outlineChapterRow
       }
-      data-outline-chapter-row={chapter.id}
     >
       {details}
       {action}
     </div>
+  ) : (
+    details
+  );
+  if (!footer) return row;
+  return (
+    <>
+      {row}
+      {footer}
+    </>
   );
 }

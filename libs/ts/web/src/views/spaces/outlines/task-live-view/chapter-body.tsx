@@ -26,7 +26,7 @@ export interface ChapterBodyProps {
   chapter: TaskLiveChapter;
   childrenAtChapter: readonly TaskLiveChild[];
   actor: (name: string, harness?: string) => RoadActor;
-  open: (selection: TaskLiveSelection) => void;
+  open: (selection: TaskLiveSelection, origin?: HTMLElement) => void;
   preview?: number;
   recordAction?: (record: TaskLiveRecord) => ReactNode;
   childAction?: (child: TaskLiveChild) => ReactNode;

@@ -6,11 +6,15 @@ import {
   RecordRow as Row,
   StationGlyph,
 } from "@lorebay/ui/goal-live-road";
-import { GoalThingMenu } from "./goal-outline-menus";
+import {
+  GoalThingMenu,
+  type OpenGoalPanel,
+  type OpenGoalSuggest,
+} from "./goal-outline-menus";
 import { PersonLine } from "./request-panel";
 import { count, type Chapter, type Thing } from "./records";
 import css from "./panel-content.module.css";
-import type { PanelSelection, LiveView } from "./view-model";
+import type { LiveView, PanelSelection } from "./view-model";
 
 const groupKinds = [
   { name: "Asked and decided", kinds: ["decided", "dead-end"] },
@@ -76,9 +80,9 @@ export function ChapterRecords({
 }: {
   chapter: Chapter;
   view: LiveView;
-  open: PanelSelection;
+  open: OpenGoalPanel;
   periodPanel?: boolean;
-  onSuggest?: (target: Parameters<PanelSelection>[0], id: string) => void;
+  onSuggest?: OpenGoalSuggest;
 }) {
   const spend = periodPanel ? undefined : chapter.spend;
   return (
@@ -121,7 +125,7 @@ export function ChapterRecords({
                   key={thing.id}
                   title={thing.title}
                   action={
-                    view.phone && !periodPanel ? (
+                    view.phone && onSuggest ? (
                       <GoalThingMenu
                         thing={thing}
                         view={view}

@@ -79,9 +79,11 @@ export const OutlineObjectMenuPhone: Story = {
     );
     await userEvent.click(trigger);
     const sheet = within(await page.findByRole("dialog"));
-    const openFile = await sheet.findByRole("button", { name: "Open file" });
+    const openDetails = await sheet.findByRole("button", {
+      name: "Open details",
+    });
     await expect(
-      openFile.getBoundingClientRect().height,
+      openDetails.getBoundingClientRect().height,
     ).toBeGreaterThanOrEqual(44);
     await expect(
       sheet.getByRole("button", { name: "View result" }),

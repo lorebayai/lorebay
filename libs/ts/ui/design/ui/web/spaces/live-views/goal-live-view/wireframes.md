@@ -171,20 +171,6 @@ chapter (task, decision, dead end, check and result) and each Next step
 carries a trailing More button (`⋯`, 44 × 44) that opens a phone sheet with
 every action the computer canvas offers on it, each item at least 44 px tall.
 
-```text
-┌────────────────────────────────────┐
-│ › Previous chapter            [⋯] │
-│ ● Now · Crew launch           [⋯] │
-│   • Help center page          [⋯] │
-│ Next                               │
-│   ○ Check plan limits again   [⋯] │
-│ [Finish pier]                      │
-├────────────────────────────────────┤
-│ Earlier chapters                   │
-│ › Kickoff                     [⋯] │
-└────────────────────────────────────┘
-```
-
 Stories in Storybook
 
 - Goal live view on a phone

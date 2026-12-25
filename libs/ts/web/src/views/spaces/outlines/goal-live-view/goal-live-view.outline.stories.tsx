@@ -86,3 +86,33 @@ export const OutlineObjectMenuPhone: Story = {
     ).toBeVisible();
   },
 };
+
+export const OutlineWaitingTaskMenuPhone: Story = {
+  name: "Goal live view waiting task menu on a phone",
+  args: { state: "outline", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const trigger = await page.findByRole("button", {
+      name: "Actions for Launch card print",
+    });
+    await userEvent.click(trigger);
+    const sheet = within(
+      await page.findByRole("dialog", { name: "Launch card print" }),
+    );
+    await expect(
+      sheet.getByRole("button", { name: "Suggest to Tide" }),
+    ).toBeVisible();
+    const openDetails = sheet.getByRole("button", { name: "Open details" });
+    await expect(
+      openDetails.getBoundingClientRect().height,
+    ).toBeGreaterThanOrEqual(44);
+    await userEvent.click(openDetails);
+    const panel = within(
+      await page.findByRole("dialog", { name: "Launch card print" }),
+    );
+    await expect(
+      await panel.findByRole("link", { name: "Open task" }),
+    ).toBeVisible();
+  },
+};

@@ -7,39 +7,34 @@ import {
   PhoneSheetTrigger,
 } from "@lorebay/ui/phone-sheet";
 import { Ellipsis } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import css from "./outline-menu.module.css";
-
-function joinClasses(base?: string, extra?: string) {
-  return [base, extra].filter(Boolean).join(" ") || undefined;
-}
 
 export function OutlineActionMenu({
   label,
   title,
   context,
-  className,
   children,
 }: {
   label: string;
   title: ReactNode;
   context?: ReactNode;
-  className?: string;
-  children: ReactNode;
+  children:
+    ReactNode | ((getOrigin: () => HTMLElement | undefined) => ReactNode);
 }) {
-  const trigger = useRef<HTMLButtonElement>(null);
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+  const getOrigin = () => trigger ?? undefined;
   return (
     <PhoneSheet>
       <PhoneSheetTrigger
-        ref={trigger}
+        ref={setTrigger}
         render={
           <IconButton
-            className={joinClasses(css.trigger, className)}
+            className={css.trigger}
             size="touch"
             variant="ghost"
             icon={Ellipsis}
             label={label}
-            data-outline-menu=""
           />
         }
       />
@@ -47,9 +42,9 @@ export function OutlineActionMenu({
         title={title}
         context={context}
         initialFocus="content"
-        finalFocus={() => trigger.current}
+        finalFocus={() => trigger}
       >
-        {children}
+        {typeof children === "function" ? children(getOrigin) : children}
       </PhoneSheetContent>
     </PhoneSheet>
   );
@@ -57,16 +52,14 @@ export function OutlineActionMenu({
 
 export function OutlineActionRow({
   action,
-  className,
   children,
 }: {
   action?: ReactNode;
-  className?: string;
   children: ReactNode;
 }) {
   if (!action) return children;
   return (
-    <div className={joinClasses(css.row, className)}>
+    <div className={css.row}>
       <div className={css.main}>{children}</div>
       {action}
     </div>
@@ -75,16 +68,14 @@ export function OutlineActionRow({
 
 export function OutlineCardMenu({
   menu,
-  className,
   children,
 }: {
   menu?: ReactNode;
-  className?: string;
   children: ReactNode;
 }) {
   if (!menu) return children;
   return (
-    <div className={joinClasses(css.cardWrap, className)}>
+    <div className={css.cardWrap}>
       {children}
       <div className={css.cardMenu}>{menu}</div>
     </div>
