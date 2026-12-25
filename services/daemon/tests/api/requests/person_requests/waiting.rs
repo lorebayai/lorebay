@@ -1018,6 +1018,8 @@ async fn join_request_action_names_agent_person_for_another_reader() {
     let space = create_space(&server, &alice, "Team").await;
     let reviewer = authorize_for(&server, &alice, "Reviewer").await;
     space_member(&server, &alice, Method::POST, "contributor").await;
+    // An agent's waiting list covers only the spaces it has joined.
+    join_agent_in_space(&server, &alice, &reviewer, "team", "Reviewer").await;
     let settings = (
         Method::PATCH,
         namespace_space_path("team"),
@@ -1035,9 +1037,19 @@ async fn join_request_action_names_agent_person_for_another_reader() {
     let own = web_page(&server, &own_web, &path, &[]).await;
     let arguments = json!({"space_id":space["id"]});
     let listed = call(&server, &reviewer, "list_requests", arguments).await;
+    let waiting = list_page(&server, &reviewer, &namespace_path("/requests"), &[]).await;
 
-    let actions = [&pending, &own, &listed["items"][0]].map(|item| &item["words"]["action"]);
+    let answers = [
+        &pending,
+        &own,
+        &listed["items"][0],
+        &waiting["items"][0]["request"],
+    ];
+    let actions = answers.map(|item| &item["words"]["action"]);
     let named = "bob's Harbor's request to work in Team";
-    assert_eq!(actions, [named, "Harbor's request to work in Team", named]);
+    assert_eq!(
+        actions,
+        [named, "Harbor's request to work in Team", named, named]
+    );
     server.stop().await;
 }
