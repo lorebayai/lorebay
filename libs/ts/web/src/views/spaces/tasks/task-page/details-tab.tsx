@@ -241,6 +241,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
                   <PriorVerdict
                     key={entry.id ?? entry.version}
                     record={entry}
+                    buttonSize={view.buttonSize}
                     onNotMe={
                       view.canTakeBackVerdict &&
                       !entry.voidedBy &&

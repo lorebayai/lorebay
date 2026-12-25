@@ -148,6 +148,7 @@ async function readTaskPage(
           now,
           timeZone,
           namespace: page.namespace.slug,
+          namespaceId: page.namespace.id,
           reader: page.namespace.person_id,
           task: { key: task.key, title: task.title },
           ...(knowledge !== undefined ? { knowledge } : {}),

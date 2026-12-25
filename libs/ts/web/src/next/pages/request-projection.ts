@@ -416,6 +416,7 @@ export function projectFocusedRequest(
     now: number;
     timeZone: string;
     namespace: string;
+    namespaceId: string;
     reader?: string;
     task?: { key: string; title: string };
     knowledge?: DecisionReview | { detail: string };
@@ -686,7 +687,7 @@ export function projectFocusedRequest(
     readOnlyHint,
     knowledge,
     writeTarget: {
-      namespace: ctx.namespace,
+      namespace: ctx.namespaceId,
       space: req.space?.id,
       request: req.id,
     },

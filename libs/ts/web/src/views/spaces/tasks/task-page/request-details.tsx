@@ -1,12 +1,10 @@
 import {
   Popover,
-  PopoverClose,
   PopoverContent,
   PopoverDescription,
   PopoverTitle,
   PopoverTrigger,
 } from "@lorebay/ui/popover";
-import { Button } from "@lorebay/ui/button";
 import type { ReactNode } from "react";
 import type { Ask } from "./model";
 import { Mark } from "./frame";
@@ -67,12 +65,10 @@ export function VerdictName({
   name,
   label = name,
   channel,
-  onNotMe,
 }: {
   name: string;
   label?: string;
   channel: string;
-  onNotMe?: () => void;
 }) {
   if (!channel) return <>{label}</>;
   return (
@@ -81,11 +77,6 @@ export function VerdictName({
       <PopoverContent>
         <PopoverTitle>{name}</PopoverTitle>
         <PopoverDescription>{channel}</PopoverDescription>
-        {onNotMe && (
-          <PopoverClose render={<Button variant="ghost" />} onClick={onNotMe}>
-            Not me
-          </PopoverClose>
-        )}
       </PopoverContent>
     </Popover>
   );

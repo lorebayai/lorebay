@@ -468,13 +468,14 @@ export function useTask(
   const [detailsOpen, setDetailsShown] = useState(
     props.initialDetails ?? false,
   );
-  const [seenInitialDetails, setSeenInitialDetails] = useState(
-    Boolean(props.initialDetails),
-  );
-  const initialDetails = Boolean(props.initialDetails);
-  if (initialDetails !== seenInitialDetails) {
-    setSeenInitialDetails(initialDetails);
-    if (initialDetails) setDetailsShown(true);
+  const initialDetailsKey = props.initialDetails
+    ? (props.takeBackVerdictId ?? "initial")
+    : undefined;
+  const [seenInitialDetailsKey, setSeenInitialDetailsKey] =
+    useState(initialDetailsKey);
+  if (initialDetailsKey !== seenInitialDetailsKey) {
+    setSeenInitialDetailsKey(initialDetailsKey);
+    if (initialDetailsKey !== undefined) setDetailsShown(true);
   }
   const [reviewOpen, setReviewOpen] = useState(props.dialog != null);
   const [reviewKey, setReviewKey] = useState(0);

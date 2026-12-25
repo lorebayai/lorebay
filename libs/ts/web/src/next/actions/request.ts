@@ -47,8 +47,8 @@ const approvalSchema = z.strictObject({
 });
 
 const notMeSchema = z.strictObject({
-  namespace: liveSlug,
-  space: liveSlug,
+  namespace: z.uuidv7(),
+  space: z.uuidv7(),
   request: requestRef,
   decision: z.uuidv7(),
   phase: z.enum(["preview", "confirm", "hold", "undo"]),

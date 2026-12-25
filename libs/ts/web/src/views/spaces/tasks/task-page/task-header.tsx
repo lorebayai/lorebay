@@ -140,11 +140,11 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         )}
         {notMe &&
           (phone ? (
-            <div>
+            <span style={{ display: "block" }}>
               <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
                 Not me
               </Button>
-            </div>
+            </span>
           ) : (
             <>
               {" "}

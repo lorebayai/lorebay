@@ -456,27 +456,28 @@ export function TaskClient({
         .flatMap((row) => row.verdicts)
         .find(({ id }) => id === activeVerdictNotMe.decisionId))
     : undefined;
-  const notMeVersionRow = notMeTarget
-    ? historyRows.find(({ version: v }) => v === notMeTarget.version)
-    : undefined;
-  const useCurrentTaskVerdicts =
+  const notMeVersionRow =
+    notMeTarget && selectedRow?.version === notMeTarget.version
+      ? selectedRow
+      : undefined;
+  const readsCurrentTaskVerdicts =
     notMeTarget !== undefined &&
     task.state === "done" &&
     notMeTarget.version === task.result_version;
   const notMeStanding = notMeTarget
     ? standingVerdict(
-        useCurrentTaskVerdicts
+        readsCurrentTaskVerdicts
           ? task.verdicts
           : (notMeVersionRow?.verdicts ?? []),
         notMeTarget.version,
-        useCurrentTaskVerdicts
+        readsCurrentTaskVerdicts
           ? task.review
           : (notMeVersionRow?.review ?? null),
       )
     : undefined;
   const canCheckNotMeStanding =
     notMeTarget !== undefined &&
-    (useCurrentTaskVerdicts || notMeVersionRow !== undefined);
+    (readsCurrentTaskVerdicts || notMeVersionRow !== undefined);
   if (
     activeVerdictNotMe &&
     canCheckNotMeStanding &&
@@ -499,28 +500,35 @@ export function TaskClient({
     }
   }, [activeVerdictNotMe, notMeTarget, version, pinVersion]);
 
+  async function fetchVerdictPreview(target: {
+    requestId: string;
+    decisionId: string;
+  }) {
+    const result = await notMeRequestAction({
+      namespace: namespaceId,
+      space: scene.spaceId,
+      request: target.requestId,
+      decision: target.decisionId,
+      phase: "preview",
+      idempotencyKey: newIdempotencyKey(),
+    });
+    if (!result.ok) {
+      setNotMeError(result.detail ?? notMeMessages.unavailable);
+      if (refreshErrorCodes.has(result.code)) refresh();
+      return;
+    }
+    if (result.value.kind === "preview") {
+      setNotMePreview({ items: result.value.items });
+    }
+  }
+
   async function requestVerdictPreview() {
     if (!activeVerdictNotMe || notMePending) return;
     setNotMePending(true);
     setNotMeError(undefined);
     setNotMeDialogOutcome(undefined);
     try {
-      const result = await notMeRequestAction({
-        namespace: scene.namespace,
-        space: scene.spaceId,
-        request: activeVerdictNotMe.requestId,
-        decision: activeVerdictNotMe.decisionId,
-        phase: "preview",
-        idempotencyKey: newIdempotencyKey(),
-      });
-      if (!result.ok) {
-        setNotMeError(result.detail ?? notMeMessages.unavailable);
-        if (refreshErrorCodes.has(result.code)) refresh();
-        return;
-      }
-      if (result.value.kind === "preview") {
-        setNotMePreview({ items: result.value.items });
-      }
+      await fetchVerdictPreview(activeVerdictNotMe);
     } catch {
       setNotMeError(notMeMessages.unavailable);
     } finally {
@@ -534,7 +542,7 @@ export function TaskClient({
     setNotMeDialogOutcome(undefined);
     try {
       const result = await notMeRequestAction({
-        namespace: scene.namespace,
+        namespace: namespaceId,
         space: scene.spaceId,
         request: activeVerdictNotMe.requestId,
         decision: activeVerdictNotMe.decisionId,
@@ -562,7 +570,7 @@ export function TaskClient({
           });
         } else {
           setNotMePreview(undefined);
-          void requestVerdictPreview();
+          await fetchVerdictPreview(activeVerdictNotMe);
         }
         return;
       }

@@ -419,7 +419,6 @@ export function FocusedRequestClient({
         idempotencyKey: newIdempotencyKey(),
       });
       if (!result.ok) {
-        setErrorCode(result.code);
         setError(
           result.detail ??
             t("web.requests.notMe.unavailable", { brand: t("brand") }),

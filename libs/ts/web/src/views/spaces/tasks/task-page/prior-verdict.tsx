@@ -1,7 +1,8 @@
+import { Button } from "@lorebay/ui/button";
 import type { ReactNode } from "react";
 import { Mark } from "./frame";
 import { VerdictName } from "./request-details";
-import type { EarlierVerdict } from "./use-task";
+import type { EarlierVerdict, TaskView } from "./use-task";
 import css from "./tabs.module.css";
 
 function duplicateLabel(record: EarlierVerdict) {
@@ -25,10 +26,12 @@ function containsPhrase(haystack: string, needle: string | undefined) {
 
 export function PriorVerdict({
   record,
+  buttonSize,
   onNotMe,
   children,
 }: {
   record: EarlierVerdict & { mark?: string };
+  buttonSize?: TaskView["buttonSize"];
   onNotMe?: () => void;
   children?: ReactNode;
 }) {
@@ -75,7 +78,6 @@ export function PriorVerdict({
                   name={record.who}
                   label={subject}
                   channel={record.channel}
-                  onNotMe={allowNotMe}
                 />
                 {record.words.slice(subject.length)}
               </>
@@ -103,11 +105,7 @@ export function PriorVerdict({
             metaParts.join(" · ")
           ) : (
             <>
-              <VerdictName
-                name={record.who}
-                channel={record.channel}
-                onNotMe={allowNotMe}
-              />
+              <VerdictName name={record.who} channel={record.channel} />
               {metaParts.length > 0 && ` · ${metaParts.join(" · ")}`}
             </>
           )}
@@ -118,6 +116,11 @@ export function PriorVerdict({
           </small>
         )}
         {showMark && <small>{record.mark}</small>}
+        {allowNotMe && (
+          <Button variant="ghost" size={buttonSize} onClick={allowNotMe}>
+            Not me
+          </Button>
+        )}
         {children}
       </span>
     </div>
