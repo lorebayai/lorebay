@@ -746,11 +746,15 @@ fn format_outcome_line(req: &PersonRequest, agents: AgentForms<'_>) -> Marked {
     let key = req.details.key.as_deref().unwrap_or(&req.details.id);
     let time = req.decided_at.map(format_utc_time).unwrap_or_default();
     if let Some(res) = &req.details.resolution {
-        let decider = match &res.relay {
-            Some(relay) => Marked::from(format!("{} (relayed by ", res.by.name))
+        let decider = match (&res.by, &res.relay) {
+            (Some(by), Some(relay)) => Marked::from(format!("{} (relayed by ", by.name))
                 .then(mark_agent(&relay.agent.name, Some(&relay.agent.id), agents))
                 .then(")"),
-            None => res.by.name.as_str().into(),
+            (Some(by), None) => by.name.as_str().into(),
+            (None, Some(relay)) => Marked::from("system (relayed by ")
+                .then(mark_agent(&relay.agent.name, Some(&relay.agent.id), agents))
+                .then(")"),
+            (None, None) => "system".into(),
         };
         return Marked::from(format!("- {key} resolved by "))
             .then(decider)

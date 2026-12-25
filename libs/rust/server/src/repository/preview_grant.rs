@@ -2,10 +2,10 @@ use std::collections::HashSet;
 
 use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::Query;
+use sea_orm::sea_query::{Expr, LockBehavior, LockType, Query};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    QueryTrait,
+    ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, ExprTrait, QueryFilter,
+    QueryOrder, QuerySelect, QueryTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -95,5 +95,46 @@ impl<C: ConnectionTrait> PreviewGrantRepository<'_, C> {
             .exec(self.connection)
             .await?;
         Ok(())
+    }
+
+    pub async fn tab_session_ids(
+        &self,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::PersonSignInId)
+            .distinct()
+            .filter(Column::Purpose.eq("tab"))
+            .apply_if(after, |query, id| {
+                query.filter(Column::PersonSignInId.gt(id))
+            })
+            .order_by_asc(Column::PersonSignInId)
+            .limit(limit)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn delete_limited(&self, filter: Expr, limit: u64) -> Result<u64, DbErr> {
+        let mut claimed = Query::select();
+        claimed
+            .column(Column::Id)
+            .from(Entity)
+            .and_where(filter)
+            .limit(limit);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            claimed.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
+        }
+        Ok(self
+            .connection
+            .execute(
+                Query::delete()
+                    .from_table(Entity)
+                    .and_where(Expr::col(Column::Id).in_subquery(claimed)),
+            )
+            .await?
+            .rows_affected())
     }
 }

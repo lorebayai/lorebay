@@ -51,6 +51,7 @@ async fn save_checkpoint(
         headline: CheckpointHeadline::try_from(headline.to_owned()).unwrap(),
         body: body.map(|b| CheckpointBody::try_from(b.to_owned()).unwrap()),
         steps: None,
+        result: None,
     };
     fixture
         .state
@@ -1245,7 +1246,7 @@ async fn assert_closed_chapter_parts_across_title_changes(fixture: &Fixture) {
         .run_write(async |w| claim_task(w, &long_holder, key_target(&one_part)).await)
         .await
         .unwrap();
-    wait_kind(fixture, 3, TASK_CLAIMED.name).await;
+    wait_kind(fixture, 1, TASK_CLAIMED.name).await;
     let one_after = read_text(
         fixture,
         &long_holder,
@@ -1310,6 +1311,60 @@ async fn assert_closed_chapter_child_rename(fixture: &Fixture) {
         .await
         .unwrap_err();
     assert_revision_reset(err);
+}
+
+#[tokio::test]
+async fn read_task_outline_text_resets_live_part_when_checkpoint_replaces_draft() {
+    with_postgres(async |fixture| assert_checkpoint_result_resets_part1(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_checkpoint_result_resets_part1(fixture).await).await;
+}
+
+async fn assert_checkpoint_result_resets_part1(fixture: &Fixture) {
+    let setup = setup_parted_task(fixture).await;
+    let initial = read_all_parts(fixture, &setup.task, None).await;
+    assert!(initial.len() >= 2);
+    let rev = initial[0].revision.clone();
+
+    let draft = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Checkpoint draft".to_owned()))
+            .build(),
+    )
+    .unwrap();
+    let checkpoint = NewCheckpoint {
+        headline: CheckpointHeadline::try_from("With result".to_owned()).unwrap(),
+        body: None,
+        steps: None,
+        result: Some(draft),
+    };
+    fixture
+        .state
+        .run_write(async |w| {
+            add_checkpoint(w, &fixture.agent, key_target(&setup.task), checkpoint).await
+        })
+        .await
+        .unwrap();
+    wait_kind(fixture, 2, TASK_CHECKPOINT_ADDED.name).await;
+
+    let err = read_text(
+        fixture,
+        &fixture.agent,
+        &setup.task,
+        part_input(1, Some(&rev)),
+    )
+    .await
+    .unwrap_err();
+    assert_revision_reset(err);
+
+    let p2 = read_text(
+        fixture,
+        &fixture.agent,
+        &setup.task,
+        part_input(2, Some(&rev)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(p2.text, initial[1].text);
 }
 
 #[tokio::test]

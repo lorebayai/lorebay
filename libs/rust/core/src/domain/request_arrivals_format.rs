@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
+use lorebay_messages::{Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
@@ -10,6 +11,7 @@ use crate::entity::{
     space_person_request, space_request_assignment, space_request_relay, space_task,
     space_task_verdict,
 };
+use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
 
 use super::agent_waiting::worded_request;
@@ -784,10 +786,23 @@ fn approval_answer_words(
     label: &str,
     lookups: &ArrivalLookups<'_>,
 ) -> String {
-    let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
+    let decided_by = request.decided_by.or(row.actor_person_id);
     let hhmm = decided_hhmm(request.decided_at, row.created_at);
+    let approved = request.resolution_decision.as_deref() == Some("approve_request");
+    // A server's own approval has no person or channel to name.
+    if approved && decided_by.is_none() {
+        return message!(
+            messages,
+            "request-approved-without-decider",
+            request = Value::Text(label.to_owned()),
+            time = Value::Text(hhmm),
+            words = Value::Text(request.resolution_text.clone().unwrap_or_default())
+        )
+        .english();
+    }
+    let decider = person_name(lookups.names, decided_by);
     let channel = channel_words(request, lookups);
-    if request.resolution_decision.as_deref() == Some("approve_request") {
+    if approved {
         return format!("{label} approved by {decider} {channel} at {hhmm}");
     }
     let reason = request

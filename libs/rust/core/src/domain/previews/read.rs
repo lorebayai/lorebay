@@ -105,6 +105,21 @@ pub struct PreviewLive {
     pub bytes: ByteStream<'static>,
 }
 
+/// State of the version's scripts-off rendition (`scriptless` for a page, `display` for an SVG).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreviewTabRendition {
+    Failed,
+    Preparing,
+    Ready,
+}
+
+/// What the server needs to serve or renew a version's tab page.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PreviewTab {
+    pub is_page: bool,
+    pub scripts_off: PreviewTabRendition,
+}
+
 #[derive(Debug, Error)]
 pub enum PreviewError {
     #[error("{}", .0.english())]
@@ -312,6 +327,25 @@ pub async fn read_preview_live(
             }
         };
     Ok(live.map_err(gone_since_read)?)
+}
+
+/// Reads whether a readable frame version is a web page and the state of its scripts-off rendition.
+///
+/// `None` when the caller may read the version but it takes no frame or exceeds the size limit.
+pub async fn read_preview_tab(
+    state: &LibraryState,
+    caller: &Caller,
+    version: Uuid,
+) -> Result<Option<PreviewTab>, PreviewError> {
+    require_preview_browser(state, caller)?;
+    state
+        .run_read(
+            caller,
+            "read_preview_tab",
+            CallTarget::None,
+            async |handle| recorded_tab(handle, (state, caller), version).await,
+        )
+        .await
 }
 
 pub(crate) fn browser_only_refusal(state: &LibraryState) -> Message {
@@ -522,6 +556,37 @@ async fn recorded_live(
     Ok(Some(match kind {
         RenditionKind::Display => RecordedLive::Display(pack),
         _ => RecordedLive::Scriptless(pack),
+    }))
+}
+
+async fn recorded_tab(
+    handle: OperationHandle<'_>,
+    (state, caller): (&LibraryState, &Caller),
+    version: Uuid,
+) -> Result<Option<PreviewTab>, PreviewError> {
+    let asked = ("read_preview_tab", version);
+    let (found, jobs) = readable_version(handle, (state, caller), asked).await?;
+    let renderer = &state.settings().preview_kinds;
+    if found.size > PREVIEW_SIZE_LIMIT || !takes_frame(&found.name, renderer) {
+        return Ok(None);
+    }
+    let (is_page, kind) = match file_kind(&found.name) {
+        Some(PreviewFileKind::Svg) => (false, RenditionKind::Display),
+        Some(PreviewFileKind::Page) => (true, RenditionKind::Scriptless),
+        _ => return Ok(None),
+    };
+    let scripts_off = match recorded_rendition(&found, renderer, &jobs, kind) {
+        Ok(_) => PreviewTabRendition::Ready,
+        Err(PreviewError::NotReady {
+            state: "failed", ..
+        }) => PreviewTabRendition::Failed,
+        Err(PreviewError::NotReady { .. }) => PreviewTabRendition::Preparing,
+        Err(PreviewError::File(AgentFileError::NotFound)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(Some(PreviewTab {
+        is_page,
+        scripts_off,
     }))
 }
 

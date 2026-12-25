@@ -217,10 +217,12 @@ impl Arguments {
                 CheckpointSteps::try_new(done, of).map_err(ToolError::from)
             })
             .transpose()?;
+        let result = self.optional_task_result()?;
         Ok(NewCheckpoint {
             headline,
             body,
             steps,
+            result,
         })
     }
 

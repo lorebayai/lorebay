@@ -417,7 +417,7 @@ fn get_space() -> (ToolName, Tool) {
 fn get_task_history() -> (ToolName, Tool) {
     tool(
         ToolName::GetTaskHistory,
-        "Read every checkpoint of a task by task_id, oldest first, each with headline, body, steps, chapter, agent and at. count is the task's total checkpoints, not its steps. Follow next_cursor with cursor to read the next page.",
+        "Read every checkpoint of a task by task_id, oldest first, each with headline, body, steps, chapter, agent, at, and result (the snapshot kept with that checkpoint when one was sent, with added and notes_since). count is the task's total checkpoints, not its steps. Follow next_cursor with cursor to read the next page.",
         paged(json!({"task_id":{"type":"string"}})),
         &["task_id"],
         true,
@@ -443,10 +443,11 @@ fn get_task_outline() -> (ToolName, Tool) {
 fn add_checkpoint() -> (ToolName, Tool) {
     tool(
         ToolName::AddCheckpoint,
-        "Append a checkpoint with a required one-line headline and optional body and steps using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. Returns outcome done, task_id, key, title and the saved checkpoint.",
+        "Append a checkpoint with a required one-line headline and optional body, steps, and result ({headline?, decisions?, verified?, open?, next?, confidence?}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at 20,000 characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), and lacks (empty sections and Verified items lacking evidence). A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
         json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":CHECKPOINT_HEADLINE_MAX_CHARACTERS},
             "body":{"type":["string","null"],"maxLength":CHECKPOINT_MAX_CHARACTERS},
-            "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false}}),
+            "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false},
+            "result": task_result_schema()}),
         &["task_id", "headline"],
         false,
     )

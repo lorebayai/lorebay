@@ -70,7 +70,7 @@ pub(super) async fn call(
         ToolName::GetTask => Box::pin(task(state, caller, &arguments)).await,
         ToolName::GetTaskHistory => Box::pin(history(state, caller, &arguments)).await,
         ToolName::GetTaskOutline => Box::pin(outline_text(state, caller, &arguments)).await,
-        ToolName::AddCheckpoint => Box::pin(append(state, caller, &arguments)).await,
+        ToolName::AddCheckpoint => Box::pin(append(state, streams, caller, &arguments)).await,
         ToolName::UploadAgentFile => {
             Box::pin(files::upload(state, streams, caller, &arguments)).await
         }
@@ -489,11 +489,14 @@ async fn outline_text(
 
 async fn append(
     state: &LibraryState,
+    streams: &FileStreams,
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
     let task_id = arguments.string("task_id")?;
-    let input = arguments.checkpoint()?;
+    let mut input = arguments.checkpoint()?;
+    let call = (arguments, WriteOperation::AddCheckpoint);
+    resolve_if_fresh((state, streams), caller, call, input.result.as_mut()).await?;
     let call = arguments.write_call(caller, WriteOperation::AddCheckpoint, target(&task_id));
     let written = write_once(state, call, async |write| {
         let checkpoint = add_checkpoint(write, caller, target(&task_id), input).await?;

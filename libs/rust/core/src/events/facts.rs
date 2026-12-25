@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, StorageError, covering_tombstones};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait,
@@ -27,6 +27,16 @@ pub(crate) fn target_scope_kind(kind: &str) -> ScopeKind {
         "space" => ScopeKind::Space,
         "tenant" => ScopeKind::Tenant,
         _ => ScopeKind::Record,
+    }
+}
+
+/// A tombstone read's `DbErr`, kept whole so a database timeout stays one.
+pub(crate) fn tombstone_read_error(error: StorageError) -> DbErr {
+    match error {
+        StorageError::Other(source) => source
+            .downcast::<DbErr>()
+            .unwrap_or_else(|source| DbErr::Custom(format!("{source:#}"))),
+        other => DbErr::Custom(other.to_string()),
     }
 }
 
@@ -203,7 +213,7 @@ pub(crate) async fn delete_moment_facts(
     Ok(deleted)
 }
 
-const READ_CHUNK: usize = 500;
+pub(super) const READ_CHUNK: usize = 500;
 
 fn fact_row(event: &Event, names: &BTreeMap<Uuid, &FactName>) -> Result<ActiveModel, DbErr> {
     let text = names
@@ -349,7 +359,7 @@ async fn covered_tombstone_scopes<C: ConnectionTrait>(
     for chunk in scopes.chunks(READ_CHUNK) {
         let tombstones = covering_tombstones(db, chunk)
             .await
-            .map_err(|error| DbErr::Custom(format!("{error:#}")))?;
+            .map_err(tombstone_read_error)?;
         covered.extend(
             tombstones
                 .into_iter()

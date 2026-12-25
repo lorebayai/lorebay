@@ -526,6 +526,7 @@ async fn new_request(
         requester_agent_id: caller.agent_id(),
         operation: None,
         arguments: None,
+        opened_for_join: false,
         reverses_decision: None,
         from_task_id: None,
         open_task_id: None,

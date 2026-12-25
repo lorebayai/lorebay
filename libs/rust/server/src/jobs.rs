@@ -13,7 +13,7 @@ use lorebay_notifications::{
 use lorebay_types::{Bases, Clock, Parts, Released, Surface};
 
 use crate::digest_sections::ServerDigestSections;
-use crate::previews;
+use crate::preview_grants::PreviewGrantRetentionJob;
 
 const CREDENTIAL_CLEANUP_INTERVAL: Duration = Duration::from_secs(300);
 
@@ -26,10 +26,13 @@ pub(crate) fn oss_jobs(parts: &Parts, clock: Arc<dyn Clock>) -> Result<Vec<Arc<d
         .context("missing auth Settings")?;
     Ok([
         lorebay_core::jobs(),
-        vec![Arc::new(
-            RetentionJob::new(oss_retention_rules(agent_timers.retention), clock)
-                .with_precise_rules(lorebay_core::retention_rules()),
-        )],
+        vec![
+            Arc::new(
+                RetentionJob::new(oss_retention_rules(agent_timers.retention), clock.clone())
+                    .with_precise_rules(lorebay_core::retention_rules()),
+            ),
+            Arc::new(PreviewGrantRetentionJob::new(clock)),
+        ],
         lorebay_auth::jobs(CREDENTIAL_CLEANUP_INTERVAL, identity.oauth_client_unused),
     ]
     .concat())
@@ -85,7 +88,6 @@ fn oss_retention_rules(sign_in_retention: Duration) -> Vec<RetentionRule> {
         lorebay_notifications::retention_rules(),
         lorebay_audit::retention_rules(),
         lorebay_storage::retention_rules(),
-        previews::retention_rules(),
     ]
     .concat()
 }

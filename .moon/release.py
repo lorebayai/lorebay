@@ -95,9 +95,11 @@ def notices(project):
     notices = directory / "THIRD-PARTY-NOTICES.txt"
     run(tools["cargo-about"], "generate", "--locked", "--fail", "--manifest-path", str(ROOT / project / "Cargo.toml"), "--target", target, "--config", str(config), "--output-file", str(notices), str(template))
     if project == "services/daemon":
-        # The server's binary holds these fonts, which `cargo about` can't see.
+        # The server's binary holds these fonts and syntax definitions, whose licenses `cargo about` can't see.
+        previews = ROOT / "libs/rust/core/src/domain/previews"
         with notices.open("a", encoding="utf-8") as output:
-            output.write((ROOT / "libs/rust/core/src/domain/previews/fonts/OFL.txt").read_text(encoding="utf-8"))
+            for name in ("fonts/OFL.txt", "SYNTAX-NOTICES.txt"):
+                output.write((previews / name).read_text(encoding="utf-8"))
     return directory
 
 

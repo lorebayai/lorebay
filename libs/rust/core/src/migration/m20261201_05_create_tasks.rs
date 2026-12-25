@@ -86,7 +86,28 @@ async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 }
 
 async fn result_section_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let mut task_version = index(
+        "space_task_result_task_version",
+        SpaceTaskResult::Table,
+        [SpaceTaskResult::TaskId, SpaceTaskResult::Version],
+    );
+    task_version
+        .unique()
+        .cond_where(Expr::col(SpaceTaskResult::CheckpointId).is_null());
+    let mut checkpoint = index(
+        "space_task_result_checkpoint_id_key",
+        SpaceTaskResult::Table,
+        [SpaceTaskResult::CheckpointId],
+    );
+    checkpoint.unique();
     for definition in [
+        task_version,
+        checkpoint,
+        index(
+            "space_task_result_task_id_idx",
+            SpaceTaskResult::Table,
+            [SpaceTaskResult::TaskId],
+        ),
         index(
             "space_task_result_tenant_id_review_state_review_changed_at_idx",
             SpaceTaskResult::Table,
@@ -582,21 +603,26 @@ fn add_task_result_confidence_and_meta(statement: &mut TableCreateStatement) {
             Expr::col(SpaceTaskResult::UsedByAgentId)
                 .is_null()
                 .eq(Expr::col(SpaceTaskResult::UsedAt).is_null()),
+        ));
+    add_task_result_checkpoint_and_times(statement);
+    task_result_keys(statement);
+}
+
+fn add_task_result_checkpoint_and_times(statement: &mut TableCreateStatement) {
+    statement
+        .col(uuid_null(SpaceTaskResult::CheckpointId))
+        .check((
+            "space_task_result_checkpoint_version_check",
+            Expr::col(SpaceTaskResult::CheckpointId)
+                .is_null()
+                .or(Expr::col(SpaceTaskResult::Version).eq(0)),
         ))
         .col(timestamp_with_time_zone(SpaceTaskResult::CreatedAt))
         .col(timestamp_with_time_zone(SpaceTaskResult::UpdatedAt));
-    task_result_keys(statement);
 }
 
 fn task_result_keys(statement: &mut TableCreateStatement) {
     statement
-        .index(
-            Index::create()
-                .name("space_task_result_task_version")
-                .unique()
-                .col(SpaceTaskResult::TaskId)
-                .col(SpaceTaskResult::Version),
-        )
         .index(
             Index::create()
                 .name("space_task_result_tenant_id_id_key")
@@ -617,6 +643,13 @@ fn task_result_keys(statement: &mut TableCreateStatement) {
             (SpaceTaskResult::TenantId, SpaceTaskResult::PersonId),
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_result_tenant_id_checkpoint_id_fkey",
+            SpaceTaskResult::Table,
+            (SpaceTaskResult::TenantId, SpaceTaskResult::CheckpointId),
+            SpaceCheckpoint::Table,
+            (SpaceCheckpoint::TenantId, SpaceCheckpoint::Id),
         ));
 }
 

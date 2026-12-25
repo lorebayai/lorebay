@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lorebay_database::one_unless_held;
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -153,6 +153,33 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
             .filter(Column::LastUsedAt.gt(cutoff))
             .one(self.connection)
             .await
+    }
+
+    pub async fn live_ids_in(
+        &self,
+        ids: &[Uuid],
+        cutoff: DateTimeWithTimeZone,
+    ) -> Result<HashSet<Uuid>, DbErr> {
+        if ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let mut unique = ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut live = HashSet::new();
+        for chunk in unique.chunks(SESSION_ID_BATCH_SIZE) {
+            let found: Vec<Uuid> = Entity::find()
+                .select_only()
+                .column(Column::Id)
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .filter(Column::EndedAt.is_null())
+                .filter(Column::LastUsedAt.gt(cutoff))
+                .into_tuple()
+                .all(self.connection)
+                .await?;
+            live.extend(found);
+        }
+        Ok(live)
     }
 
     /// Stores the caller's hour in a live session, unless another transaction holds its row.

@@ -128,6 +128,15 @@ task-other-sponsor = Only { $sponsor }'s agents may take { $task }'s next attemp
     .title = Other sponsor
 task-result-changed = Nothing was recorded. { $task }'s result is at v{ $latest }; the answer was for v{ $given }.
     .title = Result changed
+task-result-section = { $section ->
+    [headline] Headline
+    [deliverables] Deliverables
+    [decisions] Decisions
+    [verified] Verified
+    [open] Open
+    [next] Next
+   *[confidence] Confidence
+}
 task-review-open = { $task }'s result already waits on { $reviewer } ({ $request }).
     .title = Review already open
 task-review-open-unassigned = { $task }'s result already waits on a reviewer ({ $request }).

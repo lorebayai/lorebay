@@ -48,7 +48,9 @@ use super::task_links::{
 };
 use super::task_marks::{add_agent_marks, checkpoint_slot, read_slots, summary_slots};
 use super::task_result_sections::ResultSection;
-use super::task_results::{delete_results_for_task, hydrate_task_results, result_page};
+use super::task_results::{
+    checkpoint_results, delete_results_for_task, hydrate_task_results, result_page, snapshot_draft,
+};
 use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review, used_by_name};
 use super::task_state::change_state;
 use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_task_verdicts};
@@ -58,7 +60,7 @@ use super::{
     CheckpointHeadline, CheckpointSize, CheckpointSteps, KnowledgeProposalVendor, NewCheckpoint,
     TaskCancelCode, TaskCancellation, TaskFailure, TaskFailureSource, TaskFilterError, TaskFilters,
     TaskGroup, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskPassageError, TaskResult,
-    TaskResultInput, TaskResultVersion, TaskState, TaskTextError, TaskTitle,
+    TaskResultInput, TaskResultVersion, TaskState, TaskTextError, TaskTitle, VerifiedAgentOutcome,
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
@@ -242,6 +244,29 @@ impl From<&task::Model> for ParentTask {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct CheckpointResultAdded {
+    pub decisions: Vec<i64>,
+    pub verified: Vec<String>,
+    pub open: Vec<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct CheckpointResult {
+    pub result: TaskResult,
+    pub added: CheckpointResultAdded,
+    pub notes_since: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct CheckpointLack {
+    pub section: ResultSection,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Checkpoint {
@@ -255,6 +280,9 @@ pub struct Checkpoint {
     pub body: Option<String>,
     pub steps: Option<CheckpointSteps>,
     pub chapter: i64,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<CheckpointResult>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -264,6 +292,7 @@ pub struct CheckpointAdded {
     pub key: String,
     pub title: String,
     pub checkpoint: Checkpoint,
+    pub lacks: Vec<CheckpointLack>,
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
@@ -762,6 +791,15 @@ fn section_key(section: ResultSection) -> &'static str {
     }
 }
 
+fn section_name(section: ResultSection) -> String {
+    message!(
+        messages,
+        "task-result-section",
+        section = Value::Text(section_key(section).to_owned())
+    )
+    .english()
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskSummary {
@@ -1011,9 +1049,44 @@ pub async fn add_checkpoint(
     let chapter = next_count
         .checked_add(1)
         .ok_or_else(|| DbErr::Type("Checkpoint chapters exhausted".into()))?;
-    let (input, removed) = clean_checkpoint(input, &key)?;
-    let headline = String::from(input.headline);
+    let mut sanitizer = TextSanitizer::new();
+    let input = clean_checkpoint(input, &key, &mut sanitizer)?;
     let time = checkpoint_time(&task, write.now_millis()?)?;
+    let (checkpoint, task, has_result) = save_checkpoint_and_result(
+        transaction,
+        caller,
+        task,
+        (input, &key, time, next_count, chapter, &mut sanitizer),
+    )
+    .await?;
+    let task = if has_result {
+        settle_task_requests(write, caller, task, true).await?
+    } else {
+        task
+    };
+    let marks = (write.state(), caller);
+    let mut added = checkpoint_added(marks, write.transaction(), &task, checkpoint.clone()).await?;
+    added.removed = sanitizer.into_removals();
+    let mut refs = object_refs("checkpoint", checkpoint.id, Some(task.space_id));
+    refs.outermost = Some(object_ref("task", task.id));
+    write.record(WriteOperation::AddCheckpoint, &caller.tenant_id, vec![refs]);
+    Ok(added)
+}
+
+async fn save_checkpoint_and_result(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    mut task: task::Model,
+    (input, key, time, next_count, chapter, sanitizer): (
+        NewCheckpoint,
+        &str,
+        i64,
+        i64,
+        i64,
+        &mut TextSanitizer,
+    ),
+) -> Result<(checkpoint::Model, task::Model, bool), TaskError> {
+    let headline = String::from(input.headline);
     let checkpoint = CheckpointRepository::builder()
         .connection(transaction)
         .build()
@@ -1030,20 +1103,29 @@ pub async fn add_checkpoint(
             created_at: Set(stored_time(time)?),
         })
         .await?;
-    let marks = (write.state(), caller);
-    let mut added = checkpoint_added(marks, transaction, &task, checkpoint.clone()).await?;
-    added.removed = removed;
-    let mut refs = object_refs("checkpoint", checkpoint.id, Some(task.space_id));
-    refs.outermost = Some(object_ref("task", task.id));
-    let mut task = task.into_active_model();
-    task.last_activity_at = Set(stored_time(time)?);
-    task.latest_checkpoint_headline = Set(Some(headline));
-    task.latest_checkpoint_at = Set(Some(stored_time(time)?));
-    task.checkpoint_count = Set(next_count);
-    let tasks = TaskRepository::builder().connection(transaction).build();
-    tasks.update(task).await?;
-    write.record(WriteOperation::AddCheckpoint, &caller.tenant_id, vec![refs]);
-    Ok(added)
+    let has_result = input.result.is_some();
+    if let Some(result) = input.result {
+        apply_result(
+            transaction,
+            caller,
+            &mut task,
+            result,
+            (key, time, sanitizer),
+        )
+        .await?;
+        snapshot_draft(transaction, &task, checkpoint.id).await?;
+    }
+    let mut active = task.into_active_model();
+    active.last_activity_at = Set(stored_time(time)?);
+    active.latest_checkpoint_headline = Set(Some(headline));
+    active.latest_checkpoint_at = Set(Some(stored_time(time)?));
+    active.checkpoint_count = Set(next_count);
+    let task = TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .update(active.reset_all())
+        .await?;
+    Ok((checkpoint, task, has_result))
 }
 
 pub async fn change_task(
@@ -2473,6 +2555,16 @@ pub(super) async fn filter_goal(
     ))
 }
 
+const ALL_RESULT_SECTIONS: [ResultSection; 7] = [
+    ResultSection::Headline,
+    ResultSection::Deliverables,
+    ResultSection::Decisions,
+    ResultSection::Verified,
+    ResultSection::Open,
+    ResultSection::Next,
+    ResultSection::Confidence,
+];
+
 async fn checkpoint_added(
     (state, caller): (&LibraryState, &Caller),
     transaction: &DatabaseTransaction,
@@ -2480,7 +2572,12 @@ async fn checkpoint_added(
     checkpoint: checkpoint::Model,
 ) -> Result<CheckpointAdded, TaskError> {
     let names = agent_names_for_caller(transaction, from_ref(&task.space_id), caller).await?;
+    let cp_id = checkpoint.id;
     let mut checkpoint = named_checkpoint(&names, checkpoint)?;
+    let mut snapshots =
+        checkpoint_results(transaction, caller, task, &[&checkpoint], Some(&names)).await?;
+    checkpoint.result = snapshots.remove(&cp_id);
+    let lacks = checkpoint_lacks(transaction, caller, task, checkpoint.result.as_ref()).await?;
     let slots = vec![checkpoint_slot(&mut checkpoint)];
     add_agent_marks(state, transaction, &caller.tenant_id, slots).await?;
     Ok(CheckpointAdded {
@@ -2488,8 +2585,58 @@ async fn checkpoint_added(
         key: format_key(KeyKind::Task, task.number),
         title: task.title.clone(),
         checkpoint,
+        lacks,
         removed: Vec::new(),
     })
+}
+
+async fn checkpoint_lacks(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    task: &task::Model,
+    snapshot: Option<&CheckpointResult>,
+) -> Result<Vec<CheckpointLack>, TaskError> {
+    if let Some(snapshot) = snapshot {
+        return Ok(lacks_from_result(&snapshot.result));
+    }
+    if let Some(current) = load_single_task_result(transaction, caller, task).await? {
+        return Ok(lacks_from_result(&current));
+    }
+    let has_files = !completed_agent_files(transaction, caller, task)
+        .await?
+        .is_empty();
+    Ok(ALL_RESULT_SECTIONS
+        .into_iter()
+        .filter(|section| !(has_files && *section == ResultSection::Deliverables))
+        .map(|section| CheckpointLack {
+            section,
+            name: section_name(section),
+        })
+        .collect())
+}
+
+fn lacks_from_result(result: &TaskResult) -> Vec<CheckpointLack> {
+    let mut lacks: Vec<CheckpointLack> = result
+        .empty_sections
+        .iter()
+        .map(|section| CheckpointLack {
+            section: *section,
+            name: section_name(*section),
+        })
+        .collect();
+    for item in &result.verified {
+        if matches!(
+            item.outcome,
+            VerifiedAgentOutcome::Pass | VerifiedAgentOutcome::Fail
+        ) && item.evidence.is_none()
+        {
+            lacks.push(CheckpointLack {
+                section: ResultSection::Verified,
+                name: format!("evidence for {}", item.key),
+            });
+        }
+    }
+    lacks
 }
 
 pub(super) async fn checkpoint_page(
@@ -2798,28 +2945,29 @@ pub(super) async fn namespace_task_items(
 fn clean_checkpoint(
     input: NewCheckpoint,
     key: &str,
-) -> Result<(NewCheckpoint, Vec<String>), TaskError> {
-    let mut sanitizer = TextSanitizer::new();
+    sanitizer: &mut TextSanitizer,
+) -> Result<NewCheckpoint, TaskError> {
     let location = format!("{key}'s checkpoint");
     let input = NewCheckpoint {
         headline: clean_task_text::<CheckpointHeadline>(
             input.headline.into(),
             &location,
             "headline",
-            &mut sanitizer,
+            sanitizer,
         )?,
         body: input
             .body
             .map(|body| {
-                clean_task_text::<CheckpointBody>(body.into(), &location, "body", &mut sanitizer)
+                clean_task_text::<CheckpointBody>(body.into(), &location, "body", sanitizer)
             })
             .transpose()?,
         steps: input.steps,
+        result: input.result,
     };
     if let Some(body) = &input.body {
         check_checkpoint_body_length(key, body.as_str())?;
     }
-    Ok((input, sanitizer.into_removals()))
+    Ok(input)
 }
 
 fn checkpoint_time(task: &task::Model, now: i64) -> Result<i64, TaskError> {

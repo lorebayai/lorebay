@@ -18,6 +18,7 @@ pub fn record_worker_event(line: &str, events: &mpsc::UnboundedSender<WorkerEven
             || target == "lorebay_core::domain::previews::dispatch"
             || target == "lorebay_auth::jobs"
             || target == "lorebay_jobs::retention"
+            || target == "lorebay_server::preview_grants::retention"
             || target == "lorebay_server::org_directory"
             || target == "lorebay_server::builder"
             || target == "lorebay_server::listeners" && entry["fields"]["message"] == "listening"

@@ -26,7 +26,7 @@ use crate::events::{
     TASK_CANCELED, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_CLAIMED, TASK_PLANNED, TASK_STARTED,
     TASK_UNCLAIMED, has_uncommitted_space_event, head_event, head_position, outline_event_by_id,
 };
-use crate::repository::KnowledgeProposalRepository;
+use crate::repository::{KnowledgeProposalRepository, TaskResultRepository};
 
 const TEXT_REVISION_VERSION: u8 = 1;
 const TOKEN_LEN: usize = 63;
@@ -198,6 +198,18 @@ async fn analyze_events(
             return Err(reset_revision());
         } else {
             rebuilt.has_existing_child_change = true;
+        }
+    }
+    if !rebuilt.dropped_checkpoints.is_empty() {
+        let dropped_ids: Vec<Uuid> = rebuilt.dropped_checkpoints.iter().copied().collect();
+        if !TaskResultRepository::builder()
+            .connection(read.handle.transaction())
+            .build()
+            .for_checkpoints(&dropped_ids)
+            .await?
+            .is_empty()
+        {
+            rebuilt.live_scope_changed = true;
         }
     }
     finalize_batch_checks(read, &batch).await?;

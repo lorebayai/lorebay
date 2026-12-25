@@ -19,6 +19,13 @@ tasks:
       # It installs a browser outside the workspace, so there is nothing to cache.
       cache: false
       runInCI: false
+  install-seal-browsers:
+    toolchains: ["javascript", "node", "typescript"]
+    # Chrome goes last: with `CI` empty, Playwright stops at an installed Chrome and skips the rest.
+    command: "playwright install firefox webkit chrome"
+    options:
+      cache: false
+      runInCI: false
   host-pages:
     toolchains: ["javascript", "node", "typescript"]
     command: "playwright test --config host-pages.config.ts --project=host --workers=1"

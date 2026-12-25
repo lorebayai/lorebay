@@ -303,6 +303,7 @@ pub(super) enum SpacePersonRequest {
     OpenTaskId,
     OpenedAt,
     OpenedBy,
+    OpenedForJoin,
     OpeningId,
     Operation,
     Options,
@@ -568,6 +569,7 @@ pub(super) enum SpaceTask {
 #[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceTaskResult {
     AgentId,
+    CheckpointId,
     ConfidenceLevel,
     ConfidenceReason,
     CreatedAt,

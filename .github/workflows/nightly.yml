@@ -65,6 +65,13 @@ jobs:
       - name: Host Page Journeys
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         run: moon run tests/e2e:host-pages -- --output=test-results/host-pages
+      - name: Install Seal Browsers
+        id: seal-browsers
+        if: ${{ !cancelled() }}
+        run: moon run tests/e2e:install-seal-browsers -- --with-deps
+      - name: Preview Seal
+        if: ${{ !cancelled() && steps.seal-browsers.outcome == 'success' }}
+        run: moon run root:previews-seal -- --output=test-results/previews-seal
       - name: Upload Test Results
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7.0.2

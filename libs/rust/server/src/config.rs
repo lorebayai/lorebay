@@ -19,6 +19,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use url::Url;
 
+use crate::preview_grants::{DEFAULT_TAB_RENEWED_EVERY, TAB_RENEWED_EVERY_RANGE, TabRenewedEvery};
 use crate::{Timers, bases, catalogs};
 
 /// Persistence, public surface bases, upload settings and each crate's config section.
@@ -174,7 +175,7 @@ impl ServerConfig {
         }
         self.check_host_paths_and_admins(group);
         self.check_bases_and_origins(group);
-        self.check_previews(&mut group.group("previews"));
+        let tab_renewed_every = self.check_previews(&mut group.group("previews"));
         self.check_default_language(catalogs, group);
         Built {
             agent_timers,
@@ -182,6 +183,7 @@ impl ServerConfig {
             digest,
             identity,
             replay,
+            tab_renewed_every,
         }
     }
 
@@ -330,7 +332,7 @@ impl ServerConfig {
         }
     }
 
-    fn check_previews(&self, group: &mut Group<'_>) {
+    fn check_previews(&self, group: &mut Group<'_>) -> TabRenewedEvery {
         self.previews.check(group);
         for (key, value) in [
             ("grant_key", &self.previews.grant_key),
@@ -342,6 +344,13 @@ impl ServerConfig {
                 group.refuse(key, "64 lowercase hexadecimal characters");
             }
         }
+        let every = group.duration(
+            "tab_renewed_every",
+            self.previews.tab_renewed_every.as_ref(),
+            DEFAULT_TAB_RENEWED_EVERY,
+            TAB_RENEWED_EVERY_RANGE,
+        );
+        TabRenewedEvery(every.value)
     }
 
     /// Gives the sidecar the Render listener's address to read from when `previews.render_source_url` is unset.
@@ -370,6 +379,7 @@ pub(crate) struct Built {
     digest: DigestTimer,
     identity: lorebay_auth::Settings,
     replay: Replay,
+    tab_renewed_every: TabRenewedEvery,
 }
 
 impl Built {
@@ -379,6 +389,7 @@ impl Built {
         parts.insert(self.digest);
         parts.insert(self.identity);
         parts.insert(self.replay);
+        parts.insert(self.tab_renewed_every);
     }
 }
 
