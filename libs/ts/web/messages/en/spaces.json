@@ -93,6 +93,21 @@
     "title": "Space settings",
     "ariaLabel": "Loading space settings"
   },
+  "widgets": {
+    "latestResults": "Latest results"
+  },
+  "spaceAction": {
+    "unavailable": "{brand} couldn’t get the result of this change. Try again.",
+    "pageUnavailable": "This page is unavailable."
+  },
+  "namespace": {
+    "loadError": "Your spaces couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page.",
+    "unavailable": "{brand} couldn’t get the result of this change. Try again.",
+    "joined": "You joined {name}.",
+    "settingsTitle": "Settings",
+    "membersTitle": "Members",
+    "namedSettingsTitle": "{name} settings"
+  },
   "filesPage": {
     "title": "Files",
     "loading": "Loading Files"

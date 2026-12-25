@@ -63,5 +63,13 @@
   },
   "settings": {
     "nameChanged": "Another change renamed this space. Showing the saved name."
+  },
+  "settingsAction": {
+    "unavailable": "{brand} couldn’t get the result of this change. Try again.",
+    "settingsUnavailable": "This space’s settings are unavailable."
+  },
+  "membersAction": {
+    "unavailable": "{brand} couldn’t get the result of this change. Try again.",
+    "membersUnavailable": "This space’s Members page is unavailable."
   }
 }

@@ -69,8 +69,8 @@ export default function NamespaceSettingsLoading() {
     <SettingsSection
       title={
         membersList || memberRecord
-          ? "Members"
-          : (route?.searchName ?? "Settings")
+          ? t("web.spaces.namespace.membersTitle")
+          : (route?.searchName ?? t("web.spaces.namespace.settingsTitle"))
       }
     >
       {membersList ? (
