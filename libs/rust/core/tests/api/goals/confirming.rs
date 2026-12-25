@@ -1437,6 +1437,47 @@ async fn take_back_lost_holds_refreshes_reopened_goals_in_bulk() {
     .await;
 }
 
+#[tokio::test]
+async fn relayed_goal_decisions_record_owner_recipients() {
+    databases(async |f| {
+        let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
+        let sam_id = Uuid::parse_str(r.sam.person_id()).unwrap();
+        let ny = GoalNotYetAnswer {
+            request: None,
+            reason: NOT_YET.into(),
+            quote: Some("Hold.".into()),
+        };
+        r.state
+            .run_write(async |w| not_yet_goal(w, &r.juno, at("G-1"), ny).await)
+            .await
+            .unwrap();
+        let ev1 = wait_for_events(&f.database, 1, |e| e.kind == "request.resolved")
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|e| e.kind == "request.resolved")
+            .unwrap();
+        assert!(ev1.recipients.contains(&sam_id));
+
+        r.state
+            .run_write(async |w| {
+                lorebay_core::add_finding(w, &r.dana, at("G-1"), "C-1", pass()).await
+            })
+            .await
+            .unwrap();
+        relay_confirm(&r, &r.juno, "Confirm G-1.").await;
+        let ev2 = wait_for_events(&f.database, 2, |e| e.kind == "request.resolved")
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == "request.resolved")
+            .last()
+            .unwrap();
+        assert!(ev2.recipients.contains(&sam_id));
+    })
+    .await;
+}
+
 async fn hold_and_settle_not_me(f: &Fixture, r: &RelayTeam, req_key: &str, req_id: &str) {
     let web = Caller {
         channel: Some(ActorChannel::Web),

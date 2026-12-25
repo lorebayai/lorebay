@@ -32,7 +32,7 @@ use crate::repository::{
 };
 use crate::{
     ACHIEVEMENT_REQUESTS_SURFACE, AchievementCheck, Caller, EventKind, REQUEST_CREATED,
-    REQUEST_REVISED, REQUEST_STALE, Write,
+    REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE, Write,
 };
 
 /// What an Achievement request keeps in its `values`.
@@ -635,7 +635,13 @@ pub(super) async fn save(
     let operation = write
         .current_operation()
         .ok_or_else(|| anyhow::anyhow!("Missing goal operation"))?;
-    let parts = event_parts(row, "pending");
-    write.record_kind_metadata(operation, kind, &caller.tenant_id, parts);
+    let (refs, mut metadata) = event_parts(row, "pending");
+    if kind == REQUEST_RESOLVED
+        && row.decided_channel.as_deref() == Some("relay")
+        && let Some(decider) = row.decided_by
+    {
+        metadata.insert("recipients".into(), json!([decider]));
+    }
+    write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
     Ok(())
 }
