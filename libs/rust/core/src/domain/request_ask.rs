@@ -741,19 +741,26 @@ async fn waiting_destination(
     .await
 }
 
+/// A team bot or an unattended run gets no sentence or address to repeat where others read them.
+pub(super) async fn answers_shared_channel(
+    write: &Write<'_>,
+    caller: &Caller,
+) -> Result<bool, PersonRequestError> {
+    let audience = write
+        .state()
+        .request_audience(write.transaction(), caller)
+        .await
+        .map_err(audience_refusal)?;
+    Ok(audience == RequestAudience::SharedChannel)
+}
+
 /// An ask's sentence and, when it waits for another person, the request's web address.
 async fn ask_words(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<(Option<String>, Option<String>), PersonRequestError> {
-    // A team bot gets no sentence or address to repeat where others read them.
-    let audience = write
-        .state()
-        .request_audience(write.transaction(), caller)
-        .await
-        .map_err(audience_refusal)?;
-    if audience == RequestAudience::SharedChannel {
+    if answers_shared_channel(write, caller).await? {
         return Ok((None, None));
     }
     let (waiting, address) = waiting_words(write, caller, row, RequestWordClass::Urgent)

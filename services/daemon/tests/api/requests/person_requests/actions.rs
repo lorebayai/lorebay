@@ -86,6 +86,27 @@ async fn ask_approval_gives_no_sentence_or_address_to_shared_channel() {
 }
 
 #[tokio::test]
+async fn propose_knowledge_gives_no_sentence_or_address_to_shared_channel() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let client = server.register_client("Ledger").await;
+    let bot = authorize_for_client_with(&server, &client, &bob, REDIRECT_URI, Some(true)).await;
+    let task = create_task(&server, &bot.tokens, "team", "Improve guide").await;
+    let mut input = super::helpers::creation("New guide");
+    input["task_id"] = task["task_id"].clone();
+    input["rationale"] = json!("Improve the guide");
+    let proposed = call(&server, &bot.tokens, "propose_knowledge", input).await;
+    assert_eq!(proposed["waits_on"]["name"], "alice", "{proposed}");
+    assert!(proposed["key"].is_string(), "{proposed}");
+    let worded = !proposed["say"].is_null() || !proposed["address"].is_null();
+    assert!(!worded, "{proposed}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn ask_approval_gives_link_again_when_ask_is_repeated() {
     let server = Server::start().await;
     let alice = server.tokens().await;
