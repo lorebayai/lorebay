@@ -5315,9 +5315,7 @@ impl lorebay_core::Entitlements for JoinLimit {
                 })));
             }
             Ok(join_limit_answer(
-                matches!(self, Self::Join)
-                    && ask.operation == WriteOperation::JoinSpace
-                    && ask.space_id.is_some()
+                matches!(self, Self::Join) && ask.operation == WriteOperation::JoinSpace
                     || matches!(self, Self::Members) && ask.operation == WriteOperation::AddMember,
             ))
         })
