@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -36,12 +37,24 @@ export function Tombstone({
   render,
   ...props
 }: TombstoneProps) {
-  const action = {
-    history: "erased",
-    "file-version": "deleted",
-    proposal: "erased",
-    comment: "removed",
-  }[variant];
+  const t = useTranslations();
+  const bdi = (value: ReactNode) => <bdi>{value}</bdi>;
+  const words =
+    variant === "file-version"
+      ? t.rich("ui.shared.tombstone.fileVersionDeleted", {
+          subject: subject ?? "",
+          actor,
+          v: bdi,
+        })
+      : variant === "proposal"
+        ? t.rich("ui.shared.tombstone.proposalErased", {
+            subject: subject ?? "",
+            actor,
+            v: bdi,
+          })
+        : variant === "comment"
+          ? t.rich("ui.shared.tombstone.removedBy", { actor, v: bdi })
+          : t.rich("ui.shared.tombstone.erasedBy", { actor, v: bdi });
   const own = {
     className: partClassName(styles.line, className),
     "data-variant": variant,
@@ -49,8 +62,13 @@ export function Tombstone({
       <>
         {showIcon && <Icon icon={Eraser} className={styles.eraser} />}
         <span className={styles.words}>
-          {subject && `${subject}${variant === "history" ? " · " : " "}`}
-          {action} by {actor} ·{" "}
+          {variant === "history" && subject && (
+            <>
+              <bdi>{subject}</bdi>
+              {" · "}
+            </>
+          )}
+          {words} ·{" "}
           <time className={styles.time} dateTime={date.dateTime}>
             {date.label}
           </time>
