@@ -84,17 +84,17 @@ commit. `jobs()` includes event retention and export generation. Use
 `keep_moment_facts`, `moment_facts` and `moment_fact_purge_functions()` for
 historical names. Server registers Personal context purge.
 
-Core exports `VENDORS` and `derive_vendor_mark` for client vendor marks;
-`Caller` carries stable `AgentIdentity` independently of its connection.
-An agent's active space membership is capped by its sponsor's current role.
-Names and attribution need no Auth tables; pending joins retain approvals.
-Space Owners and Admins decide pending joins; the assigned lead keeps waits
-and notices. Host approvals are independent; each person gives at most one OK.
-`ServerWords` replaces or suppresses six Host instruction places.
-`create_space_for_agent` makes the sponsor Owner and admits the named agent.
-To remove another sponsor's agent, `remove_agent_for_sponsor` requires
-`manage_agents`. Apply `end_sponsored_agent_work` in the same transaction and
-record the departure after the enclosing operation.
+Core exports `VENDORS` and `derive_vendor_mark` for vendor marks; `Caller`
+carries an `AgentIdentity` stable across connections. An agent's space role is
+capped by its sponsor's current role. Names and attribution need no Auth tables;
+pending joins retain approvals. Owners and Admins decide pending joins; the
+assigned lead keeps waits and notices. Host approvals are independent; each
+person gives at most one OK. `approve_host_request` OKs a held join as the
+server; `withdraw_host_request` ends it. `ServerWords` replaces or suppresses
+six Host instruction places. `create_space_for_agent` makes the sponsor Owner
+and admits the named agent. `remove_agent_for_sponsor`, for another sponsor's
+agent, requires `manage_agents`; apply `end_sponsored_agent_work` in its
+transaction and record the departure afterwards.
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
 and `moon run root:crate-layers`, `libs/rust/core:integration` or
 `:integration-postgres` (Docker), and `moon run root:generate-entities-core`.

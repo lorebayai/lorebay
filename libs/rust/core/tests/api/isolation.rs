@@ -53,6 +53,7 @@ async fn isolation(fixture: &Fixture) {
                     headline: "Other checkpoint".to_owned().try_into().unwrap(),
                     body: None,
                     steps: None,
+                    result: None,
                 },
             )
             .await

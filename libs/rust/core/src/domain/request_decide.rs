@@ -1,4 +1,5 @@
 use lorebay_http::ApiTime;
+use lorebay_messages::{Value, message};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
 use std::sync::Arc;
@@ -24,6 +25,7 @@ use super::person_requests::{
     is_asking_agent, person_request_result, project_request_result, unknown_request,
 };
 use super::request_arrivals::queue_withdrawal;
+use super::request_arrivals_format::request_name as quoted_name;
 use super::request_ask::{
     approval_page, clean_optional, invalid, person_in_cli, request_name, unapprovable,
 };
@@ -48,6 +50,7 @@ use crate::events::{
     MEMBER_CHANGED, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_STALE, REQUEST_WAITS_ON_AFTER,
     REQUEST_WITHDRAWN,
 };
+use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::sync_request_attachments;
 use crate::repository::{
@@ -1601,6 +1604,10 @@ async fn check_state(
         {
             return Ok(true);
         }
+        if row.decided_by.is_none() {
+            let detail = server_approved_words(row);
+            return Err(PersonRequestError::AlreadyDecided(detail));
+        }
         return Err(PersonRequestError::AlreadyDecided(format!(
             "Nothing new was recorded. {key} was already {} by {} {} at {}: '{}'.",
             match row.resolution_decision.as_deref() {
@@ -1619,6 +1626,23 @@ async fn check_state(
         )));
     }
     Ok(false)
+}
+
+/// A server's approval has no person or channel to name.
+fn server_approved_words(row: &space_person_request::Model) -> String {
+    let name = quoted_name(row).unwrap_or_else(|| "The request".to_owned());
+    let time = row
+        .decided_at
+        .map(|at| at.format("%H:%M").to_string())
+        .unwrap_or_default();
+    message!(
+        messages,
+        "core-request-approved-without-decider",
+        request = Value::Text(name),
+        time = Value::Text(time),
+        words = Value::Text(decision_outcome(row))
+    )
+    .english()
 }
 
 /// The row's decision channel in words, naming the agent that relayed it.
@@ -1803,24 +1827,10 @@ async fn resolve_immediate(
         control_operations::make_change(write, (control, approver), row).await?;
     }
     request_event(write, caller, row, operation, Some("pending")).await?;
-    settle_attached_joins(write, caller, row, operation, now).await?;
-    tell_asking_agent(write, row, now);
+    let by = (caller.tenant_id.as_str(), stored_id(caller.person_id()));
+    settle_attached_joins(write, by, row, operation, now).await?;
+    queue_answer_arrival(write, row, now);
     Ok(())
-}
-
-fn tell_asking_agent(write: &mut Write<'_>, row: &space_person_request::Model, now: DateTime<Utc>) {
-    if let Some(agent_id) = row.requester_agent_id {
-        write.queue_arrival(
-            row.tenant_id,
-            super::request_arrivals::NewArrival::answer(
-                (row.space_id, agent_id),
-                (row.id, row.from_task_id),
-                row.decision_id,
-                row.decided_by,
-                now.fixed_offset(),
-            ),
-        );
-    }
 }
 
 /// Asks the caller policy again, naming the server's kind, so a lost right leaves the request open.
@@ -1882,9 +1892,9 @@ async fn mark_beaten_hold(
     Ok(())
 }
 
-async fn settle_attached_joins(
+pub(super) async fn settle_attached_joins(
     write: &mut Write<'_>,
-    caller: &Caller,
+    (tenant, decider): (&str, Option<Uuid>),
     row: &space_person_request::Model,
     operation: WriteOperation,
     now: DateTime<Utc>,
@@ -1900,7 +1910,6 @@ async fn settle_attached_joins(
     if approvals.is_empty() {
         return Ok(());
     }
-    let decider = require_stored_id(caller.person_id())?;
     let fixed_now = now.fixed_offset();
     let approved = operation == WriteOperation::ApproveRequest;
     let new_state = if approved { "approved" } else { "declined" };
@@ -1913,7 +1922,7 @@ async fn settle_attached_joins(
             let member_id = approval.member_id;
             let mut active = approval.clone().into_active_model();
             active.state = Set(new_state.into());
-            active.decided_by = Set(Some(decider));
+            active.decided_by = Set(decider);
             active.decided_at = Set(Some(fixed_now));
             active.updated_at = Set(fixed_now);
             approval_repo.update(active).await?;
@@ -1926,15 +1935,11 @@ async fn settle_attached_joins(
         sync_request_attachments(write, &[row.id]).await?;
     }
     if approved {
-        admit_unblocked_members(write, &caller.tenant_id, &pending_member_ids).await?;
+        admit_unblocked_members(write, tenant, &pending_member_ids).await?;
     } else {
-        decline_attached_members(
-            write,
-            &caller.tenant_id,
-            &pending_member_ids,
-            (decider, row.id, now),
-        )
-        .await?;
+        let decider = decider.ok_or_else(|| anyhow::anyhow!("A decline needs a decider"))?;
+        decline_attached_members(write, tenant, &pending_member_ids, (decider, row.id, now))
+            .await?;
     }
     Ok(())
 }
@@ -2360,11 +2365,11 @@ async fn settle_hold(
         deadline,
         (refs, metadata),
     );
-    record_held_settlement_answer(write, row, now);
+    queue_answer_arrival(write, row, now);
     Ok(())
 }
 
-fn record_held_settlement_answer(
+pub(super) fn queue_answer_arrival(
     write: &mut Write<'_>,
     row: &space_person_request::Model,
     now: DateTime<Utc>,
@@ -2390,7 +2395,7 @@ pub(super) fn request_label(row: &space_person_request::Model) -> String {
     )
 }
 
-async fn save_request(
+pub(super) async fn save_request(
     write: &mut Write<'_>,
     row: &space_person_request::Model,
 ) -> Result<(), PersonRequestError> {

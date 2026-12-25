@@ -99,6 +99,8 @@ pub enum Allowance {
     Refused(Refusal),
 }
 
+/// A join kept pending for the Host's OK. Changing the rule that held it approves it, so only a
+/// signed-in browser session or the Host's own job may change that rule.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct HeldJoin {

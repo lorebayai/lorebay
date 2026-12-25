@@ -1168,6 +1168,7 @@ fn new_request(
         host_target_kind: None,
         operation: None,
         arguments: None,
+        opened_for_join: false,
     })
 }
 

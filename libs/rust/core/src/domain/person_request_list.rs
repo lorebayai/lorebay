@@ -173,7 +173,9 @@ pub struct RequestOption {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RequestResolution {
-    pub by: PersonRequestPerson,
+    /// None where a server approved the request itself.
+    #[schema(required = true)]
+    pub by: Option<PersonRequestPerson>,
     pub resolved_at: ApiTime,
     pub channel: String,
     pub decision: String,
@@ -1233,18 +1235,22 @@ impl RequestProjection<'_> {
         else {
             return Ok(None);
         };
-        let by = row
-            .decided_by
-            .ok_or_else(|| anyhow::anyhow!("Resolved request has no decider"))?;
         let at = row
             .decided_at
             .ok_or_else(|| anyhow::anyhow!("Resolved request has no time"))?;
         let resolution_relay = self.relay(row)?;
         let outcome = self.resolution_outcome(row, knowledge.as_ref(), &resolution_relay)?;
+        let channel = match row.decided_by {
+            Some(_) => self.relay_channel(row)?,
+            None => String::new(),
+        };
         Ok(Some(RequestResolution {
-            by: person(self.names, by)?,
+            by: row
+                .decided_by
+                .map(|by| person(self.names, by))
+                .transpose()?,
             resolved_at: ApiTime(at.with_timezone(&Utc)),
-            channel: self.relay_channel(row)?,
+            channel,
             decision: decision.to_owned(),
             outcome,
             version: row.target_version,

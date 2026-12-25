@@ -37,6 +37,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceTask,
+    #[sea_orm(has_many = "super::space_task_result::Entity")]
+    SpaceTaskResult,
     #[sea_orm(has_many = "super::space_task_result_decision::Entity")]
     SpaceTaskResultDecision,
     #[sea_orm(has_many = "super::space_task_result_open_note::Entity")]
@@ -48,6 +50,12 @@ pub enum Relation {
 impl Related<super::space_task::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTask.def()
+    }
+}
+
+impl Related<super::space_task_result::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskResult.def()
     }
 }
 

@@ -44,6 +44,8 @@ space-not-archived = Only an archived space can be deleted.
 
 agent-declined = { $agent }'s join to { $space } was declined.
     .title = Agent membership refused
+agent-declined-withdrawn = { $agent }'s request to join { $space } was withdrawn.
+agent-declined-withdrawn-reason = { $agent }'s request to join { $space } was withdrawn: { $reason }
 agent-disconnected = { $agent } was removed from { $space }. Join again with its current code.
     .title = Agent connection refused
 agent-too-many-writes = { $agent } made { $limit } writes this minute; try again at { $retry_at }.

@@ -39,11 +39,34 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
         &server,
         &agent,
         "add_checkpoint",
-        json!({"task_id":task["task_id"], "headline":format!("sk-{}", "1234567890abcdefghijkl"),"body":format!("Bearer {}", "abcdefghijklmnop"),"steps":{"done":1,"of":3}}),
+        json!({
+            "task_id": task["task_id"],
+            "headline": format!("sk-{}", "1234567890abcdefghijkl"),
+            "body": format!("Bearer {}", "abcdefghijklmnop"),
+            "steps": {"done": 1, "of": 3},
+            "result": {"headline": "Step 1 done"}
+        }),
     )
     .await;
     assert_eq!(checkpoint["outcome"], "done");
     assert_eq!(checkpoint["checkpoint"]["chapter"], 2);
+    assert_eq!(
+        checkpoint["checkpoint"]["result"]["result"]["headline"],
+        "Step 1 done"
+    );
+    assert!(!checkpoint["lacks"].as_array().unwrap().is_empty());
+    let history = call(
+        &server,
+        &agent,
+        "get_task_history",
+        json!({"task_id": task["task_id"]}),
+    )
+    .await;
+    assert_eq!(history["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        history["items"][0]["result"],
+        checkpoint["checkpoint"]["result"]
+    );
     let read = call(
         &server,
         &agent,
@@ -51,7 +74,9 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
         json!({"task_id":task["task_id"],"include_outline":true}),
     )
     .await;
-    assert_eq!(read["outline"]["items"], json!([checkpoint["checkpoint"]]));
+    let mut outline_checkpoint = checkpoint["checkpoint"].clone();
+    outline_checkpoint.as_object_mut().unwrap().remove("result");
+    assert_eq!(read["outline"]["items"], json!([outline_checkpoint]));
     let updated = resend(
         &server,
         &agent,

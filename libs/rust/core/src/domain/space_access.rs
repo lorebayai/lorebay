@@ -8,6 +8,8 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_space_access::join_withdrawn_error;
+use super::person_request_withdraw::JOIN_WITHDRAWN_CAUSE;
 use super::space_state::{SpaceEntry, open_space};
 use super::stored::{require_stored_id, stored_id};
 use crate::caller_policy::{target_space_row, visible_target_space};
@@ -31,6 +33,13 @@ pub enum SpaceAccessError {
     AgentDisconnected { agent: String, space: String },
     #[error("{detail}")]
     AgentJoinWaiting { detail: String },
+    #[error("{}", self.message().english())]
+    AgentJoinWithdrawn {
+        agent: String,
+        space: String,
+        /// Why a server withdrew the request, ending in punctuation.
+        reason: Option<String>,
+    },
     #[error("{}", self.message().english())]
     Archived { space: String },
     #[error(transparent)]
@@ -79,7 +88,7 @@ pub enum SpaceAccessError {
 impl SpaceAccessError {
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::AgentDeclined { .. } => "agent.declined",
+            Self::AgentDeclined { .. } | Self::AgentJoinWithdrawn { .. } => "agent.declined",
             Self::AgentDisconnected { .. } => "agent.disconnected",
             Self::AgentJoinWaiting { .. } => "agent.join_waiting",
             Self::Archived { .. } => "space.archived",
@@ -113,6 +122,27 @@ impl SpaceAccessError {
             Self::AgentDeclined { agent, space } => message!(
                 messages,
                 "agent-declined",
+                agent = text(agent),
+                space = text(space)
+            ),
+            Self::AgentJoinWithdrawn {
+                agent,
+                space,
+                reason: Some(reason),
+            } => message!(
+                messages,
+                "agent-declined-withdrawn-reason",
+                agent = text(agent),
+                space = text(space),
+                reason = text(reason)
+            ),
+            Self::AgentJoinWithdrawn {
+                agent,
+                space,
+                reason: None,
+            } => message!(
+                messages,
+                "agent-declined-withdrawn",
                 agent = text(agent),
                 space = text(space)
             ),
@@ -788,6 +818,11 @@ pub(super) async fn refuse_membership(
                     return Err(SpaceAccessError::Archived { space });
                 }
                 return Err(SpaceAccessError::NotFound);
+            }
+            if member.removed_cause.as_deref() == Some(JOIN_WITHDRAWN_CAUSE) {
+                let named = (agent, space);
+                let error = Box::pin(join_withdrawn_error(transaction, member, named)).await?;
+                return Err(error);
             }
             let sponsor = person_by_id(
                 transaction,

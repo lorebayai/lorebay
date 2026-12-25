@@ -1,7 +1,10 @@
+use std::collections::HashSet;
+use std::time::SystemTime;
+
 use chrono::Utc;
 use lorebay_core::{OrgRole, TenantError, TenantKind, require_live_tenant, tenants_by_id};
 use lorebay_messages::AccountLanguage;
-use lorebay_types::Secret;
+use lorebay_types::{Secret, unix_millis};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -147,6 +150,20 @@ pub async fn session_is_live_in(
         .live_session(session, cutoff)
         .await?;
     Ok(row.is_some_and(|row| row.account_id == account))
+}
+
+/// Returns the IDs from `session_ids` that are not ended and were used within 400 days of `now`.
+pub async fn live_sessions_in(
+    connection: &impl ConnectionTrait,
+    now: SystemTime,
+    session_ids: &[Uuid],
+) -> Result<HashSet<Uuid>, InboundError> {
+    let cutoff = session_idle_cutoff(unix_millis(now).map_err(anyhow::Error::from)?)?;
+    Ok(SessionRepository::builder()
+        .connection(connection)
+        .build()
+        .live_ids_in(session_ids, cutoff)
+        .await?)
 }
 
 async fn live_account(

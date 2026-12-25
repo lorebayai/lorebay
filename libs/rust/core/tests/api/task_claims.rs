@@ -1752,6 +1752,7 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
                         headline: "Progress".to_owned().try_into().unwrap(),
                         body: None,
                         steps: None,
+                        result: None,
                     },
                 )
                 .await
@@ -2170,6 +2171,7 @@ async fn assert_ending_hidden(fixture: &Fixture) {
         headline: "Late".to_owned().try_into().unwrap(),
         body: None,
         steps: None,
+        result: None,
     };
     let hidden = refused_state(fixture, task.task_id.expose().to_owned());
     for (state, code) in [

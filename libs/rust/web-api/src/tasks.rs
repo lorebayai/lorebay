@@ -7,10 +7,11 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
     AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, AgentIdentity, Caller,
-    CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointSteps, ConfidenceLevel, CreatedTask,
-    DecisionInput, DecisionItem, DeclineTaskInput, HistoryPageInput, KnowledgeProposalVendor,
-    LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, NewTask, NotePassage, NotePassageInput,
-    OpenNote, OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask, RequestRelay,
+    CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointLack, CheckpointResult,
+    CheckpointResultAdded, CheckpointSteps, ConfidenceLevel, CreatedTask, DecisionInput,
+    DecisionItem, DeclineTaskInput, HistoryPageInput, KnowledgeProposalVendor, LatestCheckpoint,
+    NamespaceTaskSummary, NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote,
+    OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask, RequestRelay,
     ResultConfidence, ResultDeliverable, ResultDeliverableTombstone, ResultSection,
     ReturnTaskInput, ReviewTaskInput, ReviewTaskResult, ReviewerRef, SpaceIdentity, TargetKind,
     TaskCancelCode, TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason,
@@ -135,6 +136,9 @@ pub(crate) struct AddCheckpointRequest {
     body: Option<String>,
     #[serde(default)]
     steps: Option<CheckpointStepsRequest>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    result: Option<TaskResultRequest>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -1108,6 +1112,29 @@ pub(crate) struct TaskHistoryResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct CheckpointResultAddedResponse {
+    decisions: Vec<i64>,
+    verified: Vec<String>,
+    open: Vec<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct CheckpointResultResponse {
+    result: TaskResultResponse,
+    added: CheckpointResultAddedResponse,
+    notes_since: u64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct CheckpointLackResponse {
+    section: ApiResultSection,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct CheckpointResponse {
     id: String,
     at: ApiTime,
@@ -1121,6 +1148,9 @@ pub(crate) struct CheckpointResponse {
     #[schema(required = true)]
     steps: Option<CheckpointStepsResponse>,
     chapter: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    result: Option<CheckpointResultResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1132,6 +1162,7 @@ pub(crate) struct CheckpointAddedResponse {
     key: String,
     title: String,
     checkpoint: CheckpointResponse,
+    lacks: Vec<CheckpointLackResponse>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
@@ -1338,6 +1369,7 @@ impl TryFrom<AddCheckpointRequest> for NewCheckpoint {
                 .map(|steps| CheckpointSteps::try_new(steps.done, steps.of))
                 .transpose()
                 .map_err(ApiProblem::from)?,
+            result: request.result.map(TryInto::try_into).transpose()?,
         })
     }
 }
@@ -2207,6 +2239,37 @@ impl TryFrom<TaskHistory> for TaskHistoryResponse {
     }
 }
 
+impl From<CheckpointResultAdded> for CheckpointResultAddedResponse {
+    fn from(added: CheckpointResultAdded) -> Self {
+        Self::builder()
+            .decisions(added.decisions)
+            .verified(added.verified)
+            .open(added.open)
+            .build()
+    }
+}
+
+impl TryFrom<CheckpointResult> for CheckpointResultResponse {
+    type Error = ApiProblem;
+
+    fn try_from(snapshot: CheckpointResult) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .result(TaskResultResponse::try_from(snapshot.result)?)
+            .added(snapshot.added)
+            .notes_since(snapshot.notes_since)
+            .build())
+    }
+}
+
+impl From<CheckpointLack> for CheckpointLackResponse {
+    fn from(lack: CheckpointLack) -> Self {
+        Self::builder()
+            .section(lack.section)
+            .name(lack.name)
+            .build()
+    }
+}
+
 impl TryFrom<Checkpoint> for CheckpointResponse {
     type Error = ApiProblem;
 
@@ -2225,6 +2288,7 @@ impl TryFrom<Checkpoint> for CheckpointResponse {
             .body(checkpoint.body)
             .steps(checkpoint.steps.map(Into::into))
             .chapter(checkpoint.chapter)
+            .result(checkpoint.result.map(TryInto::try_into).transpose()?)
             .build())
     }
 }
@@ -2239,6 +2303,13 @@ impl TryFrom<CheckpointAdded> for CheckpointAddedResponse {
             .key(checkpoint.key)
             .title(checkpoint.title)
             .checkpoint(CheckpointResponse::try_from(checkpoint.checkpoint)?)
+            .lacks(
+                checkpoint
+                    .lacks
+                    .into_iter()
+                    .map(Into::into)
+                    .collect::<Vec<_>>(),
+            )
             .removed(checkpoint.removed)
             .build())
     }
@@ -2788,7 +2859,7 @@ pub(crate) async fn claim<S: WebApiState>(
         (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range; task.passage_quote_missing; task.passage_ambiguous", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2803,7 +2874,7 @@ pub(crate) async fn append_checkpoint<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<AddCheckpointRequest>,
 ) -> Result<(StatusCode, Json<CheckpointAddedResponse>), ApiProblem> {
-    let changes = request.clone().try_into()?;
+    let mut changes: NewCheckpoint = request.clone().try_into()?;
     caller.agent()?;
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
@@ -2822,6 +2893,7 @@ pub(crate) async fn append_checkpoint<S: WebApiState>(
         path_space: Some(&space),
         task_id: &task_id,
     };
+    resolve_passages_if_fresh(&state, &call, target, changes.result.as_mut()).await?;
     let written = write_once(state.library(), call, async |write| {
         let checkpoint = add_checkpoint(write, &caller, target, changes).await?;
         let outcome = RecordedOutcome {

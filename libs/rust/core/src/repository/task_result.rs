@@ -53,6 +53,7 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
         Entity::find()
             .filter(Column::TaskId.eq(task_id))
             .filter(Column::Version.eq(version))
+            .filter(Column::CheckpointId.is_null())
             .one(self.connection)
             .await
     }
@@ -64,6 +65,21 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
             rows.extend(
                 Entity::find()
                     .filter(Column::TaskId.is_in(chunk.iter().copied()))
+                    .filter(Column::CheckpointId.is_null())
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
+    pub async fn for_checkpoints(&self, checkpoint_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let ids = super::unique_uuids(checkpoint_ids);
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::CheckpointId.is_in(chunk.iter().copied()))
                     .all(self.connection)
                     .await?,
             );
@@ -87,6 +103,7 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
             .col_expr(Column::UpdatedAt, Expr::value(updated_at))
             .filter(Column::TaskId.eq(task_id))
             .filter(Column::Version.eq(version))
+            .filter(Column::CheckpointId.is_null())
             .exec(self.connection)
             .await?;
         Ok(())
@@ -143,6 +160,7 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
         for chunk in ids.chunks(500) {
             let rows = Entity::find()
                 .filter(Column::TaskId.is_in(chunk.iter().copied()))
+                .filter(Column::CheckpointId.is_null())
                 .order_by_asc(Column::TaskId)
                 .order_by_desc(Column::Version)
                 .all(self.connection)

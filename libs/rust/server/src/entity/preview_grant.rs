@@ -17,6 +17,8 @@ pub struct Model {
     pub account_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub purpose: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub tab_key_hash: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,

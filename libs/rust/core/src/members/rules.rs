@@ -430,6 +430,7 @@ pub(crate) async fn may_add_people_to(
             SpaceMemberError::Caller(_)
             | SpaceMemberError::Access(
                 SpaceAccessError::AgentDeclined { .. }
+                | SpaceAccessError::AgentJoinWithdrawn { .. }
                 | SpaceAccessError::AgentDisconnected { .. }
                 | SpaceAccessError::AgentJoinWaiting { .. }
                 | SpaceAccessError::Archived { .. }

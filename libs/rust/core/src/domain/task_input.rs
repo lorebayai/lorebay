@@ -114,6 +114,8 @@ pub struct NewCheckpoint {
     pub headline: CheckpointHeadline,
     pub body: Option<CheckpointBody>,
     pub steps: Option<CheckpointSteps>,
+    #[builder(default = None)]
+    pub result: Option<TaskResultInput>,
 }
 
 #[derive(Clone, Debug)]
