@@ -1478,7 +1478,6 @@ async fn get_task_outline_returns_text_and_validates_arguments_after_access() {
     assert_eq!(outline["key"], task["key"]);
     assert_eq!(outline["part"], 1);
     assert_eq!(outline["parts"], 1);
-    assert!(outline.get("short_link").is_none(), "{outline}");
     assert!(outline["revision"].as_str().is_some_and(|r| !r.is_empty()));
     let text = outline["text"].as_str().unwrap();
     assert!(

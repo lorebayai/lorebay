@@ -1,3 +1,4 @@
+use crate::exports::browser_request;
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
@@ -9,9 +10,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use api_helpers::{
-    Server, assert_problem, authorize_for_client, authorize_for_client_with, create_space,
+    DEVICE_A, Server, assert_problem, authorize_for, authorize_for_client,
+    authorize_for_client_with, call, create_password_session_for, create_space,
     create_space_with_slug, decode_claims, list_page, list_response, login, namespace_path,
-    namespace_space_path, request, two_people, walk,
+    namespace_space_path, request, two_people, two_people_with_personal_spaces, walk,
 };
 
 fn zero_counts(people: u64, agents: u64) -> Value {
@@ -1327,5 +1329,100 @@ async fn create_space_without_slug_refuses_non_latin_name_for_person() {
     .await;
     assert_eq!(problem["errors"][0]["field"], "slug");
     assert_eq!(problem["errors"][0]["code"], "required");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn person_short_links_open_across_namespaces_and_hide_foreign_objects() {
+    let server = two_people_with_personal_spaces().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let agent = authorize_for(&server, &alice, "Link agent").await;
+    let task = call(
+        &server,
+        &agent,
+        "start_task",
+        json!({"title": "Cross namespace task"}),
+    )
+    .await;
+    let file = call(
+        &server,
+        &agent,
+        "upload_file",
+        json!({"task_id": task["task_id"], "name": "out.txt", "description": "Out", "content": "ok", "encoding": "utf-8"}),
+    )
+    .await;
+    let entry = request(
+        &server,
+        &alice,
+        Method::POST,
+        &namespace_space_path("team/knowledge"),
+        json!({"path": "Notes", "summary": "S", "content": "B"}),
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    let alice_session = create_password_session_for(&server, "alice", DEVICE_A).await;
+    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let unknown = assert_problem(
+        browser_request(
+            &server,
+            &bob,
+            Method::GET,
+            "/v1/namespaces/bob/links/zzzzzzzz",
+        )
+        .send()
+        .await
+        .unwrap(),
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    for (kind, item, id_key) in [
+        ("task", &task, "task_id"),
+        ("file", &file, "id"),
+        ("knowledge", &entry, "id"),
+    ] {
+        let token = item["short_link"]
+            .as_str()
+            .unwrap()
+            .rsplit_once('/')
+            .unwrap()
+            .1;
+        let query = match kind {
+            "file" => "?v=1",
+            "knowledge" => "?r=1",
+            _ => "",
+        };
+        let alice_res = browser_request(
+            &server,
+            &alice_session,
+            Method::GET,
+            &format!("/v1/namespaces/alice/links/{token}{query}"),
+        )
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(alice_res.status(), StatusCode::OK, "{kind}");
+        let opened: Value = alice_res.json().await.unwrap();
+        assert_eq!(opened["kind"], kind);
+        assert_eq!(opened[id_key], item[id_key]);
+        let bob_err = assert_problem(
+            browser_request(
+                &server,
+                &bob,
+                Method::GET,
+                &format!("/v1/namespaces/bob/links/{token}"),
+            )
+            .send()
+            .await
+            .unwrap(),
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+        assert_eq!(bob_err, unknown, "{kind}");
+    }
     server.stop().await;
 }
