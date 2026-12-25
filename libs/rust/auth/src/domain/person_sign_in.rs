@@ -255,7 +255,7 @@ pub(super) enum PasswordAttemptError {
     WrongCredentials,
 }
 
-pub(super) fn holds_passwords(state: &AuthState) -> bool {
+pub(crate) fn holds_passwords(state: &AuthState) -> bool {
     let store = state.identity.account_store.clone();
     store.database_accounts().is_some()
 }

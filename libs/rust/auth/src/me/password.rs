@@ -11,15 +11,18 @@ use lorebay_http::{
 };
 use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
-use lorebay_types::Secret;
+use lorebay_types::{Secret, Surface};
+use serde::Serialize;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::sessions::{EndedCounts, SessionsEnded};
+use super::sessions::EndedCounts;
 use crate::caller::{SignedInAccount, bearer};
 use crate::domain::password_change::{PasswordRecovery, recover_password};
+use crate::domain::password_setup::{PasswordSetup, set_up_password};
+use crate::domain::person_sign_in::holds_passwords;
 use crate::domain::recovery_proof::{hash_reference, recovery_flow};
 use crate::domain::session_end::wait_for_next_second;
 use crate::oauth::no_store_headers;
@@ -28,7 +31,8 @@ use crate::problem::{
     string_field_message,
 };
 use crate::repository::session::SessionRepository;
-use crate::{AuthState, SecondStepRoute, messages, verify_web_api_bearer};
+use crate::routes::sessions::{SignedInSession, device_headers};
+use crate::{AuthState, SecondStepRoute, account_store, messages, verify_web_api_bearer};
 
 /// The documented body; the handler reads it by member to tell the branches apart.
 #[derive(Clone, Debug, ToSchema, TypedBuilder)]
@@ -38,22 +42,40 @@ pub(crate) struct ChangePasswordRequest {
     /// The new password.
     #[schema(value_type = String)]
     password: Secret<String>,
+    /// The code of a setup link that names the account, sent signed out in place of a reference.
+    #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
+    code: Option<Secret<String>>,
     /// Reference from the sign-in that recovered the account.
-    #[schema(value_type = String, min_length = 1)]
-    recovery_reference: Secret<String>,
+    #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
+    recovery_reference: Option<Secret<String>>,
+}
+
+/// What `change_password` answers: a setup code also signs the browser in.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PasswordChanged {
+    ended: EndedCounts,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    session: Option<SignedInSession>,
 }
 
 #[utoipa::path(
     patch, path = "/v1/me/password", operation_id = "change_password",
-    params(("Idempotency-Key" = String, Header, description = "UUIDv7 for retrying the same password")),
+    params(
+        ("Idempotency-Key" = String, Header, description = "UUIDv7 for retrying the same password"),
+        ("Lorebay-Device" = Option<String>, Header, nullable = false, description = "The browser's device ID, sent with a setup code"),
+    ),
     request_body = ChangePasswordRequest,
     responses(
-        (status = 200, body = WriteResult<SessionsEnded>, headers(("Cache-Control" = String, description = "no-store"))),
+        (status = 200, body = WriteResult<PasswordChanged>, headers(("Cache-Control" = String, description = "no-store"))),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; session.ended; caller.account_deleted; caller.account_stopped", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "Host Entitlements refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only; session.fresh_sign_in_required; session.provider_sign_in_required; session.second_step_required; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "setup_link.ended for a used, expired or replaced code", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; password.unchanged; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -69,28 +91,38 @@ pub(crate) async fn change(
     headers: HeaderMap,
     request: Request,
 ) -> Result<Response, AuthProblem> {
+    let released = &state.library.settings().released;
+    let setup = released.contains(Surface("sign_in")) && holds_passwords(&state);
+    let recovery = recovery_flow(&state).filter(|_| released.contains(Surface("recovery")));
+    if !setup && recovery.is_none() {
+        return Err(feature_unsupported("recovery").into());
+    }
     let presented = (&headers, request.extensions().clone());
     let mut body: BTreeMap<String, Secret<Value>> = read_json(request, &state).await?;
     let code = body.remove("code");
     let reference = body.remove("recovery_reference");
-    require_built_branch(&state, presented, code.as_ref(), reference.as_ref()).await?;
-    let Some(flow) = recovery_flow(&state) else {
+    match (code, &reference) {
+        (Some(_), Some(_)) => {
+            return Err(field_problem(
+                "code",
+                "invalid",
+                message!(messages, "auth-validation-failed-setup-code-or-recovery"),
+            )
+            .into());
+        }
+        (Some(_), None) if !setup => return Err(feature_unsupported("sign_in").into()),
+        (Some(code), None) => return change_by_code(&state, &headers, code, body).await,
+        (None, Some(_)) => {}
+        (None, None) => require_recovery_session(&state, presented).await?,
+    }
+    let Some(flow) = recovery else {
         return Err(feature_unsupported("recovery").into());
     };
     let caller = caller?;
-    let (Some(key), _) = check_idempotency_headers(&headers)? else {
-        return Err(field_problem(
-            "Idempotency-Key",
-            "required",
-            message!(messages, "auth-validation-failed-idempotency-key"),
-        )
-        .into());
-    };
+    let key = require_key(&headers)?;
     let password = string_field("password", body.remove("password"))?;
     let reference = reference.map(reference_field).transpose()?;
-    if let Some(field) = body.keys().next() {
-        return Err(field_problem(field, "invalid", field_not_accepted_message(field)).into());
-    }
+    refuse_other_fields(&body)?;
 
     let reference_hash =
         reference.map(|reference| hash_reference(&state.identity.hash_key, &reference));
@@ -105,34 +137,78 @@ pub(crate) async fn change(
         .build();
     let ended = recover_password(&state, flow, recovery).await?;
     wait_for_next_second(&state, state.clock.now()).await;
-    let ended = EndedCounts::builder()
+    let body = PasswordChanged::builder()
+        .ended(ended_record(ended))
+        .build();
+    Ok(answer(body))
+}
+
+/// Signed out: a setup link's code stands for the sign-in.
+async fn change_by_code(
+    state: &AuthState,
+    headers: &HeaderMap,
+    code: Secret<Value>,
+    mut body: BTreeMap<String, Secret<Value>>,
+) -> Result<Response, AuthProblem> {
+    // The link works once, so the key is checked for its form and nothing is replayed.
+    require_key(headers)?;
+    let device = device_headers(headers)?;
+    let code = code_field(code)?;
+    let password = string_field("password", body.remove("password"))?;
+    refuse_other_fields(&body)?;
+    let setup = PasswordSetup::builder()
+        .code(code)
+        .password(password)
+        .device(device)
+        .build();
+    let set_up = set_up_password(state, setup).await?;
+    let body = PasswordChanged::builder()
+        .ended(ended_record(set_up.ended))
+        .session(Some(SignedInSession::from(set_up.session)))
+        .build();
+    Ok(answer(body))
+}
+
+/// Without a code or a reference, only a recovery's session is built; Settings is not.
+async fn require_recovery_session(
+    state: &AuthState,
+    (headers, extensions): (&HeaderMap, Extensions),
+) -> Result<(), AuthProblem> {
+    if is_recovery_session(state, headers, extensions).await? {
+        return Ok(());
+    }
+    Err(feature_unsupported("sign_in_security").into())
+}
+
+fn require_key(headers: &HeaderMap) -> Result<IdempotencyKey, AuthProblem> {
+    let (Some(key), _) = check_idempotency_headers(headers)? else {
+        return Err(field_problem(
+            "Idempotency-Key",
+            "required",
+            message!(messages, "auth-validation-failed-idempotency-key"),
+        )
+        .into());
+    };
+    Ok(key)
+}
+
+fn refuse_other_fields(body: &BTreeMap<String, Secret<Value>>) -> Result<(), AuthProblem> {
+    let Some(field) = body.keys().next() else {
+        return Ok(());
+    };
+    Err(field_problem(field, "invalid", field_not_accepted_message(field)).into())
+}
+
+fn ended_record(ended: account_store::EndedCounts) -> EndedCounts {
+    EndedCounts::builder()
         .browsers(ended.browsers)
         .cli_sign_ins(ended.cli_sign_ins)
         .tokens(ended.tokens)
-        .build();
-    let body = SessionsEnded::builder().ended(ended).build();
-    Ok((no_store_headers(), Json(WriteResult::done(body))).into_response())
+        .build()
 }
 
-/// A code asks for a setup link's password and no proof for Settings, and neither is built.
-async fn require_built_branch(
-    state: &AuthState,
-    (headers, extensions): (&HeaderMap, Extensions),
-    code: Option<&Secret<Value>>,
-    reference: Option<&Secret<Value>>,
-) -> Result<(), AuthProblem> {
-    match (code, reference) {
-        (Some(_), Some(_)) => Err(field_problem(
-            "code",
-            "invalid",
-            message!(messages, "auth-validation-failed-setup-code-or-recovery"),
-        )
-        .into()),
-        (Some(_), None) => Err(feature_unsupported("sign_in").into()),
-        (None, Some(_)) => Ok(()),
-        (None, None) if is_recovery_session(state, headers, extensions).await? => Ok(()),
-        (None, None) => Err(feature_unsupported("sign_in_security").into()),
-    }
+fn answer(body: PasswordChanged) -> Response {
+    (no_store_headers(), Json(WriteResult::done(body))).into_response()
 }
 
 /// Whether the bearer's session came from a recovery, its second step passed or not.
@@ -184,6 +260,15 @@ fn string_field(field: &str, value: Option<Secret<Value>>) -> Result<Secret<Stri
         Some(Value::String(value)) => Ok(Secret::from(value.clone())),
         _ => Err(field_problem(field, "invalid", string_field_message()).into()),
     }
+}
+
+fn code_field(value: Secret<Value>) -> Result<Secret<String>, AuthProblem> {
+    let code = string_field("code", Some(value))?;
+    if code.expose().trim().is_empty() {
+        let message = message!(messages, "auth-validation-failed-empty");
+        return Err(field_problem("code", "invalid", message).into());
+    }
+    Ok(code)
 }
 
 fn reference_field(value: Secret<Value>) -> Result<Secret<String>, AuthProblem> {

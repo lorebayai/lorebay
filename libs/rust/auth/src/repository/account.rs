@@ -111,6 +111,13 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
             .await
     }
 
+    pub async fn by_namespaces(&self, tenant_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::NamespaceTenantId.is_in(tenant_ids.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn namespaces_among(&self, tenant_ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
         Entity::find()
             .select_only()
