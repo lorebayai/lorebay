@@ -112,7 +112,7 @@ export function LiveRequest({
     );
   }
   const action = currentAction(view, t);
-  const waiting = action ?? (receipt ? undefined : readOnlyRequest(view));
+  const waiting = action ?? (receipt ? undefined : readOnlyRequest(view, t));
   const pager =
     waiting && view.requestPager ? (
       <TaskRequestPager {...view.requestPager} phone={view.phone} />

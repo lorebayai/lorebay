@@ -26,6 +26,7 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { resolveKnowledgeDecline } from "../../server/knowledge-decline";
 import { requireViewer } from "../../server/session";
+import type { WebMessageKey } from "../../../messages";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
 
@@ -122,11 +123,18 @@ export type KnowledgeActionAnswer =
       version: number;
       removed: readonly string[];
       error?: string;
+      errorKey?: WebMessageKey;
       conflict?: KnowledgeConflict["conflict"];
     };
 export type KnowledgeProposalOutcome =
   | { kind: "done" }
-  | { kind: "waiting"; waitingOn: string; requestId: string; detail: string };
+  | {
+      kind: "waiting";
+      waitingOn: string;
+      requestId: string;
+      detail: string;
+      messageKey?: WebMessageKey;
+    };
 
 function summarizeWrite(written: KnowledgeWriteResult): KnowledgeActionAnswer {
   if ("requests" in written) {
@@ -148,15 +156,17 @@ function summarizeWrite(written: KnowledgeWriteResult): KnowledgeActionAnswer {
 async function runWritableAction<Schema extends z.ZodType<object>, Output>(
   schema: Schema,
   input: z.input<Schema>,
-  fallback: string,
+  fallback: { detail: string; messageKey: WebMessageKey },
   run: (data: Omit<z.output<Schema>, "reader">) => Promise<Output>,
 ): Promise<ActionResult<Output>> {
   const checked = schema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
+  let localKey: WebMessageKey | undefined;
   const result = await answerAction(async () => {
     const { reader: sentBy, ...data } = checked.data as { reader?: string };
     const viewer = await requireViewer(await requestAddress());
     if (sentBy !== undefined && sentBy !== viewer.userId) {
+      localKey = "web.knowledge.refusal.viewerChanged";
       throw new WebApiError(
         409,
         "viewer.changed",
@@ -165,6 +175,7 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
       );
     }
     if (!isReleased("space_pages", await readReleasedSurfaces())) {
+      localKey = "web.knowledge.refusal.unavailable";
       throw new WebApiError(
         403,
         "access.denied",
@@ -184,7 +195,7 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
     ok: false,
     code: result.code,
     detail: details?.length ? details.join(" ") : result.detail,
-    messageKey: result.messageKey,
+    messageKey: details?.length ? undefined : (localKey ?? result.messageKey),
   };
 }
 
@@ -223,7 +234,10 @@ export async function writeEntryAction(input: z.input<typeof writeSchema>) {
   return runWritableAction(
     writeSchema,
     input,
-    "Lorebay couldn’t get the result of this change. Try again.",
+    {
+      detail: "Lorebay couldn’t get the result of this change. Try again.",
+      messageKey: "web.knowledge.refusal.write",
+    },
     async ({ idempotencyKey, ...body }) =>
       summarizeWrite(await call(writeKnowledge, body, { idempotencyKey })),
   );
@@ -233,7 +247,10 @@ export async function editEntryAction(input: z.input<typeof editSchema>) {
   return runWritableAction(
     editSchema,
     input,
-    "Lorebay couldn’t get the result of this change. Try again.",
+    {
+      detail: "Lorebay couldn’t get the result of this change. Try again.",
+      messageKey: "web.knowledge.refusal.write",
+    },
     async ({ idempotencyKey, ...body }): Promise<KnowledgeActionAnswer> => {
       try {
         return summarizeWrite(
@@ -259,7 +276,10 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
   return runWritableAction(
     moveSchema,
     input,
-    "Lorebay couldn’t get the result of this move. Try again.",
+    {
+      detail: "Lorebay couldn’t get the result of this move. Try again.",
+      messageKey: "web.knowledge.refusal.move",
+    },
     async (data): Promise<KnowledgeActionAnswer> => {
       const {
         namespace,
@@ -366,15 +386,21 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
             conflict: conflict.conflict,
           };
         }
+        const serverDetail =
+          error instanceof WebApiError && error.detail
+            ? error.detail
+            : undefined;
         return {
           kind: "moved-partial",
           path: moved.path,
           version: movedVersion,
           removed: moved.removed_text,
           error:
-            error instanceof WebApiError && error.detail
-              ? error.detail
-              : "Lorebay moved the entry, then couldn’t save your text edits.",
+            serverDetail ??
+            "Lorebay moved the entry, then couldn’t save your text edits.",
+          ...(serverDetail
+            ? {}
+            : { errorKey: "web.knowledge.refusal.movedPartial" as const }),
         };
       }
     },
@@ -385,7 +411,10 @@ export async function restoreEntryAction(input: z.input<typeof restoreSchema>) {
   return runWritableAction(
     restoreSchema,
     input,
-    "Lorebay couldn’t get the result of this restore. Try again.",
+    {
+      detail: "Lorebay couldn’t get the result of this restore. Try again.",
+      messageKey: "web.knowledge.refusal.restore",
+    },
     async ({ idempotencyKey, ...body }) =>
       summarizeWrite(await call(restoreKnowledge, body, { idempotencyKey })),
   );
@@ -395,7 +424,11 @@ export async function removeEntryAction(input: z.input<typeof removeSchema>) {
   return runWritableAction(
     removeSchema,
     input,
-    "Lorebay couldn’t get the result of removing this entry. Try again.",
+    {
+      detail:
+        "Lorebay couldn’t get the result of removing this entry. Try again.",
+      messageKey: "web.knowledge.refusal.remove",
+    },
     async ({ idempotencyKey, ...body }) =>
       summarizeWrite(await call(removeKnowledge, body, { idempotencyKey })),
   );
@@ -407,7 +440,10 @@ export async function approveProposalAction(
   return runWritableAction(
     approveSchema,
     input,
-    "Lorebay couldn’t record this approval. Try again.",
+    {
+      detail: "Lorebay couldn’t record this approval. Try again.",
+      messageKey: "web.knowledge.refusal.approve",
+    },
     async ({ idempotencyKey, ...body }): Promise<KnowledgeProposalOutcome> => {
       const answer = await call(approveKnowledge, body, { idempotencyKey });
       return answer.outcome === "waiting"
@@ -416,6 +452,9 @@ export async function approveProposalAction(
             waitingOn: answer.waiting_on ?? "",
             requestId: answer.request_id ?? "",
             detail: answer.detail ?? "Waiting on another approval.",
+            ...(answer.detail
+              ? {}
+              : { messageKey: "web.knowledge.refusal.waiting" as const }),
           }
         : { kind: "done" };
     },
@@ -428,7 +467,10 @@ export async function declineProposalAction(
   return runWritableAction(
     declineSchema,
     input,
-    "Lorebay couldn’t record this decline. Try again.",
+    {
+      detail: "Lorebay couldn’t record this decline. Try again.",
+      messageKey: "web.knowledge.refusal.decline",
+    },
     async ({
       idempotencyKey,
       namespace,
@@ -466,7 +508,10 @@ export async function dismissProposalAction(
   return runWritableAction(
     dismissSchema,
     input,
-    "Lorebay couldn’t dismiss this proposal. Try again.",
+    {
+      detail: "Lorebay couldn’t dismiss this proposal. Try again.",
+      messageKey: "web.knowledge.refusal.dismiss",
+    },
     async ({ idempotencyKey, ...body }): Promise<KnowledgeProposalOutcome> => {
       await call(dismissKnowledge, body, { idempotencyKey });
       return { kind: "done" };
@@ -480,7 +525,10 @@ export async function withdrawProposalAction(
   return runWritableAction(
     withdrawSchema,
     input,
-    "Lorebay couldn’t take this change back. Try again.",
+    {
+      detail: "Lorebay couldn’t take this change back. Try again.",
+      messageKey: "web.knowledge.refusal.withdraw",
+    },
     async ({ idempotencyKey, ...body }): Promise<KnowledgeProposalOutcome> => {
       await call(withdrawKnowledgeProposal, body, { idempotencyKey });
       return { kind: "done" };

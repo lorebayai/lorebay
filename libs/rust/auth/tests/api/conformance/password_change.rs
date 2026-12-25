@@ -254,7 +254,11 @@ async fn setup_code(driver: &IdentityDriver) -> Result<String> {
 }
 
 /// A signed-out set of a password on a server that released `sign_in` and not `recovery`.
-async fn patch_by_code(driver: &IdentityDriver, code: &str, password: &str) -> Result<Response> {
+pub(super) async fn patch_by_code(
+    driver: &IdentityDriver,
+    code: &str,
+    password: &str,
+) -> Result<Response> {
     let state = driver.state_releasing(&["sign_in"])?;
     let key = IdempotencyKey::mint().get().to_string();
     auth_request_with_headers(

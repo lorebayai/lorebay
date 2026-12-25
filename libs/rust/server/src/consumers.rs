@@ -9,6 +9,10 @@ use lorebay_notifications::{
 use lorebay_renderer::PreviewKind;
 use lorebay_types::{Clock, Parts, Released, Surface};
 
+/// The host's declared part of the notifications handler version.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NotificationHandlerVersion(pub(crate) i32);
+
 pub(crate) fn oss_consumers(
     digest: DigestTimer,
     bus: &Arc<dyn LiveBus>,
@@ -59,11 +63,16 @@ pub(crate) fn notification_consumers(
         .get::<Arc<dyn Notifier>>()
         .context("missing Notifier")?;
     let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
+    let host_handler_version = parts
+        .get::<NotificationHandlerVersion>()
+        .context("missing NotificationHandlerVersion")?
+        .0;
     let settings = PipelineSettings::builder()
         .directory(directory.clone())
         .bus(bus.clone())
         .released(Arc::new(move |surface| released.contains(surface))
             as Arc<dyn Fn(Surface) -> bool + Send + Sync>)
+        .host_handler_version(host_handler_version)
         .notifier(notifier.capabilities())
         .clock(clock)
         .digest_timer(parts.get::<DigestTimer>().context("missing DigestTimer")?.0)

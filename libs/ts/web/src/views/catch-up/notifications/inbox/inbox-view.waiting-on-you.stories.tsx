@@ -834,3 +834,21 @@ export const ClaimedWithCheckFormsPhone = claimedGoal(
   "A goal passed on an agent's word, check forms offered · phone",
   { checkForms: true, phone: true },
 );
+
+export const FinishedTaskQuestion: Story = {
+  ...scenario("one-question", false, "Question on a finished task"),
+  args: {
+    state: "one-question",
+    request: { blocking: false, taskFinished: true },
+  },
+};
+
+export const FinishedTaskQuestionPhone: Story = {
+  ...scenario("one-question", true, "Question on a finished task · phone"),
+  args: {
+    state: "one-question",
+    phone: true,
+    request: { blocking: false, taskFinished: true },
+  },
+  play: openQuestion,
+};

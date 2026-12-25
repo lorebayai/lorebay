@@ -6,6 +6,7 @@ import { Link } from "@lorebay/ui/link";
 import {
   allowedRouteHref,
   allowedSourceHref,
+  type SceneNavigation,
 } from "../../../../shell/route-navigation";
 import { Icon } from "@lorebay/ui/icon";
 import { Paper } from "@lorebay/ui/result-reader";
@@ -109,6 +110,30 @@ export function FilesPanel({ view }: { view: TaskPanelContext }) {
   );
 }
 
+export function resolveFileLinks(
+  file: TaskLiveFile,
+  webBase: string,
+  navigation: SceneNavigation["navigation"],
+  spaceId: string,
+) {
+  const paper = file.paper ?? file.document;
+  const passage =
+    file.place ??
+    (paper?.pages[0]?.[0]?.kind === "title"
+      ? paper.pages[0][1]?.id
+      : undefined);
+  // An uploaded file's page is its `href`; a paper is read here instead.
+  const address = file.url ?? (paper ? undefined : file.href);
+  const routes = ["file", "file_link", "goal_check_file"] as const;
+  const scope = { spaceId };
+  return {
+    paper,
+    passage,
+    routeHref: allowedRouteHref(webBase, navigation, address, routes, scope),
+    sourceHref: allowedSourceHref(webBase, navigation, address, routes, scope),
+  };
+}
+
 export function FilePanel({
   view,
   file,
@@ -117,31 +142,12 @@ export function FilePanel({
   file: TaskLiveFile;
 }) {
   const t = useTranslations();
-  const paper = file.paper ?? file.document;
   const download = file.url ? undefined : fileDownload(file);
-  const passage =
-    file.place ??
-    (paper?.pages[0]?.[0]?.kind === "title"
-      ? paper.pages[0][1]?.id
-      : undefined);
-  const base = view.webBase ?? "";
-  // An uploaded file's page is its `href`; a paper is read here instead.
-  const address = file.url ?? (paper ? undefined : file.href);
-  const routes = ["file", "file_link", "goal_check_file"] as const;
-  const scope = { spaceId: view.spaceId };
-  const routeHref = allowedRouteHref(
-    base,
+  const { paper, passage, routeHref, sourceHref } = resolveFileLinks(
+    file,
+    view.webBase ?? "",
     view.navigation,
-    address,
-    routes,
-    scope,
-  );
-  const sourceHref = allowedSourceHref(
-    base,
-    view.navigation,
-    address,
-    routes,
-    scope,
+    view.spaceId,
   );
   const fileLabel = (
     <>

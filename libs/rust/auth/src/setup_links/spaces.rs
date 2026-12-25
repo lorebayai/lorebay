@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use lorebay_core::{
-    SetupLinkSpace, SetupLinkSpaceOffer, SpaceMemberError, are_tenant_spaces,
+    SetupLinkSpace, SetupLinkSpaceOffer, SpaceMemberError, SpaceRole, are_tenant_spaces,
     held_setup_link_spaces,
 };
 use sea_orm::DatabaseTransaction;
@@ -31,6 +31,20 @@ pub async fn accepted_spaces_in(
     held_setup_link_spaces(transaction, tenant, &offers(&link)?, person)
         .await
         .map_err(|error| anyhow::Error::from(error).into())
+}
+
+/// The offers of Open spaces a person may choose. None names a giver, so Core gives each the
+/// space's joining role and never the one here.
+pub(super) fn open_offers(spaces: impl IntoIterator<Item = Uuid>) -> Vec<SetupLinkSpaceOffer> {
+    spaces
+        .into_iter()
+        .map(|space| {
+            SetupLinkSpaceOffer::builder()
+                .space_id(space)
+                .role(SpaceRole::Viewer)
+                .build()
+        })
+        .collect()
 }
 
 pub(super) fn offers(link: &setup_link::Model) -> Result<Vec<SetupLinkSpaceOffer>, SetupLinkError> {

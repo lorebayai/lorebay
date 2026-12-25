@@ -1,7 +1,7 @@
 # lorebay-http
 
 `lorebay-http` exports HTTP serving, readiness probes and Web API contracts.
-Its Web API contract layer provides Hosts with list pages, problem responses in
+Its Web API contract layer provides Hosts with list pages, `ApiJson`, `ApiQuery`, `present`, problem responses in
 the request's `Accept-Language`, route limits, listener layers, and OpenAPI filtering. `filter_openapi` selects
 operations by path and method, repairs local references, and drops unreachable
 components. `without_exit_codes`, or `omit_exit_codes` on one method, leaves

@@ -5,6 +5,7 @@ import {
 import type { CoverHue } from "@lorebay/ui/cover";
 import type { ProvenanceActor, ProvenanceFact } from "@lorebay/ui/byline";
 import { foldLetters, formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { elapsedDays } from "../../goals/goal-page/goal-model";
 
 type Hue = CoverHue;
@@ -114,6 +115,7 @@ export function deriveFolderName(segment: string): string {
 export function folderPathLabel(
   root: Folder | undefined,
   segments: readonly string[],
+  rootName: string,
 ): string {
   const names: string[] = [];
   let current: Folder | undefined = root;
@@ -125,7 +127,7 @@ export function folderPathLabel(
     names.push(match?.name ?? deriveFolderName(segment));
     current = match;
   }
-  return names.join(" / ") || "Knowledge";
+  return names.join(" / ") || rootName;
 }
 
 export function entryAddress(
@@ -215,7 +217,7 @@ export function knowledgeFolderOptions(
         ];
       });
   }
-  return [{ path: [], label: "Knowledge" }, ...options(root, [], [])];
+  return [{ path: [], label: root.name }, ...options(root, [], [])];
 }
 
 export function entryCount(folder: Folder) {
@@ -369,11 +371,11 @@ export function displayDate(locale: string, date: string) {
     : date;
 }
 
-export function provenanceFor(locale: string, entry: Entry) {
+export function provenanceFor(t: Translate, locale: string, entry: Entry) {
   const entries = [
-    ["Written by", entry.writtenBy],
-    ["Approved by", entry.approver],
-    ["Marked up to date by", entry.markedUpToDateBy],
+    [t("web.library.provenance.writtenBy"), entry.writtenBy],
+    [t("web.library.provenance.approvedBy"), entry.approver],
+    [t("web.library.provenance.markedUpToDateBy"), entry.markedUpToDateBy],
   ] as const;
   return entries.flatMap(([label, fact]) =>
     fact
