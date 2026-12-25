@@ -96,10 +96,15 @@ async fn create_space_is_refused_until_agents_first_admission() {
     let withdrawn = mcp_tool_call(public, &agent, "withdraw_request", request).await;
     assert!(withdrawn.contains(r#""outcome":"done""#), "{withdrawn}");
     let held = create_over_http(public, &agent, &key, 403).await;
-    assert_eq!(held["code"], "agent.join_waiting");
+    assert_eq!(held["code"], "agent.declined");
     assert_eq!(space_names(internal, &alice).await, before);
 
     policy.holds.store(false, Ordering::SeqCst);
+    let path = "/v1/namespaces/team/spaces/team/join-prompt?tool=other";
+    let prompt = json_call(internal, ("GET", path), &alice, Value::Null, 200).await;
+    let space = prompt["space"]["id"].as_str().unwrap();
+    let code = prompt["join_code"].as_str().unwrap();
+    join_space_agent(public, &agent, space, ("Planner", code, 200)).await;
     create_over_http(public, &agent, &key, 201).await;
     policy.holds.store(true, Ordering::SeqCst);
     let known = mcp_tool_call(public, &agent, "create_space", json!({"name":"Known"})).await;

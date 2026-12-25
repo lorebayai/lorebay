@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::Table as SchemaTable;
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::schema::{text, timestamp_with_time_zone, uuid};
+use sea_orm_migration::schema::{text, text_null, timestamp_with_time_zone, uuid};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -26,8 +26,12 @@ impl MigrationTrait for Migration {
                 vec![PreviewGrant::AccountId],
             ),
             (
-                "preview_grant_expires_at_idx",
-                vec![PreviewGrant::ExpiresAt],
+                "preview_grant_purpose_expires_at_idx",
+                vec![PreviewGrant::Purpose, PreviewGrant::ExpiresAt],
+            ),
+            (
+                "preview_grant_purpose_person_sign_in_id_idx",
+                vec![PreviewGrant::Purpose, PreviewGrant::PersonSignInId],
             ),
         ] {
             let mut index = Index::create();
@@ -56,12 +60,19 @@ fn preview_grant() -> TableCreateStatement {
         .col(uuid(PersonSignInId))
         .col(uuid(AccountId))
         .col(text(Purpose))
+        .col(text_null(TabKeyHash))
         .col(timestamp_with_time_zone(CreatedAt))
         .col(timestamp_with_time_zone(UpdatedAt))
         .col(timestamp_with_time_zone(ExpiresAt))
         .check((
             "preview_grant_purpose_check",
             Expr::col(Purpose).is_in(["rendition", "media", "frame", "tab"]),
+        ))
+        .check((
+            "preview_grant_tab_key_hash_check",
+            Expr::col(Purpose)
+                .eq("tab")
+                .eq(Expr::col(TabKeyHash).is_not_null()),
         ))
         .to_owned()
 }
@@ -77,6 +88,7 @@ enum PreviewGrant {
     PersonSignInId,
     Purpose,
     SpaceId,
+    TabKeyHash,
     Table,
     TaskId,
     TenantId,

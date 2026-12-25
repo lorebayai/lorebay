@@ -25,9 +25,15 @@ use super::task_review::{TaskReviewState, append_used_by, unreviewed_to_review_w
 use super::task_verdicts::{TaskVerdict, VerdictResultMeta, build_verdicts_by_result};
 use super::task_verified::{insert_verified_items, load_verified_for_results};
 use super::tasks::task_in_space;
-use super::{KnowledgeProposalVendor, Page, PageOptions, TaskError, TaskResult};
+use super::{
+    Checkpoint, CheckpointResult, CheckpointResultAdded, KnowledgeProposalVendor, Page,
+    PageOptions, TaskError, TaskResult,
+};
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
-use crate::entity::{space_person_request, space_task, space_task_result};
+use crate::entity::{
+    space_person_request, space_task, space_task_result, space_task_result_decision,
+    space_task_result_open_note, space_task_verified_item,
+};
 use crate::repository::{
     CheckpointRepository, PersonRequestRepository, RequestRelayRepository,
     TaskResultDecisionRepository, TaskResultDeliverableRepository, TaskResultOpenNoteRepository,
@@ -187,6 +193,7 @@ pub(super) async fn promote_draft_to_done(
                 review_changed_at: Set(None),
                 used_by_agent_id: Set(None),
                 used_at: Set(None),
+                checkpoint_id: Set(None),
                 created_at: Set(created_at),
                 updated_at: Set(created_at),
             })
@@ -462,10 +469,237 @@ async fn insert_draft_row(
             review_changed_at: Set(None),
             used_by_agent_id: Set(None),
             used_at: Set(None),
+            checkpoint_id: Set(None),
             created_at: Set(created_at),
             updated_at: Set(created_at),
         })
         .await?)
+}
+
+pub(super) async fn snapshot_draft(
+    transaction: &DatabaseTransaction,
+    task: &space_task::Model,
+    checkpoint_id: Uuid,
+) -> Result<(), TaskError> {
+    let result_repo = TaskResultRepository::builder()
+        .connection(transaction)
+        .build();
+    let draft = result_repo
+        .by_task_version(task.id, 0)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Missing draft task result for snapshot"))?;
+    let snapshot_id = primary_key();
+    result_repo
+        .insert(space_task_result::ActiveModel {
+            id: Set(snapshot_id),
+            tenant_id: Set(draft.tenant_id),
+            task_id: Set(draft.task_id),
+            version: Set(0),
+            headline: Set(draft.headline),
+            next: Set(draft.next),
+            confidence_level: Set(draft.confidence_level),
+            confidence_reason: Set(draft.confidence_reason),
+            person_id: Set(draft.person_id),
+            agent_id: Set(draft.agent_id),
+            no_reviewer_yet: Set(false),
+            review_state: Set("unreviewed".to_owned()),
+            review_changed_at: Set(None),
+            used_by_agent_id: Set(None),
+            used_at: Set(None),
+            checkpoint_id: Set(Some(checkpoint_id)),
+            created_at: Set(draft.created_at),
+            updated_at: Set(draft.updated_at),
+        })
+        .await?;
+    let draft_slice = from_ref(&draft.id);
+    copy_snapshot_sections(transaction, draft_slice, snapshot_id).await?;
+    snapshot_deliverables(transaction, task, snapshot_id, draft.created_at).await?;
+    Ok(())
+}
+
+async fn copy_snapshot_sections(
+    transaction: &DatabaseTransaction,
+    draft_id: &[Uuid],
+    snapshot_id: Uuid,
+) -> Result<(), TaskError> {
+    copy_snapshot_decisions(transaction, draft_id, snapshot_id).await?;
+    copy_snapshot_verified(transaction, draft_id, snapshot_id).await?;
+    copy_snapshot_open_notes(transaction, draft_id, snapshot_id).await?;
+    Ok(())
+}
+
+async fn copy_snapshot_decisions(
+    transaction: &DatabaseTransaction,
+    draft_id: &[Uuid],
+    snapshot_id: Uuid,
+) -> Result<(), TaskError> {
+    let repo = TaskResultDecisionRepository::builder()
+        .connection(transaction)
+        .build();
+    let models = repo
+        .for_results(draft_id)
+        .await?
+        .into_iter()
+        .map(|row| space_task_result_decision::ActiveModel {
+            id: Set(primary_key()),
+            tenant_id: Set(row.tenant_id),
+            task_result_id: Set(snapshot_id),
+            number: Set(row.number),
+            choice: Set(row.choice),
+            reason: Set(row.reason),
+            alternatives_ruled_out: Set(row.alternatives_ruled_out),
+            dead_ends: Set(row.dead_ends),
+            checkpoint_id: Set(row.checkpoint_id),
+            created_at: Set(row.created_at),
+        })
+        .collect();
+    repo.insert_many(models).await?;
+    Ok(())
+}
+
+async fn copy_snapshot_verified(
+    transaction: &DatabaseTransaction,
+    draft_id: &[Uuid],
+    snapshot_id: Uuid,
+) -> Result<(), TaskError> {
+    let repo = TaskVerifiedItemRepository::builder()
+        .connection(transaction)
+        .build();
+    let models = repo
+        .for_results(draft_id)
+        .await?
+        .into_iter()
+        .map(|row| space_task_verified_item::ActiveModel {
+            id: Set(primary_key()),
+            tenant_id: Set(row.tenant_id),
+            task_result_id: Set(snapshot_id),
+            number: Set(row.number),
+            what: Set(row.what),
+            agent_outcome: Set(row.agent_outcome),
+            evidence: Set(row.evidence),
+            checkpoint_id: Set(row.checkpoint_id),
+            created_at: Set(row.created_at),
+        })
+        .collect();
+    repo.insert_many(models).await?;
+    Ok(())
+}
+
+async fn copy_snapshot_open_notes(
+    transaction: &DatabaseTransaction,
+    draft_id: &[Uuid],
+    snapshot_id: Uuid,
+) -> Result<(), TaskError> {
+    let repo = TaskResultOpenNoteRepository::builder()
+        .connection(transaction)
+        .build();
+    let models = repo
+        .for_results(draft_id)
+        .await?
+        .into_iter()
+        .map(|row| space_task_result_open_note::ActiveModel {
+            id: Set(primary_key()),
+            tenant_id: Set(row.tenant_id),
+            task_result_id: Set(snapshot_id),
+            number: Set(row.number),
+            kind: Set(row.kind),
+            text: Set(row.text),
+            if_happens: Set(row.if_happens),
+            passage_file_id: Set(row.passage_file_id),
+            passage_version: Set(row.passage_version),
+            passage_start: Set(row.passage_start),
+            passage_end: Set(row.passage_end),
+            passage_quote: Set(row.passage_quote),
+            checkpoint_id: Set(row.checkpoint_id),
+            created_at: Set(row.created_at),
+        })
+        .collect();
+    repo.insert_many(models).await?;
+    Ok(())
+}
+
+pub(super) async fn checkpoint_results<C: ConnectionTrait>(
+    connection: &C,
+    caller: &Caller,
+    task: &space_task::Model,
+    checkpoints: &[&Checkpoint],
+    preloaded_agents: Option<&HashMap<Uuid, String>>,
+) -> Result<HashMap<Uuid, CheckpointResult>, TaskError> {
+    let mut by_id = HashMap::with_capacity(checkpoints.len());
+    let mut ids = Vec::with_capacity(checkpoints.len());
+    for checkpoint in checkpoints {
+        let id = Uuid::parse_str(&checkpoint.id).map_err(anyhow::Error::from)?;
+        by_id.insert(id, checkpoint.chapter);
+        ids.push(id);
+    }
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = TaskResultRepository::builder()
+        .connection(connection)
+        .build()
+        .for_checkpoints(&ids)
+        .await?;
+    if rows.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut hydrated =
+        hydrate_task_results(connection, caller, task, &rows, preloaded_agents).await?;
+    let mut out = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let Some(cp_id) = row.checkpoint_id else {
+            continue;
+        };
+        let Some(&chapter) = by_id.get(&cp_id) else {
+            continue;
+        };
+        let Some(result) = hydrated.remove(&row.id) else {
+            return Err(anyhow::anyhow!("Missing hydrated snapshot {}", row.id).into());
+        };
+        let added = checkpoint_added_items(cp_id, &result);
+        let notes_since = u64::try_from(
+            task.checkpoint_count
+                .saturating_sub(chapter.saturating_sub(1)),
+        )
+        .map_err(anyhow::Error::from)?;
+        out.insert(
+            cp_id,
+            CheckpointResult {
+                result,
+                added,
+                notes_since,
+            },
+        );
+    }
+    Ok(out)
+}
+
+fn checkpoint_added_items(checkpoint_id: Uuid, result: &TaskResult) -> CheckpointResultAdded {
+    let target = checkpoint_id.to_string();
+    let is_target = |checkpoint: &Option<String>| checkpoint.as_deref() == Some(target.as_str());
+    let decisions = result
+        .decisions
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, item)| is_target(&item.checkpoint).then_some((idx + 1) as i64))
+        .collect();
+    let verified = result
+        .verified
+        .iter()
+        .filter(|item| is_target(&item.checkpoint))
+        .map(|item| item.key.clone())
+        .collect();
+    let open = result
+        .open
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, item)| is_target(&item.checkpoint).then_some((idx + 1) as i64))
+        .collect();
+    CheckpointResultAdded {
+        decisions,
+        verified,
+        open,
+    }
 }
 
 fn confidence_columns(confidence: &Option<ResultConfidence>) -> (Option<String>, Option<String>) {

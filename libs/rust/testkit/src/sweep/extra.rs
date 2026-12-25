@@ -295,18 +295,13 @@ async fn public_previews(
             if let Some(bearer) = bearer {
                 request = request.bearer_auth(bearer);
             }
-            let rich = ["media", "live", "tab", "tab/renewals"].contains(&suffix);
-            let (status, code) = if rich {
-                (StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")
+            let (status, code) = if suffix == "live" {
+                (StatusCode::NOT_FOUND, "not_found.generic")
             } else {
                 (StatusCode::FORBIDDEN, "previews.grant_refused")
             };
             let body = problem(request.send().await?, status, code).await?;
             ensure!(body.get("exit_code").is_none(), "public preview exit_code");
-            ensure!(
-                !rich || body["detail"] == "This Lorebay server doesn't support rich-previews.",
-                "preview surface sentence"
-            );
         }
         record(ledger, method.as_str(), &path);
     }

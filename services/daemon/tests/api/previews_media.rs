@@ -133,6 +133,7 @@ async fn issue_preview_grants_refuses_media_when_rich_previews_is_off() {
     let renderer = Renderer::start().await;
     let server = Server::configured(|settings| {
         renderer.configure(settings);
+        settings["release"]["rich_previews"] = json!(false);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
     .await;
@@ -199,7 +200,6 @@ async fn start() -> (Renderer, Server) {
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |settings| {
             renderer.configure(settings);
-            settings["release"]["rich_previews"] = json!(true);
             settings["previews"]["grant_key"] = json!(KEY_1);
         },
     )

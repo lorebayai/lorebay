@@ -1662,6 +1662,21 @@ impl WebApiState for TestWebApiState {
     ) -> BoxFuture<'a, anyhow::Result<Option<OpenedGrant>>> {
         Box::pin(ready(Ok(None)))
     }
+
+    fn open_tab_grant<'a>(
+        &'a self,
+        _token: &'a str,
+    ) -> BoxFuture<'a, anyhow::Result<Option<lorebay_web_api::OpenedTab>>> {
+        Box::pin(ready(Ok(None)))
+    }
+
+    fn renew_tab_grant<'a>(
+        &'a self,
+        _token: &'a str,
+        _tab_key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<chrono::DateTime<chrono::Utc>>, PreviewError>> {
+        Box::pin(ready(Ok(None)))
+    }
 }
 
 struct FailingCallerResolver;

@@ -961,7 +961,7 @@ pub(super) fn decided(
 ) -> (Option<String>, Option<i64>) {
     if let Some(resolution) = &details.resolution {
         let at = resolution.resolved_at.0.timestamp_millis();
-        return (Some(resolution.by.name.clone()), Some(at));
+        return (resolution.by.as_ref().map(|by| by.name.clone()), Some(at));
     }
     if details.status == PersonRequestStatus::Pending {
         return (None, None);
@@ -1052,6 +1052,7 @@ pub(super) fn new_parent(
         host_target_kind: None,
         operation: None,
         arguments: None,
+        opened_for_join: false,
         cause: None,
         reason: None,
         decided_by: None,

@@ -5,6 +5,7 @@ use serde_json::json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::person_request_withdraw::JOIN_WITHDRAWN_CAUSE;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{member, space_agent_approval, space_person_request};
 use crate::repository::{AgentApprovalRepository, MemberRepository, PersonRequestRepository};
@@ -189,7 +190,7 @@ async fn withdraw_host_join_records(
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .end_agents(pending_members, now)
+        .end_agents_with_cause(pending_members, JOIN_WITHDRAWN_CAUSE, None, now)
         .await?;
     let mut closed = parent.clone();
     closed.status = "withdrawn".into();

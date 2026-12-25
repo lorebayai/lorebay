@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 
 use lorebay_core::{
@@ -19,6 +20,14 @@ pub struct OpenedGrant {
     pub caller: Caller,
     pub version_id: Uuid,
     pub purpose: GrantPurpose,
+}
+
+/// What a preview tab token stands for: its opened grant and whether it has lapsed.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OpenedTab {
+    pub grant: OpenedGrant,
+    pub lapsed: bool,
 }
 
 /// Supplies per-server dependencies shared by Core Web API and content handlers.
@@ -97,4 +106,17 @@ pub trait WebApiState: Clone + Send + Sync + 'static {
         &'a self,
         token: &'a str,
     ) -> BoxFuture<'a, anyhow::Result<Option<OpenedGrant>>>;
+
+    /// Opens a grant for the tab page, letting a lapsed `tab` grant through with `lapsed: true`.
+    fn open_tab_grant<'a>(
+        &'a self,
+        token: &'a str,
+    ) -> BoxFuture<'a, anyhow::Result<Option<OpenedTab>>>;
+
+    /// Renews a `tab` grant with its tab key, reviving a lapsed grant after checking access.
+    fn renew_tab_grant<'a>(
+        &'a self,
+        token: &'a str,
+        tab_key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DateTime<Utc>>, PreviewError>>;
 }

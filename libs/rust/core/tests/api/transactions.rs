@@ -332,6 +332,7 @@ async fn run_write_finishes_when_handed_transaction_refuses_existing_task() {
                     headline: "Refused before task lock".to_owned().try_into().unwrap(),
                     body: None,
                     steps: None,
+                    result: None,
                 };
                 add_checkpoint(write, &fixture.agent, target(&task), content).await
             });
@@ -653,6 +654,7 @@ async fn checkpoint_records(
                     headline: "Checkpoint".to_owned().try_into().unwrap(),
                     body: None,
                     steps: None,
+                    result: None,
                 },
             )
             .await

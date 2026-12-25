@@ -345,7 +345,9 @@ impl SpaceAccessError {
         let (code, status, title, exit_code) = match self {
             Self::Caller(error) => return Some(error.problem()),
             Self::Tenant(crate::TenantError::Caller(error)) => return Some(error.problem()),
-            Self::AgentDeclined { .. } => (self.code(), 403, "Agent membership refused", 1),
+            Self::AgentDeclined { .. } | Self::AgentJoinWithdrawn { .. } => {
+                (self.code(), 403, "Agent membership refused", 1)
+            }
             Self::AgentDisconnected { .. } => (self.code(), 403, "Agent membership refused", 3),
             Self::AgentJoinWaiting { .. } => (self.code(), 403, "Agent membership refused", 5),
             Self::Archived { .. } => (self.code(), 409, "Space archived", 1),

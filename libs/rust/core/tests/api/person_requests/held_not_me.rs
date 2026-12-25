@@ -312,6 +312,7 @@ async fn checkpoint(state: &LibraryState, agent: &Caller, task_id: &str) -> anyh
         headline: "Still here".to_owned().try_into()?,
         body: None,
         steps: None,
+        result: None,
     };
     state
         .run_write(async |write| add_checkpoint(write, agent, target, checkpoint).await)
