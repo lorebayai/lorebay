@@ -1,7 +1,64 @@
+import { interfaceText } from "@lorebay/ui/eslint";
 import { defineConfig } from "eslint/config";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 import { restrictedImports, typescriptConfig } from "../../../eslint.base.js";
+
+// Screens not yet read from catalogs. Delete only an entry's line: the bare lines keep
+// parallel deletions from conflicting. The last one out takes the array along.
+const unconverted = [
+  "src/views/spaces/comments/**",
+  //
+  "src/views/spaces/tasks/**",
+  //
+  "src/next/pages/task*",
+  //
+  "src/views/spaces/goals/**",
+  //
+  "src/views/spaces/outlines/**",
+  //
+  "src/views/spaces/knowledge/**",
+  //
+  "src/views/spaces/requests/**",
+  //
+  "src/next/pages/{focused-request,knowledge}*",
+  //
+  "src/server/knowledge-review.ts",
+  //
+  "src/views/spaces/files/**",
+  //
+  "src/views/spaces/spaces/**",
+  //
+  "src/next/pages/{file,namespace,space}*",
+  //
+  "src/next/layouts/space*",
+  //
+  "src/views/account/**",
+  //
+  "src/next/pages/{auth-confirm,cli-code,consent,settings}*",
+  //
+  "src/next/auth/**",
+  //
+  "src/views/agents/{agent-view,agents-registry,connect-ai,disconnect,join-prompt,my-agents}/**",
+  //
+  "src/views/agents/{roster-page.tsx,joining/connector-view.tsx}",
+  //
+  "src/views/people/**",
+  //
+  "src/next/pages/{agent,audit,members,my-agents}*",
+  //
+  "src/views/catch-up/**",
+  //
+  "src/views/home/**",
+  //
+  "src/shell/**",
+  //
+  "src/next/pages/{connect-ai,feed,home,inbox,overview,use-setup-card}*",
+  //
+  "src/next/layouts/agent-panel.tsx",
+  //
+  "src/server/proxy.ts",
+];
 
 const serverReadMessage = "Views take plain props; pages read on the server.";
 const noNext = { regex: "^next(?:/|$)", message: serverReadMessage };
@@ -214,11 +271,6 @@ export default defineConfig([
           message: "Read configuration through src/server/config.ts.",
         },
       ],
-      "no-restricted-syntax": [
-        "error",
-        ...noWindowMessage,
-        ...noHandPlacedEmptySeal,
-      ],
     },
   },
   {
@@ -235,4 +287,8 @@ export default defineConfig([
     },
     rules: { "lorebay/views-gate-on-capabilities": "error" },
   },
+  ...interfaceText({
+    unconverted,
+    syntax: [...noWindowMessage, ...noHandPlacedEmptySeal],
+  }),
 ]);
