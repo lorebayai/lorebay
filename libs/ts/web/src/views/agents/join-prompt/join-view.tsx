@@ -66,8 +66,14 @@ import { CopyValue } from "./copy-value";
 import styles from "./join-view.module.css";
 
 export type JoinTarget = { id: string; name: string; prompt: string };
-/** The request a person pastes into Claude Code, offered until Lorebay hears from the plugin. */
-export type PluginOffer = { request: string; onDismiss: () => void };
+/** Which tool Lorebay suggests its plugin for. */
+export type PluginTool = "claude-code" | "codex";
+/** The request a person pastes into Claude Code or Codex, offered until Lorebay hears from the plugin. */
+export type PluginOffer = {
+  request: string;
+  tool?: PluginTool;
+  onDismiss: () => void;
+};
 type ChatTool = {
   id: string;
   label: string;
@@ -206,22 +212,26 @@ function SpacePicker({
 
 function PluginSuggestion({
   request,
+  tool = "claude-code",
   phone,
   offline,
   notNow,
   children,
 }: {
   request: string;
+  tool?: PluginTool;
   phone: boolean;
   offline: boolean;
   notNow: ReactNode;
   children?: ReactNode;
 }) {
+  const codex = tool === "codex";
+  const name = codex ? "Codex" : "Claude Code";
   return (
     <div className={styles.plugin}>
       <p>
-        <strong>Suggested: add the plugin.</strong> Claude Code hears what’s new
-        with every message and is reminded to keep your tasks up to date.
+        <strong>Suggested: add the plugin.</strong> {name} hears what’s new with
+        every message and is reminded to keep your tasks up to date.
       </p>
       <div className={styles.pluginActions} data-phone={phone || undefined}>
         <div className={styles.pluginCopy}>
@@ -237,10 +247,12 @@ function PluginSuggestion({
       </div>
       <p className={styles.hint}>
         It’s a small program on your computer that runs during your chats, with
-        each message and each tool Claude Code uses. It uses Lorebay’s sign-in.
-        Your chat isn’t sent to Lorebay. Your agent saves only what belongs to
-        your work, such as tasks, results and your own words for a decision.
-        Turn it off under /plugin, Installed.
+        each message and each tool {name} uses. It uses Lorebay’s sign-in. Your
+        chat isn’t sent to Lorebay. Your agent saves only what belongs to your
+        work, such as tasks, results and your own words for a decision.{" "}
+        {codex
+          ? "In your next chat Codex shows the plugin’s hooks for you to review; they run only if you trust them. Ask Codex to remove it to turn it off."
+          : "Turn it off under /plugin, Installed."}
       </p>
       {children}
     </div>
@@ -262,6 +274,7 @@ export function OfferedPlugin({
   return (
     <PluginSuggestion
       request={plugin.request}
+      tool={plugin.tool}
       phone={phone}
       offline={offline}
       notNow={
@@ -283,10 +296,12 @@ export function OfferedPlugin({
 /** The same suggestion behind the tool that hasn’t run the plugin yet. */
 export function PluginHint({
   request,
+  tool = "claude-code",
   phone,
   offline = false,
 }: {
   request: string;
+  tool?: PluginTool;
   phone: boolean;
   offline?: boolean;
 }) {
@@ -302,6 +317,7 @@ export function PluginHint({
       <PopoverContent aria-label="Suggested: add the plugin">
         <PluginSuggestion
           request={request}
+          tool={tool}
           phone={phone}
           offline={offline}
           notNow={

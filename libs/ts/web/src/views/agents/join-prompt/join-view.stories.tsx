@@ -83,6 +83,23 @@ export const PluginSuggestedAfterConnecting: Story = {
   name: "Plugin suggested after connecting",
 };
 
+export const CodexPluginSuggested: Story = {
+  ...story("plugin-codex-join"),
+  name: "Codex plugin suggested",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Copy the request" }),
+    ).toBeVisible();
+  },
+};
+
+export const CodexPluginSuggestedPhone: Story = {
+  ...story("plugin-codex-join", true),
+  name: "Codex plugin suggested on a phone",
+  play: CodexPluginSuggested.play,
+};
+
 export const PluginRequestCopyRefused: Story = {
   ...PluginSuggested,
   name: "Plugin request copy refused",

@@ -99,9 +99,12 @@ export function ConnectAi({
           tools,
           onChoose: choose,
           plugin:
-            state.pluginRequest && !pluginDismissed
+            state.pluginRequest &&
+            !pluginDismissed &&
+            (state.tool === "claude-code" || state.tool === "codex")
               ? {
                   request: state.pluginRequest,
+                  tool: state.tool,
                   onDismiss: () => {
                     setPluginDismissed(true);
                   },

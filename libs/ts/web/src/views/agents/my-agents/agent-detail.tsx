@@ -7,7 +7,11 @@ import {
 } from "@lorebay/ui/at-work-now";
 import { BarSeries } from "@lorebay/ui/bar-series";
 import { Button } from "@lorebay/ui/button";
-import { AgentPromptCopy, PluginHint } from "../join-prompt/join-view";
+import {
+  AgentPromptCopy,
+  PluginHint,
+  type PluginTool,
+} from "../join-prompt/join-view";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -186,6 +190,7 @@ export type AgentViewRecord = {
     detail: string;
     personalContext?: boolean;
     pluginRequest?: string;
+    pluginTool?: PluginTool;
     unverified?: boolean;
     strength?: string;
     shared?: {
@@ -611,6 +616,7 @@ function AgentRecordCards({
                         <span className={styles.signInPlugin}>
                           <PluginHint
                             request={tool.pluginRequest}
+                            tool={tool.pluginTool}
                             phone={phone}
                           />
                         </span>

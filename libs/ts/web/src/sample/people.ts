@@ -58,6 +58,9 @@ export const agentServer = provider;
 /** What the server words for a person to paste into Claude Code. */
 export const pluginRequest =
   "Please add Lorebay's plugin to Claude Code. First tell me what it runs, and wait for my yes. Then run: `claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#main`. If that is refused, tell me and don't try another way.";
+/** What the server words for a person to paste into Codex. */
+export const codexPluginRequest =
+  "Please add Lorebay's plugin to Codex. First tell me what it runs, and wait for my yes. Then run: `codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref main && codex plugin add lorebay@lorebay`. If that is refused, tell me and don't try another way.";
 const addressFor = () => agentsHref;
 const codes = { crew: "crew-48q", research: "research-92m", ops: "ops-13r" };
 export function joinTargets(name?: string) {
