@@ -1,7 +1,8 @@
 "use client";
 
+import { browserTimeZone, isTimeZone } from "@lorebay/ui/format";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type {
   DownloadRefusal,
@@ -21,16 +22,69 @@ import { updateProfileAction } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
 
-function supportedTimeZones(current: string): readonly string[] {
-  const zones = [current, "UTC"];
+const dismissedZonePrefix = "lorebay:dismissed-time-zone-offer:";
+const dismissedZoneListeners = new Set<() => void>();
+
+function emptySubscribe() {
+  return () => {};
+}
+
+function getDeviceTimeZone(): string {
+  const zone = browserTimeZone();
+  return isTimeZone(zone) ? zone : "";
+}
+
+function dismissedZoneKey(viewerId: string): string {
+  return `${dismissedZonePrefix}${encodeURIComponent(viewerId)}`;
+}
+
+function subscribeDismissedZone(listener: () => void) {
+  dismissedZoneListeners.add(listener);
+  const onStorage = (event: StorageEvent) => {
+    if (
+      event.key === null ||
+      event.key.startsWith(dismissedZonePrefix)
+    ) {
+      listener();
+    }
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    dismissedZoneListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function readDismissedZone(viewerId: string): string | null {
+  try {
+    return window.localStorage.getItem(dismissedZoneKey(viewerId));
+  } catch {
+    return null;
+  }
+}
+
+function writeDismissedZone(viewerId: string, zone: string) {
+  try {
+    window.localStorage.setItem(dismissedZoneKey(viewerId), zone);
+  } catch {
+    // Ignore storage failures so dismissing still hides the offer for this view.
+  }
+  for (const listener of dismissedZoneListeners) listener();
+}
+
+function supportedTimeZones(
+  current: string,
+  device: string,
+): readonly string[] {
+  const zones = [current, device, "UTC"];
   try {
     for (const zone of Intl.supportedValuesOf("timeZone")) {
       zones.push(zone);
     }
   } catch {
-    // Hosts without full ICU still keep the current zone and UTC.
+    // Hosts without full ICU still keep the current zone, device zone and UTC.
   }
-  return [...new Set(zones)];
+  return [...new Set(zones.filter(Boolean))];
 }
 
 function savedMessage(field: ProfileField): string {
@@ -77,16 +131,39 @@ export function SettingsProfileClient({
   }
   const [panel, setPanel] = useState<ProfilePanel | null>(null);
   const [save, setSave] = useState<ProfileSave>();
+  const [dismissedOverride, setDismissedOverride] = useState<{
+    viewerId: string;
+    zone: string;
+  } | null>(null);
   const pendingRetry = useRef<{ signature: string; key: string } | null>(null);
   const submittingRef = useRef(false);
+
+  const deviceZone = useSyncExternalStore(
+    emptySubscribe,
+    getDeviceTimeZone,
+    () => "",
+  );
+  const storedDismissedZone = useSyncExternalStore(
+    subscribeDismissedZone,
+    () => readDismissedZone(viewerId),
+    () => null,
+  );
+  const dismissedZone =
+    dismissedOverride?.viewerId === viewerId
+      ? dismissedOverride.zone
+      : storedDismissedZone;
+  const deviceZoneOffer =
+    deviceZone && deviceZone !== account.zone && deviceZone !== dismissedZone
+      ? deviceZone
+      : undefined;
 
   const editableFields = useMemo<readonly ProfileField[]>(
     () => (usernameChange ? ["name", "username", "zone"] : ["name", "zone"]),
     [usernameChange],
   );
   const timeZones = useMemo(
-    () => supportedTimeZones(account.zone),
-    [account.zone],
+    () => supportedTimeZones(account.zone, deviceZone),
+    [account.zone, deviceZone],
   );
 
   return (
@@ -217,7 +294,11 @@ export function SettingsProfileClient({
             panel={panel}
             onPanelChange={handlePanelChange}
             timeZones={timeZones}
-            onDismissZoneOffer={() => {}}
+            deviceZoneOffer={deviceZoneOffer}
+            onDismissZoneOffer={(zone) => {
+              setDismissedOverride({ viewerId, zone });
+              writeDismissedZone(viewerId, zone);
+            }}
             onSaveField={(field, value) => {
               if (!offline) handleSaveField(field, value);
               else

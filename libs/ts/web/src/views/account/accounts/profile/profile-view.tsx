@@ -45,6 +45,7 @@ import {
 import { ProfileDeleteDialog } from "./profile-delete-dialog";
 import { ProfileEditor } from "./profile-editor";
 import { ProfilePhotoEditor } from "./profile-photo-editor";
+import { formatTimeZone } from "./time-zones";
 import styles from "./profile-view.module.css";
 
 export type { ProfileViewProps } from "./model";
@@ -455,7 +456,7 @@ function ProfileContent({
                     ) : field === "email" ? (
                       <Address value={email} />
                     ) : (
-                      account.zone
+                      formatTimeZone(account.zone)
                     )
                   }
                   hint={
@@ -478,7 +479,7 @@ function ProfileContent({
                 {field === "zone" && offer && (
                   <div className={styles.zoneOffer}>
                     <Notice tone="info" title="Update your time zone?">
-                      <p>Your device uses {offer}.</p>
+                      <p>Your device uses {formatTimeZone(offer)}.</p>
                       {!compact && zoneActions}
                     </Notice>
                     {compact && zoneActions}

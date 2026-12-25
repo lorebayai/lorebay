@@ -97,6 +97,24 @@
   gap: var(--space-2xs);
 }
 
+.zoneTrigger[data-variant="field"] {
+  max-inline-size: 100%;
+}
+
+.zoneValue {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zoneOffset {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 .fieldError {
   color: var(--color-danger);
   font: var(--type-body-sm);
