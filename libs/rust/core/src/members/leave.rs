@@ -6,7 +6,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::rules::{
-    READ_ROLES, Remover, apply_member_removal, check_role, lock_member_person,
+    READ_ROLES, RemovalPreviewPlan, Remover, apply_member_removal, check_role, lock_member_person,
     removal_preview_with_targets,
 };
 use super::{SpaceMemberError, parse_role};
@@ -25,7 +25,7 @@ use crate::{
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct LeaveRecipients {
-    #[builder(default)]
+    #[builder(default = BTreeMap::new())]
     pub goals: BTreeMap<String, String>,
     #[builder(default = None)]
     pub requests: Option<String>,
@@ -50,6 +50,18 @@ pub async fn resolve_leave_space(
             CallTarget::Space(space),
             async |handle| {
                 let (found, _) = tenant_space(handle.transaction(), caller, space).await?;
+                let row = MemberRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .any_by_space_and_account(&found.id.to_string(), caller.person_id())
+                    .await?;
+                let visible = row.is_some_and(|member| {
+                    member.state == "active"
+                        || (member.state == "removed" && member.removed_cause.is_none())
+                });
+                if !visible {
+                    return Err(SpaceAccessError::NotFound.into());
+                }
                 Ok(found.id.to_string())
             },
         )
@@ -91,8 +103,12 @@ pub async fn leave_space_in(
             caller,
             &target,
             (account.name, space_name),
-            (AgentMembershipEffect::Remove, resolved.requests),
-            (None, &resolved.goals),
+            RemovalPreviewPlan {
+                membership: AgentMembershipEffect::Remove,
+                request_target: resolved.requests,
+                goal_default: None,
+                goal_targets: &resolved.goals,
+            },
         )
         .await?;
         return Err(SpaceMemberError::ConfirmLeavePreview(Box::new(preview)));

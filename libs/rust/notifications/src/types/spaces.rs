@@ -136,21 +136,7 @@ impl TypeHandler for SpaceNotice {
                     Action::button(context.home_link()),
                 ))
             }
-            Self::GoalsReceived => {
-                let person = context
-                    .name(fields.uuid(PERSON_ID))
-                    .unwrap_or("A former member");
-                let goal = fields.text(GOAL_KEY)?;
-                let sentence = if fields.text(CAUSE) == Some("member_left") {
-                    format!("{person} left {space}: {goal} passed to you")
-                } else {
-                    format!("{person} became a Viewer of {space}: {goal} passed to you")
-                };
-                Some(RenderedText::sentence(
-                    sentence,
-                    Action::button(context.space_page(space_id, "", format!("Open {space}"))),
-                ))
-            }
+            Self::GoalsReceived => render_goals_received(fields, context, (space_id, space)),
             Self::Changed if fields.0.get(ROLE).is_some_and(|role| !role.is_null()) => {
                 if fields.text(ROLE) != Some("viewer") {
                     return None;
@@ -178,6 +164,26 @@ impl TypeHandler for SpaceNotice {
 
 /// An ID and its current display name.
 pub(crate) type Named<'a> = (Uuid, &'a str);
+
+fn render_goals_received(
+    fields: &Fields,
+    context: &RenderContext,
+    (space_id, space): (Uuid, &str),
+) -> Option<RenderedText> {
+    let person = context
+        .name(fields.uuid(PERSON_ID))
+        .unwrap_or("A former member");
+    let goal = fields.text(GOAL_KEY)?;
+    let sentence = if fields.text(CAUSE) == Some("member_left") {
+        format!("{person} left {space}: {goal} passed to you")
+    } else {
+        format!("{person} became a Viewer of {space}: {goal} passed to you")
+    };
+    Some(RenderedText::sentence(
+        sentence,
+        Action::button(context.space_page(space_id, "", format!("Open {space}"))),
+    ))
+}
 
 /// The space a row names and, where the row has one, the person who acted.
 pub(crate) fn addition<'a>(

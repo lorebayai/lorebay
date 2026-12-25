@@ -2,9 +2,51 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{assert_problem, list_page, login, namespace_space_path, request};
-use crate::idempotency::replay;
+use crate::idempotency::{replay, send};
 
-use super::helpers::{add, setup_with_space};
+use super::helpers::{add, setup_private, setup_with_space};
+
+#[tokio::test]
+async fn private_space_leave_with_reused_key_returns_not_found() {
+    let (server, owner) = setup_private().await;
+    let other = crate::helpers::create_space(&server, &owner, "Open").await;
+    let other_id = other["id"].as_str().unwrap();
+    let bob = login(&server, "bob").await;
+    let add_path = format!("{}/members", namespace_space_path(other_id));
+    let added = request(
+        &server,
+        &owner,
+        Method::POST,
+        &add_path,
+        json!({"person":"bob","role":"contributor"}),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let (_, reused_key) = replay(
+        &server,
+        &bob,
+        (
+            Method::POST,
+            &format!("{}/leave", namespace_space_path(other_id)),
+        ),
+        (json!({"confirm":true}), None),
+        StatusCode::OK,
+    )
+    .await;
+    let probe = send(
+        &server,
+        &bob,
+        (
+            Method::POST,
+            &format!("{}/leave", namespace_space_path("team")),
+            &reused_key,
+        ),
+        json!({"confirm":false}),
+    )
+    .await;
+    assert_problem(probe, StatusCode::NOT_FOUND, "not_found.generic").await;
+    server.stop().await;
+}
 
 #[tokio::test]
 async fn leave_route_previews_confirms_replays_and_hides_missing_space() {

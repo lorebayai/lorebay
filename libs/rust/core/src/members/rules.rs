@@ -2248,6 +2248,13 @@ pub(super) async fn lock_member_person(
     }
 }
 
+pub(super) struct RemovalPreviewPlan<'a> {
+    pub(super) membership: AgentMembershipEffect,
+    pub(super) request_target: Option<Uuid>,
+    pub(super) goal_default: Option<Uuid>,
+    pub(super) goal_targets: &'a BTreeMap<Uuid, Uuid>,
+}
+
 pub(crate) async fn removal_preview(
     write: &Write<'_>,
     caller: &Caller,
@@ -2255,13 +2262,18 @@ pub(crate) async fn removal_preview(
     names: (String, String),
     (membership, removing_lead): (AgentMembershipEffect, Option<Uuid>),
 ) -> Result<MemberRemovalPreview, SpaceMemberError> {
+    let empty_goals = BTreeMap::new();
     removal_preview_with_targets(
         write,
         caller,
         target,
         names,
-        (membership, removing_lead),
-        (removing_lead, &BTreeMap::new()),
+        RemovalPreviewPlan {
+            membership,
+            request_target: removing_lead,
+            goal_default: removing_lead,
+            goal_targets: &empty_goals,
+        },
     )
     .await
 }
@@ -2271,8 +2283,7 @@ pub(super) async fn removal_preview_with_targets(
     caller: &Caller,
     target: &member::Model,
     names: (String, String),
-    (membership, request_target): (AgentMembershipEffect, Option<Uuid>),
-    (goal_default, goal_targets): (Option<Uuid>, &BTreeMap<Uuid, Uuid>),
+    plan: RemovalPreviewPlan<'_>,
 ) -> Result<MemberRemovalPreview, SpaceMemberError> {
     // Goals come before agents' work, so a list takes its locks in the write's order.
     let (tenant, space) = (&caller.tenant_id, target.space_id);
@@ -2280,7 +2291,7 @@ pub(super) async fn removal_preview_with_targets(
         write,
         tenant,
         space,
-        (target.account_id, goal_default, goal_targets),
+        (target.account_id, plan.goal_default, plan.goal_targets),
         PlannedRoster::Departs,
     )
     .await?;
@@ -2289,7 +2300,7 @@ pub(super) async fn removal_preview_with_targets(
         write,
         &caller.tenant_id,
         &target.account_id.to_string(),
-        (target.space_id, membership),
+        (target.space_id, plan.membership),
         now,
     )
     .await
@@ -2298,10 +2309,10 @@ pub(super) async fn removal_preview_with_targets(
         (write, now),
         &caller.tenant_id,
         target.space_id,
-        (target.account_id, request_target),
+        (target.account_id, plan.request_target),
         (
             &withdrawn,
-            match membership {
+            match plan.membership {
                 AgentMembershipEffect::Keep => PlannedRoster::Lowered {
                     to: SpaceRole::Viewer,
                     new_owners: &[],
