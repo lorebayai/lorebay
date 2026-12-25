@@ -225,7 +225,7 @@ impl<C: ConnectionTrait> GoalPlanRepository<'_, C> {
         &self,
         goal_id: Uuid,
         pairs: &[(Uuid, Uuid)],
-    ) -> Result<HashMap<(Uuid, Uuid), i64>, DbErr> {
+    ) -> Result<HashMap<(Uuid, Uuid), space_task::Model>, DbErr> {
         if pairs.is_empty() {
             return Ok(HashMap::new());
         }
@@ -261,16 +261,16 @@ impl<C: ConnectionTrait> GoalPlanRepository<'_, C> {
         let worked = self
             .worked_task_agents(&tasks, &task_ids, &agent_ids)
             .await?;
-        let numbers: HashMap<Uuid, i64> = tasks.into_iter().map(|t| (t.id, t.number)).collect();
-        let mut by_pair: HashMap<(Uuid, Uuid), i64> = HashMap::new();
+        let tasks: HashMap<Uuid, _> = tasks.into_iter().map(|task| (task.id, task)).collect();
+        let mut by_pair = HashMap::new();
         for &(agent_id, check_id) in pairs {
             let lowest = serving
                 .iter()
                 .filter(|&&(c, t)| c == check_id && worked.contains(&(t, agent_id)))
-                .filter_map(|&(_, t)| numbers.get(&t).copied())
-                .min();
-            if let Some(number) = lowest {
-                by_pair.insert((agent_id, check_id), number);
+                .filter_map(|&(_, t)| tasks.get(&t))
+                .min_by_key(|task| task.number);
+            if let Some(task) = lowest {
+                by_pair.insert((agent_id, check_id), task.clone());
             }
         }
         Ok(by_pair)

@@ -22,6 +22,7 @@ use super::{GoalAgent, GoalError, GoalVerdict, NewFinding, NewGoalReading, Recor
 use crate::domain::agent_file_links::LinkAddress;
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
+use crate::domain::live::readable_live_tasks;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::{AuthorizedSpace, READ_ROLES, check_space};
 use crate::domain::stored::{require_stored_id, stored_id};
@@ -924,17 +925,33 @@ async fn load_claim_context(
         Some(caller),
     )
     .await?;
-    let served_tasks = GoalPlanRepository::builder()
-        .connection(tx)
-        .build()
-        .claim_serving_tasks(goal.id, &joined_pairs)
-        .await?;
+    let served_tasks = named_serving_tasks((tx, state, caller), goal.id, &joined_pairs).await?;
     Ok(ClaimContext {
         verifiers,
         pursuits,
         agents,
         served_tasks,
     })
+}
+
+/// The task numbers that claim reasons may name; a task the caller can't read is never named.
+async fn named_serving_tasks(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    goal_id: Uuid,
+    pairs: &[(Uuid, Uuid)],
+) -> Result<HashMap<(Uuid, Uuid), i64>, GoalError> {
+    let serving = GoalPlanRepository::builder()
+        .connection(tx)
+        .build()
+        .claim_serving_tasks(goal_id, pairs)
+        .await?;
+    let tasks: Vec<_> = serving.values().cloned().collect();
+    let readable = readable_live_tasks(state, tx, Some(caller), &tasks).await?;
+    Ok(serving
+        .into_iter()
+        .filter(|(_, task)| readable.contains(&task.id))
+        .map(|(pair, task)| (pair, task.number))
+        .collect())
 }
 
 fn pass_claim_pairs(

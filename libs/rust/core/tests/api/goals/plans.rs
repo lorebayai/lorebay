@@ -2,13 +2,13 @@ use std::sync::Arc;
 
 use lorebay_core::{
     AcceptTaskInput, ActorChannel, Caller, CancelTaskInput, CreatedTask, GoalError, GoalPlan,
-    GoalVerdict, LibraryState, NewFinding, NewPlanItem, NewPlanMilestone, NewPlanRevision,
-    NewRound, NewRoundUsed, NewTask, RecordedPlanRevision, RelaySignIn, RelayVendor,
-    ReturnTaskInput, ReviewerRef, SpaceRole, TaskCancelReason, TaskEnding, TaskFinishInput,
-    TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput, TaskState, TaskTarget, accept_task,
-    add_round, cancel_task, change_lapsed_claims, claim_task, create_task, finish_task,
-    list_arrivals, plan_task, read_plan_revision, read_task, remove_agent, return_task,
-    revise_plan,
+    GoalPlanTaskRef, GoalVerdict, LibraryState, NewFinding, NewPlanItem, NewPlanMilestone,
+    NewPlanRevision, NewRound, NewRoundUsed, NewTask, RecordedPlanRevision, RelaySignIn,
+    RelayVendor, ReturnTaskInput, ReviewerRef, SpaceRole, TaskCancelReason, TaskEnding,
+    TaskFinishInput, TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput, TaskState,
+    TaskTarget, accept_task, add_round, cancel_task, change_lapsed_claims, claim_task, create_task,
+    finish_task, list_arrivals, plan_task, read_plan_revision, read_task, remove_agent,
+    return_task, revise_plan,
 };
 use uuid::Uuid;
 
@@ -724,6 +724,61 @@ async fn list_arrivals_hides_plan_result_of_task_its_caller_cannot_read() {
 }
 
 #[tokio::test]
+async fn list_arrivals_hides_left_out_task_its_reader_cannot_read() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Launch email sent")]).await;
+        let harbor = f.agent_named(&t.dana, "Harbor").await;
+        let mut seen = None;
+        arrivals_on(&t.state, &harbor, &mut seen).await;
+        let rev = seed_single_item_plan(&t, "Draft", "Draft copy.").await;
+        claim(&t.state, &harbor, &rev.created[0].key).await;
+        let mut drop_all = rev_with_items(Vec::new());
+        drop_all.base = 1;
+        revise(&t.state, &t.quill, "G-1", drop_all).await.unwrap();
+        let state = hiding(f, &rev.created[0].task_id);
+        let heard = arrivals_on(&state, &harbor, &mut seen.clone()).await;
+        assert!(heard.iter().all(|(k, _)| k != "not_in_plan"), "{heard:?}");
+        let heard = arrivals_on(&t.state, &harbor, &mut seen).await;
+        assert!(heard.iter().any(|(k, _)| k == "not_in_plan"), "{heard:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn list_arrivals_hides_pursuer_verdicts_of_task_its_reader_cannot_read() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Launch email sent")]).await;
+        let harbor = f.agent_named(&t.dana, "Harbor").await;
+        let items = vec![
+            new_item("Part A", "B.", None, vec![]),
+            new_item("Part B", "B.", None, vec![]),
+        ];
+        let rev = revise(&t.state, &t.quill, "G-1", rev_with_items(items))
+            .await
+            .unwrap();
+        for task in &rev.created {
+            claim(&t.state, &harbor, &task.key).await;
+            let reviewer = Some(t.ana.person_id());
+            finish_done(&t.state, &harbor, &task.key, "Done", reviewer).await;
+        }
+        let mut seen = None;
+        arrivals_on(&t.state, &t.quill, &mut seen).await;
+        let keys = (rev.created[0].key.as_str(), rev.created[1].key.as_str());
+        accept_and_relay_return(&t, &t.state, &t.ana, keys).await;
+        for (task, kind) in rev.created.iter().zip(["acceptance", "return"]) {
+            let state = hiding(f, &task.task_id);
+            let heard = arrivals_on(&state, &t.quill, &mut seen.clone()).await;
+            assert!(heard.iter().all(|(k, _)| k != kind), "{heard:?}");
+            let heard = arrivals_on(&t.state, &t.quill, &mut seen.clone()).await;
+            assert!(heard.iter().any(|(k, _)| k == kind), "{heard:?}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn revise_plan_refuses_invalid_inputs_by_field() {
     databases(async |f| {
         let t = team(f).await;
@@ -1059,6 +1114,7 @@ async fn serving_rule_makes_verifier_who_worked_serving_task_a_claim() {
         work_done(&t.state, &scout, &rev1.created[0].key, "Built C1").await;
         work_done(&t.state, &scout, &rev1.created[1].key, "Checked C2").await;
         assert_serving_claim_vs_independent(&t, &scout, &rev1.created[0].key).await;
+        assert_serving_claim_hides_task(f, &scout, &rev1.created[0]).await;
     })
     .await;
 }
@@ -1094,6 +1150,21 @@ async fn assert_serving_claim_vs_independent(t: &Team, scout: &Caller, serving_k
         .await
         .unwrap();
     assert!(f2.finding.independent);
+}
+
+async fn assert_serving_claim_hides_task(f: &Fixture, scout: &Caller, serving: &GoalPlanTaskRef) {
+    let pass = NewFinding {
+        verdict: Some(GoalVerdict::Pass),
+        evidence: Some(EVIDENCE.into()),
+        wording_version: Some(1),
+        ..Default::default()
+    };
+    let finding = hiding(f, &serving.task_id)
+        .run_write(async |w| lorebay_core::add_finding(w, scout, at("G-1"), "C-1", pass).await)
+        .await
+        .unwrap();
+    assert!(!finding.finding.independent);
+    assert!(!finding.say.contains(&serving.key), "{}", finding.say);
 }
 
 async fn seed_single_item_plan(t: &Team, name: &str, brief: &str) -> RecordedPlanRevision {
@@ -1271,7 +1342,11 @@ async fn accept_and_relay_return(
         .version(1)
         .reason(TaskReason::try_from("Add figures".to_owned()).unwrap())
         .review_revision(0)
-        .quote(Some("Add the missing figures before shipping.".to_owned()))
+        .quote(
+            relayer
+                .is_agent()
+                .then(|| "Add the missing figures before shipping.".to_owned()),
+        )
         .build();
     relay_state
         .run_write(async |w| return_task(w, relayer, task_at(ret_key), ret.clone()).await)

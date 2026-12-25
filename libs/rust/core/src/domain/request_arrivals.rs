@@ -586,7 +586,7 @@ struct LoadedLookups {
     expired_picks: HashSet<Uuid>,
     pending_approvals: HashSet<Uuid>,
     projected_requests: HashMap<Uuid, PersonRequestListItem>,
-    /// The blocked tasks and blockers of `upstream_canceled` rows that the reader can read.
+    /// The tasks that rows name and the reader can read.
     readable_links: HashSet<Uuid>,
 }
 
@@ -788,7 +788,17 @@ async fn readable_links(
 ) -> Result<HashSet<Uuid>, PersonRequestError> {
     let linked: Vec<_> = rows
         .iter()
-        .filter(|row| matches!(row.kind.as_str(), "plan_result" | "upstream_canceled"))
+        .filter(|row| {
+            matches!(
+                row.kind.as_str(),
+                "acceptance"
+                    | "cancellation"
+                    | "not_in_plan"
+                    | "plan_result"
+                    | "return"
+                    | "upstream_canceled"
+            )
+        })
         .flat_map(|row| [row.task_id, row.source_id])
         .flatten()
         .filter_map(|id| tasks.get(&id).cloned())
@@ -1505,15 +1515,10 @@ fn row_reaches_caller(
     match row.kind.as_str() {
         "handoff" => handoff_reaches_caller(lookups, row),
         "answer" | "withdrawal" => answer_reaches_caller(lookups, row),
-        "cancellation" | "acceptance" => row
-            .task_id
-            .is_some_and(|id| lookups.tasks.contains_key(&id)),
-        "plan_result" => row
-            .task_id
-            .is_some_and(|id| lookups.readable_links.contains(&id)),
+        "cancellation" | "acceptance" => task_reaches_agent(lookups, row),
+        "plan_result" => reads_task(lookups, row.task_id),
         "not_in_plan" => {
-            row.task_id
-                .is_some_and(|id| lookups.tasks.contains_key(&id))
+            reads_task(lookups, row.task_id)
                 && row
                     .source_id
                     .and_then(|id| lookups.plans.get(&id))
@@ -1526,11 +1531,28 @@ fn row_reaches_caller(
             (&lookups.pursuits, &lookups.flips, &lookups.plans),
         )
         .is_some_and(|id| lookups.goals.contains_key(&id)),
-        "return" | "decline" => row
-            .source_id
-            .is_some_and(|id| lookups.verdicts.contains_key(&id)),
+        "return" => stands(lookups, row) && task_reaches_agent(lookups, row),
+        "decline" => stands(lookups, row),
         _ => false,
     }
+}
+
+fn stands(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
+    row.source_id
+        .is_some_and(|id| lookups.verdicts.contains_key(&id))
+}
+
+fn reads_task(lookups: &LoadedLookups, id: Option<Uuid>) -> bool {
+    id.is_some_and(|id| lookups.readable_links.contains(&id))
+}
+
+/// The task's own agent is told of it; another, such as a goal's pursuer, only if it can read it.
+fn task_reaches_agent(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
+    let own = row
+        .task_id
+        .and_then(|id| lookups.tasks.get(&id))
+        .is_some_and(|task| task.agent_id == row.agent_id);
+    own || reads_task(lookups, row.task_id)
 }
 
 async fn load_plan_result_headlines(
@@ -1556,12 +1578,11 @@ async fn load_plan_result_headlines(
 }
 
 fn upstream_canceled_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
-    let readable = |id: Option<Uuid>| id.is_some_and(|id| lookups.readable_links.contains(&id));
     let open = row
         .source_id
         .and_then(|id| lookups.tasks.get(&id))
         .is_some_and(|task| matches!(task.state.as_str(), "planned" | "working" | "waiting"));
-    readable(row.task_id) && readable(row.source_id) && open
+    reads_task(lookups, row.task_id) && reads_task(lookups, row.source_id) && open
 }
 
 fn space_reaches_non_request(
