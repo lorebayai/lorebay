@@ -510,7 +510,7 @@ fn agent_output(body: Value) -> Outcome {
         Field::SingleLine("State", body["state"].as_str().unwrap_or_default().into()),
         Field::SingleLine("Status", status_words(&body)),
     ];
-    if let Some(task) = body.get("status_task") {
+    if let Some(task) = body.get("status_task").filter(|value| value.is_object()) {
         let key = task["key"].as_str().unwrap_or_default();
         let space = task["space"]["name"].as_str().unwrap_or_default();
         fields.push(Field::SingleLine("Task", format!("{key} in {space}")));
