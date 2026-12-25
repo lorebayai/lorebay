@@ -53,7 +53,10 @@ export function standingVerdict(
 ): TaskVerdictResponse | undefined {
   if (!review || review === "unreviewed" || version <= 0) return undefined;
   return verdicts
-    .filter((item) => item.version === version && item.verdict === review)
+    .filter(
+      (item) =>
+        item.version === version && item.verdict === review && !item.voided_by,
+    )
     .reduce<TaskVerdictResponse | undefined>(
       (best, next) => (!best || next.sequence > best.sequence ? next : best),
       undefined,
@@ -155,8 +158,13 @@ export function mergeEarlierVerdicts(
       who: item.by.name,
       version: item.version,
       when: day(item.at, clock),
+      at: item.at,
       words: item.words,
       channel: item.channel,
+      relayQuote: item.relay?.quote ?? undefined,
+      relayBy: item.relay?.sponsor.name,
+      relayAttribution: item.relay?.attribution ?? undefined,
+      voidedBy: item.voided_by ?? undefined,
       reason: item.reason ?? undefined,
       tag: item.tag ? RETURN_TAG_LABELS[item.tag] : undefined,
       declineReason: item.decline_reason
@@ -180,7 +188,11 @@ export interface CompletedReviewProjection {
     | "face"
     | "why"
     | "statusBy"
+    | "standingVerdictId"
     | "verdictChannel"
+    | "verdictRelayQuote"
+    | "verdictRelayBy"
+    | "verdictRelayAttribution"
     | "verdictWords"
     | "noReviewerReason"
   >;
@@ -316,7 +328,11 @@ export function projectCompletedReview(
           ? `${standing.words} · ${day(standing.at, clock)}`
           : (reviewWords ?? `Accepted on ${on}`),
         statusBy: standing?.by.name,
+        standingVerdictId: standing?.id,
         verdictChannel: standing?.channel,
+        verdictRelayQuote: standing?.relay?.quote ?? undefined,
+        verdictRelayBy: standing?.relay?.sponsor.name,
+        verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
         verdictWords: Boolean(standing),
       },
     };
@@ -354,7 +370,11 @@ export function projectCompletedReview(
               .join(" · ")
           : [tagLabel, reviewWords, when].filter(Boolean).join(" · "),
         statusBy: standing?.by.name,
+        standingVerdictId: standing?.id,
         verdictChannel: standing?.channel,
+        verdictRelayQuote: standing?.relay?.quote ?? undefined,
+        verdictRelayBy: standing?.relay?.sponsor.name,
+        verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
         verdictWords: Boolean(standing),
       },
     };
@@ -383,7 +403,11 @@ export function projectCompletedReview(
           : (reviewWords ??
             [declineLabel, `Declined on ${on}`].filter(Boolean).join(" · ")),
         statusBy: standing?.by.name,
+        standingVerdictId: standing?.id,
         verdictChannel: standing?.channel,
+        verdictRelayQuote: standing?.relay?.quote ?? undefined,
+        verdictRelayBy: standing?.relay?.sponsor.name,
+        verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
         verdictWords: Boolean(standing),
       },
     };

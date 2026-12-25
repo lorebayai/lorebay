@@ -537,10 +537,22 @@ export function History({
     link &&
     `Start a follow-up from chapter ${String(chapter.number)} of ${view.scene.key} · ${view.scene.title}: ${link}`;
   const { voidedVerdict } = view;
-  const showVoided =
-    voidedVerdict &&
-    chapter ===
-      chapters.findLast(({ version }) => version === voidedVerdict.version);
+  const voidedEntries = [
+    ...(voidedVerdict ? [voidedVerdict] : []),
+    ...view.earlierVerdicts.filter(
+      (entry) =>
+        entry.voidedBy && (!voidedVerdict || entry.id !== voidedVerdict.id),
+    ),
+  ];
+  const shownVoided = voidedEntries.filter((entry) => {
+    if (!entry.at) return false;
+    const verdictTime = Date.parse(entry.at);
+    if (!Number.isFinite(verdictTime)) return false;
+    const nextChapter = chapters.find(
+      ({ dateTime }) => Date.parse(dateTime) > verdictTime,
+    );
+    return nextChapter !== undefined && chapter === nextChapter;
+  });
   function close() {
     const surrounding = region.current?.closest(
       "[data-task-view], [data-task-panel], main",
@@ -624,7 +636,12 @@ export function History({
       {chapters.some(({ records }) => records?.length) && (
         <Snapshot view={view} chapters={chapters} chapter={chapter} />
       )}
-      {showVoided && <PriorVerdict record={voidedVerdict} />}
+      {shownVoided.map((entry) => (
+        <PriorVerdict
+          key={entry.id ?? `${String(entry.version)}:${entry.when}`}
+          record={entry}
+        />
+      ))}
       {view.canAct && followUpPrompt && (
         <>
           <CopyButton

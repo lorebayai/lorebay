@@ -4,7 +4,11 @@ import { vendor } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 import { fileStateSchema } from "./files";
 import type { RequestWriteResult } from "./inbox-decisions";
-import { getPersonRequest, type PersonRequestDetail } from "./requests";
+import {
+  getPersonRequest,
+  requestRelay,
+  type PersonRequestDetail,
+} from "./requests";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
 
@@ -87,6 +91,11 @@ export const taskVerdict = z.object({
   tag: z.enum(taskReturnTags).nullable(),
   decline_reason: z.enum(taskDeclineReasons).nullable(),
   decline_of: parentTask.nullable(),
+  relay: requestRelay.nullable().optional(),
+  voided_by: z
+    .object({ id: z.string(), name: z.string() })
+    .nullable()
+    .optional(),
 });
 
 export type TaskVerdictResponse = z.output<typeof taskVerdict>;

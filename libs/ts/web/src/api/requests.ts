@@ -197,6 +197,24 @@ export function requiresInboxHandoff(decision: InboxDecision) {
   return decision.requires_step_up || decision.channel_limit === "step_up_page";
 }
 
+export const requestRelay = z.object({
+  agent: named,
+  sponsor: named,
+  vendor: z.object({
+    code: z.string().optional(),
+    name: z.string(),
+    strength: z.enum(["verified", "declared", "self_described"]),
+  }),
+  sign_in: z.object({
+    id,
+    tool: z.object({ name: z.string(), version: z.string().nullable() }),
+  }),
+  quote: z.string().nullable(),
+  mapped_option: option.nullable(),
+  attribution: z.string().nullable(),
+});
+export type RequestRelay = z.output<typeof requestRelay>;
+
 const resolution = z.object({
   by: named.nullable(),
   resolved_at: time,
@@ -205,24 +223,7 @@ const resolution = z.object({
   outcome: z.string(),
   version: positive,
   bound: z.record(z.string(), z.unknown()),
-  relay: z
-    .object({
-      agent: named,
-      sponsor: named,
-      vendor: z.object({
-        code: z.string().optional(),
-        name: z.string(),
-        strength: z.enum(["verified", "declared", "self_described"]),
-      }),
-      sign_in: z.object({
-        id,
-        tool: z.object({ name: z.string(), version: z.string().nullable() }),
-      }),
-      quote: z.string().nullable(),
-      mapped_option: option.nullable(),
-      attribution: z.string().nullable(),
-    })
-    .nullable(),
+  relay: requestRelay.nullable(),
   not_me: notMe.nullable(),
 });
 const previewOnly = notMe.refine(
@@ -501,8 +502,8 @@ const requestDetailResolution = z.object({
   outcome: z.string(),
   version: positive,
   bound: z.record(z.string(), z.unknown()),
-  relay: z.unknown().nullable(),
-  not_me: z.unknown().nullable(),
+  relay: requestRelay.nullable(),
+  not_me: notMe.nullable(),
 });
 
 const stepUpOpener = z.discriminatedUnion("kind", [

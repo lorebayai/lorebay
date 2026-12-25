@@ -846,6 +846,22 @@ function TaskState({
         why: "Waiting for review",
         statusBy: undefined,
         verdictChannel: undefined,
+        ask: showing.ask ?? {
+          taskId: showing.id,
+          spaceId: showing.spaceId,
+          id: "reopened-review",
+          kind: "verdict",
+          version,
+          who: showing.agent,
+          harness: showing.harness,
+          verb: "asks",
+          age: "1m",
+          title: showing.headline ?? showing.title,
+          short: showing.headline ?? showing.title,
+          act: "Review",
+          answerer: showing.viewer,
+          forReader: true,
+        },
       }
     : recorded
       ? {
@@ -1767,6 +1783,10 @@ function TaskState({
           words: scene.why,
           channel: scene.verdictChannel ?? "on the web",
           when: storyDate,
+          at:
+            version === 1
+              ? "2026-11-20T13:02:00+01:00"
+              : "2026-11-25T10:00:00+01:00",
           mark: `taken back by ${scene.viewer} (Not me)`,
         });
       }}
