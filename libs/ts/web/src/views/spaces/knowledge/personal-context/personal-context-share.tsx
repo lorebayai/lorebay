@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { DescriptionList } from "@lorebay/ui/description-list";
 import {
@@ -58,6 +59,7 @@ export function ShareStep({
   ) => void;
   onCancel: () => void;
 }) {
+  const t = useTranslations();
   const { document, pending, outcome, run, readAgain } = session;
   const current = document ?? start;
   const changed = current.revision !== start.revision;
@@ -88,12 +90,16 @@ export function ShareStep({
 
   const linesMissing =
     tried && !range && current.text !== null
-      ? "Choose one line or a range of lines."
+      ? t("web.library.personalContext.linesMissing")
       : undefined;
   const pathMissing =
-    tried && !hasText(path) ? "Enter a Knowledge path." : undefined;
+    tried && !hasText(path)
+      ? t("web.library.personalContext.pathMissing")
+      : undefined;
   const summaryMissing =
-    tried && !hasText(summary) ? "Write a one-line summary." : undefined;
+    tried && !hasText(summary)
+      ? t("web.library.personalContext.summaryMissing")
+      : undefined;
   const serverFields = outcome?.fields;
   const pathServerError = !edited.path ? serverFields?.path : undefined;
   const summaryServerError = !edited.summary
@@ -157,7 +163,11 @@ export function ShareStep({
   }
 
   return (
-    <PanelStep title="Propose to Knowledge" moved={moved} headingRef={heading}>
+    <PanelStep
+      title={t("web.library.personalContext.proposeToKnowledge")}
+      moved={moved}
+      headingRef={heading}
+    >
       {changed && (
         <StepOutcome
           session={session}
@@ -167,13 +177,13 @@ export function ShareStep({
         />
       )}
       {current.text === null ? (
-        <p className={css.empty}>No Personal context in this space.</p>
+        <p className={css.empty}>{t("web.library.personalContext.empty")}</p>
       ) : (
         <Field invalid={Boolean(linesMissing)}>
           <div ref={linesBox}>
             <LinePicker
               className={css.sharePicker}
-              label="Lines to share"
+              label={t("web.library.personalContext.linesToShare")}
               lines={lines}
               value={range}
               readOnly={previewing}
@@ -186,11 +196,11 @@ export function ShareStep({
         </Field>
       )}
       <Field invalid={Boolean(pathError)}>
-        <FieldLabel>Path</FieldLabel>
+        <FieldLabel>{t("web.library.personalContext.pathLabel")}</FieldLabel>
         <Input
           ref={pathField}
           dir="auto"
-          placeholder="e.g. brand/prices-and-names"
+          placeholder={t("web.library.personalContext.pathPlaceholder")}
           readOnly={previewing}
           value={path}
           onValueChange={(next) => {
@@ -200,17 +210,17 @@ export function ShareStep({
         />
         <FieldDescription>
           <bdi dir="auto">
-            Folder and page name in this space’s Knowledge library.
+            {t("web.library.personalContext.pathDescription")}
           </bdi>
         </FieldDescription>
         {pathError && <FieldError match>{pathError}</FieldError>}
       </Field>
       <Field invalid={Boolean(summaryError)}>
-        <FieldLabel>Summary</FieldLabel>
+        <FieldLabel>{t("web.library.personalContext.summaryLabel")}</FieldLabel>
         <Input
           ref={summaryField}
           dir="auto"
-          placeholder="One-line summary for reviewers"
+          placeholder={t("web.library.personalContext.summaryPlaceholder")}
           readOnly={previewing}
           value={summary}
           onValueChange={(next) => {
@@ -231,7 +241,7 @@ export function ShareStep({
       <SidePanelActions
         other={
           <Button size="page-action" disabled={busy} onClick={onCancel}>
-            Cancel
+            {t("web.library.personalContext.cancel")}
           </Button>
         }
         main={
@@ -243,7 +253,7 @@ export function ShareStep({
               loading={previewing}
               onClick={preview}
             >
-              Preview
+              {t("web.library.personalContext.preview")}
             </Button>
           )
         }
@@ -275,6 +285,7 @@ export function SharePreview({
   onReadAgain: () => void;
   onReload: () => void;
 }) {
+  const t = useTranslations();
   const { document, pending, outcome, shareUncertain, run } = session;
   const current = document ?? start;
   const changed = current.revision !== start.revision;
@@ -283,17 +294,29 @@ export function SharePreview({
   const uncertain = outcome?.kind === "unknown" || shareUncertain;
 
   return (
-    <PanelStep title="Review before sending" moved={moved}>
+    <PanelStep
+      title={t("web.library.personalContext.reviewBeforeSending")}
+      moved={moved}
+    >
       <Removals removed={preview.removed} />
       <DescriptionList
         items={[
-          { term: "Name", description: preview.name },
-          { term: "Path", description: preview.path },
-          { term: "Summary", description: preview.summary },
+          {
+            term: t("web.library.personalContext.nameLabel"),
+            description: preview.name,
+          },
+          {
+            term: t("web.library.personalContext.pathLabel"),
+            description: preview.path,
+          },
+          {
+            term: t("web.library.personalContext.summaryLabel"),
+            description: preview.summary,
+          },
         ]}
       />
       <div className={css.version}>
-        <h3>Excerpt to propose</h3>
+        <h3>{t("web.library.personalContext.excerptToPropose")}</h3>
         <PlainText>{preview.body}</PlainText>
       </div>
       <Notice tone="info" variant="boxed">
@@ -310,17 +333,19 @@ export function SharePreview({
           <OutcomeLine
             outcome={{
               kind: "unknown",
-              message:
-                "No answer came back. It may have gone through — reload before trying again.",
+              message: t("web.library.personalContext.shareUncertain"),
             }}
-            action={{ label: "Reload", onClick: onReload }}
+            action={{
+              label: t("web.library.personalContext.reload"),
+              onClick: onReload,
+            }}
           />
         </div>
       )}
       <SidePanelActions
         other={
           <Button size="page-action" disabled={busy} onClick={onCancel}>
-            Cancel
+            {t("web.library.personalContext.cancel")}
           </Button>
         }
         main={
@@ -340,7 +365,7 @@ export function SharePreview({
               );
             }}
           >
-            Send for review
+            {t("web.library.personalContext.sendForReview")}
           </Button>
         }
       />
@@ -375,6 +400,7 @@ export function SentStep({
   onRemoved: (removed: readonly PersonalContextRemoval[]) => void;
   onDelete: () => void;
 }) {
+  const t = useTranslations();
   const { document, pending, run, readAgain } = session;
   const current = document ?? start;
   const changed = current.revision !== start.revision;
@@ -406,7 +432,11 @@ export function SentStep({
   }
 
   return (
-    <PanelStep title="Sent for review" moved={moved} headingRef={headingRef}>
+    <PanelStep
+      title={t("web.library.personalContext.sentForReview")}
+      moved={moved}
+      headingRef={headingRef}
+    >
       {changed ? (
         <>
           <StepOutcome
@@ -417,13 +447,12 @@ export function SentStep({
             }}
           />
           <p className={css.disclosure}>
-            Personal context changed after these lines were sent. Keep the
-            current text and check it before removing anything.
+            {t("web.library.personalContext.changedAfterSent")}
           </p>
           <SidePanelActions
             main={
               <Button size="page-action" disabled={busy} onClick={onKeep}>
-                Back to Personal context
+                {t("web.library.personalContext.backToPersonalContext")}
               </Button>
             }
           />
@@ -432,16 +461,16 @@ export function SentStep({
         <>
           <p className={css.disclosure}>
             {rest === null
-              ? "You shared all of your Personal context. Delete Personal context from this space?"
-              : "Remove these lines from Personal context?"}
+              ? t("web.library.personalContext.sharedAllConfirm")
+              : t("web.library.personalContext.removeLinesConfirm")}
           </p>
           {rest !== null && (
             <>
               <div className={css.version}>
-                <h3>What stays</h3>
+                <h3>{t("web.library.personalContext.whatStays")}</h3>
                 <PlainText>{rest}</PlainText>
               </div>
-              <SaveDisclosure text={current.disclosure} agents={agents} />
+              <SaveDisclosure agents={agents} />
             </>
           )}
           {!confirming && (
@@ -453,7 +482,9 @@ export function SentStep({
           <SidePanelActions
             other={
               <Button size="page-action" disabled={busy} onClick={onKeep}>
-                {rest === null ? "Keep everything" : "Keep lines"}
+                {rest === null
+                  ? t("web.library.personalContext.keepEverything")
+                  : t("web.library.personalContext.keepLines")}
               </Button>
             }
             main={
@@ -466,7 +497,7 @@ export function SentStep({
                   loading={deleting}
                   onClick={onDelete}
                 >
-                  Delete
+                  {t("web.library.personalContext.delete")}
                 </Button>
               ) : (
                 <Button
@@ -476,7 +507,7 @@ export function SentStep({
                   loading={saving}
                   onClick={remove}
                 >
-                  Remove lines
+                  {t("web.library.personalContext.removeLines")}
                 </Button>
               )
             }

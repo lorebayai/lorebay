@@ -44,6 +44,7 @@ const owners = [
   [byName("task|use-task"), "tasks"],
   [byName("request|focused-request|review-decision|answer-action"), "requests"],
   [/^next\/pages\/knowledge/, "library"],
+  [/^next\/(actions|handlers)\/personal-context/, "knowledge"],
   [byName("knowledge"), "knowledge"],
   [byName("start"), "home"],
   [byName("inbox|feed"), "catchUp"],

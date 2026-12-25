@@ -1,6 +1,7 @@
 "use client";
 
-import { useLocale } from "#translator";
+import { useLocale, useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
@@ -202,6 +203,8 @@ export function HealthView(props: HealthViewProps) {
   );
 }
 
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
 function HealthContents({
   namespace,
   spaceId,
@@ -229,6 +232,8 @@ function HealthContents({
   marks: ReturnType<typeof useHealthMarks>;
 }) {
   const locale = useLocale();
+  const t = useTranslations();
+  const format = useFormats();
   const [localFlag, setFlag] = useState("all");
   const [localFolder, setFolder] = useState("all");
   const flag = flagValue ?? localFlag;
@@ -328,22 +333,22 @@ function HealthContents({
   const filters = (
     <div className={css.filters} data-phone={phone || undefined}>
       <Filter
-        label="Flag"
+        label={t("web.library.health.filterFlag")}
         wrap
         options={[
-          { id: "all", label: "All flags" },
+          { id: "all", label: t("web.library.health.filterAllFlags") },
           ...healthFlags.map((part) => ({
-            ...part,
-            label: part.id === "due" ? part.filterLabel : part.label,
+            id: part.id,
+            label: t("web.library.health.flagFilterLabel", { flag: part.id }),
           })),
         ]}
         value={flag}
         change={selectFlag}
       />
       <Filter
-        label="Folder"
+        label={t("web.library.health.filterFolder")}
         options={[
-          { id: "all", label: "All folders" },
+          { id: "all", label: t("web.library.health.filterAllFolders") },
           ...byFolder.map(({ folder: { id, name } }) => ({ id, label: name })),
         ]}
         value={folder}
@@ -365,12 +370,12 @@ function HealthContents({
           leadingIcon={ArrowLeft}
           onClick={onBack}
         >
-          Back to Knowledge
+          {t("web.library.health.backToKnowledge")}
         </Button>
       )}
       <header className={css.title}>
         <h1 ref={heading} tabIndex={headingOverflows ? 0 : undefined}>
-          Knowledge health
+          {t("web.library.health.title")}
         </h1>
         <AgeLine hours={waits} phone={phone} />
       </header>
@@ -378,18 +383,27 @@ function HealthContents({
       <FrameOfflineNotice />
       {(hasFlags || driftTotals.length > 0) && (
         <dl className={css.totals}>
-          {[...totals, ...driftTotals].map(({ id, label, count }) => (
+          {totals.map(({ id, count }) => (
             <div key={id}>
-              <dt>{label}</dt>
-              <dd>{count}</dd>
+              <dt>{t("web.library.health.flagLabel", { flag: id })}</dt>
+              <dd>{format.number(count)}</dd>
+            </div>
+          ))}
+          {driftTotals.map(({ id, count }) => (
+            <div key={id}>
+              <dt>{t("web.library.health.driftLabel", { id })}</dt>
+              <dd>{format.number(count)}</dd>
             </div>
           ))}
         </dl>
       )}
       {hasFlags && (
         <>
-          <section className={css.folders} aria-label="Flags by folder">
-            <h2>By folder</h2>
+          <section
+            className={css.folders}
+            aria-label={t("web.library.health.byFolderAria")}
+          >
+            <h2>{t("web.library.health.byFolder")}</h2>
             {byFolder.map(({ folder: { id, name }, counts, total }) => (
               <div className={css.folder} key={id}>
                 <strong>{name}</strong>
@@ -402,7 +416,12 @@ function HealthContents({
                     <StackedBar
                       name={name}
                       variant="state"
-                      parts={counts}
+                      parts={counts.map((part) => ({
+                        ...part,
+                        label: t("web.library.health.flagLabel", {
+                          flag: part.id,
+                        }),
+                      }))}
                       legend={false}
                       cells={false}
                     />
@@ -411,9 +430,11 @@ function HealthContents({
                 <span>
                   {counts
                     .filter(({ count }) => count)
-                    .map(
-                      ({ label, singular, count }) =>
-                        `${String(count)} ${count === 1 ? singular : label.toLowerCase()}`,
+                    .map(({ id: flagId, count }) =>
+                      t("web.library.health.flagCount", {
+                        flag: flagId,
+                        count,
+                      }),
                     )
                     .join(" · ")}
                 </span>
@@ -422,7 +443,7 @@ function HealthContents({
           </section>
           <section className={css.entries}>
             <header>
-              <h2>Flagged entries</h2>
+              <h2>{t("web.library.health.flaggedEntries")}</h2>
               {phone ? (
                 <Button
                   ref={filterButton}
@@ -434,7 +455,7 @@ function HealthContents({
                     setFiltersOpen(true);
                   }}
                 >
-                  Filters
+                  {t("web.library.health.filters")}
                 </Button>
               ) : (
                 filters
@@ -456,13 +477,13 @@ function HealthContents({
                     );
                   }}
                 >
-                  Mark up to date
+                  {t("web.library.health.markUpToDate")}
                 </Button>
               )}
               {phone && (
                 <PhoneSheet open={filtersOpen} onOpenChange={setFiltersOpen}>
                   <PhoneSheetContent
-                    title="Filter flagged entries"
+                    title={t("web.library.health.filterSheetTitle")}
                     finalFocus={() => filterButton.current}
                   >
                     {filters}
@@ -470,7 +491,7 @@ function HealthContents({
                       className={css.filterButton}
                       variant="primary"
                     >
-                      Done
+                      {t("web.library.health.done")}
                     </PhoneSheetAction>
                   </PhoneSheetContent>
                 </PhoneSheet>
@@ -486,18 +507,25 @@ function HealthContents({
                     : levelsAt(root, address?.path ?? []).at(-1)?.name;
                   const words =
                     part.id === "due"
-                      ? "Review date passed"
-                      : `${String(part.count)} ${part.count === 1 ? part.singular : part.label.toLowerCase()}`;
+                      ? t("web.library.health.reviewDatePassed")
+                      : t("web.library.health.flagCount", {
+                          flag: part.id,
+                          count: part.count,
+                        });
                   const reviewDate =
                     part.id === "due" && entry.reviewBy
-                      ? `${words} · ${displayDate(locale, entry.reviewBy)}`
+                      ? t("web.library.health.dueWithDate", {
+                          date: displayDate(locale, entry.reviewBy),
+                        })
                       : undefined;
                   return (
                     <li key={`${entry.id}:${part.id}`}>
                       {selectedDue && (
                         <div className={css.selectSlot}>
                           <Checkbox
-                            aria-label={`Select ${entry.name} to mark up to date`}
+                            aria-label={t("web.library.health.selectEntry", {
+                              name: isolate(entry.name),
+                            })}
                             checked={selected.includes(entry.id)}
                             onCheckedChange={(checked) => {
                               onSelected(
@@ -545,7 +573,7 @@ function HealthContents({
               </ul>
             ) : (
               <NoListMatches
-                message="No entries match these filters."
+                message={t("web.library.health.noMatches")}
                 onClear={() => {
                   selectFlag("all");
                   selectFolder("all");
@@ -555,7 +583,9 @@ function HealthContents({
           </section>
         </>
       )}
-      {!needsCare && <p role="status">No entries need care.</p>}
+      {!needsCare && (
+        <p role="status">{t("web.library.health.noneNeedCare")}</p>
+      )}
     </article>
   );
 }
