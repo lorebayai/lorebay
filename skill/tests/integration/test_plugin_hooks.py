@@ -5629,6 +5629,7 @@ class UnattendedRunCommandTest(unittest.TestCase):
         command = "lorebay:unattended-run"
         for case, harness, prompt, arrange, said in (
             ("second line", "claude", f"/{command} {RUN_CODE}\nnow", None, "Usage: /lorebay:unattended-run <code>"),
+            ("no space", "codex", f"${command}{RUN_CODE}", None, "Usage: $lorebay:unattended-run <code>"),
             ("no client ID", "codex", None, no_client_id, "can't read this tool's Lorebay sign-in"),
             ("two organizations", "claude", None, second_organization, f"{PAUSED_LINE} The code is still unused."),
             ("address off the API", "codex", None, token_address("/elsewhere/oauth/token"), "still unused"),

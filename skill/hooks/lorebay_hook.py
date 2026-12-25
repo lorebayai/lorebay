@@ -106,7 +106,7 @@ CLEAR_CHOICE_CMD_RE = re.compile(r"^\s*[/$]lorebay:clear-choice(?:\s+(.*?))?\s*$
 STATUS_CMD_RE = re.compile(r"^\s*[/$]lorebay:status(?:\s+(.*?))?\s*$", re.IGNORECASE)
 # Any line, or after an editor's note of its open file: a prompt this misses reaches the model with its code.
 UNATTENDED_RUN_CMD_RE = re.compile(
-    r"(?:^|</ide_\w+>)\s*[/$]lorebay:unattended-run(?![\w-])(.*)", re.IGNORECASE | re.DOTALL | re.MULTILINE
+    r"(?:^|</ide_\w+>)\s*[/$]lorebay:unattended-run(.*)", re.IGNORECASE | re.DOTALL | re.MULTILINE
 )
 RUN_CODE_GRANT = "urn:lorebay:params:oauth:grant-type:run-code"
 RUN_NOT_SENT_LINE = "Lorebay could not be reached, so the code is still unused. Try again."
@@ -2448,7 +2448,7 @@ def _exchange_run_code(harness: str, code: str) -> str:
 
 def _handle_unattended_run(harness: str, raw_args: str) -> int:
     code = raw_args.strip()
-    if len(code.split()) == 1:
+    if raw_args[:1].isspace() and len(code.split()) == 1:
         answer = _exchange_run_code(harness, code)
     else:
         answer = f"Usage: {'$' if harness == 'codex' else '/'}lorebay:unattended-run <code>"
