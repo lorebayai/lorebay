@@ -15,7 +15,7 @@ use crate::domain::stored::stored_id;
 use crate::entity::space;
 use crate::entity::space_goal;
 use crate::entity::space_task::Model;
-use crate::operation::OperationAccess;
+use crate::operation::{OperationAccess, boxed};
 use crate::repository::{GoalRepository, PersonRequestRepository, SpaceRepository, TaskRepository};
 use crate::{Caller, LibraryState, OperationHandle, SpaceEntry, messages, open_space};
 
@@ -136,7 +136,7 @@ pub(super) async fn check_task(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<Model, TaskAccessError> {
-    Ok(checked_task(access, caller, check, None).await?.0)
+    Ok(boxed(|| checked_task(access, caller, check, None)).await?.0)
 }
 
 /// Also locks `also_lock`, a planned child's blockers, when the action is `PlanChild`.
@@ -146,7 +146,7 @@ pub(super) async fn check_task_with_goal(
     check: TaskCheck<'_>,
     also_lock: &[Uuid],
 ) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
-    let (task, goal, _) = checked_task(access, caller, check, Some(also_lock)).await?;
+    let (task, goal, _) = boxed(|| checked_task(access, caller, check, Some(also_lock))).await?;
     Ok((task, goal))
 }
 
@@ -156,7 +156,7 @@ pub(super) async fn check_cancel_task(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<(Model, Vec<Model>), TaskAccessError> {
-    let (task, _, descendants) = checked_task(access, caller, check, None).await?;
+    let (task, _, descendants) = boxed(|| checked_task(access, caller, check, None)).await?;
     Ok((task, descendants))
 }
 

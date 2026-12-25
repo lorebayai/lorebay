@@ -17,7 +17,7 @@ import {
 import { ConnectSteps } from "./connect-steps";
 import styles from "./join-view.module.css";
 
-export type MessageToolId = "claude-code" | "codex";
+export type MessageToolId = "claude-code" | "codex" | "antigravity";
 
 export const messageWords = {
   "claude-code": {
@@ -46,9 +46,23 @@ export const messageWords = {
       "Not connected here, or using another organization? Show the message",
     done: "When Codex says it joined, you're done.",
   },
+  antigravity: {
+    sentence:
+      "Copy this message into agy, Antigravity's CLI. It connects agy to Lorebay",
+    steps: [
+      "Paste it into a new conversation in agy.",
+      "When it asks, type /mcp, choose lorebay, then Authenticate. Sign in, press Connect and paste the code back into agy.",
+      "Press Esc and tell it you're signed in.",
+    ],
+    connected:
+      "Antigravity is connected. Go back to agy, press Esc and tell it you're signed in.",
+    showMessage:
+      "Not connected here, or using another organization? Show the message",
+    done: "When Antigravity says it joined, you're done.",
+  },
 } as const;
 
-/** The one message for Claude Code or Codex, with its steps and the way by hand. */
+/** The one message for Claude Code, Codex or Antigravity, with its steps and the way by hand. */
 export function ConnectMessage({
   tool,
   space,

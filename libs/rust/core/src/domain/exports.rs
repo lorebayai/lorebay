@@ -144,7 +144,7 @@ impl ExportError {
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) | Self::Storage(_) => Message::default(),
             Self::Expired => message!(messages, "core-export-expired"),
-            Self::File(error) => error.to_string().into(),
+            Self::File(error) => error.message(),
             Self::IdempotencyKeyRequired => {
                 message!(messages, "core-export-idempotency-key-required")
             }
