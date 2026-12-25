@@ -109,7 +109,7 @@ export function CreateASpaceView({
       .slice(0, spaceSlugMaxLength)
       .replace(/-+$/u, "");
   const validSlug = isValidSpaceSlug(slug);
-  const nameError = name.trim() ? "" : "Enter a space name.";
+  const nameError = name.trim() ? "" : t("web.spaces.createSpace.nameRequired");
   const addressError =
     validateSpaceSlug(slug, takenSlugs, {
       reserved: t("web.spaces.address.reserved", { organization }),
@@ -181,7 +181,7 @@ export function CreateASpaceView({
       phone={phone}
       onClose={onClose}
       origin={origin}
-      title="Create a space"
+      title={t("web.spaces.createSpace.title")}
       footer={
         <>
           <Button
@@ -192,10 +192,10 @@ export function CreateASpaceView({
             disabled={visibilityBlocked}
             loading={pending}
           >
-            Create space
+            {t("web.spaces.createSpace.submit")}
           </Button>
           <Button size={size} onClick={onClose}>
-            Cancel
+            {t("web.spaces.createSpace.cancel")}
           </Button>
         </>
       }
@@ -209,7 +209,7 @@ export function CreateASpaceView({
       >
         <Field invalid={Boolean(nameMessage)}>
           <label className={css.nameLabel} htmlFor={form + "-name"}>
-            Name
+            {t("web.spaces.createSpace.nameLabel")}
           </label>
           <Input
             id={form + "-name"}
@@ -237,12 +237,14 @@ export function CreateASpaceView({
                 setEdited(slug);
               }}
             >
-              Edit address
+              {t("web.spaces.createSpace.editAddress")}
             </Link>
           </div>
         ) : (
           <Field invalid={Boolean(addressMessage)}>
-            <FieldLabel className={css.label}>Address</FieldLabel>
+            <FieldLabel className={css.label}>
+              {t("web.spaces.createSpace.addressLabel")}
+            </FieldLabel>
             <Input value={slug} onValueChange={setEdited} />
             {addressMessage && (
               <FieldError>
@@ -264,7 +266,7 @@ export function CreateASpaceView({
         {showVisibility && !personal && (
           <div className={css.visibility}>
             <span className={css.label} id={form + "-visibility"}>
-              Who can find it?
+              {t("web.spaces.createSpace.visibilityLabel")}
             </span>
             <Select
               value={visibility}
@@ -278,13 +280,22 @@ export function CreateASpaceView({
                 className={css.visibilityTrigger}
                 aria-labelledby={form + "-visibility"}
               >
-                <SelectValue />
+                <SelectValue>
+                  {visibility === "Private"
+                    ? t("web.spaces.createSpace.visibilityPrivate")
+                    : t("web.spaces.createSpace.visibilityOpen")}
+                </SelectValue>
               </SelectTrigger>
-              <SelectContent size="lg" sheetTitle="Who can find it?">
+              <SelectContent
+                size="lg"
+                sheetTitle={t("web.spaces.createSpace.visibilityLabel")}
+              >
                 <SelectList>
-                  <SelectItem value="Open">Open</SelectItem>
+                  <SelectItem value="Open">
+                    {t("web.spaces.createSpace.visibilityOpen")}
+                  </SelectItem>
                   <SelectItem value="Private" disabled={Boolean(privateLimit)}>
-                    Private
+                    {t("web.spaces.createSpace.visibilityPrivate")}
                   </SelectItem>
                 </SelectList>
               </SelectContent>

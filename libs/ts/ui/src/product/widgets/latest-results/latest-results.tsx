@@ -470,6 +470,8 @@ export function LatestResults({
                 preview: fallbackPreview(result.file),
                 author: <AgentMark {...result.agent} nested />,
                 state: result.review === "to-review" ? "To review" : undefined,
+                stateTone:
+                  result.review === "to-review" ? "to-review" : undefined,
                 href: result.href,
                 onOpen: onOpenResult
                   ? () => {

@@ -1,8 +1,6 @@
 import type { CheckFinding } from "../views/spaces/goals/check-this/check-this-view";
-import {
-  tombstoneWords,
-  type FileRecords,
-} from "../views/spaces/files/file-view/file-record";
+import { type FileRecords } from "../views/spaces/files/file-view/file-record";
+import { tombstoneWords } from "./space-files";
 import {
   sameCheckReview,
   type GoalCheck,
