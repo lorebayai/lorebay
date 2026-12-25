@@ -1694,10 +1694,14 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
 
     token = read_access_token(harness, mcp_url)
     if not token:
-        return _emit_hook_context(
-            "SessionStart",
-            f"Lorebay session_id: {session_id}\nCall get_session_start over MCP to sign in or start your Lorebay session.",
+        note = (
+            "Lorebay's hooks are on, but they can't read Codex's Lorebay sign-in here, so "
+            "briefings, arrivals and claim renewals don't run automatically; MCP still works. "
+            "Call get_session_start over MCP to sign in or start your Lorebay session."
+            if harness == "codex"
+            else "Call get_session_start over MCP to sign in or start your Lorebay session."
         )
+        return _emit_hook_context("SessionStart", f"Lorebay session_id: {session_id}\n{note}")
 
     if agent_needs_resolve and agent_spec:
         check_params = {"check": "true", "agent_id": agent_spec}

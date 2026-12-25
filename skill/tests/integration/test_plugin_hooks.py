@@ -1902,10 +1902,11 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 cred.write_text(json.dumps(store), encoding="utf-8")
 
                 without = _run_hook("session-start", {"session_id": "s1", "cwd": tmp, "source": "startup"}, env)
-                self.assertIn(
-                    "Call get_session_start over MCP to sign in",
-                    json.loads(without.stdout)["hookSpecificOutput"]["additionalContext"],
-                )
+                context = json.loads(without.stdout)["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("Call get_session_start over MCP to sign in", context)
+                if harness == "codex":
+                    self.assertIn("Lorebay's hooks are on", context)
+                    self.assertIn("can't read Codex's Lorebay sign-in", context)
                 self.assertEqual(server.state["requests"], [])
 
                 cred.write_text(with_address, encoding="utf-8")
