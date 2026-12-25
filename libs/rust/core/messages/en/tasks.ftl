@@ -25,6 +25,7 @@ core-validation-failed-brief-too-long = The brief is { $actual } characters; the
 core-validation-failed-cancel-code = Choose duplicate, not_needed, stopped or wont_do.
 core-validation-failed-cancel-duplicate-only = Send reason.of only when code is duplicate.
 core-validation-failed-cancel-preview = Cancel { $task }? This closes its record but cannot stop its agent. The person it acts for is told why.
+core-validation-failed-checkpoint-steps = Steps must satisfy 0 <= done <= of and of >= 1.
 core-validation-failed-checkpoint-too-long = { $task }'s checkpoint is { $actual } characters; the limit is { $limit }. Store the rest as a file.
 core-validation-failed-decline-duplicate-only = Send of only when reason is duplicate.
 core-validation-failed-decline-reason = Choose duplicate, not_needed or wrong_approach.
@@ -65,6 +66,11 @@ core-validation-failed-return-tag = Choose incomplete, needs_evidence or has_err
 core-validation-failed-review-done-only = Ask for review only when finishing a task as done.
 core-validation-failed-review-false-reviewer = Do not set review to false when naming a reviewer.
 core-validation-failed-reviewer = Name an active Owner, Admin, or Contributor in this space.
+core-validation-failed-single-line = Must be a single line.
+core-validation-failed-task-change-required = Provide a title, state or result.
+core-validation-failed-task-claimable-conflict = Claimable tasks cannot be combined with person, agent or state.
+core-validation-failed-task-group = Must be waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done or canceled.
+core-validation-failed-task-state = Expected planned, working, waiting, done, failed or canceled.
 core-validation-failed-too-many-links = Give at most { $max } { $kind ->
     [tasks] tasks
    *[paths] paths

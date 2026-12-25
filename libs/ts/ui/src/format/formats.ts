@@ -1,4 +1,5 @@
 import { firstDayOfWeek } from "@ui-sdk/core/date";
+import type { ReactElement } from "react";
 import {
   createFormatter,
   type DateTimeFormatOptions,
@@ -150,8 +151,10 @@ function create(tag: string, zone: string) {
     money: (amount: number, options?: NumberFormatOptions) =>
       number(amount, { style: "currency", currency: "USD", ...options }),
     size,
-    list: (items: readonly string[], type: keyof typeof listStyles) =>
-      intl.list(items, listStyles[type]),
+    list: <Value extends string | ReactElement>(
+      items: Iterable<Value>,
+      type: keyof typeof listStyles,
+    ) => intl.list(items, listStyles[type]),
     compare: (a: string, b: string) => collator.compare(a, b),
   };
 }

@@ -53,12 +53,196 @@
     "reviewDatePassed": "Review date passed",
     "reviewDatePassedOn": "Review date passed · {since}"
   },
+  "statusLegend": {
+    "filteredTo": "Filtered to {label}",
+    "cleared": "Filter cleared"
+  },
+  "statusLine": {
+    "oneMoreReason": "1 more reason",
+    "fewerReasons": "Fewer reasons"
+  },
   "joinNames": {
     "separator": ", ",
     "pair": "{first} and {last}"
   },
+  "actorMark": {
+    "invited": "Invited",
+    "removed": "Removed",
+    "you": "You",
+    "removedNote": "(removed)"
+  },
+  "actorStack": {
+    "extra": "{number, plural, one {{count} more} other {{count} more}}",
+    "namesAndExtra": "{number, plural, one {{names} and {count} more} other {{names} and {count} more}}"
+  },
+  "agentMark": {
+    "forSponsor": "{self, select, yes {for you} other {for <v>{name}</v>}}"
+  },
+  "agentQuote": {
+    "more": "more",
+    "less": "less",
+    "inlineSays": "<mark></mark> <label>says</label> <quote></quote>",
+    "inlineNoNote": "<mark></mark> left no note.",
+    "noNote": "<v>{name}</v> left no note."
+  },
+  "dock": {
+    "waitingOnYou": "{count} waiting on you",
+    "copied": "Copied",
+    "manualCopyLabel": "Text to copy by hand"
+  },
+  "halo": {
+    "statusChanged": "{status}, was {previous}, \u2068{actor}\u2069, {time}.",
+    "statusWas": "was {previous}, \u2068{actor}\u2069, {time}.",
+    "textChange": "\u2068{text}\u2069, \u2068{actor}\u2069, {time}.",
+    "was": "was <strong>{status}</strong>",
+    "fewer": "Fewer",
+    "more": "{number, plural, one {{count} more} other {{count} more}}",
+    "fewerFor": "Fewer · \u2068{name}\u2069",
+    "moreFor": "{number, plural, one {{count} more · \u2068{name}\u2069} other {{count} more · \u2068{name}\u2069}}"
+  },
+  "manualCopy": {
+    "couldntCopy": "Couldn't copy.",
+    "pressKeys": "Press <kbd>{keys}</kbd> to copy it.",
+    "commandC": "Command C",
+    "controlC": "Control C",
+    "touchHint": "Touch and hold it, then tap Copy.",
+    "announced": "Couldn't copy. The text is selected for copying by hand."
+  },
+  "notMeAction": {
+    "notMe": "Not me",
+    "notMeHistory": "Not me?",
+    "takenBack": "Taken back",
+    "undo": "Undo",
+    "seconds": "{seconds} s",
+    "undoHint": "Undo for 10 seconds.",
+    "reopened": "Back in Waiting on you.",
+    "decision": "Decision",
+    "takenBackOn": "Taken back by you (Not me) · {date}",
+    "takenBackRecord": "taken back by you (Not me)",
+    "confirmTitle": "Take back your approval of the new deadline?",
+    "confirmDescription": "Returns \u2068{goal}\u2069's deadline to {previousDueDate} and removes \u2068{checkKey}\u2069 \"\u2068{checkTitle}\u2069\".",
+    "cancel": "Cancel",
+    "confirm": "Take it back",
+    "confirmFailed": "Couldn’t take back the approval. Try again.",
+    "takeBackFailed": "Couldn’t take back the decision. Try again.",
+    "undoFailed": "Couldn’t undo the take-back."
+  },
+  "objectRef": {
+    "unavailable": "You can't open {key}",
+    "deleted": "<s>{title}</s> Deleted"
+  },
+  "pinButton": {
+    "pin": "Pin",
+    "pinned": "Pinned",
+    "pinName": "Pin <v>{name}</v>",
+    "pinnedName": "Pinned <v>{name}</v>",
+    "unpinnedName": "Unpinned <v>{name}</v>",
+    "pinnedToPlaces": "Pinned to {places}",
+    "pinnedToPlacesBy": "Pinned to {places} by \u2068{by}\u2069",
+    "pinnedNameToPlaces": "Pinned \u2068{name}\u2069 to {places}",
+    "pinnedNameToPlacesBy": "Pinned \u2068{name}\u2069 to {places} by \u2068{by}\u2069",
+    "pinnedTwoGroups": "Pinned {firstBy, select, yes {to {firstPlaces} by \u2068{firstAuthor}\u2069} other {to {firstPlaces}}}, and to {secondPlaces} by \u2068{secondAuthor}\u2069",
+    "pinnedNameTwoGroups": "Pinned \u2068{name}\u2069 {firstBy, select, yes {to {firstPlaces} by \u2068{firstAuthor}\u2069} other {to {firstPlaces}}}, and to {secondPlaces} by \u2068{secondAuthor}\u2069",
+    "pinnedTo": "Pinned to <v>{label}</v>",
+    "unpinFrom": "Unpin from <v>{label}</v>",
+    "pinTo": "Pin to <v>{label}</v>",
+    "unpinnedFrom": "Unpinned from <v>{label}</v>",
+    "pinnedBy": "Pinned by <v>{name}</v>"
+  },
+  "pinFeedback": {
+    "undo": "Undo",
+    "notifications": "Pin notifications"
+  },
+  "pinMoreSheet": {
+    "more": "More",
+    "pin": "Pin",
+    "copyLink": "Copy link",
+    "archive": "Archive"
+  },
   "pinnedList": {
+    "heading": "Pinned",
     "unpinned": "Unpinned",
-    "removed": "Unpinned {name}. Undo for 10 seconds."
+    "removed": "Unpinned <v>{name}</v>. Undo for 10 seconds.",
+    "pinnedBy": "pinned by <v>{name}</v>",
+    "unpin": "Unpin",
+    "unpinName": "Unpin \u2068{name}\u2069",
+    "empty": "Nothing pinned. Pin a goal, task or Knowledge entry to keep it here."
+  },
+  "promptCopy": {
+    "copyFor": "Copy a prompt for <v>{agent}</v>",
+    "renew": "Get a new prompt",
+    "copied": "Copied",
+    "copyAgain": "Copy again",
+    "expired": "This prompt has expired. Get a new one.",
+    "pasteHint": "Paste it into <v>{agent}</v>'s chat to pick up <v>{task}</v>.",
+    "copiedHint": "<strong>Copied. Next, paste it into <v>{agent}</v>'s chat</strong>",
+    "refusedHint": "<strong>Press {shortcut}</strong> to copy the selected prompt, then paste it into <v>{agent}</v>'s chat."
+  },
+  "provenanceLine": {
+    "forName": "for <v>{name}</v>",
+    "action": "{action} by <strong><v>{actor}</v></strong>{hasDate, select, yes {, {date}} other {}}"
+  },
+  "provenanceUndo": {
+    "takenBack": "Taken back",
+    "undo": "Undo"
+  },
+  "relayedDecision": {
+    "takenBackAnnouncement": "Taken back. Undo for 10 seconds",
+    "undoneAnnouncement": "Take back undone",
+    "notMe": "Not me",
+    "takeItBack": "Take it back",
+    "decided": "{outcome, select, answered {answered} approved {approved} other {taken back}} by <strong><v>{actor}</v></strong>, {date}",
+    "cancel": "Cancel"
+  },
+  "readOnlyHold": {
+    "archivedTitle": "<v>{space}</v> is archived · {date}.",
+    "unarchive": "Unarchive",
+    "archivedBody": "You can read everything in it; nothing in it changes."
+  },
+  "sampleRows": {
+    "sample": "Sample",
+    "tasksDescription": "Sample: what Tasks will hold",
+    "filesDescription": "Sample: what Files will hold",
+    "spendDescription": "Sample: what Spend will hold",
+    "deck": "Deck",
+    "sheet": "Sheet",
+    "link": "Link",
+    "filesNote": "Your agents' results show here"
+  },
+  "samplePromptAction": {
+    "copy": "Copy a prompt for your agent",
+    "copyFor": "Copy a prompt for <v>{agent}</v>",
+    "copied": "Copied",
+    "retry": "Try again",
+    "copiedAnnouncement": "Prompt copied",
+    "manual": "Prompt to copy by hand"
+  },
+  "stepUpDecision": {
+    "close": "Close",
+    "decline": "Decline…",
+    "closeTab": "You can close this tab."
+  },
+  "stepUpGate": {
+    "title": "Sign in again to continue",
+    "failed": "That sign-in didn't finish. Try again.",
+    "switchAccount": "Not you? Switch account",
+    "passwordVerify": "Enter your password",
+    "passwordVerifying": "Waiting for your password…",
+    "passwordWaiting": "Enter your password in the sign-in window.",
+    "passkeyVerify": "Use your passkey",
+    "passkeyVerifying": "Waiting for your passkey…",
+    "passkeyWaiting": "Confirm it's you on your device.",
+    "providerVerify": "Continue with {name}",
+    "providerVerifying": "Waiting for {name}…",
+    "providerWaiting": "Finish in the {name} window."
+  },
+  "tombstone": {
+    "erasedBy": "erased by <v>{actor}</v>",
+    "removedBy": "removed by <v>{actor}</v>",
+    "fileVersionDeleted": "<v>{subject}</v> deleted by <v>{actor}</v>",
+    "proposalErased": "<v>{subject}</v> erased by <v>{actor}</v>"
+  },
+  "waitingCard": {
+    "undo": "Undo"
   }
 }

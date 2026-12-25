@@ -51,7 +51,7 @@ export async function withUnlisted(
         const forPerson = {
           id:
             request.asker.kind === "agent"
-              ? request.asker.sponsor
+              ? request.asker.sponsor.id
               : request.asker.id,
           name: request.requested_by,
         };

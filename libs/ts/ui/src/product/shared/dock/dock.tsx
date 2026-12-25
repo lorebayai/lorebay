@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useState, type ReactNode } from "react";
 import { PhoneSheet, PhoneSheetContent } from "../../../patterns/phone-sheet";
 import { Button } from "../../../primitives/button";
@@ -84,6 +85,7 @@ function WaitingDock({
   open: openProp,
   onOpenChange,
 }: WaitingDockProps) {
+  const t = useTranslations();
   const [localOpen, setLocalOpen] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [manualAttempt, setManualAttempt] = useState(0);
@@ -133,7 +135,9 @@ function WaitingDock({
                 <strong>{action.short}</strong>
                 <small>
                   {action.subtitle ??
-                    (count ? `${count} waiting on you` : action.heading)}
+                    (count
+                      ? t("ui.shared.dock.waitingOnYou", { count })
+                      : action.heading)}
                 </small>
               </div>
             </div>
@@ -144,7 +148,7 @@ function WaitingDock({
                 size="lg"
                 text={action.copyText}
                 label={action.openLabel}
-                copiedLabel="Copied"
+                copiedLabel={t("ui.shared.dock.copied")}
                 failureAnnouncement=""
                 data-decision-dock-button=""
                 onResult={(result) => {
@@ -217,7 +221,7 @@ function WaitingDock({
         <ManualCopy
           key={manualAttempt}
           value={action.copyText}
-          label="Text to copy by hand"
+          label={t("ui.shared.dock.manualCopyLabel")}
         />
       )}
     </div>

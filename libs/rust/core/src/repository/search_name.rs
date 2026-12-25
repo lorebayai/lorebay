@@ -34,6 +34,17 @@ pub(crate) struct SearchName {
     name: String,
 }
 
+/// The columns of a Knowledge entry that name it, read without its stored body.
+#[derive(FromQueryResult)]
+pub(crate) struct KnowledgeName {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub space_id: Uuid,
+    pub number: i64,
+    pub path: String,
+    pub display_name: Option<String>,
+}
+
 /// The name a record would be stored under now.
 pub(crate) fn current_name(row: impl Into<SearchName>) -> String {
     row.into().name
@@ -216,6 +227,19 @@ impl From<&space_goal::Model> for SearchName {
 
 impl From<&space_knowledge::Model> for SearchName {
     fn from(entry: &space_knowledge::Model) -> Self {
+        Self::from(&KnowledgeName {
+            id: entry.id,
+            tenant_id: entry.tenant_id,
+            space_id: entry.space_id,
+            number: entry.number,
+            path: entry.path.clone(),
+            display_name: entry.display_name.clone(),
+        })
+    }
+}
+
+impl From<&KnowledgeName> for SearchName {
+    fn from(entry: &KnowledgeName) -> Self {
         let key = format_key(KeyKind::Knowledge, entry.number);
         let title = display_name_or_derived(&entry.path, entry.display_name.as_deref());
         Self {

@@ -367,10 +367,10 @@ async fn assert_list_spaces_q(server: &Server, person: &Value, agent: &Value) {
         .await["code"],
         "validation.failed"
     );
-    assert_mcp_q_tie_and_byte_order(server, person, agent).await;
+    assert_mcp_q_tie_and_name_order(server, person, agent).await;
 }
 
-async fn assert_mcp_q_tie_and_byte_order(server: &Server, person: &Value, agent: &Value) {
+async fn assert_mcp_q_tie_and_name_order(server: &Server, person: &Value, agent: &Value) {
     let mut ties = Vec::new();
     for slug in ["tie-mcp-a", "tie-mcp-b"] {
         let created = create_space_with_slug(server, person, "Tie mcp", slug).await;
@@ -381,9 +381,9 @@ async fn assert_mcp_q_tie_and_byte_order(server: &Server, person: &Value, agent:
     let alpha = create_space(server, person, "alpha mcp").await;
     join_agent_in_space(server, person, agent, "alpha-mcp", "Research agent").await;
     let expected = [
+        (alpha["id"].as_str().unwrap(), "alpha-mcp"),
         (ties[0].0.as_str(), ties[0].1),
         (ties[1].0.as_str(), ties[1].1),
-        (alpha["id"].as_str().unwrap(), "alpha-mcp"),
     ];
     let mut cursor: Option<String> = None;
     for (index, &(expected_id, expected_slug)) in expected.iter().enumerate() {

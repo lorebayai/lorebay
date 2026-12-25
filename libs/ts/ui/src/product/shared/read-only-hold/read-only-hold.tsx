@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Archive } from "lucide-react";
 import type { ReactNode } from "react";
 import { Banner } from "../../../patterns/banner";
@@ -44,6 +45,7 @@ function HoldLine({ reason, lift }: LineHoldProps) {
 }
 
 export function ReadOnlyHold(props: ReadOnlyHoldProps) {
+  const t = useTranslations();
   if (props.variant !== "archive") return <HoldLine {...props} />;
 
   const { onUnarchive, space, archivedOn, children } = props;
@@ -54,16 +56,20 @@ export function ReadOnlyHold(props: ReadOnlyHoldProps) {
         placement="page-edge"
         icon={Archive}
         titleElement="span"
-        title={`${space} is archived · ${archivedOn}.`}
+        title={t.rich("ui.shared.readOnlyHold.archivedTitle", {
+          space,
+          date: archivedOn,
+          v: (value) => <bdi>{value}</bdi>,
+        })}
         actions={
           onUnarchive ? (
             <Button size="sm" onClick={onUnarchive}>
-              Unarchive
+              {t("ui.shared.readOnlyHold.unarchive")}
             </Button>
           ) : undefined
         }
       >
-        You can read everything in it; nothing in it changes.
+        {t("ui.shared.readOnlyHold.archivedBody")}
       </Banner>
       {children}
     </div>

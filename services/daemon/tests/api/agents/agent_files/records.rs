@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::helpers::{register, registration};
 use crate::helpers::{
-    Server, assert_problem, create_space, list_page, list_response, login, namespace_space_path,
-    request,
+    Server, TEST_USERNAME, assert_problem, create_space, list_page, list_response, login,
+    namespace_space_path, request,
 };
 use crate::tasks::helpers::{SPACE, append, create, setup, space_member};
 use crate::tasks::{
@@ -343,6 +343,7 @@ async fn assert_link_record_reads(
     .await;
     assert_eq!(detail["kind"], "link");
     assert_eq!(detail["link"]["address"], address);
+    assert_eq!(detail["agent_sponsor"]["name"], TEST_USERNAME);
     assert_link_task_and_content(server, alice, &root, task_id, live_link).await;
 }
 

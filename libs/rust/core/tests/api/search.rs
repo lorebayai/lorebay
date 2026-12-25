@@ -160,7 +160,16 @@ async fn assert_namespace_id(fixture: &Fixture) {
 
 async fn assert_scripts(fixture: &Fixture) {
     fixture.space().await;
-    let names = ["שָׁלוֹם עולם", "مَرْحَبًا بكم", "می\u{200c}روم", "退款流程"];
+    let names = [
+        "שָׁלוֹם עולם",
+        "مَرْحَبًا بكم",
+        "می\u{200c}روم",
+        "\u{9000}\u{6B3E}\u{6D41}\u{7A0B}",
+        "\u{6771}\u{4EAC}\u{306E}\u{8ACB}\u{6C42}",
+        "\u{30AC}\u{30B9}\u{306E}\u{624B}\u{914D}",
+        "\u{C11C}\u{C6B8} \u{CD9C}\u{C7A5}",
+        "Łódź Ærø",
+    ];
     let mut tasks = Vec::new();
     for name in names {
         tasks.push(fixture.task(name).await);
@@ -171,6 +180,16 @@ async fn assert_scripts(fixture: &Fixture) {
         ("میروم", names[2]),
         ("退款", names[3]),
         ("款", names[3]),
+        ("\u{6771}\u{4EAC}", names[4]),
+        ("\u{6771}", names[4]),
+        ("\u{4EAC}", names[4]),
+        ("\u{FF76}\u{FF9E}", names[5]),
+        ("\u{C11C}\u{C6B8}", names[6]),
+        ("\u{C11C}", names[6]),
+        ("\u{1109}\u{1165}", names[6]),
+        ("lodz", names[7]),
+        // Two letters off without the fold, more than typo tolerance forgives.
+        ("aero", names[7]),
     ] {
         assert_eq!(
             found(fixture, &fixture.person, typed, None).await,

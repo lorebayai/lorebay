@@ -954,8 +954,11 @@ function WaitingOnPeople({
                 <Identity
                   actor={actorOf(request?.askerId, agent)}
                   name={agent}
-                />{" "}
-                <bdi>{q}</bdi> · for <bdi>{isReader(other) ? "you" : who}</bdi>
+                />
+                <span>
+                  <bdi>{q}</bdi> · for{" "}
+                  <bdi>{isReader(other) ? "you" : who}</bdi>
+                </span>
               </span>
               <span className={css.waitingAge}>
                 <bdi>{age}</bdi>

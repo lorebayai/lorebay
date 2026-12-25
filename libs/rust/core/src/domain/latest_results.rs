@@ -28,9 +28,9 @@ use crate::repository::{
     live_version_condition,
 };
 use crate::{
-    AgentFileError, AgentFileRole, Allowance, CallContext, CallOperation, CallTarget, Caller,
-    FileTaskIdentity, KnowledgeProposalVendor, LibraryState, OperationHandle, Page, PageOptions,
-    ResultDeliverable, SpaceIdentity, TaskReviewState,
+    AgentFileError, AgentFileRole, AgentMark, Allowance, CallContext, CallOperation, CallTarget,
+    Caller, FileTaskIdentity, LibraryState, OperationHandle, Page, PageOptions, ResultDeliverable,
+    SpaceIdentity, TaskReviewState,
 };
 
 /// A task's latest finished result, with the requested files it finished with.
@@ -48,7 +48,7 @@ pub struct LatestResult {
     pub waits_on_you: bool,
     pub agent_id: String,
     pub agent_name: String,
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
     pub files: Vec<ResultDeliverable>,
 }
 
@@ -296,7 +296,7 @@ async fn items(
                 waits_on_you: review == TaskReviewState::Unreviewed && yours.contains(&row.task_id),
                 agent_id: row.agent_id.to_string(),
                 agent_name: agent_name(&agents, row.agent_id)?,
-                agent_vendor: None,
+                agent_mark: None,
                 files: delivered,
             })
         })

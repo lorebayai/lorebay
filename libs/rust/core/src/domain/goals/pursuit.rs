@@ -78,13 +78,17 @@ impl GoalAgent {
 }
 
 impl Pursuit {
+    fn sponsor_ref(&self) -> PersonRef {
+        PersonRef {
+            id: self.row.sponsor_person_id,
+            name: self.sponsor.clone(),
+        }
+    }
+
     pub(super) fn pursuer(&self, goal: &space_goal::Model) -> Option<GoalPursuer> {
         self.row.ended_at.is_none().then(|| GoalPursuer {
             agent: self.agent.clone(),
-            sponsor: PersonRef {
-                id: self.row.sponsor_person_id,
-                name: self.sponsor.clone(),
-            },
+            sponsor: self.sponsor_ref(),
             since: api_time(self.row.started_at),
             words: format!(
                 "{} · working on {} since {}",
@@ -100,6 +104,11 @@ impl Pursuit {
     pub(super) fn released(&self, goal: &space_goal::Model) -> Option<GoalReleased> {
         let (at, reason) = self.row.ended_at.zip(self.row.end_reason.as_ref())?;
         (goal.state == "active" && at >= goal.active_since).then(|| GoalReleased {
+            agent: PersonRef {
+                id: self.agent.id,
+                name: self.agent.name.clone(),
+            },
+            sponsor: self.sponsor_ref(),
             words: format!(
                 "{} stopped working on {}: '{reason}'",
                 self.addressed_name,
