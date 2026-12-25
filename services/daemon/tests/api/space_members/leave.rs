@@ -1,7 +1,9 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{assert_problem, list_page, login, namespace_space_path, request};
+use crate::helpers::{
+    assert_problem, create_space, list_page, login, namespace_space_path, request,
+};
 use crate::idempotency::{replay, send};
 
 use super::helpers::{add, setup_private, setup_with_space};
@@ -9,7 +11,7 @@ use super::helpers::{add, setup_private, setup_with_space};
 #[tokio::test]
 async fn private_space_leave_with_reused_key_returns_not_found() {
     let (server, owner) = setup_private().await;
-    let other = crate::helpers::create_space(&server, &owner, "Open").await;
+    let other = create_space(&server, &owner, "Open").await;
     let other_id = other["id"].as_str().unwrap();
     let bob = login(&server, "bob").await;
     let add_path = format!("{}/members", namespace_space_path(other_id));
