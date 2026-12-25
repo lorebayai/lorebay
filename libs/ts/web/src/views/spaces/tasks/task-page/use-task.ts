@@ -471,9 +471,10 @@ export function useTask(
   const [seenInitialDetails, setSeenInitialDetails] = useState(
     Boolean(props.initialDetails),
   );
-  if (props.initialDetails && !seenInitialDetails) {
-    setSeenInitialDetails(true);
-    setDetailsShown(true);
+  const initialDetails = Boolean(props.initialDetails);
+  if (initialDetails !== seenInitialDetails) {
+    setSeenInitialDetails(initialDetails);
+    if (initialDetails) setDetailsShown(true);
   }
   const [reviewOpen, setReviewOpen] = useState(props.dialog != null);
   const [reviewKey, setReviewKey] = useState(0);

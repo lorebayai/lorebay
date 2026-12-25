@@ -153,6 +153,9 @@ export function TaskClient({
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [syncedAskKey, setSyncedAskKey] = useState<string>();
   const [takenBackDecision, setTakenBackDecision] = useState<string>();
+  const [detailsDecisionId, setDetailsDecisionId] = useState<string>();
+  const [checkedDetailsDecisionId, setCheckedDetailsDecisionId] =
+    useState<string>();
   const [notMePreview, setNotMePreview] = useState<{ items: unknown[] }>();
   const [notMePending, setNotMePending] = useState(false);
   const [notMeError, setNotMeError] = useState<string>();
@@ -456,19 +459,36 @@ export function TaskClient({
   const notMeVersionRow = notMeTarget
     ? historyRows.find(({ version: v }) => v === notMeTarget.version)
     : undefined;
+  const useCurrentTaskVerdicts =
+    notMeTarget !== undefined &&
+    task.state === "done" &&
+    notMeTarget.version === task.result_version;
   const notMeStanding = notMeTarget
     ? standingVerdict(
-        notMeTarget.version === task.result_version
+        useCurrentTaskVerdicts
           ? task.verdicts
           : (notMeVersionRow?.verdicts ?? []),
         notMeTarget.version,
-        notMeTarget.version === task.result_version
+        useCurrentTaskVerdicts
           ? task.review
           : (notMeVersionRow?.review ?? null),
       )
     : undefined;
+  const canCheckNotMeStanding =
+    notMeTarget !== undefined &&
+    (useCurrentTaskVerdicts || notMeVersionRow !== undefined);
+  if (
+    activeVerdictNotMe &&
+    canCheckNotMeStanding &&
+    checkedDetailsDecisionId !== activeVerdictNotMe.decisionId
+  ) {
+    setCheckedDetailsDecisionId(activeVerdictNotMe.decisionId);
+    if (notMeStanding && notMeStanding.id !== notMeTarget.id) {
+      setDetailsDecisionId(activeVerdictNotMe.decisionId);
+    }
+  }
   const openDetailsForNotMe = Boolean(
-    notMeTarget && notMeStanding && notMeStanding.id !== notMeTarget.id,
+    activeVerdictNotMe && detailsDecisionId === activeVerdictNotMe.decisionId,
   );
   useEffect(() => {
     if (!activeVerdictNotMe || !notMeTarget) return;
