@@ -256,7 +256,7 @@ async fn resolve_task(
         &state.settings().web_base,
         space_ref.namespace,
         &read,
-        None,
+        read.task.short_link.as_deref(),
     ))
 }
 
@@ -332,7 +332,7 @@ async fn resolve_file(
         (space_ref.namespace, &detail.space),
         (&detail.file.file, task_key),
         (&detail.versions, version),
-        None,
+        detail.file.file.short_link.as_deref(),
     )
     .map_err(ToolError::from)
 }
@@ -370,7 +370,7 @@ async fn resolve_knowledge(
         space_ref.namespace,
         &entry,
         revision,
-        None,
+        entry.short_link.as_deref(),
     )
     .map_err(ToolError::from)
 }

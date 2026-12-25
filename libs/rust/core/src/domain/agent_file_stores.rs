@@ -147,6 +147,7 @@ pub struct FileContentRead<'a> {
 pub struct AgentFileStore {
     pub id: String,
     pub key: String,
+    pub short_link: Option<String>,
     pub file_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<u64>,
@@ -365,6 +366,7 @@ pub async fn read_started_agent_file(
                     return Ok(StartedAgentFile::Completed(
                         replayed(
                             handle.transaction(),
+                            state.settings(),
                             caller,
                             parent,
                             &row,
@@ -541,6 +543,7 @@ pub async fn complete_agent_file(
         write.finish_without_record();
         return replayed(
             write.transaction(),
+            write.state().settings(),
             caller,
             parent,
             &row,
@@ -567,7 +570,15 @@ pub async fn complete_agent_file(
         .settle_store(id, Some(size), StorageOrigin::Inline)
         .await?;
     record_file_uploaded(write, caller, &parent, row.version_number, size);
-    completed(write.transaction(), caller, parent, &row, (task_id, title)).await
+    completed(
+        write.transaction(),
+        write.state().settings(),
+        caller,
+        parent,
+        &row,
+        (task_id, title),
+    )
+    .await
 }
 
 fn record_file_uploaded(
@@ -1027,6 +1038,11 @@ async fn store_answer(
         file_id: parent.id.to_string(),
         version: None,
         key: format_key(KeyKind::File, parent.number),
+        short_link: super::short_links::short_link(
+            state.settings(),
+            super::short_links::LinkKind::File,
+            &parent.link_token,
+        ),
         space_id: row.space_id.to_string(),
         upload: format!("{address}?store={id}{key}"),
         declared_size: stored_declared_size(row)?,

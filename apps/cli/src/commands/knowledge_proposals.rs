@@ -191,6 +191,9 @@ fn render_proposal(proposal: &Value) -> String {
     let title = output::safe(proposal["title"].as_str().unwrap_or_default());
     let path = output::safe(proposal["entry"]["path"].as_str().unwrap_or_default());
     lines.push(format!("  {key} · {title} ({path})"));
+    if let Some(short_link) = proposal["entry"]["short_link"].as_str() {
+        lines.push(format!("    Link: {}", output::safe(short_link)));
+    }
     lines.push(format!(
         "    Proposed by: {}",
         format_proposer(&proposal["proposed_by"])

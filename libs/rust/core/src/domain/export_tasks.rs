@@ -258,7 +258,7 @@ impl TaskResults {
         let mut hydrated = hydrate_results_for_tasks(
             tx,
             (&tenant, space, None),
-            (&task_numbers, agents),
+            (&task_numbers, agents, state.settings()),
             &rows,
             |result, file, version| {
                 deliverables
@@ -308,7 +308,12 @@ impl TaskResults {
         let mut task = named_task(
             row.clone(),
             &context.names,
-            (context.now, &context.episodes, context.timers),
+            (
+                context.now,
+                &context.episodes,
+                context.timers,
+                context.settings,
+            ),
             true,
             (&context.parents, &context.goals),
         )?;

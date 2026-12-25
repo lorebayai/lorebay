@@ -20,7 +20,7 @@ use super::file_gone::FILE_GONE_DELETED;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
-use super::short_links::{LinkKind, reserve_link_token};
+use super::short_links::{LinkKind, reserve_link_token, short_link};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::space_state::{SpaceEntry, open_space};
 use super::stored::require_stored_id;
@@ -43,8 +43,8 @@ use crate::repository::{
     CommentTargetRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    AgentFileRole, Caller, Entitlements, OperationHandle, TenantError, TextSanitizer, Write,
-    WriteOperation, messages,
+    AgentFileRole, Caller, Entitlements, LibrarySettings, OperationHandle, TenantError,
+    TextSanitizer, Write, WriteOperation, messages,
 };
 use crate::{FactName, Refs};
 
@@ -143,6 +143,7 @@ impl FileVersionState {
 pub struct AgentFile {
     pub id: String,
     pub key: String,
+    pub short_link: Option<String>,
     pub agent_id: String,
     pub agent_name: String,
     /// The Web API's alone: MCP's answers and the export leave the tool out.
@@ -187,14 +188,16 @@ impl AgentFile {
         stored: Option<&version::Model>,
         agent_name: String,
         people: &HashMap<String, String>,
+        settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         if model.link_address.is_some() {
-            Self::link_from_row(model, agent_name, people)
+            Self::link_from_row(model, agent_name, people, settings)
         } else {
             Self::stored_from_row(
                 model,
                 stored.ok_or_else(|| DbErr::Type("Missing file version".into()))?,
                 agent_name,
+                settings,
             )
         }
     }
@@ -203,6 +206,7 @@ impl AgentFile {
         model: agent_file::Model,
         agent_name: String,
         people: &HashMap<String, String>,
+        settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         let address = model
             .link_address
@@ -234,6 +238,7 @@ impl AgentFile {
         Ok(Self::builder()
             .id(model.id.to_string())
             .key(format_key(KeyKind::File, model.number))
+            .short_link(short_link(settings, LinkKind::File, &model.link_token))
             .agent_id(file_agent(model.agent_id)?.to_string())
             .agent_name(agent_name)
             .agent_mark(None)
@@ -260,6 +265,7 @@ impl AgentFile {
         model: agent_file::Model,
         stored: &version::Model,
         agent_name: String,
+        settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         let file_name = model
             .file_name
@@ -281,6 +287,7 @@ impl AgentFile {
         Ok(Self::builder()
             .id(model.id.to_string())
             .key(format_key(KeyKind::File, model.number))
+            .short_link(short_link(settings, LinkKind::File, &model.link_token))
             .agent_id(file_agent(stored.agent_id)?.to_string())
             .agent_name(agent_name)
             .agent_mark(None)
@@ -689,6 +696,7 @@ async fn create_file_parent(
 
 pub(super) async fn completed(
     transaction: &DatabaseTransaction,
+    settings: &LibrarySettings,
     caller: &Caller,
     file: agent_file::Model,
     stored: &version::Model,
@@ -697,7 +705,7 @@ pub(super) async fn completed(
     let names = agent_names_for_caller(transaction, &[file.space_id], caller).await?;
     let name = agent_name(&names, file_agent(stored.agent_id)?)?;
     Ok(AgentFileCompleted {
-        agent_file: AgentFile::from_row(file, Some(stored), name, &HashMap::new())?,
+        agent_file: AgentFile::from_row(file, Some(stored), name, &HashMap::new(), settings)?,
         task_id: task_id.into(),
         task_title,
     })
@@ -706,6 +714,7 @@ pub(super) async fn completed(
 /// A repeat can come after the work was declined or canceled, which the first answer can't.
 pub(super) async fn replayed(
     transaction: &DatabaseTransaction,
+    settings: &LibrarySettings,
     caller: &Caller,
     file: agent_file::Model,
     stored: &version::Model,
@@ -713,7 +722,7 @@ pub(super) async fn replayed(
 ) -> Result<AgentFileCompleted, AgentFileError> {
     let turned_down = TurnedDown::load(transaction, from_ref(&file)).await?;
     let id = file.id;
-    let mut answer = completed(transaction, caller, file, stored, task).await?;
+    let mut answer = completed(transaction, settings, caller, file, stored, task).await?;
     turned_down.mark(id, &mut answer.agent_file);
     Ok(answer)
 }

@@ -122,6 +122,7 @@ fn checkpoint_output(body: Value) -> Outcome {
     );
     let mut fields = vec![
         Field::SingleLine("Task", task),
+        Field::SingleLine("Short link", display_value(&body["short_link"])),
         Field::SingleLine("Checkpoint", display_value(&saved["headline"])),
     ];
     if let Some(steps) = saved["steps"].as_object() {
@@ -441,6 +442,7 @@ async fn list(
                 "Planner",
                 "Planner agent",
                 "Last activity at",
+                "Short link",
             ])
             .fields(vec![
                 "group",
@@ -458,6 +460,7 @@ async fn list(
                 "planner",
                 "planner_agent_name",
                 "last_activity_at",
+                "short_link",
             ])
             .display_field(task_field as fn(&Value, &str) -> String)
             .build(),
@@ -1054,6 +1057,7 @@ fn task_files(files: &Value) -> String {
                 display_value(&file["agent_name"]),
                 display_time(&file["created_at"]),
                 display_time(&file["completed_at"]),
+                display_value(&file["short_link"]),
             ]
         })
         .collect();
@@ -1069,6 +1073,7 @@ fn task_files(files: &Value) -> String {
             "Agent name",
             "Created at",
             "Completed at",
+            "Short link",
         ])
         .rows(rows)
         .build()

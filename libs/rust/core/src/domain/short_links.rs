@@ -7,11 +7,11 @@ use serde_json::{Value, json};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use super::agent_file_stores::FileAt;
 use super::goals::{Goal, GoalError, get_goal_by_id};
 use super::id::{CROCKFORD_ALPHABET, LINK_TOKEN_LENGTH, encode_task_id, random_link_token};
 use super::knowledge::{KnowledgeEntry, KnowledgeEntryState, read_knowledge_entry_by_id};
 use super::person_requests::read_request_in_tenant;
-use super::agent_file_stores::FileAt;
 use super::space_files::{FileDetailBody, FileVersion, read_space_file_detail};
 use super::spaces::{
     SpaceIdentity, read_directory_space, read_space, space_address, space_namespace,
@@ -291,7 +291,12 @@ pub async fn read_item_link(
                 .map_err(|error| link_read_error(error.code(), error.into()))?;
             let space = read_item_space(state, reader, space_id).await?;
             let link = short_link(settings, LinkKind::Task, token);
-            Ok(task_link_value(web, &space.namespace, &read, link.as_deref()))
+            Ok(task_link_value(
+                web,
+                &space.namespace,
+                &read,
+                link.as_deref(),
+            ))
         }
         FoundLink::File { space_id, id, .. } => {
             let at = FileAt::builder()

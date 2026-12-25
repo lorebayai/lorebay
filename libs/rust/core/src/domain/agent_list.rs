@@ -82,6 +82,7 @@ pub struct AgentSpaceMembership {
 pub struct AgentTaskFacts {
     pub task_id: String,
     pub key: String,
+    pub short_link: Option<String>,
     pub space_id: String,
     pub space_slug: String,
     pub space_name: String,
@@ -166,6 +167,8 @@ pub struct ResolvedRequestTarget {
     pub id: String,
     #[schema(required = true)]
     pub key: Option<String>,
+    #[schema(required = true)]
+    pub short_link: Option<String>,
     pub title: String,
     pub version: i64,
 }
@@ -221,6 +224,7 @@ struct SpaceCatalog {
     reader_id: Uuid,
     reader_ids: HashSet<Uuid>,
     findable_ids: HashSet<Uuid>,
+    link_base: Option<String>,
 }
 
 /// What the open and ended tasks leave to decide once the reader's access is known.
@@ -274,7 +278,7 @@ pub async fn findable_space_names(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut catalog = load_space_catalog(transaction, tenant, person).await?;
+    let mut catalog = load_space_catalog(transaction, tenant, person, None).await?;
     catalog
         .meta
         .retain(|id, _| ids.contains(id) && catalog.findable_ids.contains(id));
@@ -290,7 +294,12 @@ pub(super) async fn load_facts_in_tx(
     let tx = handle.transaction();
     let db_now = snapshot.1;
     let reader_person_id = require_stored_id(caller.person_id())?;
-    let catalog = load_space_catalog(tx, &caller.tenant_id, reader_person_id).await?;
+    let link_base = state
+        .settings()
+        .released
+        .contains(crate::SHORT_LINKS_SURFACE)
+        .then(|| state.settings().web_base.clone());
+    let catalog = load_space_catalog(tx, &caller.tenant_id, reader_person_id, link_base).await?;
     let resolved_sponsor =
         resolve_sponsor_filter(tx, &caller.tenant_id, request.sponsor_filter.as_deref()).await?;
     let resolved_space_ids = resolve_space_filters(
@@ -347,6 +356,7 @@ async fn load_space_catalog(
     tx: &DatabaseTransaction,
     tenant: &str,
     reader_id: Uuid,
+    link_base: Option<String>,
 ) -> Result<SpaceCatalog, DbErr> {
     let spaces = SpaceRepository::builder()
         .connection(tx)
@@ -394,6 +404,7 @@ async fn load_space_catalog(
         reader_id,
         reader_ids,
         findable_ids,
+        link_base,
     })
 }
 
@@ -709,6 +720,13 @@ fn task_facts(catalog: &SpaceCatalog, task: &space_task::Model) -> AgentTaskFact
     AgentTaskFacts {
         task_id: encode_task_id(task.random_id),
         key: format_key(KeyKind::Task, task.number),
+        short_link: catalog.link_base.as_deref().map(|web| {
+            super::short_links::short_link_address(
+                web,
+                super::short_links::LinkKind::Task,
+                &task.link_token,
+            )
+        }),
         space_id: task.space_id.to_string(),
         space_slug: slug,
         space_name: name,
@@ -941,6 +959,7 @@ fn map_resolved_agent_request(
         kind: target.kind,
         id: target.id,
         key: target.key,
+        short_link: target.short_link,
         title: target.title,
         version: target.version.unwrap_or(1),
     });

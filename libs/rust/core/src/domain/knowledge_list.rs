@@ -50,6 +50,7 @@ pub struct KnowledgeListItem {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    pub short_link: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
 }
@@ -112,7 +113,14 @@ pub async fn list_knowledge(
                 Ok(Page {
                     items: rows
                         .into_iter()
-                        .map(|row| listed_item(row, level, filters.keyword.is_some(), &identity))
+                        .map(|row| {
+                            listed_item(
+                                row,
+                                level,
+                                filters.keyword.is_some(),
+                                (&identity, state.settings()),
+                            )
+                        })
                         .collect(),
                     next_cursor,
                 })
@@ -125,7 +133,7 @@ fn listed_item(
     row: KnowledgeListRow,
     level: usize,
     search: bool,
-    space: &super::SpaceIdentity,
+    (space, settings): (&super::SpaceIdentity, &crate::LibrarySettings),
 ) -> KnowledgeListItem {
     let levels: Vec<_> = row.path.split('/').collect();
     if !search && levels.len() > level + 1 {
@@ -135,6 +143,7 @@ fn listed_item(
             path: format!("{}/", levels[..=level].join("/")),
             name: super::knowledge_input::derive_knowledge_display_name(levels[level]),
             key: None,
+            short_link: None,
             summary: None,
         }
     } else {
@@ -144,6 +153,11 @@ fn listed_item(
             name: super::knowledge::display_name_or_derived(&row.path, row.display_name.as_deref()),
             path: row.path,
             key: Some(format_key(KeyKind::Knowledge, row.number)),
+            short_link: super::short_links::short_link(
+                settings,
+                super::short_links::LinkKind::Knowledge,
+                &row.link_token,
+            ),
             summary: Some(row.summary),
         }
     }

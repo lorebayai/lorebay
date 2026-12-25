@@ -297,6 +297,8 @@ pub(crate) struct PersonRequestEntryResponse {
     id: String,
     #[schema(required = true)]
     key: Option<String>,
+    #[schema(required = true)]
+    short_link: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     path: String,
     title: String,
@@ -590,6 +592,8 @@ pub(crate) struct RevisedResponse {
 pub(crate) struct RequestTaskResponse {
     task_id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     state: String,
 }
 
@@ -766,6 +770,7 @@ impl From<PersonRequestEntry> for PersonRequestEntryResponse {
             kind: entry.kind,
             id: entry.id,
             key: entry.key,
+            short_link: entry.short_link,
             path: entry.path,
             title: entry.title,
             version: entry.version,
@@ -988,6 +993,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             task: item.task.map(|task| RequestTaskResponse {
                 task_id: task.task_id,
                 key: task.key,
+                short_link: task.short_link,
                 state: task.state,
             }),
             id: item.id,

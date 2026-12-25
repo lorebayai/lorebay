@@ -276,6 +276,7 @@ pub async fn link_agent_file(
     );
     build_link_outcome(
         write.transaction(),
+        write.state().settings(),
         caller,
         row,
         LinkOutcomeContext {
@@ -324,6 +325,7 @@ pub async fn read_linked_agent_file(
                 let id = row.id;
                 let mut outcome = build_link_outcome(
                     handle.transaction(),
+                    state.settings(),
                     caller,
                     row,
                     LinkOutcomeContext {
@@ -557,6 +559,7 @@ async fn next_or_existing_number(
 
 async fn build_link_outcome(
     transaction: &DatabaseTransaction,
+    settings: &crate::LibrarySettings,
     caller: &Caller,
     row: agent_file::Model,
     context: LinkOutcomeContext,
@@ -566,7 +569,7 @@ async fn build_link_outcome(
     let people = link_person_names(transaction, &caller.tenant_id, from_ref(&row)).await?;
     let omitted = omitted_fields(&row);
     let version_prompt = row.link_version.is_none().then_some(VERSION_PROMPT);
-    let file = AgentFile::from_row(row, None, agent, &people)?;
+    let file = AgentFile::from_row(row, None, agent, &people, settings)?;
     Ok(AgentFileLinkOutcome {
         file,
         task_title: context.task_title,

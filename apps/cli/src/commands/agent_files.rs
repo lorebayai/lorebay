@@ -95,8 +95,24 @@ async fn list(
     let listing = Listing::builder()
         .path(space.path(&[FILES])?)
         .command(command)
-        .columns(vec!["Key", "Name", "Kind", "Task", "Version", "State"])
-        .fields(vec!["key", "name", "kind", "task", "version", "state"])
+        .columns(vec![
+            "Key",
+            "Name",
+            "Kind",
+            "Task",
+            "Version",
+            "State",
+            "Short link",
+        ])
+        .fields(vec![
+            "key",
+            "name",
+            "kind",
+            "task",
+            "version",
+            "state",
+            "short_link",
+        ])
         .display_field(listed_field as fn(&Value, &str) -> String)
         .query(query)
         .build();
@@ -283,8 +299,9 @@ const STORAGE_FIELDS: [(&str, &str); 5] = [
     ("Total", "total"),
 ];
 
-const FILE_FIELDS: [(&str, &str); 10] = [
+const FILE_FIELDS: [(&str, &str); 11] = [
     ("Key", "key"),
+    ("Short link", "short_link"),
     ("Name", "name"),
     ("Title", "title"),
     ("Kind", "kind"),

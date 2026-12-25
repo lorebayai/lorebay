@@ -74,6 +74,7 @@ pub struct NotMeRequest {
 pub struct NotMeEntry {
     pub id: String,
     pub key: String,
+    pub short_link: Option<String>,
 }
 
 /// The tasks and agent memberships that decide whether a request's asker is still there.
@@ -466,6 +467,17 @@ fn not_me_state(
         state.entry = Some(Box::new(NotMeEntry {
             id: entry.id.to_string(),
             key: format_key(KeyKind::Knowledge, entry.number),
+            short_link: entry
+                .deleted_at
+                .is_none()
+                .then(|| {
+                    super::short_links::short_link(
+                        settings,
+                        super::short_links::LinkKind::Knowledge,
+                        &entry.link_token,
+                    )
+                })
+                .flatten(),
         }));
         state.version = relay.version;
     } else {

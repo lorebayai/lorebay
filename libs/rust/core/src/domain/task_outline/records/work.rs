@@ -123,8 +123,15 @@ impl OutlineRead<'_> {
                 && FileVisibility::tombstone_at(&file, None, &covered).is_none()
             {
                 let (id, at) = (file.id, wire_time(file.created_at));
-                let mut summary = file_summary(file, None, self.task.number, &agents, &people)
-                    .map_err(anyhow::Error::from)?;
+                let mut summary = file_summary(
+                    file,
+                    None,
+                    self.task.number,
+                    &agents,
+                    &people,
+                    self.state.settings(),
+                )
+                .map_err(anyhow::Error::from)?;
                 turned_down.mark(id, &mut summary.file);
                 add_link(records, header, id, at, summary);
                 continue;
@@ -145,6 +152,7 @@ impl OutlineRead<'_> {
                     self.task.number,
                     &agents,
                     &people,
+                    self.state.settings(),
                 )
                 .map_err(anyhow::Error::from)?;
                 summary.file.text = None;

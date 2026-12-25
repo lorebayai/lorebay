@@ -52,14 +52,20 @@ pub struct SpaceFileFilters {
 pub struct FileTaskIdentity {
     pub task_id: String,
     pub key: String,
+    pub short_link: Option<String>,
     pub title: String,
 }
 
-impl From<space_task::Model> for FileTaskIdentity {
-    fn from(task: space_task::Model) -> Self {
+impl FileTaskIdentity {
+    pub(super) fn from_model(task: space_task::Model, settings: &crate::LibrarySettings) -> Self {
         Self {
             task_id: encode_task_id(task.random_id),
             key: format_key(KeyKind::Task, task.number),
+            short_link: super::short_links::short_link(
+                settings,
+                super::short_links::LinkKind::Task,
+                &task.link_token,
+            ),
             title: task.title,
         }
     }
@@ -188,7 +194,8 @@ pub async fn list_space_files(
                     after,
                     binding: &binding,
                 };
-                let mut page = list_file_page(handle, caller, space, read).await?;
+                let mut page =
+                    list_file_page(handle, state.settings(), caller, space, read).await?;
                 let files = page.items.iter_mut().flat_map(|group| &mut group.files);
                 let slots = files.map(|summary| file_slot(&mut summary.file)).collect();
                 add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
@@ -218,6 +225,7 @@ pub async fn list_task_files(
             async |handle| {
                 list_task_file_page(
                     handle,
+                    state.settings(),
                     caller,
                     space,
                     task_id,
@@ -331,13 +339,20 @@ pub(super) async fn file_detail(
     for version in &mut versions {
         turned_down.mark_version(id, version);
     }
-    let mut summary = file_summary(file, version, task.number, &names, &people)?;
+    let mut summary = file_summary(
+        file,
+        version,
+        task.number,
+        &names,
+        &people,
+        state.settings(),
+    )?;
     turned_down.mark(id, &mut summary.file);
     summary.file.agent_mark = mark;
     Ok(AgentFileDetail {
         file: summary,
         space: identity,
-        task: Some(task.into()),
+        task: Some(FileTaskIdentity::from_model(task, state.settings())),
         attached_to: None,
         versions,
     })
@@ -490,6 +505,7 @@ pub(super) fn file_summary(
     task_number: i64,
     names: &HashMap<Uuid, String>,
     people: &HashMap<String, String>,
+    settings: &crate::LibrarySettings,
 ) -> Result<SpaceFileSummary, AgentFileError> {
     let task_key = format_key(KeyKind::Task, task_number);
     let (title, kind) = if let Some(address) = file.link_address.as_deref() {
@@ -515,7 +531,7 @@ pub(super) fn file_summary(
         name,
         title,
         kind,
-        file: AgentFile::from_row(file, stored, agent, people)?,
+        file: AgentFile::from_row(file, stored, agent, people, settings)?,
     })
 }
 
@@ -552,6 +568,7 @@ fn task_file_after(
 
 async fn list_task_file_page(
     handle: OperationHandle<'_>,
+    settings: &crate::LibrarySettings,
     caller: &Caller,
     space: &str,
     task_id: &str,
@@ -595,11 +612,13 @@ async fn list_task_file_page(
         .map(|file| {
             let id = file.id;
             let version = versions.version(id);
-            file_summary(file, version, task.number, &names, &people).map(|mut summary| {
-                summary.space = Some(identity.clone());
-                turned_down.mark(id, &mut summary.file);
-                summary
-            })
+            file_summary(file, version, task.number, &names, &people, settings).map(
+                |mut summary| {
+                    summary.space = Some(identity.clone());
+                    turned_down.mark(id, &mut summary.file);
+                    summary
+                },
+            )
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Page { items, next_cursor })
@@ -634,6 +653,7 @@ fn space_file_after(
 
 async fn list_file_page(
     handle: OperationHandle<'_>,
+    settings: &crate::LibrarySettings,
     caller: &Caller,
     space: &str,
     read: FileRead<'_>,
@@ -679,7 +699,13 @@ async fn list_file_page(
     for (id, _) in tasks {
         let task = task_rows.get(&id).ok_or(AgentFileError::NotFound)?;
         let states = (&versions, &turned_down);
-        let group = task_file_group(task, &files, states, (&names, &people), &identity)?;
+        let group = task_file_group(
+            task,
+            &files,
+            states,
+            (&names, &people),
+            (&identity, settings),
+        )?;
         if !group.files.is_empty() {
             items.push(group);
         }
@@ -692,7 +718,7 @@ fn task_file_group(
     files: &[space_agent_file::Model],
     (versions, turned_down): (&FileVisibility, &TurnedDown),
     (names, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
-    identity: &SpaceIdentity,
+    (identity, settings): (&SpaceIdentity, &crate::LibrarySettings),
 ) -> Result<TaskFileGroup, AgentFileError> {
     let files = files
         .iter()
@@ -704,6 +730,7 @@ fn task_file_group(
                 task.number,
                 names,
                 people,
+                settings,
             )?;
             summary.space = Some(identity.clone());
             turned_down.mark(file.id, &mut summary.file);
@@ -711,7 +738,7 @@ fn task_file_group(
         })
         .collect::<Result<Vec<_>, AgentFileError>>()?;
     Ok(TaskFileGroup {
-        task: task.clone().into(),
+        task: FileTaskIdentity::from_model(task.clone(), settings),
         files,
     })
 }

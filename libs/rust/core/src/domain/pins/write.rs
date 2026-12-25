@@ -69,7 +69,14 @@ pub async fn add_pin(
     };
     let visible = visible_pins(tx, write.state(), caller, (space, open.space.id)).await?;
     let (_, place, _) = pin_places(tx, visible, row.id, None).await?;
-    let pin = render_pin(tx, caller, place.ok_or(PinError::NotFound)?, row.clone()).await?;
+    let pin = render_pin(
+        tx,
+        write.state().settings(),
+        caller,
+        place.ok_or(PinError::NotFound)?,
+        row.clone(),
+    )
+    .await?;
     if repeated {
         write.finish_without_record();
     } else {
@@ -98,7 +105,7 @@ pub async fn move_pin(
         count,
     })?;
     if old == place {
-        let pin = render_pin(tx, caller, place, row).await?;
+        let pin = render_pin(tx, write.state().settings(), caller, place, row).await?;
         write.finish_without_record();
         return Ok(pin);
     }
@@ -108,7 +115,7 @@ pub async fn move_pin(
         .by_id(row.space_id, row.id)
         .await?
         .ok_or(PinError::NotFound)?;
-    let pin = render_pin(tx, caller, place, updated).await?;
+    let pin = render_pin(tx, write.state().settings(), caller, place, updated).await?;
     record(write, caller, operation, &row);
     Ok(pin)
 }

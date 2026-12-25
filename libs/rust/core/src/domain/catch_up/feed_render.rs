@@ -172,6 +172,7 @@ struct Records {
     duplicates: HashMap<Uuid, String>,
     /// The reading person, whose own agents lines name alone.
     reader: Option<Uuid>,
+    link_base: Option<String>,
     words: Words,
 }
 
@@ -314,6 +315,12 @@ impl Records {
             vendor_marks: load_vendor_marks(access, rows.clone()).await?,
             verdicts: load_verdicts(access, rows.clone()).await?,
             reader: stored_id(access.caller.person_id()),
+            link_base: access
+                .state
+                .settings()
+                .released
+                .contains(crate::SHORT_LINKS_SURFACE)
+                .then(|| access.state.settings().web_base.clone()),
             ..Self::default()
         };
         records.load_proposals(access, rows.clone()).await?;
@@ -554,7 +561,10 @@ impl Records {
                 task.title.clone()
             },
             state: cause.is_none().then(|| task.state.clone()),
-            short_link: None,
+            short_link: cause.is_none().then_some(&self.link_base).and_then(|base| {
+                base.as_deref()
+                    .map(|web| short_link_address(web, LinkKind::Task, &task.link_token))
+            }),
         })
     }
 
@@ -675,6 +685,10 @@ impl Records {
         let task = self.tasks.get(&row.record_id)?;
         record.id = encode_task_id(task.random_id);
         record.key = Some(format_key(KeyKind::Task, task.number));
+        record.short_link = (!removed).then_some(&self.link_base).and_then(|base| {
+            base.as_deref()
+                .map(|web| short_link_address(web, LinkKind::Task, &task.link_token))
+        });
         let kind = if row.subkind == "task_started" {
             "live_view"
         } else {
@@ -766,6 +780,10 @@ impl Records {
         record.version = row.version_number;
         let removed = removed || entry.deleted_at.is_some() || version.kind == "deletion";
         record.path = (!removed).then(|| entry.path.clone());
+        record.short_link = (!removed).then_some(&self.link_base).and_then(|base| {
+            base.as_deref()
+                .map(|web| short_link_address(web, LinkKind::Knowledge, &entry.link_token))
+        });
         if removed {
             return Some(removed_knowledge_sentence(&row.subkind).into());
         }

@@ -1512,6 +1512,23 @@ fn page<E: EntityTrait>(query: Select<E>, id: E::Column, after: Option<Uuid>) ->
     }
 }
 
+fn strip_short_links(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.remove("short_link");
+            for child in map.values_mut() {
+                strip_short_links(child);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                strip_short_links(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn task_entry(
     ExportTask {
         db_id,
@@ -1524,11 +1541,13 @@ fn task_entry(
     }: ExportTask,
 ) -> Result<Entry> {
     let markdown = task_markdown(&task, &checkpoints, &results)?;
-    let data = serde_json::to_vec_pretty(&json!({
+    let mut exported = json!({
         "task": task,
         "checkpoints": checkpoints,
         "results": results,
-    }))?;
+    });
+    strip_short_links(&mut exported);
+    let data = serde_json::to_vec_pretty(&exported)?;
     let parts = vec!["tasks".to_owned(), task.key.clone()];
     let item = manifest_item(id, task.key, task.title);
     let scopes = once((ScopeKind::Record, db_id))

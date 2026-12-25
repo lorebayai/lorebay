@@ -48,7 +48,7 @@ pub struct InboxRecordFact {
     pub state: Option<String>,
     #[builder(default = None)]
     pub title: Option<String>,
-    /// A request's short link; `None` for other records and where links aren't released.
+    /// The record's short link; `None` when removed, erased, or links aren't released.
     #[builder(default = None)]
     pub short_link: Option<String>,
 }
@@ -214,12 +214,14 @@ pub async fn inbox_scope_in(
 /// Reads current record facts for Inbox detail, distinguishing removed records from lost access.
 pub async fn read_inbox_record(
     connection: &impl ConnectionTrait,
+    settings: &crate::LibrarySettings,
     scope: &InboxScope,
     target: &InboxRecordRef,
 ) -> Result<Option<InboxRecordFact>, DbErr> {
     match target.kind.as_str() {
-        "knowledge" => read_inbox_knowledge(connection, scope, target).await,
-        "task" => read_inbox_task(connection, scope, target).await,
+        "file" => read_inbox_file(connection, settings, scope, target).await,
+        "knowledge" => read_inbox_knowledge(connection, settings, scope, target).await,
+        "task" => read_inbox_task(connection, settings, scope, target).await,
         _ => Ok(target.key.clone().map(key_only_fact)),
     }
 }
@@ -696,25 +698,97 @@ async fn retained_space_slugs(
     Ok(slugs)
 }
 
-async fn read_inbox_task(
+async fn read_inbox_file(
     c: &impl ConnectionTrait,
+    settings: &crate::LibrarySettings,
     scope: &InboxScope,
     target: &InboxRecordRef,
 ) -> Result<Option<InboxRecordFact>, DbErr> {
-    let row: Option<(Uuid, Uuid, Uuid, String, i64, String)> = stask::Entity::find_by_id(target.id)
+    use crate::entity::space_agent_file as sf;
+    type FileRow = (
+        Uuid,
+        Uuid,
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<DateTime<FixedOffset>>,
+        String,
+    );
+    let row: Option<FileRow> = sf::Entity::find_by_id(target.id)
         .select_only()
         .columns([
-            stask::Column::TenantId,
-            stask::Column::SpaceId,
-            stask::Column::RandomId,
-            stask::Column::Title,
-            stask::Column::Number,
-            stask::Column::State,
+            sf::Column::TenantId,
+            sf::Column::SpaceId,
+            sf::Column::Number,
+            sf::Column::FileName,
+            sf::Column::LinkTitle,
+            sf::Column::LinkAddress,
+            sf::Column::CompletedAt,
+            sf::Column::LinkToken,
         ])
         .into_tuple()
         .one(c)
         .await?;
-    let Some((tenant_id, space_id, random_id, title, number, state)) = row else {
+    let Some((tenant_id, space_id, number, file_name, link_title, link_address, done, token)) = row
+    else {
+        return missing_record_fact(c, "file", target).await;
+    };
+    let Some(space) = visible_space(scope, tenant_id, space_id) else {
+        return Ok(target.key.clone().map(key_only_fact));
+    };
+    let key = format_key(KeyKind::File, number);
+    if let Some(cause) = record_tombstone_cause(c, target.id).await? {
+        return Ok(Some(if cause == Erasure {
+            erased_fact("file", key)
+        } else {
+            removed_fact("file", key, "Removed".into())
+        }));
+    }
+    let link = done
+        .is_some()
+        .then(|| {
+            super::short_links::short_link(settings, super::short_links::LinkKind::File, &token)
+        })
+        .flatten();
+    Ok(Some(InboxRecordFact {
+        short_link: link,
+        id: Some(target.id.to_string()),
+        kind: Some("file".into()),
+        read_command: Some(read_command(
+            "file",
+            &key,
+            &scope.namespace.slug,
+            &space.slug,
+        )),
+        state: None,
+        title: file_name.or(link_title).or(link_address),
+        key,
+    }))
+}
+
+async fn read_inbox_task(
+    c: &impl ConnectionTrait,
+    settings: &crate::LibrarySettings,
+    scope: &InboxScope,
+    target: &InboxRecordRef,
+) -> Result<Option<InboxRecordFact>, DbErr> {
+    let row: Option<(Uuid, Uuid, Uuid, String, i64, String, String)> =
+        stask::Entity::find_by_id(target.id)
+            .select_only()
+            .columns([
+                stask::Column::TenantId,
+                stask::Column::SpaceId,
+                stask::Column::RandomId,
+                stask::Column::Title,
+                stask::Column::Number,
+                stask::Column::State,
+                stask::Column::LinkToken,
+            ])
+            .into_tuple()
+            .one(c)
+            .await?;
+    let Some((tenant_id, space_id, random_id, title, number, state, token)) = row else {
         return missing_record_fact(c, "task", target).await;
     };
     let Some(space) = visible_space(scope, tenant_id, space_id) else {
@@ -729,7 +803,11 @@ async fn read_inbox_task(
         }));
     }
     Ok(Some(InboxRecordFact {
-        short_link: None,
+        short_link: super::short_links::short_link(
+            settings,
+            super::short_links::LinkKind::Task,
+            &token,
+        ),
         id: Some(encode_task_id(random_id)),
         kind: Some("task".into()),
         read_command: Some(read_command(
@@ -746,6 +824,7 @@ async fn read_inbox_task(
 
 async fn read_inbox_knowledge(
     c: &impl ConnectionTrait,
+    settings: &crate::LibrarySettings,
     scope: &InboxScope,
     target: &InboxRecordRef,
 ) -> Result<Option<InboxRecordFact>, DbErr> {
@@ -757,6 +836,7 @@ async fn read_inbox_knowledge(
         Option<String>,
         Option<DateTime<FixedOffset>>,
         Option<i64>,
+        String,
     );
     let row: Option<Row> = sk::Entity::find_by_id(target.id)
         .select_only()
@@ -768,11 +848,13 @@ async fn read_inbox_knowledge(
             sk::Column::DisplayName,
             sk::Column::DeletedAt,
             sk::Column::LatestVersion,
+            sk::Column::LinkToken,
         ])
         .into_tuple()
         .one(c)
         .await?;
-    let Some((tenant_id, space_id, number, path, display_name, deleted_at, latest)) = row else {
+    let Some((tenant_id, space_id, number, path, display_name, deleted_at, latest, token)) = row
+    else {
         return missing_record_fact(c, "knowledge", target).await;
     };
     let Some(space) = visible_space(scope, tenant_id, space_id) else {
@@ -788,7 +870,11 @@ async fn read_inbox_knowledge(
         return Ok(Some(removed_fact("knowledge", key, title)));
     }
     Ok(Some(InboxRecordFact {
-        short_link: None,
+        short_link: super::short_links::short_link(
+            settings,
+            super::short_links::LinkKind::Knowledge,
+            &token,
+        ),
         id: Some(target.id.to_string()),
         kind: Some("knowledge".into()),
         read_command: Some(read_command(

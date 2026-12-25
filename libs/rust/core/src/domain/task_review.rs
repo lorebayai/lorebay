@@ -109,6 +109,7 @@ pub struct ReviewTaskInput {
 pub struct ReviewTaskResult {
     pub task_id: Secret<String>,
     pub key: String,
+    pub short_link: Option<String>,
     pub title: String,
     pub version: i64,
     pub review: TaskReviewState,
@@ -211,6 +212,11 @@ pub async fn read_review_outcome(
                     return Ok(ReviewTaskResult::builder()
                         .task_id(Secret::from(encode_task_id(task.random_id)))
                         .key(format_key(KeyKind::Task, task.number))
+                        .short_link(super::short_links::short_link(
+                            state.settings(),
+                            super::short_links::LinkKind::Task,
+                            &task.link_token,
+                        ))
                         .title(task.title)
                         .version(task.result_version)
                         .review(TaskReviewState::Unreviewed)
@@ -231,6 +237,11 @@ pub async fn read_review_outcome(
                 Ok(ReviewTaskResult::builder()
                     .task_id(Secret::from(encode_task_id(task.random_id)))
                     .key(format_key(KeyKind::Task, task.number))
+                    .short_link(super::short_links::short_link(
+                        state.settings(),
+                        super::short_links::LinkKind::Task,
+                        &task.link_token,
+                    ))
                     .title(task.title)
                     .version(task.result_version)
                     .review(TaskReviewState::Unreviewed)
@@ -764,6 +775,11 @@ async fn build_review_result(
             Ok(ReviewTaskResult::builder()
                 .task_id(Secret::from(encode_task_id(task.random_id)))
                 .key(key)
+                .short_link(super::short_links::short_link(
+                    write.state().settings(),
+                    super::short_links::LinkKind::Task,
+                    &task.link_token,
+                ))
                 .title(task.title.clone())
                 .version(task.result_version)
                 .review(TaskReviewState::Unreviewed)
@@ -787,6 +803,11 @@ async fn build_review_result(
             Ok(ReviewTaskResult::builder()
                 .task_id(Secret::from(encode_task_id(task.random_id)))
                 .key(key)
+                .short_link(super::short_links::short_link(
+                    write.state().settings(),
+                    super::short_links::LinkKind::Task,
+                    &task.link_token,
+                ))
                 .title(task.title.clone())
                 .version(task.result_version)
                 .review(TaskReviewState::Unreviewed)

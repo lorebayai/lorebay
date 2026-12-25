@@ -372,6 +372,13 @@ async function shortNotice(
     );
   }
   if (!scope) notFound();
+  if (
+    link.kind === "task" ||
+    link.kind === "file" ||
+    link.kind === "knowledge"
+  ) {
+    redirectWithPageQuery(host.bases.web, link.address, query);
+  }
   if (link.kind === "space") {
     const space = await readSpaceAddress(
       scope.namespace,
@@ -392,33 +399,15 @@ async function shortNotice(
       within,
     };
   }
-  if (link.kind === "file") {
-    const fileQuery = new URLSearchParams(query);
-    if (!fileQuery.has("v") && link.version !== undefined) {
-      fileQuery.set("v", String(link.version));
-    }
-    const notice = await readObject(
-      "file",
-      scope,
-      space.name,
-      link.key ?? link.id,
-      fileQuery,
-    );
-    const change = notice.change ?? shortChange(t, link, undefined);
-    return { ...notice, change, within };
-  }
   // Other explained links may name a version that's gone.
   const read = link.notice ? new URLSearchParams() : query;
-  const notice =
-    link.kind === "task"
-      ? await readObject(link.kind, scope, space.name, link.key, read)
-      : await readObject(
-          link.kind,
-          scope,
-          space.name,
-          link.key ?? link.id,
-          read,
-        );
+  const notice = await readObject(
+    link.kind,
+    scope,
+    space.name,
+    link.key,
+    read,
+  );
   return { ...notice, change: shortChange(t, link, notice.change), within };
 }
 
@@ -585,7 +574,7 @@ export default async function LinkNoticePage() {
     new URL(host.bases.web).origin,
   );
   full.searchParams.delete("notice", "moved");
-  if (["file", "file_link", "goal_check_file"].includes(match.id)) {
+  if (["file", "goal_check_file"].includes(match.id)) {
     const viewer = await requireViewer(address);
     await gate(match.id);
     noticeFileVersion(parsed.searchParams);

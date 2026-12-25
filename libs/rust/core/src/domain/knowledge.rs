@@ -62,6 +62,7 @@ pub struct KnowledgeEntry {
     pub rule_notice: Option<String>,
     pub id: String,
     pub key: String,
+    pub short_link: Option<String>,
     pub path: String,
     pub name: String,
     pub version: Option<i64>,
@@ -527,6 +528,17 @@ pub(super) async fn named_entry(
         rule_notice,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
+        short_link: entry
+            .deleted_at
+            .is_none()
+            .then(|| {
+                super::short_links::short_link(
+                    state.settings(),
+                    LinkKind::Knowledge,
+                    &entry.link_token,
+                )
+            })
+            .flatten(),
         state: entry_state(handle.transaction(), &entry, &version).await?,
         name: resolved_display_name(&entry),
         path: entry.path,
@@ -1068,6 +1080,11 @@ async fn entry_in_space(
             rule_notice: None,
             id: entry.id.to_string(),
             key: format_key(KeyKind::Knowledge, entry.number),
+            short_link: super::short_links::short_link(
+                state.settings(),
+                LinkKind::Knowledge,
+                &entry.link_token,
+            ),
             name: resolved_display_name(&entry),
             path: entry.path,
             version: None,

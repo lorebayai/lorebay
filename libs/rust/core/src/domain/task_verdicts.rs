@@ -199,6 +199,7 @@ pub struct TaskVerdictOutcome {
     pub outcome: String,
     pub task_id: Secret<String>,
     pub key: String,
+    pub short_link: Option<String>,
     pub title: String,
     pub version: i64,
     pub review: TaskReviewState,
@@ -1333,6 +1334,11 @@ async fn build_verdict_outcome(
         .outcome("done")
         .task_id(Secret::from(encode_task_id(task.random_id)))
         .key(format_key(KeyKind::Task, task.number))
+        .short_link(super::short_links::short_link(
+            state.settings(),
+            super::short_links::LinkKind::Task,
+            &task.link_token,
+        ))
         .title(task.title.clone())
         .version(result_row.version)
         .review(review)

@@ -359,8 +359,8 @@ async fn list(
             .path(space.path(&[KNOWLEDGE_GROUP])?)
             .command(command)
             .query(query)
-            .columns(vec!["Path", "Name", "Key", "Summary"])
-            .fields(vec!["path", "name", "key", "summary"])
+            .columns(vec!["Path", "Name", "Key", "Summary", "Short link"])
+            .fields(vec!["path", "name", "key", "summary", "short_link"])
             .build(),
     )
     .await

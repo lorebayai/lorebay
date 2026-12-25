@@ -116,6 +116,7 @@ pub struct NotePassage {
 pub struct PassageFile {
     pub id: String,
     pub key: String,
+    pub short_link: Option<String>,
     pub name: String,
 }
 
@@ -188,6 +189,7 @@ impl TombstoneDeliverableRole {
 #[builder(field_defaults(setter(into)))]
 pub struct ResultDeliverableTombstone {
     pub key: String,
+    pub short_link: Option<String>,
     pub name: String,
     pub role: TombstoneDeliverableRole,
     pub tombstone: String,
@@ -604,6 +606,7 @@ pub(super) fn place_passages(
                         file: PassageFile {
                             id: summary.file.id.clone(),
                             key: summary.file.key.clone(),
+                            short_link: summary.file.short_link.clone(),
                             name: summary.name.clone(),
                         },
                         version: stored.version,
@@ -623,7 +626,11 @@ pub(super) fn place_passages(
 pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
     connection: &C,
     (tenant_id, space_id, reader): (&str, Uuid, Option<&Caller>),
-    (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
+    (task_numbers, agents, settings): (
+        &HashMap<Uuid, i64>,
+        &HashMap<Uuid, String>,
+        &crate::LibrarySettings,
+    ),
     results: &[space_task_result::Model],
     mut note_file: impl FnMut(Uuid, Uuid, Option<Uuid>),
 ) -> Result<HashMap<Uuid, Vec<ResultDeliverable>>, TaskError> {
@@ -634,7 +641,7 @@ pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
     let mut map = load_draft_deliverables(
         connection,
         (tenant_id, space_id, reader),
-        (task_numbers, agents),
+        (task_numbers, agents, settings),
         &drafts,
         &mut note_file,
     )
@@ -647,7 +654,7 @@ pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
         load_done_deliverables(
             connection,
             tenant_id,
-            (task_numbers, agents),
+            (task_numbers, agents, settings),
             &done,
             &mut note_file,
         )
@@ -869,7 +876,11 @@ fn resolve_checkpoints<I, P>(
 async fn load_draft_deliverables<C: ConnectionTrait>(
     connection: &C,
     (tenant_id, space_id, reader): (&str, Uuid, Option<&Caller>),
-    (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
+    (task_numbers, agents, settings): (
+        &HashMap<Uuid, i64>,
+        &HashMap<Uuid, String>,
+        &crate::LibrarySettings,
+    ),
     drafts: &[&space_task_result::Model],
     note_file: &mut impl FnMut(Uuid, Uuid, Option<Uuid>),
 ) -> Result<HashMap<Uuid, Vec<ResultDeliverable>>, TaskError> {
@@ -900,7 +911,7 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
             let version = versions.version(file.id);
             note_file(*result_id, file.id, version.map(|row| row.id));
             let id = file.id;
-            let mut summary = file_deliverable(version, file, number, agents, &people)?;
+            let mut summary = file_deliverable(version, file, number, agents, (&people, settings))?;
             turned_down.mark(id, &mut summary.file);
             map.entry(*result_id)
                 .or_default()
@@ -913,7 +924,11 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
 async fn load_done_deliverables<C: ConnectionTrait>(
     connection: &C,
     tenant_id: &str,
-    (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
+    (task_numbers, agents, settings): (
+        &HashMap<Uuid, i64>,
+        &HashMap<Uuid, String>,
+        &crate::LibrarySettings,
+    ),
     done: &[&space_task_result::Model],
     note_file: &mut impl FnMut(Uuid, Uuid, Option<Uuid>),
 ) -> Result<HashMap<Uuid, Vec<ResultDeliverable>>, TaskError> {
@@ -954,7 +969,8 @@ async fn load_done_deliverables<C: ConnectionTrait>(
                 covered_deliverable(&row, tombstone)?
             } else {
                 note_file(result_id, file.id, version.map(|row| row.id));
-                let mut summary = file_deliverable(version, file, number, agents, &people)?;
+                let mut summary =
+                    file_deliverable(version, file, number, agents, (&people, settings))?;
                 turned_down.mark(file_id, &mut summary.file);
                 ResultDeliverable::File(Box::new(summary))
             }
@@ -995,9 +1011,9 @@ fn file_deliverable(
     file: space_agent_file::Model,
     number: i64,
     agents: &HashMap<Uuid, String>,
-    people: &HashMap<String, String>,
+    (people, settings): (&HashMap<String, String>, &crate::LibrarySettings),
 ) -> Result<SpaceFileSummary, TaskError> {
-    file_summary(file, version, number, agents, people).map_err(deliverable_file_error)
+    file_summary(file, version, number, agents, people, settings).map_err(deliverable_file_error)
 }
 
 async fn snapshot_tombstones<'a>(
@@ -1023,6 +1039,7 @@ fn covered_deliverable(
     let values = erased_values(erased_at);
     Ok(ResultDeliverable::Tombstone(ResultDeliverableTombstone {
         key: format_key(KeyKind::File, row.file_number),
+        short_link: None,
         name: "File".to_owned(),
         role: TombstoneDeliverableRole::from_db(&row.role)?,
         tombstone: gone_line(code, &values).english(),
@@ -1046,6 +1063,7 @@ fn tombstone_deliverable(
         .unwrap_or_default();
     Ok(ResultDeliverable::Tombstone(ResultDeliverableTombstone {
         key: format_key(KeyKind::File, row.file_number),
+        short_link: None,
         tombstone: gone_line(&code, &values).english(),
         tombstone_code: code,
         tombstone_values: values,
