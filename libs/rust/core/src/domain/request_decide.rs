@@ -1743,6 +1743,7 @@ async fn act(
     resolve_immediate(write, caller, row, (operation, now), (input, hold, relay)).await
 }
 
+// The control calls are boxed: inline, their futures grow the stack every other decision needs.
 async fn resolve_immediate(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -1758,7 +1759,8 @@ async fn resolve_immediate(
     };
     if let Prepared::Withdraw { cause, words } = &change {
         let end = (*cause, words.as_str(), stored_id(caller.person_id()));
-        *row = apply_withdrawal(write, &caller.tenant_id, row.clone(), end, now).await?;
+        let withdrawal = apply_withdrawal(write, &caller.tenant_id, row.clone(), end, now);
+        *row = Box::pin(withdrawal).await?;
         return Ok(());
     }
     let decider = kind_decider(caller)?;
@@ -1794,7 +1796,12 @@ async fn resolve_immediate(
     }
     host_effect(write, row, &decider, (operation, &input)).await?;
     if let Prepared::Change(control, approver) = change {
-        control_operations::make_change(write, (control, approver), row).await?;
+        Box::pin(control_operations::make_change(
+            write,
+            (control, approver),
+            row,
+        ))
+        .await?;
     }
     request_event(write, caller, row, operation, Some("pending")).await?;
     settle_attached_joins(write, caller, row, operation, now).await?;
