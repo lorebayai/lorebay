@@ -153,7 +153,11 @@ export function ObjectRef(props: ObjectRefProps) {
         )}
         {t.rich("ui.shared.objectRef.deleted", {
           title: props.title,
-          s: (chunks) => <s className={styles.deletedTitle}>{chunks}</s>,
+          s: (chunks) => (
+            <s className={styles.deletedTitle}>
+              <bdi>{chunks}</bdi>
+            </s>
+          ),
         })}
       </span>
     );

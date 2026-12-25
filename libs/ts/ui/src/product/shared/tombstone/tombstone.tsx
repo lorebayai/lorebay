@@ -38,12 +38,23 @@ export function Tombstone({
   ...props
 }: TombstoneProps) {
   const t = useTranslations();
-  const byActor = {
-    history: t("ui.shared.tombstone.erasedBy", { actor }),
-    "file-version": t("ui.shared.tombstone.deletedBy", { actor }),
-    proposal: t("ui.shared.tombstone.erasedBy", { actor }),
-    comment: t("ui.shared.tombstone.removedBy", { actor }),
-  }[variant];
+  const bdi = (value: ReactNode) => <bdi>{value}</bdi>;
+  const words =
+    variant === "file-version"
+      ? t.rich("ui.shared.tombstone.fileVersionDeleted", {
+          subject: subject ?? "",
+          actor,
+          v: bdi,
+        })
+      : variant === "proposal"
+        ? t.rich("ui.shared.tombstone.proposalErased", {
+            subject: subject ?? "",
+            actor,
+            v: bdi,
+          })
+        : variant === "comment"
+          ? t.rich("ui.shared.tombstone.removedBy", { actor, v: bdi })
+          : t.rich("ui.shared.tombstone.erasedBy", { actor, v: bdi });
   const own = {
     className: partClassName(styles.line, className),
     "data-variant": variant,
@@ -51,8 +62,13 @@ export function Tombstone({
       <>
         {showIcon && <Icon icon={Eraser} className={styles.eraser} />}
         <span className={styles.words}>
-          {subject && `${subject}${variant === "history" ? " · " : " "}`}
-          {byActor} ·{" "}
+          {variant === "history" && subject && (
+            <>
+              <bdi>{subject}</bdi>
+              {" · "}
+            </>
+          )}
+          {words} ·{" "}
           <time className={styles.time} dateTime={date.dateTime}>
             {date.label}
           </time>

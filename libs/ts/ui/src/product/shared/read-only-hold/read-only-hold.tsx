@@ -56,9 +56,10 @@ export function ReadOnlyHold(props: ReadOnlyHoldProps) {
         placement="page-edge"
         icon={Archive}
         titleElement="span"
-        title={t("ui.shared.readOnlyHold.archivedTitle", {
+        title={t.rich("ui.shared.readOnlyHold.archivedTitle", {
           space,
           date: archivedOn,
+          v: (value) => <bdi>{value}</bdi>,
         })}
         actions={
           onUnarchive ? (

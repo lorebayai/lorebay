@@ -121,10 +121,14 @@ export function Halo({
   const restCount = formats.number(rest.length);
   const moreLabel = expanded
     ? t("ui.shared.halo.fewer")
-    : t("ui.shared.halo.more", { count: restCount });
+    : t("ui.shared.halo.more", { number: rest.length, count: restCount });
   const moreAriaLabel = expanded
     ? t("ui.shared.halo.fewerFor", { name })
-    : t("ui.shared.halo.moreFor", { count: restCount, name });
+    : t("ui.shared.halo.moreFor", {
+        number: rest.length,
+        count: restCount,
+        name,
+      });
   const own = {
     className: partClassName(styles.row, className),
     "data-seen": first ? undefined : "",

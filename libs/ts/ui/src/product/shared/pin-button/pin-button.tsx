@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import type { Translate } from "../../../../messages";
 import { Archive, Check, Copy, Ellipsis, Pin } from "lucide-react";
+import { useFormats, type Formats } from "../../../format";
 import {
   useId,
   useLayoutEffect,
@@ -140,21 +141,59 @@ export interface RecordPinControls {
 export type PinIconButtonProps = RecordPinControls &
   Pick<MenuProps, "open" | "defaultOpen" | "onOpenChange">;
 
-function pinnedWords(t: Translate, targets: readonly PinTarget[]) {
+function pinSummary(
+  t: Translate,
+  formats: Formats,
+  targets: readonly PinTarget[],
+  objectName?: string,
+) {
   const places = new Map<string | undefined, string[]>([[undefined, []]]);
   for (const { label, pinned, pinnedBy } of targets)
     if (pinned) places.set(pinnedBy, [...(places.get(pinnedBy) ?? []), label]);
-  return Array.from(places)
-    .filter(([, names]) => names.length > 0)
-    .map(([by, names]) =>
-      by
-        ? t("ui.shared.pinButton.toPlacesBy", {
-            names: joinNames(t, names),
+  const groups = Array.from(places).filter(([, names]) => names.length > 0);
+  if (groups.length === 0) return undefined;
+
+  const formatGroup = ([by, names]: readonly [
+    string | undefined,
+    readonly string[],
+  ]) => {
+    const joined = joinNames(t, names);
+    if (objectName !== undefined) {
+      return by
+        ? t("ui.shared.pinButton.pinnedNameToPlacesBy", {
+            name: objectName,
+            places: joined,
             by,
           })
-        : t("ui.shared.pinButton.toPlaces", { names: joinNames(t, names) }),
-    )
-    .join(t("ui.shared.pinButton.placesSeparator"));
+        : t("ui.shared.pinButton.pinnedNameToPlaces", {
+            name: objectName,
+            places: joined,
+          });
+    }
+    return by
+      ? t("ui.shared.pinButton.pinnedToPlacesBy", { places: joined, by })
+      : t("ui.shared.pinButton.pinnedToPlaces", { places: joined });
+  };
+
+  if (groups.length === 1 && groups[0]) return formatGroup(groups[0]);
+  if (groups.length === 2 && groups[0] && groups[1]) {
+    const [first, second] = groups;
+    const values = {
+      firstBy: first[0] ? "yes" : "no",
+      firstPlaces: joinNames(t, first[1]),
+      firstAuthor: first[0] ?? "",
+      secondBy: second[0] ? "yes" : "no",
+      secondPlaces: joinNames(t, second[1]),
+      secondAuthor: second[0] ?? "",
+    };
+    return objectName !== undefined
+      ? t("ui.shared.pinButton.pinnedNameTwoGroups", {
+          name: objectName,
+          ...values,
+        })
+      : t("ui.shared.pinButton.pinnedTwoGroups", values);
+  }
+  return formats.list(groups.map(formatGroup), "and");
 }
 
 /** The pins as a reader sees them: only what is pinned, and by whom, when they can't change it. */
@@ -258,15 +297,14 @@ export function PinIconButton({
   ...openProps
 }: PinIconButtonProps) {
   const t = useTranslations();
+  const formats = useFormats();
   const trigger = useRef<HTMLButtonElement>(null);
   const changeTarget = useTargetChange(onTargetChange, trigger);
-  const words = pinnedWords(t, targets);
-  const tip = words
-    ? t("ui.shared.pinButton.pinnedWords", { words })
-    : t("ui.shared.pinButton.pin");
-  const name = words
-    ? t("ui.shared.pinButton.pinnedObjectWords", { name: objectName, words })
-    : t("ui.shared.pinButton.pinName", { name: objectName });
+  const tipSummary = pinSummary(t, formats, targets);
+  const nameSummary = pinSummary(t, formats, targets, objectName);
+  const tip = tipSummary ?? t("ui.shared.pinButton.pin");
+  const name =
+    nameSummary ?? t("ui.shared.pinButton.pinName", { name: objectName });
   const pinObjectLabel = t("ui.shared.pinButton.pinName", { name: objectName });
 
   if (!onTargetChange) {
@@ -296,7 +334,7 @@ export function PinIconButton({
           <PinTrigger
             name={name}
             tip={tip}
-            data-pinned={words ? "" : undefined}
+            data-pinned={tipSummary ? "" : undefined}
           />
         }
       />
@@ -320,8 +358,9 @@ export function PinIconButton({
                 {targetAction(t, target)}
                 {target.pinned && target.pinnedBy && (
                   <small className={styles.pinnedBy}>
-                    {t("ui.shared.pinButton.pinnedBy", {
+                    {t.rich("ui.shared.pinButton.pinnedBy", {
                       name: target.pinnedBy,
+                      v: (value) => <bdi>{value}</bdi>,
                     })}
                   </small>
                 )}
@@ -466,8 +505,9 @@ export function PinnedList({
                   <small className={styles.summary}>
                     {item.kind} · {item.space} ·{" "}
                     {item.pinned
-                      ? t("ui.shared.pinnedList.pinnedBy", {
+                      ? t.rich("ui.shared.pinnedList.pinnedBy", {
                           name: item.pinnedBy,
+                          v: (value) => <bdi>{value}</bdi>,
                         })
                       : t("ui.shared.pinnedList.unpinned")}
                   </small>
@@ -514,7 +554,7 @@ export function PinnedList({
         icon={Pin}
         heading={
           <h2 id={id} ref={heading} tabIndex={-1}>
-            {t("ui.shared.pinButton.pinned")}
+            {t("ui.shared.pinnedList.heading")}
           </h2>
         }
         actions={<span className={styles.count}>{pinned.length}</span>}
@@ -589,7 +629,7 @@ export function PinMoreSheet({
       >
         <div role="group" aria-labelledby={id} className={styles.sheetGroup}>
           <span id={id} className={styles.sheetLabel}>
-            {t("ui.shared.pinButton.pin")}
+            {t("ui.shared.pinMoreSheet.pin")}
           </span>
           {targets.map((target) => (
             <PhoneSheetAction
@@ -604,8 +644,9 @@ export function PinMoreSheet({
                 {targetAction(t, target)}
                 {target.pinned && target.pinnedBy && (
                   <small className={styles.pinnedBy}>
-                    {t("ui.shared.pinButton.pinnedBy", {
+                    {t.rich("ui.shared.pinButton.pinnedBy", {
                       name: target.pinnedBy,
+                      v: (value) => <bdi>{value}</bdi>,
                     })}
                   </small>
                 )}

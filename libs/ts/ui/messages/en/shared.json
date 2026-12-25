@@ -72,18 +72,18 @@
     "removedNote": "(removed)"
   },
   "actorStack": {
-    "extra": "{count} more",
-    "namesAndExtra": "{names} and {count} more"
+    "extra": "{number, plural, one {{count} more} other {{count} more}}",
+    "namesAndExtra": "{number, plural, one {\u2068{names}\u2069 and {count} more} other {\u2068{names}\u2069 and {count} more}}"
   },
   "agentMark": {
-    "forSponsor": "{self, select, yes {for you} other {for {name}}}"
+    "forSponsor": "{self, select, yes {for you} other {for <v>{name}</v>}}"
   },
   "agentQuote": {
     "more": "more",
     "less": "less",
-    "says": "says",
-    "noNoteInline": "left no note.",
-    "noNote": "{name} left no note."
+    "inlineSays": "<mark></mark> says <quote></quote>",
+    "inlineNoNote": "<mark></mark> left no note.",
+    "noNote": "<v>{name}</v> left no note."
   },
   "dock": {
     "waitingOnYou": "{count} waiting on you",
@@ -96,9 +96,9 @@
     "textChange": "{text}, {actor}, {time}.",
     "was": "was <strong>{status}</strong>",
     "fewer": "Fewer",
-    "more": "{count} more",
-    "fewerFor": "Fewer · {name}",
-    "moreFor": "{count} more · {name}"
+    "more": "{number, plural, one {{count} more} other {{count} more}}",
+    "fewerFor": "Fewer · \u2068{name}\u2069",
+    "moreFor": "{number, plural, one {{count} more · \u2068{name}\u2069} other {{count} more · \u2068{name}\u2069}}"
   },
   "manualCopy": {
     "couldntCopy": "Couldn't copy.",
@@ -134,19 +134,20 @@
   "pinButton": {
     "pin": "Pin",
     "pinned": "Pinned",
-    "pinName": "Pin {name}",
-    "pinnedName": "Pinned {name}",
-    "unpinnedName": "Unpinned {name}",
-    "pinnedWords": "Pinned {words}",
-    "pinnedObjectWords": "Pinned {name} {words}",
-    "toPlaces": "to {names}",
-    "toPlacesBy": "to {names} by {by}",
-    "placesSeparator": ", and ",
+    "pinName": "Pin \u2068{name}\u2069",
+    "pinnedName": "Pinned \u2068{name}\u2069",
+    "unpinnedName": "Unpinned \u2068{name}\u2069",
+    "pinnedToPlaces": "Pinned to {places}",
+    "pinnedToPlacesBy": "Pinned to {places} by \u2068{by}\u2069",
+    "pinnedNameToPlaces": "Pinned \u2068{name}\u2069 to {places}",
+    "pinnedNameToPlacesBy": "Pinned \u2068{name}\u2069 to {places} by \u2068{by}\u2069",
+    "pinnedTwoGroups": "Pinned {firstBy, select, yes {to {firstPlaces} by \u2068{firstAuthor}\u2069} other {to {firstPlaces}}}, and {secondBy, select, yes {to {secondPlaces} by \u2068{secondAuthor}\u2069} other {to {secondPlaces}}}",
+    "pinnedNameTwoGroups": "Pinned \u2068{name}\u2069 {firstBy, select, yes {to {firstPlaces} by \u2068{firstAuthor}\u2069} other {to {firstPlaces}}}, and {secondBy, select, yes {to {secondPlaces} by \u2068{secondAuthor}\u2069} other {to {secondPlaces}}}",
     "pinnedTo": "Pinned to {label}",
     "unpinFrom": "Unpin from {label}",
     "pinTo": "Pin to {label}",
     "unpinnedFrom": "Unpinned from {label}",
-    "pinnedBy": "Pinned by {name}"
+    "pinnedBy": "Pinned by <v>{name}</v>"
   },
   "pinFeedback": {
     "undo": "Undo",
@@ -154,15 +155,17 @@
   },
   "pinMoreSheet": {
     "more": "More",
+    "pin": "Pin",
     "copyLink": "Copy link",
     "archive": "Archive"
   },
   "pinnedList": {
+    "heading": "Pinned",
     "unpinned": "Unpinned",
     "removed": "Unpinned {name}. Undo for 10 seconds.",
-    "pinnedBy": "pinned by {name}",
+    "pinnedBy": "pinned by <v>{name}</v>",
     "unpin": "Unpin",
-    "unpinName": "Unpin {name}",
+    "unpinName": "Unpin \u2068{name}\u2069",
     "empty": "Nothing pinned. Pin a goal, task or Knowledge entry to keep it here."
   },
   "promptCopy": {
@@ -176,8 +179,8 @@
     "refusedHint": "<strong>Press {shortcut}</strong> to copy the selected prompt, then paste it into {agent}'s chat."
   },
   "provenanceLine": {
-    "forName": "for {name}",
-    "action": "{action} by <strong>{actor}</strong>{hasDate, select, yes {, {date}} other {}}"
+    "forName": "for <v>{name}</v>",
+    "action": "{action} by <strong><v>{actor}</v></strong>{hasDate, select, yes {, {date}} other {}}"
   },
   "provenanceUndo": {
     "takenBack": "Taken back",
@@ -188,13 +191,11 @@
     "undoneAnnouncement": "Take back undone",
     "notMe": "Not me",
     "takeItBack": "Take it back",
-    "takenBackAction": "taken back",
-    "answeredAction": "answered",
-    "approvedAction": "approved",
+    "decided": "{outcome, select, answered {answered} approved {approved} other {taken back}} by <strong><v>{actor}</v></strong>, {date}",
     "cancel": "Cancel"
   },
   "readOnlyHold": {
-    "archivedTitle": "{space} is archived · {date}.",
+    "archivedTitle": "<v>{space}</v> is archived · {date}.",
     "unarchive": "Unarchive",
     "archivedBody": "You can read everything in it; nothing in it changes."
   },
@@ -236,9 +237,10 @@
     "providerWaiting": "Finish in the {name} window."
   },
   "tombstone": {
-    "erasedBy": "erased by {actor}",
-    "deletedBy": "deleted by {actor}",
-    "removedBy": "removed by {actor}"
+    "erasedBy": "erased by <v>{actor}</v>",
+    "removedBy": "removed by <v>{actor}</v>",
+    "fileVersionDeleted": "<v>{subject}</v> deleted by <v>{actor}</v>",
+    "proposalErased": "<v>{subject}</v> erased by <v>{actor}</v>"
   },
   "waitingCard": {
     "undo": "Undo"

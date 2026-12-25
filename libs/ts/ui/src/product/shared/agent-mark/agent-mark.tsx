@@ -102,9 +102,10 @@ export function AgentMark({
                 )}
                 {sponsorName && (
                   <span className={styles.sponsor}>
-                    {t("ui.shared.agentMark.forSponsor", {
+                    {t.rich("ui.shared.agentMark.forSponsor", {
                       self: sponsorSelf,
                       name: sponsorFirst,
+                      v: (value) => <bdi>{value}</bdi>,
                     })}
                   </span>
                 )}

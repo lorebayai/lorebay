@@ -4,7 +4,7 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { partClassName } from "../../../styles/part-class-name";
 import { HarnessLogo, type HarnessLogoProps } from "../../agents/harness-logo";
 import styles from "./provenance-line.module.css";
@@ -17,7 +17,8 @@ export type ProvenanceSegment =
       harness?: Pick<HarnessLogoProps, "harness" | "provenance">;
     }
   | { kind: "action"; action: string; actor: string; date?: string }
-  | { kind: "channel" | "text"; text: string };
+  | { kind: "channel"; text: string }
+  | { kind: "text"; text: ReactNode };
 
 export type ProvenanceLineProps = Omit<PartProps<"span">, "children"> & {
   segments: readonly ProvenanceSegment[];
@@ -39,8 +40,9 @@ function Segment({ segment }: { segment: ProvenanceSegment }) {
           {segment.forName && (
             <>
               {" "}
-              {t("ui.shared.provenanceLine.forName", {
+              {t.rich("ui.shared.provenanceLine.forName", {
                 name: segment.forName,
+                v: (value) => <bdi>{value}</bdi>,
               })}
             </>
           )}
@@ -53,6 +55,7 @@ function Segment({ segment }: { segment: ProvenanceSegment }) {
         hasDate: segment.date ? "yes" : "no",
         date: segment.date ?? "",
         strong: (chunks) => <strong>{chunks}</strong>,
+        v: (value) => <bdi>{value}</bdi>,
       });
     default:
       return segment.text;

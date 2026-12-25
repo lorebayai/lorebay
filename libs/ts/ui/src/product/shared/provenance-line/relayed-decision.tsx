@@ -58,7 +58,7 @@ export function RelayedDecision({
 }: RelayedDecisionProps) {
   const t = useTranslations();
   const [phase, setPhase] = useState<"decided" | "held" | "taken">("decided");
-  const [announcement, setAnnouncement] = useState("");
+  const [announcement, setAnnouncement] = useState<"takenBack" | "undone">();
   const moveFocus = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -78,19 +78,19 @@ export function RelayedDecision({
   function takeBack() {
     moveFocus.current = true;
     setPhase("held");
-    setAnnouncement(t("ui.shared.relayedDecision.takenBackAnnouncement"));
+    setAnnouncement("takenBack");
   }
 
   function undo() {
     moveFocus.current = true;
     setPhase("decided");
-    setAnnouncement(t("ui.shared.relayedDecision.undoneAnnouncement"));
+    setAnnouncement("undone");
   }
 
   function commit() {
     moveFocus.current = document.activeElement === undoRef.current;
     setPhase("taken");
-    setAnnouncement("");
+    setAnnouncement(undefined);
     onTakeBack?.();
   }
 
@@ -153,10 +153,14 @@ export function RelayedDecision({
           tabIndex={-1}
           segments={[
             {
-              kind: "action",
-              action: t("ui.shared.relayedDecision.takenBackAction"),
-              actor,
-              date: takenBackDate,
+              kind: "text",
+              text: t.rich("ui.shared.relayedDecision.decided", {
+                outcome: "takenBack",
+                actor,
+                date: takenBackDate,
+                strong: (chunks) => <strong>{chunks}</strong>,
+                v: (value) => <bdi>{value}</bdi>,
+              }),
             },
           ]}
         />
@@ -166,14 +170,14 @@ export function RelayedDecision({
           <ProvenanceLine
             segments={[
               {
-                kind: "action",
-                action: t(
-                  outcome === "answered"
-                    ? "ui.shared.relayedDecision.answeredAction"
-                    : "ui.shared.relayedDecision.approvedAction",
-                ),
-                actor,
-                date,
+                kind: "text",
+                text: t.rich("ui.shared.relayedDecision.decided", {
+                  outcome,
+                  actor,
+                  date,
+                  strong: (chunks) => <strong>{chunks}</strong>,
+                  v: (value) => <bdi>{value}</bdi>,
+                }),
               },
               { kind: "channel", text: channel },
             ]}
@@ -240,7 +244,13 @@ export function RelayedDecision({
           </div>
         </>
       )}
-      <VisuallyHidden role="status">{announcement}</VisuallyHidden>
+      <VisuallyHidden role="status">
+        {announcement === "takenBack"
+          ? t("ui.shared.relayedDecision.takenBackAnnouncement")
+          : announcement === "undone"
+            ? t("ui.shared.relayedDecision.undoneAnnouncement")
+            : undefined}
+      </VisuallyHidden>
     </div>
   );
 }

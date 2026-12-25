@@ -105,25 +105,23 @@ export function AgentQuote({
         children:
           variant === "inline" ? (
             <p className={styles.words}>
-              {mark}{" "}
-              {hasWords ? (
-                <>
-                  <span className={styles.label}>
-                    {t("ui.shared.agentQuote.says")}
-                  </span>{" "}
-                  {preview ? (
-                    <InlineDisclosure
-                      preview={preview}
-                      full={full}
-                      defaultExpanded={defaultExpanded}
-                    />
-                  ) : (
-                    <span dir="auto">{full}</span>
-                  )}
-                </>
-              ) : (
-                t("ui.shared.agentQuote.noNoteInline")
-              )}
+              {hasWords
+                ? t.rich("ui.shared.agentQuote.inlineSays", {
+                    mark: () => mark,
+                    quote: () =>
+                      preview ? (
+                        <InlineDisclosure
+                          preview={preview}
+                          full={full}
+                          defaultExpanded={defaultExpanded}
+                        />
+                      ) : (
+                        <span dir="auto">{full}</span>
+                      ),
+                  })
+                : t.rich("ui.shared.agentQuote.inlineNoNote", {
+                    mark: () => mark,
+                  })}
             </p>
           ) : (
             <>
@@ -159,7 +157,10 @@ export function AgentQuote({
                 </blockquote>
               ) : (
                 <p className={styles.words}>
-                  {t("ui.shared.agentQuote.noNote", { name: agent.name })}
+                  {t.rich("ui.shared.agentQuote.noNote", {
+                    name: agent.name,
+                    v: (value) => <bdi>{value}</bdi>,
+                  })}
                 </p>
               )}
             </>

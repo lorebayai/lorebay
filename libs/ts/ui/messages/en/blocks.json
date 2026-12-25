@@ -12,7 +12,7 @@
     "apiReference": "API reference",
     "pluginCommands": "Plugin commands",
     "settings": "Settings",
-    "namespaceSettings": "{name} settings",
+    "namespaceSettings": "\u2068{name}\u2069 settings",
     "developer": "Developer"
   },
   "appShell": {

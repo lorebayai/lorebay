@@ -190,9 +190,13 @@ export function ActorStack({
     ? names
       ? t("ui.shared.actorStack.namesAndExtra", {
           names,
+          number: extraCount,
           count: formats.number(extraCount),
         })
-      : t("ui.shared.actorStack.extra", { count: formats.number(extraCount) })
+      : t("ui.shared.actorStack.extra", {
+          number: extraCount,
+          count: formats.number(extraCount),
+        })
     : names;
 
   return renderElement(
