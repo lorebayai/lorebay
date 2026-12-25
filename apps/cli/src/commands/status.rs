@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use crate::agent_shell::{self, AgentShell};
+use crate::agent_shell::{self, AgentShell, Source};
 use crate::constants::{AGENT_NO_SPACE, CODE, DEFAULT_DEVICE_NAME, DETAIL, NAMESPACES};
 use crate::credentials::{Credential, Session, SignIn, Store};
 use crate::device::{current_device_name, read_named};
@@ -62,18 +62,29 @@ async fn agent_status(store: &Store, agent: &AgentShell) -> Result<Outcome> {
         ),
         Err(error) => return Err(error),
     };
-    let (tool_short, tool_long) = agent.tool.names();
-    let line = format!(
-        "Signed in as {} ({tool_short}) for {} in {ns_label} · through {tool_long}'s connection",
-        names.agent, names.sponsor_name
-    );
-    let body = json!({"server": server.record, "sign_in": {
-        "kind": "agent_connection",
+    let mut sign_in = json!({
         "agent": {"id": agent.id.to_string(), "name": names.agent},
         "person": {"id": names.sponsor_id, "name": names.sponsor_name},
         "namespace": ns_record,
-        "tool": agent.tool,
-    }});
+    });
+    let (kind, acting, through) = match &agent.source {
+        Source::Run(_) => ("unattended_run", names.agent, "unattended run".to_owned()),
+        Source::Shell(shell) => {
+            let (tool_short, tool_long) = shell.tool.names();
+            sign_in["tool"] = json!(shell.tool);
+            (
+                "agent_connection",
+                format!("{} ({tool_short})", names.agent),
+                format!("through {tool_long}'s connection"),
+            )
+        }
+    };
+    sign_in["kind"] = json!(kind);
+    let line = format!(
+        "Signed in as {acting} for {} in {ns_label} · {through}",
+        names.sponsor_name
+    );
+    let body = json!({"server": server.record, "sign_in": sign_in});
     Ok(Outcome::sentence(body, line).with_human_header(server.line))
 }
 

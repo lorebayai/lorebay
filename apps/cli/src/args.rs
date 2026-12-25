@@ -24,6 +24,16 @@ const SPACE_HELP: &str = "Space slug or <namespace>/<space>";
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentCommand {
+    /// Add a sign-in for an agent's runs that have no browser, such as CI.
+    AddRun {
+        #[arg(help = "Agent ID or name")]
+        agent: String,
+        #[arg(
+            long,
+            help = "Space the run's sessions start in, as a slug or <namespace>/<space>"
+        )]
+        space: Option<String>,
+    },
     /// Decline an agent's pending join to one space.
     Decline {
         #[arg(help = "Agent ID, or its name among agents waiting for an OK")]

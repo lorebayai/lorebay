@@ -26,6 +26,11 @@ mod spaces;
 mod status;
 mod task_filters;
 mod tasks;
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the server's records and CLI output fields."
+)]
+mod unattended_run;
 
 mod agent_files;
 #[expect(
