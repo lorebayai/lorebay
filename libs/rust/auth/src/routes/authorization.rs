@@ -6,9 +6,9 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{
-    Caller, FoundLink, KnowledgeProposalVendor, NamespaceIdentity, TenantError, VendorMark,
-    find_link, read_namespace, read_request_link, read_space_link, request_link_json,
-    space_link_json, valid_link_token,
+    Caller, FoundLink, KnowledgeProposalVendor, LinkReadError, NamespaceIdentity, TenantError,
+    VendorMark, find_link, goal_link_error, goal_link_json, read_goal_link, read_namespace,
+    read_request_link, read_space_link, request_link_json, space_link_json, valid_link_token,
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
@@ -748,6 +748,9 @@ pub(crate) async fn get_link(
         .map_err(|error| internal_problem(&error, "short link read"))?
     {
         Some(FoundLink::ConsentHandOff) => hand_off_link(&state, &caller, &token, &tenant.id).await,
+        Some(FoundLink::Goal { tenant_id, goal_id }) => {
+            goal_link(&state, &caller, &token, (&tenant_id, &goal_id)).await
+        }
         Some(FoundLink::Request {
             tenant_id,
             request_id,
@@ -779,6 +782,27 @@ async fn hand_off_link(
         Json(serde_json::json!({"kind":"consent_hand_off","request":row.id})),
     )
         .into_response())
+}
+
+async fn goal_link(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    token: &str,
+    (tenant_id, goal_id): (&str, &str),
+) -> Result<Response, AuthProblem> {
+    let reader = link_reader(state, caller, tenant_id)
+        .await?
+        .ok_or_else(not_found_problem)?;
+    let link = read_goal_link(&state.library, &reader, goal_id, None)
+        .await
+        .map_err(|error| match goal_link_error(error) {
+            LinkReadError::Internal(error) => {
+                AuthProblem::from(internal_problem(error.as_ref(), "short link read"))
+            }
+            LinkReadError::NotFound => not_found_problem().into(),
+        })?;
+    let web = &state.library.settings().web_base;
+    Ok((no_store_headers(), Json(goal_link_json(web, token, link))).into_response())
 }
 
 async fn space_link(

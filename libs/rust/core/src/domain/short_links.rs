@@ -1,23 +1,33 @@
+use lorebay_http::SERVER_INTERNAL;
+use lorebay_types::encoded_record_url;
 use sea_orm::{ConnectionTrait, DbErr};
 use serde_json::{Value, json};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use super::goals::{Goal, GoalError, get_goal_by_id};
 use super::id::{CROCKFORD_ALPHABET, LINK_TOKEN_LENGTH, random_link_token};
 use super::person_requests::read_request_in_tenant;
-use super::spaces::{SpaceIdentity, read_directory_space, space_address, space_namespace};
+use super::spaces::{
+    SpaceIdentity, read_directory_space, read_space, space_address, space_namespace,
+};
 use super::stored::stored_id;
-use crate::repository::{PersonRequestRepository, ShortLinkRepository, SpaceRepository};
+use crate::repository::{
+    GoalRepository, PersonRequestRepository, ShortLinkRepository, SpaceRepository,
+};
 use crate::{
     CallTarget, Caller, FoundSpace, LibrarySettings, LibraryState, ListedSpace, PersonRequestError,
     SHORT_LINKS_SURFACE, Space, SpaceAccessError, SpaceError, SpaceNamespace, TargetKind,
 };
 
+/// Detail string returned for every unknown, foreign, hand-off or unreadable link.
+pub const LINK_NOT_FOUND_DETAIL: &str = "This link doesn't exist or you don't have access.";
+
 #[derive(Debug, Error)]
 pub enum LinkReadError {
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("This link doesn't exist or you don't have access.")]
+    #[error("{LINK_NOT_FOUND_DETAIL}")]
     NotFound,
 }
 
@@ -31,6 +41,10 @@ pub enum LinkKind {
 
 pub enum FoundLink {
     ConsentHandOff,
+    Goal {
+        tenant_id: String,
+        goal_id: String,
+    },
     Request {
         tenant_id: String,
         request_id: String,
@@ -38,6 +52,14 @@ pub enum FoundLink {
     Space {
         tenant_id: String,
     },
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalLink {
+    pub goal: Goal,
+    pub namespace: SpaceNamespace,
+    pub space: SpaceIdentity,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -97,6 +119,15 @@ pub async fn find_link<C: ConnectionTrait>(
         .build();
     match reservations.kind_of(token).await?.as_deref() {
         Some("c") => Ok(Some(FoundLink::ConsentHandOff)),
+        Some("g") => Ok(GoalRepository::builder()
+            .connection(connection)
+            .build()
+            .by_link_token(token)
+            .await?
+            .map(|goal| FoundLink::Goal {
+                tenant_id: goal.tenant_id.to_string(),
+                goal_id: goal.id.to_string(),
+            })),
         Some("r") => Ok(PersonRequestRepository::builder()
             .connection(connection)
             .build()
@@ -205,11 +236,46 @@ pub async fn read_request_link(
         .await
 }
 
-/// Resolves a short link token for a caller in their own tenant; hand-offs and foreign links answer `NotFound`.
+/// Resolves a goal by its ID under the rules that read the goal itself.
+pub async fn read_goal_link(
+    state: &LibraryState,
+    caller: &Caller,
+    goal_id: &str,
+    version: Option<i64>,
+) -> Result<GoalLink, GoalError> {
+    let read = get_goal_by_id(state, caller, goal_id, version).await?;
+    let space = read_space(state, caller, &read.goal.space.id.to_string())
+        .await
+        .map_err(|error| match error {
+            SpaceError::Database(error) => GoalError::Database(error),
+            SpaceError::Internal(error) => GoalError::Internal(error),
+            SpaceError::Access(error) => GoalError::Access(error),
+            SpaceError::Tenant(error) => GoalError::Tenant(error),
+            SpaceError::Caller(error) => GoalError::Caller(error),
+            _ => GoalError::NotFound,
+        })?;
+    Ok(GoalLink {
+        goal: read.goal,
+        namespace: space.namespace,
+        space: SpaceIdentity::builder()
+            .id(space.id)
+            .slug(space.slug)
+            .name(space.name)
+            .state(space.state)
+            .archived_by(space.archived_by)
+            .archived_at(space.archived_at)
+            .hold(space.hold)
+            .build(),
+    })
+}
+
+/// Resolves a short link token for a caller in their own tenant, checking `expected_kind`; hand-offs, mismatches and foreign links answer `NotFound`.
 pub async fn resolve_short_link(
     state: &LibraryState,
     caller: &Caller,
+    expected_kind: &str,
     token: &str,
+    version: Option<i64>,
 ) -> Result<Value, LinkReadError> {
     if !valid_link_token(token) {
         return Err(LinkReadError::NotFound);
@@ -223,7 +289,14 @@ pub async fn resolve_short_link(
         .await?;
     let web = &state.settings().web_base;
     match found {
-        Some(FoundLink::Space { tenant_id }) if tenant_id == caller.tenant_id => {
+        Some(FoundLink::Goal { tenant_id, goal_id })
+            if expected_kind == "g" && tenant_id == caller.tenant_id =>
+        {
+            resolve_goal_short_link(state, caller, &goal_id, version).await
+        }
+        Some(FoundLink::Space { tenant_id })
+            if expected_kind == "s" && tenant_id == caller.tenant_id =>
+        {
             let link = read_space_link(state, caller, token)
                 .await
                 .map_err(|error| link_read_error(error.code(), error.into()))?;
@@ -232,14 +305,90 @@ pub async fn resolve_short_link(
         Some(FoundLink::Request {
             tenant_id,
             request_id,
-        }) if tenant_id == caller.tenant_id => {
+        }) if expected_kind == "r" && tenant_id == caller.tenant_id => {
             let link = read_request_link(state, caller, &request_id)
                 .await
                 .map_err(|error| link_read_error(error.code(), error.into()))?;
             Ok(request_link_json(web, token, link))
         }
-        Some(FoundLink::ConsentHandOff | FoundLink::Request { .. } | FoundLink::Space { .. })
-        | None => Err(LinkReadError::NotFound),
+        _ => Err(LinkReadError::NotFound),
+    }
+}
+
+async fn resolve_goal_short_link(
+    state: &LibraryState,
+    caller: &Caller,
+    goal_id: &str,
+    version: Option<i64>,
+) -> Result<Value, LinkReadError> {
+    let link = read_goal_link(state, caller, goal_id, version)
+        .await
+        .map_err(goal_link_error)?;
+    let latest = match version {
+        Some(requested) => {
+            let current = get_goal_by_id(state, caller, goal_id, None)
+                .await
+                .map_err(goal_link_error)?;
+            Some((requested, current.goal.terms.version))
+        }
+        None => None,
+    };
+    let web = &state.settings().web_base;
+    let short_link = link.goal.short_link.clone();
+    Ok(goal_link_value(web, Some(&short_link), link, latest))
+}
+
+/// Formats a resolved goal short link response.
+pub fn goal_link_json(web_base: &str, token: &str, link: GoalLink) -> Value {
+    let short_link = short_link_address(web_base, LinkKind::Goal, token);
+    goal_link_value(web_base, Some(&short_link), link, None)
+}
+
+/// Formats a goal link result for either a short link or a web address.
+pub fn goal_link_value(
+    web_base: &str,
+    short_link: Option<&str>,
+    link: GoalLink,
+    versions: Option<(i64, i64)>,
+) -> Value {
+    let address = encoded_record_url(
+        web_base,
+        &[&link.namespace.slug, &link.space.slug, "goals"],
+        &[&link.goal.key],
+    )
+    .unwrap_or_else(|| {
+        format!(
+            "{}/goals/{}",
+            space_address(web_base, &link.namespace.slug, &link.space.slug),
+            link.goal.key
+        )
+    });
+    let mut body = json!({
+        "kind": "goal",
+        "id": link.goal.id,
+        "key": link.goal.key,
+        "short_link": short_link,
+        "address": address,
+        "namespace": link.namespace,
+        "space": {"id": link.space.id, "slug": link.space.slug, "name": link.space.name},
+        "notice": null,
+    });
+    if let Some((requested, latest)) = versions {
+        body["version"] = json!(requested);
+        body["latest_version"] = json!(latest);
+        if latest > requested {
+            body["notice"] = json!(format!("A later version exists: version {latest}."));
+        }
+    }
+    body
+}
+
+/// Maps a goal read error to `LinkReadError`, hiding every non-internal refusal.
+pub fn goal_link_error(error: GoalError) -> LinkReadError {
+    if matches!(error, GoalError::Database(_) | GoalError::Internal(_)) {
+        LinkReadError::Internal(error.into())
+    } else {
+        LinkReadError::NotFound
     }
 }
 
@@ -294,10 +443,13 @@ pub fn request_link_value(web_base: &str, short_link: Option<&str>, link: Reques
     let namespace = &link.namespace.slug;
     let address = match (&link.space, &link.key) {
         (Some(space), Some(key)) => {
-            format!(
-                "{}/requests/{key}",
-                space_address(web_base, namespace, &space.slug)
-            )
+            encoded_record_url(web_base, &[namespace, &space.slug, "requests"], &[key])
+                .unwrap_or_else(|| {
+                    format!(
+                        "{}/requests/{key}",
+                        space_address(web_base, namespace, &space.slug)
+                    )
+                })
         }
         _ => format!(
             "{}/{namespace}?request={}",
@@ -321,7 +473,7 @@ pub fn request_link_value(web_base: &str, short_link: Option<&str>, link: Reques
 }
 
 fn link_read_error(code: &str, error: anyhow::Error) -> LinkReadError {
-    if code == "server.internal" {
+    if code == SERVER_INTERNAL.code {
         LinkReadError::Internal(error)
     } else {
         LinkReadError::NotFound

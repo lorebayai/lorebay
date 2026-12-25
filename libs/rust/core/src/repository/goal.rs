@@ -186,6 +186,13 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             .await
     }
 
+    pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::LinkToken.eq(token))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn by_space_and_number(
         &self,
         space: Uuid,

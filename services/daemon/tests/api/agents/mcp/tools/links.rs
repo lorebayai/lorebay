@@ -1,25 +1,91 @@
 use reqwest::{Method, StatusCode};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, authorize_for, call, call_error, create_password_session_for, create_space,
-    two_people_with_personal_spaces,
+    DEVICE_A, Server, authorize_for, call, call_error, create_password_session_for, create_space,
+    namespace_space_path, request, two_people_with_personal_spaces,
 };
+use crate::knowledge::helpers::create as create_knowledge;
 use crate::requests::person_requests::helpers::{body, creation, submit_in};
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE};
 
-#[tokio::test]
-async fn call_get_link_opens_links_and_hides_unreadable_or_foreign_ones() {
+async fn team_setup() -> (Server, Value, Value, Value, String, String) {
     let server = two_people_with_personal_spaces().await;
     let alice = server.tokens().await;
     create_space(&server, &alice, "Team").await;
     let agent = authorize_for(&server, &alice, "Research agent").await;
     let space = call(&server, &agent, "get_space", json!({})).await;
+    let web = space["short_link"]
+        .as_str()
+        .unwrap()
+        .split_once("/s/")
+        .unwrap()
+        .0
+        .to_owned();
+    let namespace = space["namespace"]["slug"].as_str().unwrap().to_owned();
+    (server, alice, agent, space, web, namespace)
+}
+
+#[tokio::test]
+async fn call_get_link_opens_request_space_goal_task_and_knowledge_links() {
+    let (server, alice, agent, space, web, ns) = team_setup().await;
     let space_link = space["short_link"].as_str().unwrap();
-    let web = space_link.split_once("/s/").unwrap().0;
-    let namespace = space["namespace"]["slug"].as_str().unwrap();
+    let asked = call(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"question":"Which?", "wait":false}),
+    )
+    .await;
+    let req_key = asked["key"].as_str().unwrap();
+    let goal: Value = request(&server, &alice, Method::POST, &format!("{}/goals", namespace_space_path(SPACE)), json!({"title":"Launch", "outcome":"Usable", "checks":[{"wording":"Works"}], "due":"2099-12-31"})).await.json().await.unwrap();
+    let task = tasks::create(&server, &agent, SPACE, "Open link task").await;
+    let task_url = format!("{web}/{ns}/{SPACE}/tasks/{}", task["key"].as_str().unwrap());
+    let entry = create_knowledge(&server, &alice, "Q3 #1", "Summary", "Body").await;
+    let open = |link: &str| call(&server, &agent, "get_link", json!({"link": link}));
+    let req = open(asked["short_link"].as_str().unwrap()).await;
+    assert_eq!(
+        (&req["kind"], &req["id"]),
+        (&json!("request"), &asked["id"])
+    );
+    let sp = open(space_link).await;
+    assert_eq!((&sp["kind"], &sp["id"]), (&json!("space"), &space["id"]));
+    let gl = open(goal["short_link"].as_str().unwrap()).await;
+    assert_eq!((&gl["kind"], &gl["id"]), (&json!("goal"), &goal["id"]));
+    let tk = open(&task_url).await;
+    assert_eq!(
+        (&tk["kind"], &tk["task_id"]),
+        (&json!("task"), &task["task_id"])
+    );
+    let tr = open(&format!("{task_url}?request={req_key}")).await;
+    assert_eq!(
+        (&tr["kind"], &tr["target"]["task_id"]),
+        (&json!("request"), &task["task_id"])
+    );
+    let sr = open(&format!("{space_link}?request={req_key}")).await;
+    assert_eq!(
+        (&sr["kind"], &sr["target"]["id"]),
+        (&json!("request"), &space["id"])
+    );
+    let entry_url = format!("{web}/{ns}/{SPACE}/knowledge/Q3%20%231");
+    let rev = open(&format!("{entry_url}/history?r=1")).await;
+    assert_eq!(
+        (&rev["kind"], &rev["id"], &rev["version"], &rev["address"]),
+        (
+            &json!("knowledge"),
+            &entry["id"],
+            &json!(1),
+            &json!(entry_url)
+        )
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn call_get_link_hides_unreadable_foreign_and_mismatched_links() {
+    let (server, alice, agent, space, web, _ns) = team_setup().await;
     let asked = call(
         &server,
         &agent,
@@ -27,44 +93,6 @@ async fn call_get_link_opens_links_and_hides_unreadable_or_foreign_ones() {
         json!({"question":"Which road?", "wait":false}),
     )
     .await;
-    let task = tasks::create(&server, &agent, SPACE, "Open link task").await;
-    let task_key = task["key"].as_str().unwrap();
-    let task_url = format!("{web}/{namespace}/{SPACE}/tasks/{task_key}");
-
-    let opened_request = call(
-        &server,
-        &agent,
-        "get_link",
-        json!({"link": asked["short_link"]}),
-    )
-    .await;
-    assert_eq!(opened_request["kind"], "request");
-    assert_eq!(opened_request["id"], asked["id"]);
-    assert_eq!(opened_request["key"], asked["key"]);
-    assert_eq!(opened_request["short_link"], asked["short_link"]);
-    assert_eq!(
-        opened_request["address"],
-        format!(
-            "{web}/{namespace}/{SPACE}/requests/{}",
-            asked["key"].as_str().unwrap()
-        )
-    );
-
-    let opened_space = call(&server, &agent, "get_link", json!({"link": space_link})).await;
-    assert_eq!(opened_space["kind"], "space");
-    assert_eq!(opened_space["id"], space["id"]);
-    assert_eq!(opened_space["short_link"], space_link);
-    assert_eq!(
-        opened_space["address"],
-        format!("{web}/{namespace}/{SPACE}")
-    );
-
-    let opened_task = call(&server, &agent, "get_link", json!({"link": task_url})).await;
-    assert_eq!(opened_task["kind"], "task");
-    assert_eq!(opened_task["task_id"], task["task_id"]);
-    assert_eq!(opened_task["key"], task["key"]);
-    assert_eq!(opened_task["address"], task_url);
-
     let private = create_with_visibility(&server, &alice, "Private", "private").await;
     let hidden = submit_in(&server, &alice, "private", creation("Hidden")).await;
     let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
@@ -77,6 +105,18 @@ async fn call_get_link_opens_links_and_hides_unreadable_or_foreign_ones() {
         StatusCode::CREATED,
     )
     .await;
+    let req_token = asked["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit_once('/')
+        .unwrap()
+        .1;
+    let space_token = space["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit_once('/')
+        .unwrap()
+        .1;
     let unknown = call_error(
         &server,
         &agent,
@@ -90,6 +130,8 @@ async fn call_get_link_opens_links_and_hides_unreadable_or_foreign_ones() {
         hidden["short_link"].as_str().unwrap().to_owned(),
         bob_space["short_link"].as_str().unwrap().to_owned(),
         format!("{web}/bob/own"),
+        format!("{web}/t/{req_token}"),
+        format!("{web}/c/{space_token}"),
     ] {
         let error = call_error(&server, &agent, "get_link", json!({"link": link})).await;
         assert_eq!(error, unknown, "{link}");
