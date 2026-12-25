@@ -2088,7 +2088,12 @@ impl CallerPolicy for RefuseJoinWrite {
     }
 }
 
-async fn assert_first_agent_refused(auth: &AuthState, alice: &Value) -> Result<()> {
+async fn assert_first_agent_state(
+    auth: &AuthState,
+    alice: &Value,
+    state: &str,
+    has_refusal: bool,
+) -> Result<()> {
     let listed = auth_json(
         auth,
         (Method::GET, "/namespaces/org-a/agents"),
@@ -2097,8 +2102,12 @@ async fn assert_first_agent_refused(auth: &AuthState, alice: &Value) -> Result<(
         StatusCode::OK,
     )
     .await?;
-    assert_eq!(listed["items"][0]["state"], "refused", "{listed}");
-    assert!(listed["items"][0]["refusal"].is_string(), "{listed}");
+    assert_eq!(listed["items"][0]["state"], state, "{listed}");
+    assert_eq!(
+        listed["items"][0]["refusal"].is_string(),
+        has_refusal,
+        "{listed}"
+    );
     Ok(())
 }
 
@@ -2156,12 +2165,12 @@ async fn create_space_second_sign_in_confirm_respects_caller_policy_refusal() ->
             .await?
             .context("caller")?;
         assert_eq!(caller.agent, None);
-        assert_first_agent_refused(&auth, &alice).await?;
+        assert_first_agent_state(&auth, &alice, "refused", true).await?;
 
         // Confirming under JoinLimit::Join attaches the sign-in without clearing the refusal.
         let sponsor = verified(&limited, token(&browser)?).await?;
         lorebay_auth::decide_hand_off(&limited, &sponsor, &token_str, true).await?;
-        assert_first_agent_refused(&auth, &alice).await?;
+        assert_first_agent_state(&auth, &alice, "refused", true).await?;
         let attached = resolve_agent(&parts, token(&second)?)
             .await?
             .context("attached caller")?;
@@ -2176,6 +2185,15 @@ async fn create_space_second_sign_in_confirm_respects_caller_policy_refusal() ->
             still_refused,
             Err(NamedAgentError::Caller(CallerError::Refused(_)))
         ));
+        // Lifting the limit and creating via create_space_for_agent clears the refusal.
+        lorebay_auth::create_space_for_agent(
+            &auth,
+            &attached,
+            NewSpace::new("Later".into(), None)?,
+            None,
+        )
+        .await?;
+        assert_first_agent_state(&auth, &alice, "connected", false).await?;
         Ok(())
     })
     .await

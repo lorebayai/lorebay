@@ -1428,8 +1428,18 @@ async fn run_create_space(
         let records = (run, vec![space_id]);
         return answer_existing(write, fresh_caller, space_id, records).await;
     }
-    let new_agent = carried_agent_is_new(write.transaction(), &fresh_caller).await?;
+    let existing = carried_agent_row(write.transaction(), &fresh_caller).await?;
+    let new_agent = agent_counts_as_new(
+        write.transaction(),
+        &fresh_caller.tenant_id,
+        existing.as_ref(),
+    )
+    .await?;
     let space = create_space_for_agent_in(write, &fresh_caller, input, new_agent).await?;
+    if let Some(agent) = existing.as_ref() {
+        let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+        reactivate_named_agent(write.transaction(), agent, now).await?;
+    }
     let ids = vec![require_stored_id(&space.space.id)?];
     record_create(write.transaction(), run, SpaceAnswer::Created, ids).await?;
     Ok(CreateSpaceAttempt::Created(Box::new((space, fresh_caller))))
@@ -1795,7 +1805,6 @@ async fn name_first_agent(
     {
         return Ok(FirstAgent::Waiting(named));
     }
-    reactivate_named_agent(transaction, &named, now).await?;
     Ok(FirstAgent::Ready(named, new_agent))
 }
 
@@ -2305,7 +2314,8 @@ async fn hand_off_allowance(
         return Ok(Allowance::Allowed);
     }
     let Some(join_input) = join_input else {
-        return space_less_allowance(write, agent_caller, discovered.agent_id).await;
+        let agent_id = discovered.agent_id.ok_or(NamedAgentError::NotFound)?;
+        return space_less_allowance(write, agent_caller, agent_id).await;
     };
     lock_join_link(write, agent_caller).await?;
     let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
@@ -2358,11 +2368,13 @@ fn check_space_less_allowance(
         Allowance::Refused(refusal) => {
             Err(NamedAgentError::Caller(CallerError::Refused(refusal.clone())).into())
         }
-        Allowance::Hold(held) => {
+        Allowance::Hold(_) => {
             let refusal = Refusal::builder()
                 .kind(RefusalKind::Rule)
                 .code("agent.join_waiting")
-                .sentence(held.line.clone())
+                .sentence(
+                    "Nothing was connected. A new agent needs an OK first, and only joining a space asks for it.",
+                )
                 .build();
             Err(NamedAgentError::Caller(CallerError::Refused(refusal)).into())
         }
@@ -2372,30 +2384,24 @@ fn check_space_less_allowance(
 async fn space_less_allowance(
     write: &mut Write<'_>,
     agent_caller: &mut AgentCaller,
-    agent_id: Option<Uuid>,
+    agent_id: Uuid,
 ) -> Result<Allowance, HandOffDecisionError> {
     lock_join_link(write, agent_caller).await?;
     let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
-    let new_agent = match agent_id {
-        Some(agent_id) => {
-            let tenant =
-                require_stored_id(&library_caller.tenant_id).map_err(NamedAgentError::from)?;
-            let existing = AgentRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .by_ids(tenant, &[agent_id])
-                .await?
-                .into_iter()
-                .next();
-            agent_counts_as_new(
-                write.transaction(),
-                &library_caller.tenant_id,
-                existing.as_ref(),
-            )
-            .await?
-        }
-        None => true,
-    };
+    let tenant = require_stored_id(&library_caller.tenant_id).map_err(NamedAgentError::from)?;
+    let existing = AgentRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(tenant, &[agent_id])
+        .await?
+        .into_iter()
+        .next();
+    let new_agent = agent_counts_as_new(
+        write.transaction(),
+        &library_caller.tenant_id,
+        existing.as_ref(),
+    )
+    .await?;
     write
         .begin_agent_sign_in_link(&library_caller, new_agent)
         .await
@@ -2532,14 +2538,6 @@ async fn replay_space_less_hand_off(
     fresh_role: Option<lorebay_core::OrgRole>,
     (sign_in_id, agent_id): (Uuid, Uuid),
 ) -> Result<JoinAttempt, HandOffDecisionError> {
-    let library_caller =
-        VerifiedCaller::Agent(hand_off_agent_caller(person, sign_in_id, fresh_role))
-            .library_caller();
-    write
-        .ask_caller_policy(&library_caller, WriteOperation::JoinSpace)
-        .await
-        .map_err(NamedAgentError::from)?
-        .map_err(NamedAgentError::from)?;
     let tenant = require_stored_id(&person.tenant_id).map_err(NamedAgentError::from)?;
     let named = AgentRepository::builder()
         .connection(write.transaction())
@@ -2549,7 +2547,19 @@ async fn replay_space_less_hand_off(
         .into_iter()
         .next()
         .ok_or(NamedAgentError::NotFound)?;
+    let library_caller =
+        VerifiedCaller::Agent(hand_off_agent_caller(person, sign_in_id, fresh_role))
+            .library_caller();
+    let new_agent =
+        agent_counts_as_new(write.transaction(), &person.tenant_id, Some(&named)).await?;
+    let allowance = write
+        .begin_agent_sign_in_link(&library_caller, new_agent)
+        .await
+        .map_err(NamedAgentError::from)?;
     write.finish_without_record();
+    if let Allowance::Refused(refusal) = allowance {
+        return Ok(JoinAttempt::Refused(refusal));
+    }
     let join = NamedJoin::builder()
         .outcome("done")
         .agent(Some(identity(&named)))
@@ -2852,15 +2862,19 @@ async fn agent_counts_as_new(
     Ok(!is_admitted_agent(transaction, tenant_id, row.id).await?)
 }
 
-async fn carried_agent_is_new(
+async fn carried_agent_row(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-) -> Result<bool, NamedAgentError> {
+) -> Result<Option<agent::Model>, NamedAgentError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
     let agent = require_stored_id(caller.agent()?)?;
-    let repo = AgentRepository::builder().connection(transaction).build();
-    let existing = repo.by_ids(tenant, &[agent]).await?.into_iter().next();
-    agent_counts_as_new(transaction, &caller.tenant_id, existing.as_ref()).await
+    Ok(AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(tenant, &[agent])
+        .await?
+        .into_iter()
+        .next())
 }
 
 async fn join_new_agent(
@@ -3679,11 +3693,12 @@ async fn continue_named_join(
         ))
         .await;
     }
+    let display_name = named.name.clone();
     Box::pin(hand_off(
         write,
         caller,
         intent,
-        Some(named.id),
+        (Some(named.id), &display_name),
         "second_sign_in",
     ))
     .await
@@ -3697,7 +3712,15 @@ async fn hand_off_second_agent(
     carried: &[agent::Model],
 ) -> Result<JoinAttempt, NamedAgentError> {
     if intent.input.new_agent {
-        return hand_off(write, caller, intent, agent, "second_agent").await;
+        let display_name = intent.input.name.clone();
+        return hand_off(
+            write,
+            caller,
+            intent,
+            (agent, &display_name),
+            "second_agent",
+        )
+        .await;
     }
     let name = &intent.input.name;
     let detail = match carried {
@@ -3937,7 +3960,7 @@ async fn hand_off(
     write: &mut Write<'_>,
     caller: &AgentCaller,
     intent: JoinIntent,
-    agent: Option<Uuid>,
+    (agent, display_name): (Option<Uuid>, &str),
     kind: &str,
 ) -> Result<JoinAttempt, NamedAgentError> {
     let JoinIntent { input, now, .. } = intent;
@@ -3960,24 +3983,10 @@ async fn hand_off(
     .await?;
     write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
     let answer = if kind == "second_sign_in" {
-        let display_name = match agent {
-            Some(agent_id) => {
-                let tenant = require_stored_id(&caller.tenant_id)?;
-                AgentRepository::builder()
-                    .connection(write.transaction())
-                    .build()
-                    .by_ids(tenant, &[agent_id])
-                    .await?
-                    .into_iter()
-                    .next()
-                    .map_or_else(|| input.name.clone(), |row| row.name)
-            }
-            None => input.name.clone(),
-        };
         waiting_second_sign_in(
             write.transaction(),
             caller,
-            (&display_name, token),
+            (display_name, token),
             SecondSignInSource::Join,
         )
         .await?
