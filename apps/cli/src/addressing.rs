@@ -1,13 +1,17 @@
 use lorebay_types::is_reserved;
+use reqwest::Method;
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::commands::{api_path, unsupported};
 use crate::constants::{
-    CLI_USAGE, KNOWLEDGE_GROUP, NAMESPACES, SPACES, TASK_GROUP, WEB_API_SURFACE,
+    CLI_USAGE, CODE, KNOWLEDGE_GROUP, LOGIN_REQUIRED_EXIT, NAMESPACES, NOT_FOUND_GENERIC, SPACES,
+    TASK_GROUP, WEB_API_SURFACE,
 };
-use crate::credentials::{Session, SignIn, Store};
+use crate::credentials::{CliSignIn, Selection, Session, SignIn, Store};
 use crate::error::{Failure, Result};
+use crate::http::Http;
 use crate::output;
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -21,19 +25,19 @@ pub(crate) struct Space {
 }
 
 impl Space {
-    pub fn resolve(store: &Store, input: &str, group: &str) -> Result<Self> {
+    pub async fn resolve(store: &Store, input: &str, group: &str) -> Result<Self> {
         if input.contains('/') {
             let (namespace, slug) = qualified_space(input)?;
-            return Self::named(store, namespace, slug, group);
+            return Self::named(store, namespace, slug, group).await;
         }
         api_path(&[input])?;
         let session = resolve_sign_in(store, group)?;
         Ok(Self::builder().session(session).slug(input).build())
     }
 
-    pub fn named(store: &Store, namespace: &str, slug: &str, group: &str) -> Result<Self> {
+    pub async fn named(store: &Store, namespace: &str, slug: &str, group: &str) -> Result<Self> {
         api_path(&[namespace, slug])?;
-        let session = resolve_namespace_sign_in(store, namespace, group)?;
+        let session = resolve_namespace_sign_in(store, namespace, group).await?;
         Ok(Self::builder().session(session).slug(slug).build())
     }
 
@@ -56,28 +60,28 @@ impl Space {
         Ok(Some(space.build()))
     }
 
-    pub fn required(store: &Store, supplied: Option<&str>, group: &str) -> Result<Self> {
+    pub async fn required(store: &Store, supplied: Option<&str>, group: &str) -> Result<Self> {
         if let Some(supplied) = supplied {
-            return Self::resolve(store, supplied, group);
+            return Self::resolve(store, supplied, group).await;
         }
         Self::kept(store, group)?
             .ok_or_else(|| missing(store, "This command needs a space.".to_owned()))
     }
 
     /// The space of a record named by `key` alone.
-    pub fn of_record(
+    pub async fn of_record(
         store: &Store,
         supplied: Option<&str>,
         key: &str,
         group: &str,
     ) -> Result<Self> {
         if let Some(supplied) = supplied.or_else(|| store.agent_space()) {
-            return Self::resolve(store, supplied, group);
+            return Self::resolve(store, supplied, group).await;
         }
         Self::kept(store, group)?.ok_or_else(|| missing(store, format!("{key} needs its space.")))
     }
 
-    pub fn knowledge(
+    pub async fn knowledge(
         store: &Store,
         supplied: Option<&str>,
         reference: &str,
@@ -95,60 +99,52 @@ impl Space {
         if !text_reference && (supplied.is_some() || only_a_path) {
             let levels: Vec<_> = reference.split('/').collect();
             api_path(&levels)?;
-            let space = Self::of_record(store, supplied, reference, group)?;
+            let space = Self::of_record(store, supplied, reference, group).await?;
             return Ok((space, reference.to_owned()));
         }
-        Self::item(store, supplied, reference, group)
+        Self::item(store, supplied, reference, group).await
     }
 
-    pub fn task(store: &Store, supplied: Option<&str>, reference: &str) -> Result<(Self, String)> {
-        Self::item(store, supplied, reference, TASK_GROUP)
+    pub async fn task(
+        store: &Store,
+        supplied: Option<&str>,
+        reference: &str,
+    ) -> Result<(Self, String)> {
+        Self::item(store, supplied, reference, TASK_GROUP).await
     }
 
-    pub fn item(
+    pub async fn item(
         store: &Store,
         supplied: Option<&str>,
         reference: &str,
         group: &str,
     ) -> Result<(Self, String)> {
-        let Some((prefix, key)) = reference.split_once('#') else {
-            api_path(&[reference])?;
-            let space = Self::of_record(store, supplied, reference, group)?;
-            return Ok((space, reference.to_owned()));
+        let (prefix, key) = match reference.split_once('#') {
+            Some((_, key)) if key.is_empty() || key.contains('#') => {
+                return Err(invalid_reference());
+            }
+            Some(parts) => parts,
+            None => ("", reference),
         };
-        if key.is_empty() || key.contains('#') {
-            return Err(invalid_reference());
-        }
         api_path(&[key])?;
         if prefix.is_empty() {
-            return Self::item(store, supplied, key, group);
+            let space = Self::of_record(store, supplied, key, group).await?;
+            return Ok((space, key.to_owned()));
         }
         let target = qualified_space(prefix).map_err(|_| invalid_reference())?;
-        let input = match supplied {
-            Some(supplied) if supplied.contains('/') => {
-                if qualified_space(supplied)? != target {
-                    return Err(reference_conflict());
-                }
-                prefix
-            }
-            Some(supplied) => {
+        if let Some(supplied) = supplied {
+            let same = if supplied.contains('/') {
+                qualified_space(supplied)? == target
+            } else {
                 api_path(&[supplied])?;
-                if supplied != target.1
-                    || store
-                        .namespace
-                        .as_deref()
-                        .is_some_and(|namespace| namespace != target.0)
-                {
-                    return Err(reference_conflict());
-                }
-                supplied
+                supplied == target.1
+            };
+            if !same {
+                return Err(reference_conflict());
             }
-            None => prefix,
-        };
-        let space = Self::resolve(store, input, group)?;
-        if space.session.sign_in.namespace != target.0 {
-            return Err(reference_conflict());
         }
+        // The reference's own namespace goes to the server, which refuses another one's.
+        let space = Self::resolve(store, prefix, group).await?;
         Ok((space, key.to_owned()))
     }
 
@@ -181,20 +177,87 @@ impl Space {
     }
 
     pub fn argument(&self) -> String {
-        let namespace = &self.session.sign_in.namespace;
+        let namespace = &self.session.sign_in.slug;
         output::shell_word(&format!("{namespace}/{}", self.reference()))
     }
 }
 
-pub(crate) fn resolve_namespace_sign_in(
+/// The sign-in for a namespace a reference, an address or `namespace show` names, which the
+/// request then carries as typed.
+pub(crate) async fn resolve_namespace_sign_in(
     store: &Store,
     namespace: &str,
     group: &str,
 ) -> Result<Session> {
-    api_path(&[namespace])?;
-    let mut store = store.clone();
-    store.namespace = Some(namespace.to_owned());
-    resolve_sign_in(&store, group)
+    let path = api_path(&[NAMESPACES, namespace])?;
+    if let Some(agent) = &store.agent {
+        let flag = store.namespace.as_deref();
+        if flag.is_some_and(|flag| flag != namespace && !agent.is_named(flag)) {
+            return Err(Failure::local(
+                CLI_USAGE,
+                "--namespace and the command name different namespaces.",
+            ));
+        }
+        let mut store = store.clone();
+        store.namespace = Some(namespace.to_owned());
+        return resolve_sign_in(&store, group);
+    }
+    let mut session = match store.select(&store.read()?, Some(namespace))? {
+        Selection::Picked(sign_in) => {
+            let session = Session::builder()
+                .store(store.clone())
+                .sign_in(SignIn::from(*sign_in))
+                .build();
+            require_web_api(&session, group)?;
+            session
+        }
+        Selection::Ask(sign_ins) => {
+            let surfaces = (group, [WEB_API_SURFACE].as_slice());
+            read_with_each(store, sign_ins, surfaces, |_| Ok(path.clone()))
+                .await?
+                .0
+        }
+        Selection::SignedOut => return Err(Failure::login_required()),
+    };
+    session.sign_in.namespace = namespace.to_owned();
+    Ok(session)
+}
+
+/// Reads with each sign-in in turn, and answers with the one the server lets read and what it
+/// read. Its store stays on that sign-in.
+pub(crate) async fn read_with_each(
+    store: &Store,
+    sign_ins: Vec<CliSignIn>,
+    (group, surfaces): (&str, &[&str]),
+    path: impl Fn(&SignIn) -> Result<String>,
+) -> Result<(Session, Value)> {
+    let http = Http::new()?;
+    let (mut listed, mut refused) = (false, None);
+    for sign_in in sign_ins {
+        let sign_in = SignIn::from(sign_in);
+        if !surfaces.iter().all(|surface| sign_in.lists(surface)) {
+            continue;
+        }
+        listed = true;
+        let session = Session::builder()
+            .store(store.pinned(&sign_in))
+            .sign_in(sign_in)
+            .build();
+        let path = path(&session.sign_in)?;
+        match http.authorized(&session, Method::GET, &path, None).await {
+            Ok(body) => return Ok((session, body)),
+            Err(error) if error.body()[CODE] == NOT_FOUND_GENERIC => {}
+            // One stopped or ended sign-in must not block what another one can read.
+            Err(error) if error.exit_code() == LOGIN_REQUIRED_EXIT => {
+                refused.get_or_insert(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if !listed {
+        return Err(unsupported(&[group.to_owned()]));
+    }
+    Err(refused.unwrap_or_else(Failure::not_found))
 }
 
 pub(crate) fn resolve_sign_in(store: &Store, group: &str) -> Result<Session> {

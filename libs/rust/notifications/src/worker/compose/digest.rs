@@ -4,7 +4,7 @@ use std::ops::Range;
 use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
 use lorebay_core::{InboxTask, inbox_records};
 use lorebay_database::Database;
-use lorebay_messages::english_clock;
+use lorebay_messages::{Message, english_clock};
 use url::Url;
 use uuid::Uuid;
 
@@ -357,7 +357,7 @@ impl Additions {
             context.namespace_page(tenant, format!("Open {}", context.name(Some(tenant))?))
         });
         let action = Action::button(org.or_else(|| context.home_link()));
-        RenderedText::sentence(added_to(&spaces, by), action)
+        RenderedText::sentence(added_to(&spaces, by).into(), action)
     }
 }
 
@@ -432,7 +432,6 @@ impl Gathering<'_> {
 
 const INBOX_LINES: usize = 5;
 const PAGE_SIZE: u64 = 100;
-const PREHEADER_CHARS: usize = 80;
 const REQUEST_LINES: usize = 5;
 
 #[derive(Clone, Copy)]
@@ -514,21 +513,19 @@ impl Digest<'_> {
             .or_else(|| goals().next());
         let changed = updates.total.saturating_add(goals().count() as u64);
         let text = RenderedText {
-            subject: self.subject(requests.len(), changed),
-            preheader: Some(format_email_quote(
-                first.map_or(self.cadence.quiet_line(), |text| {
-                    text.preheader.as_ref().unwrap_or(&text.subject)
-                }),
-                PREHEADER_CHARS,
+            subject: self.subject(requests.len(), changed).into(),
+            preheader: Some(first.map_or_else(
+                || self.cadence.quiet_line().into(),
+                |text| text.preheader.as_ref().unwrap_or(&text.subject).clone(),
             )),
             lines: Vec::new(),
             action: Some(self.button(context, requests.len(), updates.total)),
         };
         Content {
             digest: Some(DigestBody {
-                title: self.title(),
+                title: self.title().into(),
                 sections,
-                schedule,
+                schedule: schedule.into(),
             }),
             ..Content::from(text)
         }
@@ -592,7 +589,7 @@ impl Digest<'_> {
             context.namespace_page(self.tenant, format!("Open {}", self.namespace))
         };
         Action {
-            sentence: String::new(),
+            sentence: None,
             link,
         }
     }
@@ -610,7 +607,7 @@ fn digest_sections(
         .iter()
         .filter(|space| !space.goals.is_empty())
         .map(|space| DigestSection {
-            heading: Some(space.name.clone()),
+            heading: Some(space.name.clone().into()),
             rows: space.goals.iter().map(contribution_row).collect(),
         });
     requests
@@ -634,8 +631,8 @@ fn waiting_section(
         .map(|request| {
             let row = contribution_row(&request.text);
             DigestRow {
-                chip: request.blocking.then_some("Blocking"),
-                aside: Some(wait_words(now - request.waiting_since)),
+                chip: request.blocking.then(|| "Blocking".into()),
+                aside: Some(wait_words(now - request.waiting_since).into()),
                 url: row.url.or_else(|| inbox.clone()),
                 ..row
             }
@@ -649,7 +646,7 @@ fn waiting_section(
         });
     }
     Some(DigestSection {
-        heading: Some(format!("Waiting on you ({})", requests.len())),
+        heading: Some(format!("Waiting on you ({})", requests.len()).into()),
         rows,
     })
 }
@@ -687,7 +684,7 @@ fn updates_section(updates: &DigestUpdates, inbox: Option<Url>) -> Option<Digest
         });
     }
     Some(DigestSection {
-        heading: Some(format!("New for you ({})", updates.total)),
+        heading: Some(format!("New for you ({})", updates.total).into()),
         rows,
     })
 }
@@ -764,7 +761,7 @@ fn contribution_row(text: &RenderedText) -> DigestRow {
     digest_row(text, text.lines.clone())
 }
 
-fn digest_row(text: &RenderedText, details: Vec<String>) -> DigestRow {
+fn digest_row(text: &RenderedText, details: Vec<Message>) -> DigestRow {
     let url = text
         .action
         .as_ref()

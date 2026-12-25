@@ -1,5 +1,7 @@
+use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::routing::get;
@@ -12,7 +14,7 @@ use lorebay_server::{HostRoute, Listener, Server, ServerError, ServerListeners, 
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 use crate::agent_creates::{JoinPolicy, planner};
 use crate::auth_boundary::{mounted_body, mounted_request};
@@ -51,6 +53,7 @@ pub(super) const HOST: HostCatalogs = HostCatalogs {
     locales: &["en"],
     catalogs: &[&messages::MESSAGES],
 };
+const INBOX: &str = "/v1/namespaces/team/inbox";
 const REPEATING_HOST: HostCatalogs = HostCatalogs {
     locales: &["en"],
     catalogs: &[&messages::REPEATED],
@@ -119,6 +122,59 @@ async fn held_agent_refusal_follows_request() {
         let refused = mounted_body(&response, 403);
         assert_eq!(refused["code"], "agent.join_waiting", "{response}");
         assert_eq!(refused["detail"], detail, "{response}");
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn inbox_words_follow_request() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.bases.web = Some("http://localhost:8080/web".into());
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let builder = users_file_builder(fixture.config.clone());
+    let (serving, (_, internal, _)) = serve(builder).await;
+    let alice = browser_session(internal, "alice").await;
+    sign_in_elsewhere(internal).await;
+    let update = first_update(internal, &alice).await;
+
+    for (language, label, text, action) in [
+        (
+            "qaa",
+            "[qaa] Security",
+            "[qaa] New sign-in to your Lorebay account\n[qaa] ",
+            "[qaa] Sign-in & security",
+        ),
+        (
+            "en",
+            "Security",
+            "New sign-in to your Lorebay account\n",
+            "Sign-in & security",
+        ),
+    ] {
+        let headers = format!("Authorization: Bearer {alice}\r\nAccept-Language: {language}\r\n");
+        // Only the single update carries the notice's button.
+        for (path, item, button) in [
+            (INBOX.to_owned(), "/items/0", None),
+            (format!("{INBOX}/{update}"), "", Some(action)),
+        ] {
+            let response = request_headers(internal, "GET", &path, "", &headers).await;
+
+            let answer = body(&response);
+            let notice = answer.pointer(item).unwrap();
+            assert_eq!(notice["label"], label, "{response}");
+            assert!(
+                notice["text"].as_str().unwrap().starts_with(text),
+                "{response}"
+            );
+            assert_eq!(notice["action"]["label"].as_str(), button, "{response}");
+            let named = format!("content-language: {language}\r\n");
+            assert!(response.contains(&named), "{response}");
+            assert!(response.contains("vary: Accept-Language\r\n"), "{response}");
+        }
     }
     serving.abort();
     let _ = serving.await;
@@ -275,6 +331,32 @@ fn request_and_join_codes_have_titles() {
         let found = catalogs.title(&message_id(code), &Locale::ENGLISH);
         assert_eq!(found.as_deref(), Some(title), "{code}");
     }
+}
+
+/// Signs alice in from a second browser, which raises the new sign-in notice.
+async fn sign_in_elsewhere(internal: SocketAddr) {
+    let headers = format!(
+        "Lorebay-Device: {}\r\nLorebay-Client-Address: 192.0.2.3\r\n",
+        "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"
+    );
+    let login = json!({"method":"password", "login":"alice", "password":"test-password"});
+    let path = "/v1/me/sessions";
+    let response = request_headers(internal, "POST", path, &login.to_string(), &headers).await;
+    assert!(response.starts_with("HTTP/1.1 201 "), "{response}");
+}
+
+/// Waits for the notice to reach the Inbox and returns its code.
+async fn first_update(internal: SocketAddr, token: &str) -> String {
+    let listed = async {
+        loop {
+            let page = json_call(internal, ("GET", INBOX), token, Value::Null, 200).await;
+            if let Some(update) = page["items"][0]["id"].as_str() {
+                break update.to_owned();
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(REQUEST_TIMEOUT, listed).await.unwrap()
 }
 
 async fn gone() -> ProblemResponse {

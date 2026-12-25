@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
+use lorebay_messages::{AccountLanguage, Message};
 use lorebay_notifications::{
     AccountStop, Action, AddressRead, AddressedSend, Category, Channel, CurrentNotification,
     Delivery, DeliveryIntent, DeliveryState, EmailClass, EmailPace, EmailRule, EventPolicy, Fields,
@@ -549,7 +550,8 @@ async fn worker_fails_without_sending_when_captured_address_is_invalid() -> Resu
             CONFIRM,
             NotificationClass::Activity { category: None },
             EmailRule::Always {
-                phrase: "confirmation emails".into(),
+                footer: "Lorebay always sends confirmation emails.".into(),
+                listed: None,
                 pace: EmailPace::AtOnce,
             },
         );
@@ -647,7 +649,8 @@ fn confirm_record_notice(authority: Arc<RecordAuthority>) -> NotificationType {
         CONFIRM,
         NotificationClass::Activity { category: None },
         EmailRule::Always {
-            phrase: "confirmation emails".into(),
+            footer: "Lorebay always sends confirmation emails.".into(),
+            listed: None,
             pace: EmailPace::AtOnce,
         },
     );
@@ -690,7 +693,7 @@ impl TypeHandler for RecordAuthority {
         Some(
             RenderedText::builder()
                 .subject("Your update")
-                .lines(vec![format!("{name} requested access for you.")])
+                .lines(vec![format!("{name} requested access for you.").into()])
                 .build(),
         )
     }
@@ -701,8 +704,8 @@ impl AddressRead for RecordAuthority {
         Box::pin(async { Ok(Some(self.address.into())) })
     }
 
-    fn reason(&self) -> Option<&str> {
-        Some(CONFIRM_REASON)
+    fn reason(&self) -> Option<Message> {
+        Some(CONFIRM_REASON.into())
     }
 
     fn send<'a>(
@@ -727,9 +730,10 @@ impl AddressRead for RecordAuthority {
             url.set_query(Some(&format!("authority-{attempt}")));
             Ok(AddressedSend::Owed {
                 names: BTreeMap::from([(self.sender, "Sam Ortiz".into())]),
+                language: AccountLanguage::default(),
                 action: Some(
                     Action::builder()
-                        .sentence("Confirm access.")
+                        .sentence(Some("Confirm access.".into()))
                         .link(Some(Link::builder().label("Confirm").url(url).build()))
                         .build(),
                 ),
@@ -779,7 +783,8 @@ fn extra_policy_notice() -> NotificationType {
         .class(NotificationClass::Transactional)
         .update_kind(Some(UpdateKind::Result))
         .email(EmailRule::Always {
-            phrase: "urgent notices".into(),
+            footer: "Lorebay always sends urgent notices. You can't turn them off.".into(),
+            listed: Some("urgent notices".into()),
             pace: EmailPace::AtOnce,
         })
         .build();
@@ -959,7 +964,7 @@ impl TypeHandler for ExtraPolicyNotice {
         Some(
             RenderedText::builder()
                 .subject(words.clone())
-                .lines(vec![words])
+                .lines(vec![words.into()])
                 .build(),
         )
     }

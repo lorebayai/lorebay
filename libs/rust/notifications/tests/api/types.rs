@@ -8,6 +8,7 @@ use lorebay_core::{
     Actor, ActorChannel, ActorKind, Event, HandlerFailure, LogHandler, RecordRef, Refs, States,
 };
 use lorebay_live::InProcessLiveBus;
+use lorebay_messages::Message;
 use lorebay_notifications::{
     Action, CurrentNotification, DeliveryState, EmailClass, EmailPace, EmailRule, Fields,
     InboxQuery, InboxUpdate, NotificationClass, NotificationConsumer, NotificationFacts,
@@ -21,7 +22,8 @@ use uuid::Uuid;
 use crate::delivery::{delivery_when, email_consumer, queue_mail};
 use crate::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, released,
-    render_context, request_facts, run_worker, seed_directory, with_database, worker_settings,
+    render_context, request_facts, run_worker, seed_directory, with_database, worded,
+    worker_settings,
 };
 use crate::inbox::{inbox_query, only_update, project};
 use crate::pipeline::{Directory, account_event, commit_part};
@@ -53,7 +55,7 @@ async fn spaces_added_writes_update_for_added_person() -> Result<()> {
         );
         assert_eq!(text.lines, ["You were added to Annual plans by Sam"]);
         assert_eq!(
-            text.action.map(|action| action.sentence),
+            sentence(&text),
             Some("Open Annual plans in Lorebay.".into())
         );
         assert_no_email(db, "an addition never sends email").await
@@ -205,10 +207,7 @@ async fn tasks_finished_failed_writes_update_filed_under_agent() -> Result<()> {
         );
         let text = render(&directory, &row, None).await?;
         assert_eq!(text.lines, ["Harbor's T-38 failed · Annual plans"]);
-        assert_eq!(
-            text.action.map(|action| action.sentence),
-            Some("Open T-38 in Lorebay.".into())
-        );
+        assert_eq!(sentence(&text), Some("Open T-38 in Lorebay.".into()));
         let filed = |agent| {
             InboxQuery::builder()
                 .account_id(LARK_ACCOUNT)
@@ -256,13 +255,12 @@ async fn tasks_finished_done_writes_result_update_without_email() -> Result<()> 
             text.lines,
             ["Harbor delivered a result on T-38 · Annual plans"]
         );
+        let action = text.action.context("delivery update action")?;
         assert_eq!(
-            text.action,
-            Some(Action {
-                sentence: "Open T-38 in Lorebay.".into(),
-                link: None,
-            })
+            action.sentence.as_ref().map(Message::english),
+            Some("Open T-38 in Lorebay.".into())
         );
+        assert_eq!(action.link, None);
         assert_no_email(db, "a delivery update sends no email").await
     })
     .await
@@ -376,7 +374,7 @@ async fn knowledge_out_of_date_tells_proposer_of_their_agents_proposal() -> Resu
             ["Harbor's proposal on Launch notes needs redoing: another version landed first · Annual plans"]
         );
         assert_eq!(
-            text.action.map(|action| action.sentence),
+            sentence(&text),
             Some("Open launch-notes in Lorebay.".into())
         );
         Ok(())
@@ -414,8 +412,8 @@ async fn agents_new_sign_in_writes_update_and_one_intent() -> Result<()> {
             ["New sign-in for Harbor: inkwell_cli unverified in Acme at 10:02 AM Berlin time on December 4, 2026."]
         );
         assert_eq!(
-            text.action.as_ref().map(|action| action.sentence.as_str()),
-            Some("Was this you? If not, disconnect it.")
+            sentence(&text),
+            Some("Was this you? If not, disconnect it.".into())
         );
         assert_eq!(
             link(&text),
@@ -687,8 +685,8 @@ async fn agents_sign_in_unused_tells_sponsor_when_it_disconnects() -> Result<()>
             ]
         );
         assert_eq!(
-            text.action.as_ref().map(|action| action.sentence.as_str()),
-            Some(""),
+            text.action.as_ref().map(|action| action.sentence.is_none()),
+            Some(true),
             "the button says it"
         );
         assert_eq!(
@@ -751,11 +749,14 @@ async fn agents_sign_in_cut_off_tells_sponsor_why_it_ended() -> Result<()> {
             ]
         );
         let action = text.action.as_ref().context("cut-off action")?;
-        assert_eq!(action.sentence, "If you still use inkwell_cli, reconnect it.");
         assert_eq!(
-            action.link.as_ref().map(|link| (link.label.as_str(), link.url.as_str())),
+            action.sentence.as_ref().map(Message::english),
+            Some("If you still use inkwell_cli, reconnect it.".into())
+        );
+        assert_eq!(
+            action.link.as_ref().map(|link| (link.label.english(), link.url.as_str())),
             Some((
-                "Review sign-ins",
+                "Review sign-ins".into(),
                 format!("https://lorebay.example.com/team/agents/{HARBOR}?namespace={TENANT}").as_str()
             ))
         );
@@ -818,8 +819,8 @@ fn agents_sign_in_cut_off_names_every_agent() -> Result<()> {
             )]
         );
         assert_eq!(
-            text.action.as_ref().map(|action| action.sentence.as_str()),
-            Some(format!("If you still use {tool}, reconnect it.").as_str())
+            sentence(&text),
+            Some(format!("If you still use {tool}, reconnect it."))
         );
         let expected_url = expected_agent.map_or(&agents_url, |_| &harbor_url);
         assert_eq!(link(&text).as_deref(), Some(expected_url.as_str()));
@@ -924,10 +925,7 @@ async fn tokens_stopped_writes_update_without_email() -> Result<()> {
             text.lines,
             ["Your token Inkwell laptop stopped: you left Annual plans"]
         );
-        assert_eq!(
-            text.action.map(|action| action.sentence),
-            Some("Open Lorebay.".into())
-        );
+        assert_eq!(sentence(&text), Some("Open Lorebay.".into()));
         assert_no_email(db, "a stopped token sends no email").await
     })
     .await
@@ -1275,7 +1273,8 @@ fn core_catalog_registers_space_task_agent_and_token_moments() -> Result<()> {
             "the Inbox files each type under its kind"
         );
         assert_eq!(
-            notice.email, email,
+            worded(&notice.email),
+            email,
             "the catalog matches each notice's email rule"
         );
         assert_eq!(
@@ -1297,11 +1296,15 @@ type CatalogRow = (
 
 fn catalog() -> Vec<CatalogRow> {
     let security_email = EmailRule::Always {
-        phrase: "security emails".into(),
+        footer: "Lorebay always sends security emails. You can't turn them off.".into(),
+        listed: None,
         pace: EmailPace::AtOnce,
     };
     let access_email = EmailRule::Always {
-        phrase: "emails about changes to your access".into(),
+        footer:
+            "Lorebay always sends emails about changes to your access. You can't turn them off."
+                .into(),
+        listed: Some("changes to your access".into()),
         pace: EmailPace::AtOnce,
     };
     let mut rows = activity_catalog().to_vec();
@@ -1475,6 +1478,10 @@ fn link(text: &RenderedText) -> Option<String> {
         return None;
     };
     Some(link.url.to_string())
+}
+
+fn sentence(text: &RenderedText) -> Option<String> {
+    Some(text.action.as_ref()?.sentence.as_ref()?.english())
 }
 
 fn metadata(value: Value) -> Result<serde_json::Map<String, Value>> {

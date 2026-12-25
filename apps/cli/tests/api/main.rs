@@ -10,6 +10,11 @@ mod audit;
 mod cli_sign_in;
 mod comments;
 mod context;
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the saved sign-ins and CLI output fields."
+)]
+mod current_namespace;
 mod device;
 mod exports;
 mod goals;

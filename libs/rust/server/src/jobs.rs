@@ -6,6 +6,7 @@ use lorebay_auth::AgentSignInTimers;
 use lorebay_core::{LibraryState, LiveBus};
 use lorebay_database::{Database, RetentionRule};
 use lorebay_jobs::{Job, RetentionJob};
+use lorebay_messages::Catalogs;
 use lorebay_notifications::{
     DeliverySettings, DigestSections, DigestTimer, Notifier, RecipientDirectory, TypeRegistry,
     UnsubscribeKeys, jobs as build_notification_jobs,
@@ -59,6 +60,7 @@ pub(crate) fn notification_jobs(
     let unsubscribe_keys = parts
         .get::<Option<UnsubscribeKeys>>()
         .context("missing parsed UnsubscribeKeys")?;
+    let catalogs = parts.get::<Arc<Catalogs>>().context("missing Catalogs")?;
     let settings = DeliverySettings::builder()
         .notifier(notifier)
         .directory(directory.clone())
@@ -67,6 +69,7 @@ pub(crate) fn notification_jobs(
             library,
             bases.web.clone(),
         )) as Arc<dyn DigestSections>)
+        .catalogs(catalogs)
         .released(Arc::new(move |surface| released.contains(surface))
             as Arc<dyn Fn(Surface) -> bool + Send + Sync>)
         .web_base(Some(bases.web))

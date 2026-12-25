@@ -1,4 +1,7 @@
+use lorebay_messages::{Message, message};
 use typed_builder::TypedBuilder;
+
+use crate::messages;
 
 /// The update kind a type files under in the Inbox.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -23,7 +26,7 @@ pub struct HostKind {
     /// The stable, Host-prefixed key stored with each update.
     pub key: String,
     /// The words shown for the kind in the Inbox.
-    pub label: String,
+    pub label: Message,
     /// The Inbox filter that includes this kind.
     pub group: KindGroup,
 }
@@ -57,19 +60,19 @@ impl UpdateKind {
     }
 
     /// The kind label shown in the Inbox.
-    pub fn label(&self) -> &str {
+    pub fn label(&self) -> Message {
         match self {
-            Self::Answer => "Reply",
-            Self::Comment => "Comment",
-            Self::Goal => "Goal",
-            Self::Host(kind) => &kind.label,
-            Self::Knowledge => "Knowledge",
-            Self::Org => "Org",
-            Self::Relayed => "In your name",
-            Self::Result => "Result",
-            Self::Security => "Security",
-            Self::Space => "Space",
-            Self::Task => "Task",
+            Self::Answer => message!(messages, "notifications-kind-answer"),
+            Self::Comment => message!(messages, "notifications-kind-comment"),
+            Self::Goal => message!(messages, "notifications-kind-goal"),
+            Self::Host(kind) => kind.label.clone(),
+            Self::Knowledge => message!(messages, "notifications-kind-knowledge"),
+            Self::Org => message!(messages, "notifications-kind-org"),
+            Self::Relayed => message!(messages, "notifications-kind-relayed"),
+            Self::Result => message!(messages, "notifications-kind-result"),
+            Self::Security => message!(messages, "notifications-kind-security"),
+            Self::Space => message!(messages, "notifications-kind-space"),
+            Self::Task => message!(messages, "notifications-kind-task"),
         }
     }
 

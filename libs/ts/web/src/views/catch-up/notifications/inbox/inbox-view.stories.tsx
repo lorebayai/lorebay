@@ -2,11 +2,13 @@ import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { useState } from "react";
 import { expect, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { rightToLeft } from "@lorebay/ui/story-data";
+import { rightToLeft, world } from "@lorebay/ui/story-data";
 import type { InboxStoryState } from "../../../../sample/inbox";
 import {
   relayedAnswerActivity,
   relayedAnswerId,
+  relayedTakenBackVerdictActivity,
+  relayedTakenBackVerdictId,
 } from "../../../../sample/inbox-served";
 import { InboxStory, OwnAgentInboxStory } from "../../../../sample/inbox-story";
 
@@ -95,8 +97,16 @@ export const ServedRelayedAnswer: Story = {
   name: "All · a relayed answer, as served",
   play: async ({ canvas }) => {
     await expect(
-      canvas.getAllByText(/Send it Tuesday, before the webinar/),
+      canvas.getAllByText(
+        new RegExp(
+          `\u2068${world.me.name}\u2069 said “\u2068Send it Tuesday, before the webinar`,
+        ),
+      ),
     ).not.toHaveLength(0);
+    await expect(
+      canvas.getAllByText(/relayed by Lark, which raised R-58/),
+    ).not.toHaveLength(0);
+    await expect(canvas.queryByText(/you said/i)).toBeNull();
   },
 };
 
@@ -105,6 +115,40 @@ export const ServedRelayedAnswerPhone: Story = {
   args: { ...ServedRelayedAnswer.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
   name: "All · a relayed answer, as served · phone",
+};
+
+export const ServedTakenBackVerdict: Story = {
+  args: {
+    state: "all",
+    served: [relayedTakenBackVerdictActivity()],
+    initialRequest: relayedTakenBackVerdictId,
+  },
+  name: "All · a taken-back relayed verdict, as served",
+  play: async ({ canvas, canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    const pane =
+      canvas.queryByRole("region", { name: "Selected record" }) ??
+      (await body.findByRole("dialog"));
+    await expect(
+      within(pane).getAllByText(
+        new RegExp(`taken back by ${world.me.name}`, "i"),
+      ),
+    ).toHaveLength(1);
+    await expect(
+      within(pane).getByText(
+        new RegExp(
+          `\u2068${world.me.name}\u2069 said “\u2068The tone is right, ship it`,
+        ),
+      ),
+    ).toBeVisible();
+  },
+};
+
+export const ServedTakenBackVerdictPhone: Story = {
+  ...ServedTakenBackVerdict,
+  args: { ...ServedTakenBackVerdict.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  name: "All · a taken-back relayed verdict, as served · phone",
 };
 
 export const AllFiltered = {

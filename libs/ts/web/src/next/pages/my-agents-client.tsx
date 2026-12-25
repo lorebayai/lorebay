@@ -391,6 +391,7 @@ function MyAgentsClientInNamespace({
       now: roster.nowMs,
       timeZone,
       namespace: namespace.slug,
+      namespaceId: namespace.id,
       reader: viewerId,
     });
     modelsByAgent.set(agentId, model);

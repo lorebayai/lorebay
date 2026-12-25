@@ -7,6 +7,7 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::{Event, HOME_SURFACE, qualified_agent_name};
+use lorebay_messages::{AccountLanguage, Locale, Message, Value as MessageValue};
 use lorebay_types::Surface;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -102,7 +103,7 @@ pub trait AddressRead: Send + Sync {
     ) -> BoxFuture<'a, Result<AddressedSend>>;
 
     /// The one-line reason to use in place of the usual addressed email footer.
-    fn reason(&self) -> Option<&str> {
+    fn reason(&self) -> Option<Message> {
         None
     }
 }
@@ -115,6 +116,8 @@ pub enum AddressedSend {
         action: Option<Action>,
         /// Display names the record read found for the IDs in its fields.
         names: BTreeMap<Uuid, String>,
+        /// Of whoever the mail is for or on behalf of; the default picks the server's language.
+        language: AccountLanguage,
     },
 }
 
@@ -170,8 +173,11 @@ pub enum Category {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EmailRule {
     Always {
-        /// Completes "Lorebay always sends …", such as "security emails".
-        phrase: String,
+        /// The footer's whole sentence, "Lorebay always sends …".
+        footer: Message,
+        /// The notification settings' entry, such as "your exports"; `None` leaves it unlisted,
+        /// as addressed and Security types are.
+        listed: Option<Message>,
         pace: EmailPace,
     },
     ByCategory {
@@ -266,21 +272,22 @@ pub enum TaskNames {
 #[derive(Clone, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RenderedText {
-    pub subject: String,
+    pub subject: Message,
     /// Preview text for HTML email, omitted from the plain-text part.
     #[builder(default = None)]
-    pub preheader: Option<String>,
-    pub lines: Vec<String>,
+    pub preheader: Option<Message>,
+    pub lines: Vec<Message>,
     #[builder(default = None)]
     pub action: Option<Action>,
 }
 
 /// A notice's one action, with its sentence and optional link.
-/// An empty sentence means the link's label says it all.
+/// With no sentence, the link's label says it all.
 #[derive(Clone, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Action {
-    pub sentence: String,
+    #[builder(default = None)]
+    pub sentence: Option<Message>,
     #[builder(default = None)]
     pub link: Option<Link>,
 }
@@ -289,7 +296,7 @@ pub struct Action {
 #[derive(Clone, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Link {
-    pub label: String,
+    pub label: Message,
     pub url: Url,
 }
 
@@ -349,6 +356,11 @@ impl RenderContext {
         self.names.get(&id?).map(String::as_str)
     }
 
+    /// The name as a message's value, which mail HTML isolates from the words around it.
+    pub(crate) fn name_value(&self, id: Option<Uuid>) -> Option<MessageValue> {
+        self.name(id).map(|name| MessageValue::Text(name.into()))
+    }
+
     /// What a line calls the update's agent: with its person for anyone but them.
     pub(crate) fn agent_name(&self, id: Uuid) -> String {
         let person = self.agent_person.as_deref();
@@ -360,7 +372,12 @@ impl RenderContext {
     }
 
     /// A web link to a path in the tenant's namespace; absent without a web base.
-    pub(crate) fn namespace_link(&self, tenant: Uuid, path: &str, label: &str) -> Option<Link> {
+    pub(crate) fn namespace_link(
+        &self,
+        tenant: Uuid,
+        path: &str,
+        label: impl Into<Message>,
+    ) -> Option<Link> {
         let mut url = action_url(self.web_base.as_ref()?, path)?;
         url.query_pairs_mut()
             .append_pair("namespace", &tenant.to_string());
@@ -371,7 +388,7 @@ impl RenderContext {
     }
 
     pub(crate) fn home_link(&self) -> Option<Link> {
-        self.page_link("/", self.start_label().into())
+        self.page_link("/", self.start_label())
     }
 
     /// Names the page the start page opens, which is Home only where Home is released.
@@ -383,7 +400,7 @@ impl RenderContext {
         }
     }
 
-    pub(crate) fn namespace_page(&self, tenant: Uuid, label: String) -> Option<Link> {
+    pub(crate) fn namespace_page(&self, tenant: Uuid, label: impl Into<Message>) -> Option<Link> {
         let slug = self
             .slugs
             .get(&tenant)
@@ -392,23 +409,31 @@ impl RenderContext {
     }
 
     /// A web link to a page under the space, such as `/tasks/T-4`, or to the space itself.
-    pub(crate) fn space_page(&self, space: Uuid, page: &str, label: String) -> Option<Link> {
+    pub(crate) fn space_page(
+        &self,
+        space: Uuid,
+        page: &str,
+        label: impl Into<Message>,
+    ) -> Option<Link> {
         let path = self.space_paths.get(&space)?;
         self.page_link(&format!("{path}{page}"), label)
     }
 
-    fn page_link(&self, path: &str, label: String) -> Option<Link> {
+    fn page_link(&self, path: &str, label: impl Into<Message>) -> Option<Link> {
         let url = action_url(self.web_base.as_ref()?, path)?;
-        Some(Link { label, url })
+        Some(Link {
+            label: label.into(),
+            url,
+        })
     }
 }
 
 impl Action {
     /// The button alone, or the sentence where no link draws one.
-    pub(crate) fn button_or(link: Option<Link>, sentence: impl Into<String>) -> Self {
+    pub(crate) fn button_or(link: Option<Link>, sentence: impl Into<Message>) -> Self {
         let sentence = match link {
-            Some(_) => String::new(),
-            None => sentence.into(),
+            Some(_) => None,
+            None => Some(sentence.into()),
         };
         Self { sentence, link }
     }
@@ -416,7 +441,7 @@ impl Action {
     /// A button that needs no sentence beside it; none without a link.
     pub(crate) fn button(link: Option<Link>) -> Option<Self> {
         link.map(|link| Self {
-            sentence: String::new(),
+            sentence: None,
             link: Some(link),
         })
     }
@@ -424,14 +449,20 @@ impl Action {
 
 impl RenderedText {
     /// The lines, without a first one that only repeats the heading above it.
-    pub(crate) fn body_lines(&self) -> &[String] {
+    pub(crate) fn body_lines(&self, locale: &Locale) -> &[Message] {
         match self.lines.split_first() {
-            Some((first, rest)) if *first == self.subject => rest,
+            Some((first, rest))
+                if first
+                    .render(locale)
+                    .is_some_and(|first| Some(first) == self.subject.render(locale)) =>
+            {
+                rest
+            }
             _ => &self.lines,
         }
     }
 
-    pub(crate) fn sentence(words: String, action: Option<Action>) -> Self {
+    pub(crate) fn sentence(words: Message, action: Option<Action>) -> Self {
         Self {
             subject: words.clone(),
             preheader: None,

@@ -78,16 +78,21 @@ impl TypeHandler for Mentioned {
             format!("{actor} mentioned you in a comment on {record} · {space}")
         };
         let action = facts.link.clone().map(|url| Action {
-            sentence: format!("Open {key} in Lorebay."),
+            sentence: Some(format!("Open {key} in Lorebay.").into()),
             link: Some(Link {
-                label: format!("Open {key}"),
+                label: format!("Open {key}").into(),
                 url,
             }),
         });
-        let mut text = RenderedText::sentence(sentence, action);
-        text.lines.extend(facts.removal_tombstone.clone());
+        let mut text = RenderedText::sentence(sentence.into(), action);
         text.lines
-            .extend(facts.quote.as_ref().map(|quote| format!("“{quote}”")));
+            .extend(facts.removal_tombstone.clone().map(Into::into));
+        text.lines.extend(
+            facts
+                .quote
+                .as_ref()
+                .map(|quote| format!("“{quote}”").into()),
+        );
         Some(text)
     }
 }

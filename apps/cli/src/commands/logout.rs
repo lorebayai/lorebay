@@ -16,8 +16,8 @@ pub(crate) async fn other_device(store: &Store, device: &str) -> Result<Outcome>
         return Err(Failure::local(CLI_USAGE, "Name the device to sign out."));
     }
     let session = resolve_sign_in(store, "logout")?;
-    let namespace = session.sign_in.namespace.clone();
-    let sign_ins = cli_sign_ins(&session, &namespace).await?;
+    let (namespace, slug) = (&session.sign_in.namespace, &session.sign_in.slug);
+    let sign_ins = cli_sign_ins(&session, namespace).await?;
     let (current, others): (Vec<_>, Vec<_>) =
         sign_ins.iter().partition(|item| item["current"] == true);
     let matched: Vec<_> = others
@@ -33,14 +33,14 @@ pub(crate) async fn other_device(store: &Store, device: &str) -> Result<Outcome>
         }
         return Err(Failure::local(
             NOT_FOUND_GENERIC,
-            no_match(device, &namespace, &others),
+            no_match(device, slug, &others),
         ));
     }
     let http = Http::new()?;
     let mut ended = Vec::new();
     for sign_in in matched {
         let id = sign_in["id"].as_str().ok_or_else(invalid_response)?;
-        let path = api_path(&[NAMESPACES, &namespace, "cli-sign-ins", id])?;
+        let path = api_path(&[NAMESPACES, namespace, "cli-sign-ins", id])?;
         // The ID is the input, so a rerun never sends one sign-in's pending key for another.
         let mut record = http
             .authorized_input(&session, (Method::DELETE, &path), None, Some(id))
@@ -51,8 +51,8 @@ pub(crate) async fn other_device(store: &Store, device: &str) -> Result<Outcome>
         ended.push(record);
     }
     let sentence = match ended.len() {
-        1 => format!("CLI sign-in {device} ended in {namespace}."),
-        count => format!("{count} CLI sign-ins named {device} ended in {namespace}."),
+        1 => format!("CLI sign-in {device} ended in {slug}."),
+        count => format!("{count} CLI sign-ins named {device} ended in {slug}."),
     };
     Ok(Outcome::sentence(
         json!({(OUTCOME): "done", "cli_sign_ins": ended}),

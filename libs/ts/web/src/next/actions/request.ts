@@ -46,6 +46,98 @@ const approvalSchema = z.strictObject({
   idempotencyKey: z.uuidv7(),
 });
 
+const notMeSchema = z.strictObject({
+  namespace: z.uuidv7(),
+  space: z.uuidv7(),
+  request: requestRef,
+  decision: z.uuidv7(),
+  phase: z.enum(["preview", "confirm", "hold", "undo"]),
+  preview: z.array(z.unknown()).optional(),
+  idempotencyKey: z.uuidv7(),
+});
+
+/** Result of previewing, confirming, holding, or undoing Not me on a request. */
+export type NotMeRequestAnswer =
+  | { kind: "write"; value: RequestWriteResult }
+  | { kind: "preview"; items: unknown[] }
+  | { kind: "preview-changed"; items: unknown[] | undefined };
+
+/** Previews, takes back, holds, or undoes Not me on a decided request. */
+export async function notMeRequestAction(
+  input: z.input<typeof notMeSchema>,
+): Promise<ActionResult<NotMeRequestAnswer>> {
+  const checked = notMeSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const {
+    idempotencyKey,
+    namespace,
+    space,
+    request,
+    decision,
+    phase,
+    preview,
+  } = checked.data;
+  const result = await answerAction(async (): Promise<NotMeRequestAnswer> => {
+    await requireRequestWriteAccess(space);
+    try {
+      const value = await call(
+        requestWrites.not_me_request.space,
+        {
+          namespace,
+          space,
+          request,
+          decision,
+          ...(phase === "hold"
+            ? { hold: true as const }
+            : phase === "undo"
+              ? { undo: true as const }
+              : phase === "confirm"
+                ? { confirm: true as const, preview: preview ?? [] }
+                : {}),
+        },
+        { idempotencyKey },
+      );
+      if (phase === "preview")
+        throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
+      if (
+        (phase === "hold" || phase === "undo") &&
+        (value.outcome !== "done" ||
+          value.hold?.kind !== "not_me" ||
+          value.hold.decision !== decision ||
+          value.hold.state !== (phase === "hold" ? "held" : "taken_back"))
+      )
+        throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
+      return { kind: "write", value };
+    } catch (error) {
+      if (!(error instanceof WebApiError) || error.kind !== "problem")
+        throw error;
+      if (
+        phase === "preview" &&
+        error.status === 422 &&
+        error.code === "validation.failed"
+      ) {
+        if (!error.preview)
+          throw new WebApiError(
+            422,
+            "server.invalid_answer",
+            "invalid_answer",
+            error.detail,
+          );
+        return { kind: "preview", items: error.preview };
+      }
+      if (
+        phase === "confirm" &&
+        error.status === 409 &&
+        error.code === "request.preview_changed"
+      ) {
+        return { kind: "preview-changed", items: error.preview };
+      }
+      throw error;
+    }
+  }, "Lorebay couldn’t get the result of this change. Try again.");
+  return normalizeWriteResult(result);
+}
+
 // A request without a space is decided on its namespace's page in every release set.
 async function requireRequestWriteAccess(space: string | undefined) {
   await requireViewer(await requestAddress());
