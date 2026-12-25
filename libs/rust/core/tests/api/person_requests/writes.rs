@@ -11,7 +11,7 @@ use lorebay_core::{
     ProposalRevisionsTarget, RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole,
     SpaceRoleCapInput, SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges,
     TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft,
-    TaskResultInput, TaskTimers, TaskTitle, TenantKind, VersionedKnowledgeTarget, WriteOperation,
+    TaskResultInput, TaskSettings, TaskTitle, TenantKind, VersionedKnowledgeTarget, WriteOperation,
     add_checkpoint, add_person, add_space_member, approve_person_request, ask_question,
     cancel_task, change_knowledge_entry, change_lapsed_claims, change_person, change_person_grants,
     change_space_role_cap, change_task, claim_task, create_knowledge_entry, create_space_as_owner,
@@ -3351,11 +3351,12 @@ async fn task_session_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
     let clock = Arc::new(StepClock::at(SystemTime::now()));
     let state = fixture.state_with(Gates {
         clock: Some(clock.clone()),
-        task_timers: Some(TaskTimers {
+        task_timers: Some(TaskSettings {
             claim_lease: Duration::from_secs(10),
             lapse: Duration::from_secs(30),
             quiet: Duration::from_secs(2),
             quiet_early: Duration::from_secs(2),
+            ..Default::default()
         }),
         ..Gates::default()
     });
@@ -3783,11 +3784,12 @@ async fn assert_counter_commit_order(fixture: &Fixture, observe_lock: bool) -> a
     let clock = Arc::new(StepClock::at(SystemTime::now()));
     let state = fixture.state_with(Gates {
         clock: Some(clock.clone()),
-        task_timers: Some(TaskTimers {
+        task_timers: Some(TaskSettings {
             claim_lease: Duration::from_secs(10),
             lapse: Duration::from_secs(30),
             quiet: Duration::from_secs(2),
             quiet_early: Duration::from_secs(2),
+            ..Default::default()
         }),
         ..Gates::default()
     });
@@ -4320,7 +4322,7 @@ async fn assert_delete_task_clears_same_tx_pending_arrivals(
 }
 
 async fn assert_cancel_then_delete_discards_arrival(fixture: &Fixture) -> anyhow::Result<()> {
-    let timers = TaskTimers {
+    let timers = TaskSettings {
         claim_lease: Duration::ZERO,
         ..Default::default()
     };

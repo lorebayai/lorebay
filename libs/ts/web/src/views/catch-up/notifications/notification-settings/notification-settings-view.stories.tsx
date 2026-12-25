@@ -49,28 +49,28 @@ export const WaitingOffPhone: Story = {
   name: "Waiting on you off on a phone",
 };
 export const Digest: Story = {
-  ...story("digest", "Digest on"),
-  name: "Digest on",
+  ...story("digest", "Summary email on"),
+  name: "Summary email on",
 };
 export const DigestPhone: Story = {
-  ...story("digest", "Digest on on a phone", true),
-  name: "Digest on on a phone",
+  ...story("digest", "Summary email on on a phone", true),
+  name: "Summary email on on a phone",
 };
 export const DigestOff: Story = {
-  ...story("digest-off", "Digest off"),
-  name: "Digest off",
+  ...story("digest-off", "Summary email off"),
+  name: "Summary email off",
 };
 export const DigestOffPhone: Story = {
-  ...story("digest-off", "Digest off on a phone", true),
-  name: "Digest off on a phone",
+  ...story("digest-off", "Summary email off on a phone", true),
+  name: "Summary email off on a phone",
 };
 export const Weekly: Story = {
-  ...story("weekly", "Weekly digest"),
-  name: "Weekly digest",
+  ...story("weekly", "Weekly summary email"),
+  name: "Weekly summary email",
 };
 export const WeeklyPhone: Story = {
-  ...story("weekly", "Weekly digest on a phone", true),
-  name: "Weekly digest on a phone",
+  ...story("weekly", "Weekly summary email on a phone", true),
+  name: "Weekly summary email on a phone",
 };
 export const Muted: Story = {
   ...story("muted", "Muted items"),
@@ -160,13 +160,13 @@ export const RequestEmailOnlyPhone: Story = {
 export const PreferencesAfterReconnect: Story = {
   ...story("offline-cached", "Preferences after reconnecting"),
   play: async ({ canvas, userEvent }) => {
-    const digest = canvas.getByRole("switch", { name: "Send the digest" });
+    const digest = canvas.getByRole("switch", { name: "Summary email" });
     await expect(digest).toBeDisabled();
     await userEvent.click(canvas.getByRole("button", { name: "Try again" }));
     await expect(digest).toBeEnabled();
     await userEvent.click(digest);
     await expect(digest).not.toBeChecked();
-    const waiting = canvas.getByRole("switch", { name: /Email me at once/ });
+    const waiting = canvas.getByRole("switch", { name: "Request emails" });
     await userEvent.click(waiting);
     await expect(waiting).not.toBeChecked();
     await expect(digest).not.toBeChecked();

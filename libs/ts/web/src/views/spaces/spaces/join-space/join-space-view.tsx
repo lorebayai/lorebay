@@ -44,10 +44,12 @@ export function JoinSpaceView({
         size={phone ? "touch" : "lg"}
         className={css.button}
         loading={outcome?.kind === "pending"}
-        aria-label={`Join ${space.name}`}
+        aria-label={t("web.spaces.joinSpace.joinLabel", {
+          name: `\u2068${space.name}\u2069`,
+        })}
         onClick={onJoin}
       >
-        Join
+        {t("web.spaces.joinSpace.join")}
       </Button>
       <OutcomeLine className={css.outcome} outcome={outcome} />
     </div>

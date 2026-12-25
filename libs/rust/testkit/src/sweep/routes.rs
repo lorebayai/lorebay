@@ -71,6 +71,8 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/namespaces/{namespace}/home/layout"),
     ("PATCH", "/v1/namespaces/{namespace}/home/layout"),
     ("POST", "/v1/namespaces/{namespace}/home/layout/restore"),
+    ("GET", "/v1/namespaces/{namespace}/views/{view}"),
+    ("PATCH", "/v1/namespaces/{namespace}/views/{view}"),
     ("POST", "/v1/namespaces/{namespace}/home/opens"),
     ("PATCH", "/v1/namespaces/{namespace}/home/template"),
     ("PATCH", "/v1/namespaces/{namespace}/home/pins"),
@@ -304,6 +306,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/join-as-owner",
     ),
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/leave"),
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",
@@ -569,7 +572,8 @@ impl Target {
             .replace("{cli_sign_in}", "019b0200-0000-7000-8000-000000000099")
             .replace("{export}", "019b0200-0000-7000-8000-000000000099")
             .replace("{update}", "up_7k2m")
-            .replace("{suggestion}", "setup_line"))
+            .replace("{suggestion}", "setup_line")
+            .replace("{view}", "live_view"))
     }
 
     pub async fn snapshot(&self, server: &RunningServer) -> Result<Vec<Value>> {
@@ -863,6 +867,8 @@ fn namespace_payload(
         request.json(&json!({"template":"balanced"}))
     } else if template.ends_with("/home/opens") {
         request.json(&json!({"kind":"task"}))
+    } else if template.ends_with("/views/{view}") && *method == Method::PATCH {
+        request.json(&json!({"view":"outline"}))
     } else if template.ends_with("/mark-seen") {
         request.json(&json!({"mark":{"kind":"records","records":[target.task["task_id"]]}}))
     } else if template.ends_with("/inbox/mark-read") {
@@ -1143,6 +1149,9 @@ async fn namespace_response(
 fn display_state_released(template: &str, config: SweepSurfaces<'_>) -> Option<bool> {
     if template.contains("/home/") {
         return Some(config.has("home"));
+    }
+    if template.ends_with("/views/{view}") {
+        return Some(config.has("live_view"));
     }
     if template.contains("/{space}/layout")
         || template.ends_with("/{space}/template")

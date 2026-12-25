@@ -1,19 +1,22 @@
+import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import {
   ConfirmDialog,
   type ConfirmDialogSection,
 } from "@lorebay/ui/confirm-dialog";
-import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
+import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
+import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
 import type { MouseEvent } from "react";
+import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 import type { DeleteAccount } from "./model";
 
-function count(value: number, label: string) {
-  return `${String(value)} ${label}${value === 1 ? "" : "s"}`;
-}
+const isolate = (value: string) => `\u2068${value}\u2069`;
 
 function deletionSections(
+  t: Translate,
+  format: Formats,
   deletion: DeleteAccount,
   includeWebhooks: boolean,
   exportHref: string | undefined,
@@ -23,12 +26,14 @@ function deletionSections(
   return [
     {
       id: "personal",
-      heading: "Goes from your account",
+      heading: t("web.account.profile.delete.goesHeading"),
       rows: [
         ...(personal
           ? [
               [
-                count(personal.spaces, "personal space"),
+                t("web.account.profile.delete.personalSpaces", {
+                  count: personal.spaces,
+                }),
                 exportHref ? (
                   <Link
                     href={exportHref}
@@ -36,58 +41,93 @@ function deletionSections(
                       onFollow(event, exportHref);
                     }}
                   >
-                    Export my spaces ›
+                    {t("web.account.profile.delete.exportSpaces")}
                   </Link>
                 ) : (
-                  "Deleted"
+                  t("web.account.profile.delete.deleted")
                 ),
                 "spaces",
               ] as const,
               [
-                `${count(personal.goals, "goal")} · ${count(personal.files, "file")}`,
-                "Deleted",
+                t("web.account.profile.delete.goalsAndFiles", {
+                  goals: personal.goals,
+                  files: personal.files,
+                }),
+                t("web.account.profile.delete.deleted"),
                 "work",
               ] as const,
               [
-                [
-                  count(personal.agents, "personal agent"),
-                  count(personal.tokens, "token"),
-                  includeWebhooks && personal.webhooks !== undefined
-                    ? count(personal.webhooks, "webhook")
-                    : undefined,
-                ]
-                  .filter(Boolean)
-                  .join(" · "),
-                "Deleted",
+                includeWebhooks && personal.webhooks !== undefined
+                  ? t("web.account.profile.delete.personalAccessWebhooks", {
+                      agents: personal.agents,
+                      tokens: personal.tokens,
+                      webhooks: personal.webhooks,
+                    })
+                  : t("web.account.profile.delete.personalAccess", {
+                      agents: personal.agents,
+                      tokens: personal.tokens,
+                    }),
+                t("web.account.profile.delete.deleted"),
                 "access",
               ] as const,
             ]
           : []),
-        ["Your Inbox and settings", "Deleted", "inbox"],
+        [
+          t("web.account.profile.delete.inboxAndSettings"),
+          t("web.account.profile.delete.deleted"),
+          "inbox",
+        ],
       ],
     },
     ...deletion.organizations.flatMap(
       (organization): ConfirmDialogSection[] => [
         {
           id: `stops:${organization.id}`,
-          heading: `Stops in ${organization.name}`,
+          heading: t("web.account.profile.delete.stopsIn", {
+            name: isolate(organization.name),
+          }),
           rows: [
             [
-              count(organization.agents.length, "agent"),
-              "Disconnect",
+              t("web.account.profile.delete.orgAgents", {
+                count: organization.agents.length,
+              }),
+              t("web.account.profile.delete.disconnect"),
               "agents",
             ],
-            [count(organization.signIns, "tool sign-in"), "End", "sign-ins"],
-            [count(organization.tokens, "token"), "End", "tokens"],
+            [
+              t("web.account.profile.delete.orgSignIns", {
+                count: organization.signIns,
+              }),
+              t("web.account.profile.delete.end"),
+              "sign-ins",
+            ],
+            [
+              t("web.account.profile.delete.orgTokens", {
+                count: organization.tokens,
+              }),
+              t("web.account.profile.delete.end"),
+              "tokens",
+            ],
             ...organization.agents.flatMap((agent) => {
-              const effects = [
-                agent.working.length > 0 &&
-                  `${agent.working.join(", ")} canceled`,
-                agent.requests > 0 &&
-                  `${count(agent.requests, "request")} withdrawn`,
-              ]
-                .filter(Boolean)
-                .join(" · ");
+              const working =
+                agent.working.length > 0
+                  ? format.list(agent.working, "comma")
+                  : "";
+              const effects =
+                agent.working.length > 0 && agent.requests > 0
+                  ? t("web.account.profile.delete.workingAndRequests", {
+                      working,
+                      count: agent.requests,
+                    })
+                  : agent.working.length > 0
+                    ? t("web.account.profile.delete.workingCanceled", {
+                        working,
+                      })
+                    : agent.requests > 0
+                      ? t("web.account.profile.delete.requestsWithdrawn", {
+                          count: agent.requests,
+                        })
+                      : t("web.account.profile.delete.noOpenWork");
               return [
                 [
                   <AgentMark
@@ -98,22 +138,24 @@ function deletionSections(
                     tone={agent.tone}
                     nested
                   />,
-                  effects || "No open work",
+                  effects,
                   `agent:${agent.id}`,
                 ] as const,
                 ...agent.goals.map(
                   ({ id, label }) =>
                     [
                       label,
-                      "Loses its agent",
+                      t("web.account.profile.delete.losesAgent"),
                       `goal:${agent.id}:${id}`,
                     ] as const,
                 ),
                 ...agent.planned.map(
                   ({ id, label }) =>
                     [
-                      `Planned task · ${label}`,
-                      "Returns to Planned",
+                      t("web.account.profile.delete.plannedTask", {
+                        label: isolate(label),
+                      }),
+                      t("web.account.profile.delete.returnsToPlanned"),
                       `planned:${agent.id}:${id}`,
                     ] as const,
                 ),
@@ -123,8 +165,15 @@ function deletionSections(
         },
         {
           id: `stays:${organization.id}`,
-          heading: `Stays in ${organization.name}`,
-          rows: [["Your work", "Shown as a former member’s"]],
+          heading: t("web.account.profile.delete.staysIn", {
+            name: isolate(organization.name),
+          }),
+          rows: [
+            [
+              t("web.account.profile.delete.yourWork"),
+              t("web.account.profile.delete.formerMember"),
+            ],
+          ],
         },
       ],
     ),
@@ -156,6 +205,8 @@ export function ProfileDeleteDialog({
   finalFocus: () => HTMLElement | null;
   presence: ConfirmationPresence;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   return (
     <ConfirmDialog
       {...presence}
@@ -163,9 +214,11 @@ export function ProfileDeleteDialog({
       presentation={compact ? "full" : "dialog"}
       variant="counted-effects"
       tone="danger"
-      title="Delete your account for good?"
-      description="This happens now and cannot be undone."
+      title={t("web.account.profile.delete.title")}
+      description={t("web.account.profile.delete.description")}
       sections={deletionSections(
+        t,
+        format,
         deletion,
         includeWebhooks,
         exportHref,
@@ -173,22 +226,22 @@ export function ProfileDeleteDialog({
       )}
       confirmation={{
         confirmationText: deletion.email,
-        confirmationLabel: "Type your email to confirm",
+        confirmationLabel: t("web.account.profile.delete.confirmLabel"),
         required: true,
         confirmationDescription: deletion.email,
-        mismatchMessage: "That doesn’t match your email.",
-        blockedLabel: "Enter your email to delete",
+        mismatchMessage: t("web.account.profile.delete.mismatch"),
+        blockedLabel: t("web.account.profile.delete.blocked"),
         inputMode: "email",
       }}
-      confirmLabel={
+      confirmLabel={t(
         deleting
-          ? "Deleting your account…"
+          ? "web.account.profile.delete.deleting"
           : deletion.freshSignInRequired
-            ? "Continue to sign in"
-            : "Delete my account"
-      }
+            ? "web.account.profile.delete.continueToSignIn"
+            : "web.account.profile.delete.confirm",
+      )}
       confirmDisabled={deleting}
-      cancelLabel="Keep my account"
+      cancelLabel={t("web.account.profile.delete.cancel")}
       finalFocus={finalFocus}
       onOpenChange={(open, details) => {
         if (!open && details.reason !== "action" && !deleting) onClose();

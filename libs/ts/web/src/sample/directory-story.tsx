@@ -5,6 +5,7 @@ import { requiredFixture } from "./required-fixture";
 import { FrameSpaceScope, type AppFrameProps } from "../shell/app-frame";
 import { AddressStateView } from "../shell/not-found/address-state-view";
 import { SampleAppFrame } from "./frame-search";
+import { slugFromSpaceHref } from "../views/spaces/space-address";
 import {
   OrgSpacesView,
   type DirectoryDialogState,
@@ -550,10 +551,15 @@ export function DirectoryStory({
     resetList();
   }
 
+  const takenSlugs = new Set(
+    rows.flatMap((row) => {
+      const slug = slugFromSpaceHref(row.href);
+      return slug ? [slug] : [];
+    }),
+  );
+
   function addressUnavailable(slug: string) {
-    if (slug === "settings") return "reserved" as const;
-    const href = directoryHref(slug, createNamespace);
-    if (rows.some((row) => row.href === href)) return "taken" as const;
+    return slug === "settings" || takenSlugs.has(slug);
   }
 
   const createState = canCreate
@@ -570,7 +576,8 @@ export function DirectoryStory({
                   visibility: "Open" as const,
                 },
                 field: "slug" as const,
-                message: `field-planning is taken in ${emptyNamespace?.namespace.name ?? orgName}. Try field-planning-2.`,
+                suggestion: "field-planning-2",
+                message: `Taken in ${emptyNamespace?.namespace.name ?? orgName}. Try field-planning-2.`,
               }
             : undefined,
         initialName:
@@ -584,7 +591,7 @@ export function DirectoryStory({
                   ? "Launch notes"
                   : undefined,
         initialAddress: state === "address-taken" ? "crew" : undefined,
-        addressUnavailable,
+        takenSlugs,
       }
     : undefined;
   const destination = rows.find(

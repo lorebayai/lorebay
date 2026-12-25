@@ -99,8 +99,8 @@ const mergedPricing = task("T-44", {
     reviewState: "to-review",
     preview: {
       kind: "sheet",
-      cols: "4",
-      rows: "8",
+      cols: 4,
+      rows: 8,
       cells: [
         ["Rule", "Current", "Change", "New"],
         ["Bundle", "15%", "−5%", "10%"],

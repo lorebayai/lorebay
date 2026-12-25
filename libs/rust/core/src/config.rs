@@ -2,19 +2,25 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::{DurationText, Group};
+use lorebay_config::{DURATION_RANGE, DurationText, Group};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
-use crate::TaskTimers;
-use crate::domain::TASK_LINKS_MAX;
+use crate::domain::PERSON_SUBTASKS_MAX;
+
+pub use requests::*;
+pub use tasks::*;
+
+mod requests;
+mod tasks;
 
 /// The server config's `core` section, as written; `check` builds the numbers.
 #[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(default)]
 pub struct Config {
-    /// Least time between saves of an agent's last call, `1s` to `1h`; `1m` by default.
+    /// Least time between saves of an agent's last call, `1s` to `1h`; `1m` by default,
+    /// and never used above half of `tasks.advanced.stalled_after`.
     #[builder(default = None)]
     pub agent_activity_saved_every: Option<DurationText>,
     /// The finding entries a goal check shows, a run of failures counting as one; positive, 20 by default.
@@ -44,6 +50,12 @@ pub struct Config {
     /// The matching lines a refused ambiguous passage quote names before it counts the rest: 1 to 100, 10 by default.
     #[builder(default = None)]
     pub passage_lines_named: Option<usize>,
+    /// The removed items a refused text names before it counts the rest: 1 to 100, 10 by default.
+    #[builder(default = None)]
+    pub removed_items_named: Option<usize>,
+    /// Bytes per allowed character scanned before a text is refused as too long: 4 to 32, 6 by default.
+    #[builder(default = None)]
+    pub scan_bytes_per_character: Option<usize>,
     /// The tasks of a person's other agents a session start names before it counts the rest: 1 to 100, 5 by default.
     #[builder(default = None)]
     pub other_agent_tasks_named: Option<usize>,
@@ -77,37 +89,23 @@ pub struct Settings {
     pub purge_batch_rows: NonZeroU32,
     pub subtasks_named: NonZeroUsize,
     pub passage_lines_named: NonZeroUsize,
+    pub removed_items_named: NonZeroUsize,
+    pub scan_bytes_per_character: NonZeroUsize,
     pub other_agent_tasks_named: NonZeroUsize,
     pub news_tasks_shown: NonZeroUsize,
     pub news_headlines_shown: NonZeroUsize,
     pub news_at_start_covers: Duration,
     pub news_after_pause: Duration,
     pub news_tasks_read: NonZeroUsize,
-    /// From `timers`: `TimersConfig::check` sets it.
-    pub request_reminder: Duration,
-    /// From `timers`: `TimersConfig::check` sets it.
-    pub task_timers: TaskTimers,
+    /// From `requests`: `RequestsConfig::check` sets it.
+    pub requests: RequestSettings,
+    /// From `tasks`: `TasksConfig::check` sets it.
+    pub tasks: TaskSettings,
     pub upload_store_lifetime: Duration,
 }
 
-/// The `timers` keys Core reads, as written; each `1s` to `3650d`.
-#[derive(Clone, Debug, Default, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct TimersConfig {
-    #[builder(default = None)]
-    pub claim_lease: Option<DurationText>,
-    #[builder(default = None)]
-    pub lapse: Option<DurationText>,
-    #[builder(default = None)]
-    pub quiet: Option<DurationText>,
-    #[builder(default = None)]
-    pub quiet_early: Option<DurationText>,
-    #[builder(default = None)]
-    pub request_reminder: Option<DurationText>,
-}
-
 impl Config {
-    /// Checks core settings through `group` and builds the numbers, with the default timers.
+    /// Checks core settings through `group` and builds the numbers, with the default task and request settings.
     pub fn check(&self, group: &mut Group<'_>) -> Settings {
         let defaults = Settings::default();
         let every = group.duration(
@@ -153,7 +151,28 @@ impl Config {
             ..defaults
         };
         self.check_news(group, &mut settings);
+        self.check_text_safety(group, &mut settings);
         settings
+    }
+
+    fn check_text_safety(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        for (key, written, value, allowed) in [
+            (
+                "removed_items_named",
+                self.removed_items_named,
+                &mut settings.removed_items_named,
+                1..=REMOVED_ITEMS_NAMED_MAX,
+            ),
+            (
+                "scan_bytes_per_character",
+                self.scan_bytes_per_character,
+                &mut settings.scan_bytes_per_character,
+                SCAN_BYTES_PER_CHARACTER_RANGE,
+            ),
+        ] {
+            let checked = group.count(key, written, value.get(), allowed);
+            *value = NonZeroUsize::new(checked.value).unwrap_or(*value);
+        }
     }
 
     fn check_news(&self, group: &mut Group<'_>, settings: &mut Settings) {
@@ -214,7 +233,7 @@ impl Config {
             "export_record_kept",
             self.export_record_kept.as_ref(),
             defaults.export_record_kept,
-            TIMER_RANGE,
+            DURATION_RANGE,
         );
         (
             NonZeroUsize::new(at_once.value).unwrap_or(defaults.exports_at_once),
@@ -231,7 +250,7 @@ impl Config {
             "subtasks_named",
             self.subtasks_named,
             defaults.subtasks_named.get(),
-            1..=TASK_LINKS_MAX,
+            1..=PERSON_SUBTASKS_MAX,
         );
         let passage_lines = group.count(
             "passage_lines_named",
@@ -295,54 +314,23 @@ impl Default for Settings {
             purge_batch_rows: DEFAULT_PURGE_BATCH_ROWS,
             subtasks_named: DEFAULT_SUBTASKS_NAMED,
             passage_lines_named: DEFAULT_PASSAGE_LINES_NAMED,
+            removed_items_named: DEFAULT_REMOVED_ITEMS_NAMED,
+            scan_bytes_per_character: DEFAULT_SCAN_BYTES_PER_CHARACTER,
             other_agent_tasks_named: DEFAULT_OTHER_AGENT_TASKS_NAMED,
             news_tasks_shown: DEFAULT_NEWS_TASKS_SHOWN,
             news_headlines_shown: DEFAULT_NEWS_HEADLINES_SHOWN,
             news_at_start_covers: DEFAULT_NEWS_AT_START_COVERS,
             news_after_pause: DEFAULT_NEWS_AFTER_PAUSE,
             news_tasks_read: DEFAULT_NEWS_TASKS_READ,
-            request_reminder: DEFAULT_REQUEST_REMINDER,
-            task_timers: TaskTimers::default(),
+            requests: RequestSettings::default(),
+            tasks: TaskSettings::default(),
             upload_store_lifetime: DEFAULT_UPLOAD_STORE_LIFETIME,
         }
     }
 }
 
-impl TimersConfig {
-    /// Checks Core's timers through the `timers` group and sets them in `settings`.
-    pub fn check(&self, group: &mut Group<'_>, settings: &mut Settings) {
-        let defaults = TaskTimers::default();
-        let [claim_lease, quiet, quiet_early, request_reminder, lapse] = [
-            ("claim_lease", &self.claim_lease, defaults.claim_lease),
-            ("quiet", &self.quiet, defaults.quiet),
-            ("quiet_early", &self.quiet_early, defaults.quiet_early),
-            (
-                "request_reminder",
-                &self.request_reminder,
-                DEFAULT_REQUEST_REMINDER,
-            ),
-            ("lapse", &self.lapse, defaults.lapse),
-        ]
-        .map(|(key, written, default)| {
-            group
-                .duration(key, written.as_ref(), default, TIMER_RANGE)
-                .value
-        });
-        settings.request_reminder = request_reminder;
-        settings.task_timers = TaskTimers {
-            claim_lease,
-            lapse,
-            quiet,
-            quiet_early,
-        };
-    }
-}
-
-// Readers of the saved time only ask about 24 h of silence, which an hour stays far inside.
 const AGENT_ACTIVITY_SAVED_EVERY_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(3600);
-const TIMER_RANGE: RangeInclusive<Duration> =
-    Duration::from_secs(1)..=Duration::from_secs(3650 * 86_400);
 const DEFAULT_AGENT_ACTIVITY_SAVED_EVERY: Duration = Duration::from_secs(60);
 const DEFAULT_CHECK_FINDINGS_SHOWN: NonZeroU32 = NonZeroU32::MIN.saturating_add(19);
 const DEFAULT_EXPORT_RECORD_KEPT: Duration = Duration::from_secs(30 * 86_400);
@@ -357,6 +345,12 @@ const PURGE_BATCH_ROWS_MAX: u32 = 1_000;
 const DEFAULT_SUBTASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const DEFAULT_PASSAGE_LINES_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const PASSAGE_LINES_NAMED_MAX: usize = 100;
+pub(crate) const DEFAULT_REMOVED_ITEMS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
+const REMOVED_ITEMS_NAMED_MAX: usize = 100;
+pub(crate) const DEFAULT_SCAN_BYTES_PER_CHARACTER: NonZeroUsize =
+    NonZeroUsize::MIN.saturating_add(5);
+// UTF-8 uses at most 4 bytes per character; 32 leaves room for hidden text removed on scan.
+const SCAN_BYTES_PER_CHARACTER_RANGE: RangeInclusive<usize> = 4..=32;
 const DEFAULT_OTHER_AGENT_TASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4);
 const OTHER_AGENT_TASKS_NAMED_MAX: usize = 100;
 const DEFAULT_NEWS_TASKS_SHOWN: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4);
@@ -371,7 +365,6 @@ const NEWS_AFTER_PAUSE_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(60)..=Duration::from_secs(24 * 3600);
 const DEFAULT_NEWS_TASKS_READ: NonZeroUsize = NonZeroUsize::MIN.saturating_add(199);
 const NEWS_TASKS_READ_RANGE: RangeInclusive<usize> = 10..=1_000;
-const DEFAULT_REQUEST_REMINDER: Duration = Duration::from_secs(4 * 3600);
 // A multipart write must finish before the one-day lifecycle and local orphan cleanup.
 const UPLOAD_STORE_LIFETIME_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(24 * 3600);

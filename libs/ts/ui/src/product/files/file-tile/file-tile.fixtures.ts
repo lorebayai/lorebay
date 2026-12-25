@@ -82,8 +82,8 @@ const pricing = {
   version: "v4",
   preview: {
     kind: "sheet",
-    rows: "1,240",
-    cols: "9",
+    rows: 1240,
+    cols: 9,
     cells: [
       ["Plan", "Region", "Monthly", "Yearly", "Student"],
       ["Starter", "US", "$12", "$120", "20%"],
@@ -299,12 +299,12 @@ export const worstFiles: readonly ExampleFile[] = [
 
 function sheet(
   headings: readonly string[],
-  rows: string,
+  rows: number,
 ): FileTileProps["preview"] {
   return {
     kind: "sheet",
     rows,
-    cols: String(headings.length),
+    cols: headings.length,
     cells: [
       headings,
       ["4801", "Elena", "$85", "Nov 18", "ok"],
@@ -321,7 +321,7 @@ export const supportingFiles = [
     age: "2 h",
     kind: "CSV",
     author: harbor,
-    preview: sheet(["Order", "Owner", "Total", "Date", "State"], "24"),
+    preview: sheet(["Order", "Owner", "Total", "Date", "State"], 24),
   },
   {
     name: "refund-log.txt",
@@ -362,8 +362,8 @@ export const supportingFiles = [
     author: harbor,
     preview: {
       kind: "sheet",
-      rows: "27",
-      cols: "3",
+      rows: 27,
+      cols: 3,
       cells: [
         ["Country", "Rate", "Since"],
         ["DE", "19%", "2007"],
@@ -378,7 +378,7 @@ export const supportingFiles = [
     age: "1 d",
     kind: "CSV",
     author: harbor,
-    preview: sheet(["Partner", "Owner", "Cap", "Since", "Tier"], "38"),
+    preview: sheet(["Partner", "Owner", "Cap", "Since", "Tier"], 38),
   },
   {
     name: "matching-report.pdf",
@@ -406,7 +406,7 @@ export const worstSupportingFiles: readonly ExampleFile[] = [
       name: "Accounts-Payable-Reconciler-West",
       tone: "tint-3",
     },
-    preview: sheet(["订单", "负责人", "金额", "日期", "状态"], "1,284"),
+    preview: sheet(["订单", "负责人", "金额", "日期", "状态"], 1284),
   },
   {
     ...supportingFiles[1],

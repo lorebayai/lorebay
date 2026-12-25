@@ -15,14 +15,14 @@ use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
 
 use super::agent_waiting::worded_request;
+use super::decision_channel::DecisionChannel;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::notification_reads::format_month_day;
 use super::person_request_list::person as named_person;
 use super::request_arrivals::ArrivalItem;
 use super::request_ask::{inbox_destination, inbox_with_request};
-use super::request_decide::{decision_channel, decision_outcome};
-use super::request_relays::relay_channel;
+use super::request_decide::decision_outcome;
 use super::short_links::request_short_link;
 use super::spaces::space_address;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
@@ -685,8 +685,17 @@ fn answer_words(
             let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
             let time = decided_clock(request.decided_at, row.created_at);
             let channel = channel_words(request, lookups);
-            let outcome = decision_outcome(request);
-            format!("{label} answered by {decider} {channel} at {time}: '{outcome}'")
+            if request.resolution_decision.as_deref() == Some("decline_request") {
+                match request.resolution_text.as_deref() {
+                    Some(reason) => {
+                        format!("{label} dismissed by {decider} {channel} at {time}: '{reason}'")
+                    }
+                    None => format!("{label} dismissed by {decider} {channel} at {time}"),
+                }
+            } else {
+                let outcome = decision_outcome(request);
+                format!("{label} answered by {decider} {channel} at {time}: '{outcome}'")
+            }
         }),
         "approval" => voided_relay_words(row, request, label, lookups)
             .unwrap_or_else(|| approval_answer_words(row, request, label, lookups)),
@@ -837,6 +846,7 @@ fn voided_relay_words(
     let verb = match relay.operation.as_str() {
         "answer_request" => "answered",
         "approve_request" => "approved",
+        "decline_request" if request.kind == "question" => "dismissed",
         _ => "declined",
     };
     let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
@@ -850,14 +860,16 @@ fn channel_words(request: &space_person_request::Model, lookups: &ArrivalLookups
         .decision_id
         .and_then(|id| lookups.relays.get(&id))
         .map_or_else(
-            || decision_channel(request),
+            || DecisionChannel::of_request(request).message().english(),
             |relay| relayed_words(relay, lookups),
         )
 }
 
 fn relayed_words(relay: &space_request_relay::Model, lookups: &ArrivalLookups<'_>) -> String {
     let agent = lookups.agents.get(&relay.agent_id);
-    relay_channel(relay, agent.map_or("an agent", String::as_str))
+    DecisionChannel::relayed(relay, agent.map_or("an agent", String::as_str))
+        .message()
+        .english()
 }
 
 fn request_web_address(

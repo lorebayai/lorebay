@@ -8,7 +8,6 @@ use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use anyhow::{Context, Result as InterfaceResult};
 use chrono::{DateTime, Utc};
@@ -293,6 +292,18 @@ pub trait CallerResolver: Send + Sync {
         Box::pin(async { Ok(false) })
     }
 
+    /// Lists the sponsor's connected agents with a live, unexpired tool sign-in
+    /// and no refusal or disconnection in this tenant, as `(agent_id, name)`.
+    fn connected_agents_for_sponsor<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _sponsor_person_id: Uuid,
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, InterfaceResult<Vec<(Uuid, String)>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     fn resolve<'a>(
         &'a self,
         headers: &'a HeaderMap,
@@ -451,6 +462,7 @@ pub const PINS_SURFACE: Surface = Surface("pins");
 pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
 pub const SEARCH_BY_NAME_SURFACE: Surface = Surface("search_by_name");
 pub const HOME_SURFACE: Surface = Surface("home");
+pub const LIVE_VIEW_SURFACE: Surface = Surface("live_view");
 pub const OVERVIEW_SURFACE: Surface = Surface("overview");
 pub const SUGGESTIONS_SURFACE: Surface = Surface("suggestions");
 pub const FIGURES_SURFACE: Surface = Surface("figures");
@@ -726,6 +738,18 @@ impl LibraryState {
             .await
     }
 
+    pub(crate) async fn connected_agents_for_sponsor(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        sponsor_person_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> InterfaceResult<Vec<(Uuid, String)>> {
+        self.caller
+            .connected_agents_for_sponsor(transaction, tenant_id, sponsor_person_id, now)
+            .await
+    }
+
     pub(crate) fn now_millis(&self) -> InterfaceResult<i64> {
         Ok(lorebay_types::unix_millis(self.clock.now())?)
     }
@@ -744,6 +768,10 @@ impl LibraryState {
 
     pub(crate) fn task_outline_key(&self) -> [u8; 32] {
         self.hash_key.keyed_digest("task_outline", "v1")
+    }
+
+    pub(crate) fn task_outline_text_key(&self) -> [u8; 32] {
+        self.hash_key.keyed_digest("task_outline_text", "v1")
     }
 
     pub(crate) fn upload_address_mac(&self, store: Uuid, sign_in: Uuid) -> [u8; 32] {
@@ -1222,7 +1250,8 @@ impl LibraryState {
     ) -> Result<T, E> {
         let transaction = self.database.begin_read().await?;
         // Domain read callbacks must not inflate enclosing transaction futures.
-        let result = Box::pin(read(OperationHandle::Read(&transaction))).await;
+        let handle = OperationHandle::Read(&transaction, &self.settings.catalogs);
+        let result = Box::pin(read(handle)).await;
         match self.database.end_read(transaction).await {
             Err(cause) if result.is_ok() => Err(cause.into()),
             Err(cause) => {
@@ -1491,21 +1520,28 @@ impl<'a> OperationAccess<'a> {
 
 #[derive(Clone, Copy, Debug)]
 pub enum OperationHandle<'a> {
-    Read(&'a DatabaseTransaction),
-    Write(&'a DatabaseTransaction),
+    Read(&'a DatabaseTransaction, &'a Catalogs),
+    Write(&'a DatabaseTransaction, &'a Catalogs),
 }
 
 impl<'a> OperationHandle<'a> {
     pub(crate) async fn check_live_tenant(self, tenant: &str) -> Result<(), TenantError> {
         match self {
-            Self::Read(transaction) => require_live_tenant(transaction, tenant).await,
-            Self::Write(transaction) => lock_tenant_for_write(transaction, tenant).await,
+            Self::Read(transaction, _) => require_live_tenant(transaction, tenant).await,
+            Self::Write(transaction, _) => lock_tenant_for_write(transaction, tenant).await,
         }
     }
 
     pub fn transaction(self) -> &'a DatabaseTransaction {
         match self {
-            Self::Read(transaction) | Self::Write(transaction) => transaction,
+            Self::Read(transaction, _) | Self::Write(transaction, _) => transaction,
+        }
+    }
+
+    /// The server's catalogs, which word what a person or agent is told.
+    pub fn catalogs(self) -> &'a Catalogs {
+        match self {
+            Self::Read(_, catalogs) | Self::Write(_, catalogs) => catalogs,
         }
     }
 }
@@ -1746,11 +1782,11 @@ impl<'a> Write<'a> {
     pub(crate) async fn pick_now(&self) -> InterfaceResult<DateTime<Utc>> {
         Ok(self.pick_clock().await?.0)
     }
-    pub(crate) fn task_timers(&self) -> &crate::TaskTimers {
-        &self.state.settings.core.task_timers
+    pub(crate) fn task_settings(&self) -> &crate::TaskSettings {
+        &self.state.settings.core.tasks
     }
-    pub(crate) fn request_reminder_floor(&self) -> Duration {
-        self.state.settings.core.request_reminder
+    pub(crate) fn request_settings(&self) -> &crate::RequestSettings {
+        &self.state.settings.core.requests
     }
     pub(crate) fn task_operation(&self) -> InterfaceResult<WriteOperation> {
         self.task_operation
@@ -2404,6 +2440,62 @@ impl<'a> Write<'a> {
         Ok(())
     }
 
+    /// Asks the caller policy and Entitlements for a space-less sign-in continuation, returning `Allowance`.
+    pub async fn begin_agent_sign_in_link(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+    ) -> InterfaceResult<Allowance> {
+        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::First)
+            .await
+    }
+
+    /// Asks only the caller policy when replaying a confirmed space-less sign-in continuation.
+    pub async fn begin_agent_sign_in_link_repeat(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+    ) -> InterfaceResult<Allowance> {
+        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::Repeat)
+            .await
+    }
+
+    async fn ask_agent_sign_in_link(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+        pass: JoinPass,
+    ) -> InterfaceResult<Allowance> {
+        self.begin(Some(caller))?;
+        self.current_operation = Some(WriteOperation::JoinSpace);
+        let call = CallContext {
+            caller,
+            operation: CallOperation::Write(WriteOperation::JoinSpace),
+            target: CallTarget::None,
+            space: None,
+            person_add: None,
+            new_agent,
+            host_kind: None,
+        };
+        let allowance = self
+            .state
+            .caller_policy
+            .allow(self.transaction, &call)
+            .await?;
+        if pass == JoinPass::First
+            && !matches!(allowance, Allowance::Refused(_))
+            && let Err(error) = self
+                .allow_write(caller, WriteOperation::JoinSpace, None, None)
+                .await?
+        {
+            return match error {
+                CallerError::Refused(refusal) => Ok(Allowance::Refused(refusal)),
+                error => Err(error.into()),
+            };
+        }
+        Ok(allowance)
+    }
+
     async fn begin_named_join(
         &mut self,
         caller: &Caller,
@@ -2530,13 +2622,15 @@ impl<'a> Write<'a> {
         self.records.len()
     }
 
-    /// Adds `metadata` to every event of the records made after the first `from`.
+    /// Adds `metadata` to the events of this write's caller in the records after the first `from`.
     pub(crate) fn add_record_metadata(
         &mut self,
         from: usize,
         metadata: &BTreeMap<String, serde_json::Value>,
     ) {
-        for record in self.records.iter_mut().skip(from) {
+        // A holder's decision that this write settles or takes back is recorded as theirs.
+        let own = |record: &&mut OperationWriteRecord| record.caller == self.caller;
+        for record in self.records.iter_mut().skip(from).filter(own) {
             record.metadata.extend(metadata.clone());
             for transition in &mut record.work_transitions {
                 transition.metadata.extend(metadata.clone());
@@ -3003,7 +3097,7 @@ impl<'a> Write<'a> {
     }
 
     pub(crate) fn handle(&self) -> OperationHandle<'a> {
-        OperationHandle::Write(self.transaction)
+        OperationHandle::Write(self.transaction, &self.state.settings().catalogs)
     }
 
     pub fn finish_without_record(&mut self) {
@@ -3176,6 +3270,7 @@ pub enum WriteOperation {
     ChangeSpaceTemplate,
     ChangeTask,
     ChangeTenant,
+    ChangeViewChoice,
     ClaimTask,
     CompleteAgentFile,
     ConfirmGoal,
@@ -3226,6 +3321,7 @@ pub enum WriteOperation {
     JoinGoal,
     JoinSpace,
     JoinSpaceAsOwner,
+    LeaveSpace,
     LinkFile,
     MarkInboxRead,
     MarkRequestOpened,

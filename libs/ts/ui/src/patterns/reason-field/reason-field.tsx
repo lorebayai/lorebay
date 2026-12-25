@@ -3,6 +3,7 @@
 import { Textarea } from "@ui-sdk/react/textarea";
 import { Toggle } from "@ui-sdk/react/toggle";
 import { useId, useRef } from "react";
+import { useTranslations } from "#translator";
 import { cx } from "../../styles/cx";
 import styles from "./reason-field.module.css";
 
@@ -63,7 +64,7 @@ export function ReasonField({
   variant = "optional",
   size = "default",
   label,
-  optionalLabel = "(optional)",
+  optionalLabel,
   options,
   placeholder,
   written = true,
@@ -73,6 +74,7 @@ export function ReasonField({
   value,
   onValueChange,
 }: ReasonFieldProps) {
+  const t = useTranslations();
   const labelId = useId();
   const hintId = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -92,7 +94,9 @@ export function ReasonField({
         {variant === "optional" ? (
           <>
             {" "}
-            <span className={styles.optional}>{optionalLabel}</span>
+            <span className={styles.optional}>
+              {optionalLabel ?? t("ui.patterns.reasonField.optional")}
+            </span>
           </>
         ) : null}
       </p>

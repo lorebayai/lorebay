@@ -21,8 +21,6 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub kind: String,
     pub space_id: Option<Uuid>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub last_refused_name: Option<String>,
     pub first_used_at: Option<DateTimeWithTimeZone>,
     pub last_used_at: Option<DateTimeWithTimeZone>,
     pub unused_notified_at: Option<DateTimeWithTimeZone>,

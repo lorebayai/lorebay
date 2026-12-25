@@ -8,7 +8,12 @@ import { formats } from "@lorebay/ui/format";
 import { ArrowUpRight, ChevronDown, Download } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { fileDownload } from "./file-download";
-import { fileWarning, versionText, type FileRecord } from "./files-model";
+import {
+  fileMarkTone,
+  fileWarning,
+  versionText,
+  type FileRecord,
+} from "./files-model";
 import { FileCard } from "./file-card";
 import { HostText } from "./host-text";
 
@@ -125,6 +130,11 @@ function Group({
             mark={
               fileWarning(file) ??
               (file.mark === sceneWord ? undefined : file.mark)
+            }
+            markTone={
+              fileWarning(file) || file.mark === sceneWord
+                ? undefined
+                : fileMarkTone(file.mark)
             }
             warning={Boolean(fileWarning(file))}
             phone={phone}

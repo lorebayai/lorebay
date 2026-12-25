@@ -1,3 +1,5 @@
+import { formats } from "@lorebay/ui/format";
+import { getLocale } from "next-intl/server";
 import { listAgents } from "../../api/agents";
 import {
   getAccountJoinPrompt,
@@ -55,9 +57,10 @@ async function readConnectState(
   const spaces = account.in_space
     ? (known ?? (await readAllSpaces(namespace)))
     : [];
+  const compare = formats(await getLocale()).compare;
   const space = spaces
     .filter(({ role }) => role !== "viewer")
-    .sort((a, b) => a.name.localeCompare(b.name))[0];
+    .sort((a, b) => compare(a.name, b.name))[0];
   const mayConnect = space !== undefined || account.prompt !== null;
   // A Viewer's agent only reads, so nothing of it ever waits on them.
   if (!mayConnect) return undefined;

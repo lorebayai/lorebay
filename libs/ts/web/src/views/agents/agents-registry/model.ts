@@ -1,3 +1,4 @@
+import { matchesFoldedText } from "@lorebay/ui/format";
 import type { StatusLabelValue } from "@lorebay/ui/status-label";
 
 const statusLabels = {
@@ -6,8 +7,10 @@ const statusLabels = {
     state: "waiting-you",
     label: "Waiting on you",
   },
+  failed: { object: "agent", state: "failed", label: "Failed" },
   quiet: { object: "agent", state: "quiet", label: "Quiet" },
   waiting_on: { object: "agent", state: "waiting", label: "Waiting" },
+  blocked: { object: "agent", state: "blocked", label: "Blocked by a task" },
   working: { object: "agent", state: "working", label: "Working" },
   idle: { object: "agent", state: "idle", label: "Idle" },
 } as const satisfies Record<string, StatusLabelValue & { label: string }>;
@@ -96,8 +99,10 @@ export function registryConnection(record: RegistryAgentRecord) {
 
 export const registryStatusOrder = [
   "waiting_on_you",
+  "failed",
   "quiet",
   "waiting_on",
+  "blocked",
   "working",
   "idle",
 ] as const;
@@ -148,10 +153,11 @@ export type RegistryChoices = Record<
 
 export function registryChoices(
   agents: readonly RegistryAgentRecord[],
+  compare: (a: string, b: string) => number,
 ): RegistryChoices {
   const unique = (entries: readonly (readonly [string, string])[]) =>
     Array.from(new Map(entries), ([value, label]) => ({ value, label })).sort(
-      (a, b) => a.label.localeCompare(b.label),
+      (a, b) => compare(a.label, b.label),
     );
   const statuses = new Set(
     agents.filter((agent) => !agent.disconnected).map(({ status }) => status),
@@ -184,10 +190,9 @@ export function matchingRegistryAgents(
   search: string,
   filters: RegistryFilters,
 ) {
-  const query = search.trim().toLocaleLowerCase();
   return agents.filter(
     (agent) =>
-      agent.name.toLocaleLowerCase().includes(query) &&
+      matchesFoldedText(agent.name, search) &&
       (!filters.sponsor || agent.sponsor.id === filters.sponsor) &&
       (!filters.vendor || registryVendor(agent) === filters.vendor) &&
       (!filters.space || agent.spaces.some(({ id }) => id === filters.space)) &&

@@ -472,12 +472,19 @@ fn planned_pass(
     {
         return None;
     }
-    Some(removing_lead.or_else(|| {
+    if let Some(preferred) = removing_lead {
+        let mut candidate = row.clone();
+        candidate.waits_on = Some(preferred);
+        if eligible(&candidate, roster, rule_change) {
+            return Some(Some(preferred));
+        }
+    }
+    Some(
         roster
             .iter()
             .find(|member| member.role == "owner")
-            .map(|member| member.account_id)
-    }))
+            .map(|member| member.account_id),
+    )
 }
 
 pub(crate) enum PlannedRoster<'a> {

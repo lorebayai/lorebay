@@ -26,8 +26,8 @@ pub use domain::{
     caller::{BrowserCallerError, PersonCallerError, VerifiedCaller},
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
     named_agents::{
-        AgentControl, JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session,
-        create_space_as_named, create_space_for_agent, create_space_key,
+        AgentControl, CreateSpaceOutcome, JoinSpaceInput, NamedAgentError, NamedJoin,
+        bind_agent_session, create_space_as_named, create_space_for_agent, create_space_key,
         create_space_without_agent_name, decide_hand_off, disconnect_agent,
         disconnect_agent_for_sponsor, disconnect_sign_in, join_space, join_space_key,
         named_space_key,

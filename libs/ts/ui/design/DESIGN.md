@@ -1149,7 +1149,8 @@ here.
 - **File header and rail.** Place the speaking title, filename, version
   and state in the header and use Open review when a result waits on the
   reader. In the rail, give kind and pages, size and how the file is stored,
-  role, provenance, and the linked task with its key. Give the file page
+  role (when it differs from the default requested role), provenance, and the
+  linked task with its key. Give the file page
   a raised reading surface. On a phone, place the rail facts below the
   preview and keep the actions within reach in the dock.
 - **Task file list.** Use one row form in For review or Requested,
@@ -3765,7 +3766,8 @@ layout, so they read as the same product.
 - An email can supply a hidden preheader for the mail client's inbox
   preview. The digest uses up to 80 characters for the first waiting
   request's asker and words, or its first included update or quiet line
-  when nothing waits.
+  when nothing waits. A goal's confirmation uses its row's line, since its
+  words are the goal's checks and not the asker's.
 - The footer sits below the content, in `body-sm` and `on-surface-muted`.
 - Email Lorebay sends has a plain-text part with the same title, body,
   action label with its URL, and footer.

@@ -11,6 +11,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { useTranslations } from "#translator";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { cx } from "../../styles/cx";
 import styles from "./new-items-pill.module.css";
@@ -78,9 +80,18 @@ export function NewItemsPill({
   rows,
   arrivals = noArrivals,
   size = "default",
-  countLabel = (count) => `${String(count)} new`,
+  countLabel,
   className,
 }: NewItemsPillProps) {
+  const t = useTranslations();
+  const { number } = useFormats();
+  const formatCountLabel =
+    countLabel ??
+    ((count: number) =>
+      t("ui.patterns.newItemsPill.new", {
+        count,
+        formatted: number(count, { useGrouping: false }),
+      }));
   const regionId = useId();
   const viewport = useRef<HTMLDivElement>(null);
   const countControl = useRef<HTMLButtonElement>(null);
@@ -207,10 +218,10 @@ export function NewItemsPill({
         onClick={jump}
       >
         <Icon icon={ArrowUp} />
-        {countLabel(count)}
+        {formatCountLabel(count)}
       </button>
       <div className={styles.announcement} role="status">
-        {count > 0 ? countLabel(count) : ""}
+        {count > 0 ? formatCountLabel(count) : ""}
       </div>
       <div
         className={styles.viewport}

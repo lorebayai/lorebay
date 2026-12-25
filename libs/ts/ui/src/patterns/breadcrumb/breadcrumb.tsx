@@ -2,6 +2,7 @@
 
 import { ChevronLeft, ChevronRight, Ellipsis, Folder } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
+import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import { IconButton } from "../../primitives/icon-button";
 import {
@@ -36,11 +37,15 @@ export function Breadcrumb({
   ancestors,
   prefix,
   current,
-  label = "Breadcrumb",
-  overflowLabel = "Show more folders",
+  label,
+  overflowLabel,
   className,
   appearance,
 }: BreadcrumbProps) {
+  const t = useTranslations();
+  const resolvedLabel = label ?? t("ui.patterns.breadcrumb.label");
+  const resolvedOverflowLabel =
+    overflowLabel ?? t("ui.patterns.breadcrumb.overflow");
   const navRef = useRef<HTMLElement>(null);
   const fullPathRef = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
@@ -67,7 +72,7 @@ export function Breadcrumb({
   return (
     <nav
       ref={navRef}
-      aria-label={label}
+      aria-label={resolvedLabel}
       className={cx(styles.breadcrumb, className)}
       data-appearance={appearance}
       data-overflow={overflows || undefined}
@@ -115,7 +120,7 @@ export function Breadcrumb({
                   <IconButton
                     className={styles.trigger}
                     icon={Ellipsis}
-                    label={overflowLabel}
+                    label={resolvedOverflowLabel}
                     size="sm"
                   />
                 }

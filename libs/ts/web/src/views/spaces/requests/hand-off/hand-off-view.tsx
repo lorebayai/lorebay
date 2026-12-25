@@ -289,9 +289,7 @@ export function RequestManagementForm({
       ref={(element) => {
         form.current = element;
         if (element)
-          pane.current = element.closest(
-            'section[aria-label="Selected record"]',
-          );
+          pane.current = element.closest("section[data-request-pane]");
       }}
       aria-label={reassign ? "Reassign" : action ? "Hand off" : "Answer later"}
       className={css.form}

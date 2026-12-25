@@ -1031,7 +1031,7 @@ pub(crate) enum PersonRequestCommand {
         )]
         rationale: Option<String>,
     },
-    /// Decline an Approval or single Knowledge proposal request by its key, ID, address or short link.
+    /// Decline an Approval, single Knowledge proposal, or Question on a finished task by its key, ID, address or short link.
     Decline {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
@@ -1307,6 +1307,21 @@ pub(crate) enum SpaceCommand {
         tool: Option<String>,
         #[arg(long, help = "Print only the text to paste to your agent")]
         prompt_only: bool,
+    },
+    /// Leave a space, passing your goals and open requests on.
+    Leave {
+        #[arg(help = "Space slug or ID to leave")]
+        space: String,
+        #[arg(
+            long = "goal",
+            value_name = "GOAL=PERSON",
+            help = "Goal ID or key and the person ID or username to take it"
+        )]
+        goals: Vec<String>,
+        #[arg(long, help = "Person ID or username to take your open requests")]
+        requests: Option<String>,
+        #[arg(long, help = "Confirm after printing the preview")]
+        yes: bool,
     },
     /// List one page of spaces you can find.
     List {
@@ -1852,7 +1867,7 @@ pub(crate) struct TaskFilters {
     pub own: bool,
     #[arg(long, help = "Show only claimable planned tasks")]
     pub claimable: bool,
-    #[arg(long, help = "Search tasks by keyword in title or result")]
+    #[arg(long, help = "Search tasks by key, or by keyword in title or result")]
     pub keyword: Option<String>,
 }
 

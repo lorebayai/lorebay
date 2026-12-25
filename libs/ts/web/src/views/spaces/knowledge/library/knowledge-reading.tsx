@@ -1,5 +1,6 @@
-import { useLocale } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { useFormats } from "@lorebay/ui/format";
 import { type RouteNavigation } from "../../../../shell/route-navigation";
 import { Reading } from "@lorebay/ui/reading";
 import {
@@ -61,12 +62,17 @@ export function KnowledgeReading({
   changeLink?: ChangeLink;
 }) {
   const locale = useLocale();
+  const t = useTranslations();
+  const format = useFormats();
   if (entry.removed) {
     return (
       <section className={styles.removed}>
         <p>
-          Removed by {entry.removed.name} ·{" "}
-          {displayDate(locale, entry.removed.date)}
+          {t.rich("web.library.reading.removedBy", {
+            name: entry.removed.name,
+            date: displayDate(locale, entry.removed.date),
+            person: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </p>
         <Button
           variant="secondary"
@@ -75,7 +81,7 @@ export function KnowledgeReading({
             onAction("/history");
           }}
         >
-          History
+          {t("web.library.reading.history")}
         </Button>
       </section>
     );
@@ -101,13 +107,15 @@ export function KnowledgeReading({
         linkedFrom.has(item.id) ||
         item.linksTo?.some(({ entryId }) => entryId === entry.id),
     )
-    .sort(compareNames)
+    .sort((a, b) => compareNames(a, b, format.compare))
     .map(({ id, name }) => ({ entryId: id, name }));
   const outgoing = (entry.linksTo ?? []).map(({ name, entryId }) => ({
     name,
     entryId: entryId && visibleIds.has(entryId) ? entryId : undefined,
   }));
-  const siblings = listedEntries(folder, false).sort(compareNames);
+  const siblings = listedEntries(folder, false).sort((a, b) =>
+    compareNames(a, b, format.compare),
+  );
   const index = siblings.findIndex(({ id }) => id === entry.id);
   const neighbor = (item?: Entry) =>
     item && { entryId: item.id, name: item.name };
@@ -118,11 +126,20 @@ export function KnowledgeReading({
     ? {
         text:
           flag === "broken-links"
-            ? broken
-              ? `${String(broken)} ${broken === 1 ? "link" : "links"} broken`
-              : "Links broken"
-            : `Review date passed${entry.reviewBy ? ` · ${displayDate(locale, entry.reviewBy).replaceAll(" ", " ")}` : ""}`,
-        action: flag === "broken-links" ? "Fix links" : "Mark up to date",
+            ? t("web.library.reading.linksBroken", { count: broken })
+            : t("web.library.reading.reviewDatePassed", {
+                hasDate: entry.reviewBy ? "yes" : "no",
+                date: entry.reviewBy
+                  ? displayDate(locale, entry.reviewBy).replaceAll(
+                      " ",
+                      "\u00a0",
+                    )
+                  : "",
+              }),
+        action:
+          flag === "broken-links"
+            ? t("web.library.reading.fixLinks")
+            : t("web.library.reading.markUpToDate"),
         onFix: canFix
           ? () => {
               onFix({ ...entry, flag });
@@ -158,7 +175,7 @@ export function KnowledgeReading({
           ...approved,
           date: displayDate(locale, approved.isoDate ?? approved.date),
         },
-        provenance: provenanceFor(locale, entry),
+        provenance: provenanceFor(t, locale, entry),
         defaultProvenanceOpen: provenanceOpen,
         activity:
           activity && !entry.proposed

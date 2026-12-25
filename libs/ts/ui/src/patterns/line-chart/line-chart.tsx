@@ -1,11 +1,13 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   useLayoutEffect,
   useRef,
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { useFormats } from "../../format";
 import { MeterGauge, type MeterTick } from "../../primitives/meter";
 import { cx } from "../../styles/cx";
 import { FigureMark, FigureMarks } from "../figure";
@@ -299,6 +301,7 @@ function ReferencesOnly({
 }: Pick<LineChartProps, "name" | "min" | "max" | "className"> & {
   references: readonly LineChartReference[];
 }) {
+  const t = useTranslations();
   const { y } = verticalScale(
     references.map(({ value }) => value),
     min,
@@ -308,7 +311,7 @@ function ReferencesOnly({
     <div
       className={cx(styles.chart, className)}
       role="img"
-      aria-label={`${name}: nothing yet`}
+      aria-label={t("ui.patterns.lineChart.empty", { name })}
       aria-description={references.map(({ label }) => label).join(". ")}
     >
       <div className={styles.plot} dir="ltr">
@@ -372,6 +375,8 @@ function LinePlot({
     };
   }, [data]);
 
+  const t = useTranslations();
+  const { number } = useFormats();
   const {
     fractionAt,
     paceAt,
@@ -379,7 +384,11 @@ function LinePlot({
     measuredLabel,
     pointValue,
     formatLabel,
-  } = lineChartValues(data);
+  } = lineChartValues(data, {
+    nowLabel: t("ui.patterns.lineChart.today"),
+    lowerNowLabel: t("ui.patterns.lineChart.todayLower"),
+    formatValue: (value) => number(value, { maximumFractionDigits: 2 }),
+  });
   const last = points.length - 1;
   const values = [
     ...points.map(({ value }) => value),
@@ -429,11 +438,23 @@ function LinePlot({
     ...references.map(({ label }) => label),
   ].filter(Boolean);
 
+  const chartName =
+    endValue && end?.label
+      ? t("ui.patterns.lineChart.nameWithValueAndLabel", {
+          name,
+          value: endValue,
+          label: end.label,
+        })
+      : endValue || end?.label
+        ? t("ui.patterns.lineChart.nameWithValue", {
+            name,
+            value: endValue || end?.label || "",
+          })
+        : name;
+
   return (
     <FigureMarks
-      name={[name, [endValue, end?.label].filter(Boolean).join(" ")]
-        .filter(Boolean)
-        .join(": ")}
+      name={chartName}
       initialMark={latest.id}
       dimNeighbors={false}
       className={cx(styles.chart, className)}
@@ -484,10 +505,13 @@ function LinePlot({
             const left = edge(index);
             const right = edge(index + 1);
             const date = projected
-              ? `${point.label} · projected`
+              ? t("ui.patterns.lineChart.projected", { period: point.label })
               : measuredLabel(point, index);
             const label = pace
-              ? `${date} · pace ${formatLabel(paceAt(index))}`
+              ? t("ui.patterns.lineChart.withPace", {
+                  date,
+                  pace: formatLabel(paceAt(index)),
+                })
               : date;
             return (
               <FigureMark
@@ -571,7 +595,9 @@ function LinePlot({
                 y={y(paceNow)}
                 secondary
               >
-                pace {formatLabel(paceNow)}
+                {t("ui.patterns.lineChart.pace", {
+                  pace: formatLabel(paceNow),
+                })}
               </PlotLabel>
             )}
             <ReferenceLabels references={references} y={y} />
@@ -603,6 +629,8 @@ export function LineChart(data: LineChartProps) {
     variant = "line",
     meter,
   } = data;
+  const t = useTranslations();
+  const { number } = useFormats();
   const latest = points.at(-1);
   if (!latest && data.empty === "references" && references.length > 0) {
     return (
@@ -620,7 +648,7 @@ export function LineChart(data: LineChartProps) {
       <div
         className={cx(styles.chart, styles.empty, className)}
         role="img"
-        aria-label={`${name}: nothing yet`}
+        aria-label={t("ui.patterns.lineChart.empty", { name })}
       >
         <LineChartDraft />
       </div>
@@ -629,7 +657,11 @@ export function LineChart(data: LineChartProps) {
 
   if (variant === "meter") {
     const { formatValue, formatLabel, paceAt, nowLabel, measuredLabel } =
-      lineChartValues(data);
+      lineChartValues(data, {
+        nowLabel: t("ui.patterns.lineChart.today"),
+        lowerNowLabel: t("ui.patterns.lineChart.todayLower"),
+        formatValue: (value) => number(value, { maximumFractionDigits: 2 }),
+      });
     const limit =
       meter?.max ??
       pace?.value ??
@@ -639,7 +671,7 @@ export function LineChart(data: LineChartProps) {
         ...points.map(({ value }) => value),
       );
     const current = formatLabel(latest.value);
-    const of = meter?.of ?? `of ${formatLabel(limit)}`;
+    const meterOf = meter?.of;
     const context = meter?.context ?? data.end?.label;
     const paceNow = paceAt(points.length - 1);
     const ticks =
@@ -648,10 +680,26 @@ export function LineChart(data: LineChartProps) {
         ? [
             {
               value: paceNow,
-              label: `${nowLabel ? `${nowLabel}'s pace` : "Pace"} ${formatLabel(paceNow)}`,
+              label: nowLabel
+                ? t("ui.patterns.lineChart.nowPace", {
+                    label: nowLabel,
+                    pace: formatLabel(paceNow),
+                  })
+                : t("ui.patterns.lineChart.paceLabel", {
+                    pace: formatLabel(paceNow),
+                  }),
             },
           ]
         : references.filter(({ value }) => value < limit));
+    const meterValue = meterOf
+      ? t("ui.patterns.lineChart.meterValueOverride", {
+          current,
+          of: meterOf,
+        })
+      : t("ui.patterns.lineChart.meterValue", {
+          current,
+          limit: formatLabel(limit),
+        });
     return (
       <div className={className} data-variant={variant}>
         <MeterGauge
@@ -661,12 +709,20 @@ export function LineChart(data: LineChartProps) {
           formatValue={formatValue}
           formatLabel={formatLabel}
           label={
-            <>
-              <strong>{current}</strong> {of}
-            </>
+            meterOf ? (
+              <>
+                <strong>{current}</strong> {meterOf}
+              </>
+            ) : (
+              t.rich("ui.patterns.lineChart.meterLabel", {
+                current,
+                limit: formatLabel(limit),
+                strong: (chunks) => <strong>{chunks}</strong>,
+              })
+            )
           }
           context={context}
-          valueText={[`${current} ${of}`, context].filter(Boolean).join(". ")}
+          valueText={[meterValue, context].filter(Boolean).join(". ")}
           ticks={ticks}
           end={meter?.end ?? pace?.label}
           usedLabel={

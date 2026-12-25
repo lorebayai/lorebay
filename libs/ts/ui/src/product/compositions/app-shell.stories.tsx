@@ -143,7 +143,7 @@ const summaries = {
     .filter(({ sponsor }) => sponsor === world.me.name)
     .map(({ name }) => name)
     .join(" and "),
-  notifications: "Waiting on you · digest 8:00 AM",
+  notifications: "Waiting on you · summary email 8:00 AM",
 };
 
 const recentGoalRoute = {

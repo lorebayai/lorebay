@@ -6,13 +6,17 @@ use uuid::Uuid;
 
 use super::rules::{person_member, save_person_member};
 use super::{PersonMemberRoles, SpaceMember, SpaceMemberError, parse_role};
-use crate::domain::{check_active_person, stored_joining_role, stored_visibility, tenant_space};
+use crate::domain::{
+    check_active_person, require_active_person, stored_joining_role, stored_visibility,
+    tenant_space,
+};
 use crate::entity::{member, space, space_person};
 use crate::operation::object_refs;
 use crate::repository::{MemberRepository, PersonRepository};
 use crate::{
     CallTarget, Caller, LibraryState, MEMBER_JOINED, OperationHandle, SpaceAccessError, SpaceEntry,
     SpaceVisibility, TenantKind, Write, WriteOperation, lock_tenant_for_write, open_space,
+    require_live_tenant,
 };
 
 /// Resolves an ordinary person join before the transport looks up a saved outcome.
@@ -55,7 +59,8 @@ pub(crate) async fn sponsor_may_join_open(
     if caller.tenant_kind != TenantKind::Org || !may_join_open(space, membership)? {
         return Ok(false);
     }
-    check_active_person(OperationHandle::Read(transaction), caller).await?;
+    require_live_tenant(transaction, &caller.tenant_id).await?;
+    require_active_person(transaction, caller).await?;
     Ok(true)
 }
 

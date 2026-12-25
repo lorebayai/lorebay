@@ -1,4 +1,4 @@
-import { isTimeZone } from "@lorebay/ui/format";
+import { isTimeZone, timeZoneNames, type Formats } from "@lorebay/ui/format";
 
 const zoneAliases: Readonly<Record<string, string>> = {
   "Asia/Calcutta": "Asia/Kolkata",
@@ -75,35 +75,9 @@ export interface TimeZoneOption {
   readonly keywords: string[];
 }
 
-function offsetText(
-  zone: string,
-  now: Date,
-): { offset: string; short: string } {
-  try {
-    const raw =
-      new Intl.DateTimeFormat("en-US", {
-        timeZone: zone,
-        timeZoneName: "shortOffset",
-      })
-        .formatToParts(now)
-        .find((part) => part.type === "timeZoneName")?.value ?? "";
-    const offset =
-      raw === "GMT" ? "UTC+0" : raw.replace(/^GMT/u, "UTC").replace("-", "−");
-    const short =
-      new Intl.DateTimeFormat("en-US", {
-        timeZone: zone,
-        timeZoneName: "short",
-      })
-        .formatToParts(now)
-        .find((part) => part.type === "timeZoneName")?.value ?? "";
-    return { offset, short };
-  } catch {
-    return { offset: "", short: "" };
-  }
-}
-
 export function buildTimeZoneOptions(
   zones: readonly string[],
+  format: Formats,
 ): readonly TimeZoneOption[] {
   const now = new Date();
   const seen = new Set<string>();
@@ -116,7 +90,7 @@ export function buildTimeZoneOptions(
     seen.add(canonical);
     const { city, region } = zoneParts(zone);
     const { offset, short } = isTimeZone(zone)
-      ? offsetText(zone, now)
+      ? timeZoneNames(zone, now)
       : { offset: "", short: "" };
     const label = region ? `${city}, ${region}` : city;
     const asciiOffset = offset.replace("−", "-");
@@ -134,6 +108,7 @@ export function buildTimeZoneOptions(
     options.push({ value: zone, city, region, offset, label, keywords });
   }
   return options.sort(
-    (a, b) => a.city.localeCompare(b.city) || a.region.localeCompare(b.region),
+    (a, b) =>
+      format.compare(a.city, b.city) || format.compare(a.region, b.region),
   );
 }

@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import { person, world } from "@lorebay/ui/story-data";
 import { sampleNavigation } from "./frame";
 import { sampleCounts } from "./frame";
@@ -448,7 +449,7 @@ function KnowledgeScenario({
       },
       entries: all,
       baseHref: home,
-      folders: knowledgeFolderOptions(root),
+      folders: knowledgeFolderOptions(root, formats("en").compare),
       preview: (_proposal: ReviewProposal, results: Decisions) =>
         projectLibrary(libraryRoot, review.queue, {
           ...decisions,

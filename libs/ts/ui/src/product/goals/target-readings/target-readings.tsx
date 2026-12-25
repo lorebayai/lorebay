@@ -1,5 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "../../../../messages";
+import { useFormats, type Formats } from "../../../format";
 import { LineChart, type LineChartPoint } from "../../../patterns/line-chart";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
@@ -39,31 +42,35 @@ export interface TargetReadingsProps {
   className?: string;
 }
 
-const numbers = new Intl.NumberFormat("en-US", {
-  maximumSignificantDigits: 15,
-});
-const days = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-});
-
 /** The reading's day, such as "Nov 15"; an unparseable time prints as given. */
-export function readingDate(at: string) {
-  const time = Date.parse(at);
-  return Number.isNaN(time) ? at : days.format(time);
+export function readingDate(formats: Formats, at: string) {
+  return Number.isNaN(Date.parse(at)) ? at : formats.monthDay(at);
 }
 
-export function measure(value: number, unit: string) {
-  return `${numbers.format(value)} ${unit}`;
+export function measure(
+  t: Translate,
+  formats: Formats,
+  value: number,
+  unit: string,
+) {
+  return t("ui.goals.targetReadings.measure", {
+    value: formats.number(value, { maximumSignificantDigits: 15 }),
+    unit,
+  });
 }
 
 /** The target in Core's words, such as "at most 120 ms". */
 export function targetWords(
+  t: Translate,
+  formats: Formats,
   direction: TargetDirection,
   target: number,
   unit: string,
 ) {
-  return `${direction === "at_most" ? "at most" : "at least"} ${measure(target, unit)}`;
+  return t("ui.goals.targetReadings.target", {
+    direction,
+    value: measure(t, formats, target, unit),
+  });
 }
 
 export function meetsTarget(
@@ -75,29 +82,51 @@ export function meetsTarget(
 }
 
 /** A reading in Core's words, such as "117 ms · Dana checked this" or "Quill reports 115 ms". */
-export function readingWords({
-  value,
-  unit,
-  source,
-  independent,
-}: Pick<TargetReading, "value" | "unit" | "source" | "independent">) {
-  const amount = measure(value, unit);
+export function readingWords(
+  t: Translate,
+  formats: Formats,
+  {
+    value,
+    unit,
+    source,
+    independent,
+  }: Pick<TargetReading, "value" | "unit" | "source" | "independent">,
+) {
+  const amount = measure(t, formats, value, unit);
   return independent
-    ? `${amount} · ${source} checked this`
-    : `${source} reports ${amount}`;
+    ? t("ui.goals.targetReadings.checked", { amount, source })
+    : t("ui.goals.targetReadings.reports", { amount, source });
 }
 
-export function datedReadingWords(reading: TargetReading) {
-  return `${readingWords(reading)} · ${readingDate(reading.at)}`;
+export function datedReadingWords(
+  t: Translate,
+  formats: Formats,
+  reading: TargetReading,
+) {
+  const amount = measure(t, formats, reading.value, reading.unit);
+  const date = readingDate(formats, reading.at);
+  return reading.independent
+    ? t("ui.goals.targetReadings.checkedDated", {
+        amount,
+        source: reading.source,
+        date,
+      })
+    : t("ui.goals.targetReadings.reportsDated", {
+        amount,
+        source: reading.source,
+        date,
+      });
 }
 
 /** The line that ends a figure with readings left out, such as "and 12 earlier readings". */
-export function leftOutWords(count: number) {
-  return `and ${numbers.format(count)} earlier ${count === 1 ? "reading" : "readings"}`;
+export function leftOutWords(t: Translate, count: number) {
+  return t("ui.goals.targetReadings.leftOut", { count });
 }
 
 /** The reading that sets a check's state, such as "118 ms · at most 120 ms · Dana checked this · Nov 15". */
 export function readingStateWords(
+  t: Translate,
+  formats: Formats,
   reading: TargetReading,
   {
     direction,
@@ -105,11 +134,20 @@ export function readingStateWords(
     unit,
   }: Pick<TargetReadingsProps, "direction" | "target" | "unit">,
 ) {
-  const amount = measure(reading.value, reading.unit);
-  const goal = targetWords(direction, target, unit);
+  const amount = measure(t, formats, reading.value, reading.unit);
+  const goal = targetWords(t, formats, direction, target, unit);
   return reading.independent
-    ? `${amount} · ${goal} · ${reading.source} checked this · ${readingDate(reading.at)}`
-    : `${reading.source} reports ${amount} · ${goal}`;
+    ? t("ui.goals.targetReadings.stateChecked", {
+        amount,
+        target: goal,
+        source: reading.source,
+        date: readingDate(formats, reading.at),
+      })
+    : t("ui.goals.targetReadings.stateReports", {
+        amount,
+        target: goal,
+        source: reading.source,
+      });
 }
 
 function byTime(first: TargetReading, second: TargetReading) {
@@ -155,9 +193,11 @@ export function TargetReadings({
   direction,
   lines,
   readingsLeftOut = 0,
-  name = "Readings",
+  name,
   className,
 }: TargetReadingsProps) {
+  const t = useTranslations();
+  const formats = useFormats();
   const current = readings
     .filter((reading) => reading.version === version)
     .sort(byTime);
@@ -177,10 +217,10 @@ export function TargetReadings({
     }));
   const points: LineChartPoint[] = current.map((reading, index) => ({
     id: `${reading.at}-${String(index)}`,
-    label: readingDate(reading.at),
+    label: readingDate(formats, reading.at),
     value: reading.value,
-    formattedValue: readingWords(reading),
-    name: datedReadingWords(reading),
+    formattedValue: readingWords(t, formats, reading),
+    name: datedReadingWords(t, formats, reading),
     mark: reading.independent ? "solid" : "hollow",
     at: reading.at,
     emphasis: reading.setsState,
@@ -194,19 +234,21 @@ export function TargetReadings({
   return (
     <div className={cx(styles.root, className)}>
       <LineChart
-        name={name}
+        name={name ?? t("ui.goals.targetReadings.name")}
         points={points}
         scale="time"
         references={[
           {
             id: "target",
             value: target,
-            label: targetWords(direction, target, unit),
+            label: targetWords(t, formats, direction, target, unit),
           },
           {
             id: "baseline",
             value: baseline,
-            label: `baseline ${measure(baseline, unit)}`,
+            label: t("ui.goals.targetReadings.baseline", {
+              value: measure(t, formats, baseline, unit),
+            }),
             tone: "faint",
           },
         ]}
@@ -216,7 +258,7 @@ export function TargetReadings({
         empty="references"
         endPosition={side}
         nowLabel=""
-        formatValue={(value) => measure(value, unit)}
+        formatValue={(value) => measure(t, formats, value, unit)}
       />
       <VisuallyHidden render={<ul />}>
         {lines.map((line, index) => (
@@ -228,12 +270,14 @@ export function TargetReadings({
           {earlier.map((group) => (
             <section key={group.version} className={styles.version}>
               <p className={styles.versionName}>
-                Version {String(group.version)}
+                {t("ui.goals.targetReadings.version", {
+                  version: String(group.version),
+                })}
               </p>
               <ul className={styles.list}>
                 {group.readings.map((reading, index) => (
                   <li key={`${reading.at}-${String(index)}`}>
-                    {datedReadingWords(reading)}
+                    {datedReadingWords(t, formats, reading)}
                   </li>
                 ))}
               </ul>
@@ -243,7 +287,7 @@ export function TargetReadings({
       )}
       {readingsLeftOut > 0 && (
         <p className={styles.leftOut} aria-hidden="true">
-          {leftOutWords(readingsLeftOut)}
+          {leftOutWords(t, readingsLeftOut)}
         </p>
       )}
     </div>

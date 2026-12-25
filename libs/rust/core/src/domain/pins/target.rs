@@ -17,7 +17,7 @@ use super::{PinError, PinTargetKind};
 use crate::caller_policy::target_space_row;
 use crate::entity::{space_agent_file, space_agent_file_version, space_pin, space_task};
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, KnowledgeProposalRepository,
+    AgentFileRepository, AgentFileVersionRepository, KnowledgeProposalRepository, TaskRepository,
 };
 use crate::{
     CallTarget, Caller, KnowledgeTarget, LibraryState, OperationHandle, PersonRequest,
@@ -105,14 +105,19 @@ impl Resolver<'_> {
     }
 
     async fn record_at(&self, input: &str, selection: FileSelection) -> Result<Target, PinError> {
+        let is_record = matches!(selection, FileSelection::Record);
         let id = stored_id(input).is_some();
         let file = parse_key(KeyKind::File, input).is_some();
         let entry = parse_key(KeyKind::Knowledge, input).is_some();
-        if !id && !file && !entry {
+        let task = is_record && (key(KeyKind::Task, input) || decode_task_id(input).is_some());
+        if !id && !file && !entry && !task {
             return Err(PinError::InvalidTarget(message!(
                 messages,
                 "core-validation-failed-pin-target-key"
             )));
+        }
+        if task {
+            return self.live_view(input).await;
         }
         if id || file {
             match self.file(input, selection).await {
@@ -128,6 +133,9 @@ impl Resolver<'_> {
                 Err(PinError::NotFound) if id => {}
                 found => return found,
             }
+        }
+        if is_record && id {
+            return self.live_view_by_id(input).await;
         }
         Err(PinError::NotFound)
     }
@@ -192,13 +200,23 @@ impl Resolver<'_> {
                 };
                 self.entry(KnowledgeTarget::from_reference(reference)).await
             }
-            "tasks" => self.refuse_task(value).await,
+            "tasks" => self.task_address(value, version).await,
             "requests" => {
                 self.request(value).await?;
                 Err(PinError::NotOffered)
             }
             _ => Err(PinError::NotFound),
         }
+    }
+
+    async fn task_address(&self, value: &str, version: Option<i64>) -> Result<Target, PinError> {
+        if version.is_none()
+            && let Some(task) = value.strip_suffix("/live")
+            && (key(KeyKind::Task, task) || decode_task_id(task).is_some())
+        {
+            return self.live_view(task).await;
+        }
+        self.refuse_task(value).await
     }
 
     async fn path(
@@ -371,6 +389,29 @@ impl Resolver<'_> {
         Ok(task)
     }
 
+    async fn live_view(&self, input: &str) -> Result<Target, PinError> {
+        if !self.allowed_in_space("get_task").await? {
+            return Err(PinError::NotFound);
+        }
+        Ok(live_view_target(&self.task(input).await?))
+    }
+
+    async fn live_view_by_id(&self, input: &str) -> Result<Target, PinError> {
+        if !self.allowed_in_space("get_task").await? {
+            return Err(PinError::NotFound);
+        }
+        let task = TaskRepository::builder()
+            .connection(self.handle.transaction())
+            .build()
+            .by_id(input)
+            .await?
+            .filter(|task| task.space_id == self.space.space.id)
+            .ok_or(PinError::NotFound)?;
+        self.require_live(&[scope(ScopeKind::Record, task.id)])
+            .await?;
+        Ok(live_view_target(&task))
+    }
+
     async fn refuse_task(&self, input: &str) -> Result<Target, PinError> {
         if !self.allowed_in_space("get_task").await? {
             return Err(PinError::NotFound);
@@ -477,6 +518,16 @@ impl Resolver<'_> {
             return Err(PinError::NotFound);
         }
         Ok(())
+    }
+}
+
+fn live_view_target(task: &space_task::Model) -> Target {
+    Target {
+        kind: PinTargetKind::LiveView,
+        id: task.id,
+        outer: task.id,
+        version: None,
+        name: task.title.clone(),
     }
 }
 

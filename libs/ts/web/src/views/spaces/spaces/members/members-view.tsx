@@ -1,5 +1,6 @@
 "use client";
 
+import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -120,6 +121,7 @@ export interface MembersViewProps {
   spaceMembersEnd?: ReactNode;
   addPeopleOutside?: AddPeopleFill;
   recordUnavailableReason?: string;
+  spaceHeld?: boolean;
   workspaceDock?: boolean;
   rows: readonly RosterPerson[];
   address: MembersAddress;
@@ -349,6 +351,7 @@ function Roster({
   visibility,
   state = "ready",
   unavailableReason,
+  spaceHeld,
   spaceBanner,
   personalSpaceLineEnd,
   spaceMembersEnd,
@@ -425,6 +428,9 @@ function Roster({
   const offline = state === "offline";
   const held = offline ? "You’re offline." : unavailableReason;
   const waitingRestriction = offline ? held : (recordUnavailableReason ?? held);
+  const canRemove = Boolean(
+    !offline && navigation.permissions?.has("write_content"),
+  );
   const canWrite = Boolean(
     !held && navigation.permissions?.has("write_content"),
   );
@@ -467,9 +473,8 @@ function Roster({
     : dialog && "id" in dialog
       ? rows.find(({ id }) => id === dialog.id)
       : undefined;
-  const query = address.query.toLocaleLowerCase().trim();
-  const isMatch = (name: string) =>
-    !query || name.toLocaleLowerCase().includes(query);
+  const format = useFormats();
+  const isMatch = (name: string) => matchesFoldedText(name, address.query);
   const pageSize = 20;
 
   function matching(values: FilterSelections) {
@@ -516,7 +521,7 @@ function Roster({
     ({ person: a }, { person: b }) =>
       (address.sort === "role"
         ? roles.indexOf(a.role) - roles.indexOf(b.role)
-        : 0) || a.name.localeCompare(b.name),
+        : 0) || format.compare(a.name, b.name),
   );
   const page = Math.min(
     Math.max(0, address.page),
@@ -1034,7 +1039,7 @@ function Roster({
     (dialog.kind === "leave"
       ? leaveId === changingPerson.id
       : dialog.kind === "remove"
-        ? canWrite && changingPerson.mayRemove
+        ? (spaceHeld ? canRemove : canWrite) && changingPerson.mayRemove
         : canWrite &&
           changingPerson.role !== "Viewer" &&
           changingPerson.roleChoices?.some(
@@ -1141,7 +1146,7 @@ function Roster({
             returnFocus={origin}
             actions={
               !personal &&
-              canWrite &&
+              (spaceHeld ? canRemove : canWrite) &&
               selectedPerson?.mayRemove && (
                 <Menu presentation={phone ? "sheet" : "popover"}>
                   <MenuTrigger
@@ -1373,11 +1378,17 @@ function Roster({
           changingPerson &&
           removal &&
           (permittedChange || Boolean(removal.refusal)) &&
-          (!held || dialog.kind === "leave")
+          (!held ||
+            dialog.kind === "leave" ||
+            (Boolean(spaceHeld) && !offline && dialog.kind === "remove"))
             ? {
                 dialog,
                 person: changingPerson,
-                data: held ? { ...removal, refusal: held } : removal,
+                data:
+                  held &&
+                  !(Boolean(spaceHeld) && !offline && dialog.kind === "remove")
+                    ? { ...removal, refusal: held }
+                    : removal,
                 confirm: onChange,
               }
             : undefined

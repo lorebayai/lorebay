@@ -312,7 +312,9 @@ async function readActivity(context: HomeContext) {
 const agentStates = {
   "Waiting on you": "Waiting",
   "Waiting on another person": "Waiting",
+  Failed: "Failed",
   Quiet: "Quiet",
+  "Blocked by a task": "Working",
   Working: "Working",
   Idle: "Idle",
 } as const;
@@ -560,4 +562,31 @@ export async function readPersonalUpdates(context: HomeContext) {
       detail: activity.note,
     };
   });
+}
+
+/** Reads the lost-access moment update for a personal landing page when `?notice=lost` is present. */
+export async function readLostAccessNotice(
+  address: string,
+  namespace: Pick<PageNamespace, "slug" | "kind">,
+  released: ReadonlySet<string>,
+): Promise<{ message?: string } | undefined> {
+  if (namespace.kind !== "personal") return undefined;
+  const query = new URL(address, host.bases.web).searchParams;
+  if (!query.getAll("notice").includes("lost")) return undefined;
+  const lostId = query.get("org") ?? query.get("lost");
+  if (!lostId || !isReleased("inbox", released)) return {};
+  try {
+    const { items } = await call(listInbox, {
+      namespace: namespace.slug,
+      kind: "people_and_spaces",
+      limit: 20,
+    });
+    const match = items.find((item) => item.org?.id === lostId);
+    const text = match?.text.trim();
+    return { message: text || undefined };
+  } catch (error) {
+    unstable_rethrow(error);
+    endSessionOnRefusal(error, address);
+    return {};
+  }
 }

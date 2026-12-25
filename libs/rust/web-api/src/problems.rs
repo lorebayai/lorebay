@@ -8,7 +8,7 @@ use lorebay_core::{
     KnowledgeInputError, PersonRequestError, PersonalContextError, PinError, Refusal, SearchError,
     SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError, SpaceMemberError,
     TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskStateError,
-    TaskTextError, TenantError,
+    TaskTextError, TenantError, ViewChoiceError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -85,6 +85,12 @@ pub(crate) const SPACE_LAST_OWNER: ErrorCode = ErrorCode {
     code: "space.last_owner",
     status: 409,
     title: "Last owner",
+    exit_code: 1,
+};
+pub(crate) const SPACE_NAME_CHANGED: ErrorCode = ErrorCode {
+    code: "space.name_changed",
+    status: 409,
+    title: "Space name changed",
     exit_code: 1,
 };
 pub(crate) const SPACE_NOT_ARCHIVED: ErrorCode = ErrorCode {
@@ -325,6 +331,14 @@ impl From<HomeError> for ApiProblem {
     }
 }
 
+impl From<ViewChoiceError> for ApiProblem {
+    fn from(error: ViewChoiceError) -> Self {
+        error
+            .problem()
+            .map_or_else(|| Self::internal(&error), Into::into)
+    }
+}
+
 impl From<SpaceLayoutError> for ApiProblem {
     fn from(error: SpaceLayoutError) -> Self {
         error
@@ -449,11 +463,17 @@ impl From<SpaceError> for ApiProblem {
                         "requests_withdrawn".into(),
                         preview.requests_withdrawn.into(),
                     ),
+                    ("goals_frozen".into(), preview.goals_frozen.into()),
                 ]);
                 problem.preview = Some(vec![PreviewItem::Record(record)]);
                 problem.into()
             }
             SpaceError::DeleteConfirm(preview) => delete_space_preview(preview, detail),
+            SpaceError::NameChanged { .. } => Problem::builder()
+                .code(SPACE_NAME_CHANGED)
+                .detail(detail)
+                .build()
+                .into(),
             SpaceError::NotArchived => Problem::builder()
                 .code(SPACE_NOT_ARCHIVED)
                 .detail(detail)
@@ -490,6 +510,10 @@ impl From<SpaceMemberError> for ApiProblem {
         match error {
             SpaceMemberError::Access(error) => error.into(),
             SpaceMemberError::Caller(error) => error.into(),
+            SpaceMemberError::ConfirmLeavePreview(preview) => confirm_member_change(
+                "Confirm leaving this space.",
+                render_member_leave_preview(*preview),
+            ),
             SpaceMemberError::ConfirmPreview(preview) => confirm_member_change(
                 "Confirm this member removal.",
                 render_member_removal_preview(*preview),
@@ -837,6 +861,16 @@ fn confirm_member_change(detail: &'static str, preview: Vec<PreviewItem>) -> Api
     ]);
     problem.preview = Some(preview);
     problem.into()
+}
+
+fn render_member_leave_preview(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {
+    let mut items: Vec<_> = preview
+        .leave_lines()
+        .into_iter()
+        .map(|line| PreviewItem::Line(line.into()))
+        .collect();
+    items.extend(render_member_effects(preview));
+    items
 }
 
 fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {

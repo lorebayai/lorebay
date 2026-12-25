@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { ChevronRight, RotateCcw } from "lucide-react";
 import { Button } from "@lorebay/ui/button";
 import { useState, type ReactNode } from "react";
@@ -71,6 +72,7 @@ export function useSpaceLayout(
   preview: (kind: string) => ReactNode,
   versionsReleased: boolean,
 ): Pick<WidgetPageProps, "items" | "onEdit" | "edit"> {
+  const t = useTranslations();
   const editor = layout.editor;
   const session = editor ? (editor.session ?? "") : null;
   const [started, setStarted] = useState(session);
@@ -184,7 +186,7 @@ export function useSpaceLayout(
               leadingIcon={RotateCcw}
               onClick={reset}
             >
-              Reset to template
+              {t("web.spaces.layoutEditor.resetToTemplate")}
             </Button>
           )}
           <Button
@@ -193,7 +195,7 @@ export function useSpaceLayout(
             trailingIcon={ChevronRight}
             onClick={versions}
           >
-            Versions
+            {t("web.spaces.layoutEditor.versions")}
           </Button>
         </div>
         {editor.afterToolbar}

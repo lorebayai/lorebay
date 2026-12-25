@@ -95,6 +95,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::CreateConfirmLink
         | WriteOperation::CreateTenant
         | WriteOperation::JoinSpaceAsOwner
+        | WriteOperation::LeaveSpace
         | WriteOperation::AcceptTask
         | WriteOperation::DeclineAgent
         | WriteOperation::DeclinePersonalContextProposal
@@ -128,6 +129,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::MarkSeen
         | WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeViewChoice
         | WriteOperation::ChangeHomePins
         | WriteOperation::ChangeHomeTemplate
         | WriteOperation::CreateHomeLayout

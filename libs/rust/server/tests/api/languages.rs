@@ -1,6 +1,10 @@
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+
 use axum::Router;
 use axum::routing::get;
 use lorebay_config::Checks;
+use lorebay_core::HostRequestKind;
 use lorebay_http::ProblemResponse;
 use lorebay_messages::{HostCatalogs, message};
 use lorebay_problem::{ErrorCode, Problem};
@@ -10,23 +14,30 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-use crate::helpers::Fixture;
+use crate::agent_creates::{JoinPolicy, planner};
+use crate::auth_boundary::mounted_body;
+use crate::helpers::{Fixture, browser_session, json_call, users_file_builder, write_users_file};
 use crate::listeners::{configure, request, request_headers, serve};
+use crate::writes::TestHostJoinKind;
 use crate::{REQUEST_TIMEOUT, STARTUP_TIMEOUT};
 
-mod messages {
+pub(super) mod messages {
     use lorebay_messages::{Catalog, File};
 
     pub const FILES: &[File] = &[
         File::new(
             "en",
             "reference",
-            "ref-gone = This item is gone.\n    .title = Gone\n",
+            "ref-gone = This item is gone.\n    .title = Gone\n\
+             ref-hold = Agent waits for host verification.\n\
+             ref-approve = Approve\n\
+             ref-decline = Decline\n",
         ),
         File::new(
             "qaa",
             "reference",
-            "ref-gone = «This item is gone.»\n    .title = «Gone»\n",
+            "ref-gone = «This item is gone.»\n    .title = «Gone»\n\
+             ref-hold = «Agent waits for host verification.»\n",
         ),
     ];
     pub static MESSAGES: Catalog = Catalog::new(FILES);
@@ -36,7 +47,7 @@ mod messages {
     ]);
 }
 
-const HOST: HostCatalogs = HostCatalogs {
+pub(super) const HOST: HostCatalogs = HostCatalogs {
     locales: &["en"],
     catalogs: &[&messages::MESSAGES],
 };
@@ -71,6 +82,44 @@ async fn host_refusal_follows_request() {
     let body = body(&response);
     assert_eq!(body["title"], "«Gone»", "{response}");
     assert_eq!(body["detail"], "«This item is gone.»", "{response}");
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn held_agent_refusal_follows_request() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let policy = Arc::new(JoinPolicy::default());
+    policy.holds.store(true, Ordering::SeqCst);
+    let host = Arc::new(TestHostJoinKind(Mutex::new(None)));
+    let builder = users_file_builder(fixture.config.clone())
+        .catalogs(HOST)
+        .caller_policy(policy)
+        .request_kinds(vec![host.clone() as Arc<dyn HostRequestKind>]);
+    let (serving, (public, internal, _)) = serve(builder).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let path = "/v1/namespaces/team/people";
+    let people = json_call(internal, ("GET", path), &alice, Value::Null, 200).await;
+    *host.0.lock().unwrap() = people["items"][0]["id"].as_str().map(str::to_owned);
+    let (agent, _) = planner((public, internal), &alice, 202).await;
+
+    for (language, detail) in [
+        ("qaa", "«Agent waits for host verification.»"),
+        ("en", "Agent waits for host verification."),
+    ] {
+        let headers = format!("Authorization: Bearer {agent}\r\nAccept-Language: {language}\r\n");
+        let path = "/api/v1/namespaces/team/spaces/team";
+        let response = request_headers(public, "GET", path, "", &headers).await;
+
+        let refused = mounted_body(&response, 403);
+        assert_eq!(refused["code"], "agent.join_waiting", "{response}");
+        assert_eq!(refused["detail"], detail, "{response}");
+    }
     serving.abort();
     let _ = serving.await;
     fixture.close().await;

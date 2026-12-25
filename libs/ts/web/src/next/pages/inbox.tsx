@@ -1,6 +1,8 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
-import { getLocale } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
+
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { routePath } from "../../routes";
@@ -34,10 +36,12 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import ShellNotFoundPage from "../shell-not-found";
 import { withAreas } from "../messages";
 import { readConnect } from "./connect-ai-data";
-import { attempt } from "./home-data";
+import { attempt, readLostAccessNotice } from "./home-data";
 import { InboxClient } from "./inbox-client";
 import { type InboxFilters, readInbox, readLinkedRequest } from "./inbox-data";
 import { noticeWayBack } from "./notice-namespace";
+
+export const generateMetadata = pageTitleMetadata("inbox");
 
 type Search = Record<string, string | string[] | undefined>;
 
@@ -127,11 +131,12 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
         back={noticeWayBack()}
       />
     );
-  if (result.kind === "failed")
+  if (result.kind === "failed") {
+    const t = await getTranslations();
     return (
       <AddressStateView
         state="error"
-        detail={result.detail ?? "The Inbox couldn’t load."}
+        detail={result.detail ?? t("web.catchUp.inbox.loadFailed")}
         retryHref={
           address === "/"
             ? webAddress(host.bases, routePath("inbox")).href
@@ -139,6 +144,7 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
         }
       />
     );
+  }
   const { scope } = result;
 
   // The page registers the nested action that the browser retains before the first write.
@@ -163,15 +169,17 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
   const namespace = await pageNamespace();
   const ctx = slotContext(discovery, namespace, null, await getLocale());
   // A Host's banner may be async and resolve to nothing: only the resolved value says whether one shows.
-  const banner = await attempt(address, true, async () =>
-    host.slots.inboxBanner?.(ctx),
-  );
+  const released = releasedSurfaces(discovery);
+  const [banner, lostAccess] = await Promise.all([
+    attempt(address, true, async () => host.slots.inboxBanner?.(ctx)),
+    readLostAccessNotice(address, namespace, released),
+  ]);
   const inboxBanner =
     banner.ok && filled(banner.value) ? banner.value : undefined;
   // Home starts a new person where it is released; the Inbox does it elsewhere.
   // An unread banner may hold an invitation, which the card alone would pass over.
   const connect =
-    banner.ok && !isReleased("home", releasedSurfaces(discovery))
+    banner.ok && !isReleased("home", released)
       ? await readConnect(address, namespace)
       : undefined;
   // The states after the card and its next step say nothing waits, which a banner denies.
@@ -193,6 +201,7 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
         }}
         webBase={host.bases.web}
         inboxBanner={inboxBanner}
+        lostAccess={lostAccess}
         inboxEmpty={
           connect?.state.kind === "card"
             ? host.slots.inboxEmpty?.(ctx)

@@ -9,13 +9,17 @@ import {
   minute,
   requestAddress,
   spacePath,
-  weekday,
   type HomeGoal,
   type WidgetContentProps,
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
 import { useFormats } from "../../../format";
 import css from "../widget-content/widget-content.module.css";
+
+const weekday = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  timeZone: "UTC",
+});
 type Deadline = {
   id: string;
   kind: "goal" | "request";
@@ -50,7 +54,9 @@ export function HomeThisWeek({
     galleryRequests: readonly WidgetRequest[];
   };
 }) {
-  const words = healthWords(useTranslations());
+  const t = useTranslations();
+  const words = healthWords(t);
+  const due = dueWords(t);
   const dayFormat = date(useLocale());
   const format = useFormats();
   const asOfDay = Date.parse(data.today);
@@ -107,7 +113,7 @@ export function HomeThisWeek({
             kind: "request",
             title: request.target.title,
             space: request.target.spaceId,
-            label: dueWords[request.kind],
+            label: due[request.kind],
             detail: request.question,
             href: requestAddress(request),
             at,
@@ -119,7 +125,8 @@ export function HomeThisWeek({
     .filter((item) => !filters?.kind || item.kind === filters.kind)
     .sort(
       (a, b) =>
-        (order === "space" ? a.space.localeCompare(b.space) : 0) || a.at - b.at,
+        (order === "space" ? format.compare(a.space, b.space) : 0) ||
+        a.at - b.at,
     );
   const upcoming = dates.filter(({ at }) => at >= asOfDay);
   if (!dates.length || (phone && !fullList && !upcoming.length))

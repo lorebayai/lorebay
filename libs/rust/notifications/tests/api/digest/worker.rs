@@ -12,11 +12,11 @@ use lorebay_core::{
 };
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, Delivery, DeliveryIntent,
-    DeliveryState, DigestAsk, DigestContributions, DigestFrequency, DigestRequest, DigestSections,
-    DigestSetting, DigestSpace, EmailClass, Fields, Link, NotificationClass, NotificationFacts,
-    NotificationType, QuietDays, RenderContext, RenderedEmail, RenderedText, TypeHandler,
-    TypeRegistry, core_types, list_inbox, set_digest_setting,
+    AccountStop, Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, Delivery,
+    DeliveryIntent, DeliveryState, DigestAsk, DigestContributions, DigestFrequency, DigestRequest,
+    DigestSections, DigestSetting, DigestSpace, EmailClass, Fields, Link, NotificationClass,
+    NotificationFacts, NotificationType, QuietDays, RenderContext, RenderedEmail, RenderedText,
+    TypeHandler, TypeRegistry, core_types, list_inbox, set_digest_setting,
 };
 use uuid::Uuid;
 
@@ -899,6 +899,174 @@ async fn digest_after_mail(
     Ok((digest?, notifier.emails()))
 }
 
+#[tokio::test]
+async fn digest_is_not_sent_while_account_is_stopped() -> Result<()> {
+    with_database(async |db| {
+        let (digest, mailed) = digest_under(db, AccountStop::Stopped).await?;
+
+        assert_eq!(
+            (digest.state, digest.reason.as_deref()),
+            (DeliveryState::Skipped, Some("account_stopped"))
+        );
+        assert!(mailed.is_empty());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn digest_is_skipped_when_due_at_restart_instant() -> Result<()> {
+    with_database(async |db| {
+        let at = FIRST.parse()?;
+        let (digest, _) = digest_under(db, AccountStop::Restarted { at }).await?;
+
+        assert_eq!(
+            (digest.state, digest.reason.as_deref()),
+            (DeliveryState::Skipped, Some("account_stopped"))
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn digest_after_restart_covers_only_newer_updates() -> Result<()> {
+    with_database(async |db| {
+        let at = FLOOR.parse::<DateTime<Utc>>()? + TimeDelta::minutes(30);
+        let (digest, mailed) = digest_under(db, AccountStop::Restarted { at }).await?;
+
+        assert_eq!(digest.state, DeliveryState::Sent);
+        let [email] = mailed.as_slice() else {
+            anyhow::bail!("expected one digest")
+        };
+        assert!(email.text.contains("by Nils"), "{}", email.text);
+        assert!(!email.text.contains("by Olga"), "{}", email.text);
+        Ok(())
+    })
+    .await
+}
+
+/// Composes and settles a digest over one addition by Olga at the floor and one by Nils an hour
+/// later, less twenty minutes, for an account with this stop.
+async fn digest_under(
+    db: &TestDatabase,
+    stop: AccountStop,
+) -> Result<(DeliveryIntent, Vec<RenderedEmail>)> {
+    let at = FLOOR.parse::<DateTime<Utc>>()?;
+    let clock = Arc::new(TestClock::new(at + TimeDelta::minutes(40)));
+    let (template, mut directory) = fan_out(1)?;
+    let tenant = template.tenant_id.context("missing tenant")?;
+    let person = template.recipients[0];
+    add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
+    directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+    directory
+        .digest_scopes
+        .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+    let events = [("Olga", 10), ("Nils", 40)]
+        .map(|(name, minutes)| addition_by(&mut directory, &template, name, minutes))
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+    directory
+        .stops
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(ACCOUNT, stop);
+    seed_directory(db, Some(tenant), &directory).await?;
+    seed_daily_digest(db, &TestClock::new(at)).await?;
+    queue_mail(db, core_types(), &directory, &clock, &events).await?;
+    clock.set(FIRST.parse()?);
+    run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
+    let notifier = Arc::new(CapturingNotifier::default());
+    let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+    let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+    let digest = namespace_digest(db, tenant).await;
+    jobs.stop().await;
+    Ok((digest?, notifier.emails()))
+}
+
+fn addition_by(
+    directory: &mut Directory,
+    template: &Event,
+    name: &str,
+    minutes: i64,
+) -> Result<Event> {
+    let tenant = template.tenant_id.context("missing tenant")?;
+    let mut event = inbox_event(
+        template,
+        FLOOR.parse::<DateTime<Utc>>()? + TimeDelta::minutes(minutes),
+    );
+    let actor = Uuid::now_v7();
+    let author = Actor::builder()
+        .kind(ActorKind::Person)
+        .person_id(actor)
+        .channel(ActorChannel::Web);
+    event.actor = Some(author.build());
+    let names = BTreeMap::from([(tenant, "Acme".into()), (actor, name.into())]);
+    let facts = CurrentNotification::Ready(NotificationFacts::builder().names(names).build());
+    directory.current_digest.insert((ACCOUNT, event.id), facts);
+    Ok(event)
+}
+
+#[tokio::test]
+async fn digest_names_other_persons_agent_with_its_person() -> Result<()> {
+    with_database(async |db| {
+        let harness = InboxHarness::new(db).await?;
+        let event = finished_task_event(db, &harness).await?;
+        let agent = event.actor.as_ref().and_then(|actor| actor.agent_id);
+        let mut directory = acme_reader(&harness, event.id);
+        let facts = NotificationFacts::builder()
+            .names(BTreeMap::from([
+                (harness.tenant, "Acme".into()),
+                (agent.context("finishing agent")?, "Harbor".into()),
+            ]))
+            .agent_sponsor(Some((Uuid::now_v7(), "Dana".into())))
+            .build();
+        directory.current_digest.insert(
+            (harness.account, event.id),
+            CurrentNotification::Ready(facts),
+        );
+
+        let text = finished_task_digest(db, &harness, directory, event).await?;
+
+        assert!(
+            text.contains("Dana's Harbor delivered a result on Ship it"),
+            "{text}"
+        );
+        Ok(())
+    })
+    .await
+}
+
+/// Composes and sends the reader's digest holding the finished task, returning its text.
+async fn finished_task_digest(
+    db: &TestDatabase,
+    harness: &InboxHarness,
+    directory: Directory,
+    event: Event,
+) -> Result<String> {
+    let clock = Arc::new(TestClock::new(event.occurred_at));
+    let account = harness.account;
+    let timer = DEFAULT_DIGEST_TIMER;
+    seed_schedule(db, &clock, account, (8, "Europe/Berlin"), timer).await?;
+    let bus = Arc::new(InProcessLiveBus::default());
+    let producer = consumer(core_types(), directory.clone(), bus, 0)?;
+    db.register(producer.clone()).await?;
+    let events = [event];
+    let read = producer.read(&db.database, &events).await?;
+    commit_part(&db.database, &producer, &events[0], &read, None).await?;
+    clock.set(FIRST.parse()?);
+    run_digest(db, &directory, &clock, timer, (account, 1)).await?;
+    let notifier = Arc::new(CapturingNotifier::default());
+    let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+    let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+    let sent = delivery_when(db, account, |row| row.state == DeliveryState::Sent).await;
+    jobs.stop().await;
+    sent?;
+    let emails = notifier.emails();
+    let email = emails.first().context("no digest")?;
+    Ok(email.text.clone())
+}
+
 /// A digest that would be sent even on a day with nothing new.
 async fn seed_daily_digest(db: &TestDatabase, clock: &TestClock) -> Result<()> {
     let setting = DigestSetting {
@@ -917,31 +1085,10 @@ async fn digest_names_finished_task_by_its_title() -> Result<()> {
     with_database(async |db| {
         let harness = InboxHarness::new(db).await?;
         let event = finished_task_event(db, &harness).await?;
-        let clock = Arc::new(TestClock::new(event.occurred_at));
-        let (account, tenant) = (harness.account, harness.tenant);
         let directory = acme_reader(&harness, event.id);
-        let timer = DEFAULT_DIGEST_TIMER;
-        seed_schedule(db, &clock, account, (8, "Europe/Berlin"), timer).await?;
-        let bus = Arc::new(InProcessLiveBus::default());
-        let producer = consumer(core_types(), directory.clone(), bus, 0)?;
-        db.register(producer.clone()).await?;
-        let events = [event];
-        let read = producer.read(&db.database, &events).await?;
-        commit_part(&db.database, &producer, &events[0], &read, None).await?;
-        clock.set(FIRST.parse()?);
-        run_digest(db, &directory, &clock, timer, (account, 1)).await?;
-        let notifier = Arc::new(CapturingNotifier::default());
-        let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
-        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
-        let sent = delivery_when(db, account, |row| row.state == DeliveryState::Sent).await;
-        jobs.stop().await;
-        sent?;
 
-        let emails = notifier.emails();
-        let text = &emails
-            .first()
-            .with_context(|| format!("no digest for {tenant}"))?
-            .text;
+        let text = finished_task_digest(db, &harness, directory, event).await?;
+
         assert!(text.contains("delivered a result on Ship it"), "{text}");
         assert!(
             !text.contains("T-1\n"),
@@ -955,7 +1102,7 @@ async fn digest_names_finished_task_by_its_title() -> Result<()> {
 /// Alice's agent finishes "Ship it"; returns the event, addressed to her at the digest floor.
 async fn finished_task_event(db: &TestDatabase, harness: &InboxHarness) -> Result<Event> {
     harness.space("alice").await?;
-    finished_task(harness, "alice", None).await?;
+    finished_task(db, harness, "alice", None).await?;
     let mut event = until(async || {
         let events = read_events(db.database.connection(), Position::START, 100).await?;
         Ok(events

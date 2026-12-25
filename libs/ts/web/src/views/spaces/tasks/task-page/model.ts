@@ -206,6 +206,8 @@ export interface Ask {
   forReader?: boolean;
   /** Explicitly whether server decisions allow the reader to decide now. */
   canDecide?: boolean;
+  /** False for an open question or request that does not block its task. */
+  blocking?: boolean;
   who: string;
   harness?: string;
   /** Shown instead of `who`, whose mark it keeps. */
