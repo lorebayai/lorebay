@@ -1250,7 +1250,7 @@ pub(crate) async fn list_cli_sign_ins(
     state: &AuthState,
     (account, tenant): (&str, &str),
     after: Option<(DateTimeWithTimeZone, Uuid)>,
-    limit: u8,
+    limit: u16,
 ) -> Result<(Vec<Model>, Option<KeysetPosition>), LoginError> {
     let owner = (require_stored_id(account)?, require_stored_id(tenant)?);
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;

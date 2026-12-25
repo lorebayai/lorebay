@@ -98,7 +98,6 @@ impl From<StorageError> for AttemptFailure {
 }
 
 const TICK: Duration = Duration::from_secs(1);
-const MAX_ATTEMPTS: usize = 4;
 const CLAIM: Duration = Duration::from_secs(60);
 // Ends before the claim lapses, so a slow attempt never overlaps its successor.
 const ATTEMPT_LIMIT: Duration = Duration::from_secs(50);
@@ -412,7 +411,8 @@ async fn claim_attempts(
     let all = converted_pairs(&state.settings().preview_kinds);
     // One job the server converts itself goes first, so a backlog for the renderer doesn't hold it up.
     let mut own_first = all.len() > own.len();
-    while attempts.len() < MAX_ATTEMPTS && !context.is_stopping() {
+    let places = state.settings().core.previews_at_once.get();
+    while attempts.len() < places && !context.is_stopping() {
         let paused = outage.lock().await.paused(Instant::now());
         // With nothing running there are places to spare, and an idle tick asks only once.
         let own_turn = own_first && !attempts.is_empty();

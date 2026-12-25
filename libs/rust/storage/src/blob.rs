@@ -14,7 +14,6 @@ use crate::local::LocalBlobStore;
 use crate::{BlobStoreKind, Config, Root, S3BlobStore, StorageError};
 
 pub(crate) const LIST_PAGE_LIMIT: i32 = 1_000;
-pub(crate) const JOURNAL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The most bytes `write` holds in memory: one part of a multipart write.
 pub const PART_LEN: usize = 8 * 1024 * 1024;
@@ -151,7 +150,11 @@ pub struct Upload {
 }
 
 /// Selects local disk or S3 from `storage.blob_store`; an unopenable store refuses startup.
-pub async fn default_blob_store(config: &Config) -> Result<Arc<dyn BlobStore>, StorageError> {
+/// S3 gives each journal call `storage_timeout`.
+pub async fn default_blob_store(
+    config: &Config,
+    storage_timeout: Duration,
+) -> Result<Arc<dyn BlobStore>, StorageError> {
     match config.blob_store {
         BlobStoreKind::Local => Ok(Arc::new(
             LocalBlobStore::open(
@@ -163,7 +166,9 @@ pub async fn default_blob_store(config: &Config) -> Result<Arc<dyn BlobStore>, S
             )
             .await?,
         )),
-        BlobStoreKind::S3 => Ok(Arc::new(S3BlobStore::connect(&config.s3).await?)),
+        BlobStoreKind::S3 => Ok(Arc::new(
+            S3BlobStore::connect(&config.s3, storage_timeout).await?,
+        )),
     }
 }
 

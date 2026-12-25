@@ -391,8 +391,6 @@ async fn add_first_goal_ask(
     Ok(())
 }
 
-const SESSION_SPACE_PAGE_SIZE: u64 = 100;
-
 #[derive(Clone, Copy)]
 struct DeliveryIds {
     tenant: Uuid,
@@ -460,9 +458,9 @@ fn parse_id(raw: &str) -> Result<Uuid, DeliveryError> {
     stored_id(raw).ok_or(DeliveryError::NotFound)
 }
 
-fn start_page() -> PageOptions {
+fn start_page(state: &LibraryState) -> PageOptions {
     PageOptions {
-        page_size: SESSION_SPACE_PAGE_SIZE,
+        page_size: state.settings().core.pages.largest.into(),
         cursor: None,
     }
 }
@@ -600,7 +598,7 @@ async fn resolve_snapshot_space(
         };
         return Ok(Some((row.id, false)));
     }
-    let page = read_agent_session_start_spaces_in(state, handle, caller, start_page()).await?;
+    let page = read_agent_session_start_spaces_in(state, handle, caller, start_page(state)).await?;
     if page.items.len() == 1 && page.next_cursor.is_none() {
         return Ok(Some((parse_id(&page.items[0].id)?, true)));
     }
@@ -750,7 +748,8 @@ async fn lock_and_revalidate(
     .map_err(map_space_access_error)?;
     if plan.inferred {
         let page =
-            read_agent_session_start_spaces_in(state, read_handle, caller, start_page()).await?;
+            read_agent_session_start_spaces_in(state, read_handle, caller, start_page(state))
+                .await?;
         if page.items.len() != 1 || page.next_cursor.is_some() || page.items[0].id != space_id_str {
             return Ok(None);
         }
@@ -989,7 +988,8 @@ async fn assemble_session_start_in(
     (agent, sponsor, posts): (&AgentIdentity, &space_person::Model, bool),
     part5: SpacePart5,
 ) -> Result<SessionStart, DeliveryError> {
-    let spaces = read_agent_session_start_spaces_in(state, handle, caller, start_page()).await?;
+    let spaces =
+        read_agent_session_start_spaces_in(state, handle, caller, start_page(state)).await?;
     let admissions = read_agent_admissions_in(state, handle, caller, &agent.id).await?;
     let pending = admissions
         .into_iter()

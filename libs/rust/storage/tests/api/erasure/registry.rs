@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use futures_util::{FutureExt, future::BoxFuture};
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry, KeyRange,
     PurgeClass, PurgeFunction, PurgeJob, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError,
@@ -78,6 +79,7 @@ async fn registry_runs_named_functions_with_independent_progress() {
         registry,
         fixture.clock.clone(),
         provider_meter(),
+        &StorageSettings::default(),
     );
     fixture.clock.advance(Duration::from_secs(86_400));
     let sentinel = fixture.sentinel().await;
@@ -495,9 +497,14 @@ async fn erase_and_lose_entry_only(
         entry_id: record.entry_id,
         tombstone_ids: vec![],
     };
-    journal_entry(&fixture.db.runtime, blobs, &entry_only)
-        .await
-        .unwrap();
+    journal_entry(
+        &fixture.db.runtime,
+        blobs,
+        StorageSettings::default().storage_timeout,
+        &entry_only,
+    )
+    .await
+    .unwrap();
     lose_entry(&fixture.db.database, &record, &[]).await;
     set_mark(
         &fixture.db.database,
@@ -516,7 +523,13 @@ fn erasure(scope: Scope) -> Erasure {
     }
 }
 fn job(fixture: &Fixture, registry: ErasureRegistry, blobs: Arc<dyn BlobStore>) -> PurgeJob {
-    PurgeJob::new(blobs, registry, fixture.clock.clone(), provider_meter())
+    PurgeJob::new(
+        blobs,
+        registry,
+        fixture.clock.clone(),
+        provider_meter(),
+        &StorageSettings::default(),
+    )
 }
 async fn progress(fixture: &Fixture, tombstone: Uuid) -> Value {
     fixture

@@ -7,8 +7,8 @@ use rmcp::model::Tool;
 use lorebay_core::{LibrarySettings, TenantKind};
 use lorebay_types::{Released, Surface};
 
-use crate::McpTool;
 use crate::catalog::{ToolName, core_tools};
+use crate::{McpTool, Settings};
 
 #[derive(Clone, Debug)]
 pub(crate) enum ToolHandler {
@@ -38,10 +38,15 @@ impl RegisteredTool {
 #[derive(Clone, Debug)]
 pub(crate) struct ToolRegistry {
     tools: Vec<RegisteredTool>,
+    unknown_fields_named: usize,
 }
 
 impl ToolRegistry {
-    pub(crate) fn new(host_tools: Vec<McpTool>, settings: &LibrarySettings) -> Result<Self> {
+    pub(crate) fn new(
+        host_tools: Vec<McpTool>,
+        settings: &LibrarySettings,
+        numbers: Settings,
+    ) -> Result<Self> {
         let mut names = HashSet::new();
         let mut tools = Vec::new();
         for (name, mut definition) in core_tools(settings) {
@@ -86,7 +91,14 @@ impl ToolRegistry {
                 selectors(definition);
             }
         }
-        Ok(Self { tools })
+        Ok(Self {
+            tools,
+            unknown_fields_named: numbers.unknown_fields_named,
+        })
+    }
+
+    pub(crate) fn unknown_fields_named(&self) -> usize {
+        self.unknown_fields_named
     }
 
     pub(crate) fn find(&self, name: &str) -> Option<&RegisteredTool> {

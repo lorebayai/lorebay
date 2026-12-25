@@ -17,6 +17,7 @@ use lorebay_core::{
     list_arrivals, list_person_requests, read_person_request_by_id, read_space, remove_agent,
     remove_space_member,
 };
+use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
@@ -691,7 +692,7 @@ pub(super) async fn request(
 /// The `already_holds` of each open request the list gives.
 async fn open_requests(fixture: &Fixture) -> Result<Vec<Option<String>>, PersonRequestError> {
     let filters = PersonRequestFilters::new(Some(PersonRequestStatus::Pending), None)?;
-    let page = PageOptions::new(None, None).map_err(anyhow::Error::from)?;
+    let page = PageOptions::new(None, None, PageSizes::default()).map_err(anyhow::Error::from)?;
     let listed =
         list_person_requests(&fixture.state, &fixture.person, SPACE, page, filters).await?;
     Ok(listed

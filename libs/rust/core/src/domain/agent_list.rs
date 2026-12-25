@@ -29,9 +29,6 @@ use crate::repository::{
 };
 use crate::{CallTarget, Caller, CallerError, LibraryState, OperationHandle, TenantError};
 
-/// Fixed page size for `resolved_requests` returned on registry `list_agents` reads.
-pub const RESOLVED_AGENT_REQUESTS_PAGE_SIZE: u64 = 100;
-
 /// Failure while loading Core facts and resolving filters for `list_agents`.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -737,7 +734,7 @@ async fn load_resolved_agent_requests(
         .resolved_for_agents_page(
             (tenant_id, catalog.reader_id),
             after,
-            RESOLVED_AGENT_REQUESTS_PAGE_SIZE,
+            state.settings().core.pages.largest.into(),
         )
         .await?;
     let private_spaces = if after.is_none() {

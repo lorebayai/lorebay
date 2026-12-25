@@ -485,8 +485,11 @@ async fn no_agent(
     }))
 }
 
-fn validate_query(query: &GoalQuery, page: &PageOptions) -> Result<(), GoalError> {
-    page.validate()
+fn validate_query(
+    query: &GoalQuery,
+    (page, largest): (&PageOptions, u16),
+) -> Result<(), GoalError> {
+    page.validate(largest)
         .map_err(|error| invalid("limit", error.message()))?;
     for (field, value, allowed) in [
         (
@@ -531,7 +534,7 @@ async fn list_in_spaces(
 ) -> Result<GoalPage, GoalError> {
     let namespace = matches!(scope, ListScope::Namespace);
     let can_set = !matches!(scope, ListScope::Space(_, SpaceRole::Viewer)) && !caller.is_agent();
-    validate_query(&query, &page)?;
+    validate_query(&query, (&page, state.settings().core.pages.largest))?;
     let tx = handle.transaction();
     let target = match scope {
         ListScope::Namespace => format!("namespace:{}", caller.tenant_id),

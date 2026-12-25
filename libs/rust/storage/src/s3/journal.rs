@@ -12,7 +12,7 @@ use tokio::time::{sleep, timeout};
 use typed_builder::TypedBuilder;
 
 use super::{client, reader};
-use crate::{JOURNAL_ENTRY_MAX_BYTES, JOURNAL_TIMEOUT, JournalEntry, JournalPage, StorageError};
+use crate::{JOURNAL_ENTRY_MAX_BYTES, JournalEntry, JournalPage, StorageError};
 
 const JOURNAL_PAGE_LIMIT: i32 = 32;
 const JOURNAL_WRITE_ATTEMPTS: u32 = 3;
@@ -42,14 +42,13 @@ struct Candidate {
 impl Cursor {
     async fn emit(
         &mut self,
-        client: &Client,
-        bucket: &str,
+        journal: &Journal<'_>,
         entries: &mut Vec<JournalEntry>,
     ) -> Result<(), StorageError> {
         let Some(candidate) = self.candidate.take() else {
             return Ok(());
         };
-        let bytes = read_entry(client, bucket, &candidate.name, &candidate.version_id).await?;
+        let bytes = read_entry(journal, &candidate.name, &candidate.version_id).await?;
         self.last_name = Some(candidate.name.clone());
         entries.push(JournalEntry {
             name: candidate.name,
@@ -59,16 +58,24 @@ impl Cursor {
     }
 }
 
+/// The journal bucket one call reads, and how long each request may take.
+pub(super) struct Journal<'a> {
+    pub(super) client: &'a Client,
+    pub(super) bucket: &'a str,
+    pub(super) timeout: Duration,
+}
+
 pub(super) async fn check_lock(
     client: &Client,
     bucket: Option<&str>,
+    limit: Duration,
 ) -> Result<Option<String>, StorageError> {
     let Some(bucket) = bucket else {
         tracing::error!("`{JOURNAL_BUCKET_KEY}` is not set; no erasure journal is offered");
         return Ok(None);
     };
     let config = match timeout(
-        JOURNAL_TIMEOUT,
+        limit,
         client.get_object_lock_configuration().bucket(bucket).send(),
     )
     .await
@@ -134,8 +141,7 @@ pub(super) async fn append(
 }
 
 pub(super) async fn list(
-    client: &Client,
-    bucket: &str,
+    journal: &Journal<'_>,
     after: &str,
     cursor: Option<&str>,
 ) -> Result<JournalPage, StorageError> {
@@ -149,17 +155,18 @@ pub(super) async fn list(
             last_name: None,
             candidate: None,
         });
-    let request = client
+    let request = journal
+        .client
         .list_object_versions()
-        .bucket(bucket)
+        .bucket(journal.bucket)
         .max_keys(JOURNAL_PAGE_LIMIT)
         .set_key_marker((!state.key_marker.is_empty()).then(|| state.key_marker.clone()))
         .set_version_id_marker(state.version_id_marker.take());
-    let page = timeout(JOURNAL_TIMEOUT, request.send())
+    let page = timeout(journal.timeout, request.send())
         .await
         .map_err(|_| anyhow!("erasure journal listing timed out"))?
         .map_err(client::request_error)?;
-    let mut entries = read_versions(client, bucket, after, &mut state, &page).await?;
+    let mut entries = read_versions(journal, after, &mut state, &page).await?;
     let cursor = if page.is_truncated().unwrap_or(false) {
         state.key_marker = page
             .next_key_marker()
@@ -168,15 +175,14 @@ pub(super) async fn list(
         state.version_id_marker = page.next_version_id_marker().map(str::to_owned);
         Some(serde_json::to_string(&state).map_err(anyhow::Error::from)?)
     } else {
-        state.emit(client, bucket, &mut entries).await?;
+        state.emit(journal, &mut entries).await?;
         None
     };
     Ok(JournalPage { entries, cursor })
 }
 
 async fn read_versions(
-    client: &Client,
-    bucket: &str,
+    journal: &Journal<'_>,
     after: &str,
     state: &mut Cursor,
     page: &ListObjectVersionsOutput,
@@ -194,7 +200,7 @@ async fn read_versions(
             .as_ref()
             .is_some_and(|candidate| candidate.name != name)
         {
-            state.emit(client, bucket, &mut entries).await?;
+            state.emit(journal, &mut entries).await?;
         }
         // S3 lists newest first; only the last version of a key is the protected original.
         state.candidate = Some(Candidate {
@@ -209,15 +215,14 @@ async fn read_versions(
 }
 
 async fn read_entry(
-    client: &Client,
-    bucket: &str,
+    journal: &Journal<'_>,
     name: &str,
     version_id: &str,
 ) -> Result<Bytes, StorageError> {
-    timeout(JOURNAL_TIMEOUT, async {
+    timeout(journal.timeout, async {
         let mut stream = reader::read(
-            client,
-            bucket,
+            journal.client,
+            journal.bucket,
             reader::ReadRequest {
                 location: name,
                 range: None,

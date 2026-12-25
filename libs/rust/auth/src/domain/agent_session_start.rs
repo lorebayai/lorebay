@@ -216,7 +216,8 @@ pub async fn check_session_start(
     let (sponsor, namespace, _) = read_sponsor_and_target(state, &selected_caller, None).await?;
     let admissions =
         lorebay_core::read_agent_admissions(&state.library, &selected_caller, &selected.id).await?;
-    let spaces = read_agent_session_start_spaces(&state.library, &selected_caller, page()).await?;
+    let spaces =
+        read_agent_session_start_spaces(&state.library, &selected_caller, page(state)).await?;
     let checked_space = match space {
         Some(raw_space) => {
             match resolve_check_space(state, &selected_caller, &admissions, &spaces, raw_space)
@@ -412,7 +413,7 @@ async fn named_start(
         .await?
         .ok_or(NamedAgentError::NotFound);
     }
-    let spaces = read_agent_session_start_spaces(&state.library, &caller, page()).await?;
+    let spaces = read_agent_session_start_spaces(&state.library, &caller, page(state)).await?;
     let without_active_memberships = spaces.items.is_empty() && !has_active_memberships;
     if without_active_memberships && !pending.is_empty() {
         return Ok(pending_start_response(&pending));
@@ -430,7 +431,7 @@ async fn named_start(
     {
         return Ok(start);
     }
-    let spaces = read_agent_session_start_spaces(&state.library, &caller, page()).await?;
+    let spaces = read_agent_session_start_spaces(&state.library, &caller, page(state)).await?;
     active_start_without_part5(
         state,
         &caller,
@@ -609,9 +610,10 @@ fn compose_session_text(part2: &str, tail: Option<&str>) -> String {
     }
 }
 
-fn page() -> PageOptions {
+/// The largest page, as these reads need every space.
+fn page(state: &AuthState) -> PageOptions {
     PageOptions {
-        page_size: 100,
+        page_size: state.library.settings().core.pages.largest.into(),
         cursor: None,
     }
 }
@@ -740,7 +742,7 @@ async fn find_session_space(
             caller,
             PageOptions {
                 cursor: Some(next),
-                ..page()
+                ..page(state)
             },
         )
         .await?;

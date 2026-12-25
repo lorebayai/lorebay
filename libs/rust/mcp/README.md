@@ -17,7 +17,7 @@ through `FromRef`. Wrap both routers and any path returning `verify_call`
 refusals with `lorebay_http::apply_problems`, using `ProblemSettings` with
 the Host name and `ExitCodes::Include`, so `404`, `500`, and `503` refusals
 render as `application/problem+json` with `exit_code`, and a `503` also
-carries `Retry-After: 1`.
+carries `Retry-After`.
 Each router serves `/{namespace}`. `verify_call` is the check every call
 passes first: it takes an agent's token only at its own namespace's address.
 The request card uses `Lorebay` as its display name. Request tools and the

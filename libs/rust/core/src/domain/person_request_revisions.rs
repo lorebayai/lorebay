@@ -58,7 +58,7 @@ pub async fn list_request_revisions(
     target: ProposalRevisionsTarget<'_>,
     options: PageOptions,
 ) -> Result<Page<RequestRevision>, PersonRequestError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     state
         .run_read(
             caller,

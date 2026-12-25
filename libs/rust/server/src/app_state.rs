@@ -14,6 +14,7 @@ use lorebay_types::{Bases, Parts, Released};
 use lorebay_web_api::WebApiState;
 
 use crate::ServerConfig;
+use crate::capacity::ServerLimits;
 use crate::openapi::Documents;
 use crate::web_api_state::WebApiParts;
 use crate::web_proxy::WebProxy;
@@ -49,7 +50,12 @@ impl AppState {
             web_proxy: WebProxy::new(
                 config,
                 &parts.get::<Bases>().context("missing Bases")?,
-                limits,
+                (
+                    limits,
+                    parts
+                        .get::<ServerLimits>()
+                        .context("missing ServerLimits")?,
+                ),
             )?,
             auth: lorebay_auth::state(parts)?,
             live: lorebay_live::state(parts)?,

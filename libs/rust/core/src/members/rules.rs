@@ -369,7 +369,7 @@ pub async fn list_space_members(
     options: PageOptions,
     filters: SpaceMemberFilters,
 ) -> Result<SpaceMembersPage, SpaceMemberError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     state
         .run_read(
             caller,

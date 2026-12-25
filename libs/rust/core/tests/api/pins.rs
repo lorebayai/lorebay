@@ -14,6 +14,7 @@ use lorebay_core::{
     move_pin, pin_purge_functions, prepare_pin_add, prepare_pin_record, read_space, remove_pin,
     remove_space_member, replay_pin, replay_pin_remove, resolve_space, write_once,
 };
+use lorebay_http::PageSizes;
 use lorebay_http::{
     IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
     RequestDigest, RouteCall,
@@ -133,7 +134,7 @@ async fn entry_pin_page(fixture: &Fixture, cursor: Option<String>) -> PinPage {
         &fixture.person,
         SPACE,
         Some(PinTargetKind::Entry),
-        PageOptions::new(Some(2), cursor).unwrap(),
+        PageOptions::new(Some(2), cursor, PageSizes::default()).unwrap(),
     )
     .await
     .unwrap()

@@ -5,6 +5,7 @@ use lorebay_core::{
     AskHostRequest, Caller, HostRequestKind, HostRequestWords, HostTarget, LibraryState, OrgRole,
     TenantKind, ask_request, list_spaces,
 };
+use lorebay_http::PageSizes;
 use lorebay_web_api::WebApiState;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -104,7 +105,7 @@ async fn setup_t12_actors(
     let _ = list_spaces(
         library,
         &asking_agent,
-        lorebay_core::PageOptions::new(None, None).unwrap(),
+        lorebay_core::PageOptions::new(None, None, PageSizes::default()).unwrap(),
         None,
     )
     .await

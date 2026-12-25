@@ -542,6 +542,13 @@ impl Reader<'_> {
         )
     }
 
+    /// The default and largest page of a read, whose default is larger across all spaces.
+    fn page_bounds(&self, all_spaces: bool) -> (u16, u16) {
+        let pages = self.access.state.settings().core.pages;
+        let default = if all_spaces { pages.seen } else { pages.list };
+        (default, pages.largest)
+    }
+
     async fn unseen_cards(
         &self,
         mutes: SeenMutes,
@@ -550,7 +557,7 @@ impl Reader<'_> {
         coverage: &mut Coverage,
     ) -> Result<SeenState, FeedError> {
         let mut token = self.position(ReadKind::UnseenCards, None, mutes);
-        let default = if self.filters.space.is_none() { 50 } else { 25 };
+        let bounds = self.page_bounds(self.filters.space.is_none());
         let page = FeedPosition {
             limit,
             cursor,
@@ -560,7 +567,7 @@ impl Reader<'_> {
             self.access.caller,
             "unseen_cards",
             &(self.filters, mutes),
-            default,
+            bounds,
         )?;
         let include_more = page.boundary.is_none() && self.filters.space.is_none();
         let limit = page.limit;
@@ -794,12 +801,13 @@ impl Reader<'_> {
         cursor: Option<String>,
     ) -> Result<SeenState, FeedError> {
         let ids = &Vec::from_iter(ids.iter().copied().collect::<BTreeSet<_>>());
+        let bounds = self.page_bounds(false);
         let page = FeedPosition {
             limit,
             cursor,
             ..Default::default()
         }
-        .page(self.access.caller, "changed_spaces", &(), 25)?;
+        .page(self.access.caller, "changed_spaces", &(), bounds)?;
         let mut before = page.boundary.map(|(_, id)| id);
         let membership = self.access.membership_filter()?;
         let size = (page.limit + 1) as u64;

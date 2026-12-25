@@ -12,6 +12,7 @@ use chrono::{DateTime, Utc};
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, join_all, pending};
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     Config, Erasure, ErasureCause, ErasureParts, ErasureRegistry, GeneratedKey, KeyMaterial,
     KeyProvider, KeyProviderCapabilities, KeyProviderError, LocalKeyFile, Location, PurgeClass,
@@ -142,9 +143,12 @@ async fn generate_shares_one_private_key_file() {
         );
     }
     assert!(matches!(
-        default_key_provider(&Config::default())
-            .generate("tenant:a")
-            .await,
+        default_key_provider(
+            &Config::default(),
+            StorageSettings::default().key_file_limit
+        )
+        .generate("tenant:a")
+        .await,
         Err(KeyProviderError::KeyFile { .. })
     ));
     assert_eq!(Config::default().root, "lorebay");
@@ -156,7 +160,12 @@ async fn for_write_persists_new_scope_keys_on_runtime_pool() {
     let fixture = KeyDatabase::new().await;
     let scope_chain = chain(&version_scopes());
     let clock = Arc::new(TestClock::new());
-    let keys = ScopeKeys::new(fixture.runtime.clone(), fixture.provider(), clock.clone());
+    let keys = ScopeKeys::new(
+        fixture.runtime.clone(),
+        fixture.provider(),
+        clock.clone(),
+        &StorageSettings::default(),
+    );
     assert!(matches!(
         keys.for_read(&scope_chain).await,
         Err(StorageError::ScopeErased(_))
@@ -179,7 +188,12 @@ async fn for_write_persists_new_scope_keys_on_runtime_pool() {
         !logs.lines().any(|line| line.contains("isolation level")),
         "unexpected isolation-level warning:\n{logs}"
     );
-    let reopened = ScopeKeys::new(fixture.runtime.clone(), fixture.provider(), clock);
+    let reopened = ScopeKeys::new(
+        fixture.runtime.clone(),
+        fixture.provider(),
+        clock,
+        &StorageSettings::default(),
+    );
     let persisted = reopened.for_read(&scope_chain).await.unwrap();
     assert_same_keys(&[created, persisted]).await;
     fixture.close().await;
@@ -190,7 +204,12 @@ async fn concurrent_misses_on_a_root_share_one_unwrap() {
     let fixture = KeyDatabase::new().await;
     let clock = Arc::new(TestClock::new());
     let scopes = version_scopes();
-    let seed = ScopeKeys::new(fixture.runtime.clone(), fixture.provider(), clock.clone());
+    let seed = ScopeKeys::new(
+        fixture.runtime.clone(),
+        fixture.provider(),
+        clock.clone(),
+        &StorageSettings::default(),
+    );
     let scope_chain = chain(&scopes);
     let created: Vec<_> = join_all((0..8).map(|_| seed.for_write(&scope_chain)))
         .await
@@ -199,7 +218,12 @@ async fn concurrent_misses_on_a_root_share_one_unwrap() {
         .collect();
     assert_same_keys(&created).await;
     let provider = Arc::new(CountingProvider::new(fixture.provider(), Failure::None));
-    let keys = ScopeKeys::new(fixture.runtime.clone(), provider.clone(), clock);
+    let keys = ScopeKeys::new(
+        fixture.runtime.clone(),
+        provider.clone(),
+        clock,
+        &StorageSettings::default(),
+    );
     for result in join_all((0..32).map(|_| keys.for_read(&scope_chain))).await {
         result.unwrap();
     }
@@ -227,7 +251,7 @@ async fn cached_root_is_dropped_after_five_minutes() {
     let local = fixture.provider();
     let generated = local.generate(&context).await.unwrap();
     let provider = Arc::new(CountingProvider::new(local.clone(), Failure::None));
-    let cache = RootCache::new(provider.clone(), clock.clone());
+    let cache = RootCache::new(provider.clone(), clock.clone(), &StorageSettings::default());
     cache.open(&root, &generated.wrapped).await.unwrap();
     clock.advance(Duration::from_secs(299));
     cache.open(&root, &generated.wrapped).await.unwrap();
@@ -257,7 +281,11 @@ async fn failing_unwrap_answers_keys_unavailable() {
         (Failure::Stalled, 5),
     ] {
         let provider = Arc::new(CountingProvider::new(local.clone(), failure));
-        let cache = RootCache::new(provider.clone(), Arc::new(TestClock::new()));
+        let cache = RootCache::new(
+            provider.clone(),
+            Arc::new(TestClock::new()),
+            &StorageSettings::default(),
+        );
         for result in join_all((0..16).map(|_| cache.open(&root, &generated.wrapped))).await {
             let error = result.unwrap_err();
             assert_eq!(error.to_string(), "storage.keys_unavailable");
@@ -276,7 +304,11 @@ async fn failing_unwrap_answers_keys_unavailable() {
         Failure::UnknownMaster,
     ] {
         let provider = Arc::new(CountingProvider::new(local.clone(), failure));
-        let cache = RootCache::new(provider.clone(), Arc::new(TestClock::new()));
+        let cache = RootCache::new(
+            provider.clone(),
+            Arc::new(TestClock::new()),
+            &StorageSettings::default(),
+        );
         assert_failure(
             cache.open(&root, &generated.wrapped).await.unwrap_err(),
             failure,
@@ -306,6 +338,7 @@ async fn generate_answers_typed_errors_without_publishing_a_key() {
             fixture.runtime.clone(),
             provider.clone(),
             Arc::new(TestClock::new()),
+            &StorageSettings::default(),
         );
         let root = version_scopes()[0];
         let scope_chain = chain(&[root]);
@@ -335,7 +368,12 @@ async fn key_is_not_made_under_an_erased_scope() {
     let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
     let scopes = version_scopes();
     let provider = Arc::new(CountingProvider::new(fixture.provider(), Failure::None));
-    let keys = ScopeKeys::new(fixture.runtime.clone(), provider.clone(), clock.clone());
+    let keys = ScopeKeys::new(
+        fixture.runtime.clone(),
+        provider.clone(),
+        clock.clone(),
+        &StorageSettings::default(),
+    );
     keys.for_write(&chain(&scopes)).await.unwrap();
     let wrapped = stored_wrap(&fixture, scopes[2]).await;
     erase_scope(&fixture, scopes[2]).await;
@@ -363,6 +401,7 @@ async fn key_is_not_made_under_an_erased_scope() {
         registry,
         clock.clone(),
         SdkMeterProvider::default().meter("storage-tests"),
+        &StorageSettings::default(),
     );
     sleep(Duration::from_secs(3)).await;
     clock.advance(Duration::from_secs(3));
@@ -386,7 +425,12 @@ async fn key_is_not_made_under_an_erased_scope() {
 async fn purge_functions_remove_scope_keys_and_keep_siblings() {
     let fixture = KeyDatabase::new().await;
     let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
-    let keys = ScopeKeys::new(fixture.runtime.clone(), fixture.provider(), clock.clone());
+    let keys = ScopeKeys::new(
+        fixture.runtime.clone(),
+        fixture.provider(),
+        clock.clone(),
+        &StorageSettings::default(),
+    );
     let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
     let (_directory, blobs) = local_store("lorebay").await;
     let job = PurgeJob::new(
@@ -394,6 +438,7 @@ async fn purge_functions_remove_scope_keys_and_keep_siblings() {
         registry,
         clock.clone(),
         SdkMeterProvider::default().meter("storage-tests"),
+        &StorageSettings::default(),
     );
     let mut cases = Vec::new();
     for index in 0..5 {
@@ -685,6 +730,7 @@ async fn assert_generated_root_needs_no_unwrap(fixture: &KeyDatabase) {
         fixture.runtime.clone(),
         provider.clone(),
         Arc::new(TestClock::new()),
+        &StorageSettings::default(),
     );
     let scope_chain = chain(&version_scopes());
     let generated = keys.for_write(&scope_chain).await.unwrap();
@@ -698,7 +744,12 @@ pub(super) async fn assert_erasure_cache_contract(fixture: &KeyDatabase) {
     let scopes = version_scopes();
     let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
     let provider = Arc::new(CountingProvider::new(fixture.provider(), Failure::None));
-    let keys = ScopeKeys::new(fixture.runtime.clone(), provider.clone(), clock);
+    let keys = ScopeKeys::new(
+        fixture.runtime.clone(),
+        provider.clone(),
+        clock,
+        &StorageSettings::default(),
+    );
     keys.for_write(&chain(&scopes)).await.unwrap();
     for index in [3, 2] {
         erase_scope(fixture, scopes[index]).await;
@@ -781,7 +832,12 @@ async fn scope_key_ranges_page_by_kind_and_keep_pending_ancestors() {
     use lorebay_storage::PurgeRequest;
     let fixture = KeyDatabase::new().await;
     let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
-    let keys = ScopeKeys::new(fixture.runtime.clone(), fixture.provider(), clock);
+    let keys = ScopeKeys::new(
+        fixture.runtime.clone(),
+        fixture.provider(),
+        clock,
+        &StorageSettings::default(),
+    );
     let (scopes, sibling) = many_scope_keys(&keys).await;
     let function = purge_functions()
         .into_iter()
@@ -896,7 +952,12 @@ async fn key_creation_rechecks_ancestor_tombstones_in_write() {
     let fixture = KeyDatabase::new().await;
     let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
     let scopes = version_scopes();
-    let keys = ScopeKeys::new(fixture.runtime.clone(), fixture.provider(), clock.clone());
+    let keys = ScopeKeys::new(
+        fixture.runtime.clone(),
+        fixture.provider(),
+        clock.clone(),
+        &StorageSettings::default(),
+    );
     keys.for_write(&chain(&scopes)).await.unwrap();
     let prior = stored_wrap(&fixture, scopes[1]).await;
     let gate = Gate::new();
@@ -904,7 +965,12 @@ async fn key_creation_rechecks_ancestor_tombstones_in_write() {
         gate: Some(gate.clone()),
         ..CountingProvider::new(fixture.provider(), Failure::None)
     });
-    let keys = ScopeKeys::new(fixture.runtime.clone(), provider, clock);
+    let keys = ScopeKeys::new(
+        fixture.runtime.clone(),
+        provider,
+        clock,
+        &StorageSettings::default(),
+    );
     let mut child = scopes.clone();
     child[2].id = Uuid::now_v7();
     child.truncate(3);
@@ -968,10 +1034,16 @@ async fn guarded_key_release_checks_refusal_before_opening_and_respects_ancestor
     let scopes = [tenant, space, export];
     let scope_chain = chain(&scopes);
     let clock = Arc::new(TestClock::new());
-    let seed = ScopeKeys::new(fixture.runtime.clone(), fixture.provider(), clock.clone());
+    let settings = StorageSettings::default();
+    let seed = ScopeKeys::new(
+        fixture.runtime.clone(),
+        fixture.provider(),
+        clock.clone(),
+        &settings,
+    );
     let original = seed.for_write(&scope_chain).await.unwrap();
     let provider = Arc::new(CountingProvider::new(fixture.provider(), Failure::None));
-    let keys = ScopeKeys::new(fixture.runtime.clone(), provider.clone(), clock);
+    let keys = ScopeKeys::new(fixture.runtime.clone(), provider.clone(), clock, &settings);
     let guard = |live, refuse| ReadGuard {
         live: Expr::val(live),
         refuse: Expr::val(refuse),
@@ -1054,6 +1126,7 @@ async fn queue_erased_bytes_expedites_reserved_upload() {
         registry,
         Arc::new(TestClock::at(now)),
         SdkMeterProvider::default().meter("storage-tests"),
+        &StorageSettings::default(),
     );
     drain(&job, &fixture.runtime, &fixture.database).await;
     assert!(matches!(

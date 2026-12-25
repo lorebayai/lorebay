@@ -233,7 +233,7 @@ impl Job for EndAbandonedStoresJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
         let tick = context.clone();
         let clock = self.clock.clone();
-        Box::pin(every(context, STORE_SWEEP_INTERVAL, async move || {
+        Box::pin(every(context, context.clean_up_every(), async move || {
             let context = tick.clone();
             let clock = clock.clone();
             let state = context
@@ -1044,8 +1044,6 @@ pub(super) fn unknown_file(error: AgentFileError) -> AgentFileError {
         error => error,
     }
 }
-
-const STORE_SWEEP_INTERVAL: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Debug, Serialize, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

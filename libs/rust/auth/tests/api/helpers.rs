@@ -57,8 +57,9 @@ use lorebay_messages::Catalogs;
 use lorebay_problem::ExitCodes;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig, ErasureRecord,
-    ErasureRegistry, JournalEntry, JournalPage, KeyProvider, LocalKeyFile, Part, StorageError,
-    Upload, default_blob_store, journal_entry, purge_functions,
+    ErasureRegistry, JournalEntry, JournalPage, KeyProvider, LocalKeyFile, Part,
+    Settings as StorageSettings, StorageError, Upload, default_blob_store, journal_entry,
+    purge_functions,
 };
 use lorebay_testkit::database::{postgres, sqlite};
 use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Secret, Surface};
@@ -718,11 +719,7 @@ impl AuthHarness {
         let key_file = key_source.file.unwrap_or_else(|| dir.path().join("keys"));
         let records = Records::default();
         let hold = Arc::new(CommitHold::default());
-        let storage = StorageConfig::builder()
-            .path(dir.path().join("blobs"))
-            .build();
-        let blobs = default_blob_store(&storage).await?;
-        let blobs = Arc::new(JournalingBlobStore::new(blobs));
+        let blobs = Arc::new(journaling_blobs(dir.path()).await?);
         let key = Secret::from("0".repeat(64));
         let config = Config::builder().hash_key(key).build();
         let org_tenant = OrgTenant::default();
@@ -2585,7 +2582,13 @@ impl PersonalContextJournal for AuthPersonalContextJournal {
 
     fn journal<'a>(&'a self, record: &'a ErasureRecord) -> BoxFuture<'a, Result<()>> {
         async move {
-            journal_entry(&self.database, self.blobs.as_ref(), record).await?;
+            journal_entry(
+                &self.database,
+                self.blobs.as_ref(),
+                StorageSettings::default().storage_timeout,
+                record,
+            )
+            .await?;
             Ok(())
         }
         .boxed()
@@ -2734,4 +2737,11 @@ pub(super) async fn change_space_member_role(
             change_space_member_role_in(write, caller, slug, (username, None), (role, true)).await
         })
         .await
+}
+
+async fn journaling_blobs(dir: &Path) -> Result<JournalingBlobStore> {
+    let storage = StorageConfig::builder().path(dir.join("blobs")).build();
+    let timeout = StorageSettings::default().storage_timeout;
+    let blobs = default_blob_store(&storage, timeout).await?;
+    Ok(JournalingBlobStore::new(blobs))
 }

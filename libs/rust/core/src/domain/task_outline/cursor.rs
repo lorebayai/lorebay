@@ -2,13 +2,14 @@ use std::cmp::Ordering;
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use lorebay_http::PageSizes;
 use lorebay_messages::{Value, message};
 use lorebay_types::{CursorBinding, SortKey};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
-use super::super::pagination::{MAX_PAGE_SIZE, cursor_binding, decode_keyset, encode_keyset};
+use super::super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::changes::{Changes, Guard, reset};
 use super::{OutlineRead, PageArgument, Position, TaskError, TaskOutlineInput};
 use crate::events::{Position as EventPosition, head_position, outline_event_id};
@@ -28,14 +29,14 @@ pub(super) struct Query<'a> {
 }
 
 impl<'a> Query<'a> {
-    pub fn parse(input: &'a TaskOutlineInput) -> Result<Self, TaskError> {
+    pub fn parse(input: &'a TaskOutlineInput, pages: PageSizes) -> Result<Self, TaskError> {
         let since = text(&input.since, "since").map_err(|_| reset())?;
         if since.is_some() && input.chapter.is_some() {
             return Err(reset());
         }
         let chapter = number(input.chapter.as_ref(), "chapter", i64::MAX as u64)?.map(|n| n as i64);
-        let limit = number(input.limit.as_ref(), "limit", MAX_PAGE_SIZE)?
-            .unwrap_or(lorebay_http::DEFAULT_PAGE_LIMIT.into()) as usize;
+        let limit = number(input.limit.as_ref(), "limit", pages.largest.into())?
+            .unwrap_or(pages.list.into()) as usize;
         let newest = match text(&input.order, "order")? {
             None | Some("oldest") => false,
             Some("newest") => true,

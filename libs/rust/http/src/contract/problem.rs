@@ -279,8 +279,8 @@ pub fn request_timeout() -> Problem {
         .build()
 }
 
-/// Reports the open upload count and a one-second retry delay.
-pub fn too_many_uploads(count: usize) -> Problem {
+/// Reports the open upload count and the delay before another try.
+pub fn too_many_uploads(count: usize, retry_after: Duration) -> Problem {
     let count = Value::Count(i64::try_from(count).unwrap_or(i64::MAX));
     Problem::builder()
         .code(REQUEST_TOO_MANY_UPLOADS)
@@ -289,7 +289,7 @@ pub fn too_many_uploads(count: usize) -> Problem {
             "request-too-many-uploads",
             count = count
         ))
-        .retry_after(Some(SECOND))
+        .retry_after(Some(retry_after))
         .build()
 }
 
@@ -470,9 +470,10 @@ fn render_problem(
     headers.remove(CONTENT_LENGTH);
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
     language.apply(headers);
+    let busy = settings.limits.retry_busy;
     if let Some(delay) = problem
         .retry_after
-        .or((status == StatusCode::SERVICE_UNAVAILABLE).then_some(SECOND))
+        .or((status == StatusCode::SERVICE_UNAVAILABLE).then_some(busy))
     {
         let seconds = delay.as_nanos().div_ceil(SECOND.as_nanos()).max(1);
         if let Ok(value) = HeaderValue::try_from(seconds.to_string()) {

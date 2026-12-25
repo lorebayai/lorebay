@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -273,13 +273,18 @@ impl FeedPosition {
         caller: &Caller,
         name: &str,
         filters: &impl Serialize,
-        default: usize,
+        (default, largest): (u16, u16),
     ) -> Result<FeedPageRequest, FeedError> {
-        let limit = self.limit.unwrap_or(default);
-        if !(1..=100).contains(&limit) {
+        let limit = self.limit.unwrap_or(default.into());
+        if !(1..=largest.into()).contains(&limit) {
+            let largest = MessageValue::Count(largest.into());
             return Err(FeedError::Invalid(
                 "limit",
-                message!(messages, "core-validation-failed-feed-limit"),
+                message!(
+                    messages,
+                    "core-validation-failed-feed-limit",
+                    largest = largest
+                ),
             ));
         }
         let scope =
@@ -365,7 +370,8 @@ pub async fn list_feed(
         return Err(FeedError::PersonOnly(sponsor_name(state, caller).await?));
     }
     filters.validate()?;
-    let page = position.page(caller, "feed", &filters, 25)?;
+    let pages = state.settings().core.pages;
+    let page = position.page(caller, "feed", &filters, (pages.list, pages.largest))?;
     state
         .run_server_read(async |handle| {
             let (access, namespace) = feed_access(

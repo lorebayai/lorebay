@@ -87,7 +87,7 @@ pub async fn list_task_groups(
     query: TaskGroupQuery,
 ) -> Result<TaskGroups, TaskError> {
     query.filters.validate()?;
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     state
         .run_read(
             caller,

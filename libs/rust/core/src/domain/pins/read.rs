@@ -41,7 +41,8 @@ pub async fn list_pins(
         return Err(PinError::Unsupported);
     }
     caller.person()?;
-    page.validate().map_err(|_| PinError::InvalidLimit)?;
+    page.validate(state.settings().core.pages.largest)
+        .map_err(PinError::InvalidLimit)?;
     state
         .run_read(
             caller,

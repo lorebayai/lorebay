@@ -59,7 +59,7 @@ pub(crate) struct InboxListOptions {
     pub(crate) include_read: bool,
     #[builder(default = None)]
     pub(crate) kind: Option<KindGroup>,
-    pub(crate) limit: u8,
+    pub(crate) limit: u16,
     /// Lists New for you in place of the updates.
     #[builder(default = false)]
     pub(crate) new_work: bool,

@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use lorebay_http::{ApiTime, NOT_FOUND_GENERIC, SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
 use lorebay_messages::{Message, Value as MessageValue, message};
@@ -277,7 +276,7 @@ impl PinError {
             Self::Caller(error) => error.problem(),
             Self::Database(_) | Self::Internal(_) => return None,
             Self::InvalidCursor => join_validation("cursor", "invalid", detail),
-            Self::InvalidLimit => join_validation("limit", "invalid", detail),
+            Self::InvalidLimit(_) => join_validation("limit", "invalid", detail),
             Self::InvalidTarget(_) => join_validation("target", "invalid", detail),
             Self::InvalidVersion => join_validation("version", "invalid", detail),
             Self::NotOffered => refusal("pin.not_offered", 422, "Pin not offered", 2, detail),
@@ -359,11 +358,7 @@ impl SpaceAccessError {
             | Self::CommentRemovalRoleRequired { .. } => (self.code(), 403, "Role not allowed", 1),
             Self::RelayNotAllowed(_) => (self.code(), 403, "Relay not allowed", 1),
             Self::SponsorRemoved(_) => (self.code(), 403, "Agent membership refused", 1),
-            Self::StalePlan => {
-                let mut problem = server_timeout();
-                problem.retry_after = Some(Duration::from_secs(1));
-                return Some(problem);
-            }
+            Self::StalePlan => return Some(server_timeout()),
             _ => return None,
         };
         Some(refusal(code, status, title, exit_code, self.message()))

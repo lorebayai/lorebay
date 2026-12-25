@@ -18,6 +18,7 @@ use lorebay_notifications::{
     set_digest_setting,
 };
 use lorebay_server::{AppState, OssMigrator, Server, ServerListeners};
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     Config as StorageConfig, ErasureRegistry, KeyProvider, default_blob_store,
     default_key_provider, purge_functions as storage_purge_functions,
@@ -100,9 +101,11 @@ async fn pre_upgrade_auth(fixture: &Fixture, database: &Database) -> Result<Auth
         Vec::new(),
     )?;
     p.insert(e);
-    p.insert(default_blob_store(&s).await?);
+    p.insert(default_blob_store(&s, StorageSettings::default().storage_timeout).await?);
     p.insert(Arc::new(SystemClock) as Arc<dyn Clock>);
-    p.insert(default_key_provider(&s) as Arc<dyn KeyProvider>);
+    p.insert(
+        default_key_provider(&s, StorageSettings::default().key_file_limit) as Arc<dyn KeyProvider>,
+    );
     p.insert(bases.clone());
     p.insert(default_account_store());
     p.insert(default_rate_limit_store());

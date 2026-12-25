@@ -489,7 +489,7 @@ pub async fn list_person_requests(
     options: PageOptions,
     filters: PersonRequestFilters,
 ) -> Result<Page<PersonRequestListItem>, PersonRequestError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let keyword = filters.keyword.as_ref().map(TaskKeyword::as_str);
     let scope =
         serde_json::to_string(&(space, filters.status, keyword)).map_err(anyhow::Error::from)?;

@@ -35,8 +35,8 @@ use lorebay_http::{
     DatabaseRateLimitStore, MemoryRateLimitStore, RateLimitStore, default_rate_limit_store,
 };
 use lorebay_jobs::{
-    InProcessLeases, Job, JobLeases, JobRunner, LeaseBackend, PostgresLeases, ProcessRole,
-    RunnerSettings, RunningJobs,
+    InProcessLeases, Job, JobLeases, JobLimits, JobRunner, LeaseBackend, PostgresLeases,
+    ProcessRole, RunnerSettings, RunningJobs,
 };
 use lorebay_live::{Hub, LiveOutboxJob, Replay, default_live_bus};
 use lorebay_mcp::McpTool;
@@ -65,6 +65,7 @@ use utoipa::openapi::OpenApi;
 
 use crate::agent_tools;
 use crate::bases::resolve as resolve_bases;
+use crate::capacity::ServerLimits;
 use crate::confirm_link::ServerConfirmLinkReader;
 use crate::consumers::{notification_consumers, oss_consumers};
 use crate::data_directory::create_data_directory;
@@ -130,7 +131,6 @@ impl Server {
         }
         let mut parts = Parts::default();
         parts.insert(default_entitlements(AuditLog::from(config.audit)));
-        parts.insert(default_key_provider(&config.storage));
         parts.insert(default_notifier(&config.notifier));
         parts.insert(default_org_directory(&config.org));
         parts.insert(default_rate_limit_store());
@@ -475,7 +475,8 @@ impl ServerBuilder {
         .await
     }
 
-    /// Serves on pre-bound listeners until shutdown, then drains for at most ten seconds and closes stores.
+    /// Serves on pre-bound listeners until shutdown, then drains for at most
+    /// `capacity.advanced.shutdown.time` and closes stores.
     ///
     /// Requires Public for `Serve`, Internal for either role, and Render for `Work`.
     /// Refuses missing or extra listeners before creating the data directory or opening stores.
@@ -502,15 +503,20 @@ impl ServerBuilder {
             if shutdown_ready(shutdown.as_mut()).await {
                 return Ok(());
             }
+            let server = self
+                .parts
+                .get::<ServerLimits>()
+                .context("missing ServerLimits")?;
             let settings = RunnerSettings::builder()
                 .database(self.parts.get::<Database>().context("missing Database")?)
                 .leases(job_leases(&self.config)?)
+                .limits(self.parts.get::<JobLimits>().context("missing JobLimits")?)
                 .roles(self.config.roles)
                 .parts(Arc::new(self.parts))
                 .build();
             let jobs = JobRunner::start(settings, self.jobs).await?;
             if shutdown_ready(shutdown.as_mut()).await {
-                stop_jobs(jobs).await;
+                stop_jobs(jobs, server.shutdown_time).await;
                 return Ok(());
             }
             serve_until_shutdown(
@@ -518,7 +524,7 @@ impl ServerBuilder {
                 routers,
                 ready,
                 jobs,
-                (shutdown, hub_stop.clone()),
+                (shutdown, hub_stop.clone(), server),
             )
             .await
         }
@@ -540,6 +546,16 @@ impl ServerBuilder {
         let built = self.config.check_parts(&mut checks.root(), &catalogs);
         self.numbers_set = checks.finish()?;
         built.insert_into(&mut self.parts);
+        // The key file's limit is a checked number, so the default provider waits for it.
+        if self.parts.get::<Arc<dyn KeyProvider>>().is_none() {
+            let limit = self
+                .parts
+                .get::<lorebay_storage::Settings>()
+                .unwrap_or_default()
+                .key_file_limit;
+            self.parts
+                .insert(default_key_provider(&self.config.storage, limit));
+        }
         Ok(())
     }
 
@@ -848,7 +864,11 @@ impl ServerBuilder {
         options: DatabaseOptions,
         root: Root,
     ) -> Result<(AppState, DatabaseConnection, CancellationToken)> {
-        let blobs = default_blob_store(&self.config.storage)
+        let storage = self
+            .parts
+            .get::<lorebay_storage::Settings>()
+            .context("missing storage Settings")?;
+        let blobs = default_blob_store(&self.config.storage, storage.storage_timeout)
             .await
             .context("could not open the blob store selected by storage.blob_store")?;
         self.parts.insert(blobs.clone());
@@ -972,9 +992,13 @@ impl ServerBuilder {
             .parts
             .get::<Arc<dyn Clock>>()
             .context("missing Clock")?;
+        let storage = self
+            .parts
+            .get::<lorebay_storage::Settings>()
+            .context("missing storage Settings")?;
         self.parts.insert(FileStreams::new(
             blobs,
-            ScopeKeys::new(database.clone(), provider, clock),
+            ScopeKeys::new(database.clone(), provider, clock, &storage),
             root,
         ));
         Ok(())
@@ -999,11 +1023,16 @@ impl ServerBuilder {
             .parts
             .get::<Arc<dyn Clock>>()
             .context("missing Clock")?;
+        let storage = self
+            .parts
+            .get::<lorebay_storage::Settings>()
+            .context("missing storage Settings")?;
         self.jobs.extend(lorebay_storage::jobs(
             blobs.clone(),
             erasure.clone(),
             root,
             clock,
+            &storage,
         ));
         check_server_jobs(&self.jobs)
     }
@@ -1255,9 +1284,13 @@ async fn serve_until_shutdown(
     routers: Routers,
     ready: Arc<AtomicBool>,
     jobs: RunningJobs,
-    shutdown: (impl Future<Output = ()> + Send, CancellationToken),
+    shutdown: (
+        impl Future<Output = ()> + Send,
+        CancellationToken,
+        ServerLimits,
+    ),
 ) -> Result<()> {
-    let (shutdown, hub_stop) = shutdown;
+    let (shutdown, hub_stop, limits) = shutdown;
     let (stop, stopped) = watch::channel(false);
     addresses.log();
     let server = listeners.serve(routers, stopped);
@@ -1270,20 +1303,20 @@ async fn serve_until_shutdown(
         result = &mut server => {
             ready.store(false, Ordering::Release);
             hub_stop.cancel();
-            stop_jobs(jobs).await;
+            stop_jobs(jobs, limits.shutdown_time).await;
             return result;
         },
     }
     ready.store(false, Ordering::Release);
     tracing::info!("shutdown begun; readiness disabled");
-    let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+    let deadline = Instant::now() + limits.shutdown_time;
     let drain_server = async {
         tokio::select! {
             result = &mut server => {
                 hub_stop.cancel();
                 return result;
             }
-            () = sleep(READINESS_PROPAGATION) => {},
+            () = sleep(limits.shutdown_drain) => {},
         }
         let _ = stop.send(true);
         hub_stop.cancel();
@@ -1310,8 +1343,8 @@ async fn shutdown_ready(shutdown: Pin<&mut (impl Future<Output = ()> + Send)>) -
     }
 }
 
-async fn stop_jobs(jobs: RunningJobs) {
-    if timeout(SHUTDOWN_TIMEOUT, jobs.stop()).await.is_err() {
+async fn stop_jobs(jobs: RunningJobs, limit: Duration) {
+    if timeout(limit, jobs.stop()).await.is_err() {
         tracing::warn!("shutdown deadline reached; stopping remaining jobs");
     }
 }
@@ -1358,11 +1391,6 @@ fn purge_failure(error: StorageError) -> Error {
         error => error.into(),
     }
 }
-
-/// Readiness remains observable for one second before connections stop being accepted.
-const READINESS_PROPAGATION: Duration = Duration::from_secs(1);
-/// Total shutdown budget, including readiness propagation, measured from the shutdown request.
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn insert_rate_limit_store(parts: &mut Parts, database: &Database) -> Result<()> {
     let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;

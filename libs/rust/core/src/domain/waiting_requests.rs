@@ -147,7 +147,7 @@ pub async fn list_waiting_requests(
     time_zone: Option<&str>,
 ) -> Result<WaitingRequestsPage, PersonRequestError> {
     caller.person()?;
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     filters.validate()?;
     let scope =
         serde_json::to_string(&(&caller.tenant_id, &filters)).map_err(anyhow::Error::from)?;

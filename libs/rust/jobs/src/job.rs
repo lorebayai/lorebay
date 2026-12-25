@@ -11,7 +11,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-pub const STEP_LIMIT: Duration = Duration::from_secs(30);
+use crate::{JobLimits, RunnerSettings};
 
 /// Work the server runs in the background through the job runner.
 pub trait Job: Send + Sync {
@@ -107,6 +107,7 @@ pub struct JobContext {
     stop: CancellationToken,
     stalls: UnboundedSender<String>,
     key: String,
+    limits: JobLimits,
 }
 
 impl JobContext {
@@ -127,9 +128,15 @@ impl JobContext {
         self.stop.cancelled().await;
     }
 
-    /// Runs one step. Past `STEP_LIMIT` the step never returns and the runner cancels the job.
+    /// The time between clean-up passes, `capacity.advanced.clean_up_every`.
+    pub fn clean_up_every(&self) -> Duration {
+        self.limits.clean_up_every
+    }
+
+    /// Runs one step. Past `capacity.advanced.job_step_time` the step never returns and the runner
+    /// cancels the job.
     pub async fn step<T>(&self, work: impl Future<Output = T>) -> T {
-        if let Ok(output) = timeout(STEP_LIMIT, work).await {
+        if let Ok(output) = timeout(self.limits.step_time, work).await {
             return output;
         }
 
@@ -137,19 +144,23 @@ impl JobContext {
         pending().await
     }
 
+    pub(crate) fn sqlite_regrow(&self) -> u32 {
+        self.limits.sqlite_regrow
+    }
+
     pub(crate) fn new(
-        database: Database,
-        parts: Arc<Parts>,
+        settings: RunnerSettings,
         stop: CancellationToken,
         stalls: UnboundedSender<String>,
         key: String,
     ) -> Self {
         Self {
-            database,
-            parts,
+            database: settings.database,
+            parts: settings.parts,
             stop,
             stalls,
             key,
+            limits: settings.limits,
         }
     }
 }

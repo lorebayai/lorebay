@@ -20,7 +20,7 @@ use lorebay_core::{
     TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome,
     VerifiedItemInput, VerifyTaskInput, WriteOperation, decode_task_id,
 };
-use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
+use lorebay_http::{IdempotencyKey, KeyedWrite, PageSizes};
 use lorebay_problem::InvalidField;
 
 use crate::catalog::ToolName;
@@ -31,7 +31,6 @@ use crate::registry::{RegisteredTool, ToolHandler};
 mod files;
 mod knowledge;
 
-const MAX_UNKNOWN_FIELDS: usize = 16;
 const MAX_UNKNOWN_FIELD_NAME_BYTES: usize = 64;
 const NESTED_FIELDS: &[&str] = &["reason", "result"];
 const PAGING_FIELDS: &[&str] = &["limit", "cursor"];
@@ -44,6 +43,7 @@ pub(crate) struct Arguments {
     keyed: Option<KeyedWrite>,
     #[builder(default = None)]
     resolved_space: Option<String>,
+    pages: PageSizes,
 }
 
 impl Arguments {
@@ -74,7 +74,7 @@ impl Arguments {
         caller: &Caller,
         tool: &Tool,
         values: Option<JsonObject>,
-        resolved_space: Option<String>,
+        (resolved_space, pages): (Option<String>, PageSizes),
     ) -> Result<Self, ToolError> {
         let mut values = values.unwrap_or_default();
         let key = take_key(tool, &mut values)?;
@@ -85,6 +85,7 @@ impl Arguments {
             values,
             keyed,
             resolved_space,
+            pages,
         })
     }
 
@@ -137,16 +138,22 @@ impl Arguments {
     }
 
     pub fn page(&self) -> Result<PageOptions, ToolError> {
-        self.page_with_default(u64::from(DEFAULT_PAGE_LIMIT))
+        self.page_with_default(self.pages.list)
     }
 
-    pub fn page_with_default(&self, default_limit: u64) -> Result<PageOptions, ToolError> {
+    /// A page of the task list.
+    pub fn task_page(&self) -> Result<PageOptions, ToolError> {
+        self.page_with_default(self.pages.tool)
+    }
+
+    fn page_with_default(&self, default_limit: u16) -> Result<PageOptions, ToolError> {
         let limit = self
             .values
             .get("limit")
             .and_then(Value::as_u64)
-            .unwrap_or(default_limit);
-        PageOptions::new(Some(limit), self.cursor()).map_err(|_| ToolError::invalid_limit())
+            .unwrap_or(default_limit.into());
+        PageOptions::new(Some(limit), self.cursor(), self.pages)
+            .map_err(|error| ToolError::invalid_limit(error.largest))
     }
 
     pub fn history_page(&self) -> HistoryPageInput {
@@ -773,6 +780,7 @@ pub(crate) fn validate_schema(
     tool: &RegisteredTool,
     caller: &Caller,
     values: Option<&JsonObject>,
+    unknown_named: usize,
 ) -> Result<(), ToolError> {
     let empty = JsonObject::new();
     let values = values.unwrap_or(&empty);
@@ -780,7 +788,8 @@ pub(crate) fn validate_schema(
     if !schema.get("properties").is_some_and(Value::is_object) {
         return Err(ToolError::internal());
     }
-    let mut errors = schema_errors("", values, &Value::Object((**schema).clone()));
+    let schema = Value::Object((**schema).clone());
+    let mut errors = schema_errors(("", unknown_named), values, &schema);
     if skips_paging(tool, caller, values) {
         errors.retain(|error| !PAGING_FIELDS.contains(&error.field.as_ref()));
     }
@@ -845,18 +854,28 @@ fn checkpoint_size(checkpoint: &Checkpoint) -> anyhow::Result<usize> {
     Ok(serde_json::to_string(checkpoint)?.chars().count())
 }
 
-fn schema_errors(prefix: &str, values: &JsonObject, schema: &Value) -> Vec<InvalidField> {
+fn schema_errors(
+    (prefix, unknown_named): (&str, usize),
+    values: &JsonObject,
+    schema: &Value,
+) -> Vec<InvalidField> {
     let Some(properties) = schema["properties"].as_object() else {
         return Vec::new();
     };
     let mut errors = if schema["additionalProperties"] == false {
-        unknown_fields(prefix, values, properties)
+        unknown_fields((prefix, unknown_named), values, properties)
     } else {
         Vec::new()
     };
     for (name, value) in values {
         if let Some(field_schema) = properties.get(name) {
-            collect_field_error(prefix, name, value, field_schema, &mut errors);
+            collect_field_error(
+                (prefix, unknown_named),
+                name,
+                value,
+                field_schema,
+                &mut errors,
+            );
         }
     }
     if let Some(required) = schema.get("required").and_then(Value::as_array) {
@@ -872,7 +891,7 @@ fn schema_errors(prefix: &str, values: &JsonObject, schema: &Value) -> Vec<Inval
 }
 
 fn collect_field_error(
-    prefix: &str,
+    (prefix, unknown_named): (&str, usize),
     name: &str,
     value: &Value,
     schema: &Value,
@@ -884,7 +903,8 @@ fn collect_field_error(
         && schema["properties"].is_object()
         && let Some(nested) = value.as_object()
     {
-        errors.extend(schema_errors(&format!("{field}."), nested, schema));
+        let prefix = format!("{field}.");
+        errors.extend(schema_errors((&prefix, unknown_named), nested, schema));
         return;
     }
     if let Some(detail) = argument_error(&field, value, schema) {
@@ -942,11 +962,15 @@ fn parse_cancel_reason(object: &JsonObject) -> Result<TaskCancelReason, ToolErro
     })
 }
 
-fn unknown_fields(prefix: &str, values: &JsonObject, properties: &JsonObject) -> Vec<InvalidField> {
+fn unknown_fields(
+    (prefix, named): (&str, usize),
+    values: &JsonObject,
+    properties: &JsonObject,
+) -> Vec<InvalidField> {
     let mut errors = Vec::new();
     let mut omitted = 0usize;
     for key in values.keys().filter(|key| !properties.contains_key(*key)) {
-        if errors.len() < MAX_UNKNOWN_FIELDS {
+        if errors.len() < named {
             let truncated = truncate_field_name(key);
             let field = format!("{prefix}{truncated}");
             let detail = format!("Unknown argument `{field}`.");
@@ -1084,7 +1108,7 @@ fn array_matches(value: &Value, schema: &Value) -> bool {
 
 fn object_matches(value: &Value, schema: &Value) -> bool {
     value.as_object().is_some_and(|object| {
-        schema["properties"].is_object() && schema_errors("", object, schema).is_empty()
+        schema["properties"].is_object() && schema_errors(("", 0), object, schema).is_empty()
     })
 }
 

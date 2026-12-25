@@ -151,7 +151,7 @@ pub async fn list_space_files(
     options: PageOptions,
     filters: SpaceFileFilters,
 ) -> Result<Page<TaskFileGroup>, AgentFileError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     if let Some(name) = &filters.name {
         let (task, name) = name
             .split_once('/')
@@ -205,7 +205,7 @@ pub async fn list_task_files(
     task_id: &str,
     options: PageOptions,
 ) -> Result<Page<SpaceFileSummary>, AgentFileError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let scope =
         serde_json::to_string(&(&caller.tenant_id, space, task_id)).map_err(anyhow::Error::from)?;
     let binding = cursor_binding(format!("task-files:{}", sha256_hex(&scope)), 1, caller);

@@ -545,7 +545,8 @@ pub async fn list_people(
     options: PeopleListOptions,
     role_source: SelectStatement,
 ) -> Result<ListedPeoplePage, PersonError> {
-    let prepared = prepare_people_page(caller, options)?;
+    let largest = state.settings().core.pages.largest;
+    let prepared = prepare_people_page(caller, options, largest)?;
     state
         .run_read(caller, "list_people", CallTarget::None, async |handle| {
             run_people_page(handle.transaction(), caller, prepared, Some(role_source)).await
@@ -559,7 +560,8 @@ pub async fn list_directory_people(
     caller: &Caller,
     options: PeopleListOptions,
 ) -> Result<ListedDirectoryPage, PersonError> {
-    let prepared = prepare_people_page(caller, options)?;
+    let largest = state.settings().core.pages.largest;
+    let prepared = prepare_people_page(caller, options, largest)?;
     state
         .run_read(caller, "list_people", CallTarget::None, async |handle| {
             let tenant_id = require_stored_id(&caller.tenant_id)?;
@@ -645,8 +647,9 @@ struct PreparedPeoplePage {
 fn prepare_people_page(
     caller: &Caller,
     options: PeopleListOptions,
+    largest: u16,
 ) -> Result<PreparedPeoplePage, PersonError> {
-    options.page.validate()?;
+    options.page.validate(largest)?;
     if options
         .person_ids
         .as_ref()

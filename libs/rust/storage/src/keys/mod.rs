@@ -13,7 +13,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{BoxError, Config, StorageError};
+use crate::{BoxError, Config, Settings, StorageError};
 
 pub use cache::*;
 pub use local_file::*;
@@ -119,8 +119,8 @@ impl From<Vec<u8>> for KeyMaterial {
     }
 }
 
-pub fn default_key_provider(config: &Config) -> Arc<dyn KeyProvider> {
-    Arc::new(LocalKeyFile::new(config.key_file.clone()))
+pub fn default_key_provider(config: &Config, key_file_limit: u64) -> Arc<dyn KeyProvider> {
+    Arc::new(LocalKeyFile::new(config.key_file.clone()).with_file_limit(key_file_limit))
 }
 
 pub(crate) const KEY_LEN: usize = 32;
@@ -128,14 +128,15 @@ pub(crate) const NONCE_LEN: usize = 12;
 pub(crate) const TAG_LEN: usize = 16;
 
 pub(crate) async fn key_call<T, F: Future<Output = Result<T, KeyProviderError>>>(
+    limit: Duration,
     mut call: impl FnMut() -> F,
 ) -> Result<T, KeyProviderError> {
-    let result = key_attempt(call()).await;
+    let result = key_attempt(limit, call()).await;
     if matches!(
         result,
         Err(KeyProviderError::Throttled(_) | KeyProviderError::Unavailable(_))
     ) {
-        key_attempt(call()).await
+        key_attempt(limit, call()).await
     } else {
         result
     }
@@ -149,18 +150,29 @@ pub(crate) fn storage_error(error: impl Into<Arc<KeyProviderError>>) -> StorageE
             path: path.clone(),
             reason: reason.clone(),
         },
-        KeyProviderError::Other(_) => StorageError::Other(AnyhowError::new(error)),
-        KeyProviderError::Throttled(_) => StorageError::KeysUnavailable {
-            retry_after: Duration::from_secs(1),
-            source: Box::new(error),
-        },
-        KeyProviderError::Unavailable(_) => StorageError::KeysUnavailable {
-            retry_after: Duration::from_secs(5),
-            source: Box::new(error),
-        },
+        KeyProviderError::Other(_)
+        | KeyProviderError::Throttled(_)
+        | KeyProviderError::Unavailable(_) => StorageError::Other(AnyhowError::new(error)),
         KeyProviderError::UnknownMaster(id) => {
             StorageError::KeyRefused(KeyProviderError::UnknownMaster(*id))
         }
+    }
+}
+
+/// A provider call's failure, with the delay a throttle or an outage asks its caller to wait.
+pub(crate) fn call_error(
+    error: impl Into<Arc<KeyProviderError>>,
+    settings: &Settings,
+) -> StorageError {
+    let error = error.into();
+    let retry_after = match &*error {
+        KeyProviderError::Throttled(_) => settings.retry_busy,
+        KeyProviderError::Unavailable(_) => settings.retry_outage,
+        _ => return storage_error(error),
+    };
+    StorageError::KeysUnavailable {
+        retry_after,
+        source: Box::new(error),
     }
 }
 
@@ -224,12 +236,11 @@ pub(crate) fn unwrap_bytes(
     Ok(KeyMaterial(bytes))
 }
 
-const CALL_TIMEOUT: Duration = Duration::from_secs(1);
-
 async fn key_attempt<T>(
+    limit: Duration,
     future: impl Future<Output = Result<T, KeyProviderError>>,
 ) -> Result<T, KeyProviderError> {
-    timeout(CALL_TIMEOUT, future)
+    timeout(limit, future)
         .await
         .map_err(|error| KeyProviderError::Unavailable(Box::new(error)))?
 }

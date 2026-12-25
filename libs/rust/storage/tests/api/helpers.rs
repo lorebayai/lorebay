@@ -11,6 +11,7 @@ use bytes::Bytes;
 use futures_util::future::{BoxFuture, pending, ready};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions, HostMigrations, migrate};
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, BlobStoreKind, ByteStream, Config, JournalPage,
     Part, S3BlobStore, S3Config, StorageError, Upload, default_blob_store,
@@ -59,7 +60,9 @@ impl Stores {
             .blob_store(BlobStoreKind::S3)
             .s3(s3)
             .build();
-        let s3 = default_blob_store(&config).await.unwrap();
+        let s3 = default_blob_store(&config, StorageSettings::default().storage_timeout)
+            .await
+            .unwrap();
         Self {
             local,
             s3,
@@ -79,7 +82,9 @@ pub async fn local_store(root: &str) -> (TempDir, Arc<dyn BlobStore>) {
         .path(directory.path().to_path_buf())
         .root(root)
         .build();
-    let store = default_blob_store(&config).await.unwrap();
+    let store = default_blob_store(&config, StorageSettings::default().storage_timeout)
+        .await
+        .unwrap();
     (directory, store)
 }
 
@@ -341,7 +346,11 @@ pub async fn store(service: &TestObjectStore) -> Arc<dyn BlobStore> {
         .access_key_id(service.access_key_id().to_owned())
         .secret_access_key(service.secret_access_key().to_owned())
         .build();
-    Arc::new(S3BlobStore::connect(&config).await.unwrap())
+    Arc::new(
+        S3BlobStore::connect(&config, StorageSettings::default().storage_timeout)
+            .await
+            .unwrap(),
+    )
 }
 
 pub async fn journal_store(
@@ -357,7 +366,11 @@ pub async fn journal_store(
         access_key_id: Some(service.access_key_id().to_owned().into()),
         secret_access_key: Some(service.secret_access_key().to_owned().into()),
     };
-    Arc::new(S3BlobStore::connect(&config).await.unwrap())
+    Arc::new(
+        S3BlobStore::connect(&config, StorageSettings::default().storage_timeout)
+            .await
+            .unwrap(),
+    )
 }
 
 /// The S3 blob store on `bucket` at a fake endpoint.
@@ -369,7 +382,9 @@ pub async fn fake_store(endpoint: String, bucket: &str) -> S3BlobStore {
         .access_key_id(ACCESS_KEY_ID.to_owned())
         .secret_access_key(SECRET_ACCESS_KEY.to_owned())
         .build();
-    S3BlobStore::connect(&config).await.unwrap()
+    S3BlobStore::connect(&config, StorageSettings::default().storage_timeout)
+        .await
+        .unwrap()
 }
 
 pub fn bytes_of(len: usize) -> Vec<u8> {

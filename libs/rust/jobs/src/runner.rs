@@ -17,7 +17,7 @@ use typed_builder::TypedBuilder;
 
 use crate::entity::job_lease;
 use crate::supervisor::Supervisor;
-use crate::{Job, JobContext, JobLeases, LeaseKey, ProcessRole, RunMode};
+use crate::{Job, JobContext, JobLeases, JobLimits, LeaseKey, ProcessRole, RunMode};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -26,6 +26,9 @@ pub struct RunnerSettings {
     pub leases: Arc<dyn JobLeases>,
     pub roles: Vec<ProcessRole>,
     pub parts: Arc<Parts>,
+    /// The numbers jobs run under; unset, the defaults.
+    #[builder(default = JobLimits::default())]
+    pub limits: JobLimits,
 }
 
 #[derive(Debug, Error)]
@@ -83,14 +86,7 @@ impl JobRunner {
         };
         let claims = claims
             .into_iter()
-            .map(|job| {
-                tokio::spawn(run_claims(
-                    job,
-                    settings.database.clone(),
-                    settings.parts.clone(),
-                    stop.clone(),
-                ))
-            })
+            .map(|job| tokio::spawn(run_claims(job, settings.clone(), stop.clone())))
             .collect();
         Ok(RunningJobs {
             stop,
@@ -172,13 +168,12 @@ impl RestartBackoff {
 
 pub(crate) async fn run_job_once(
     job: Arc<dyn Job>,
-    database: Database,
-    parts: Arc<Parts>,
+    settings: RunnerSettings,
     stop: CancellationToken,
 ) -> RunOutcome {
     // Each run owns its stall receiver, so a report can only cancel the run that sent it.
     let (stalls, mut reports) = unbounded_channel();
-    let context = JobContext::new(database, parts, stop, stalls, job.key().to_owned());
+    let context = JobContext::new(settings, stop, stalls, job.key().to_owned());
     if context.is_stopping() {
         return RunOutcome::Ended;
     }
@@ -294,22 +289,12 @@ fn check_lease_bindings(
     Ok(())
 }
 
-async fn run_claims(
-    job: Arc<dyn Job>,
-    database: Database,
-    parts: Arc<Parts>,
-    stop: CancellationToken,
-) {
+async fn run_claims(job: Arc<dyn Job>, settings: RunnerSettings, stop: CancellationToken) {
     let mut backoff = RestartBackoff::default();
     let mut running = JoinSet::new();
     while !stop.is_cancelled() {
         let started = Instant::now();
-        running.spawn(run_job_once(
-            job.clone(),
-            database.clone(),
-            parts.clone(),
-            stop.clone(),
-        ));
+        running.spawn(run_job_once(job.clone(), settings.clone(), stop.clone()));
         if let Some(Err(error)) = running.join_next().await {
             error!(job = job.key(), %error, "claims-rows job task failed");
         }

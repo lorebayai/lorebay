@@ -326,7 +326,7 @@ pub async fn list_knowledge_proposals(
     options: PageOptions,
     filters: KnowledgeProposalFilters,
 ) -> Result<KnowledgeProposalsPage, PersonRequestError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     state
         .run_read(
             caller,

@@ -162,7 +162,9 @@ async fn problem_sets_retry_after_when_requested_or_unavailable() {
             )
             .route(
                 "/uploads",
-                get(|| async { ProblemResponse::from(too_many_uploads(3)) }),
+                get(|| async {
+                    ProblemResponse::from(too_many_uploads(3, Duration::from_secs(1)))
+                }),
             ),
     );
 
@@ -237,7 +239,7 @@ async fn problem_displays_upload_limit_in_readable_units() {
 
 #[tokio::test]
 async fn refusal_follows_accept_language() {
-    let router = render(Router::new().route("/limit", get(|| async { invalid_limit() })));
+    let router = render(Router::new().route("/limit", get(|| async { invalid_limit(100) })));
     let mut asked = request("/limit");
     asked
         .headers_mut()
@@ -257,7 +259,7 @@ async fn refusal_follows_accept_language() {
 
 #[tokio::test]
 async fn refusal_without_header_is_english() {
-    let router = render(Router::new().route("/limit", get(|| async { invalid_limit() })));
+    let router = render(Router::new().route("/limit", get(|| async { invalid_limit(100) })));
 
     let (_, headers, body) = call(router, request("/limit")).await;
 

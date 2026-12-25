@@ -9,6 +9,7 @@ use std::sync::Arc;
 use anyhow::ensure;
 use bytes::Bytes;
 use futures_util::{StreamExt, stream};
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     BlobStore, Config, PART_LEN, Part, StorageError, Upload, default_blob_store, write,
 };
@@ -295,7 +296,11 @@ async fn assert_linked_storage_root() -> anyhow::Result<()> {
     fs::create_dir(&physical)?;
     let linked = directory.path().join("linked");
     symlink(&physical, &linked)?;
-    let store = default_blob_store(&Config::builder().path(linked).build()).await?;
+    let store = default_blob_store(
+        &Config::builder().path(linked).build(),
+        StorageSettings::default().storage_timeout,
+    )
+    .await?;
     let location = "objects/kept";
     store.create(location, Bytes::from_static(b"kept")).await?;
     assert_eq!(
@@ -396,7 +401,7 @@ async fn local_store_keeps_private_modes() -> anyhow::Result<()> {
         .path(base.clone())
         .root("tenant/root")
         .build();
-    let store = default_blob_store(&config).await?;
+    let store = default_blob_store(&config, StorageSettings::default().storage_timeout).await?;
     let single = "tenant/root/objects/deeper/single";
     let multi = "tenant/root/objects/assembled";
     store.create(single, Bytes::from_static(b"one")).await?;
@@ -580,7 +585,7 @@ async fn assert_search_only_ancestor() -> anyhow::Result<()> {
     fs::set_permissions(&ancestor, Permissions::from_mode(0o111))?;
     let result: anyhow::Result<_> = async {
         let config = Config::builder().path(path).build();
-        let store = default_blob_store(&config).await?;
+        let store = default_blob_store(&config, StorageSettings::default().storage_timeout).await?;
         store
             .create("objects/nested/kept", Bytes::from_static(b"kept"))
             .await?;
@@ -601,11 +606,15 @@ async fn assert_failed_open_is_retried() -> anyhow::Result<()> {
         let readable = fs::File::open(&parent).is_ok();
         let path = parent.join(relative);
         let config = Config::builder().path(path.clone()).build();
-        let first = default_blob_store(&config).await.err();
+        let first = default_blob_store(&config, StorageSettings::default().storage_timeout)
+            .await
+            .err();
         let first_exists = parent
             .join(relative.split('/').next().unwrap_or(relative))
             .is_dir();
-        let retry = default_blob_store(&config).await.err();
+        let retry = default_blob_store(&config, StorageSettings::default().storage_timeout)
+            .await
+            .err();
         let retry_exists = parent
             .join(relative.split('/').next().unwrap_or(relative))
             .is_dir();

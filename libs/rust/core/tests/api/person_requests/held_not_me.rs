@@ -14,6 +14,7 @@ use lorebay_core::{
     record_request_pickup, reject_person_request, rule_knowledge, submit_person_request,
     submit_person_requests, withdraw_person_request,
 };
+use lorebay_http::PageSizes;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -191,13 +192,13 @@ async fn assert_reopened_for_sam(fixture: &Fixture, relayed: &Relayed) {
     assert_eq!(current["decided_at"], Value::Null);
     let counts = count_waiting_requests(state, web).await.unwrap();
     assert_eq!(counts.values().sum::<u64>(), 1);
-    let options = PageOptions::new(None, None).unwrap();
+    let options = PageOptions::new(None, None, PageSizes::default()).unwrap();
     let filters = WaitingRequestFilters::default();
     let mine = list_waiting_requests(state, web, options, filters, None)
         .await
         .unwrap();
     assert!(serde_json::to_string(&mine).unwrap().contains(id.as_str()));
-    let options = PageOptions::new(None, None).unwrap();
+    let options = PageOptions::new(None, None, PageSizes::default()).unwrap();
     let filters = WaitingRequestFilters::default();
     let agents = list_agent_waiting_requests(state, &fixture.agent, options, filters)
         .await
@@ -745,7 +746,7 @@ async fn batch_hold(fixture: &Fixture) {
     questions::backdate(fixture, &relayed.id).await.unwrap();
     let due = read(&relayed.state, &relayed.web, &relayed.id).await;
     assert_eq!(statuses(&due)[0], "pending");
-    let options = PageOptions::new(None, None).unwrap();
+    let options = PageOptions::new(None, None, PageSizes::default()).unwrap();
     let filters = WaitingRequestFilters::default();
     let listed = list_waiting_requests(&relayed.state, &relayed.web, options, filters, None)
         .await

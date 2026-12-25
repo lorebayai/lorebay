@@ -11,7 +11,7 @@ use lorebay_database::Database;
 use lorebay_types::{Bases, Parts, Released};
 
 use crate::registry::ToolRegistry;
-use crate::{McpServer, McpTool, transport};
+use crate::{McpServer, McpTool, Settings, transport};
 
 /// What the MCP routes' handlers share: Core's state, the built transport and the bases an address needs.
 #[derive(Clone)]
@@ -35,7 +35,8 @@ pub fn state(parts: &Parts) -> Result<McpState> {
         .context("missing LibraryState")?;
     let released = parts.get::<Released>().context("missing Released")?;
     let host_tools = parts.get::<Vec<McpTool>>().unwrap_or_default();
-    let tools = Arc::new(ToolRegistry::new(host_tools, library.settings())?);
+    let numbers = parts.get::<Settings>().unwrap_or_default();
+    let tools = Arc::new(ToolRegistry::new(host_tools, library.settings(), numbers)?);
     let streams = parts.get::<FileStreams>().context("missing FileStreams")?;
     let transport = transport(
         &library,

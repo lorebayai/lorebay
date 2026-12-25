@@ -1,3 +1,4 @@
+use lorebay_http::PageSizes;
 use lorebay_messages::{Message, message};
 use lorebay_types::{
     CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, encode_keyset_cursor,
@@ -21,12 +22,12 @@ pub struct Page<T> {
     pub next_cursor: Option<String>,
 }
 
-pub const DEFAULT_PAGE_SIZE: u64 = 20;
-pub const MAX_PAGE_SIZE: u64 = 100;
-
 #[derive(Debug, thiserror::Error)]
 #[error("{}", self.message().english())]
-pub struct PageSizeError;
+pub struct PageSizeError {
+    /// The largest page the server allows.
+    pub largest: u16,
+}
 
 impl PageSizeError {
     pub const FIELD: &str = "page_size";
@@ -39,20 +40,25 @@ impl PageSizeError {
 }
 
 impl PageOptions {
-    pub fn new(page_size: Option<u64>, cursor: Option<String>) -> Result<Self, PageSizeError> {
+    /// A page of `page_size` rows, or of `pages.tool` when the caller leaves it out.
+    pub fn new(
+        page_size: Option<u64>,
+        cursor: Option<String>,
+        pages: PageSizes,
+    ) -> Result<Self, PageSizeError> {
         let options = Self {
-            page_size: page_size.unwrap_or(DEFAULT_PAGE_SIZE),
+            page_size: page_size.unwrap_or(pages.tool.into()),
             cursor,
         };
-        options.validate()?;
+        options.validate(pages.largest)?;
         Ok(options)
     }
 
-    pub fn validate(&self) -> Result<(), PageSizeError> {
-        if (1..=MAX_PAGE_SIZE).contains(&self.page_size) {
+    pub fn validate(&self, largest: u16) -> Result<(), PageSizeError> {
+        if (1..=largest.into()).contains(&self.page_size) {
             Ok(())
         } else {
-            Err(PageSizeError)
+            Err(PageSizeError { largest })
         }
     }
 }

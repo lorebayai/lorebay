@@ -7,6 +7,7 @@ use lorebay_core::{
     delete_knowledge_entry, delete_tenant, list_knowledge_proposals, plan_task,
     read_knowledge_entry, submit_person_request, submit_person_requests,
 };
+use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DbBackend, ExprTrait, Statement};
 use serde_json::json;
@@ -332,7 +333,7 @@ async fn assert_refuses_erased_tenant(fixture: &Fixture) {
         &fixture.state,
         &fixture.person,
         SPACE,
-        PageOptions::new(None, None).unwrap(),
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
         KnowledgeProposalFilters::default(),
     )
     .await
@@ -411,7 +412,7 @@ async fn assert_too_large_budgets(fixture: &Fixture) {
         &fixture.state,
         &fixture.person,
         SPACE,
-        PageOptions::new(None, None).unwrap(),
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
         KnowledgeProposalFilters::default(),
     )
     .await

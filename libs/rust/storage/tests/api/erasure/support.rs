@@ -10,6 +10,7 @@ use lorebay_database::Database;
 use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
 };
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Erasure, ErasureCause, ErasureParts,
     ErasureRecord, ErasureRegistry, JournalPage, KeyRange, Location, LocationOwner, Part,
@@ -142,6 +143,7 @@ impl Fixture {
             self.registry.clone(),
             self.clock.clone(),
             SdkMeterProvider::default().meter("storage-tests"),
+            &StorageSettings::default(),
         )
     }
 

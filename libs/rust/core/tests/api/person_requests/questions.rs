@@ -1,6 +1,3 @@
-use crate::agent_file_stores::support::FixedClock;
-use crate::space_hold::hold_for_review;
-use crate::task_claims::StepClock;
 use anyhow::Context;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
@@ -20,6 +17,7 @@ use lorebay_core::{
     read_task_outline, record_pickup_if_needed, record_request_pickup, remove_agent,
     withdraw_person_request,
 };
+use lorebay_http::PageSizes;
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
 };
@@ -37,6 +35,9 @@ use super::super::helpers::{
     wait_for_events, with_postgres, with_sqlite,
 };
 use super::writes::{member, person, proposal};
+use crate::agent_file_stores::support::FixedClock;
+use crate::space_hold::hold_for_review;
+use crate::task_claims::StepClock;
 
 #[tokio::test]
 async fn identical_questions_and_request_notifications_report_counts_and_closed() {
@@ -439,7 +440,7 @@ async fn ending_task(fixture: &Fixture) -> anyhow::Result<()> {
         let waiting = list_waiting_requests(
             &fixture.state,
             &fixture.person,
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             WaitingRequestFilters::default(),
             None,
         )
@@ -1139,7 +1140,7 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
     let waiting = list_agent_waiting_requests(
         &fixture.state,
         &fixture.agent,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
     )
     .await?;
@@ -1400,7 +1401,7 @@ async fn expired_waiting_band(
     let waiting = list_waiting_requests(
         &fixture.state,
         holder,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         Some("UTC"),
     )
@@ -1410,7 +1411,7 @@ async fn expired_waiting_band(
     let agent = list_agent_waiting_requests(
         &fixture.state,
         &fixture.agent,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
     )
     .await?;
@@ -1458,7 +1459,7 @@ async fn expired_request_pages(
         &fixture.state,
         holder,
         SPACE,
-        PageOptions::new(Some(1), None)?,
+        PageOptions::new(Some(1), None, PageSizes::default())?,
         PersonRequestFilters::new(Some(PersonRequestStatus::Pending), None)?,
     )
     .await?;
@@ -1471,7 +1472,7 @@ async fn expired_request_pages(
         &fixture.state,
         holder,
         SPACE,
-        PageOptions::new(Some(1), None)?,
+        PageOptions::new(Some(1), None, PageSizes::default())?,
         filters.clone(),
     )
     .await?;
@@ -1482,7 +1483,11 @@ async fn expired_request_pages(
         &fixture.state,
         holder,
         SPACE,
-        PageOptions::new(Some(1), Some(resolved.next_cursor.unwrap()))?,
+        PageOptions::new(
+            Some(1),
+            Some(resolved.next_cursor.unwrap()),
+            PageSizes::default(),
+        )?,
         filters,
     )
     .await?;

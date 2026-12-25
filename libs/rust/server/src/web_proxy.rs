@@ -30,6 +30,7 @@ use url::Position;
 
 use crate::ServerConfig;
 use crate::bases::contains;
+use crate::capacity::ServerLimits;
 
 #[derive(Clone, Debug)]
 pub(crate) struct WebProxy {
@@ -45,7 +46,11 @@ pub(crate) struct WebProxy {
 type WebConnector = BoxCloneSyncService<Uri, MaybeHttpsStream<TokioIo<TcpStream>>, BoxError>;
 
 impl WebProxy {
-    pub fn new(config: &ServerConfig, bases: &Bases, limits: HttpLimits) -> Result<Option<Self>> {
+    pub fn new(
+        config: &ServerConfig,
+        bases: &Bases,
+        (limits, server): (HttpLimits, ServerLimits),
+    ) -> Result<Option<Self>> {
         let Some(upstream) = config.web_process_origin()? else {
             return Ok(None);
         };
@@ -57,9 +62,8 @@ impl WebProxy {
         Ok(Some(Self {
             client: Client::builder(TokioExecutor::new())
                 .pool_timer(TokioTimer::new())
-                // Node closes an idle connection after 5 s; reusing one as it closes fails the request.
-                .pool_idle_timeout(Duration::from_secs(4))
-                .pool_max_idle_per_host(8)
+                .pool_idle_timeout(server.proxy_idle)
+                .pool_max_idle_per_host(server.proxy_connections)
                 .build(BoxCloneSyncService::new(Timeout::new(
                     connector,
                     limits.request_timeout,

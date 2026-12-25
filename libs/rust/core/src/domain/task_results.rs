@@ -266,7 +266,7 @@ pub(super) async fn result_page(
     task: &space_task::Model,
     options: PageOptions,
 ) -> Result<Page<TaskResultVersion>, TaskError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let binding = cursor_binding(
         format!("task-results:{}", sha256_hex(&task.id.to_string())),
         1,

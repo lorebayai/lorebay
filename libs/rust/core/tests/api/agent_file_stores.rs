@@ -1,4 +1,3 @@
-use crate::space_hold::{hold_for_review, review_hold};
 use std::env;
 use std::iter::once;
 use std::sync::Arc;
@@ -28,7 +27,9 @@ use lorebay_core::{
     read_started_agent_file, read_task, report_agent_file, start_agent_file_store, tenants_by_id,
 };
 use lorebay_http::MemoryRateLimitStore;
-use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
+use lorebay_http::PageSizes;
+use lorebay_jobs::{InProcessLeases, Job, JobLimits, JobRunner, ProcessRole, RunnerSettings};
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, Location, ObjectKind, PurgeClass, PurgeRequest, Root,
     Scope, ScopeKind, erase, sealed_len,
@@ -47,6 +48,7 @@ use super::helpers::{
     wait_for_events, with_blob_stores, with_postgres, with_postgres_blob_store, with_sqlite,
 };
 use super::task_claims::StepClock;
+use crate::space_hold::{hold_for_review, review_hold};
 use support::{
     FixedClock, LostPart, StoreFixture, StoresRecorded, body, bytes, create_receipts, data,
     download, erase_scope, erase_with_cause, listing, live, put, put_as, registry, report,
@@ -409,6 +411,7 @@ async fn orphan_scan_keeps_saved_files() {
                 registry(),
                 Root::new("lorebay").unwrap(),
                 clock,
+                &StorageSettings::default(),
             ),
         )
         .await;
@@ -607,6 +610,7 @@ pub(super) async fn run_jobs_with(
         RunnerSettings {
             database: store.runtime.clone(),
             leases: Arc::new(InProcessLeases::default()),
+            limits: JobLimits::default(),
             roles: vec![ProcessRole::Work],
             parts: Arc::new(parts),
         },
@@ -1501,6 +1505,7 @@ async fn deleted_tenant_bytes_are_purged_by_row() {
             Arc::new(FixedClock(
                 SystemTime::now() + Duration::from_secs(2 * 24 * 3600),
             )),
+            &StorageSettings::default(),
         );
         let runner = run_jobs(store, &fixture.state, jobs).await;
         wait_for_listing(store, &prefix, &[]).await;
@@ -1630,6 +1635,7 @@ async fn purge_prefix_and_wait(store: &StoreFixture, prefix: &str) {
             Arc::new(FixedClock(
                 SystemTime::now() + Duration::from_secs(2 * 3600),
             )),
+            &StorageSettings::default(),
         ),
     )
     .await;
@@ -1959,7 +1965,7 @@ async fn file_lists_page_and_count_only_visible_files() {
             id: covered.id.parse().unwrap(),
         };
         erase_scope(store, scope).await;
-        let options = PageOptions::new(Some(1), None).unwrap();
+        let options = PageOptions::new(Some(1), None, PageSizes::default()).unwrap();
         let task_page = list_task_files(
             &fixture.state,
             &fixture.person,
@@ -2110,7 +2116,7 @@ async fn assert_space_file_record(
             &fixture.state,
             &fixture.person,
             SPACE,
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             SpaceFileFilters {
                 name: Some("T-1/report\0.txt".to_owned()),
                 ..SpaceFileFilters::default()
@@ -2130,7 +2136,7 @@ async fn assert_space_file_record(
         &fixture.state,
         &fixture.person,
         SPACE,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         SpaceFileFilters::default(),
     )
     .await?;
@@ -2150,7 +2156,7 @@ async fn assert_space_file_record(
         &state,
         &fixture.person,
         &other.slug,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         SpaceFileFilters::default(),
     )
     .await
@@ -2188,7 +2194,7 @@ async fn assert_file_read_policy(
                     &state,
                     &fixture.person,
                     SPACE,
-                    PageOptions::new(None, None)?,
+                    PageOptions::new(None, None, PageSizes::default())?,
                     SpaceFileFilters::default(),
                 )
                 .await
@@ -2663,7 +2669,7 @@ async fn assert_link_core_reads(
         state,
         &fixture.person,
         SPACE,
-        PageOptions::new(None, None).unwrap(),
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
         SpaceFileFilters::default(),
     )
     .await
@@ -2677,7 +2683,7 @@ async fn assert_link_core_reads(
         &fixture.person,
         SPACE,
         task.task_id.expose(),
-        PageOptions::new(None, None).unwrap(),
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
     )
     .await
     .unwrap();
@@ -3671,6 +3677,7 @@ async fn run_purges(
             store_registry(port, log),
             Root::new("lorebay").unwrap(),
             clock,
+            &StorageSettings::default(),
         ),
     )
     .await

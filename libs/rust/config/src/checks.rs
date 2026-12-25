@@ -140,6 +140,20 @@ impl Group<'_> {
         self.number(key, written, default, allowed)
     }
 
+    /// Refuses `number` not above `limit`, naming both; does nothing if either already failed.
+    pub fn more_than<T: PartialOrd>(&mut self, number: &Checked<T>, limit: &Checked<T>) {
+        if number.value <= limit.value {
+            self.refuse_number(number, format!("more than {}", limit.text), &[limit]);
+        }
+    }
+
+    /// Refuses `number` not below `limit`, naming both; does nothing if either already failed.
+    pub fn less_than<T: PartialOrd>(&mut self, number: &Checked<T>, limit: &Checked<T>) {
+        if number.value >= limit.value {
+            self.refuse_number(number, format!("less than {}", limit.text), &[limit]);
+        }
+    }
+
     /// Refuses `number` above `limit`, naming both; does nothing if either already failed.
     pub fn at_most<T: PartialOrd>(&mut self, number: &Checked<T>, limit: &Checked<T>) {
         if number.value > limit.value {

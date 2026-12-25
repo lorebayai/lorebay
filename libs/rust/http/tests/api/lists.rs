@@ -1,9 +1,9 @@
-use axum::Router;
 use axum::extract::FromRequestParts;
+use axum::{Extension, Router};
 use chrono::{DateTime, Utc};
 use http::StatusCode;
 use http::header::CONTENT_TYPE;
-use lorebay_http::{ApiTime, PageQuery};
+use lorebay_http::{ApiTime, HttpLimits, PageQuery, PageSizes};
 use serde_json::{Value, json};
 
 use crate::helpers::{call, example_router, list_request, request};
@@ -180,6 +180,23 @@ fn list_time_refuses_unrepresentable_years() {
         serde_json::to_value(time).is_err(),
         "RFC 3339 timestamps have four-digit years"
     );
+}
+
+#[tokio::test]
+async fn list_takes_limit_up_to_largest_page_server_sets() {
+    let pages = PageSizes::builder().largest(300_u16).build();
+    let limits = HttpLimits::builder().pages(pages).build();
+    let router = example_router().layer(Extension(limits));
+
+    let (status, ..) = call(router.clone(), list_request("/v1/items?limit=300", "a")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let error = json!({
+        "field": "limit",
+        "code": "out_of_range",
+        "detail": "Send a limit from 1 to 300."
+    });
+    assert_invalid(router, "/v1/items?limit=301", "a", error).await;
 }
 
 async fn assert_invalid(router: Router, path: &str, caller: &'static str, error: Value) {

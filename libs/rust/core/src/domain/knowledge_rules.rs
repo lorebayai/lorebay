@@ -72,7 +72,7 @@ pub async fn list_knowledge_rules(
     space: &str,
     options: PageOptions,
 ) -> Result<KnowledgeRulesPage, KnowledgeError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     state
         .run_read(
             caller,

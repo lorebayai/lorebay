@@ -463,7 +463,7 @@ impl From<SpaceError> for ApiProblem {
             SpaceError::Tenant(error) => error.into(),
             SpaceError::Input(error) => error.into(),
             SpaceError::InvalidCursor => invalid_cursor().into(),
-            SpaceError::InvalidPageSize(_) => invalid_limit().into(),
+            SpaceError::InvalidPageSize(error) => invalid_limit(error.largest).into(),
             SpaceError::SlugTaken { ref suggestion, .. } => {
                 #[expect(
                     clippy::disallowed_methods,
@@ -504,7 +504,7 @@ impl From<SpaceMemberError> for ApiProblem {
                 code,
                 detail,
             } => Self::invalid(field, code, detail),
-            SpaceMemberError::InvalidPageSize(_) => invalid_limit().into(),
+            SpaceMemberError::InvalidPageSize(error) => invalid_limit(error.largest).into(),
             SpaceMemberError::JoinPreview { space_name } => {
                 let mut problem = validation_failed(vec![
                     InvalidField::builder()
@@ -632,7 +632,7 @@ impl From<TaskError> for ApiProblem {
             }
             TaskError::Filter(error) => error.into(),
             TaskError::InvalidCursor => invalid_cursor().into(),
-            TaskError::InvalidPageSize(_) => invalid_limit().into(),
+            TaskError::InvalidPageSize(error) => invalid_limit(error.largest).into(),
             TaskError::NoChanges(error) => error.into(),
             TaskError::Text { field, error } => text_problem(field, error),
             TaskError::Validation {
@@ -663,7 +663,7 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::Input(error) => error.into(),
             KnowledgeError::InvalidCursor => invalid_cursor().into(),
             KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", error.message()),
-            KnowledgeError::InvalidPageSize(_) => invalid_limit().into(),
+            KnowledgeError::InvalidPageSize(error) => invalid_limit(error.largest).into(),
             KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.message()),
             KnowledgeError::NotFound | KnowledgeError::VersionNotFound => Self::not_found(),
             KnowledgeError::RulesLimitReached { .. } => {
@@ -696,7 +696,7 @@ impl From<PersonRequestError> for ApiProblem {
             PersonRequestError::Space(error) => error.into(),
             PersonRequestError::Member(error) => error.into(),
             PersonRequestError::InvalidCursor => invalid_cursor().into(),
-            PersonRequestError::InvalidPageSize(_) => invalid_limit().into(),
+            PersonRequestError::InvalidPageSize(error) => invalid_limit(error.largest).into(),
             error @ (PersonRequestError::TooManyCharacters { .. }
             | PersonRequestError::Validation { .. }
             | PersonRequestError::AmbiguousKey

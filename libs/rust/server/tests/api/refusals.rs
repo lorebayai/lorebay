@@ -988,8 +988,14 @@ async fn load_refuses_wrong_capacity_numbers() {
             "identity": {"hash_key": TEST_HASH_KEY},
             "capacity": {
                 "database_connections": 2,
-                "advanced": {"database": {"write_time": "30s"}, "ipv6_group": 128},
+                "advanced": {
+                    "database": {"write_time": "30s"},
+                    "ipv6_group": 128,
+                    "pages": {"largest": 50},
+                    "job_step_time": "2s",
+                },
             },
+            "core": {"exports_at_once": 2},
             "telemetry": {"export_interval_ms": 1000},
         })
         .to_string(),
@@ -1004,10 +1010,25 @@ async fn load_refuses_wrong_capacity_numbers() {
         "capacity.database_connections is 2. Allowed: 1 on SQLite.",
         "capacity.advanced.database.write_time is \"30s\". Allowed: 100ms to 5s.",
         "capacity.advanced.ipv6_group is 128. Allowed: 48 to 64.",
+        "capacity.advanced.pages.largest is 50. Allowed: 100 to 500.",
+        "capacity.advanced.job_step_time is \"2s\". Allowed: more than 5s, because capacity.advanced.storage_timeout is 5s.",
+        "core.exports_at_once isn't a setting.",
         "telemetry.export_interval_ms isn't a setting.",
     ] {
         assert!(message.contains(line), "{message}");
     }
+    let short_shutdown = fixture.directory.path().join("shutdown.json");
+    let settings = json!({
+        "database_url": format!("sqlite://{}", database.display()),
+        "identity": {"hash_key": TEST_HASH_KEY},
+        "capacity": {"advanced": {"shutdown": {"time": "1s"}}},
+    });
+    fs::write(&short_shutdown, settings.to_string()).unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(short_shutdown))
+        .build();
+    ServerConfig::load(&sources).unwrap();
     fixture.close().await;
 }
 

@@ -46,6 +46,7 @@ use lorebay_notifications::{
     RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys, core_types, inbox_routes, routes,
     settings_routes,
 };
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     Config as StorageConfig, ErasureRegistry, KeyProvider, LocalKeyFile, Scope, ScopeKind,
     default_blob_store,
@@ -922,7 +923,7 @@ async fn auth_parts(
         Vec::new(),
     )?);
     let storage = StorageConfig::builder().path(path.join("blobs")).build();
-    parts.insert(default_blob_store(&storage).await?);
+    parts.insert(default_blob_store(&storage, StorageSettings::default().storage_timeout).await?);
     parts.insert(clock);
     parts.insert(Arc::new(LocalKeyFile::new(Some(path.join("keys")))) as Arc<dyn KeyProvider>);
     parts.insert(bases.clone());

@@ -29,8 +29,7 @@ use crate::entity::{
 };
 use crate::{
     BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
-    JOURNAL_ENTRY_MAX_BYTES, JOURNAL_TIMEOUT, JournalEntry, PurgeClass, Scope, ScopeKind,
-    StorageError,
+    JOURNAL_ENTRY_MAX_BYTES, JournalEntry, PurgeClass, Scope, ScopeKind, StorageError,
 };
 
 const JOURNAL_BATCH: u64 = 100;
@@ -93,9 +92,11 @@ impl TombstoneForm {
 /// Journals unjournaled entries oldest first for the record and its tombstone owners.
 /// An empty `tombstone_ids` list journals only the record's own `entry_id`.
 /// Confirms all in one write; without `erasure_journal` it does nothing. Errors propagate.
+/// Each append gets `storage_timeout`.
 pub async fn journal_entry(
     database: &Database,
     store: &dyn BlobStore,
+    storage_timeout: Duration,
     record: &ErasureRecord,
 ) -> Result<(), StorageError> {
     if !store.capabilities().erasure_journal {
@@ -107,7 +108,7 @@ pub async fn journal_entry(
     }
     let forms = entry_forms(database.connection(), &batch).await?;
     for (_, form) in &forms {
-        append(store, form).await?;
+        append(store, form, storage_timeout).await?;
     }
     let ids: Vec<_> = batch.iter().map(|entry| entry.id).collect();
     database
@@ -339,7 +340,7 @@ pub(super) async fn entry_forms<C: ConnectionTrait>(
 
 pub(super) async fn journal_pending(
     context: &JobContext,
-    store: &dyn BlobStore,
+    (store, storage_timeout): (&dyn BlobStore, Duration),
     clock: &dyn Clock,
     after: &mut Option<(DateTimeWithTimeZone, Uuid)>,
 ) -> Result<(), StorageError> {
@@ -363,7 +364,7 @@ pub(super) async fn journal_pending(
         if context.is_stopping() {
             break;
         }
-        if let Err(error) = context.step(append(store, &form)).await {
+        if let Err(error) = context.step(append(store, &form, storage_timeout)).await {
             let age = clock.now().duration_since(entry.created_at.into());
             let age_seconds = age.unwrap_or_default().as_secs();
             tracing::error!(
@@ -457,9 +458,13 @@ pub(super) async fn move_mark(database: &Database, journal: bool) -> Result<(), 
         .map_err(StorageError::from)
 }
 
-async fn append(store: &dyn BlobStore, entry: &JournalEntry) -> Result<(), StorageError> {
+async fn append(
+    store: &dyn BlobStore,
+    entry: &JournalEntry,
+    storage_timeout: Duration,
+) -> Result<(), StorageError> {
     timeout(
-        JOURNAL_TIMEOUT,
+        storage_timeout,
         store.append_journal(&entry.name, entry.bytes.clone()),
     )
     .await

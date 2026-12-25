@@ -24,6 +24,7 @@ use lorebay_core::{
     read_task_by_id, read_task_outline, read_task_results, remove_person, resolve_space,
     return_task, review_task, start_agent_file_store, verify_task,
 };
+use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::sync::{Barrier, mpsc};
@@ -877,14 +878,14 @@ async fn assert_namespace_task_batches(fixture: &helpers::Fixture) -> anyhow::Re
             )
             .await?;
     }
-    let first = list_namespace_tasks(state, person, PageOptions::new(Some(1), None)?).await?;
+    let sized = |size, cursor| PageOptions::new(Some(size), cursor, PageSizes::default());
+    let first = list_namespace_tasks(state, person, sized(1, None)?).await?;
     assert_eq!(first.items[0].summary.task_id.expose(), &newest);
     let mut actual = BTreeSet::from([newest]);
     let mut previous = first.items[0].summary.last_activity_at;
     let mut cursor = first.next_cursor;
     while let Some(next) = cursor {
-        let page =
-            list_namespace_tasks(state, person, PageOptions::new(Some(100), Some(next))?).await?;
+        let page = list_namespace_tasks(state, person, sized(100, Some(next))?).await?;
         for item in page.items {
             assert!(item.summary.last_activity_at <= previous);
             previous = item.summary.last_activity_at;
@@ -2682,7 +2683,7 @@ async fn finish_many_short_verified_items(fixture: &helpers::Fixture) {
         &fixture.person,
         SPACE,
         &task.key,
-        PageOptions::new(None, None).unwrap(),
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
     )
     .await
     .unwrap();

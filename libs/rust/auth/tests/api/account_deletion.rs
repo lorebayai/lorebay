@@ -1,4 +1,6 @@
 use lorebay_core::StorageOrigin;
+use lorebay_http::PageSizes;
+use lorebay_storage::Settings as StorageSettings;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::slice::from_ref;
@@ -33,7 +35,7 @@ use lorebay_http::{
     TargetNamespace,
 };
 use lorebay_jobs::{JobRunner, RunningJobs};
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::ProblemMembers;
 use lorebay_storage::{
     ErasureCause, KeyProvider, PurgeClass, Root, Scope, ScopeKeys, ScopeKind, covering_tombstones,
@@ -1050,6 +1052,7 @@ async fn assert_account_marks_purged(
         registry,
         lorebay_storage::Root::new("lorebay")?,
         harness.clock.clone(),
+        &StorageSettings::default(),
     );
     let runner =
         lorebay_jobs::JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?;
@@ -1308,7 +1311,12 @@ fn file_parts(harness: &AuthHarness, state: &AuthState, mut parts: Parts) -> Res
     let provider = parts
         .get::<Arc<dyn KeyProvider>>()
         .context("key provider")?;
-    let keys = ScopeKeys::new(state.database.clone(), provider, harness.clock.clone());
+    let keys = ScopeKeys::new(
+        state.database.clone(),
+        provider,
+        harness.clock.clone(),
+        &StorageSettings::default(),
+    );
     let blobs = harness.blobs.clone();
     parts.insert(FileStreams::new(blobs, keys, Root::new("lorebay")?));
     Ok(Arc::new(parts))
@@ -1874,7 +1882,7 @@ async fn assert_s1_tombstones_and_privacy(harness: &AuthHarness, setup: &S1Setup
         .count_account_rows(setup.alice, setup.session_id, setup.org_c, ids)
         .await?;
     assert_eq!(org_rows, 0, "org departure notice must be purged");
-    let page = PageOptions::new(None, None)?;
+    let page = PageOptions::new(None, None, PageSizes::default())?;
     let err = lorebay_core::list_spaces(&auth_b.library, &bob_agent, page, None)
         .await
         .err()
@@ -2809,7 +2817,7 @@ async fn assert_alice_removed_state(
         &state.library,
         bob_caller,
         "shared",
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         lorebay_core::SpaceMemberFilters::default(),
     )
     .await?;
@@ -2877,7 +2885,8 @@ async fn refusal_members_reach_preview_and_route_problem() -> Result<()> {
         let (harness, org_a, state, _, alice, ..) = setup_removal_interleaving(db).await?;
         let person = person_id_in(&harness, org_a, "alice").await?.to_string();
         let mut port = PeopleEntitlements::new(Some(RefusalKind::Conflict));
-        port.line = message!(lorebay_http, "validation-failed-limit");
+        let largest = MessageValue::Count(100);
+        port.line = message!(lorebay_http, "validation-failed-limit", largest = largest);
         let refusal = port.refusal.as_mut().context("configured refusal")?;
         refusal.sentence = port.line.clone();
         refusal.members = ProblemMembers::try_from(Map::from_iter([

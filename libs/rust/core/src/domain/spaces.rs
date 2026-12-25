@@ -1010,7 +1010,7 @@ pub(super) async fn read_agent_session_start_spaces_in(
     caller: &Caller,
     options: PageOptions,
 ) -> Result<Page<Space>, SpaceError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let call = CallContext {
         caller,
         operation: SESSION_START_OPERATION.into(),
@@ -1049,7 +1049,7 @@ async fn space_page(
     q: Option<&TaskKeyword>,
     (view, operation): (SpaceView, &'static str),
 ) -> Result<Page<Space>, SpaceError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let hash = space_cursor_scope(caller, q, view, None)?;
     let binding = cursor_binding(format!("spaces:{hash}"), CURSOR_VERSION, caller);
     let position = space_position(&binding, &options)?;

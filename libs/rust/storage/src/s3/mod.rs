@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::time::Duration;
 
 use aws_sdk_s3::Client;
 use bytes::Bytes;
@@ -38,6 +39,7 @@ pub struct S3BlobStore {
     client: Client,
     bucket: Result<String, &'static str>,
     journal_bucket: Option<String>,
+    journal_timeout: Duration,
 }
 
 impl S3BlobStore {
@@ -45,8 +47,11 @@ impl S3BlobStore {
     /// addressing. Checks the journal bucket's compliance retention (at least 42 days).
     /// `ObjectLockConfigurationNotFoundError` disables the journal; other failed lock checks error.
     /// With no bucket or half a static key it logs an error for each unset key, and every call
-    /// answers `NotConfigured`.
-    pub async fn connect(config: &S3Config) -> Result<Self, StorageError> {
+    /// answers `NotConfigured`. The lock check and each journal read get `journal_timeout`.
+    pub async fn connect(
+        config: &S3Config,
+        journal_timeout: Duration,
+    ) -> Result<Self, StorageError> {
         let client = client::connect(config).await;
         let no_bucket = config.bucket.is_none().then_some(BUCKET_KEY);
         let no_key_half = client::unset_key_half(config);
@@ -60,7 +65,7 @@ impl S3BlobStore {
             (Some(bucket), None) => Ok(bucket.clone()),
         };
         let journal_bucket = if bucket.is_ok() {
-            journal::check_lock(&client, config.journal_bucket.as_deref()).await?
+            journal::check_lock(&client, config.journal_bucket.as_deref(), journal_timeout).await?
         } else {
             None
         };
@@ -68,6 +73,7 @@ impl S3BlobStore {
             client,
             bucket,
             journal_bucket,
+            journal_timeout,
         })
     }
 
@@ -75,6 +81,14 @@ impl S3BlobStore {
         self.bucket
             .as_deref()
             .map_err(|&key| StorageError::NotConfigured(key))
+    }
+
+    fn journal(&self) -> Result<journal::Journal<'_>, StorageError> {
+        Ok(journal::Journal {
+            client: &self.client,
+            bucket: self.journal_bucket()?,
+            timeout: self.journal_timeout,
+        })
     }
 
     fn journal_bucket(&self) -> Result<&str, StorageError> {
@@ -111,8 +125,7 @@ impl BlobStore for S3BlobStore {
         after: &'a str,
         cursor: Option<&'a str>,
     ) -> BoxFuture<'a, Result<JournalPage, StorageError>> {
-        async move { journal::list(&self.client, self.journal_bucket()?, after, cursor).await }
-            .boxed()
+        async move { journal::list(&self.journal()?, after, cursor).await }.boxed()
     }
 
     fn complete<'a>(

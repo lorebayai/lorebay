@@ -22,6 +22,7 @@ use lorebay_core::{
     FILE_BYTES_FREED, applied_position, change_index_consumer, file_purge_functions, log_jobs,
     parked_events, previews_consumer, register_positions,
 };
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     ErasureCause, ErasureRecord, ErasureRegistry, PurgeClass, PurgeFunction, PurgeRequest, Root,
     Scope, ScopeKind, reapply_journal,
@@ -779,6 +780,7 @@ async fn purge_space_and_tenant(
         space_purge_registry(port, EventLog::new(Vec::new(), EventWake::default())),
         Root::new("lorebay").unwrap(),
         clock,
+        &StorageSettings::default(),
     );
     let runner = run_jobs(store, &f.state, jobs).await;
     wait_for_purges(f, true).await;

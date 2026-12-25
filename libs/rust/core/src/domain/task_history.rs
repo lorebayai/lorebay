@@ -1,4 +1,4 @@
-use lorebay_http::DEFAULT_PAGE_LIMIT;
+use lorebay_http::PageSizes;
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use serde_json::Value;
@@ -30,7 +30,7 @@ pub enum PageArgument {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(default = None, setter(into)))]
 pub struct HistoryPageInput {
-    /// 1 to 100; 25 when absent.
+    /// 25 when absent and at most 100, unless the server sets other page sizes.
     pub limit: Option<PageArgument>,
     pub cursor: Option<PageArgument>,
 }
@@ -58,13 +58,16 @@ pub struct AgentCheckpointPreview {
 }
 
 impl HistoryPageInput {
-    fn limit(&self) -> Result<u64, PageSizeError> {
+    fn limit(&self, pages: PageSizes) -> Result<u64, PageSizeError> {
         let limit = match &self.limit {
-            None => Some(u64::from(DEFAULT_PAGE_LIMIT)),
+            None => Some(u64::from(pages.list)),
             Some(PageArgument::Json(value)) => value.as_u64(),
             Some(PageArgument::Text(text)) => text.parse().ok(),
         };
-        PageOptions::new(Some(limit.ok_or(PageSizeError)?), None).map(|page| page.page_size)
+        let limit = limit.ok_or(PageSizeError {
+            largest: pages.largest,
+        })?;
+        PageOptions::new(Some(limit), None, pages).map(|page| page.page_size)
     }
 
     fn cursor(&self) -> Result<Option<&str>, TaskError> {
@@ -91,7 +94,8 @@ pub async fn read_task_history(
                 None => readable_task(handle, caller, target.task_id).await?,
             };
             let tx = handle.transaction();
-            let mut history = history_page(tx, caller, &task, &page).await?;
+            let pages = state.settings().core.pages;
+            let mut history = history_page(tx, caller, &task, (&page, pages)).await?;
             let slots = history.items.iter_mut().map(checkpoint_slot).collect();
             add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
             Ok(history)
@@ -107,14 +111,15 @@ async fn history_page(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     task: &space_task::Model,
-    page: &HistoryPageInput,
+    (page, pages): (&HistoryPageInput, PageSizes),
 ) -> Result<TaskHistory, TaskError> {
     let options = PageOptions::builder()
-        .page_size(page.limit()?)
+        .page_size(page.limit(pages)?)
         .cursor(page.cursor()?.map(str::to_owned))
         .build();
     let count = u64::try_from(task.checkpoint_count).map_err(anyhow::Error::from)?;
-    let mut page = checkpoint_page(transaction, caller, task, options).await?;
+    let request = (options, pages.largest);
+    let mut page = checkpoint_page(transaction, caller, task, request).await?;
     let refs: Vec<&Checkpoint> = page.items.iter().collect();
     let mut snapshots = checkpoint_results(transaction, caller, task, &refs, None).await?;
     for item in &mut page.items {

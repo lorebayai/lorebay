@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::comments::PersonRef;
 use crate::entity::space_knowledge;
 use crate::repository::PinRepository;
-use crate::{CallerError, SpaceAccessError, messages};
+use crate::{CallerError, PageSizeError, SpaceAccessError, messages};
 
 pub use purge::pin_purge_functions;
 pub(super) use purge::purge_file_version_pins;
@@ -102,7 +102,7 @@ pub enum PinError {
     #[error("{}", self.message().english())]
     InvalidCursor,
     #[error("{}", self.message().english())]
-    InvalidLimit,
+    InvalidLimit(PageSizeError),
     #[error("{}", self.message().english())]
     InvalidTarget(Message),
     #[error("{}", self.message().english())]
@@ -126,7 +126,14 @@ impl PinError {
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::InvalidCursor => message!(messages, "core-validation-failed-cursor"),
-            Self::InvalidLimit => message!(messages, "core-validation-failed-pin-limit"),
+            Self::InvalidLimit(error) => {
+                let largest = Value::Count(error.largest.into());
+                message!(
+                    messages,
+                    "core-validation-failed-pin-limit",
+                    largest = largest
+                )
+            }
             Self::InvalidTarget(detail) => detail.clone(),
             Self::InvalidVersion => message!(messages, "core-validation-failed-pin-version"),
             Self::NotFound => message!(messages, "core-not-found-generic-record"),

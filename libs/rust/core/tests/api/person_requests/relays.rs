@@ -12,6 +12,7 @@ use lorebay_core::{
     read_events, read_not_me_states, read_person_request, reject_person_request,
     submit_person_request, submit_person_requests, withdraw_person_request,
 };
+use lorebay_http::PageSizes;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -1165,7 +1166,7 @@ async fn take_back_restored_entry_after_later_edit(fixture: &Fixture) {
 
 /// Whether the space's one open review counts as viewed.
 async fn listed_as_viewed(state: &LibraryState, caller: &Caller) -> bool {
-    let page = PageOptions::new(None, None).unwrap();
+    let page = PageOptions::new(None, None, PageSizes::default()).unwrap();
     let filters = KnowledgeProposalFilters::default();
     let listed = list_knowledge_proposals(state, caller, SPACE, page, filters)
         .await

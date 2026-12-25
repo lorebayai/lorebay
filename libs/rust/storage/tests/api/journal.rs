@@ -8,6 +8,7 @@ use anyhow::bail;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use lorebay_database::Database;
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
     JOURNAL_ENTRY_MAX_BYTES, JournalEntry, PurgeClass, S3BlobStore, S3Config, Scope, ScopeKeys,
@@ -146,6 +147,7 @@ async fn journal_reapply_restores_a_lost_erasure() {
         fixture.db.runtime.clone(),
         fixture.db.provider(),
         fixture.clock.clone(),
+        &StorageSettings::default(),
     );
     let version = scopes[3];
     let wrapped = wrapped_version_key(&fixture, &keys, &scopes).await;
@@ -353,7 +355,7 @@ async fn journal_connect_refuses_failed_lock_check() {
             .mount(&server)
             .await;
         let capture = LogCapture::new();
-        let result = S3BlobStore::connect(&config)
+        let result = S3BlobStore::connect(&config, StorageSettings::default().storage_timeout)
             .with_subscriber(capture.dispatch.clone())
             .await;
         if code != "ObjectLockConfigurationNotFoundError" {
@@ -387,7 +389,9 @@ async fn accepted_journal_store(server: &MockServer) -> S3BlobStore {
         .mount(server)
         .await;
     let config = fake_journal_config(server);
-    S3BlobStore::connect(&config).await.unwrap()
+    S3BlobStore::connect(&config, StorageSettings::default().storage_timeout)
+        .await
+        .unwrap()
 }
 
 fn fake_journal_config(server: &MockServer) -> S3Config {
@@ -856,7 +860,13 @@ async fn journal_entry(
     record: &ErasureRecord,
 ) -> Result<(), StorageError> {
     let started = Instant::now();
-    let result = lorebay_storage::journal_entry(database, store, record).await;
+    let result = lorebay_storage::journal_entry(
+        database,
+        store,
+        StorageSettings::default().storage_timeout,
+        record,
+    )
+    .await;
     eprintln!(
         "journal write {}: elapsed {:?}; result {result:?}",
         record.entry_id,
@@ -880,7 +890,9 @@ async fn journal_service() -> TestObjectStore {
 async fn reapply_journal_refuses_timed_out_reads() {
     let fixture = Fixture::new(ScopeKind::Version, None).await;
     let (config, stalled, server) = stalled_journal(JournalStall::Listing).await;
-    let store = S3BlobStore::connect(&config).await.unwrap();
+    let store = S3BlobStore::connect(&config, StorageSettings::default().storage_timeout)
+        .await
+        .unwrap();
     let mut replay = Box::pin(reapply_journal(
         &fixture.db.runtime,
         &store,
@@ -946,7 +958,8 @@ async fn stalled_journal(step: JournalStall) -> (S3Config, Arc<Notify>, JoinHand
 async fn assert_lock_check_timeout() -> anyhow::Result<()> {
     let (config, stalled, server) = stalled_journal(JournalStall::Lock).await;
     let capture = LogCapture::new();
-    let connecting = S3BlobStore::connect(&config).with_subscriber(capture.dispatch.clone());
+    let connecting = S3BlobStore::connect(&config, StorageSettings::default().storage_timeout)
+        .with_subscriber(capture.dispatch.clone());
     tokio::pin!(connecting);
     tokio::select! {
         _ = stalled.notified() => {},

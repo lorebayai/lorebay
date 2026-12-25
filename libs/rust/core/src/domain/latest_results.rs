@@ -63,7 +63,7 @@ pub async fn list_latest_results(
     options: PageOptions,
 ) -> Result<Page<LatestResult>, AgentFileError> {
     caller.person()?;
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     state
         .run_read(caller, "list_files", CallTarget::None, async |handle| {
             let (space, spaces) =

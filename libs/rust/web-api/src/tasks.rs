@@ -55,8 +55,6 @@ use crate::spaces::{AgentIdentityResponse, SpacePath};
 use crate::task_outline::{OutlineOrderParam, TaskOutlineResponse};
 use crate::times::{api_time, optional_time};
 
-const DEFAULT_TASK_PAGE_LIMIT: u8 = 20;
-
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct NamespaceTaskSummaryResponse {
@@ -2460,7 +2458,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     get,
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks",
     operation_id = "list_tasks",
-    description = "Lists tasks in groups. The limit defaults to 20 per group.",
+    description = "Lists tasks in groups. The limit defaults to 20 per group, unless the server sets another.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
@@ -2489,8 +2487,9 @@ pub(crate) async fn list<S: WebApiState>(
     query: ListTasksQuery,
     page: PageQuery,
 ) -> Result<Json<TaskGroupsResponse>, ApiProblem> {
+    let tool = state.library().settings().core.pages.tool;
     let options = PageOptions::builder()
-        .page_size(u64::from(page.limit_or(DEFAULT_TASK_PAGE_LIMIT)))
+        .page_size(u64::from(page.limit_or(tool)))
         .cursor(page.cursor().map(str::to_owned))
         .build();
     let page = list_task_groups(

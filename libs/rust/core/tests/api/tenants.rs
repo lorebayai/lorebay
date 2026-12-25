@@ -1,4 +1,5 @@
 use lorebay_core::StorageOrigin;
+use lorebay_http::PageSizes;
 mod agent_controls;
 mod agent_removal_reruns;
 mod space_role_caps;
@@ -1587,7 +1588,7 @@ async fn assert_default_directory_people(
     for sort in [PeopleSort::Name, PeopleSort::Role] {
         let mut opts = PeopleListOptions::builder()
             .sort(sort)
-            .page(PageOptions::new(Some(1), None)?)
+            .page(PageOptions::new(Some(1), None, PageSizes::default())?)
             .build();
         let first_page = list_directory_people(state, observer, opts.clone()).await?;
         assert_eq!(first_page.total, 2);
@@ -1631,7 +1632,11 @@ async fn assert_people_prepare_precedence(
         ..observer.clone()
     };
     let bad_cursor = PeopleListOptions::builder()
-        .page(PageOptions::new(Some(1), Some("invalid".into()))?)
+        .page(PageOptions::new(
+            Some(1),
+            Some("invalid".into()),
+            PageSizes::default(),
+        )?)
         .build();
     assert!(matches!(
         list_directory_people(state, &no_space_agent, bad_cursor.clone()).await,
@@ -3083,7 +3088,7 @@ async fn check_archived_listing(fixture: &Fixture) -> anyhow::Result<()> {
     let (state, caller) = (&fixture.state, &fixture.person);
     let second = create_space_as_owner(state, caller, NewSpace::new("Other".into(), None)?).await?;
     archive_space(state, caller, &second.id, true).await?;
-    let options = PageOptions::new(Some(1), None)?;
+    let options = PageOptions::new(Some(1), None, PageSizes::default())?;
     assert!(
         list_spaces(state, caller, options.clone(), None)
             .await?
@@ -3091,7 +3096,7 @@ async fn check_archived_listing(fixture: &Fixture) -> anyhow::Result<()> {
             .is_empty()
     );
     let first = list_spaces_in(state, caller, options, None, SpaceView::Archived).await?;
-    let after = PageOptions::new(Some(1), first.next_cursor)?;
+    let after = PageOptions::new(Some(1), first.next_cursor, PageSizes::default())?;
     let next = list_spaces_in(state, caller, after.clone(), None, SpaceView::Archived).await?;
     assert_eq!(next.items.len(), 1);
     let (lorebay_core::ListedSpace::Member(first), lorebay_core::ListedSpace::Member(next)) =
@@ -4453,7 +4458,7 @@ async fn people_found(
         let options = PeopleListOptions::builder()
             .sort(sort)
             .find(find.map(str::to_owned))
-            .page(PageOptions::new(Some(2), cursor)?)
+            .page(PageOptions::new(Some(2), cursor, PageSizes::default())?)
             .build();
         let listed = list_directory_people(&fixture.state, &fixture.person, options).await?;
         names.extend(listed.items.into_iter().map(|item| item.person.name));
@@ -4498,7 +4503,7 @@ async fn members_found(fixture: &Fixture, q: Option<&str>) -> anyhow::Result<Vec
     let mut names = Vec::new();
     let mut cursor = None;
     loop {
-        let options = PageOptions::new(Some(1), cursor)?;
+        let options = PageOptions::new(Some(1), cursor, PageSizes::default())?;
         let listed = lorebay_core::list_space_members(
             &fixture.state,
             &fixture.person,
@@ -4566,7 +4571,7 @@ async fn spaces_found(
     let mut names = Vec::new();
     let mut cursor = None;
     loop {
-        let options = PageOptions::new(Some(2), cursor)?;
+        let options = PageOptions::new(Some(2), cursor, PageSizes::default())?;
         let listed = list_spaces(&fixture.state, caller, options, q.as_ref()).await?;
         names.extend(listed.items.into_iter().map(|item| match item {
             lorebay_core::ListedSpace::Found(space) => space.name,

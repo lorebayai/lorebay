@@ -7,6 +7,7 @@ use lorebay_core::{
     finish_task, get_goal, plan_task, read_person_request, read_task, read_task_results,
     review_task, set_goal,
 };
+use lorebay_http::PageSizes;
 
 use super::findings::{Team, pass_fail, start, team};
 use super::pursuit::{assert_refused, at, drop_key, pursue, release};
@@ -528,7 +529,7 @@ async fn assert_used_task_views(t: &Team, plain_key: &str, req_key: &str, req_re
         &t.sam,
         SPACE,
         req_key,
-        PageOptions::new(None, None).unwrap(),
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
     )
     .await
     .unwrap();

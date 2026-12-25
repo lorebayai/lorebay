@@ -61,7 +61,7 @@ pub async fn list_knowledge(
     options: PageOptions,
     filters: KnowledgeFilters,
 ) -> Result<Page<KnowledgeListItem>, KnowledgeError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let scope = serde_json::to_string(&(
         space,
         &filters.prefix,

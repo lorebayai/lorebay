@@ -139,7 +139,7 @@ pub async fn read_task_outline(
                 if !can_read_live_task(state, handle, caller, &task).await? {
                     return Err(TaskError::NotFound);
                 }
-                let query = cursor::Query::parse(&input)?;
+                let query = cursor::Query::parse(&input, state.settings().core.pages)?;
                 OutlineRead {
                     handle,
                     state,

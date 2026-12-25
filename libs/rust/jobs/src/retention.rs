@@ -1,7 +1,7 @@
 use std::fmt::{self, Debug, Formatter};
 use std::iter::once;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::{Context, Error, Result};
 use chrono::{DateTime, Utc};
@@ -19,8 +19,6 @@ use crate::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 
 /// Lease shared by runners that apply the retention rules.
 pub const RETENTION_LEASE: LeaseKey = LeaseKey::new(1);
-/// Time between retention sweeps.
-pub const RETENTION_INTERVAL: Duration = Duration::from_secs(3_600);
 /// Maximum number of rows claimed in one retention transaction.
 pub const RETENTION_BATCH: u64 = 1_000;
 
@@ -82,7 +80,7 @@ impl Job for RetentionJob {
         let tick_context = context.clone();
         let rules: Arc<[(RetentionRule, Cutoff)]> = Arc::from(self.rules.as_slice());
         let clock = self.clock.clone();
-        Box::pin(every(context, RETENTION_INTERVAL, async move || {
+        Box::pin(every(context, context.clean_up_every(), async move || {
             let tick_context = tick_context.clone();
             let rules = rules.clone();
             let clock = clock.clone();
@@ -100,8 +98,6 @@ pub fn batch_error(error: WriteError<DbErr>) -> Error {
 }
 
 const SQLITE_ROWID_ALIASES: [&str; 3] = ["rowid", "_rowid_", "oid"];
-/// A shrunken SQLite batch doubles once its work takes less than the write time divided by this.
-const BATCH_GROWTH_DIVISOR: u32 = 4;
 
 async fn sweep(
     context: &JobContext,
@@ -367,7 +363,7 @@ async fn delete_batches(
         });
         match (context.step(batch).await, retry) {
             (Ok(deleted), _) if deleted < limit => break,
-            (Ok(_), _) if work < database.write_time() / BATCH_GROWTH_DIVISOR => {
+            (Ok(_), _) if work < database.write_time() / context.sqlite_regrow() => {
                 limit = Ord::min(limit.saturating_mul(2), RETENTION_BATCH);
             }
             (Ok(_), _) => {}

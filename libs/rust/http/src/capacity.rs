@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use axum::http::Extensions;
 use lorebay_config::{Checked, DURATION_RANGE, DurationText, Group, SizeText};
+use lorebay_types::DEFAULT_RETRY_BUSY;
 use typed_builder::TypedBuilder;
 
 /// The `capacity` keys HTTP reads, as written; `check` builds the numbers.
@@ -21,6 +22,18 @@ pub struct CapacityConfig {
     pub body_idle: Option<DurationText>,
     /// The time to read a whole body, `10s` to `30m`; `2m` by default.
     pub body_time: Option<DurationText>,
+    /// The largest body read for an unknown path, `64KiB` to `64MiB`; `2MiB` by default.
+    pub proxy_body: Option<SizeText>,
+    /// The delay an answer asks for when the server is busy, `1s` to `60s`; `1s` by default.
+    pub retry_busy: Option<DurationText>,
+    /// The rows of a page whose size the caller leaves out, 1 to 100; 25 by default.
+    pub pages_list: Option<i64>,
+    /// The tasks of a page of a task list, 1 to 100; 20 by default.
+    pub pages_tool: Option<i64>,
+    /// The cards of one part of the Feed across all spaces, 1 to 100; 50 by default.
+    pub pages_seen: Option<i64>,
+    /// The largest page a caller may ask for, 100 to 500; 100 by default.
+    pub pages_largest: Option<i64>,
 }
 
 /// The numbers every request is answered under; `apply_problems` gives them to each request.
@@ -40,6 +53,33 @@ pub struct HttpLimits {
     /// The time to read a whole body.
     #[builder(default = DEFAULT_BODY_TIME)]
     pub body_time: Duration,
+    /// The largest body in bytes read for an unknown path.
+    #[builder(default = DEFAULT_PROXY_BODY)]
+    pub proxy_body: usize,
+    /// The delay an answer asks for when the server is busy.
+    #[builder(default = DEFAULT_RETRY_BUSY)]
+    pub retry_busy: Duration,
+    #[builder(default = PageSizes::default())]
+    pub pages: PageSizes,
+}
+
+/// The rows a page of a list holds.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[non_exhaustive]
+pub struct PageSizes {
+    /// A page whose size the caller leaves out.
+    #[builder(default = DEFAULT_PAGE_LIST)]
+    pub list: u16,
+    /// A page of a task list.
+    #[builder(default = DEFAULT_PAGE_TOOL)]
+    pub tool: u16,
+    /// One part of the Feed across all spaces.
+    #[builder(default = DEFAULT_PAGE_SEEN)]
+    pub seen: u16,
+    /// The largest page a caller may ask for.
+    #[builder(default = DEFAULT_PAGE_LARGEST)]
+    pub largest: u16,
 }
 
 /// What `CapacityConfig::check` builds.
@@ -76,7 +116,39 @@ impl CapacityConfig {
             DEFAULT_READINESS_TIMEOUT,
             READINESS_TIMEOUT_RANGE,
         );
-        let mut body = advanced.group("body");
+        let (body_limit, body_idle, body_time) = self.check_body(&mut advanced.group("body"));
+        let proxy_body = advanced.group("proxy").size(
+            "body",
+            self.proxy_body.as_ref(),
+            DEFAULT_PROXY_BODY as u64,
+            BODY_LIMIT_RANGE,
+        );
+        let retry_busy = advanced.group("retry_after").duration(
+            "busy",
+            self.retry_busy.as_ref(),
+            DEFAULT_RETRY_BUSY,
+            RETRY_BUSY_RANGE,
+        );
+        let pages = self.check_pages(&mut advanced.group("pages"));
+        let limits = HttpLimits::builder()
+            .request_timeout(request.value)
+            .body_limit(body_limit)
+            .body_idle(body_idle)
+            .body_time(body_time)
+            .proxy_body(usize::try_from(proxy_body.value).unwrap_or(DEFAULT_PROXY_BODY))
+            .retry_busy(retry_busy.value)
+            .pages(pages)
+            .build();
+        let settings = HttpSettings::builder()
+            .limits(limits)
+            .quick_request_timeout(quick.value)
+            .readiness_timeout(readiness.value)
+            .build();
+        (settings, request)
+    }
+
+    /// The body's largest size, its longest wait and its whole time.
+    fn check_body(&self, body: &mut Group<'_>) -> (usize, Duration, Duration) {
         let limit = body.size(
             "limit",
             self.body_limit.as_ref(),
@@ -96,18 +168,31 @@ impl CapacityConfig {
             DURATION_RANGE,
         );
         body.at_most(&idle, &time);
-        let limits = HttpLimits::builder()
-            .request_timeout(request.value)
-            .body_limit(usize::try_from(limit.value).unwrap_or(DEFAULT_BODY_LIMIT))
-            .body_idle(idle.value)
-            .body_time(time.value)
-            .build();
-        let settings = HttpSettings::builder()
-            .limits(limits)
-            .quick_request_timeout(quick.value)
-            .readiness_timeout(readiness.value)
-            .build();
-        (settings, request)
+        let limit = usize::try_from(limit.value).unwrap_or(DEFAULT_BODY_LIMIT);
+        (limit, idle.value, time.value)
+    }
+
+    fn check_pages(&self, group: &mut Group<'_>) -> PageSizes {
+        let defaults = PageSizes::default();
+        let mut count =
+            |key, written, default, allowed| group.count(key, written, default, allowed).value;
+        PageSizes::builder()
+            .list(count("list", self.pages_list, defaults.list, PAGE_RANGE))
+            .tool(count("tool", self.pages_tool, defaults.tool, PAGE_RANGE))
+            .seen(count("seen", self.pages_seen, defaults.seen, PAGE_RANGE))
+            .largest(count(
+                "largest",
+                self.pages_largest,
+                defaults.largest,
+                LARGEST_PAGE_RANGE,
+            ))
+            .build()
+    }
+}
+
+impl Default for PageSizes {
+    fn default() -> Self {
+        Self::builder().build()
     }
 }
 
@@ -140,3 +225,12 @@ const DEFAULT_BODY_IDLE: Duration = Duration::from_secs(30);
 const DEFAULT_BODY_TIME: Duration = Duration::from_secs(120);
 const BODY_TIME_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(10)..=Duration::from_secs(1_800);
+const DEFAULT_PROXY_BODY: usize = 2 << 20;
+const RETRY_BUSY_RANGE: RangeInclusive<Duration> = Duration::from_secs(1)..=Duration::from_secs(60);
+const DEFAULT_PAGE_LIST: u16 = 25;
+const DEFAULT_PAGE_TOOL: u16 = 20;
+const DEFAULT_PAGE_SEEN: u16 = 50;
+const DEFAULT_PAGE_LARGEST: u16 = 100;
+const PAGE_RANGE: RangeInclusive<u16> = 1..=100;
+// The web and the CLI ask for 100, so the largest page is never smaller.
+const LARGEST_PAGE_RANGE: RangeInclusive<u16> = 100..=500;

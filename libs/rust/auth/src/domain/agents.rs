@@ -507,8 +507,6 @@ struct ProjectionTime<'a> {
     source_ref: &'a str,
 }
 
-const MAX_AGENT_PAGE_LIMIT: u64 = 100;
-
 async fn facts_for_connections(
     transaction: &DatabaseTransaction,
     (tenant, reader): (Uuid, Uuid),
@@ -827,9 +825,10 @@ pub(crate) async fn list(
             Ok(((parsed, candidates, auth_facts), request))
         })
         .await?;
+    let largest = state.library.settings().core.pages.largest;
     build_list_page(
         (&person.tenant_id, &person.account_id),
-        (&options.page, &resolved_binding),
+        (&options.page, &resolved_binding, largest),
         (&parsed, candidates, &auth_facts, &core_facts),
         time,
     )
@@ -837,7 +836,7 @@ pub(crate) async fn list(
 
 fn build_list_page(
     (tenant_id, account_id): (&str, &str),
-    (page_options, resolved_binding): (&PageOptions, &CursorBinding),
+    (page_options, resolved_binding, largest): (&PageOptions, &CursorBinding, u16),
     (parsed, candidates, auth_facts, core_facts): (
         &ParsedListOptions,
         Vec<agent::Model>,
@@ -848,7 +847,7 @@ fn build_list_page(
 ) -> Result<AgentListPage, AgentError> {
     let binding = list_cursor_binding(tenant_id, account_id, parsed, core_facts)?;
     let after = decode_agent_cursor(&binding, page_options.cursor.as_deref())?;
-    let limit = page_options.page_size.min(MAX_AGENT_PAGE_LIMIT);
+    let limit = page_options.page_size.min(largest.into());
     let index = AgentFactsIndex::new(auth_facts);
     let projected = build_projected_candidates(
         candidates,
@@ -1405,7 +1404,7 @@ fn sign_in_key(row: &agent_sign_in::Model, now: i64) -> SignInKey {
 fn page_sign_ins<R: Borrow<agent_sign_in::Model>, C>(
     mut rows: Vec<(R, C)>,
     (binding, now): (&CursorBinding, i64),
-    options: &PageOptions,
+    (options, largest): (&PageOptions, u16),
 ) -> Result<Page<(R, C)>, AgentError> {
     let after = options
         .cursor
@@ -1416,7 +1415,7 @@ fn page_sign_ins<R: Borrow<agent_sign_in::Model>, C>(
     if let Some(after) = after {
         rows.retain(|(row, _)| sign_in_key(row.borrow(), now) > after);
     }
-    let limit = usize::try_from(options.page_size.min(MAX_AGENT_PAGE_LIMIT))
+    let limit = usize::try_from(options.page_size.min(largest.into()))
         .map_err(|_| AgentError::InvalidCursor)?;
     let more = rows.len() > limit;
     rows.truncate(limit);
@@ -1457,7 +1456,8 @@ pub(crate) async fn list_agent_sign_ins(
         .iter()
         .map(|(row, client)| (row, client.as_ref()))
         .collect();
-    let page = page_sign_ins(rows, (&binding, time.now), &options)?;
+    let largest = state.library.settings().core.pages.largest;
+    let page = page_sign_ins(rows, (&binding, time.now), (&options, largest))?;
     let index = AgentFactsIndex::new(&auth_facts);
     let items = page
         .items
@@ -1752,7 +1752,8 @@ pub(crate) async fn list_sign_ins(
         .build()
         .list((&person.account_id, &person.tenant_id), cutoff)
         .await?;
-    let page = page_sign_ins(rows, (&binding, time.now), &options)?;
+    let largest = state.library.settings().core.pages.largest;
+    let page = page_sign_ins(rows, (&binding, time.now), (&options, largest))?;
     let facts = facts_for_connections(
         &transaction,
         (tenant, require_stored_id(&person.person_id)?),

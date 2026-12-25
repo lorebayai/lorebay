@@ -128,8 +128,11 @@ pub struct Settings {
     pub oauth_client_unused: Duration,
     /// From `capacity`: the time for a short call. The server sets it over the default.
     pub quick_request_timeout: Duration,
-    /// From `capacity`: `CapacityConfig::check` sets it over the default.
+    /// From `capacity`: the time for one journal call. The server sets it over the default.
+    pub storage_timeout: Duration,
+    /// From `capacity`: `CapacityConfig::check` sets these over the defaults.
     pub(crate) ipv6_group: u8,
+    pub(crate) account_changes_at_once: usize,
 }
 
 /// The `capacity` keys auth reads, as written.
@@ -138,6 +141,8 @@ pub struct Settings {
 pub struct CapacityConfig {
     /// The leading bits of an IPv6 address that count as one client, 48 to 64; 64 by default.
     pub ipv6_group: Option<i64>,
+    /// Account changes one pass finishes side by side, 1 to 64; 8 by default.
+    pub account_changes_at_once: Option<i64>,
 }
 
 /// The `timers` keys auth reads, as written; each `1s` to `3650d`.
@@ -258,7 +263,9 @@ impl Config {
             setup_link_space_limit,
             oauth_client_unused: DEFAULT_OAUTH_CLIENT_UNUSED,
             quick_request_timeout: DEFAULT_QUICK_REQUEST_TIMEOUT,
+            storage_timeout: lorebay_storage::Settings::default().storage_timeout,
             ipv6_group: DEFAULT_IPV6_GROUP,
+            account_changes_at_once: DEFAULT_ACCOUNT_CHANGES_AT_ONCE,
         }
     }
 
@@ -517,6 +524,13 @@ impl CapacityConfig {
             IPV6_GROUP_RANGE,
         );
         settings.ipv6_group = ipv6_group.value;
+        let at_once = advanced.count(
+            "account_changes_at_once",
+            self.account_changes_at_once,
+            DEFAULT_ACCOUNT_CHANGES_AT_ONCE,
+            ACCOUNT_CHANGES_AT_ONCE_RANGE,
+        );
+        settings.account_changes_at_once = at_once.value;
     }
 }
 
@@ -597,6 +611,8 @@ const DEFAULT_CLI_CODE_SIGN_IN_WITHIN: Duration = Duration::from_secs(12 * 3600)
 const DEFAULT_AGENT_USE_SAVED_EVERY: Duration = Duration::from_secs(60);
 const DEFAULT_IPV6_GROUP: u8 = 64;
 const IPV6_GROUP_RANGE: RangeInclusive<u8> = 48..=64;
+const DEFAULT_ACCOUNT_CHANGES_AT_ONCE: usize = 8;
+const ACCOUNT_CHANGES_AT_ONCE_RANGE: RangeInclusive<usize> = 1..=64;
 const MIN_CHANGE_CLAIM: Duration = Duration::from_secs(30);
 const NONQUALIFYING_METHODS: &[&str] = &[
     "agent_sign_in",

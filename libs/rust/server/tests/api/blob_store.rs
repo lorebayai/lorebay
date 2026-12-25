@@ -15,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_server::{Server, ServerCommand, ServerConfig};
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     BlobStore, BlobStoreKind, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
     GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError,
@@ -150,7 +151,9 @@ async fn write_orphan_and_purged(
     config: &ServerConfig,
     blobs: &Path,
 ) -> (Arc<dyn BlobStore>, Location, Location) {
-    let store = default_blob_store(&config.storage).await.unwrap();
+    let store = default_blob_store(&config.storage, StorageSettings::default().storage_timeout)
+        .await
+        .unwrap();
     let root = Root::new(&config.storage.root).unwrap();
     let tenant = Scope::builder()
         .kind(ScopeKind::Tenant)
@@ -195,7 +198,12 @@ async fn server_starts_and_refuses_store_calls_when_static_s3_key_is_incomplete(
             .await
             .unwrap();
         assert_eq!(errors.load(Ordering::SeqCst), 1);
-        let store = default_blob_store(&fixture.config.storage).await.unwrap();
+        let store = default_blob_store(
+            &fixture.config.storage,
+            StorageSettings::default().storage_timeout,
+        )
+        .await
+        .unwrap();
         assert!(!store.capabilities().erasure_journal);
         for call in [
             store.create("lorebay/refused", Bytes::from_static(b"x")),
@@ -422,7 +430,12 @@ async fn server_reapplies_erasure_journal_at_start() {
             .unwrap(),
     );
     let database = connect_fixture_database(&fixture).await;
-    let store = default_blob_store(&fixture.config.storage).await.unwrap();
+    let store = default_blob_store(
+        &fixture.config.storage,
+        StorageSettings::default().storage_timeout,
+    )
+    .await
+    .unwrap();
     let scope = Scope::builder()
         .kind(ScopeKind::Tenant)
         .id(Uuid::now_v7())
@@ -508,7 +521,14 @@ async fn journal_and_lose(
         .write(async |tx| erase(tx, &registry, &[erasure], &ErasureParts::new()).await)
         .await
         .unwrap();
-    journal_entry(database, store, &record).await.unwrap();
+    journal_entry(
+        database,
+        store,
+        StorageSettings::default().storage_timeout,
+        &record,
+    )
+    .await
+    .unwrap();
     database
         .write(async |tx| {
             for table in [

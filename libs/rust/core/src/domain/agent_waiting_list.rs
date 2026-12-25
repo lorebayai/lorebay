@@ -37,7 +37,7 @@ pub async fn list_agent_waiting_requests(
     options: PageOptions,
     filters: WaitingRequestFilters,
 ) -> Result<AgentWaitingRequestsPage, PersonRequestError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     filters.validate()?;
     let scope =
         serde_json::to_string(&(&caller.tenant_id, &filters)).map_err(anyhow::Error::from)?;

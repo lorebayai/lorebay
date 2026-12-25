@@ -19,6 +19,7 @@ use lorebay_core::{
     read_person_request_by_proposal_id, read_person_request_in_namespace, revise_person_request,
     submit_person_request,
 };
+use lorebay_http::PageSizes;
 use tokio::sync::{Barrier, mpsc};
 
 use super::helpers::{
@@ -215,7 +216,7 @@ async fn submit_person_request_assigns_distinct_keys_when_submitted_concurrently
             &fixture.state,
             &fixture.person,
             SPACE,
-            PageOptions::new(Some(20), None).unwrap(),
+            PageOptions::new(Some(20), None, PageSizes::default()).unwrap(),
             PersonRequestFilters::new(None, None).unwrap(),
         )
         .await
@@ -401,7 +402,7 @@ async fn approve_person_request_keeps_real_changed_refs_for_repeated_deletion_sq
                 list_waiting_requests(
                     &fixture.state,
                     &fixture.person,
-                    PageOptions::new(None, None).unwrap(),
+                    PageOptions::new(None, None, PageSizes::default()).unwrap(),
                     filters,
                     None
                 )
@@ -692,7 +693,7 @@ async fn assert_waiting_counts(fixture: &Fixture) -> Result<(), PersonRequestErr
     let waiting = list_waiting_requests(
         &fixture.state,
         &fixture.person,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         Some("UTC"),
     )
@@ -707,7 +708,7 @@ async fn assert_waiting_counts(fixture: &Fixture) -> Result<(), PersonRequestErr
     let agent = list_agent_waiting_requests(
         &fixture.state,
         &fixture.agent,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
     )
     .await?;
@@ -715,7 +716,7 @@ async fn assert_waiting_counts(fixture: &Fixture) -> Result<(), PersonRequestErr
     let also_decide = list_waiting_requests(
         &fixture.state,
         &fixture.person,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters {
             view: lorebay_core::WaitingRequestView::AlsoDecide,
             ..WaitingRequestFilters::default()
@@ -764,7 +765,7 @@ async fn assert_history_read(
                 caller,
                 SPACE,
                 target()?,
-                PageOptions::new(None, None)?
+                PageOptions::new(None, None, PageSizes::default())?
             )
             .await
             .map(|page| page.items.first().map(|version| version.version))
@@ -781,7 +782,7 @@ async fn assert_history_read(
     });
     assert!(
         matches!(list_knowledge_versions(&history, &fixture.agent, SPACE, target()?,
-        PageOptions::new(None, None)?).await, Err(KnowledgeError::Caller(error)) if error.code() == "test.read_refused")
+        PageOptions::new(None, None, PageSizes::default())?).await, Err(KnowledgeError::Caller(error)) if error.code() == "test.read_refused")
     );
     Ok(())
 }
@@ -798,7 +799,7 @@ async fn assert_agent_waiting_policy(fixture: &Fixture, space: &str) -> anyhow::
         let page = list_agent_waiting_requests(
             &state,
             &fixture.agent,
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             WaitingRequestFilters {
                 space: Some(SPACE.into()),
                 ..Default::default()
@@ -853,7 +854,7 @@ async fn assert_read_policy(fixture: &Fixture, request: &str) -> anyhow::Result<
     let waiting = list_waiting_requests(
         &state,
         caller,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         None,
     )

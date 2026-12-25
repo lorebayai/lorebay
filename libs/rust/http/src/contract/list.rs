@@ -1,6 +1,6 @@
 use axum::extract::{FromRequestParts, Query};
 use http::request::Parts;
-use lorebay_messages::message;
+use lorebay_messages::{Value, message};
 use lorebay_problem::InvalidField;
 use lorebay_types::{CursorBinding, KeysetPosition, decode_keyset_cursor, encode_keyset_cursor};
 use serde::Serialize;
@@ -8,20 +8,18 @@ use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 
 use super::{ProblemResponse, malformed, validation_failed};
-use crate::messages;
+use crate::{HttpLimits, PageSizes, messages};
 
-/// The number of items requested when a list caller omits its limit.
-pub const DEFAULT_PAGE_LIMIT: u8 = 25;
-/// The largest limit a list caller can request.
-pub const MAX_PAGE_LIMIT: u8 = 100;
-
-/// `limit` (1 to 100, default 25) and `cursor`; refuses with 422 `validation.failed`.
+/// `limit` and `cursor`, within the server's page sizes; refuses with 422 `validation.failed`.
 #[derive(Clone, Debug, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct PageQuery {
+    /// 25 unless the server sets another. The maximum is 100 unless the server sets another.
     #[param(minimum = 1, maximum = 100)]
-    limit: Option<u8>,
+    limit: Option<u16>,
     cursor: Option<String>,
+    #[param(ignore)]
+    pages: PageSizes,
 }
 
 /// Items in a list page and a cursor when the list has more items.
@@ -37,12 +35,12 @@ pub struct Page<T> {
 
 impl PageQuery {
     /// Returns the validated limit, or the default if the caller omitted it.
-    pub fn limit(&self) -> u8 {
-        self.limit_or(DEFAULT_PAGE_LIMIT)
+    pub fn limit(&self) -> u16 {
+        self.limit_or(self.pages.list)
     }
 
     /// The caller's limit, else this list's own default.
-    pub fn limit_or(&self, default: u8) -> u8 {
+    pub fn limit_or(&self, default: u16) -> u16 {
         self.limit.unwrap_or(default)
     }
 
@@ -62,15 +60,23 @@ impl PageQuery {
             .transpose()
     }
 
-    fn new(limit: Option<&str>, cursor: Option<String>) -> Result<Self, ProblemResponse> {
+    fn new(
+        limit: Option<&str>,
+        cursor: Option<String>,
+        pages: PageSizes,
+    ) -> Result<Self, ProblemResponse> {
         let limit = limit
             .map(str::parse)
             .transpose()
-            .map_err(|_| invalid_limit())?;
-        if limit.is_some_and(|limit| !(1..=MAX_PAGE_LIMIT).contains(&limit)) {
-            return Err(invalid_limit());
+            .map_err(|_| invalid_limit(pages.largest))?;
+        if limit.is_some_and(|limit| !(1..=pages.largest).contains(&limit)) {
+            return Err(invalid_limit(pages.largest));
         }
-        Ok(Self { limit, cursor })
+        Ok(Self {
+            limit,
+            cursor,
+            pages,
+        })
     }
 }
 
@@ -81,18 +87,19 @@ impl<S: Send + Sync> FromRequestParts<S> for PageQuery {
         let Query(values) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
             .await
             .map_err(|_| ProblemResponse::from(malformed()))?;
+        let pages = HttpLimits::of(&parts.extensions).pages;
         let mut limit = None;
         let mut cursor = None;
         for (name, value) in values {
             match name.as_str() {
-                "limit" if limit.is_some() => return Err(invalid_limit()),
+                "limit" if limit.is_some() => return Err(invalid_limit(pages.largest)),
                 "limit" => limit = Some(value),
                 "cursor" if cursor.is_some() => return Err(invalid_cursor()),
                 "cursor" => cursor = Some(value),
                 _ => {}
             }
         }
-        Self::new(limit.as_deref(), cursor)
+        Self::new(limit.as_deref(), cursor, pages)
     }
 }
 
@@ -106,13 +113,18 @@ impl<T> Page<T> {
     }
 }
 
-/// Refuses a limit outside 1 to 100 with 422 `validation.failed`.
-pub fn invalid_limit() -> ProblemResponse {
+/// Refuses a limit outside 1 to `largest` with 422 `validation.failed`.
+pub fn invalid_limit(largest: u16) -> ProblemResponse {
+    let largest = Value::Count(largest.into());
     validation_failed(vec![
         InvalidField::builder()
             .field("limit")
             .code("out_of_range")
-            .detail(message!(messages, "validation-failed-limit"))
+            .detail(message!(
+                messages,
+                "validation-failed-limit",
+                largest = largest
+            ))
             .build(),
     ])
     .into()

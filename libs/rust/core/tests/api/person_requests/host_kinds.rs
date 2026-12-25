@@ -23,6 +23,7 @@ use lorebay_core::{
     read_person_request_by_id, read_task_by_id, record_agent_call, remove_agent,
     withdraw_host_request, withdraw_person_request,
 };
+use lorebay_http::PageSizes;
 use lorebay_messages::message;
 use sea_orm::sea_query::{Alias, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, TransactionTrait};
@@ -322,7 +323,7 @@ async fn refuses_ask(fixture: &Fixture) -> anyhow::Result<()> {
             &state,
             &fixture.person,
             SPACE,
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             PersonRequestFilters::new(None, None)?
         )
         .await?
@@ -817,7 +818,7 @@ async fn settles(fixture: &Fixture) -> anyhow::Result<()> {
     let waiting = list_waiting_requests(
         &state,
         &caller,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         None,
     )
@@ -955,7 +956,7 @@ async fn waiting_task_order(
         state,
         caller,
         SPACE,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         TaskGroupQuery {
             filters: filters(None),
             group: Some(TaskGroup::WaitingOnPeople),
@@ -1237,7 +1238,7 @@ async fn shows_details(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(shown(&state, &fixture.person, &id).await?, (2, false));
     assert_eq!(shown(&state, &fixture.agent, &id).await?, (1, false));
     assert_eq!(shown(&state, &carol, &id).await?, (0, false));
-    let page = PageOptions::new(None, None)?;
+    let page = PageOptions::new(None, None, PageSizes::default())?;
     let filters = WaitingRequestFilters::default();
     let listed = list_waiting_requests(&state, &bob, page, filters, None).await?;
     assert_eq!(rows_and_sentence(&listed.items[0])?, (0, false));

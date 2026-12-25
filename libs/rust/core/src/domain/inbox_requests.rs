@@ -104,7 +104,7 @@ pub async fn list_inbox_requests(
     if caller.channel != Some(ActorChannel::Web) {
         return Err(PersonRequestError::BrowserOnly);
     }
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     filters.validate()?;
     if options.cursor.is_some() && place.after.is_some() {
         return Err(super::request_ask::invalid(

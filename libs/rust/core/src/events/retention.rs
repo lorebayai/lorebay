@@ -5,9 +5,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_jobs::{
-    Job, JobContext, LeaseKey, ProcessRole, RETENTION_BATCH, RETENTION_INTERVAL, RunMode, every,
-};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RETENTION_BATCH, RunMode, every};
 use lorebay_types::Clock;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Order, Query, SelectStatement, UnionType};
 use sea_orm::{
@@ -68,7 +66,7 @@ impl Job for EventRetentionJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick_context = context.clone();
         let clock = self.clock.clone();
-        Box::pin(every(context, RETENTION_INTERVAL, async move || {
+        Box::pin(every(context, context.clean_up_every(), async move || {
             let tick_context = tick_context.clone();
             let clock = clock.clone();
             sweep(&tick_context, &*clock).await

@@ -11,8 +11,7 @@ use lorebay_core::{
     read_started_agent_file, resolve_path_target, upload_address_caller,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
-use lorebay_http::WriteOutcome;
-use lorebay_http::{AUTH_UNAUTHORIZED, malformed};
+use lorebay_http::{AUTH_UNAUTHORIZED, HttpLimits, WriteOutcome, malformed};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
@@ -139,7 +138,7 @@ impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "file.secret_found; file.scan_unfinished; file.part_misaligned; validation.failed (sent below the received bytes, or malformed Idempotency-Key or Idempotency-Item); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "request.too_many_uploads (four part uploads already open for the caller)", body = ProblemDocument, content_type = "application/problem+json",
-            headers(("Retry-After" = u64, description = "1 second"))),
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; storage.keys_unavailable; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
@@ -160,7 +159,8 @@ pub(super) async fn upload<S: WebApiState>(
     };
     match (query.offset, query.sent) {
         (Some(offset), None) => {
-            let _slot = state.upload_slots().take(caller)?;
+            let busy = HttpLimits::of(request.extensions()).retry_busy;
+            let _slot = state.upload_slots().take(caller, busy)?;
             let body = request
                 .into_body()
                 .into_data_stream()

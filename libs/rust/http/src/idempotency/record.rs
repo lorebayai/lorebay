@@ -226,12 +226,7 @@ impl From<IdempotencyError> for ProblemResponse {
                 .into();
             }
         };
-        Problem::builder()
-            .code(code)
-            .detail(detail)
-            .retry_after((code == IDEMPOTENCY_IN_PROGRESS).then_some(RETRY_DELAY))
-            .build()
-            .into()
+        Problem::builder().code(code).detail(detail).build().into()
     }
 }
 
@@ -307,7 +302,6 @@ pub async fn find_unresolved_outcome(
 
 const LOCK_TIMEOUT: &str = "lock_timeout";
 const LOCK_NOT_AVAILABLE: &str = "55P03";
-const RETRY_DELAY: Duration = Duration::from_secs(1);
 const RUN_CLAIM_ATTEMPTS: usize = 2;
 // The claim has to give up before the transaction times out, so it follows that timeout.
 const CLAIM_WAIT_SHARE: f64 = 0.9;

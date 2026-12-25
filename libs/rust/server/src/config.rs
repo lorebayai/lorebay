@@ -9,8 +9,8 @@ use lorebay_config::{
 };
 use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantSlug};
 use lorebay_database::{Backend, DatabaseOptions};
-use lorebay_http::HttpLimits;
-use lorebay_jobs::{LeaseBackend, ProcessRole};
+use lorebay_http::{HttpLimits, HttpSettings};
+use lorebay_jobs::{JobLimits, LeaseBackend, ProcessRole};
 use lorebay_live::{LiveBusBackend, Replay};
 use lorebay_messages::{Catalogs, Locale};
 use lorebay_notifications::DigestTimer;
@@ -21,6 +21,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use url::Url;
 
+use crate::capacity::ServerLimits;
 use crate::preview_grants::{DEFAULT_TAB_RENEWED_EVERY, TAB_RENEWED_EVERY_RANGE, TabRenewedEvery};
 use crate::{Capacity, Timers, bases, catalogs};
 
@@ -181,17 +182,26 @@ impl ServerConfig {
             &request_timeout,
             group,
         );
+        let (storage, storage_timeout, provider_timeout) = self
+            .capacity
+            .storage()
+            .check(http.limits.retry_busy, &mut group.group("capacity"));
+        let jobs = self.capacity.jobs().check(
+            &write_time,
+            &storage_timeout,
+            &provider_timeout,
+            &mut group.group("capacity"),
+        );
+        let replay = self.live.check(&mut group.group("live"));
+        let core = self.check_core(group, write_time.value, &http);
         let mut identity = self.identity.check(&mut group.group("identity"));
         self.capacity
             .auth()
             .check(&mut group.group("capacity"), &mut identity);
         identity.quick_request_timeout = http.quick_request_timeout;
-        let replay = self.live.check(&mut group.group("live"));
-        let mut core = self.core.check(&mut group.group("core"));
-        core.tasks = self.tasks.check(&mut group.group("tasks"));
-        core.requests = self.requests.check(&mut group.group("requests"));
-        core.write_time = write_time.value;
-        core.quick_request_timeout = http.quick_request_timeout;
+        identity.storage_timeout = storage.storage_timeout;
+        let mcp = self.capacity.mcp().check(&mut group.group("capacity"));
+        let server = self.capacity.check_server(&mut group.group("capacity"));
         self.http.check(&mut group.group("http"));
         let mut timers = group.group("timers");
         let digest = DigestTimer::check(self.timers.digest.as_ref(), &mut timers);
@@ -215,9 +225,32 @@ impl ServerConfig {
             digest,
             http: http.limits,
             identity,
+            jobs,
+            mcp,
             replay,
+            server,
+            storage,
             tab_renewed_every,
         }
+    }
+
+    /// Core's section, with the numbers other sections give it.
+    fn check_core(
+        &self,
+        group: &mut Group<'_>,
+        write_time: Duration,
+        http: &HttpSettings,
+    ) -> lorebay_core::Settings {
+        let mut core = self.core.check(&mut group.group("core"));
+        core.tasks = self.tasks.check(&mut group.group("tasks"));
+        core.requests = self.requests.check(&mut group.group("requests"));
+        core.write_time = write_time;
+        core.quick_request_timeout = http.quick_request_timeout;
+        core.pages = http.limits.pages;
+        self.capacity
+            .core()
+            .check(&mut group.group("capacity"), &mut core);
+        core
     }
 
     pub(crate) fn check_listeners(&self, group: &mut Group<'_>) {
@@ -413,7 +446,11 @@ pub(crate) struct Built {
     digest: DigestTimer,
     http: HttpLimits,
     identity: lorebay_auth::Settings,
+    jobs: JobLimits,
+    mcp: lorebay_mcp::Settings,
     replay: Replay,
+    server: ServerLimits,
+    storage: lorebay_storage::Settings,
     tab_renewed_every: TabRenewedEvery,
 }
 
@@ -428,7 +465,11 @@ impl Built {
         parts.insert(self.digest);
         parts.insert(self.http);
         parts.insert(self.identity);
+        parts.insert(self.jobs);
+        parts.insert(self.mcp);
         parts.insert(self.replay);
+        parts.insert(self.server);
+        parts.insert(self.storage);
         parts.insert(self.tab_renewed_every);
     }
 }

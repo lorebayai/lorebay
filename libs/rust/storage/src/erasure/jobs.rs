@@ -27,12 +27,12 @@ use crate::entity::purge_rows::{Column as P, Entity as Rows, Model};
 use crate::entity::{erasure_entries, erasure_tombstones};
 use crate::{
     BlobStore, ErasureCause, ErasureParts, ErasureRegistry, KeyRange, PurgeClass, PurgeFunction,
-    PurgeRequest, Scope, StorageError,
+    PurgeRequest, Scope, Settings, StorageError,
 };
 
 const PURGE_INTERVAL: Duration = Duration::from_secs(1);
-const DELETE_TIMEOUT: Duration = Duration::from_secs(5);
-const CLAIM_TIME: Duration = Duration::from_secs(20);
+// A claim outlasts the delete and the write it covers, so no second process takes live work.
+const LEAST_CLAIM_TIME: Duration = Duration::from_secs(20);
 const SPLIT_ROWS: u64 = 10_000;
 const ROUND_CHUNKS: usize = 1_000;
 const HOUR_ALERT: Duration = Duration::from_secs(30 * 60);
@@ -46,6 +46,7 @@ pub struct PurgeJob {
     clock: Arc<dyn Clock>,
     overdue: Counter<u64>,
     alerted: Arc<Mutex<HashSet<Uuid>>>,
+    storage_timeout: Duration,
 }
 
 impl PurgeJob {
@@ -55,6 +56,7 @@ impl PurgeJob {
         registry: ErasureRegistry,
         clock: Arc<dyn Clock>,
         meter: Meter,
+        settings: &Settings,
     ) -> Self {
         Self {
             store,
@@ -62,6 +64,7 @@ impl PurgeJob {
             clock,
             overdue: meter.u64_counter("lorebay.storage.purge.overdue").build(),
             alerted: Arc::new(Mutex::new(HashSet::new())),
+            storage_timeout: settings.storage_timeout,
         }
     }
 }
@@ -130,6 +133,11 @@ struct FunctionOutcome {
 }
 
 impl PurgeJob {
+    fn claim_time(&self, context: &JobContext) -> Duration {
+        let call = self.storage_timeout + context.database().write_time();
+        LEAST_CLAIM_TIME.max(call * 2)
+    }
+
     async fn run_round(
         &self,
         context: &JobContext,
@@ -198,6 +206,7 @@ impl PurgeJob {
             .step(self.alert(context.database().connection()))
             .await?;
         let store = self.store.as_ref();
+        let store = (store, self.storage_timeout);
         journal_pending(context, store, self.clock.as_ref(), journal_after).await?;
         if context.is_stopping() {
             return Ok(false);
@@ -224,11 +233,12 @@ impl PurgeJob {
             if context.is_stopping() {
                 return Ok(None);
             }
+            let claim_time = self.claim_time(context);
             let claimed = context
                 .step(
                     context
                         .database()
-                        .write(async |tx| self.claim_class(tx, blocked, class).await),
+                        .write(async |tx| self.claim_class(tx, blocked, class, claim_time).await),
                 )
                 .await
                 .map_err(StorageError::from)?;
@@ -244,6 +254,7 @@ impl PurgeJob {
         tx: &DatabaseTransaction,
         blocked: &HashSet<Uuid>,
         class: PurgeClass,
+        claim_time: Duration,
     ) -> Result<Option<Model>, StorageError> {
         let now = timestamp(self.clock.now());
         let due = database_time(tx).await?;
@@ -274,7 +285,7 @@ impl PurgeJob {
             )
             .col_expr(
                 P::ClaimedUntil,
-                Expr::val(timestamp(self.clock.now() + CLAIM_TIME)),
+                Expr::val(timestamp(self.clock.now() + claim_time)),
             )
             .col_expr(P::UpdatedAt, Expr::val(due));
         if !waiting(&row) {
@@ -311,15 +322,16 @@ impl PurgeJob {
     async fn chunk(&self, context: &JobContext, row: &Model) -> Result<Outcome, StorageError> {
         if let Some(location) = &row.location {
             context
-                .step(timeout(DELETE_TIMEOUT, self.store.delete(location)))
+                .step(timeout(self.storage_timeout, self.store.delete(location)))
                 .await
                 .map_err(|_| anyhow::anyhow!("purge bytes delete timed out"))??;
         }
+        let claim_time = self.claim_time(context);
         context
             .step(
                 context
                     .database()
-                    .write(async |tx| self.commit_chunk(tx, row).await),
+                    .write(async |tx| self.commit_chunk(tx, row, claim_time).await),
             )
             .await
             .map_err(StorageError::from)
@@ -329,6 +341,7 @@ impl PurgeJob {
         &self,
         tx: &DatabaseTransaction,
         row: &Model,
+        claim_time: Duration,
     ) -> Result<Outcome, StorageError> {
         let outcome = if row.cause == BYTES {
             Outcome {
@@ -356,7 +369,7 @@ impl PurgeJob {
                 Expr::val(timestamp(if outcome.blocked {
                     now
                 } else {
-                    now + CLAIM_TIME
+                    now + claim_time
                 })),
             )
             .col_expr(P::DoneAt, Expr::val(outcome.done.then_some(recorded_at)))

@@ -7,6 +7,7 @@ use lorebay_core::{
     list_arrivals, list_space_members, read_person_request_by_id, read_space_agent_member,
     read_space_member, remove_agent, remove_space_member, resolve_tenant_person_id,
 };
+use lorebay_http::PageSizes;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -230,7 +231,7 @@ async fn demotes_approver(fixture: &Fixture) -> anyhow::Result<()> {
     let owner = browser(&fixture.person);
     assert_resolved(&approve(&fixture.state, &owner, &id).await?);
     // The list caps an agent's role at its person's.
-    let page = PageOptions::new(None, None)?;
+    let page = PageOptions::new(None, None, PageSizes::default())?;
     let filters = SpaceMemberFilters::default();
     let listed = list_space_members(&fixture.state, &bob, SPACE, page, filters).await?;
     let demoted = listed

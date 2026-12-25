@@ -7,20 +7,21 @@ use futures_util::future::{BoxFuture, Shared};
 use lorebay_types::Clock;
 use tokio::time::interval;
 
-use crate::keys::{KEY_LEN, key_call, storage_error};
-use crate::{KeyProvider, KeyProviderError, Scope, ScopeKey, StorageError, WrappedKey};
+use crate::keys::{KEY_LEN, call_error, key_call};
+use crate::{KeyProvider, KeyProviderError, Scope, ScopeKey, Settings, StorageError, WrappedKey};
 
-/// Keeps unwrapped roots for five minutes; construction requires a Tokio runtime.
+/// Keeps unwrapped roots for `keys.cache`; construction requires a Tokio runtime.
 #[derive(Clone)]
 pub struct RootCache {
     state: Arc<CacheState>,
 }
 
 impl RootCache {
-    pub fn new(provider: Arc<dyn KeyProvider>, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(provider: Arc<dyn KeyProvider>, clock: Arc<dyn Clock>, settings: &Settings) -> Self {
         let state = Arc::new(CacheState {
             provider,
             clock,
+            settings: *settings,
             entries: Mutex::new(HashMap::new()),
         });
         let weak = Arc::downgrade(&state);
@@ -59,7 +60,9 @@ impl RootCache {
                 None
             }
             .unwrap_or_else(|| {
-                let loading = unwrap_root(self.state.provider.clone(), *scope, wrapped.clone())
+                let provider = self.state.provider.clone();
+                let limit = self.state.settings.provider_timeout;
+                let loading = unwrap_root((provider, limit), *scope, wrapped.clone())
                     .boxed()
                     .shared();
                 entries.insert(
@@ -87,7 +90,7 @@ impl RootCache {
                         wrapped: wrapped.clone(),
                         state: EntryState::Ready(CachedRoot {
                             key: key.clone(),
-                            expires: self.state.clock.now() + ROOT_LIFETIME,
+                            expires: self.state.clock.now() + self.state.settings.key_cache,
                         }),
                     },
                 );
@@ -95,7 +98,7 @@ impl RootCache {
                 entries.remove(scope);
             }
         }
-        result.map_err(storage_error)
+        result.map_err(|error| call_error(error, &self.state.settings))
     }
 
     /// Removes the root and prevents an in-flight unwrap from caching it again.
@@ -118,14 +121,13 @@ impl RootCache {
                     wrapped,
                     state: EntryState::Ready(CachedRoot {
                         key,
-                        expires: self.state.clock.now() + ROOT_LIFETIME,
+                        expires: self.state.clock.now() + self.state.settings.key_cache,
                     }),
                 },
             );
     }
 }
 
-const ROOT_LIFETIME: Duration = Duration::from_secs(300);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 
 type Loading = Shared<BoxFuture<'static, Result<ScopeKey, Arc<KeyProviderError>>>>;
@@ -133,6 +135,7 @@ type Loading = Shared<BoxFuture<'static, Result<ScopeKey, Arc<KeyProviderError>>
 struct CacheState {
     provider: Arc<dyn KeyProvider>,
     clock: Arc<dyn Clock>,
+    settings: Settings,
     entries: Mutex<HashMap<Scope, Entry>>,
 }
 
@@ -167,12 +170,12 @@ impl CacheState {
 }
 
 async fn unwrap_root(
-    provider: Arc<dyn KeyProvider>,
+    (provider, limit): (Arc<dyn KeyProvider>, Duration),
     scope: Scope,
     wrapped: WrappedKey,
 ) -> Result<ScopeKey, Arc<KeyProviderError>> {
     let context = scope.context();
-    let key = key_call(|| provider.unwrap(&context, &wrapped))
+    let key = key_call(limit, || provider.unwrap(&context, &wrapped))
         .await
         .map_err(Arc::new)?;
     if key.expose().len() != KEY_LEN {

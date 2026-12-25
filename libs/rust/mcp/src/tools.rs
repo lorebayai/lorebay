@@ -1,13 +1,13 @@
 use lorebay_core::{
-    AcceptTaskInput, CallTarget, Caller, DEFAULT_PAGE_SIZE, DeclineTaskInput, FileStreams,
-    LibraryState, ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput, SpaceNews,
-    SpaceRoleCap, SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle,
-    TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task,
-    change_task, claim_task, create_task, decline_task, decode_task_id, encode_task_id,
-    finish_task, list_arrivals_with_news, list_directory_people, list_space_members,
-    list_spaces_filtered, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
-    read_space, read_task_by_id, read_task_history, read_task_verdict, read_verified_item,
-    resolve_result_passages, return_task, review_task, verify_task,
+    AcceptTaskInput, CallTarget, Caller, DeclineTaskInput, FileStreams, LibraryState,
+    ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput, SpaceNews, SpaceRoleCap,
+    SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskVerdictOutcome,
+    TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task, change_task,
+    claim_task, create_task, decline_task, decode_task_id, encode_task_id, finish_task,
+    list_arrivals_with_news, list_directory_people, list_space_members, list_spaces_filtered,
+    list_task_groups, plan_task, read_checkpoint, read_review_outcome, read_space, read_task_by_id,
+    read_task_history, read_task_verdict, read_verified_item, resolve_result_passages, return_task,
+    review_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -426,7 +426,7 @@ async fn tasks(
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
     let query = arguments.tasks()?;
-    let options = arguments.page_with_default(DEFAULT_PAGE_SIZE)?;
+    let options = arguments.task_page()?;
     groups_response(list_task_groups(state, caller, &arguments.space_id()?, options, query).await?)
 }
 

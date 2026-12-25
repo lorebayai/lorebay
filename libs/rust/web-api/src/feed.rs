@@ -206,7 +206,7 @@ fn invalid(field: &str) -> ApiProblem {
         ("before_card" = Option<String>, Query, description = "Card ID to break a tie at before"),
         ("cards" = Option<Vec<String>>, Query, style = Form, explode),
         ("include_muted" = Option<bool>, Query),
-        ("limit" = Option<usize>, Query, description = "Cards per part, 1 to 100. Defaults to 25."),
+        ("limit" = Option<usize>, Query, description = "Cards per part: 25 unless the server sets another, and at most 100 unless it sets more."),
         ("cursor" = Option<String>, Query),
     ),
     responses(

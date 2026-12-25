@@ -1,4 +1,5 @@
 use chrono::{TimeDelta, Utc};
+use lorebay_http::PageSizes;
 use lorebay_types::Clock;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -1395,7 +1396,7 @@ async fn quiet_lifecycle(fixture: &Fixture, state: &lorebay_core::LibraryState, 
         state,
         &fixture.person,
         SPACE,
-        lorebay_core::PageOptions::new(None, None).unwrap(),
+        lorebay_core::PageOptions::new(None, None, PageSizes::default()).unwrap(),
         lorebay_core::TaskGroupQuery::builder()
             .filters(
                 lorebay_core::TaskFilters::builder()
@@ -1555,7 +1556,7 @@ async fn waiting_silent_lifecycle(
         state,
         &fixture.person,
         SPACE,
-        lorebay_core::PageOptions::new(None, None).unwrap(),
+        lorebay_core::PageOptions::new(None, None, PageSizes::default()).unwrap(),
         lorebay_core::TaskGroupQuery::builder()
             .filters(
                 lorebay_core::TaskFilters::builder()
@@ -1583,7 +1584,7 @@ async fn waiting_silent_lifecycle(
     let ns_list = lorebay_core::list_namespace_tasks(
         state,
         &fixture.person,
-        lorebay_core::PageOptions::new(None, None).unwrap(),
+        lorebay_core::PageOptions::new(None, None, PageSizes::default()).unwrap(),
     )
     .await
     .unwrap();

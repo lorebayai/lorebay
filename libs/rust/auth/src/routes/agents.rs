@@ -1383,8 +1383,9 @@ fn space_failure_problem(error: SpaceError) -> AuthProblem {
         SpaceError::InvalidCursor => {
             field_problem("cursor", "invalid", "Send a cursor this list returned.").into()
         }
-        SpaceError::InvalidPageSize(_) => {
-            field_problem("limit", "out_of_range", "Send a limit from 1 to 100.").into()
+        SpaceError::InvalidPageSize(error) => {
+            let detail = format!("Send a limit from 1 to {}.", error.largest);
+            field_problem("limit", "out_of_range", detail).into()
         }
         SpaceError::FeatureUnsupported => {
             lorebay_http::feature_unsupported("personal_spaces").into()
