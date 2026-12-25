@@ -1,6 +1,7 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { getPersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
@@ -37,6 +38,8 @@ import {
   redirectToCurrentSpace,
   SpacePageFailure,
 } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("space_overview");
 
 type Params = { namespace: string; space: string };
 

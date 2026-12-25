@@ -130,19 +130,11 @@ export function SettingsSecurityClient({
           pendingRetry.current = null;
           setDialog(undefined);
           if (target === "others") {
-            setBrowsers((items) =>
-              items.map((item) =>
-                item.current ? item : { ...item, live: false },
-              ),
-            );
+            setBrowsers((items) => items.filter((item) => item.current));
             setFeedback("Signed out everywhere else.");
           } else {
             const label = browsers.find((item) => item.id === target)?.name;
-            setBrowsers((items) =>
-              items.map((item) =>
-                item.id === target ? { ...item, live: false } : item,
-              ),
-            );
+            setBrowsers((items) => items.filter((item) => item.id !== target));
             setFeedback(label ? `Signed out ${label}.` : "Browser signed out.");
           }
           router.refresh();

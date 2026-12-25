@@ -4,18 +4,18 @@ The Notification settings screen's states and their Storybook stories. [Notifica
 
 ## Settings, Notifications
 
-The Email preferences tray tells Elena that her choices apply in every
-namespace. Waiting on you ends with a switch, and its line says
-requests still show in the Inbox. Digest has its own switch, with How
-often, Time and Skip days with nothing new under it while the digest is
+The Email preferences tray tells Elena that her choices apply everywhere.
+Request emails ends with a switch, and its line says
+requests still show in Inbox and summary emails. Summary email has its own switch, with How
+often, Time (picked from a list of whole hours) and Skip quiet days under it while the summary email is
 on. The tray also gives Always sent and, where `mutes` is released,
 Muted. A computer shows the email example beside
-the tray. On a phone Preview email sits at the end of the Email preferences
-heading and opens the example in a sheet. On a phone each option row and switch
+the tray, with the Lorebay logo. On a phone Preview email sits below the settings
+and opens the example in a sheet. On a phone each option row and switch
 has a 44px touch target.
 
-The digest example shows the digest title and its first request row.
+The summary email example shows the summary email title and its first request row.
 
 Storybook: Notifications · phone · Request email only · phone.
 
-Stories: Request email preview · phone · Weekly digest · phone · Muted items · phone · Always sent · phone.
+Stories: Request email preview · phone · Weekly summary email · phone · Muted items · phone · Always sent · phone.

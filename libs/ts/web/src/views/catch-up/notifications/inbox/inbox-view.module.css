@@ -38,11 +38,18 @@
 }
 
 .page {
+  --lost-access-parent-gap: var(--space-sm);
+
   display: grid;
   align-content: start;
   gap: var(--space-sm);
   padding-block-end: var(--space-lg);
   overflow-wrap: anywhere;
+}
+
+.page[data-phone],
+.page:not([data-framed]) {
+  padding-block-start: var(--space-xs);
 }
 
 .effects {

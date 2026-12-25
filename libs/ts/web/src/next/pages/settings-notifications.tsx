@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { getNotificationSettings } from "../../api/notifications";
 import { emailOffered } from "../../capabilities";
@@ -14,6 +15,8 @@ import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import { SettingsNotificationsClient } from "./settings-notifications-client";
+
+export const generateMetadata = pageTitleMetadata("settings_notifications");
 
 async function SettingsNotificationsPage() {
   const address = await requestAddress();

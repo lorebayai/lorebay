@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Dialog,
   DialogBackdrop,
@@ -9,6 +10,7 @@ import {
   DialogTitle,
 } from "@lorebay/ui/dialog";
 import { Kbd } from "@lorebay/ui/kbd";
+import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
 import { SwitchRow } from "@lorebay/ui/switch";
 import { EmailUs } from "./email-us";
@@ -21,6 +23,7 @@ export function FrameShortcuts({
   singleKeys,
   refused,
   helpEmail,
+  apiReferenceHref,
   onOpenChange,
   onSingleKeys,
 }: {
@@ -29,9 +32,11 @@ export function FrameShortcuts({
   singleKeys: boolean;
   refused?: boolean;
   helpEmail?: string;
+  apiReferenceHref?: string;
   onOpenChange: (open: boolean) => void;
   onSingleKeys?: (enabled: boolean) => void;
 }) {
+  const t = useTranslations();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogBackdrop />
@@ -69,6 +74,13 @@ export function FrameShortcuts({
           ))}
         </dl>
         {helpEmail && <EmailUs address={helpEmail} />}
+        {apiReferenceHref && (
+          <p className={css.apiLink}>
+            <Link href={apiReferenceHref}>
+              {t("web.shell.apiReference.title")}
+            </Link>
+          </p>
+        )}
       </DialogContent>
     </Dialog>
   );
