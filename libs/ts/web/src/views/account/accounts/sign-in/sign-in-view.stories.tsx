@@ -16,7 +16,11 @@ import {
 import { renderWaysInHandoff } from "../../../../sample/ways-in-handoff";
 import { WaysInStory } from "../../../../sample/ways-in-story";
 import type { AuthChallenge } from "../sign-up/account-parts";
-import { SignInView, type SignInViewProps } from "./sign-in-view";
+import {
+  DownloadStartedView,
+  SignInView,
+  type SignInViewProps,
+} from "./sign-in-view";
 
 const meta = {
   title: "Account/Accounts/Sign in/Sign in",
@@ -332,6 +336,18 @@ export const ForDownload: Story = {
 export const ForDownloadPhone: Story = {
   ...ForDownload,
   name: "Sign in to download an export on a phone",
+  globals: { viewport: phone },
+};
+
+export const DownloadStarted: Story = {
+  name: "Export download started",
+  render: () => (
+    <DownloadStartedView downloadHref="#download" continueHref="#app" />
+  ),
+};
+export const DownloadStartedPhone: Story = {
+  ...DownloadStarted,
+  name: "Export download started on a phone",
   globals: { viewport: phone },
 };
 

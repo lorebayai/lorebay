@@ -2,13 +2,17 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type SubmitEvent,
 } from "react";
 
-import { signInNotice } from "../../views/account/accounts/sign-in/sign-in-view";
+import {
+  DownloadStartedView,
+  signInNotice,
+} from "../../views/account/accounts/sign-in/sign-in-view";
 import type {
   AccountBusy,
   AccountNotice,
@@ -41,6 +45,30 @@ export function DocumentContinuation({
       {showFallback && <a href={href}>Continue</a>}
     </noscript>
   ) : null;
+}
+
+export function DownloadStarted({
+  href,
+  continueHref,
+}: {
+  href: string;
+  continueHref: string;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  // The pressed button leaves with the form, so focus moves to the outcome heading.
+  useLayoutEffect(() => {
+    const heading = root.current?.querySelector("h1");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }, []);
+
+  return (
+    <div ref={root}>
+      <DocumentContinuation href={href} showFallback={false} />
+      <DownloadStartedView downloadHref={href} continueHref={continueHref} />
+    </div>
+  );
 }
 
 /** True when `BotCheck` reports a failure or refusal for the same refused answer. */
