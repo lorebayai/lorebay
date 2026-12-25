@@ -158,13 +158,7 @@ async fn run_list_task_groups(
     let now = state.now_millis()?;
     let prompt = task_list_prompt((state, handle), caller, &authorized, (group, now)).await?;
     let Some(person_id) = filter_person_id(handle, caller, filters).await? else {
-        return Ok(TaskGroups {
-            space: Some(identity),
-            items: Vec::new(),
-            groups: group.is_none().then(empty_groups),
-            next_cursor: None,
-            prompt,
-        });
+        return Ok(empty_task_groups(identity, group, prompt));
     };
     let goal = filter_goal(handle, space_id, filters).await?;
     let db_now = live_database_now(handle.transaction()).await?;
@@ -204,6 +198,20 @@ async fn run_list_task_groups(
         next_cursor,
         prompt,
     })
+}
+
+fn empty_task_groups(
+    space: SpaceIdentity,
+    group: Option<TaskGroup>,
+    prompt: Option<TaskListPrompt>,
+) -> TaskGroups {
+    TaskGroups {
+        space: Some(space),
+        items: Vec::new(),
+        groups: group.is_none().then(empty_groups),
+        next_cursor: None,
+        prompt,
+    }
 }
 
 fn connect_prompt() -> TaskListPrompt {
