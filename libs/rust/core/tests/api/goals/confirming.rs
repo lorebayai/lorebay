@@ -386,7 +386,10 @@ async fn claimed_pass_waits_until_owner_checks_it() {
         let t = team(f).await;
         start(f, &t, vec![pass_fail("The release is usable")]).await;
         record(&t, &t.quill, "C-1", pass()).await;
-        assert_eq!(label(&goal(f, &t).await), "Quill says 1 check passes · review it to confirm");
+        assert_eq!(
+            label(&goal(f, &t).await),
+            "sam's Quill says 1 check passes · review it to confirm"
+        );
         let ConfirmGoalOutcome::Waiting(wait) =
             confirm(&t, &f.person, GoalConfirm::default()).await.unwrap()
         else {

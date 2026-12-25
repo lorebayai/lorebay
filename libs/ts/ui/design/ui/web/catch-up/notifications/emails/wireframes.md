@@ -24,7 +24,7 @@ agent's chat" only while the person has a chat for the request.
 │ Lorebay                                                                │
 │ Harbor asks you: "Order #4821 is $640, over the $500 cap. Refund in    │
 │ full?"                                                                 │
-│ Harbor (Claude) for you · Annual plans · T-41 Refunds batch 3          │
+│ Harbor (Claude) · Annual plans · T-41 Refunds batch 3                  │
 │ Options: Skip this order · Refund $500 · Refund in full, or an         │
 │ answer in your own words.                                              │
 │ Blocking since 10:02 Berlin time                                       │
@@ -56,7 +56,7 @@ password.
 │ ────────────────────────────────────────────────────────────────────── │
 │ Lorebay                                                                │
 │ Lark connected from a new tool                                         │
-│ Agent       Lark (Codex) for you                                       │
+│ Agent       Lark (Codex)                                               │
 │ Tool        Codex CLI · unverified                                     │
 │ Org         Acme                                                       │
 │ When        Nov 19, 14:07 Berlin time                                  │

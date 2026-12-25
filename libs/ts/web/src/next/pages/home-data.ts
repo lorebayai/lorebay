@@ -33,7 +33,8 @@ import {
 import type { Activity } from "../../views/catch-up/notifications/inbox/activity";
 import type { HomeAgent, HomeChange } from "../../views/home/home-page/model";
 import { type HomeSource, changeKinds } from "../../widgets";
-import { agentRow } from "./agents-data";
+import { agentRow, emptyAgentPageFacts, taskTitleKey } from "./agents-data";
+import { readAgentTasks } from "./agents-enrichment";
 import { readFeed } from "./feed-data";
 import { resultState } from "./files-data";
 import { requestView } from "./inbox-projection";
@@ -318,16 +319,29 @@ const agentStates = {
 
 const tints = { "tint-1": 1, "tint-2": 2, "tint-3": 3 } as const;
 
-function homeAgent(item: ListedAgent, context: HomeContext) {
+function homeAgent(
+  item: ListedAgent,
+  context: HomeContext,
+  tasks: {
+    taskTitles: Record<string, string>;
+    taskHeadlines: Record<string, string>;
+  },
+) {
   const { record } = agentRow(item, {
     nowMs: context.nowMs,
     timeZone: context.timeZone,
     viewerId: context.personId,
     namespaceSlug: context.namespace,
     webBase: context.webBase,
+    facts: { ...emptyAgentPageFacts(), taskTitles: tasks.taskTitles },
   });
   const tint = tints[record.tone as keyof typeof tints];
   const space = record.task?.spaceId ?? item.spaces[0]?.id;
+  const headline = item.current_task
+    ? tasks.taskHeadlines[
+        taskTitleKey(item.current_task.space.id, item.current_task.key)
+      ]
+    : undefined;
   const agent: ProjectedAgent = {
     id: item.id,
     name: item.name,
@@ -343,7 +357,7 @@ function homeAgent(item: ListedAgent, context: HomeContext) {
     state: agentStates[record.status],
     task: record.task && {
       title: record.task.title,
-      update: record.line,
+      update: headline ?? "",
       step: 0,
       total: 0,
     },
@@ -408,7 +422,8 @@ async function readAgents(context: HomeContext) {
     namespace: context.namespace,
     limit: 100,
   });
-  const agents = items.map((item) => homeAgent(item, context));
+  const tasks = await readAgentTasks(context.namespace, items);
+  const agents = items.map((item) => homeAgent(item, context, tasks));
   return {
     agents: agents.filter(({ space }) => space),
     tools: oneRowPerSignIn(

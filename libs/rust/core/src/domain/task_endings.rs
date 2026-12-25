@@ -7,7 +7,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_departure::bounded_reason_name;
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::agent_name;
 use super::id::decode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::live::can_read_live_task;
@@ -587,7 +587,12 @@ async fn cancel_phrase(
         )),
         TaskCancelCode::WontDo => {
             let agent_id = require_stored_id(caller.agent()?)?;
-            let names = agent_names(transaction, &[row.space_id]).await?;
+            let names = super::agent_names::stored_agent_names(
+                transaction,
+                &caller.tenant_id,
+                &[row.space_id],
+            )
+            .await?;
             let name = agent_name(&names, agent_id)?;
             let suffix = " won't do this";
             let bounded = bounded_reason_name(&name, TASK_REASON_MAX_CHARACTERS - suffix.len());
