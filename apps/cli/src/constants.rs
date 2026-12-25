@@ -57,8 +57,6 @@ pub(crate) const IDEMPOTENCY_IN_PROGRESS: &str = "idempotency.in_progress";
 pub(crate) const IDEMPOTENCY_KEY: &str = "Idempotency-Key";
 pub(crate) const INVALID_GRANT: &str = "invalid_grant";
 pub(crate) const LOGIN_REQUIRED_EXIT: u8 = 3;
-// Shorter than a run's code or a credential's secret, 44 characters each; no top-level domain is longer.
-pub(crate) const LONGEST_ADDRESS_PART: usize = 32;
 pub(crate) const NOT_FOUND_EXIT: u8 = 4;
 pub(crate) const NOT_FOUND_GENERIC: &str = "not_found.generic";
 pub(crate) const OAUTH_SURFACE: &str = "oauth";
@@ -67,6 +65,8 @@ pub(crate) const REFRESH_TOKEN: &str = "refresh_token";
 pub(crate) const RESOURCE: &str = "resource";
 pub(crate) const RUN_CREDENTIAL_ENV: &str = "LOREBAY_RUN_CREDENTIAL";
 pub(crate) const RUN_SERVER_ENV: &str = "LOREBAY_SERVER";
+// A 256-bit secret in base64url; a run's code and a credential's secret are 44 characters.
+pub(crate) const SHORTEST_SECRET: usize = 43;
 pub(crate) const SIGN_IN_PATH: &str = "/v1/sign-in";
 pub(crate) const UNSUPPORTED_EXIT: u8 = 7;
 pub(crate) const USAGE_EXIT: u8 = 2;

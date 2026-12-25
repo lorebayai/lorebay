@@ -12,12 +12,12 @@ use uuid::Uuid;
 use crate::agent_shell::{AgentNames, AgentShell, AgentTokenState, Source};
 use crate::commands::api_path;
 use crate::constants::{
-    CLI_CONNECTION, CLI_LOGIN_REQUIRED, CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL, GRANT_TYPE,
-    INVALID_GRANT, LONGEST_ADDRESS_PART, NAMESPACES, REFRESH_TOKEN, RESOURCE, RUN_CREDENTIAL_ENV,
-    RUN_SERVER_ENV,
+    CLI_CONNECTION, CLI_LOGIN_REQUIRED, CLI_USAGE, CLIENT_ID_FIELD, CODE, GRANT_TYPE,
+    INVALID_GRANT, NAMESPACES, REFRESH_TOKEN, RESOURCE, RUN_CREDENTIAL_ENV, RUN_SERVER_ENV,
+    SHORTEST_SECRET,
 };
 use crate::error::{Failure, Result};
-use crate::http::{Discovery, Http, invalid_response, invalid_url, required_text, written_url};
+use crate::http::{Discovery, Http, invalid_response, required_text, written_url};
 
 /// The sign-in `LOREBAY_RUN_CREDENTIAL` holds, for a run with no browser; nothing of it is saved.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -139,62 +139,48 @@ fn run_server() -> Result<String> {
             )
         })?;
     match written_url(&server) {
-        Ok(url) if is_written_address(&server, &url) => Ok(server),
-        _ => Err(name_server(invalid_url())),
+        Ok(url) if !may_hold_secret(&url) => Ok(server),
+        _ => Err(Failure::local(
+            CLI_USAGE,
+            format!(
+                "{RUN_SERVER_ENV} isn't a server's address. Give the server's host name or API base, such as lorebay.example.com: HTTPS, or HTTP on localhost, 127.0.0.0/8 or ::1, with no credentials, query or fragment. Check that no code, credential or token was pasted into it, as a name or path part of {SHORTEST_SECRET} or more characters may be one."
+            ),
+        )),
     }
 }
 
-// Stricter than `login --server`, which a person types and sees: no secret may pass for an address.
-fn is_written_address(text: &str, url: &Url) -> bool {
+// A code, a credential and an access token each end in their secret, so it ends the host name or a path part.
+fn may_hold_secret(url: &Url) -> bool {
     let host = match url.host() {
-        Some(Host::Domain(name)) => is_host_name(name.trim_end_matches('.')),
-        // A bare number parses as an IPv4 address that nobody wrote.
-        Some(Host::Ipv4(address)) => text.contains(&address.to_string()),
-        Some(Host::Ipv6(_)) => true,
-        None => false,
+        Some(Host::Domain(name)) => {
+            let name = name.strip_suffix('.').unwrap_or(name);
+            name.split('.').any(str::is_empty)
+                || name
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|last| last.len() >= SHORTEST_SECRET)
+        }
+        _ => false,
     };
-    host && url
-        .path()
-        .split(['/', '.'])
-        .all(|part| part.len() <= LONGEST_ADDRESS_PART)
-}
-
-fn is_host_name(name: &str) -> bool {
-    let plain = name.split('.').all(|label| {
-        !label.is_empty()
-            && label
+    host || url.path().split(['/', '.']).any(|part| {
+        part.len() >= SHORTEST_SECRET
+            && part
                 .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    });
-    // A code or a credential's secret ends the name it lands in, so the last label is checked closest.
-    let last = name.rsplit('.').next().unwrap_or_default();
-    let top_level = last.starts_with("xn--") || last.bytes().all(|byte| byte.is_ascii_alphabetic());
-    // `https:/host` and `https//host` read as a host named after the scheme.
-    plain
-        && last.len() <= LONGEST_ADDRESS_PART
-        && (top_level || !name.contains('.'))
-        && !matches!(name, "http" | "https")
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    })
 }
 
 // Never echoes the address or its host: a value that passes for an address may still be a secret.
 fn name_server(error: Failure) -> Failure {
-    let body = error.body();
-    match body[CODE].as_str() {
-        Some(CLI_USAGE) => Failure::local(
-            CLI_USAGE,
-            format!(
-                "{RUN_SERVER_ENV} isn't a server's address. {}",
-                body[DETAIL].as_str().unwrap_or_default()
-            ),
-        ),
-        Some(CLI_CONNECTION) => Failure::local(
-            CLI_CONNECTION,
-            format!(
-                "Could not reach a Lorebay server at the address in {RUN_SERVER_ENV}, or verify its certificate."
-            ),
-        ),
-        _ => error,
+    if error.body()[CODE] != CLI_CONNECTION {
+        return error;
     }
+    Failure::local(
+        CLI_CONNECTION,
+        format!(
+            "Could not reach a Lorebay server at the address in {RUN_SERVER_ENV}, or verify its certificate."
+        ),
+    )
 }
 
 // The server signed it a moment ago; the CLI reads the claim only to address its first call.

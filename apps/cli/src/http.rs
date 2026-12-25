@@ -975,7 +975,7 @@ pub(crate) fn invalid_response() -> Failure {
     Failure::local(CLI_CONNECTION, "The server returned an invalid response.")
 }
 
-pub(crate) fn invalid_url() -> Failure {
+fn invalid_url() -> Failure {
     Failure::local(
         CLI_USAGE,
         "Name the server by its host, such as lorebay.example.com, or one of its addresses: HTTPS, or HTTP on localhost, 127.0.0.0/8 or ::1, with no credentials, query or fragment.",

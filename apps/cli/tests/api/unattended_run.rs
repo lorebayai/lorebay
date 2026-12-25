@@ -270,20 +270,26 @@ async fn status_without_client(server: &Server, credential: &str, address: &str)
 #[tokio::test]
 async fn run_refuses_secret_as_server_address_before_any_client() {
     let server = Server::signed_in().await;
-    // The length of a code or a credential's secret, in characters a host name may hold.
-    let secret = "Ab1c".repeat(11);
+    // The shortest length refused, in the characters of a code or a credential's secret.
+    let secret = format!("{}Ab1", "Ab_-".repeat(10));
     let credential = format!("{}.{secret}", "Cl1d".repeat(5));
     let token = format!("eyJhbGci.eyJzdWIi.{secret}{secret}");
     let mut addresses = vec![
         format!("https://vendor.example/client.json.{secret}"),
-        format!("https://lorebay.example.com/{token}"),
-        // No address a person writes.
-        "8080".to_owned(),
-        "https:/lorebay.example.com".to_owned(),
+        "lorebay..example.com".to_owned(),
     ];
     for value in [&credential, &secret, &token] {
-        let forms = ["", "https://", "/", "//"].map(|front| format!("{front}{value}"));
-        addresses.extend(forms);
+        let fronts = [
+            "",
+            "https://",
+            "/",
+            "//",
+            "https:/",
+            "lorebay.example.com/",
+            "https://lorebay.example.com/api/",
+        ];
+        addresses.extend(fronts.map(|front| format!("{front}{value}")));
+        addresses.push(format!("{value}/api"));
     }
 
     for address in addresses {
@@ -299,14 +305,26 @@ async fn run_refuses_secret_as_server_address_before_any_client() {
 #[tokio::test]
 async fn run_takes_server_address_as_person_writes_it() {
     let server = Server::signed_in().await;
+    let label = "a".repeat(42);
+    let long_name = format!("{label}:8443");
+    let long_path = format!("https://lorebay.example.com/{label}/");
 
     for address in [
         "lorebay.example.com",
         "https://lorebay.example.com/api/",
         "lorebay:8443",
+        "lorebay.example.com.",
+        "lorebay_server:8443",
+        "lorebay.k8s",
+        "lorebay.prod-1",
+        &long_name,
+        "https://lorebay.example.com/acme/team/tasks/01944200-1234-7abc-8def-0123456789ab",
+        "https://lorebay.example.com/acme/%E5%9B%A2%E9%98%9F%E5%8D%8F%E4%BD%9C%E7%A9%BA%E9%97%B4",
+        &long_path,
         "http://localhost:1",
         "http://[::1]:1",
         "https://10.0.0.7",
+        "127.1",
         "lorebay.xn--p1ai",
     ] {
         let passed = status_without_client(&server, "client.secret", address).await;
