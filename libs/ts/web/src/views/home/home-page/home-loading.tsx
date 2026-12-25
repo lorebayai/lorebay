@@ -5,12 +5,18 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import css from "./home-page-view.module.css";
 
 /** Home before its widgets are read. */
-export function HomeLoading() {
+export function HomeLoading({
+  title,
+  loadingLabel,
+}: {
+  title: string;
+  loadingLabel: string;
+}) {
   return (
     <div className={css.page}>
-      <PageHeader title="Home" />
+      <PageHeader title={title} />
       <div role="status" aria-busy="true" className={css.stack}>
-        <VisuallyHidden>Loading Home</VisuallyHidden>
+        <VisuallyHidden>{loadingLabel}</VisuallyHidden>
         {["M", "M", "S"].map((size, index) => (
           <div
             key={index}

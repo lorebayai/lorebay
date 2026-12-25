@@ -9,5 +9,341 @@
   "personalUpdates": {
     "heading": "Inbox updates",
     "emptyTitle": "No Inbox updates yet."
+  },
+  "catalog": {
+    "groups": {
+      "attention": "What is waiting on me?",
+      "outcomes": "Are my goals getting done?",
+      "agents": "What are my agents doing?",
+      "changes": "What changed while I was away?",
+      "knowledge": "Is the knowledge I rely on sound?",
+      "shortcuts": "Where do I go next?",
+      "upkeep": "Is it sound and within its limits?"
+    },
+    "groupNames": {
+      "attention": "Attention",
+      "outcomes": "Outcomes",
+      "agents": "Agents",
+      "changes": "Catch-up",
+      "knowledge": "Knowledge",
+      "shortcuts": "Shortcuts",
+      "upkeep": "Upkeep"
+    },
+    "widgets": {
+      "waiting": {
+        "title": "Waiting on you",
+        "description": "Requests you can answer or review."
+      },
+      "asked": {
+        "title": "Asked by you",
+        "description": "Requests you and your agents sent."
+      },
+      "week": {
+        "title": "This week",
+        "description": "Goals and requests due in the next seven days."
+      },
+      "goals": {
+        "title": "My goals",
+        "description": "Your goals, with the ones in trouble first."
+      },
+      "done": {
+        "title": "Done lately",
+        "description": "Goals reached and results accepted this week."
+      },
+      "results": {
+        "title": "Latest results",
+        "description": "The latest results across your spaces."
+      },
+      "agents": {
+        "title": "My agents",
+        "description": "What your agents are doing and who needs an answer."
+      },
+      "live": {
+        "title": "Live now",
+        "description": "Open a live view for work in progress."
+      },
+      "spend": {
+        "title": "Agent spend",
+        "description": "Spend reported by your agents."
+      },
+      "changes": {
+        "title": "Since you looked",
+        "description": "What changed in the spaces you follow."
+      },
+      "feed": {
+        "title": "Feed",
+        "description": "The newest activity from your spaces."
+      },
+      "knowledge": {
+        "title": "Knowledge to review",
+        "description": "Knowledge changes that need a review."
+      },
+      "pinned": {
+        "title": "Pinned",
+        "description": "Goals, entries and live views you open often."
+      },
+      "start": {
+        "title": "Get started",
+        "description": "Bring your agent or set a goal."
+      },
+      "tools": {
+        "title": "Connected tools",
+        "description": "Agent sign-ins that need attention."
+      },
+      "cantOpen": {
+        "title": "Can’t open",
+        "description": "Files your agents couldn’t open."
+      },
+      "storage": {
+        "title": "Storage",
+        "description": "How much space your files use."
+      }
+    },
+    "templates": {
+      "balanced": {
+        "name": "Balanced",
+        "job": "A bit of everything"
+      },
+      "decide": {
+        "name": "Decide",
+        "job": "Focus on answers"
+      },
+      "lead": {
+        "name": "Lead goals",
+        "job": "Track goals and budget"
+      },
+      "run": {
+        "name": "Run agents",
+        "job": "Watch your agents work"
+      },
+      "follow": {
+        "name": "Follow along",
+        "job": "Catch up at a glance"
+      }
+    }
+  },
+  "widgetOrder": {
+    "toolStates": {
+      "needsSignIn": "Needs sign-in",
+      "waitingOk": "Waiting for OK",
+      "unused": "Unused",
+      "disconnected": "Disconnected",
+      "live": "Connected"
+    }
+  },
+  "widgetOptions": {
+    "orders": {
+      "waitingBlocking": "Blocking first",
+      "waitingOldest": "Oldest waiting",
+      "waitingKind": "By kind",
+      "bySpace": "By space",
+      "askedOldest": "Oldest first",
+      "askedPerson": "By person",
+      "weekSoonest": "Soonest",
+      "goalsHealth": "Worst health first",
+      "goalsDeadline": "Nearest deadline",
+      "doneNewest": "Newest",
+      "resultsNewest": "Newest delivered",
+      "resultsReview": "For me first",
+      "agentsWaiting": "Waiting first",
+      "agentsSpend": "Spend today",
+      "agentsActivity": "Recent activity",
+      "liveRequests": "Requests first",
+      "liveOldest": "Started earliest",
+      "spendLatest": "Latest report",
+      "spendLargest": "Largest figure",
+      "changesMost": "Most change",
+      "changesKind": "By kind of change",
+      "feedNewest": "Newest activity first",
+      "feedUnseen": "Unseen first",
+      "knowledgeWaiting": "Waiting on you first",
+      "knowledgeMost": "Most proposals",
+      "pinnedOrder": "Pin order",
+      "pinnedName": "A–Z",
+      "toolsSignIn": "Needs sign-in first",
+      "toolsAgent": "By agent",
+      "toolsTool": "By tool",
+      "cantOpenCheck": "Backing a check first",
+      "cantOpenSource": "By source",
+      "cantOpenGoal": "By goal",
+      "storageParts": "Storage parts",
+      "storageGoal": "Split by goal"
+    },
+    "filters": {
+      "kind": "Kind",
+      "agent": "Agent",
+      "health": "Health",
+      "state": "State",
+      "status": "Status",
+      "vendor": "Vendor",
+      "connection": "Connection",
+      "goal": "Goal",
+      "review": "Review",
+      "flag": "Flag",
+      "goals": "Goals",
+      "requests": "Requests",
+      "results": "Results",
+      "active": "Active",
+      "unclaimed": "Unclaimed",
+      "achieved": "Achieved",
+      "waitingOnYou": "Waiting on you",
+      "alsoDecide": "You can also decide",
+      "knowledgeEntries": "Knowledge entries",
+      "liveViews": "Live views"
+    }
+  },
+  "sentence": {
+    "noSpace": "You’re in no spaces yet",
+    "greeting": "Hello, <person>{name}</person>.",
+    "thisGoal": "This goal",
+    "changes": "{count, plural, one {# change since you looked} other {# changes since you looked}}",
+    "waiting": "{count, plural, =0 {Nothing needs you} =1 {One thing needs you} =2 {Two things need you} =3 {Three things need you} =4 {Four things need you} =5 {Five things need you} =6 {Six things need you} =7 {Seven things need you} =8 {Eight things need you} =9 {Nine things need you} other {# things need you}}",
+    "goalsOn": "your goals are on track",
+    "goalsOff": "{count, plural, =2 {two goals are off track} =3 {three goals are off track} =4 {four goals are off track} =5 {five goals are off track} =6 {six goals are off track} =7 {seven goals are off track} =8 {eight goals are off track} =9 {nine goals are off track} other {# goals are off track}}",
+    "goalsRisk": "{count, plural, =2 {two goals are at risk} =3 {three goals are at risk} =4 {four goals are at risk} =5 {five goals are at risk} =6 {six goals are at risk} =7 {seven goals are at risk} =8 {eight goals are at risk} =9 {nine goals are at risk} other {# goals are at risk}}",
+    "goalOff": "<goal>{name}</goal> <status>is off track</status>",
+    "goalRisk": "<goal>{name}</goal> <status>is at risk</status>",
+    "goalOn": "<goal>{name}</goal> <status>is on track</status>",
+    "clauseSeparator": ";",
+    "clauseEnd": "."
+  },
+  "pagination": {
+    "pages": "Pages",
+    "previous": "Previous",
+    "previousPage": "Previous page",
+    "next": "Next",
+    "nextPage": "Next page",
+    "page": "Page {number}",
+    "range": "<r>range</r> of <t>total</t>"
+  },
+  "edit": {
+    "templates": "Templates",
+    "layoutChanged": "Your Home changed on another device. Look it over and save again.",
+    "pinnedItems": "Pinned items",
+    "nothingPinned": "Nothing pinned yet.",
+    "pinOrderLabel": "Home pin order",
+    "templateItem": "{title} {size}",
+    "inUse": "In use",
+    "limitNotice": "Home holds up to {limit} widgets. Remove one to add another.",
+    "widgetGroups": "Widget groups",
+    "gallerySpace": "Gallery space",
+    "allSpaces": "All spaces",
+    "addTitle": "Add {title}",
+    "addedTitle": "{title} added",
+    "done": "Done",
+    "closeGallery": "Close the gallery",
+    "closeTemplates": "Close templates",
+    "editWidget": "Edit {name}",
+    "resized": "{name}, size {size}.",
+    "removed": "{name} removed.",
+    "moveInstructions": "Press Space or Enter to lift. Use the arrow keys to move. Press Space or Enter to drop, or Escape to cancel.",
+    "numbered": "{title} {position}"
+  },
+  "secondary": {
+    "feedEmpty": "Updates from people and agents will appear here.",
+    "knowledgeEmpty": "Knowledge changes will appear here when an agent asks you to review them.",
+    "knowledgeStatName": "Knowledge changes to decide",
+    "knowledgeOldest": "to decide · oldest {age}",
+    "knowledgeMark": "{space} · {count, plural, one {# change} other {# changes}} · {age}",
+    "pinnedEmpty": "Pin goals, entries or live views you open often",
+    "cantOpenNote": "Can’t open",
+    "unpinLabel": "Unpin {title}",
+    "unpin": "Unpin",
+    "pinnedGoalNote": "<spaceMark>{space}</spaceMark> · {state}",
+    "goalFallback": "Goal",
+    "connectTitle": "Connect your tool",
+    "connectDetail": "Paste the join prompt",
+    "setGoalTitle": "Set a goal",
+    "setGoalDetail": "Choose a space for your goal",
+    "usedBoth": "First used {first} · Last used {last}",
+    "firstUsed": "First used {date}",
+    "lastUsed": "Last used {date}",
+    "toolsEmpty": "Nothing to fix",
+    "toolsStatName": "Connected tools and agents",
+    "toolsStatLabel": "{tools, plural, one {connected tool} other {connected tools}} · {agents, plural, one {# agent} other {# agents}}",
+    "cantOpenEmpty": "Links will appear here when someone reports they can’t open them.",
+    "cantOpenStatName": "Links with access problems",
+    "cantOpenCount": "{count, plural, one {link with an access problem} other {links with access problems}}",
+    "cantOpenReported": "<reporterMark>{reporter}</reporterMark> can’t open this",
+    "cantOpenReportedAsk": "<reporterMark>{reporter}</reporterMark> can’t open this <ask>· Ask <contactMark>{contact}</contactMark></ask>",
+    "accessUnknown": "Access unknown",
+    "cantOpenDetailAsk": "{source} · Ask {contact}"
+  },
+  "widgets": {
+    "optionsLabel": "{title} options",
+    "order": "Order",
+    "space": "Space",
+    "allSpaces": "All spaces",
+    "savedSpaces": "Saved spaces · {count}",
+    "all": "All",
+    "seeAllPins": "{title}, see all pins",
+    "clearFilter": "Clear {space} filter",
+    "asks": "<actor>actor</actor> asks",
+    "kindQuestion": "Question",
+    "kindApproval": "Approval",
+    "kindReview": "Review",
+    "kindGoalDecision": "Goal decision",
+    "nothingWaiting": "Nothing is waiting on you",
+    "waitingCountLabel": "{count} waiting on you",
+    "waitingRequests": "{count, plural, one {request} other {requests}}",
+    "answer": "Answer",
+    "review": "Review",
+    "moreInInboxLabel": "{count} more in the Inbox",
+    "more": "{count} more",
+    "meanwhile": "Meanwhile, <askerMark>{asker}</askerMark>: <textMark>{text}</textMark>"
+  },
+  "knowledgeFocus": {
+    "title": "Review Knowledge",
+    "close": "Close"
+  },
+  "personal": {
+    "loading": "Loading your namespace",
+    "offlineDetail": "Reconnect to load this page.",
+    "homeTitle": "Home",
+    "allSpacesTitle": "All spaces",
+    "spacesTitle": "Spaces",
+    "noSpacesTitle": "You’re in no spaces yet",
+    "createLineGoal": "Create a space to bring in an agent or set a goal.",
+    "createLine": "Create a space to bring in an agent.",
+    "createSpace": "Create a space"
+  },
+  "view": {
+    "title": "Home",
+    "editLayout": "Edit layout",
+    "saveError": "Couldn’t save this change. Try again.",
+    "yourSpace": "your space",
+    "cantShow": "This widget can’t be shown.",
+    "cantView": "You can’t view this widget.",
+    "currentGoalsIn": "Current goals in {space}",
+    "leftSpace": "You left <spaceMark>{space}</spaceMark>",
+    "leftThisSpace": "You left this space",
+    "remove": "Remove",
+    "stillLoading": "Still loading…",
+    "lastUpdated": "Last updated <ageMark>{age}</ageMark>",
+    "openTitle": "Open <titleMark>{title}</titleMark>",
+    "waitingFacts": "{waiting} waiting · {blocking} blocking · Oldest {oldest}",
+    "waitingKindQuestion": "{count, plural, one {# question} other {# questions}}",
+    "waitingKindApproval": "{count, plural, one {# approval} other {# approvals}}",
+    "waitingKindReview": "{count, plural, one {# review} other {# reviews}}",
+    "waitingKindGoalDecision": "{count, plural, one {# goal decision} other {# goal decisions}}",
+    "waitingEmpty": "Requests from your spaces will appear here when someone needs your decision.",
+    "spaceActivity": "Space Activity",
+    "feed": "Feed",
+    "backToHome": "Back to Home",
+    "loadFailedTitle": "Home couldn’t load",
+    "loadFailedLine": "Try again to see your widgets.",
+    "tryAgain": "Try again",
+    "staleNotice": "Home shows your last view.",
+    "setupComplete": "Home is set up for you",
+    "switchToDecide": "Switch Home to Decide",
+    "change": "Change",
+    "dismissSetup": "Dismiss setup message",
+    "addWidgetQuestion": "Add {title} to Home?",
+    "findOpenSpace": "Find an open space in <spaceMark>{space}</spaceMark>.",
+    "askAdmin": "An org admin can add you to a space.",
+    "browseSpaces": "Browse <spaceMark>{space}</spaceMark>’s spaces",
+    "loading": "Loading Home",
+    "waitingHeading": "Waiting on you",
+    "close": "Close"
   }
 }

@@ -5,8 +5,8 @@ import { changeKinds, healthWords } from "./model";
 import {
   agentInSpace,
   signInAgents,
+  toolStateLabel,
   toolStates,
-  toolStateWords,
 } from "./widget-order";
 
 export type Option = { value: string; label: string };
@@ -22,80 +22,157 @@ export const defaultPreferences: Preferences = {
   filters: {},
 };
 
-const orderOptions: Partial<Record<WidgetKind, readonly Option[]>> = {
-  waiting: [
-    { value: "default", label: "Blocking first" },
-    { value: "oldest", label: "Oldest waiting" },
-    { value: "space", label: "By space" },
-    { value: "kind", label: "By kind" },
-  ],
-  asked: [
-    { value: "default", label: "Oldest first" },
-    { value: "person", label: "By person" },
-    { value: "space", label: "By space" },
-  ],
-  week: [
-    { value: "default", label: "Soonest" },
-    { value: "space", label: "By space" },
-  ],
-  goals: [
-    { value: "default", label: "Worst health first" },
-    { value: "deadline", label: "Nearest deadline" },
-  ],
-  done: [
-    { value: "default", label: "Newest" },
-    { value: "space", label: "By space" },
-  ],
-  results: [
-    { value: "default", label: "Newest delivered" },
-    { value: "review", label: "For me first" },
-    { value: "space", label: "By space" },
-  ],
-  agents: [
-    { value: "default", label: "Waiting first" },
-    { value: "spend", label: "Spend today" },
-    { value: "activity", label: "Recent activity" },
-  ],
-  live: [
-    { value: "default", label: "Requests first" },
-    { value: "oldest", label: "Started earliest" },
-  ],
-  spend: [
-    { value: "default", label: "Latest report" },
-    { value: "largest", label: "Largest figure" },
-  ],
-  changes: [
-    { value: "default", label: "Most change" },
-    { value: "kind", label: "By kind of change" },
-  ],
-  feed: [
-    { value: "default", label: "Newest activity first" },
-    { value: "unseen", label: "Unseen first" },
-  ],
-  knowledge: [
-    { value: "default", label: "Waiting on you first" },
-    { value: "space", label: "By space" },
-    { value: "most", label: "Most proposals" },
-  ],
-  pinned: [
-    { value: "default", label: "Pin order" },
-    { value: "name", label: "A–Z" },
-  ],
-  tools: [
-    { value: "default", label: "Needs sign-in first" },
-    { value: "agent", label: "By agent" },
-    { value: "tool", label: "By tool" },
-  ],
-  "cant-open": [
-    { value: "default", label: "Backing a check first" },
-    { value: "source", label: "By source" },
-    { value: "goal", label: "By goal" },
-  ],
-  storage: [
-    { value: "default", label: "Storage parts" },
-    { value: "goal", label: "Split by goal" },
-  ],
-};
+function orderOptions(
+  t: Translate,
+): Partial<Record<WidgetKind, readonly Option[]>> {
+  const bySpace = t("web.home.widgetOptions.orders.bySpace");
+  return {
+    waiting: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.waitingBlocking"),
+      },
+      {
+        value: "oldest",
+        label: t("web.home.widgetOptions.orders.waitingOldest"),
+      },
+      { value: "space", label: bySpace },
+      { value: "kind", label: t("web.home.widgetOptions.orders.waitingKind") },
+    ],
+    asked: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.askedOldest"),
+      },
+      {
+        value: "person",
+        label: t("web.home.widgetOptions.orders.askedPerson"),
+      },
+      { value: "space", label: bySpace },
+    ],
+    week: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.weekSoonest"),
+      },
+      { value: "space", label: bySpace },
+    ],
+    goals: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.goalsHealth"),
+      },
+      {
+        value: "deadline",
+        label: t("web.home.widgetOptions.orders.goalsDeadline"),
+      },
+    ],
+    done: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.doneNewest"),
+      },
+      { value: "space", label: bySpace },
+    ],
+    results: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.resultsNewest"),
+      },
+      {
+        value: "review",
+        label: t("web.home.widgetOptions.orders.resultsReview"),
+      },
+      { value: "space", label: bySpace },
+    ],
+    agents: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.agentsWaiting"),
+      },
+      { value: "spend", label: t("web.home.widgetOptions.orders.agentsSpend") },
+      {
+        value: "activity",
+        label: t("web.home.widgetOptions.orders.agentsActivity"),
+      },
+    ],
+    live: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.liveRequests"),
+      },
+      { value: "oldest", label: t("web.home.widgetOptions.orders.liveOldest") },
+    ],
+    spend: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.spendLatest"),
+      },
+      {
+        value: "largest",
+        label: t("web.home.widgetOptions.orders.spendLargest"),
+      },
+    ],
+    changes: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.changesMost"),
+      },
+      { value: "kind", label: t("web.home.widgetOptions.orders.changesKind") },
+    ],
+    feed: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.feedNewest"),
+      },
+      { value: "unseen", label: t("web.home.widgetOptions.orders.feedUnseen") },
+    ],
+    knowledge: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.knowledgeWaiting"),
+      },
+      { value: "space", label: bySpace },
+      {
+        value: "most",
+        label: t("web.home.widgetOptions.orders.knowledgeMost"),
+      },
+    ],
+    pinned: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.pinnedOrder"),
+      },
+      { value: "name", label: t("web.home.widgetOptions.orders.pinnedName") },
+    ],
+    tools: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.toolsSignIn"),
+      },
+      { value: "agent", label: t("web.home.widgetOptions.orders.toolsAgent") },
+      { value: "tool", label: t("web.home.widgetOptions.orders.toolsTool") },
+    ],
+    "cant-open": [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.cantOpenCheck"),
+      },
+      {
+        value: "source",
+        label: t("web.home.widgetOptions.orders.cantOpenSource"),
+      },
+      { value: "goal", label: t("web.home.widgetOptions.orders.cantOpenGoal") },
+    ],
+    storage: [
+      {
+        value: "default",
+        label: t("web.home.widgetOptions.orders.storageParts"),
+      },
+      { value: "goal", label: t("web.home.widgetOptions.orders.storageGoal") },
+    ],
+  };
+}
 
 const named = (options: readonly string[]) =>
   options.map((label) => ({ value: label, label }));
@@ -149,15 +226,19 @@ export function widgetOptions(
   const hasOutcomes =
     widgets.done.goals.length > 0 || widgets.accepted.length > 0;
   const hasSpend = agents.some(({ spendToday }) => spendToday !== undefined);
-  const orders = (orderOptions[kind] ?? []).filter(
+  const orders = (orderOptions(t)[kind] ?? []).filter(
     ({ value }) =>
       (kind !== "done" || hasOutcomes) && (value !== "spend" || hasSpend),
   );
+  const kindLabel = t("web.home.widgetOptions.filters.kind");
+  const agentLabel = t("web.home.widgetOptions.filters.agent");
+  const goalLabel = t("web.home.widgetOptions.filters.goal");
+  const stateLabel = t("web.home.widgetOptions.filters.state");
   const domains: Partial<Record<WidgetKind, readonly Filter[]>> = {
     waiting: [
       {
         key: "kind",
-        label: "Kind",
+        label: kindLabel,
         options: values(
           queue.requests
             .filter(({ target }) => allowed(target.spaceId))
@@ -169,7 +250,7 @@ export function widgetOptions(
     asked: [
       {
         key: "agent",
-        label: "Agent",
+        label: agentLabel,
         options: values(
           widgets.askedByYou.map(({ request }) => request.asker),
           compare,
@@ -179,11 +260,11 @@ export function widgetOptions(
     week: [
       {
         key: "kind",
-        label: "Kind",
+        label: kindLabel,
         options: hasGoals
           ? key([
-              ["goal", "Goals"],
-              ["request", "Requests"],
+              ["goal", t("web.home.widgetOptions.filters.goals")],
+              ["request", t("web.home.widgetOptions.filters.requests")],
             ])
           : [],
       },
@@ -191,7 +272,7 @@ export function widgetOptions(
     goals: [
       {
         key: "health",
-        label: "Health",
+        label: t("web.home.widgetOptions.filters.health"),
         options: key(
           Object.entries(healthWords(t)).filter(([state]) =>
             goals.some((goal) => goal.state === state),
@@ -200,22 +281,22 @@ export function widgetOptions(
       },
       {
         key: "state",
-        label: "State",
+        label: stateLabel,
         options: key([
-          ["active", "Active"],
-          ["unclaimed", "Unclaimed"],
-          ["achieved", "Achieved"],
+          ["active", t("web.home.widgetOptions.filters.active")],
+          ["unclaimed", t("web.home.widgetOptions.filters.unclaimed")],
+          ["achieved", t("web.home.widgetOptions.filters.achieved")],
         ]),
       },
     ],
     done: [
       {
         key: "kind",
-        label: "Kind",
+        label: kindLabel,
         options: widgets.done.goals.length
           ? key([
-              ["goal", "Goals"],
-              ["result", "Results"],
+              ["goal", t("web.home.widgetOptions.filters.goals")],
+              ["result", t("web.home.widgetOptions.filters.results")],
             ])
           : [],
       },
@@ -223,7 +304,7 @@ export function widgetOptions(
     agents: [
       {
         key: "state",
-        label: "Status",
+        label: t("web.home.widgetOptions.filters.status"),
         options: values(
           agents.map((item) => item.state),
           compare,
@@ -231,7 +312,7 @@ export function widgetOptions(
       },
       {
         key: "vendor",
-        label: "Vendor",
+        label: t("web.home.widgetOptions.filters.vendor"),
         options: values(
           agents.map((item) => item.vendor),
           compare,
@@ -239,7 +320,7 @@ export function widgetOptions(
       },
       {
         key: "connection",
-        label: "Connection",
+        label: t("web.home.widgetOptions.filters.connection"),
         options: values(
           agents.map((item) => item.connection),
           compare,
@@ -249,7 +330,7 @@ export function widgetOptions(
     live: [
       {
         key: "agent",
-        label: "Agent",
+        label: agentLabel,
         options: values(
           widgets.live.map((item) => item.agent),
           compare,
@@ -257,7 +338,7 @@ export function widgetOptions(
       },
       {
         key: "goal",
-        label: "Goal",
+        label: goalLabel,
         options: values(
           widgets.live.map((item) => item.title),
           compare,
@@ -267,7 +348,7 @@ export function widgetOptions(
     spend: [
       {
         key: "goal",
-        label: "Goal",
+        label: goalLabel,
         options: values(
           widgets.spend.flatMap((item) => item.goalNames ?? []),
           compare,
@@ -275,7 +356,7 @@ export function widgetOptions(
       },
       {
         key: "vendor",
-        label: "Vendor",
+        label: t("web.home.widgetOptions.filters.vendor"),
         options: values(
           widgets.spend.map((item) => item.vendor),
           compare,
@@ -285,7 +366,7 @@ export function widgetOptions(
     changes: [
       {
         key: "kind",
-        label: "Kind",
+        label: kindLabel,
         options: changeKinds(t).map((kind, index) => ({
           value: String(index),
           label: kind.charAt(0).toUpperCase() + kind.slice(1),
@@ -295,7 +376,7 @@ export function widgetOptions(
     feed: [
       {
         key: "goal",
-        label: "Goal",
+        label: goalLabel,
         options: values(
           widgets.feed.map((item) =>
             item.request?.target.section === "goals"
@@ -307,7 +388,7 @@ export function widgetOptions(
       },
       {
         key: "agent",
-        label: "Agent",
+        label: agentLabel,
         options: values(
           widgets.feed.map((item) => item.by),
           compare,
@@ -315,7 +396,7 @@ export function widgetOptions(
       },
       {
         key: "kind",
-        label: "Kind",
+        label: kindLabel,
         options: values(
           widgets.feed.map((item) => item.group),
           compare,
@@ -325,15 +406,15 @@ export function widgetOptions(
     knowledge: [
       {
         key: "reviewer",
-        label: "Review",
+        label: t("web.home.widgetOptions.filters.review"),
         options: key([
-          ["yours", "Waiting on you"],
-          ["also", "You can also decide"],
+          ["yours", t("web.home.widgetOptions.filters.waitingOnYou")],
+          ["also", t("web.home.widgetOptions.filters.alsoDecide")],
         ]),
       },
       {
         key: "flag",
-        label: "Flag",
+        label: t("web.home.widgetOptions.filters.flag"),
         options: values(
           widgets.knowledge.batches.map((item) => item.flag),
           compare,
@@ -343,18 +424,18 @@ export function widgetOptions(
     pinned: [
       {
         key: "kind",
-        label: "Kind",
+        label: kindLabel,
         options: key([
-          ["goal", "Goals"],
-          ["entry", "Knowledge entries"],
-          ["live-view", "Live views"],
+          ["goal", t("web.home.widgetOptions.filters.goals")],
+          ["entry", t("web.home.widgetOptions.filters.knowledgeEntries")],
+          ["live-view", t("web.home.widgetOptions.filters.liveViews")],
         ]),
       },
     ],
     tools: [
       {
         key: "agent",
-        label: "Agent",
+        label: agentLabel,
         options: values(
           widgets.tools.flatMap((item) =>
             signInAgents(item).map(({ name }) => name),
@@ -364,13 +445,13 @@ export function widgetOptions(
       },
       {
         key: "state",
-        label: "State",
+        label: stateLabel,
         options: key(
           toolStates
             .filter((state) =>
               widgets.tools.some(({ status }) => status.state === state),
             )
-            .map((state) => [state, toolStateWords[state]] as const),
+            .map((state) => [state, toolStateLabel(t, state)] as const),
         ),
       },
     ],

@@ -64,8 +64,13 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { widgetLanes } from "./layout";
-import { homeSentence } from "./sentence";
+import {
+  homeSentence,
+  type HomeSentence,
+  type SentenceClause,
+} from "./sentence";
 
 import {
   catalog,
@@ -240,20 +245,24 @@ const memberWidgetKinds: readonly WidgetKind[] = [
   "tools",
   "knowledge",
 ];
-const paginationLabels = {
-  previous: "Previous",
-  previousPage: "Previous page",
-  next: "Next",
-  nextPage: "Next page",
-  page: (number: string) => `Page ${number}`,
-  range: (range: ReactNode, total: ReactNode) => (
-    <>
+function usePaginationLabels() {
+  const t = useTranslations();
+  return {
+    previous: t("web.home.pagination.previous"),
+    previousPage: t("web.home.pagination.previousPage"),
+    next: t("web.home.pagination.next"),
+    nextPage: t("web.home.pagination.nextPage"),
+    page: (number: string) => t("web.home.pagination.page", { number }),
+    range: (range: ReactNode, total: ReactNode) => (
       <bdi>
-        {range} of {total}
+        {t.rich("web.home.pagination.range", {
+          r: () => range,
+          t: () => total,
+        })}
       </bdi>
-    </>
-  ),
-};
+    ),
+  };
+}
 
 function PagedRows<T>({
   items,
@@ -262,6 +271,8 @@ function PagedRows<T>({
   items: readonly T[];
   render: (page: readonly T[]) => ReactNode;
 }) {
+  const t = useTranslations();
+  const paginationLabels = usePaginationLabels();
   const [requested, setPage] = useState(1);
   const page = Math.min(
     requested,
@@ -273,7 +284,7 @@ function PagedRows<T>({
       {render(items.slice(start, start + fullListPageSize))}
       {items.length > fullListPageSize && (
         <Pagination
-          aria-label="Pages"
+          aria-label={t("web.home.pagination.pages")}
           labels={paginationLabels}
           page={page}
           pageSize={fullListPageSize}
@@ -489,6 +500,7 @@ function EditLayoutButton({
 }: {
   onStartEdit: NonNullable<HomePageViewProps["onStartEdit"]>;
 }) {
+  const t = useTranslations();
   return (
     <Button
       className={css.editLayout}
@@ -499,19 +511,108 @@ function EditLayoutButton({
         onStartEdit(null);
       }}
     >
-      Edit layout
+      {t("web.home.view.editLayout")}
     </Button>
   );
 }
 
-function Greeting({ text, name }: { text: string; name: string }) {
-  const at = text.lastIndexOf(name);
-  if (at < 0) return text;
+function waitingKindCount(
+  t: Translate,
+  kind: Request["kind"],
+  count: number,
+): string {
+  switch (kind) {
+    case "Question":
+      return t("web.home.view.waitingKindQuestion", { count });
+    case "Approval":
+      return t("web.home.view.waitingKindApproval", { count });
+    case "Review":
+      return t("web.home.view.waitingKindReview", { count });
+    case "Goal decision":
+      return t("web.home.view.waitingKindGoalDecision", { count });
+  }
+}
+
+function renderGoalClause(
+  t: Translate,
+  clause: Extract<SentenceClause, { kind: "goal" }>,
+) {
+  const key =
+    clause.status === "off"
+      ? "web.home.sentence.goalOff"
+      : clause.status === "risk"
+        ? "web.home.sentence.goalRisk"
+        : "web.home.sentence.goalOn";
+  return t.rich(key, {
+    name: clause.text,
+    goal: (chunks) => <bdi>{chunks}</bdi>,
+    status: (chunks) => <span className={css.sentenceStatus}>{chunks}</span>,
+  });
+}
+
+function renderClauseBody(t: Translate, clause: SentenceClause): ReactNode {
+  switch (clause.kind) {
+    case "changes":
+      return t("web.home.sentence.changes", { count: clause.count });
+    case "waiting":
+      return t("web.home.sentence.waiting", { count: clause.count });
+    case "goals":
+      return clause.status === "on"
+        ? t("web.home.sentence.goalsOn")
+        : clause.status === "off"
+          ? t("web.home.sentence.goalsOff", { count: clause.count })
+          : t("web.home.sentence.goalsRisk", { count: clause.count });
+    case "goal":
+      return renderGoalClause(t, clause);
+  }
+}
+
+function renderHomeSentence(
+  t: Translate,
+  value: HomeSentence,
+  onNavigate?: (href: string) => void,
+) {
   return (
     <>
-      {text.slice(0, at)}
-      <bdi>{name}</bdi>
-      {text.slice(at + name.length)}
+      <span className={css.sentenceGreeting}>
+        {value.greeting.kind === "noSpace"
+          ? t("web.home.sentence.noSpace")
+          : t.rich("web.home.sentence.greeting", {
+              name: value.greeting.name,
+              person: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+        {value.clauses.length ? " " : ""}
+      </span>
+      {value.clauses.map((clause, index) => {
+        const body = renderClauseBody(t, clause);
+        const href = onNavigate ? clause.href : undefined;
+        const ending =
+          index + 1 === value.clauses.length
+            ? t("web.home.sentence.clauseEnd")
+            : `${t("web.home.sentence.clauseSeparator")} `;
+        return (
+          <span key={clause.kind} className={css.sentenceClause}>
+            {href ? (
+              <a
+                href={href}
+                title={
+                  clause.kind === "goal" && clause.goal.name !== clause.text
+                    ? clause.goal.name
+                    : undefined
+                }
+                onClick={(event) => {
+                  followRouteLink(event, href, onNavigate);
+                }}
+              >
+                {body}
+              </a>
+            ) : (
+              body
+            )}
+            {ending}
+          </span>
+        );
+      })}
     </>
   );
 }
@@ -537,6 +638,7 @@ function useEditFocus(editing: boolean) {
 export class SaveRefused extends Error {}
 
 export function HomePageView(props: HomePageViewProps) {
+  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   useEditFocus(Boolean(props.edit));
@@ -606,7 +708,7 @@ export function HomePageView(props: HomePageViewProps) {
               title={
                 mode === "unknown" || mode === "no-access" ? undefined : (
                   <div className={css.shellTitle}>
-                    <span>Home</span>
+                    <span>{t("web.home.view.title")}</span>
                     {startEdit && <EditLayoutButton onStartEdit={startEdit} />}
                   </div>
                 )
@@ -701,6 +803,7 @@ function HomePageContent({
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const widgetCatalog = catalog(t);
   const viewer = attention === "changes";
   const noSpace = mode === "no-space";
   const offline = mode === "offline";
@@ -845,7 +948,7 @@ function HomePageContent({
           setActionError(
             error instanceof SaveRefused
               ? error.message
-              : "Couldn’t save this change. Try again.",
+              : t("web.home.view.saveError"),
           );
       } finally {
         pending.current.delete(key);
@@ -1093,9 +1196,10 @@ function HomePageContent({
     );
   }
   const activityHref = (id?: string) => spaceRoute(id, "space_feed");
-  const spaceName = (id?: string) => spaceFor(id)?.name ?? id ?? "your space";
+  const spaceName = (id?: string) =>
+    spaceFor(id)?.name ?? id ?? t("web.home.view.yourSpace");
   const visibleSpaceIds = spaces.map(({ id }) => id);
-  const sentence = homeSentence({
+  const sentence = homeSentence(t, {
     name: firstName,
     loading,
     noSpace,
@@ -1382,7 +1486,7 @@ function HomePageContent({
             (waitingState === "ready" || waitingState === "loading")
           ),
       );
-  const galleryOptions = gallery.filter(
+  const galleryOptions = gallery(t).filter(
     ({ kind }) => widgetKind(kind) && widgetAllowed(kind),
   );
 
@@ -1482,7 +1586,7 @@ function HomePageContent({
       if (filled(fill)) return fill;
       return preview ? null : (
         <Card>
-          <p className={css.widgetMessage}>This widget can’t be shown.</p>
+          <p className={css.widgetMessage}>{t("web.home.view.cantShow")}</p>
         </Card>
       );
     }
@@ -1490,7 +1594,7 @@ function HomePageContent({
       if (preview) return null;
       return (
         <WidgetCard kind={kind} spaces={[]}>
-          <p className={css.widgetMessage}>You can’t view this widget.</p>
+          <p className={css.widgetMessage}>{t("web.home.view.cantView")}</p>
         </WidgetCard>
       );
     }
@@ -1528,8 +1632,10 @@ function HomePageContent({
     const current =
       kind === "changes" ? currentGoalSpace(subjectSpaceId, scopes) : undefined;
     const title = current
-      ? `Current goals in ${spaceName(current)}`
-      : catalog[kind].title;
+      ? t("web.home.view.currentGoalsIn", {
+          space: `\u2068${spaceName(current)}\u2069`,
+        })
+      : widgetCatalog[kind].title;
     const actionsUnavailable = widgetActionsUnavailable(kind);
     const leftName = leftSpace?.itemId === item.id ? leftSpace.name : undefined;
     const left = leftName !== undefined || Boolean(leftItems?.has(item.id));
@@ -1541,7 +1647,14 @@ function HomePageContent({
     const staleAge = !preview && status?.state === "stale" ? status.age : null;
     const body = left ? (
       <div className={css.widgetMessage}>
-        <span>{leftName ? `You left ${leftName}` : "You left this space"}</span>
+        <span>
+          {leftName
+            ? t.rich("web.home.view.leftSpace", {
+                space: leftName,
+                spaceMark: (chunks) => <bdi>{chunks}</bdi>,
+              })
+            : t("web.home.view.leftThisSpace")}
+        </span>
         <Button
           variant="secondary"
           disabled={!ready || !onLayoutChange}
@@ -1553,7 +1666,7 @@ function HomePageContent({
             }));
           }}
         >
-          Remove
+          {t("web.home.view.remove")}
         </Button>
       </div>
     ) : availability === "failed" ? null : availability === "loading" ? (
@@ -1561,7 +1674,7 @@ function HomePageContent({
         <span />
         <span />
         <span />
-        <small>Still loading…</small>
+        <small>{t("web.home.view.stillLoading")}</small>
       </div>
     ) : kind === "waiting" ? (
       <WaitingContents
@@ -1642,7 +1755,10 @@ function HomePageContent({
       <>
         {staleAge && (
           <p className={css.stale} dir="auto">
-            Last updated <bdi>{staleAge}</bdi>
+            {t.rich("web.home.view.lastUpdated", {
+              age: staleAge,
+              ageMark: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </p>
         )}
         <HomeSinceYouLooked
@@ -1794,7 +1910,10 @@ function HomePageContent({
         >
           {staleAge && !offline && kind !== "changes" && (
             <p className={css.stale} dir="auto">
-              Last updated <bdi>{staleAge}</bdi>
+              {t.rich("web.home.view.lastUpdated", {
+                age: staleAge,
+                ageMark: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </p>
           )}
           {body}
@@ -1875,14 +1994,18 @@ function HomePageContent({
                 followRouteLink(event, href, navigation.onNavigate);
               }}
             >
-              Open {view.title} <ArrowUpRight size={16} />
+              {t.rich("web.home.view.openTitle", {
+                title: view.title,
+                titleMark: (chunks) => <bdi>{chunks}</bdi>,
+              })}{" "}
+              <ArrowUpRight size={16} />
             </a>
           )}
         </>
       );
     }
     const { allowed, subject } = detailAccess(view);
-    if (!allowed) return <p>You can’t view this widget.</p>;
+    if (!allowed) return <p>{t("web.home.view.cantView")}</p>;
     const preference = prefs[view.itemId ?? view.kind] ?? defaultPreferences;
     const scope =
       (view.kind === "storage" || view.kind === "cant-open") && subject
@@ -1906,30 +2029,28 @@ function HomePageContent({
           <>
             {pending.length ? (
               <p className={css.listFacts}>
-                {pending.length} waiting ·{" "}
-                {pending.filter(({ blocking }) => blocking).length} blocking ·
-                Oldest{" "}
-                {
-                  pending.reduce((oldest, request) =>
+                {t("web.home.view.waitingFacts", {
+                  waiting: format.number(pending.length),
+                  blocking: format.number(
+                    pending.filter(({ blocking }) => blocking).length,
+                  ),
+                  oldest: pending.reduce((oldest, request) =>
                     request.minutes > oldest.minutes ? request : oldest,
-                  ).age
-                }
+                  ).age,
+                })}
                 <span>
                   {Array.from(new Set(pending.map(({ kind }) => kind)))
                     .map((kind) => {
                       const count = pending.filter(
                         (request) => request.kind === kind,
                       ).length;
-                      return `${String(count)} ${kind.toLowerCase()}${count === 1 ? "" : "s"}`;
+                      return waitingKindCount(t, kind, count);
                     })
                     .join(" · ")}
                 </span>
               </p>
             ) : (
-              <p>
-                Requests from your spaces will appear here when someone needs
-                your decision.
-              </p>
+              <p>{t("web.home.view.waitingEmpty")}</p>
             )}
 
             <PagedRows
@@ -2049,7 +2170,9 @@ function HomePageContent({
                   if (href) followRouteLink(event, href, navigation.onNavigate);
                 }}
               >
-                {activity ? "Space Activity" : "Feed"}{" "}
+                {activity
+                  ? t("web.home.view.spaceActivity")
+                  : t("web.home.view.feed")}{" "}
                 <ArrowUpRight size={16} />
               </a>
             )}
@@ -2111,8 +2234,10 @@ function HomePageContent({
       : "title" in read
         ? read.title
         : readGoalSpace
-          ? `Current goals in ${spaceName(readGoalSpace)}`
-          : catalog[read.kind].title
+          ? t("web.home.view.currentGoalsIn", {
+              space: `\u2068${spaceName(readGoalSpace)}\u2069`,
+            })
+          : widgetCatalog[read.kind].title
     : "";
   const activeQuestion =
     phone && canDecide && sheetRequest && currentQuestion(sheetRequest);
@@ -2141,7 +2266,7 @@ function HomePageContent({
             phone={phone}
             backHref={homeHref}
             onNavigate={navigation.onNavigate}
-            backLabel="Back to Home"
+            backLabel={t("web.home.view.backToHome")}
           />
         ) : mode === "personal" ? (
           <PersonalLandingView
@@ -2156,16 +2281,16 @@ function HomePageContent({
           />
         ) : failed ? (
           <>
-            <PageHeader title="Home" />
+            <PageHeader title={t("web.home.view.title")} />
             {inboxBanner}
             {saveNotice}
             <PageListState
-              title="Home couldn’t load"
-              line="Try again to see your widgets."
+              title={t("web.home.view.loadFailedTitle")}
+              line={t("web.home.view.loadFailedLine")}
               pose="error"
               action={
                 onRefresh && {
-                  label: "Try again",
+                  label: t("web.home.view.tryAgain"),
                   onClick: () => {
                     retrying.current = true;
                     onRefresh();
@@ -2177,7 +2302,7 @@ function HomePageContent({
         ) : (
           <>
             {noSpace ? (
-              <PageHeader title="Home" />
+              <PageHeader title={t("web.home.view.title")} />
             ) : (
               <header className={css.pageHead}>
                 <h1
@@ -2187,82 +2312,10 @@ function HomePageContent({
                   dir="auto"
                 >
                   <span className={css.sentenceMeasure} aria-hidden="true">
-                    <span className={css.sentenceGreeting}>
-                      <Greeting
-                        text={initialSentence.greeting}
-                        name={firstName}
-                      />
-                      {initialSentence.clauses.length ? " " : ""}
-                    </span>
-                    {initialSentence.clauses.map((clause, index) => (
-                      <span key={clause.kind} className={css.sentenceClause}>
-                        {clause.kind === "goal" ? (
-                          <>
-                            <bdi>{clause.text}</bdi>{" "}
-                            <span className={css.sentenceStatus}>
-                              is {clause.status}
-                            </span>
-                          </>
-                        ) : (
-                          clause.text
-                        )}
-                        {index + 1 === initialSentence.clauses.length
-                          ? "."
-                          : "; "}
-                      </span>
-                    ))}
+                    {renderHomeSentence(t, initialSentence)}
                   </span>
                   <span aria-live="polite">
-                    <span className={css.sentenceGreeting}>
-                      <Greeting text={sentence.greeting} name={firstName} />
-                      {sentence.clauses.length ? " " : ""}
-                    </span>
-                    {sentence.clauses.map((clause, index) => {
-                      const href = clause.href;
-                      return (
-                        <span key={clause.kind} className={css.sentenceClause}>
-                          {href ? (
-                            <a
-                              href={href}
-                              title={
-                                clause.kind === "goal" &&
-                                clause.goal.name !== clause.text
-                                  ? clause.goal.name
-                                  : undefined
-                              }
-                              onClick={(event) => {
-                                followRouteLink(
-                                  event,
-                                  href,
-                                  navigation.onNavigate,
-                                );
-                              }}
-                            >
-                              {clause.kind === "goal" ? (
-                                <>
-                                  <bdi>{clause.text}</bdi>{" "}
-                                  <span className={css.sentenceStatus}>
-                                    is {clause.status}
-                                  </span>
-                                </>
-                              ) : (
-                                clause.text
-                              )}
-                            </a>
-                          ) : clause.kind === "goal" ? (
-                            <>
-                              <bdi>{clause.text}</bdi>{" "}
-                              <span className={css.sentenceStatus}>
-                                is {clause.status}
-                              </span>
-                            </>
-                          ) : (
-                            clause.text
-                          )}
-                          {index + 1 === sentence.clauses.length ? "." : "; "}
-                        </span>
-                      );
-                    })}
+                    {renderHomeSentence(t, sentence, navigation.onNavigate)}
                   </span>
                 </h1>
                 {(!frame || embedded || phone) &&
@@ -2281,7 +2334,7 @@ function HomePageContent({
             )}
             {state === "stale" && (
               <OfflineNotice onRetry={onRefresh}>
-                Home shows your last view.
+                {t("web.home.view.staleNotice")}
               </OfflineNotice>
             )}
 
@@ -2291,7 +2344,7 @@ function HomePageContent({
               (notices?.template &&
                 isReleased("template_suggestions", navigation.released))) && (
               <div className={css.introNote}>
-                <span>Home is set up for you</span>
+                <span>{t("web.home.view.setupComplete")}</span>
                 {ready && canEdit && (
                   <Button
                     variant="ghost"
@@ -2308,18 +2361,19 @@ function HomePageContent({
                     isReleased("template_suggestions", navigation.released) ? (
                       <>
                         <span className={css.withArrow}>
-                          Switch Home to Decide <Icon icon={ChevronRight} />
+                          {t("web.home.view.switchToDecide")}{" "}
+                          <Icon icon={ChevronRight} />
                         </span>
                       </>
                     ) : (
-                      "Change"
+                      t("web.home.view.change")
                     )}
                   </Button>
                 )}
                 <IconButton
                   className={css.touchIcon}
                   icon={X}
-                  label="Dismiss setup message"
+                  label={t("web.home.view.dismissSetup")}
                   onClick={() => onDismissNotice?.("setup")}
                 />
               </div>
@@ -2335,8 +2389,11 @@ function HomePageContent({
                 <WidgetGallerySuggestion
                   variant="line"
                   phone={phone}
-                  title="Knowledge to review"
-                  labels={{ question: (title) => `Add ${title} to Home?` }}
+                  title={widgetCatalog.knowledge.title}
+                  labels={{
+                    question: (title) =>
+                      t("web.home.view.addWidgetQuestion", { title }),
+                  }}
                   onAdd={() => {
                     if (
                       writeLayout((current) => ({
@@ -2357,10 +2414,13 @@ function HomePageContent({
                 emptyCard
               ) : (
                 <PageListState
-                  title={sentence.greeting}
+                  title={t("web.home.sentence.noSpace")}
                   line={
                     canBrowseSpaces && namespaceHref && namespaceName ? (
-                      `Find an open space in ${namespaceName}.`
+                      t.rich("web.home.view.findOpenSpace", {
+                        space: namespaceName,
+                        spaceMark: (chunks) => <bdi>{chunks}</bdi>,
+                      })
                     ) : spaceOwner ? (
                       <EmptySpaceContact
                         owner={spaceOwner}
@@ -2368,7 +2428,7 @@ function HomePageContent({
                         onNavigate={navigation.onNavigate}
                       />
                     ) : (
-                      "An org admin can add you to a space."
+                      t("web.home.view.askAdmin")
                     )
                   }
                   actionContent={
@@ -2390,7 +2450,10 @@ function HomePageContent({
                           );
                         }}
                       >
-                        Browse {namespaceName}’s spaces
+                        {t.rich("web.home.view.browseSpaces", {
+                          space: namespaceName,
+                          spaceMark: (chunks) => <bdi>{chunks}</bdi>,
+                        })}
                       </Button>
                     ) : undefined
                   }
@@ -2402,7 +2465,7 @@ function HomePageContent({
                 aria-busy="true"
                 className={css.templateSkeleton}
               >
-                <VisuallyHidden>Loading Home</VisuallyHidden>
+                <VisuallyHidden>{t("web.home.view.loading")}</VisuallyHidden>
                 {arrangement(
                   phone,
                   renderItems,
@@ -2443,7 +2506,7 @@ function HomePageContent({
                   leftItems={leftItems}
                   title={(kind) =>
                     spaceWidgets?.[kind]?.title ??
-                    (widgetKind(kind) ? catalog[kind].title : kind)
+                    (widgetKind(kind) ? widgetCatalog[kind].title : kind)
                   }
                   render={renderWidget}
                   projectColumns={(ordered) =>
@@ -2495,7 +2558,7 @@ function HomePageContent({
                 editing={editing}
                 title={(kind) =>
                   spaceWidgets?.[kind]?.title ??
-                  (widgetKind(kind) ? catalog[kind].title : kind)
+                  (widgetKind(kind) ? widgetCatalog[kind].title : kind)
                 }
                 spaces={spaces}
                 leftItems={leftItems}
@@ -2520,7 +2583,7 @@ function HomePageContent({
                 onClose={() => {
                   editing.onPanelChange(null);
                 }}
-                templates={templates.map((entry) => ({
+                templates={templates(t).map((entry) => ({
                   ...entry,
                   items: entry.items.filter(
                     ({ kind }) => !widgetKind(kind) || widgetAllowed(kind),
@@ -2570,7 +2633,7 @@ function HomePageContent({
                   variant="compact"
                   action={{
                     id: first.id,
-                    heading: "Waiting on you",
+                    heading: t("web.home.view.waitingHeading"),
                     actor: (
                       <Tile
                         aria-hidden="true"
@@ -2585,8 +2648,12 @@ function HomePageContent({
                     ),
                     title: first.question,
                     short: first.question,
-                    subtitle: receiptFor(first)?.text ?? "Waiting on you",
-                    openLabel: first.options ? "Answer" : "Review",
+                    subtitle:
+                      receiptFor(first)?.text ??
+                      t("web.home.view.waitingHeading"),
+                    openLabel: first.options
+                      ? t("web.home.widgets.answer")
+                      : t("web.home.widgets.review"),
                     openDirect: () => {
                       openRequest(first);
                     },
@@ -2644,7 +2711,7 @@ function HomePageContent({
               <IconButton
                 className={css.touchIcon}
                 icon={X}
-                label="Close"
+                label={t("web.home.view.close")}
                 onClick={() => {
                   setRead(undefined);
                 }}
@@ -2742,7 +2809,7 @@ function HomePageContent({
                     <IconButton
                       className={css.touchIcon}
                       icon={X}
-                      label="Close"
+                      label={t("web.home.view.close")}
                       onClick={closeReview}
                     />
                   </header>

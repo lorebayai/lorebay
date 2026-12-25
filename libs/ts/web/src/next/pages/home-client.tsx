@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 
@@ -19,12 +20,13 @@ import {
   SaveRefused,
 } from "../../views/home/home-page/home-page-view";
 import type { HomeSecondaryData } from "../../views/home/home-page/secondary";
-import type {
-  HomeEdit,
-  HomeLayout,
-  HomeMode,
-  HomePanel,
-  HomeWidgetStatus,
+import {
+  homeWidgetLimit,
+  type HomeEdit,
+  type HomeLayout,
+  type HomeMode,
+  type HomePanel,
+  type HomeWidgetStatus,
 } from "../../views/home/home-page/model";
 import type { PersonalUpdate } from "../../views/home/personal-namespace/personal-namespace-model";
 import { basedRouteHref } from "../../shell/route-navigation";
@@ -75,8 +77,6 @@ const openKinds: Readonly<Record<string, string>> = {
   agent: "agent",
   space: "space",
 };
-const saveFailed = "The Home layout was not saved.";
-const tooMany = "Home holds at most 50 widgets. Remove some, then save.";
 
 type Editing = {
   base: HomeLayoutAnswer;
@@ -223,6 +223,7 @@ export function HomeClient({
   homeEmpty,
   inboxEmpty,
 }: HomeClientProps) {
+  const t = useTranslations();
   const frameContext = useContext(FrameContext);
   if (!frameContext) {
     throw new Error("HomeClient requires FrameContext from FrameRoute.");
@@ -430,8 +431,11 @@ export function HomeClient({
         setEditing((old) => old && { ...old, layoutChanged: true });
         return false;
       }
-      if (!result.ok && result.code === "limit") throw new SaveRefused(tooMany);
-      throw new Error(saveFailed);
+      if (!result.ok && result.code === "limit")
+        throw new SaveRefused(
+          t("web.shell.home.tooMany", { limit: homeWidgetLimit }),
+        );
+      throw new Error(t("web.shell.home.saveFailed"));
     },
     onCancel: () => {
       setEditing(undefined);
@@ -621,16 +625,16 @@ export function HomeClient({
             return;
           }
           router.refresh();
-          throw new Error(saveFailed);
+          throw new Error(t("web.shell.home.saveFailed"));
         });
       }}
       onLayoutChange={async (next) => {
         const result = await save(saved, merge(saved.widgets, next.items));
         const current = "home" in result ? result.home.layout : null;
-        if (!current) throw new Error(saveFailed);
+        if (!current) throw new Error(t("web.shell.home.saveFailed"));
         keep(current);
         // A thrown refusal is what tells the person to try again.
-        if (!result.ok) throw new Error(saveFailed);
+        if (!result.ok) throw new Error(t("web.shell.home.saveFailed"));
         return { current: viewLayout(current) };
       }}
       onOpenAddress={open}
