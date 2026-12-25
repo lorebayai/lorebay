@@ -95,7 +95,6 @@ pub(super) trait ControlOperation: Send + Sync {
         &'a self,
         transaction: &'a DatabaseTransaction,
         row: &'a space_person_request::Model,
-        reader: &'a Caller,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>>;
 
     /// Makes the change in the current write.
@@ -200,7 +199,6 @@ impl ControlOperation for ChangeSpace {
         &'a self,
         transaction: &'a DatabaseTransaction,
         row: &'a space_person_request::Model,
-        _reader: &'a Caller,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         async move {
             let (space, slug) = current_space(transaction, row_space(row)?).await?;
@@ -296,7 +294,6 @@ impl ControlOperation for RotateJoinCode {
         &'a self,
         _transaction: &'a DatabaseTransaction,
         _row: &'a space_person_request::Model,
-        _reader: &'a Caller,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         ready(Ok(Verdict::Ready(None))).boxed()
     }
@@ -431,7 +428,7 @@ pub(super) fn prepare_change<'a>(
         control
             .target_rights(write, &approver, &space.to_string(), &arguments)
             .await?;
-        let subject = match control.check(write.transaction(), row, caller).await? {
+        let subject = match control.check(write.transaction(), row).await? {
             Verdict::Ready(subject) => subject,
             Verdict::AlreadyHolds(_) => return Ok(Prepared::Nothing),
             Verdict::Refused(refusal) => return Err(refusal),

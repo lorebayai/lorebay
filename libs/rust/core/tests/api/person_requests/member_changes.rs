@@ -104,7 +104,14 @@ async fn changes_agent(fixture: &Fixture) -> anyhow::Result<()> {
         SpaceRole::Viewer,
     )
     .await?;
-    assert_like_own(fixture, approved, other.agent()?).await
+    assert_like_own(fixture, approved, other.agent()?).await?;
+
+    let wanted = json!({"member": "bob agent", "sponsor": "bob", "role": "viewer"});
+    let again = ask(fixture, "change_member", wanted).await?;
+    let held = request(fixture, &again).await?.details.already_holds;
+    let holds = "bob's bob agent is already a Viewer of Team.";
+    assert_eq!(held.as_deref(), Some(holds));
+    Ok(())
 }
 
 #[tokio::test]

@@ -207,7 +207,6 @@ impl ControlOperation for MemberChange {
         &'a self,
         transaction: &'a DatabaseTransaction,
         row: &'a space_person_request::Model,
-        reader: &'a Caller,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         async move {
             let stored = stored_row(row)?;
@@ -235,8 +234,8 @@ impl ControlOperation for MemberChange {
                 _ => {}
             }
             let gone = matches!(self, Self::Change) && held.is_none();
-            // A withdrawal's words are stored for every reader; the others answer this one.
-            let name = member_name(transaction, row, (!gone).then_some(reader)).await?;
+            // Named as stored, like the Approval's own words.
+            let name = member_name(transaction, row, None).await?;
             let space = current_space(transaction, space).await?.0.name;
             let holds = match self {
                 Self::Add => format!("{name} is already a member of {space}."),
