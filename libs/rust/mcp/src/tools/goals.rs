@@ -1,7 +1,8 @@
 use lorebay_core::{
-    CallTarget, Caller, DecisionInput, Goal, GoalError, GoalQuery, LibraryState, NewFinding,
-    NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, PursuitTarget, TargetKind, Write,
-    WriteOperation, get_goal_by_id, join_goal, list_goals, list_namespace_goals, pursue_goal,
+    CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalConfirm, GoalError,
+    GoalNotYetAnswer, GoalQuery, LibraryState, NewFinding, NewRound, NewRoundFinding,
+    NewRoundFound, NewRoundUsed, PursuitTarget, TargetKind, Write, WriteOperation, confirm_goal,
+    get_goal_by_id, join_goal, list_goals, list_namespace_goals, not_yet_goal, pursue_goal,
     read_finding, read_round, release_goal,
 };
 use lorebay_http::WriteResult;
@@ -179,6 +180,50 @@ pub(super) async fn add_round(
         }
     };
     value(WriteResult::done(round))
+}
+
+pub(super) async fn not_yet(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let input = GoalNotYetAnswer {
+        request: args.optional_string("request"),
+        reason: args.string("reason")?,
+        quote: args.optional_string("quote"),
+    };
+    let operation = WriteOperation::NotYetGoal;
+    write_goal(state, caller, (args, operation), async |write, target| {
+        not_yet_goal(write, caller, target, input).await
+    })
+    .await
+}
+
+pub(super) async fn confirm(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let input = GoalConfirm {
+        request: args.optional_string("request"),
+        revision: args.optional_i64("revision"),
+        passes: Vec::new(),
+        confirm: args.optional_bool("confirm")?.unwrap_or(false),
+        quote: args.optional_string("quote"),
+    };
+    let operation = WriteOperation::ConfirmGoal;
+    write_goal(
+        state,
+        caller,
+        (args, operation),
+        async |write, target| match confirm_goal(write, caller, target, input).await? {
+            ConfirmGoalOutcome::Done(goal) => Ok(*goal),
+            ConfirmGoalOutcome::Waiting(_) => Err(GoalError::Internal(anyhow::anyhow!(
+                "Agent confirmation cannot return waiting"
+            ))),
+        },
+    )
+    .await
 }
 
 async fn write_goal(

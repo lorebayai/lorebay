@@ -21,7 +21,9 @@ use super::helpers::{
     register_and_authorize, register_and_authorize_with, resolve_agent, response_json, token,
     token_sid, wait_for_events, with_database,
 };
-use super::named_agents::{advance_person, join, seed_org_admin};
+use super::named_agents::{
+    advance_person, exchanged_run, join, join_agent_id, seed_org_admin, team_prompt,
+};
 use super::tokens::{exchange_code_response, refresh_oauth_response, run_cleanup, token_caller};
 
 #[tokio::test]
@@ -125,6 +127,58 @@ async fn mark_sign_in_unused_records_one_moment_for_sponsor() -> Result<()> {
         assert_eq!(facts[&sid], "Workbench");
         assert_eq!(facts[&agent.agent_id().context("agent")?], "Moss");
         assert_eq!(facts[&Uuid::parse_str(&owner.tenant_id)?], "org-a");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn sign_in_notices_name_unattended_run() -> Result<()> {
+    with_database(async |db| {
+        let mut harness = AuthHarness::new(db).await?;
+        let mut config = harness.state.config.clone();
+        config.fresh_sign_in_for = Some("15m".into());
+        let store = harness.store.clone();
+        harness.configure(config, store, Vec::new()).await?;
+        harness.clock.set(aligned_now()?);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let mut person = cli_sign_in(&auth, "alice").await?;
+        let (client, code) = register_and_authorize(&auth, token(&person)?, "Claude Code").await?;
+        let response = exchange_code_response(&auth, &client, &code).await?;
+        let tool = response_json(response, StatusCode::OK).await?;
+        join_agent_id(&auth, &team_prompt(&auth, &person).await?, &tool, "Moss").await?;
+        let (_, run) = exchanged_run(&auth, ("org-a", &client), json!({})).await?;
+        let run = Uuid::parse_str(&run)?;
+        let unused_at = auth.clock.now() + Duration::from_secs(45 * 86_400);
+        advance_person(&harness, &auth, &mut person, unused_at).await?;
+        run_cleanup(&auth).await?;
+
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        for kind in ["agent_sign_in.created", "agent_sign_in.unused"] {
+            let events =
+                wait_for_events(auth.database.connection(), 2, |event| event.kind == kind).await?;
+            let event = events
+                .iter()
+                .find(|event| {
+                    event
+                        .refs
+                        .record
+                        .as_ref()
+                        .is_some_and(|sign_in| sign_in.id == run)
+                })
+                .context(kind)?;
+            let reader = FactsReader::Recipient {
+                account_id: Uuid::parse_str(owner.account_id.as_deref().context("account")?)?,
+                person_ids: event.recipients.clone(),
+            };
+            let facts = moment_facts(auth.database.connection(), &reader, &[event.id]).await?;
+            assert_eq!(
+                facts[&event.id][&run], "Claude Code (unattended run)",
+                "{kind}"
+            );
+        }
         Ok(())
     })
     .await

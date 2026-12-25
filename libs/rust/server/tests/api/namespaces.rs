@@ -892,8 +892,8 @@ async fn assert_no_agent_member_policy_call(
             }
             let response =
                 request_headers(public, method, &path, &body.to_string(), &headers).await;
-            assert!(response.starts_with("HTTP/1.1 403"), "{response}");
-            assert_eq!(self::body(&response)["code"], "caller.person_only");
+            assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+            assert_eq!(self::body(&response)["code"], "not_found.generic");
         }
     }
     assert!(policy.calls.lock().unwrap().iter().all(|(operation, _)| {

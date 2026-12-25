@@ -41,7 +41,7 @@
   max-inline-size: calc(var(--widget-grid-story-phone-width) + var(--space-xl));
 }
 
-.phone :where(div:has(> nav[aria-label="Sections"])) {
+.phone :where(div:has(> nav[data-shell-nav="sections"])) {
   block-size: var(--widget-grid-story-shell-height);
 }
 

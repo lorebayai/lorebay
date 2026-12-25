@@ -11,7 +11,8 @@
     "./skills/stop-reminder",
     "./skills/choose",
     "./skills/clear-choice",
-    "./skills/status"
+    "./skills/status",
+    "./skills/unattended-run"
   ],
   "hooks": "./hooks/hooks.json"
 }

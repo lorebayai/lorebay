@@ -44,6 +44,8 @@ space-not-archived = Only an archived space can be deleted.
 
 agent-declined = { $agent }'s join to { $space } was declined.
     .title = Agent membership refused
+agent-declined-withdrawn = { $agent }'s request to join { $space } was withdrawn.
+agent-declined-withdrawn-reason = { $agent }'s request to join { $space } was withdrawn: { $reason }
 agent-disconnected = { $agent } was removed from { $space }. Join again with its current code.
     .title = Agent connection refused
 agent-too-many-writes = { $agent } made { $limit } writes this minute; try again at { $retry_at }.
@@ -51,6 +53,8 @@ agent-too-many-writes = { $agent } made { $limit } writes this minute; try again
 caller-person-only = A person is required
     .title = People only
 core-access-role-not-allowed = The space role does not allow this operation
+core-access-role-not-allowed-member-leads = Only Owners and Admins of { $space } can make this change.
+core-access-role-not-allowed-member-owners = Only Owners of { $space } can make this change.
 core-agent-not-named = Choose an agent with get_session_start, then pass its agent_id and your session_id on this call.
 core-caller-account-deleted = This account was deleted.
 core-caller-account-stopped = This account was stopped on this server.

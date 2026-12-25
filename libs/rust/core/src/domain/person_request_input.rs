@@ -16,7 +16,7 @@ use super::{
 };
 
 use super::knowledge_input::validate_rationale;
-use crate::{Caller, TextSanitizer, messages};
+use crate::{Caller, SpaceMemberError, TextSanitizer, messages};
 
 pub const PERSON_REQUEST_REASON_MAX_CHARACTERS: usize = 2000;
 // Matches the space_step_up_proposal_hash_check database ceiling.
@@ -283,6 +283,9 @@ pub enum PersonRequestError {
     InvalidReason,
     #[error(transparent)]
     Knowledge(KnowledgeError),
+    /// A member change's own refusal, at the ask or at the approval.
+    #[error(transparent)]
+    Member(SpaceMemberError),
     #[error("Knowledge name is already in use")]
     NameTaken,
     /// The person's own approval over a channel that isn't their browser; nothing was recorded.
@@ -369,6 +372,7 @@ impl PersonRequestError {
                 "request.invalid_query"
             }
             Self::Knowledge(error) => error.code(),
+            Self::Member(error) => error.code(),
             Self::NameTaken => "knowledge.name_taken",
             Self::NotFound => "person_request.not_found",
             Self::Outdated { .. } => "knowledge.proposal_out_of_date",
@@ -397,6 +401,7 @@ impl PersonRequestError {
             Self::InvalidHash => message!(messages, "core-validation-failed-proposal-hash"),
             Self::InvalidPageSize(error) => error.message(),
             Self::InvalidProposal => message!(messages, "core-validation-failed-invalid-proposal"),
+            Self::Member(error) => error.message(),
             Self::Space(error) => error.message(),
             Self::Task(error) => error.message(),
             Self::AlreadyDecided(_)
@@ -427,6 +432,16 @@ impl PersonRequestError {
             | Self::Validation { .. }
             | Self::VersionChanged(_)
             | Self::Withdrawn(_) => self.to_string().into(),
+        }
+    }
+}
+
+impl From<SpaceMemberError> for PersonRequestError {
+    fn from(error: SpaceMemberError) -> Self {
+        match error {
+            // The write reruns on a stale plan, which only this variant asks for.
+            SpaceMemberError::Access(SpaceAccessError::StalePlan) => Self::StalePlan,
+            error => Self::Member(error),
         }
     }
 }

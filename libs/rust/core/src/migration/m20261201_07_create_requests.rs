@@ -98,18 +98,9 @@ fn person_request() -> TableCreateStatement {
         .col(uuid_null(SpacePersonRequest::RequesterAgentId))
         .col(text_null(SpacePersonRequest::Operation))
         .col(json_binary_null(SpacePersonRequest::Arguments))
+        .col(boolean(SpacePersonRequest::OpenedForJoin).default(false))
         .col(uuid_null(SpacePersonRequest::ReversesDecision))
-        .check((
-            "space_person_request_reverses_check",
-            Cond::any()
-                .add(Expr::col(SpacePersonRequest::ReversesDecision).is_null())
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpacePersonRequest::Kind).eq("knowledge"))
-                        .add(Expr::col(SpacePersonRequest::RequesterAgentId).is_null())
-                        .add(Expr::col(SpacePersonRequest::FromTaskId).is_null()),
-                ),
-        ))
+        .check(("space_person_request_reverses_check", reversal()))
         .col(uuid_null(SpacePersonRequest::FromTaskId))
         .col(boolean(SpacePersonRequest::FromTaskDeleted).default(false))
         .col(uuid_null(SpacePersonRequest::OpenTaskId))
@@ -146,6 +137,17 @@ fn person_request() -> TableCreateStatement {
     request_checks(&mut table);
     request_columns(&mut table);
     table
+}
+
+fn reversal() -> Cond {
+    Cond::any()
+        .add(Expr::col(SpacePersonRequest::ReversesDecision).is_null())
+        .add(
+            Cond::all()
+                .add(Expr::col(SpacePersonRequest::Kind).eq("knowledge"))
+                .add(Expr::col(SpacePersonRequest::RequesterAgentId).is_null())
+                .add(Expr::col(SpacePersonRequest::FromTaskId).is_null()),
+        )
 }
 
 // A control operation's Approval, which only an agent's own ask in a space opens.
@@ -280,10 +282,20 @@ fn person_request_state() -> Cond {
                 .add(
                     Cond::any()
                         .add(Expr::col(SpacePersonRequest::Status).is_in(["withdrawn", "stale"]))
-                        .add(Expr::col(SpacePersonRequest::DecidedBy).is_not_null()),
+                        .add(Expr::col(SpacePersonRequest::DecidedBy).is_not_null())
+                        .add(server_approval()),
                 )
                 .add(Expr::col(SpacePersonRequest::OpenTaskId).is_null()),
         )
+}
+
+// Only a server's own approval of a join it held resolves a request with no decider.
+fn server_approval() -> Cond {
+    Cond::all()
+        .add(Expr::col(SpacePersonRequest::OpenedForJoin).eq(true))
+        // A check passes on null, so a row with no decision must fail here.
+        .add(Expr::col(SpacePersonRequest::ResolutionDecision).is_not_null())
+        .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("approve_request"))
 }
 
 fn assignment() -> TableCreateStatement {
@@ -960,6 +972,14 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
                 .add(
                     Cond::all()
                         .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("not_yet_goal"))
+                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+                )
+                .add(
+                    Cond::all()
+                        .add(
+                            Expr::col(SpacePersonRequest::ResolutionDecision).eq("approve_request"),
+                        )
+                        .add(Expr::col(SpacePersonRequest::DecidedBy).is_null())
                         .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
                 ),
         ));
@@ -1708,6 +1728,8 @@ fn request_relay() -> TableCreateStatement {
                 "accept_task",
                 "return_task",
                 "decline_task",
+                "confirm_goal",
+                "not_yet_goal",
             ]),
         ))
         .check((

@@ -19,12 +19,10 @@ outside `localhost`, `127.0.0.1` and `::1`). `<mcp>` is your namespace's MCP add
 Lorebay's connect step, or `bases.mcp` in `curl <url>/v1/discovery` plus `/` and your
 namespace slug.
 
-With a private CA, set up each machine before the commands below: add
-`<server address> lorebay.example.com` to hosts, keep `ca.crt` at a fixed path (e.g.
-`~/.local/share/lorebay/ca.crt`), build `bundle.pem`
-(`cat /etc/ssl/certs/ca-certificates.crt ca.crt > bundle.pem`), and set the
-[Configuration](#configuration) variables. With `inherit = "core"` and a private CA in
-Codex, set `SSL_CERT_FILE` in `shell_environment_policy.set`.
+With a private CA, on each machine add `<server address> lorebay.example.com` to
+hosts, keep `ca.crt` at a fixed path (e.g. `~/.local/share/lorebay/ca.crt`),
+build `bundle.pem` (`cat /etc/ssl/certs/ca-certificates.crt ca.crt >
+bundle.pem`) and set the [Configuration](#configuration) variables.
 
 For Claude Code (after `claude mcp remove --scope user lorebay` for a legacy server), add
 `lorebay-<slug>` unless it is already connected, then the plugin:
@@ -42,7 +40,6 @@ codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v0.1
 ```
 
 Codex's own settings decide what else works:
-
 - The hooks read its sign-in from `$CODEX_HOME/.credentials.json` or the macOS
   Keychain, not a Linux keyring: then there is no session context or arrivals,
   claims aren't renewed and `lorebay` in its shells can't run as the agent.
@@ -66,6 +63,9 @@ in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
 `$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit the repo
 entry unless overridden. Use `/lorebay:status`, `/lorebay:choose`, `/lorebay:clear-choice`
 (`$lorebay:…` in Codex; `--folder` for one folder); `choices.json` is editable.
+`/lorebay:unattended-run <code>` shows an unattended run's sign-in to you alone.
+Claude Code also saves that message, and a code typed while it is busy, in its
+local session transcript. Both tools keep the typed code in `history.jsonl`.
 
 In Claude Code and Codex the plugin's hooks run one Python script, which also runs `git` and
 background claim renewals; no hook approves a tool call. Your chat isn't sent to Lorebay. Your
@@ -75,14 +75,14 @@ and its token from `.credentials.json` or the macOS Keychain. With two organizat
 with two or none, shell `lorebay` refuses. `SessionStart` (start, resume, clear, compact and
 fork) loads the session's context and hands the CLI in its shells the agent's sign-in to run as
 the agent (in Codex from the first prompt). `UserPromptSubmit` (every prompt) adds arrivals
-(`Arrived`) and answers the `/lorebay:` commands. `PreToolUse` puts the chat's `session_id` and
-any bound `agent_id` on Lorebay calls, but not in Codex or in Claude Code's auto mode, where the
-skill has the agent pass them. `PostToolUse` runs after every tool call: it saves choices, notes
-that held tasks need a checkpoint and renews claims every 5 minutes without blocking. `Stop`
-reads the session transcript and holds a working task with no checkpoint, once per task every 30
-minutes, unless unreachable (`/lorebay:stop-reminder [on|off]`, per repo or folder outside Git).
-`SessionStart` and Lorebay calls mint a renewal-only token beside `choices.json`, so claims
-outlive the 15-minute token.
+(`Arrived`), others' work in the space, and `/lorebay:` answers. `PreToolUse`
+puts `session_id` and bound `agent_id` on Lorebay calls, except in Codex or
+Claude Code's auto mode, where the skill has the agent pass them. `PostToolUse`
+runs after tool calls: saves choices, notes held tasks need checkpoints, renews
+claims every 5m non-blocking. `Stop` reads transcripts and holds working tasks
+without one (30m/task) unless unreachable (`/lorebay:stop-reminder [on|off]`,
+per repo/non-Git folder). `SessionStart` and Lorebay calls mint a renewal-only
+token beside `choices.json`, so claims outlive the 15-minute token.
 
 `lorebay agent list` gives stable IDs; `agent disconnect <agent-id>` ends an agent and
 `agent disconnect-sign-in <sign-in-id>` ends a connection. When disconnected or
@@ -97,4 +97,4 @@ once more after the update.
 | --- | --- | --- |
 | `NODE_EXTRA_CA_CERTS` | Claude Code, on every run or in `env` of `~/.claude/settings.json` | Absolute path of `ca.crt` |
 | `CODEX_CA_CERTIFICATE` | Codex, on every run | Absolute path of `ca.crt` |
-| `SSL_CERT_FILE` | Both harnesses, plugin hooks, shell uploads, and the `lorebay` CLI | Absolute path of `bundle.pem` |
+| `SSL_CERT_FILE` | Both harnesses, plugin hooks, shell uploads, and the `lorebay` CLI; with `inherit = "core"`, in Codex's `shell_environment_policy.set` too | Absolute path of `bundle.pem` |

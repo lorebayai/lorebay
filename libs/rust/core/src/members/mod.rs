@@ -26,7 +26,11 @@ pub use rules::{
     remove_space_member_in, resolve_add_member_space, resolve_space_agent_member,
     resolve_tenant_person_id,
 };
-pub(crate) use rules::{authorize_add_member_repeat, may_add_people_to};
+pub(crate) use rules::{
+    active_sponsor_role, add_member, authorize_add_member_repeat, change_agent_role,
+    change_member_role, check_adder, check_agent_role_cap, eligible_addition, find_agent_member,
+    keep_an_owner, may_add_people_to, may_change_role, removal_preview, remove_member,
+};
 pub use setup_link::{
     SetupLinkGiver, SetupLinkSpace, SetupLinkSpaceOffer, add_setup_link_spaces_in,
     are_tenant_spaces, givable_setup_link_spaces, held_setup_link_spaces,

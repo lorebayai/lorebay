@@ -542,15 +542,16 @@ pub(super) const REFUSE_SIGN_IN_END: u8 = 75;
 pub(super) const HOLD_SIGN_IN_END: u8 = 76;
 pub(super) const LOSE_COMMENT_ADD: u8 = 77;
 pub(super) const SPACE_LESS_REQUEST: u8 = 78;
+pub(super) const REFUSE_NAMESPACE_READ: u8 = 79;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
 pub(super) struct Proxy {
     pub(super) server: Server,
-    url: String,
+    pub(super) url: String,
     pub(super) fault: Arc<AtomicU8>,
     pub(super) calls: Arc<AtomicUsize>,
-    refreshes: Arc<AtomicUsize>,
+    pub(super) refreshes: Arc<AtomicUsize>,
     pub(super) requests: Arc<Mutex<Vec<Value>>>,
     pub(super) record_space_gets: Arc<AtomicBool>,
     pub(super) pin_lookup_held: Arc<Notify>,
@@ -921,7 +922,14 @@ fn context_fault_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> 
 
 // Refuses every time: the CLI refreshes and tries once more.
 fn sign_in_end_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
-    if !ends_sign_in(headers) || state.fault.load(Ordering::SeqCst) != REFUSE_SIGN_IN_END {
+    let refused = match state.fault.load(Ordering::SeqCst) {
+        REFUSE_NAMESPACE_READ => {
+            headers.starts_with(&format!("GET /api{} ", api("/namespaces/team")))
+        }
+        REFUSE_SIGN_IN_END => ends_sign_in(headers),
+        _ => false,
+    };
+    if !refused {
         return None;
     }
     let problem = json!({"code":"auth.unauthorized", "exit_code":3, "status":401,

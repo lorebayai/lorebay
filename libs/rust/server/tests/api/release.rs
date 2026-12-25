@@ -42,13 +42,13 @@ async fn release_override_turns_a_default_off_surface_on() {
     let fixture = Fixture::new().await;
     let sources = configuration_sources(
         &fixture,
-        json!({"personal_spaces": true, "inbox": false, "web_api": false, "previews": false, "rich_previews": true, "live_view": false}),
+        json!({"personal_spaces": true, "inbox": false, "web_api": false, "previews": false, "rich_previews": false, "live_view": false}),
     );
     let config = ServerConfig::load(&sources).unwrap();
     let actual = reported(config, &[]).await;
     assert!(actual["personal_spaces"]);
     assert!(!actual["previews"]);
-    assert!(actual["rich_previews"]);
+    assert!(!actual["rich_previews"]);
     assert!(!actual["inbox"]);
     assert!(!actual["web_api"]);
     assert!(!actual["live_view"]);
@@ -295,7 +295,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state figures home overview suggestions previews rich_previews opened_signal
     achievement_requests step_up";
 pub(super) const DEFAULT_OFF_SURFACES: &str =
-    "comments personal_spaces overview rich_previews achievement_requests step_up";
+    "comments personal_spaces achievement_requests step_up";
 const REMOVED_FROM_ORG: &str = "was removed from Our organization";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     webhooks track_record lenses layout_versions quick_cards
@@ -806,7 +806,10 @@ async fn surface_without_a_caller_verifier_answers_501_before_credentials() {
     }
     fixture.close().await;
     for base in [None, Some("https://lorebay.test/previews/edge")] {
-        for overrides in [json!({}), json!({"previews": false, "rich_previews": true})] {
+        for overrides in [
+            json!({}),
+            json!({"previews": false, "rich_previews": false}),
+        ] {
             assert_public_previews(base, overrides).await;
         }
     }
@@ -941,7 +944,7 @@ async fn assert_preview_grant_bearers(address: SocketAddr, authority: &str, bear
 
 async fn assert_public_previews(base: Option<&str>, overrides: Value) {
     let previews_released = overrides["previews"] != false;
-    let rich_released = overrides["rich_previews"] == true;
+    let rich_released = overrides["rich_previews"] != false;
     let fixture = Fixture::new().await;
     let sources = configuration_sources(&fixture, overrides);
     let mut config = ServerConfig::load(&sources).unwrap();
@@ -965,7 +968,7 @@ async fn assert_public_previews(base: Option<&str>, overrides: Value) {
     ] {
         // The routes that serve images, media and live frames are checked below.
         if previews_released && surface == "previews"
-            || rich_released && matches!(suffix, "media" | "live")
+            || rich_released && matches!(suffix, "media" | "live" | "tab" | "tab/renewals")
         {
             continue;
         }
@@ -1058,16 +1061,105 @@ async fn assert_preview_http_ordering(
         }
     }
     assert_live_http_ordering(address, authority, prefix, rich_released).await;
-    let tab = format!("{prefix}/previews/invalid-token/tab");
-    let call = ("PATCH", tab.as_str(), Some("bad"), text, "invalid JSON");
-    let response = mounted_request_at(address, authority, call).await;
-    assert_preview_problem(&response, "rich_previews", None);
-    let response = mounted_request_at(address, authority, ("HEAD", &tab, None, "", "")).await;
-    assert!(response.starts_with("HTTP/1.1 501 "), "{response}");
-    assert_eq!(response.split_once("\r\n\r\n").unwrap().1, "");
+    assert_tab_http_ordering(address, authority, prefix, rich_released).await;
     let unknown = format!("{prefix}/previews/x");
     let response = mounted_request_at(address, authority, ("GET", &unknown, None, "", "")).await;
     mounted_body(&response, 404);
+}
+
+async fn assert_tab_http_ordering(
+    address: SocketAddr,
+    authority: &str,
+    prefix: &str,
+    rich_released: bool,
+) {
+    let text = "Content-Type: text/plain\r\n";
+    let ended = "This preview has ended. Open the file again in Lorebay.";
+    let policies = if prefix.is_empty() { 2 } else { 1 };
+    let cases = [
+        ("tab", "GET", "", "", 403, "previews.grant_refused", ended),
+        ("tab", "HEAD", "", "", 403, "", ""),
+        (
+            "tab",
+            "PATCH",
+            text,
+            "invalid JSON",
+            405,
+            "validation.method_not_allowed",
+            "This preview doesn't take PATCH.",
+        ),
+        (
+            "tab",
+            "GET",
+            text,
+            "x",
+            415,
+            "validation.unsupported_media_type",
+            "This call doesn't take text/plain.",
+        ),
+        (
+            "tab/renewals",
+            "POST",
+            "",
+            "",
+            403,
+            "previews.grant_refused",
+            ended,
+        ),
+        (
+            "tab/renewals",
+            "GET",
+            "",
+            "",
+            405,
+            "validation.method_not_allowed",
+            "This preview doesn't take GET.",
+        ),
+        (
+            "tab/renewals",
+            "POST",
+            text,
+            "x",
+            415,
+            "validation.unsupported_media_type",
+            "This call doesn't take text/plain.",
+        ),
+    ];
+    for (suffix, method, headers, body, status, code, detail) in cases {
+        let path = format!("{prefix}/previews/invalid-token/{suffix}");
+        let case = (path.as_str(), method, headers, body, status, code, detail);
+        assert_tab_ordering_case(address, authority, policies, rich_released, case).await;
+    }
+}
+
+async fn assert_tab_ordering_case(
+    address: SocketAddr,
+    authority: &str,
+    policies: usize,
+    rich_released: bool,
+    (path, method, headers, body, status, code, detail): (&str, &str, &str, &str, u16, &str, &str),
+) {
+    let call = (method, path, Some("bad"), headers, body);
+    let response = mounted_request_at(address, authority, call).await;
+    let expected_status = if rich_released { status } else { 501 };
+    let (head, sent) = response.split_once("\r\n\r\n").unwrap();
+    assert!(
+        head.starts_with(&format!("HTTP/1.1 {expected_status} ")),
+        "{response}"
+    );
+    assert_preview_headers(head, policies);
+    if method == "HEAD" {
+        assert_eq!(sent, "");
+        return;
+    }
+    let problem = mounted_body(&response, expected_status);
+    assert!(problem.get("exit_code").is_none(), "{response}");
+    if rich_released {
+        assert_eq!(problem["code"], code, "{response}");
+        if !detail.is_empty() {
+            assert_eq!(problem["detail"], detail, "{response}");
+        }
+    }
 }
 
 async fn assert_live_http_ordering(

@@ -1,15 +1,17 @@
+use anyhow::Context as _;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AllowAll, Allowance,
     ApproveRequestOutcome, AskHostRequest, CallContext, CallTarget, Caller, CallerPolicy, Event,
     HeldJoin, HostReason, HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk,
-    KindOperation, LibraryState, NewSpace, PageOptions, PersonRequestError, PersonRequestStatus,
-    PersonRequestTarget, Refusal, RefusalKind, RequestApproval, RequestDecline, RequestForm,
-    RequestKinds, RouteAsk, SpaceRole, TaskState, TenantError, TenantKind, WaitingRequestFilters,
-    Write, admit_named_agent, agent_join_code, approve_request_in_namespace, ask_approval,
-    ask_request, create_space, create_space_as_owner, decide_agent_join_in,
-    decline_request_in_namespace, delete_tenant, list_waiting_requests, read_agent_admissions,
-    read_agent_session_start_spaces, read_person_request_by_id, read_space,
+    KindOperation, LibraryState, NewSpace, PageOptions, PersonRequest, PersonRequestError,
+    PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind, RequestApproval,
+    RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceChanges, SpaceRole, TaskState,
+    TenantError, TenantKind, WaitingRequestFilters, Write, admit_named_agent, agent_join_code,
+    approve_host_request, approve_request_in_namespace, ask_approval, ask_question, ask_request,
+    change_space, create_space, create_space_as_owner, decide_agent_join_in,
+    decline_request_in_namespace, delete_tenant, list_arrivals, list_waiting_requests,
+    read_agent_admissions, read_agent_session_start_spaces, read_person_request_by_id, read_space,
     record_request_opening_if_needed, remove_agent, withdraw_host_request, withdraw_person_request,
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
@@ -456,248 +458,49 @@ async fn assert_declined_event(
 }
 
 #[tokio::test]
-async fn host_withdrawal_admits_the_join_and_resumes_held_task() {
-    with_postgres(async |fixture| withdraw_host_cases(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| withdraw_host_cases(fixture).await.unwrap()).await;
+async fn withdraw_host_request_is_refused_for_decided_and_core_requests() {
+    with_postgres(async |fixture| refuses_withdrawal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_withdrawal(fixture).await.unwrap()).await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "verifies host withdrawal across host-only join, lead+host join, idempotency, 409/422, and held task resume"
-)]
-async fn withdraw_host_cases(fixture: &Fixture) -> anyhow::Result<()> {
+async fn refuses_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
-    let host = web_host(fixture, "bob").await?;
-    let host_id = Uuid::parse_str(&host.person_id)?;
-    let (state, _, _) = held_state(fixture, host_id, true, None);
-    let agent_a = Uuid::now_v7().to_string();
-    let (_, pending_a) = join_held_agent(
-        &state,
-        &fixture.person,
-        SPACE,
-        (&agent_a, "HostWithdrawA", true),
-    )
-    .await?;
-    let r1 = Uuid::parse_str(pending_a.request.as_deref().unwrap())?;
-    let withdrawn = state
-        .run_write(async |write| {
-            withdraw_host_request(
-                write,
-                &fixture.person.tenant_id,
-                r1,
-                HostReason {
-                    code: "host_cleared",
-                    words: "Cleared by host.".into(),
-                },
-            )
-            .await
-        })
-        .await?;
-    assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
-    assert_eq!(withdrawn.details.cause.as_deref(), Some("host_cleared"));
-    assert_eq!(
-        read_agent_admissions(&state, &fixture.person, &agent_a).await?[0].state,
-        "active"
-    );
-
-    let repeat = state
-        .run_write(async |write| {
-            withdraw_host_request(
-                write,
-                &fixture.person.tenant_id,
-                r1,
-                HostReason {
-                    code: "host_cleared",
-                    words: "Cleared by host.".into(),
-                },
-            )
-            .await
-        })
-        .await?;
-    assert_eq!(repeat.details.status, PersonRequestStatus::Withdrawn);
-
-    let ok_space = create_space_as_owner(
-        &state,
-        &fixture.person,
-        NewSpace::new("Lead And Host".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
-    )
-    .await?;
-    let agent_b = Uuid::now_v7().to_string();
-    let (_, pending_b) = join_held_agent(
-        &state,
-        &fixture.person,
-        &ok_space.id,
-        (&agent_b, "HostWithdrawB", true),
-    )
-    .await?;
-    let j_id = pending_b.request.unwrap();
-    let bob_inbox = list_waiting_requests(
-        &state,
-        &host,
-        PageOptions::new(None, None)?,
-        WaitingRequestFilters::default(),
-        None,
-    )
-    .await?;
-    let r2 = Uuid::parse_str(
-        &bob_inbox
-            .items
-            .iter()
-            .find(|item| item.target.as_ref().map(|target| target.id.as_str()) == Some(&agent_b))
-            .unwrap()
-            .id,
-    )?;
-    state
-        .run_write(async |write| {
-            withdraw_host_request(
-                write,
-                &fixture.person.tenant_id,
-                r2,
-                HostReason {
-                    code: "host_cleared",
-                    words: "Cleared by host.".into(),
-                },
-            )
-            .await
-        })
-        .await?;
-    assert_eq!(
-        read_agent_admissions(&state, &fixture.person, &agent_b)
-            .await?
-            .into_iter()
-            .find(|row| row.space_id == ok_space.id)
-            .unwrap()
-            .state,
-        "pending"
-    );
-    let after_lead = state
-        .run_write(async |write| decide_agent_join_in(write, &fixture.person, &j_id, true).await)
-        .await?;
-    assert_eq!(after_lead.state, "active");
-
+    let rig = bob_holds(fixture).await?;
     member(fixture, "bob", SpaceRole::Contributor).await?;
-    let asked = state
+    let decided = ask_host(&rig, &fixture.agent, Some(SPACE), None).await?;
+    let id = decided.to_string();
+    rig.state
         .run_write(async |write| {
-            ask_request(
-                write,
-                &fixture.agent,
-                AskHostRequest {
-                    kind: KIND_NAME.into(),
-                    space: Some(SPACE.into()),
-                    to: host.person_id.clone(),
-                    target: None,
-                    words: HostRequestWords::Approval {
-                        action: "Host check".into(),
-                        values: Vec::new(),
-                        meanwhile: None,
-                    },
-                    task_id: None,
-                    blocking: None,
-                },
-            )
-            .await
+            approve_request_in_namespace(write, &rig.host, &id, RequestApproval::default()).await
         })
         .await?;
-    state
-        .run_write(async |write| {
-            approve_request_in_namespace(
-                write,
-                &host,
-                &asked.request.details.id,
-                RequestApproval::default(),
-            )
-            .await
-        })
-        .await?;
-    let resolved_r = Uuid::parse_str(&asked.request.details.id)?;
-    let conflict = state
-        .run_write(async |write| {
-            withdraw_host_request(
-                write,
-                &fixture.person.tenant_id,
-                resolved_r,
-                HostReason {
-                    code: "too_late",
-                    words: "Already approved.".into(),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(conflict.code(), "request.already_decided");
+    let tenant = &fixture.person.tenant_id;
+    let late = server_withdraws(&rig.state, tenant, decided, DROPPED).await;
+    assert_eq!(late.unwrap_err().code(), "request.already_decided");
 
-    let core_approval = state
-        .run_write(async |write| {
-            ask_approval(
-                write,
-                &fixture.agent,
-                SPACE,
-                lorebay_core::AskApproval::builder()
-                    .to(&host.person_id)
-                    .action("Core approval")
-                    .build(),
-            )
-            .await
-        })
-        .await?;
-    let core_id = Uuid::parse_str(&core_approval.request.details.id)?;
-    let core_err = state
-        .run_write(async |write| {
-            withdraw_host_request(
-                write,
-                &fixture.person.tenant_id,
-                core_id,
-                HostReason {
-                    code: "wrong_kind",
-                    words: "Not a host kind.".into(),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(core_err.code(), "validation.failed");
+    let core = ask_core_approval(&rig, fixture).await?;
+    let wrong = server_withdraws(&rig.state, tenant, core, DROPPED).await;
+    assert_eq!(wrong.unwrap_err().code(), "validation.failed");
+    Ok(())
+}
 
+#[tokio::test]
+async fn withdraw_host_request_resumes_held_task() {
+    with_postgres(async |fixture| resumes_task(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| resumes_task(fixture).await.unwrap()).await;
+}
+
+async fn resumes_task(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let rig = bob_holds(fixture).await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
     let task = fixture.task("Held host task").await;
-    let blocking_ask = state
-        .run_write(async |write| {
-            ask_request(
-                write,
-                &fixture.agent,
-                AskHostRequest {
-                    kind: KIND_NAME.into(),
-                    space: Some(SPACE.into()),
-                    to: host.person_id.clone(),
-                    target: None,
-                    words: HostRequestWords::Approval {
-                        action: "Blocking host check".into(),
-                        values: Vec::new(),
-                        meanwhile: None,
-                    },
-                    task_id: Some(task.task_id.clone()),
-                    blocking: None,
-                },
-            )
-            .await
-        })
-        .await?;
+    let task_id = Some(task.task_id.clone());
+    let asked = ask_host(&rig, &fixture.agent, Some(SPACE), task_id).await?;
     assert_eq!(fixture.read(&task).await.task.state, TaskState::Waiting);
-    let ask_id = Uuid::parse_str(&blocking_ask.request.details.id)?;
-    state
-        .run_write(async |write| {
-            withdraw_host_request(
-                write,
-                &fixture.person.tenant_id,
-                ask_id,
-                HostReason {
-                    code: "host_resumed",
-                    words: "Resuming held task.".into(),
-                },
-            )
-            .await
-        })
-        .await?;
+
+    server_withdraws(&rig.state, &fixture.person.tenant_id, asked, DROPPED).await?;
+
     let resumed = fixture.read(&task).await;
     assert_eq!(resumed.task.state, TaskState::Working);
     assert!(resumed.task.state_changed_by.is_none());
@@ -1552,5 +1355,640 @@ async fn held_join_org_removed(fixture: &Fixture) -> anyhow::Result<()> {
         .await
     );
     runner.stop().await;
+    Ok(())
+}
+
+const SERVER_CODE: &str = "plan_covers";
+const SERVER_WORDS: &str = "Acme's plan covers it now.";
+const DROPPED: &str = "Acme stopped asking for this OK, so Echo can't work there.";
+
+/// A library whose Host holds each new join for Bob's OK.
+struct Rig {
+    state: LibraryState,
+    policy: Arc<HoldPolicy>,
+    kind: Arc<TestHeldJoinKind>,
+    host: Caller,
+}
+
+async fn bob_holds(fixture: &Fixture) -> anyhow::Result<Rig> {
+    let host = web_host(fixture, "bob").await?;
+    let (state, policy, kind) = held_state(fixture, Uuid::parse_str(&host.person_id)?, false, None);
+    Ok(Rig {
+        state,
+        policy,
+        kind,
+        host,
+    })
+}
+
+/// A new agent named Echo and the request its join to `space` waits on.
+async fn join_echo(fixture: &Fixture, rig: &Rig, space: &str) -> anyhow::Result<(Caller, String)> {
+    let id = Uuid::now_v7().to_string();
+    let (agent, pending) =
+        join_held_agent(&rig.state, &fixture.person, space, (&id, "Echo", true)).await?;
+    Ok((agent, pending.request.context("a pending join")?))
+}
+
+/// A space whose lead OKs each agent, so a held join there waits for two.
+async fn ops_space(fixture: &Fixture, rig: &Rig) -> anyhow::Result<String> {
+    let space = create_space_as_owner(
+        &rig.state,
+        &fixture.person,
+        NewSpace::new("Ops".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
+    )
+    .await?;
+    Ok(space.id)
+}
+
+/// Bob's request holding the agent's join.
+async fn held_request(rig: &Rig, agent: &Caller) -> anyhow::Result<Uuid> {
+    let id = &agent.agent.as_ref().context("an agent")?.id;
+    let inbox = list_waiting_requests(
+        &rig.state,
+        &rig.host,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    let item = inbox
+        .items
+        .into_iter()
+        .find(|item| item.target.as_ref().is_some_and(|target| &target.id == id))
+        .context("Bob's request for the join")?;
+    Ok(Uuid::parse_str(&item.id)?)
+}
+
+async fn server_approves(
+    state: &LibraryState,
+    tenant: &str,
+    request: Uuid,
+) -> Result<PersonRequest, PersonRequestError> {
+    state
+        .run_retrying_write(async |write| {
+            let reason = HostReason {
+                code: SERVER_CODE,
+                words: SERVER_WORDS.into(),
+            };
+            approve_host_request(write, tenant, request, reason).await
+        })
+        .await
+}
+
+async fn server_withdraws(
+    state: &LibraryState,
+    tenant: &str,
+    request: Uuid,
+    words: &str,
+) -> Result<PersonRequest, PersonRequestError> {
+    state
+        .run_retrying_write(async |write| {
+            let reason = HostReason {
+                code: "plan_ended",
+                words: words.into(),
+            };
+            withdraw_host_request(write, tenant, request, reason).await
+        })
+        .await
+}
+
+async fn agent_withdraws(
+    rig: &Rig,
+    agent: &Caller,
+    request: &str,
+) -> Result<PersonRequestStatus, PersonRequestError> {
+    let withdrawn = rig
+        .state
+        .run_retrying_write(async |write| {
+            withdraw_person_request(write, agent, PersonRequestTarget::Id(request), None).await
+        })
+        .await?;
+    Ok(withdrawn.details.status)
+}
+
+/// A request the Host's kind asks of Bob itself, in a space or in none.
+async fn ask_host(
+    rig: &Rig,
+    agent: &Caller,
+    space: Option<&str>,
+    task_id: Option<lorebay_types::Secret<String>>,
+) -> anyhow::Result<Uuid> {
+    let asked = rig
+        .state
+        .run_write(async |write| {
+            let input = AskHostRequest {
+                kind: KIND_NAME.into(),
+                space: space.map(str::to_owned),
+                to: rig.host.person_id.clone(),
+                target: None,
+                words: HostRequestWords::Approval {
+                    action: "Host check".into(),
+                    values: Vec::new(),
+                    meanwhile: None,
+                },
+                blocking: task_id.as_ref().map(|_| true),
+                task_id,
+            };
+            ask_request(write, agent, input).await
+        })
+        .await?;
+    Ok(Uuid::parse_str(&asked.request.details.id)?)
+}
+
+async fn ask_core_approval(rig: &Rig, fixture: &Fixture) -> anyhow::Result<Uuid> {
+    let asked = rig
+        .state
+        .run_write(async |write| {
+            let input = lorebay_core::AskApproval::builder()
+                .to(&rig.host.person_id)
+                .action("Core approval")
+                .build();
+            ask_approval(write, &fixture.agent, SPACE, input).await
+        })
+        .await?;
+    Ok(Uuid::parse_str(&asked.request.details.id)?)
+}
+
+async fn request_status(
+    rig: &Rig,
+    reader: &Caller,
+    request: &str,
+) -> anyhow::Result<PersonRequestStatus> {
+    let (read, _) = read_person_request_by_id(&rig.state, reader, request).await?;
+    Ok(read.details.status)
+}
+
+/// The state of the agent's one membership.
+async fn membership(rig: &Rig, fixture: &Fixture, agent: &Caller) -> anyhow::Result<String> {
+    let id = &agent.agent.as_ref().context("an agent")?.id;
+    let admissions = read_agent_admissions(&rig.state, &fixture.person, id).await?;
+    assert_eq!(admissions.len(), 1);
+    Ok(admissions[0].state.clone())
+}
+
+async fn assert_refused(rig: &Rig, agent: &Caller, space: &str, code: &str, sentence: &str) {
+    let error = read_space(&rig.state, agent, space).await.unwrap_err();
+    assert_eq!((error.code(), error.to_string().as_str()), (code, sentence));
+}
+
+async fn assert_one_server_approval(fixture: &Fixture, request: Uuid) -> anyhow::Result<()> {
+    let resolved = |event: &Event| {
+        event.kind == "request.resolved"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id == request)
+    };
+    let events: Vec<_> = wait_for_events(&fixture.database, 1, resolved)
+        .await?
+        .into_iter()
+        .filter(resolved)
+        .collect();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].actor.is_none());
+    assert_eq!(events[0].metadata.get("cause"), Some(&json!(SERVER_CODE)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_host_request_admits_agent_when_no_other_ok_waits() {
+    with_postgres(async |fixture| server_admits(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| server_admits(fixture).await.unwrap()).await;
+}
+
+async fn server_admits(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let rig = bob_holds(fixture).await?;
+    let (agent, request) = join_echo(fixture, &rig, SPACE).await?;
+    let request = Uuid::parse_str(&request)?;
+    // A kind that refuses every decision shows the server's approval asks it nothing.
+    rig.kind.refuses.store(true, Ordering::SeqCst);
+    // The first read opens the session's cursor, past which arrivals are delivered.
+    assert!(
+        list_arrivals(&rig.state, &agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
+
+    let approved = server_approves(&rig.state, &fixture.person.tenant_id, request).await?;
+
+    assert_eq!(approved.details.status, PersonRequestStatus::Resolved);
+    let resolution = approved.details.resolution.context("a resolution")?;
+    assert!(resolution.by.is_none());
+    assert_eq!(resolution.outcome, SERVER_WORDS);
+    assert_eq!(read_space(&rig.state, &agent, SPACE).await?.slug, SPACE);
+    let at = resolution.resolved_at.0.format("%H:%M");
+    let arrivals = list_arrivals(&rig.state, &agent, None).await?;
+    let words: Vec<_> = arrivals
+        .items
+        .iter()
+        .filter_map(|item| item.words.as_deref())
+        .collect();
+    let told = format!("\u{201c}Allow Echo to join\u{201d} was approved at {at}: {SERVER_WORDS}");
+    assert_eq!(words, [told]);
+    assert_one_server_approval(fixture, request).await
+}
+
+#[tokio::test]
+async fn approve_host_request_keeps_agent_waiting_when_lead_ok_is_open() {
+    with_postgres(async |fixture| waits_for_lead(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| waits_for_lead(fixture).await.unwrap()).await;
+}
+
+async fn waits_for_lead(fixture: &Fixture) -> anyhow::Result<()> {
+    let rig = bob_holds(fixture).await?;
+    let ops = ops_space(fixture, &rig).await?;
+    let (agent, lead) = join_echo(fixture, &rig, &ops).await?;
+    let held = held_request(&rig, &agent).await?;
+
+    server_approves(&rig.state, &fixture.person.tenant_id, held).await?;
+
+    assert_eq!(membership(&rig, fixture, &agent).await?, "pending");
+    rig.state
+        .run_write(async |write| decide_agent_join_in(write, &fixture.person, &lead, true).await)
+        .await?;
+    assert_eq!(membership(&rig, fixture, &agent).await?, "active");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_host_request_is_refused_when_core_did_not_open_the_request() {
+    with_postgres(async |fixture| not_held_by_core(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| not_held_by_core(fixture).await.unwrap()).await;
+}
+
+async fn not_held_by_core(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let rig = bob_holds(fixture).await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let approval = ask_core_approval(&rig, fixture).await?;
+    let question = ask_core_question(&rig, fixture).await?;
+    let ops = ops_space(fixture, &rig).await?;
+    let (_, lead) = join_echo(fixture, &rig, &ops).await?;
+    let asked = ask_host(&rig, &fixture.agent, Some(SPACE), None).await?;
+    let attached = ask_host_and_attach(fixture, &rig).await?;
+    let person = &fixture.person;
+    let rows = [
+        ("an Approval", approval, person),
+        ("a Question", question, person),
+        ("a lead's join request", Uuid::parse_str(&lead)?, person),
+        ("a Host kind's own request", asked, person),
+        ("an own request a join attached to", attached, &rig.host),
+    ];
+    for (row, request, reader) in rows {
+        let refused = server_approves(&rig.state, &person.tenant_id, request).await;
+        assert_eq!(refused.unwrap_err().code(), "validation.failed", "{row}");
+        let status = request_status(&rig, reader, &request.to_string()).await?;
+        assert_eq!(status, PersonRequestStatus::Pending, "{row}");
+    }
+    Ok(())
+}
+
+async fn ask_core_question(rig: &Rig, fixture: &Fixture) -> anyhow::Result<Uuid> {
+    let input = json!({"to": rig.host.person_id, "question": "Which region?"});
+    let input: lorebay_core::AskQuestion = serde_json::from_value(input)?;
+    let asked = rig
+        .state
+        .run_write(async |write| ask_question(write, &fixture.agent, SPACE, input).await)
+        .await?;
+    Ok(Uuid::parse_str(&asked.request.details.id)?)
+}
+
+/// The agent's own request in no space, which a later held join then names.
+async fn ask_host_and_attach(fixture: &Fixture, rig: &Rig) -> anyhow::Result<Uuid> {
+    let own = ask_host(rig, &fixture.agent, None, None).await?;
+    *rig.policy.hold.lock().unwrap() = Some(HeldJoin {
+        kind: KIND_NAME.into(),
+        line: HOST_LINE.into(),
+        request: Some(own),
+    });
+    let two = create_space_as_owner(
+        &rig.state,
+        &fixture.person,
+        NewSpace::new("Two".into(), None)?,
+    )
+    .await?;
+    let agent = fixture.agent.agent.as_ref().context("an agent")?;
+    let identity = (agent.id.as_str(), agent.name.as_str(), false);
+    let (_, joined) = join_held_agent(&rig.state, &fixture.person, &two.id, identity).await?;
+    assert_eq!(joined.request, Some(own.to_string()));
+    Ok(own)
+}
+
+#[tokio::test]
+async fn withdraw_host_request_ends_the_held_join() {
+    with_postgres(async |fixture| server_ends_join(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| server_ends_join(fixture).await.unwrap()).await;
+}
+
+async fn server_ends_join(fixture: &Fixture) -> anyhow::Result<()> {
+    let rig = bob_holds(fixture).await?;
+    let ops = ops_space(fixture, &rig).await?;
+    let (agent, lead) = join_echo(fixture, &rig, &ops).await?;
+    let held = held_request(&rig, &agent).await?;
+    let tenant = &fixture.person.tenant_id;
+
+    let withdrawn = server_withdraws(&rig.state, tenant, held, DROPPED).await?;
+
+    assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(withdrawn.details.cause.as_deref(), Some("plan_ended"));
+    assert_eq!(membership(&rig, fixture, &agent).await?, "removed");
+    let closed = request_status(&rig, &fixture.person, &lead).await?;
+    assert_eq!(closed, PersonRequestStatus::Withdrawn);
+    let late = person_approves(&rig.state, &fixture.person, lead.parse()?).await;
+    let late = late.unwrap_err().to_string();
+    assert!(
+        late.starts_with("Nothing was recorded. R-1 was withdrawn at "),
+        "{late}"
+    );
+    let told = format!("Echo's request to join Ops was withdrawn: {DROPPED}");
+    assert_refused(&rig, &agent, "ops", "agent.declined", &told).await;
+    let repeat = server_withdraws(&rig.state, tenant, held, "Another reason.").await?;
+    assert_eq!(repeat.details.status, PersonRequestStatus::Withdrawn);
+    assert_refused(&rig, &agent, "ops", "agent.declined", &told).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn withdraw_request_by_agent_ends_the_held_join_without_a_reason() {
+    with_postgres(async |fixture| agent_ends_join(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| agent_ends_join(fixture).await.unwrap()).await;
+}
+
+async fn agent_ends_join(fixture: &Fixture) -> anyhow::Result<()> {
+    let rig = bob_holds(fixture).await?;
+    let ops = ops_space(fixture, &rig).await?;
+    let told = "Echo's request to join Ops was withdrawn.";
+
+    let (agent, lead) = join_echo(fixture, &rig, &ops).await?;
+    let held = held_request(&rig, &agent).await?.to_string();
+    assert_withdraws_twice(&rig, &agent, &held).await?;
+    assert_refused(&rig, &agent, "ops", "agent.declined", told).await;
+    let other = request_status(&rig, &fixture.person, &lead).await?;
+    assert_eq!(other, PersonRequestStatus::Withdrawn);
+
+    let (agent, lead) = join_echo(fixture, &rig, &ops).await?;
+    let held = held_request(&rig, &agent).await?.to_string();
+    assert_withdraws_twice(&rig, &agent, &lead).await?;
+    assert_refused(&rig, &agent, "ops", "agent.declined", told).await;
+    let other = request_status(&rig, &rig.host, &held).await?;
+    assert_eq!(other, PersonRequestStatus::Withdrawn);
+
+    // A join no Host held stays what it was: the agent is simply in no space.
+    *rig.policy.hold.lock().unwrap() = None;
+    let (agent, lead) = join_echo(fixture, &rig, &ops).await?;
+    assert_withdraws_twice(&rig, &agent, &lead).await?;
+    let error = read_space(&rig.state, &agent, "ops").await.unwrap_err();
+    assert_eq!(error.code(), "agent.no_space");
+    Ok(())
+}
+
+async fn assert_withdraws_twice(rig: &Rig, agent: &Caller, request: &str) -> anyhow::Result<()> {
+    for _ in 0..2 {
+        let status = agent_withdraws(rig, agent, request).await?;
+        assert_eq!(status, PersonRequestStatus::Withdrawn);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn archived_space_keeps_its_refusal_when_it_ended_a_held_join() {
+    with_postgres(async |fixture| archive_ends_join(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| archive_ends_join(fixture).await.unwrap()).await;
+}
+
+async fn archive_ends_join(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let rig = bob_holds(fixture).await?;
+    let (agent, _) = join_echo(fixture, &rig, SPACE).await?;
+
+    lorebay_core::archive_space(&rig.state, &fixture.person, SPACE, true).await?;
+
+    let error = read_space(&rig.state, &agent, SPACE).await.unwrap_err();
+    assert_eq!(error.code(), "space.archived");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_host_request_admits_once_when_sent_twice() {
+    with_postgres(async |fixture| {
+        approves_twice(fixture).await.unwrap();
+    })
+    .await;
+    with_postgres(async |fixture| approves_at_once(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| approves_twice(fixture).await.unwrap()).await;
+}
+
+async fn approves_twice(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let rig = bob_holds(fixture).await?;
+    let (agent, request) = join_echo(fixture, &rig, SPACE).await?;
+    let request = Uuid::parse_str(&request)?;
+    let tenant = &fixture.person.tenant_id;
+    let (first, second) = tokio::join!(
+        server_approves(&rig.state, tenant, request),
+        server_approves(&rig.state, tenant, request),
+    );
+    let third = server_approves(&rig.state, tenant, request).await;
+    for approved in [first, second, third] {
+        assert_eq!(approved?.details.status, PersonRequestStatus::Resolved);
+    }
+    assert_eq!(membership(&rig, fixture, &agent).await?, "active");
+    assert_one_server_approval(fixture, request).await
+}
+
+/// The second approval waits on the first one's row lock.
+async fn approves_at_once(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let rig = bob_holds(fixture).await?;
+    let (_, request) = join_echo(fixture, &rig, SPACE).await?;
+    let request = Uuid::parse_str(&request)?;
+    let tenant = &fixture.person.tenant_id;
+    let commit = Pause::default();
+    let (first, second, mut pids) = race_states(fixture, &rig, &commit);
+    let waiting = async {
+        commit.reached().await;
+        server_approves(&second, tenant, request).await
+    };
+    let released = async {
+        fixture.wait_for_lock(next_pid(&mut pids).await).await;
+        commit.release();
+        Ok(())
+    };
+    let (first, second, ()) =
+        tokio::try_join!(server_approves(&first, tenant, request), waiting, released)?;
+    assert_eq!(
+        first.details.decisions.len(),
+        second.details.decisions.len()
+    );
+    assert_one_server_approval(fixture, request).await
+}
+
+/// A state whose commit waits at `commit`, and one that reports the backend it writes on.
+fn race_states(
+    fixture: &Fixture,
+    rig: &Rig,
+    commit: &Pause,
+) -> (LibraryState, LibraryState, mpsc::UnboundedReceiver<i32>) {
+    let (report_pid, pids) = mpsc::unbounded_channel();
+    let gates = Gates {
+        before_commit: Some(commit.gate()),
+        ..Gates::default()
+    };
+    let first = with_held_policy(fixture, &rig.policy, &rig.kind, gates);
+    let gates = Gates {
+        report_pid: Some(report_pid),
+        ..Gates::default()
+    };
+    let second = with_held_policy(fixture, &rig.policy, &rig.kind, gates);
+    (first, second, pids)
+}
+
+#[tokio::test]
+async fn approve_request_and_approve_host_request_record_one_decision() {
+    for server_first in [true, false] {
+        with_postgres(async |fixture| {
+            person_and_server_race(fixture, server_first).await.unwrap();
+        })
+        .await;
+        with_sqlite(async |fixture, _| {
+            person_and_server_in_turn(fixture, server_first)
+                .await
+                .unwrap();
+        })
+        .await;
+    }
+}
+
+async fn person_approves(
+    state: &LibraryState,
+    host: &Caller,
+    request: Uuid,
+) -> Result<(), PersonRequestError> {
+    let id = request.to_string();
+    state
+        .run_retrying_write(async |write| {
+            approve_request_in_namespace(write, host, &id, RequestApproval::default()).await
+        })
+        .await?;
+    Ok(())
+}
+
+async fn person_and_server_in_turn(fixture: &Fixture, server_first: bool) -> anyhow::Result<()> {
+    fixture.space().await;
+    let rig = bob_holds(fixture).await?;
+    let (_, request) = join_echo(fixture, &rig, SPACE).await?;
+    let request = Uuid::parse_str(&request)?;
+    let tenant = &fixture.person.tenant_id;
+    if !server_first {
+        person_approves(&rig.state, &rig.host, request).await?;
+        let late = server_approves(&rig.state, tenant, request).await;
+        assert_eq!(late.unwrap_err().code(), "request.already_decided");
+        return Ok(());
+    }
+    let approved = server_approves(&rig.state, tenant, request).await?;
+    let resolution = approved.details.resolution.context("a resolution")?;
+    let late = person_approves(&rig.state, &rig.host, request)
+        .await
+        .unwrap_err();
+    assert_eq!(late.code(), "request.already_decided");
+    let at = resolution.resolved_at.0.format("%H:%M");
+    let told = format!(
+        "Nothing new was recorded. \u{201c}Allow Echo to join\u{201d} was already approved at \
+         {at}: '{SERVER_WORDS}'."
+    );
+    assert_eq!(late.to_string(), told);
+    Ok(())
+}
+
+async fn person_and_server_race(fixture: &Fixture, server_first: bool) -> anyhow::Result<()> {
+    fixture.space().await;
+    let rig = bob_holds(fixture).await?;
+    let (_, request) = join_echo(fixture, &rig, SPACE).await?;
+    let request = Uuid::parse_str(&request)?;
+    let tenant = &fixture.person.tenant_id;
+    let commit = Pause::default();
+    let (first, second, mut pids) = race_states(fixture, &rig, &commit);
+    let decide = async |state: &LibraryState, server: bool| {
+        if server {
+            server_approves(state, tenant, request).await.map(|_| ())
+        } else {
+            person_approves(state, &rig.host, request).await
+        }
+    };
+    let waiting = async {
+        commit.reached().await;
+        decide(&second, !server_first).await
+    };
+    let released = async {
+        fixture.wait_for_lock(next_pid(&mut pids).await).await;
+        commit.release();
+    };
+    let (won, lost, ()) = tokio::join!(decide(&first, server_first), waiting, released);
+    won?;
+    assert_eq!(lost.unwrap_err().code(), "request.already_decided");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_host_request_admits_agent_to_original_space_when_its_slug_was_reused() {
+    with_postgres(async |fixture| reused_slug(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| reused_slug(fixture).await.unwrap()).await;
+}
+
+async fn reused_slug(fixture: &Fixture) -> anyhow::Result<()> {
+    let rig = bob_holds(fixture).await?;
+    let owner = &fixture.person;
+    let original =
+        create_space_as_owner(&rig.state, owner, NewSpace::new("Ops".into(), None)?).await?;
+    let (agent, request) = join_echo(fixture, &rig, &original.id).await?;
+    let renamed = SpaceChanges::new(None, None, Some("old-ops".into()), None, None)?;
+    rig.state
+        .run_write(async |write| change_space(write, owner, "ops", renamed).await)
+        .await?;
+    create_space_as_owner(&rig.state, owner, NewSpace::new("Ops".into(), None)?).await?;
+
+    let request = Uuid::parse_str(&request)?;
+    server_approves(&rig.state, &owner.tenant_id, request).await?;
+
+    let id = &agent.agent.as_ref().context("an agent")?.id;
+    let admissions = read_agent_admissions(&rig.state, owner, id).await?;
+    assert_eq!(admissions.len(), 1);
+    assert_eq!(admissions[0].space_id, original.id);
+    assert_eq!(admissions[0].state, "active");
+    Ok(())
+}
+
+#[tokio::test]
+async fn refusal_tells_the_latest_ending_when_agent_joined_again() {
+    with_postgres(async |fixture| latest_ending(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| latest_ending(fixture).await.unwrap()).await;
+}
+
+async fn latest_ending(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let rig = bob_holds(fixture).await?;
+    let tenant = &fixture.person.tenant_id;
+    let agent_id = Uuid::now_v7().to_string();
+    let identity = (agent_id.as_str(), "Echo", true);
+    for words in ["Acme paused this.", "Acme ended this."] {
+        let (agent, _) = join_held_agent(&rig.state, &fixture.person, SPACE, identity).await?;
+        let held = held_request(&rig, &agent).await?;
+        server_withdraws(&rig.state, tenant, held, words).await?;
+        let told = format!("Echo's request to join Team was withdrawn: {words}");
+        assert_refused(&rig, &agent, SPACE, "agent.declined", &told).await;
+    }
+    let (agent, pending) = join_held_agent(&rig.state, &fixture.person, SPACE, identity).await?;
+    let request = pending.request.context("a pending join")?;
+    rig.state
+        .run_write(async |write| {
+            decline_request_in_namespace(write, &rig.host, &request, RequestDecline::default())
+                .await
+        })
+        .await?;
+    let told = "Echo's join to Team was declined.";
+    assert_refused(&rig, &agent, SPACE, "agent.declined", told).await;
     Ok(())
 }

@@ -8,6 +8,8 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_space_access::join_withdrawn_error;
+use super::person_request_withdraw::JOIN_WITHDRAWN_CAUSE;
 use super::space_state::{SpaceEntry, open_space};
 use super::stored::{require_stored_id, stored_id};
 use crate::caller_policy::{target_space_row, visible_target_space};
@@ -32,6 +34,13 @@ pub enum SpaceAccessError {
     #[error("{detail}")]
     AgentJoinWaiting { detail: String },
     #[error("{}", self.message().english())]
+    AgentJoinWithdrawn {
+        agent: String,
+        space: String,
+        /// Why a server withdrew the request, ending in punctuation.
+        reason: Option<String>,
+    },
+    #[error("{}", self.message().english())]
     Archived { space: String },
     #[error(transparent)]
     Caller(#[from] crate::CallerError),
@@ -41,8 +50,6 @@ pub enum SpaceAccessError {
     Database(#[from] DbErr),
     #[error("{0}")]
     GoalDecisionOwnerRequired(String),
-    #[error("{0}")]
-    GoalDecisionPersonRequired(String),
     #[error("{goal} is not changed. Only {owner} can edit {goal}.")]
     GoalEditOwnerRequired { goal: String, owner: String },
     #[error(
@@ -59,12 +66,17 @@ pub enum SpaceAccessError {
     Internal(#[from] anyhow::Error),
     #[error("Only Owners and Admins of {space} can change this.")]
     LayoutRoleRequired { space: String },
+    /// An agent's person may not make this member change; `role` is the lowest that may.
+    #[error("{}", self.message().english())]
+    MemberRoleRequired { role: SpaceRole, space: String },
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", self.message().english())]
     PermissionRequired,
     #[error("Only Owners and Admins of {space} can pin.")]
     PinRoleRequired { space: String },
+    #[error("{0}")]
+    RelayNotAllowed(String),
     #[error("{0}")]
     SponsorRemoved(String),
     #[error("{}", self.message().english())]
@@ -76,15 +88,13 @@ pub enum SpaceAccessError {
 impl SpaceAccessError {
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::AgentDeclined { .. } => "agent.declined",
+            Self::AgentDeclined { .. } | Self::AgentJoinWithdrawn { .. } => "agent.declined",
             Self::AgentDisconnected { .. } => "agent.disconnected",
             Self::AgentJoinWaiting { .. } => "agent.join_waiting",
             Self::Archived { .. } => "space.archived",
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
-            Self::GoalDecisionPersonRequired(_) | Self::GoalPersonRequired { .. } => {
-                "caller.person_only"
-            }
+            Self::GoalPersonRequired { .. } => "caller.person_only",
             Self::GoalDecisionOwnerRequired(_) | Self::GoalEditOwnerRequired { .. } => {
                 "access.role_not_allowed"
             }
@@ -93,9 +103,11 @@ impl SpaceAccessError {
             Self::NotFound => "space.not_found",
             Self::PermissionRequired
             | Self::LayoutRoleRequired { .. }
+            | Self::MemberRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => "access.role_not_allowed",
+            Self::RelayNotAllowed(_) => "request.relay_not_allowed",
             Self::SponsorRemoved(_) => "space.sponsor_removed",
             Self::StalePlan => "server.timeout",
             Self::Tenant(error) => error.code(),
@@ -112,6 +124,27 @@ impl SpaceAccessError {
                 agent = text(agent),
                 space = text(space)
             ),
+            Self::AgentJoinWithdrawn {
+                agent,
+                space,
+                reason: Some(reason),
+            } => message!(
+                messages,
+                "agent-declined-withdrawn-reason",
+                agent = text(agent),
+                space = text(space),
+                reason = text(reason)
+            ),
+            Self::AgentJoinWithdrawn {
+                agent,
+                space,
+                reason: None,
+            } => message!(
+                messages,
+                "agent-declined-withdrawn",
+                agent = text(agent),
+                space = text(space)
+            ),
             Self::AgentDisconnected { agent, space } => message!(
                 messages,
                 "agent-disconnected",
@@ -121,6 +154,7 @@ impl SpaceAccessError {
             Self::Archived { space } => message!(messages, "space-archived", space = text(space)),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::MemberRoleRequired { role, space } => member_role_required(*role, text(space)),
             Self::NotFound => message!(messages, "space-not-found"),
             Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
             Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
@@ -128,7 +162,6 @@ impl SpaceAccessError {
             Self::AgentJoinWaiting { .. }
             | Self::CommentRemovalRoleRequired { .. }
             | Self::GoalDecisionOwnerRequired(_)
-            | Self::GoalDecisionPersonRequired(_)
             | Self::GoalEditOwnerRequired { .. }
             | Self::GoalOwnerRequired
             | Self::GoalPersonRequired { .. }
@@ -136,6 +169,7 @@ impl SpaceAccessError {
             | Self::Held { .. }
             | Self::LayoutRoleRequired { .. }
             | Self::PinRoleRequired { .. }
+            | Self::RelayNotAllowed(_)
             | Self::SponsorRemoved(_) => self.to_string().into(),
         }
     }
@@ -265,6 +299,22 @@ pub async fn resolve_caller_namespace(
             async |handle| namespace_at(state, caller, namespace, handle).await,
         )
         .await
+}
+
+fn member_role_required(role: SpaceRole, space: Value) -> Message {
+    if role == SpaceRole::Owner {
+        message!(
+            messages,
+            "core-access-role-not-allowed-member-owners",
+            space = space
+        )
+    } else {
+        message!(
+            messages,
+            "core-access-role-not-allowed-member-leads",
+            space = space
+        )
+    }
 }
 
 async fn namespace_at(
@@ -771,6 +821,11 @@ pub(super) async fn refuse_membership(
                     return Err(SpaceAccessError::Archived { space });
                 }
                 return Err(SpaceAccessError::NotFound);
+            }
+            if member.removed_cause.as_deref() == Some(JOIN_WITHDRAWN_CAUSE) {
+                let named = (agent, space);
+                let error = Box::pin(join_withdrawn_error(transaction, member, named)).await?;
+                return Err(error);
             }
             let sponsor = person_by_id(
                 transaction,

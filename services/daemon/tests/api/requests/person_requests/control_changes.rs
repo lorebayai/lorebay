@@ -14,22 +14,39 @@ use super::helpers::*;
 
 #[tokio::test]
 async fn change_space_raises_approval_when_agent_calls_it() {
-    let (server, _, agent) = setup_agent(two_people().await).await;
+    let (server, owner, agent) = setup_member(two_people().await).await;
     let space = namespace_space_path("team");
     let rotate = format!("{space}/rotate-join-code");
-    for (operation, method, path, arguments) in [
+    let members = format!("{space}/members");
+    let bob = format!("{members}/bob");
+    let before = list_page(&server, &owner, &members, &[]).await;
+    for (operation, (method, path, body), arguments) in [
         (
             "change_space",
-            Method::PATCH,
-            &space,
+            (Method::PATCH, &space, json!({"name":"Crew"})),
             json!({"name":"Crew"}),
         ),
-        ("rotate_join_code", Method::POST, &rotate, json!({})),
+        (
+            "rotate_join_code",
+            (Method::POST, &rotate, Value::Null),
+            json!({}),
+        ),
+        (
+            "add_member",
+            (Method::POST, &members, json!({"person":"bob"})),
+            json!({"person":"bob"}),
+        ),
+        (
+            "change_member",
+            (Method::PATCH, &bob, json!({"role":"viewer"})),
+            json!({"member":"bob", "role":"viewer"}),
+        ),
+        (
+            "remove_member",
+            (Method::DELETE, &bob, json!({})),
+            json!({"member":"bob"}),
+        ),
     ] {
-        let body = match method {
-            Method::PATCH => arguments.clone(),
-            _ => Value::Null,
-        };
         let key = Uuid::now_v7().to_string();
         let call_as_agent = || send(&server, &agent, (method.clone(), path, &key), body.clone());
         let first = waiting(call_as_agent().await).await;
@@ -45,7 +62,94 @@ async fn change_space_raises_approval_when_agent_calls_it() {
             assert!(answer.to_string().matches(link).count() > 1, "{answer}");
         }
     }
+    assert_eq!(list_page(&server, &owner, &members, &[]).await, before);
     server.stop().await;
+}
+
+#[tokio::test]
+async fn remove_member_refuses_confirm_when_agent_sends_it() {
+    let (server, _, agent) = setup_member(two_people().await).await;
+    let bob = format!("{}/members/bob", namespace_space_path("team"));
+    for (method, body) in [
+        (Method::DELETE, json!({"confirm":false})),
+        (Method::PATCH, json!({"role":"viewer", "confirm":true})),
+    ] {
+        let answer = request(&server, &agent, method, &bob, body).await;
+        assert_problem(
+            answer,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn approve_request_repeats_withdrawal_when_key_repeats() {
+    let (server, owner, agent) = setup_member(two_people().await).await;
+    let bob = format!("{}/members/bob", namespace_space_path("team"));
+    let wanted = json!({"role":"viewer"});
+    let id = raise_at(&server, &agent, (Method::PATCH, &bob), wanted).await;
+    let confirmed = json!({"confirm":true});
+    let removed = request(&server, &owner, Method::DELETE, &bob, confirmed).await;
+    assert_eq!(removed.status(), StatusCode::OK);
+
+    let session = create_password_session_ok(&server, DEVICE_A).await;
+    let path = approve_path(&id);
+    let key = Uuid::now_v7().to_string();
+    let approve = || send(&server, &session, (Method::POST, &path, &key), json!({}));
+    let code = "request.already_withdrawn";
+    let first = assert_problem(approve().await, StatusCode::CONFLICT, code).await;
+    let again = assert_problem(approve().await, StatusCode::CONFLICT, code).await;
+    assert_eq!(first["detail"], again["detail"]);
+    assert_eq!(read(&server, &owner, &id).await["status"], "withdrawn");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn approve_request_keeps_key_when_member_is_last_owner() {
+    let (server, owner, agent) = setup_member(two_people().await).await;
+    let members = format!("{}/members", namespace_space_path("team"));
+    let (alice, bob) = (format!("{members}/alice"), format!("{members}/bob"));
+    set_role(&server, &owner, &bob, "owner").await;
+    let wanted = json!({"role":"admin"});
+    let id = raise_at(&server, &agent, (Method::PATCH, &alice), wanted).await;
+    set_role(&server, &owner, &bob, "contributor").await;
+
+    let session = create_password_session_ok(&server, DEVICE_A).await;
+    let path = approve_path(&id);
+    let key = Uuid::now_v7().to_string();
+    let approve = || send(&server, &session, (Method::POST, &path, &key), json!({}));
+    assert_problem(approve().await, StatusCode::CONFLICT, "space.last_owner").await;
+    assert_eq!(read(&server, &owner, &id).await["status"], "pending");
+    set_role(&server, &owner, &bob, "owner").await;
+    assert_eq!(
+        body(approve().await, StatusCode::OK).await["status"],
+        "resolved"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn approve_request_repeat_checks_access_after_its_change() {
+    for (method, asked, repeat) in [
+        (Method::PATCH, json!({"role":"viewer"}), StatusCode::OK),
+        (Method::DELETE, json!({}), StatusCode::NOT_FOUND),
+    ] {
+        let (server, owner, agent) = setup_member(two_people().await).await;
+        let members = format!("{}/members", namespace_space_path("team"));
+        set_role(&server, &owner, &format!("{members}/bob"), "owner").await;
+        let alice = format!("{members}/alice");
+        let id = raise_at(&server, &agent, (method, &alice), asked).await;
+        let session = create_password_session_ok(&server, DEVICE_A).await;
+        let path = approve_path(&id);
+        let key = Uuid::now_v7().to_string();
+        let approve = || send(&server, &session, (Method::POST, &path, &key), json!({}));
+        assert_eq!(approve().await.status(), StatusCode::OK);
+        assert_eq!(approve().await.status(), repeat);
+        server.stop().await;
+    }
 }
 
 #[tokio::test]
@@ -162,6 +266,31 @@ async fn setup_agent(server: Server) -> (Server, Value, Value) {
     create_space(&server, &owner, "Team").await;
     let agent = authorize_for(&server, &owner, "Scout").await;
     (server, owner, agent)
+}
+
+/// Team with bob as a Contributor, and alice's agent in it.
+async fn setup_member(server: Server) -> (Server, Value, Value) {
+    let (server, owner, agent) = setup_agent(server).await;
+    let members = format!("{}/members", namespace_space_path("team"));
+    let bob = json!({"person":"bob", "role":"contributor"});
+    let added = request(&server, &owner, Method::POST, &members, bob).await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    (server, owner, agent)
+}
+
+async fn set_role(server: &Server, owner: &Value, member: &str, role: &str) {
+    let changed = request(server, owner, Method::PATCH, member, json!({"role":role})).await;
+    assert_eq!(changed.status(), StatusCode::OK);
+}
+
+async fn raise_at(
+    server: &Server,
+    agent: &Value,
+    (method, path): (Method, &str),
+    asked: Value,
+) -> String {
+    let raised = waiting(request(server, agent, method, path, asked).await).await;
+    raised["request"]["id"].as_str().unwrap().to_owned()
 }
 
 /// The ID of the Approval the agent's change to Team raised.

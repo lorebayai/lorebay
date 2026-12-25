@@ -345,13 +345,13 @@ impl SpaceAccessError {
         let (code, status, title, exit_code) = match self {
             Self::Caller(error) => return Some(error.problem()),
             Self::Tenant(crate::TenantError::Caller(error)) => return Some(error.problem()),
-            Self::AgentDeclined { .. } => (self.code(), 403, "Agent membership refused", 1),
+            Self::AgentDeclined { .. } | Self::AgentJoinWithdrawn { .. } => {
+                (self.code(), 403, "Agent membership refused", 1)
+            }
             Self::AgentDisconnected { .. } => (self.code(), 403, "Agent membership refused", 3),
             Self::AgentJoinWaiting { .. } => (self.code(), 403, "Agent membership refused", 5),
             Self::Archived { .. } => (self.code(), 409, "Space archived", 1),
-            Self::GoalDecisionPersonRequired(_) | Self::GoalPersonRequired { .. } => {
-                (self.code(), 403, "Person required", 1)
-            }
+            Self::GoalPersonRequired { .. } => (self.code(), 403, "Person required", 1),
             Self::GoalDecisionOwnerRequired(_) | Self::GoalEditOwnerRequired { .. } => {
                 (self.code(), 403, "Role not allowed", 1)
             }
@@ -365,6 +365,7 @@ impl SpaceAccessError {
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => (self.code(), 403, "Role not allowed", 1),
+            Self::RelayNotAllowed(_) => (self.code(), 403, "Relay not allowed", 1),
             Self::SponsorRemoved(_) => (self.code(), 403, "Agent membership refused", 1),
             Self::StalePlan => {
                 let mut problem = server_timeout();
@@ -745,6 +746,7 @@ impl crate::GoalError {
             Self::NotPursuer(_) => ("goal.not_pursuer", 409, "Not the pursuer"),
             Self::NotTargetCheck { .. } => ("goal.not_target_check", 409, "Not a target check"),
             Self::Pursued(_) => ("goal.pursued", 409, "Goal pursued"),
+            Self::RelayNotAllowed(_) => ("request.relay_not_allowed", 403, "Relay not allowed"),
             Self::RoleHeld(_) => ("goal.role_held", 409, "Role held"),
             Self::RoleNotAllowed(_) => ("access.role_not_allowed", 403, "Role not allowed"),
             Self::StateInvalid(_) => ("goal.state_invalid", 409, "Goal state invalid"),

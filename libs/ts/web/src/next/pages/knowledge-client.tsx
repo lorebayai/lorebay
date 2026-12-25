@@ -1214,8 +1214,9 @@ function KnowledgeWorkspace({
       {hostBanner}
       {olderVersion && entryHref && (
         <Notice variant="tinted" tone="info">
-          Version {olderVersion.viewing}. Version {olderVersion.latest} is in
-          force.{" "}
+          Version {olderVersion.viewing}.{" "}
+          {olderVersion.removal ??
+            `Version ${String(olderVersion.latest)} is in force.`}{" "}
           <UiLink
             variant="prose"
             render={<Link href={entryHref} />}

@@ -139,6 +139,8 @@ pub(crate) struct GoalConfirmRequest {
     /// True confirms; omission returns the preview without changes.
     #[serde(default)]
     confirm: bool,
+    /// The owner's own words, when an agent relays a confirmation.
+    quote: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -149,6 +151,8 @@ pub(crate) struct GoalNotYetRequest {
     request: Option<String>,
     /// A nonempty, one-line reason of at most 2,000 characters.
     reason: String,
+    /// The owner's own words, when an agent relays a Not yet answer.
+    quote: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -465,7 +469,7 @@ pub(crate) async fn release<S: WebApiState>(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "goal.state_invalid; goal.not_ready; goal.check_changed; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
@@ -488,6 +492,7 @@ pub(crate) async fn confirm<S: WebApiState>(
         revision: request.revision,
         passes: request.passes,
         confirm: request.confirm,
+        quote: request.quote,
     });
     write_goal(&state, caller, path, key, action).await
 }
@@ -499,7 +504,7 @@ pub(crate) async fn confirm<S: WebApiState>(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
@@ -520,6 +525,7 @@ pub(crate) async fn not_yet<S: WebApiState>(
     let action = GoalAction::NotYet(GoalNotYetAnswer {
         request: request.request,
         reason: request.reason,
+        quote: request.quote,
     });
     write_goal(&state, caller, path, key, action).await
 }
@@ -652,14 +658,14 @@ async fn apply_action(
     let changed = match action {
         GoalAction::Confirm(input) => {
             return Ok(
-                match lorebay_core::confirm_goal(write, caller, (space, goal), input).await? {
+                match lorebay_core::confirm_goal(write, caller, pursuit, input).await? {
                     ConfirmGoalOutcome::Done(goal) => Applied::Done(goal),
                     ConfirmGoalOutcome::Waiting(wait) => Applied::Waiting(wait),
                 },
             );
         }
         GoalAction::NotYet(input) => {
-            lorebay_core::not_yet_goal(write, caller, (space, goal), input).await
+            lorebay_core::not_yet_goal(write, caller, pursuit, input).await
         }
         GoalAction::Change(input) => {
             lorebay_core::change_goal(write, caller, space, goal, input).await

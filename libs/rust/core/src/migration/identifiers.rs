@@ -303,6 +303,7 @@ pub(super) enum SpacePersonRequest {
     OpenTaskId,
     OpenedAt,
     OpenedBy,
+    OpenedForJoin,
     OpeningId,
     Operation,
     Options,

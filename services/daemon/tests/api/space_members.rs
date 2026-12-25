@@ -332,11 +332,6 @@ async fn assert_removed_from_live(server: &Server, expected: &Value) {
 }
 
 #[tokio::test]
-async fn add_space_member_fails_when_caller_is_agent() {
-    assert_agent_refused(Method::POST, None, "contributor").await;
-}
-
-#[tokio::test]
 async fn add_space_member_lets_person_and_their_agent_enter_space() {
     let (server, owner) = setup_private().await;
     let bob = login(&server, "bob").await;
@@ -789,11 +784,6 @@ async fn add_space_member_fails_when_username_is_not_in_users_file() {
 }
 
 #[tokio::test]
-async fn change_space_member_role_fails_when_caller_is_agent() {
-    assert_agent_refused(Method::PATCH, Some("viewer"), "contributor").await;
-}
-
-#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "The role change, replay and readbacks use the same agents and work."
@@ -931,7 +921,7 @@ async fn change_agent_member_role_targets_sponsor_agent_and_enforces_caps() {
         done_result(raised.json().await.unwrap())["role"],
         "contributor"
     );
-    assert_agent_role_change_refusals(&server, (&owner, &carol, &bob, &moss), &path).await;
+    assert_agent_role_change_refusals(&server, (&owner, &carol, &bob), &path).await;
 
     pending_agent(&server, &owner, "Waiting").await;
     let waiting_path = format!("{}/waiting", members_path());
@@ -974,7 +964,7 @@ async fn change_agent_member_role_targets_sponsor_agent_and_enforces_caps() {
 
 async fn assert_agent_role_change_refusals(
     server: &Server,
-    (owner, admin, contributor, agent): (&Value, &Value, &Value, &Value),
+    (owner, admin, contributor): (&Value, &Value, &Value),
     path: &str,
 ) {
     for (caller, sponsor, role, field) in [
@@ -1008,7 +998,6 @@ async fn assert_agent_role_change_refusals(
             StatusCode::FORBIDDEN,
             "access.role_not_allowed",
         ),
-        (agent, "bob", StatusCode::FORBIDDEN, "caller.person_only"),
         (owner, "alice", StatusCode::NOT_FOUND, "not_found.generic"),
     ] {
         assert_problem(
@@ -1336,11 +1325,6 @@ async fn assert_former_person(server: &Server, owner: &Value) {
     assert!(former["items"][0]["former"]["left_at"].is_string());
     assert!(former["items"][0]["agents"][0]["former"]["joined_at"].is_string());
     assert!(former["items"][0]["agents"][0].get("state").is_none());
-}
-
-#[tokio::test]
-async fn remove_space_member_fails_when_caller_is_agent() {
-    assert_agent_refused(Method::DELETE, Some("contributor"), "").await;
 }
 
 #[tokio::test]
@@ -1853,77 +1837,6 @@ async fn assert_member_list_unauthorized(server: &Server, tokens: &Value, code: 
                 .contains("ended because you were removed from this org")
         );
     }
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "One agent authorization boundary covers every member mutation with its valid body."
-)]
-async fn assert_agent_refused(method: Method, bob_role: Option<&str>, role: &str) {
-    let (server, owner) = setup().await;
-    let agent = authorize_for(&server, &owner, "Owner agent").await;
-    if let Some(bob_role) = bob_role {
-        add(&server, &owner, "bob", bob_role).await;
-    }
-    let (_, agent_key) = idempotency::replay(
-        &server,
-        &agent,
-        (
-            Method::POST,
-            &format!("{}/tasks", namespace_space_path("team")),
-        ),
-        (json!({"title":"Agent key"}), None),
-        StatusCode::CREATED,
-    )
-    .await;
-    let path = if method == Method::POST {
-        members_path()
-    } else {
-        format!("{}/unknown", members_path())
-    };
-    let response = idempotency::send(
-        &server,
-        &agent,
-        (method.clone(), &path, &agent_key),
-        if method == Method::POST {
-            json!({"person":"unknown","role":"contributor"})
-        } else if method == Method::DELETE {
-            json!({"confirm":false})
-        } else {
-            json!({"role":"contributor"})
-        },
-    )
-    .await;
-    let status = response.status();
-    let problem = response.json::<Value>().await.unwrap();
-    let mut observed = vec![(path.clone(), status, problem["code"].clone())];
-    let mut expected = vec![(path, StatusCode::FORBIDDEN, json!("caller.person_only"))];
-    let space_routes = [
-        (Method::PATCH, "/missing", json!({"about":"Denied"})),
-        (Method::POST, "/missing/rotate-join-code", Value::Null),
-    ];
-    // One of the three callers is enough to cover the space routes.
-    let space_routes = space_routes
-        .into_iter()
-        .take(if method == Method::POST { 2 } else { 0 });
-    for (method, suffix, body) in space_routes {
-        let path = format!("{}{suffix}", namespace_path("/spaces"));
-        let response = idempotency::send(&server, &agent, (method, &path, &agent_key), body).await;
-        let status = response.status();
-        let problem = response.json::<Value>().await.unwrap();
-        observed.push((path.clone(), status, problem["code"].clone()));
-        expected.push((path, StatusCode::NOT_FOUND, json!("not_found.generic")));
-    }
-    assert_eq!(observed, expected);
-    let before = list(&server, &owner, &members_path()).await;
-    assert_problem(
-        mutation(&server, &agent, method, "bob", role).await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
-    )
-    .await;
-    assert_eq!(list(&server, &owner, &members_path()).await, before);
-    server.stop().await;
 }
 
 async fn assert_hidden_space(server: &Server, tokens: &Value) {

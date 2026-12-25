@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -24,6 +25,9 @@ SKILL_DIR = REPO_ROOT / "skill"
 RUN_SH = SKILL_DIR / "hooks" / "run.sh"
 CHECK_SCRIPT = REPO_ROOT / ".moon" / "check-skill-plugin.sh"
 UNSHOWN_SERVER_TEXT = "the server's own words"
+RUN_CLIENT_ID = "https://tool.example.test/oauth/client.json"
+RUN_CODE = "run-code-secret-4f2a"
+RUN_CREDENTIAL = "run-credential-secret-9c1e"
 NO_ANSWER_LINE = "Lorebay could not be reached or refused the request"
 PAUSED_LINE = "Lorebay's plugin is paused in this chat, because more than one organization is connected."
 CLAUDE_CONNECTION = "lorebay-acme"
@@ -42,6 +46,10 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/v1/discovery":
             self._send_json(200, {"bases": {"api": state["api_base"]}})
+            return
+        if parsed.path == "/.well-known/oauth-authorization-server/api":
+            endpoint = state.get("token_endpoint") or f"{state['api_base']}/oauth/token"
+            self._send_json(200, {"token_endpoint": endpoint})
             return
         if parsed.path.endswith("/arrivals"):
             record = {
@@ -94,10 +102,16 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
         except ValueError:
             body = {}
         state = self.server.state
-        if parsed.path == "/oauth/token":
+        if parsed.path.endswith("/oauth/token"):
+            content_type = self.headers.get("Content-Type", "")
+            record = {"path": parsed.path, "auth": auth, "content_type": content_type, "body": raw_body}
             with state["lock"]:
-                state["oauth_token_requests"].append({"path": parsed.path, "auth": auth, "body": raw_body})
-            self._send_json(400, {"error": "invalid_request"})
+                state["oauth_token_requests"].append(record)
+            responder = state.get("token_responder")
+            if responder:
+                responder(self)
+            else:
+                self._send_json(400, {"error": "invalid_request"})
             return
         if parsed.path.endswith("/renewal-token"):
             record = {"path": parsed.path, "auth": auth, "body": body, "headers": dict(self.headers)}
@@ -294,7 +308,7 @@ def _write_claude_connections(folder: Path, connections: dict[str, str]) -> None
 
 
 def _write_claude_sign_in(folder: Path, name: str, mcp_url: str, token: str) -> None:
-    entry = {"serverName": name, "serverUrl": mcp_url, "accessToken": token}
+    entry = {"serverName": name, "serverUrl": mcp_url, "clientId": RUN_CLIENT_ID, "accessToken": token}
     (folder / ".credentials.json").write_text(json.dumps({"mcpOAuth": {f"{name}|abc": entry}}), encoding="utf-8")
 
 
@@ -331,6 +345,7 @@ def _setup_codex_env(root: Path, mcp_url: str, token: str | None = "tok-codex-se
                 "lorebay|abc": {
                     "server_name": "lorebay",
                     "server_url": mcp_url,
+                    "client_id": RUN_CLIENT_ID,
                     "token_response": {"access_token": token},
                 }
             }),
@@ -1839,6 +1854,30 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertLess(time.monotonic() - start_trickle, 3.0)
             trickle_circuit = json.loads((data_trickle / "circuit.json").read_text(encoding="utf-8"))
             self.assertGreater(trickle_circuit["servers"][trickle_url]["skip_until"], time.time() + 40)
+
+    def test_server_refusal_detail_is_shown_without_control_characters(self):
+        refusal = {"detail": "No\x1b[2J such\r\n\u202eagent."}
+        cleaned = "No [2J such agent."
+        with _fake_server_ctx(lambda *_: (403, refusal)) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp).resolve()
+            mcp_url = f"http://127.0.0.1:{server.server_port}/mcp/acme"
+            env, state_dir = _setup_claude_env(root, mcp_url)
+
+            def shown(mode, session_id, **payload):
+                result = _run_hook(mode, {"session_id": session_id, "cwd": str(root), **payload}, env)
+                return json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+
+            self.assertEqual(shown("session-start", "s1", source="startup"), f"Lorebay session_id: s1\n{cleaned}")
+            chosen = shown("user-prompt-submit", "s1", prompt="/lorebay:choose --agent Tern")
+            self.assertIn(f"Lorebay choose: {cleaned}\n", chosen)
+            _seed_session("claude", state_dir, "s1", mcp_url, agent_id="a1")
+            self.assertEqual(shown("user-prompt-submit", "s1", prompt="next"), cleaned)
+
+            # A saved agent known only by name is checked with the server before the session starts.
+            choice = {"folders": {str(root): {"agent_name": "Tern", "server": mcp_url}}}
+            _state_file("claude", state_dir, "choices").write_text(json.dumps(choice), encoding="utf-8")
+            self.assertEqual(shown("session-start", "s2", source="startup"), f"Lorebay session_id: s2\n{cleaned}")
+            self.assertEqual(server.state["requests"][-1]["query"], {"check": "true", "agent_id": "Tern"})
 
     def test_session_start_uses_sign_in_only_under_connection_name_and_address(self):
         for harness, setup_fn, field, value in (
@@ -3358,7 +3397,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     res_p1 = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": str(workdir), "prompt": "p1"}, env)
                     self.assertEqual((res_p1.returncode, res_p1.stdout), (0, ""))
                     req1 = server.state["arrivals_requests"][-1]
-                    self.assertEqual((req1["path"], req1["query"], req1["auth"]), ("/api/v1/namespaces/acme/agents/agent-1/arrivals", {"session_id": sid}, f"Bearer {token}"))
+                    self.assertEqual((req1["path"], req1["query"], req1["auth"]), ("/api/v1/namespaces/acme/agents/agent-1/arrivals", {"session_id": sid, "news": "true"}, f"Bearer {token}"))
 
                     arr_mode["items"] = [
                         {"id": "arr-1", "kind": "answer", "request_id": "req-1", "task_id": "t-1", "key": "R-1", "words": "R-1 answered by Alex: Ship Thursday at 14:00 UTC", "at": "2026-12-18T10:00:00Z"},
@@ -3381,7 +3420,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     arr_mode["items"] = []
                     res_p3 = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": str(workdir), "prompt": "p3"}, env)
                     self.assertEqual((res_p3.returncode, res_p3.stdout), (0, ""))
-                    self.assertEqual(server.state["arrivals_requests"][-1]["query"], {"session_id": sid, "seen": "arr-2"})
+                    self.assertEqual(server.state["arrivals_requests"][-1]["query"], {"session_id": sid, "seen": "arr-2", "news": "true"})
 
     def test_user_prompt_submit_replays_after_failure_and_formats_unnamed_agent(self):
         arr_mode = {"items": [], "fail": True}
@@ -3407,7 +3446,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     arr_mode["fail"] = False
                     res_ok = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": str(workdir), "prompt": "p5"}, env)
                     self.assertEqual(res_ok.returncode, 0)
-                    self.assertEqual(server.state["arrivals_requests"][-1]["query"], {"session_id": sid, "seen": "arr-2"})
+                    self.assertEqual(server.state["arrivals_requests"][-1]["query"], {"session_id": sid, "seen": "arr-2", "news": "true"})
                     self.assertIn("T-1 accepted", json.loads(res_ok.stdout)["hookSpecificOutput"]["additionalContext"])
                     self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][sid]["last_seen_arrival_id"], "arr-3")
 
@@ -3458,7 +3497,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             res_ups = _run_hook("user-prompt-submit", {"session_id": "sess-1", "cwd": str(workdir), "prompt": "hi"}, env)
             self.assertEqual(res_ups.returncode, 0)
             req = server.state["arrivals_requests"][-1]
-            self.assertEqual((req["path"], req["query"]), ("/api/v1/namespaces/acme/agents/agent-2/arrivals", {"session_id": "sess-1"}))
+            self.assertEqual((req["path"], req["query"]), ("/api/v1/namespaces/acme/agents/agent-2/arrivals", {"session_id": "sess-1", "news": "true"}))
             self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"]["last_seen_arrival_id"], "arr-b1")
 
             env_other, data_other = _setup_claude_env(root / "home-other", f"http://127.0.0.1:2/{root.name}/mcp/other")
@@ -4186,7 +4225,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             choices_path.write_text(json.dumps(doc), encoding="utf-8")
             _run_hook("session-start", {"session_id": "s2", "cwd": str(repo), "source": "startup"}, env)
             self.assertEqual(server.state["requests"][-2]["query"], {"check": "true", "agent_id": "Tern"})
-            self.assertEqual(server.state["requests"][-1]["query"], {"session_id": "s2", "agent_id": "agent-tern", "space": "ops"})
+            self.assertEqual(server.state["requests"][-1]["query"], {"session_id": "s2", "agent_id": "agent-tern", "space": "ops", "news": "true"})
             saved = json.loads(choices_path.read_text(encoding="utf-8"))["repositories"][str(repo)]
             self.assertEqual((saved["agent_id"], saved["space_id"], saved["confirmed"]), ("agent-tern", "space-ops", True))
             _run_hook("post-tool-use", _post_tool("s1", repo, "mcp__lorebay__claim_task", {"agent_id": "agent-harbor", "space_id": "space-alpha"}, {"task_id": "t1", "key": "T-1", "state": "working"}), env)
@@ -4720,6 +4759,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         body["spaces"] = {"items": [body["space"]], "next_cursor": "c2"}
         body["tasks"] = {"items": [], "more": 2}
         body["waiting"] = [{"address": None}]
+        body["news"] = {"heading": "Others", "items": "bad"}
         body["notice"] = {"text": "Bob left", "space_id": None}
         body["space_instruction"] = {"text": "Work in Ops"}
         body["personal_context"] = "Prefer concise"
@@ -5481,6 +5521,410 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
             self.assertEqual((server.state["user_agents"], list(data_dir.iterdir())), ([], []))
             self.assertFalse((root / ".lorebay").exists())
+
+    def test_session_start_prints_others_work_after_requests(self):
+        body = _named_session_start_payload()
+        body["waiting"] = {
+            "items": [{"address": "https://lorebay.example.com/r/R-1", "request": {"space": body["space"], "key": "R-1", "verb": "answer", "requested_by": "Ana"}}],
+            "more": 0,
+            "elsewhere": 0,
+        }
+        body["news"] = {
+            "space_id": "sp-1",
+            "heading": "Others' work in \"Annual plans\" · info.",
+            "items": [{"task_id": "t-9", "line": "Sam's Codex · T-9 \"Quote\" · 2m ago · \"Thursday 16:00\""}],
+            "more_line": "Others worked on 2 more tasks · list_tasks",
+        }
+        block = (
+            "Others' work in \"Annual plans\" · info.\n"
+            "Sam's Codex · T-9 \"Quote\" · 2m ago · \"Thursday 16:00\" (task_id: t-9)\n"
+            "Others worked on 2 more tasks · list_tasks"
+        )
+        with _fake_server_ctx(lambda _q, _a, _n: (200, body)) as server, tempfile.TemporaryDirectory() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+                with self.subTest(harness=harness):
+                    env, _ = setup_fn(Path(tmp) / harness, mcp_url)
+                    res = _run_hook("session-start", {"session_id": f"s-{harness}", "cwd": tmp, "source": "startup"}, env)
+                    self.assertEqual(res.returncode, 0)
+                    self.assertEqual(server.state["requests"][-1]["query"].get("news"), "true")
+                    ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+                    self.assertEqual(ctx.count(block), 1)
+                    self.assertLess(ctx.index("1 request waits on you:"), ctx.index(block))
+                    self.assertLess(ctx.index(block), ctx.index("You are working in Annual plans."))
+
+    def test_user_prompt_submit_prints_others_work_after_arrived_or_alone(self):
+        arr_mode: dict = {"items": [], "news": None}
+        arr_responder = lambda _p, _q, _a, _c: (200, {"items": list(arr_mode["items"]), **({"news": arr_mode["news"]} if arr_mode["news"] is not None else {})})
+        news = {"heading": "Others'\nwork\x07\u202ein \"Ops\"", "items": [{"task_id": "t-9", "line": "Sam\n· T-9\x07\u202e· \"Thursday 16:00\""}]}
+        news_block = "Others' work in \"Ops\"\nSam · T-9 · \"Thursday 16:00\" (task_id: t-9)"
+        with _fake_server_ctx(lambda _q, _a, _c: (200, {}), arrivals_responder=arr_responder) as server, tempfile.TemporaryDirectory() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+                with self.subTest(harness=harness):
+                    env, state_dir = setup_fn(Path(tmp) / harness, mcp_url)
+                    sid = f"sess-{harness}"
+                    sessions_path = _seed_session(harness, state_dir, sid, mcp_url, agent_id="agent-1", agent_name="Harbor")
+                    arr_mode["items"] = [{"id": "arr-1", "kind": "answer", "words": "R-1 answered", "at": "2026-12-18T10:00:00Z"}]
+                    arr_mode["news"] = news
+                    res1 = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": tmp, "prompt": "p1"}, env)
+                    self.assertEqual(server.state["arrivals_requests"][-1]["query"].get("news"), "true")
+                    ctx1 = json.loads(res1.stdout)["hookSpecificOutput"]["additionalContext"]
+                    arrived_part, other_part = ctx1.split("\n\n", 1)
+                    self.assertNotIn("news", json.loads(arrived_part.splitlines()[-1]))
+                    self.assertEqual(other_part, news_block)
+                    self.assertNotIn("\x07", ctx1)
+                    self.assertNotIn("\u202e", ctx1)
+                    self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][sid]["last_seen_arrival_id"], "arr-1")
+                    arr_mode["items"], arr_mode["news"] = [], news
+                    res2 = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": tmp, "prompt": "p2"}, env)
+                    self.assertEqual(json.loads(res2.stdout)["hookSpecificOutput"]["additionalContext"], news_block)
+                    self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][sid]["last_seen_arrival_id"], "arr-1")
+                    arr_mode["items"], arr_mode["news"] = [], None
+                    self.assertEqual(_run_hook("user-prompt-submit", {"session_id": sid, "cwd": tmp, "prompt": "p3"}, env).stdout, "")
+                    arr_mode["items"] = [{"id": "arr-2", "kind": "answer", "words": "R-2 answered", "at": "2026-12-18T10:01:00Z"}]
+                    arr_mode["news"] = {"heading": "Others", "items": ["bad"]}
+                    ctx4 = json.loads(_run_hook("user-prompt-submit", {"session_id": sid, "cwd": tmp, "prompt": "p4"}, env).stdout)["hookSpecificOutput"]["additionalContext"]
+                    self.assertTrue(ctx4.startswith("Arrived\nR-2 answered\n"))
+                    self.assertNotIn("news", json.loads(ctx4.splitlines()[-1]))
+                    self.assertNotIn("Others", ctx4)
+
+    def test_choose_cleans_control_characters_in_server_messages(self):
+        cases = (
+            ({"connection": "c1", "next_step": "Ask\nfor\x07a\u202e join prompt."}, "Ask for a join prompt."),
+            ({"agents": [{"id": "a1", "name": "Har\nbor\u202e"}, {"id": "a2", "name": "Te\x07rn"}]}, "This sign-in carries Har bor, Te rn; pass --agent <name>. Saved choices were not changed."),
+            ({"joins": [{"state": "pending"}], "status": "Wait\nfor\x07\u202eAna."}, "Wait for Ana."),
+        )
+        for body, expected in cases:
+            with self.subTest(expected=expected), _fake_server_ctx(lambda _q, _a, _n, b=body: (200, b)) as server, _hook_tmpdir() as tmp:
+                mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+                repo = _init_git_repo(Path(tmp) / "repo")
+                env, _ = _setup_claude_env(Path(tmp) / "home", mcp_url)
+                res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": "/lorebay:choose --space ops"}, env)
+                ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+                first_line = ctx.splitlines()[0]
+                self.assertEqual(first_line, f"Lorebay choose: {expected}")
+                self.assertNotIn("\x07", ctx)
+                self.assertNotIn("\u202e", ctx)
+
+        ok_body = {"agent": {"id": "a1", "name": "Har\nbor\u202e"}, "space": {"id": "sp1", "slug": "ops\x07\u202e"}}
+        with self.subTest(expected="saved"), _fake_server_ctx(lambda _q, _a, _n: (200, ok_body)) as server, _hook_tmpdir() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            repo = _init_git_repo(Path(tmp) / "repo")
+            sub = repo / "sub"
+            sub.mkdir()
+            env, state_dir = _setup_claude_env(Path(tmp) / "home", mcp_url)
+            res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": "/lorebay:choose --space ops"}, env)
+            ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertEqual(ctx.splitlines()[0], f"Lorebay choose: Saved Har bor in ops for repository {os.path.realpath(repo)}.")
+            self.assertNotIn("\x07", ctx)
+            self.assertNotIn("\u202e", ctx)
+            _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(sub), "prompt": "/lorebay:choose --space ops --folder"}, env)
+            cleared = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(sub), "prompt": "/lorebay:clear-choice --folder"}, env)
+            cleared_ctx = json.loads(cleared.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("(Har bor in ops).", cleared_ctx.splitlines()[0])
+            self.assertNotIn("\x07", cleared_ctx)
+            self.assertNotIn("\u202e", cleared_ctx)
+            saved_repo = json.loads(_state_file("claude", state_dir, "choices").read_text(encoding="utf-8"))["repositories"][os.path.realpath(repo)]
+            self.assertEqual((saved_repo["agent_id"], saved_repo["space_id"]), ("a1", "sp1"))
+
+    def test_user_prompt_submit_cleans_control_characters_in_arrivals(self):
+        items = [
+            {"id": "arr-1", "kind": "answer", "words": "R-1\nanswered\x07\u202e", "at": "2026-12-18T10:00:00Z"},
+            {"id": "arr-2", "kind": "request", "count": 2, "at": "2026-12-18T10:01:00Z"},
+            {"id": "arr-3", "kind": "no\ntice\x07\u202e", "at": "2026-12-18T10:02:00Z"},
+        ]
+        with _fake_server_ctx(lambda _q, _a, _n: (200, {}), arrivals_responder=lambda _p, _q, _a, _n: (200, {"items": items})) as server, _hook_tmpdir() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            env, state_dir = _setup_claude_env(Path(tmp) / "home", mcp_url)
+            _seed_session("claude", state_dir, "s1", mcp_url, agent_id="agent-1", agent_name="Har\nbor\x07\u202e")
+            res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": tmp, "prompt": "p1"}, env)
+            ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertEqual(ctx.splitlines()[:4], ["Arrived", "R-1 answered", "2 requests wait on you in spaces Har bor hasn't joined.", "no tice"])
+            self.assertNotIn("\x07", ctx)
+            self.assertNotIn("\u202e", ctx)
+
+    def test_status_cleans_control_characters_in_session_fields(self):
+        with _hook_tmpdir() as tmp:
+            mcp_url = "https://lorebay.example.com/mcp/acme"
+            env, state_dir = _setup_claude_env(Path(tmp) / "home", mcp_url, token=None)
+            _seed_session(
+                "claude", state_dir, "s1", mcp_url,
+                agent_id="a1", agent_name="Har\nbor\x07\u202e",
+                space_id="sp1", space_name="Annual\nplans\u202e", org_name="Ac\x07me\u202e",
+            )
+            res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": tmp, "prompt": "/lorebay:status"}, env)
+            ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertEqual(
+                ctx.splitlines()[0],
+                "Lorebay status: Har bor · Annual plans · Ac me · lorebay.example.com · no saved choice · has not reached Lorebay yet",
+            )
+            self.assertNotIn("\x07", ctx)
+            self.assertNotIn("\u202e", ctx)
+
+    def test_stop_cleans_control_characters_while_keeping_lines(self):
+        with _hook_tmpdir() as tmp:
+            mcp_url = "http://127.0.0.1:8080/mcp/acme"
+            workdir = _init_git_repo(Path(tmp) / "repo")
+            env, state_dir = _setup_claude_env(Path(tmp) / "home", mcp_url, token=None)
+            tasks = {
+                "t-1": {"key": "T-1\nX\x07\u202e", "state": "working", "acquired_at": 1700000000.0, "needs_checkpoint": True, "touched_at": 200.0},
+                "t-2": {"key": "T-2\rY\u202e", "state": "working", "acquired_at": 1700000000.0, "needs_checkpoint": True, "touched_at": 100.0},
+            }
+            _seed_session("claude", state_dir, "s1", mcp_url, start_cwd=str(workdir), agent_id="a1", tasks=tasks)
+            res = _run_hook("stop", {"session_id": "s1", "cwd": str(workdir), "stop_hook_active": False}, env)
+            reason = json.loads(res.stdout)["reason"]
+            lines = reason.splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertTrue(lines[0].startswith("T-1 X has no checkpoint since "))
+            self.assertTrue(lines[1].startswith("T-2 Y has no checkpoint since "))
+            self.assertNotIn("\x07", reason)
+            self.assertNotIn("\u202e", reason)
+
+    def test_session_start_cuts_others_work_to_harness_limit(self):
+        heading = "Others' work"
+        server_more = "Others worked on 1 more task · list_tasks"
+        items = [{"task_id": "t1", "line": ("\u7532" * 374) if i < 4 else ("\u4e59" * 375)} for i in range(5)]
+        printed = "\n".join([heading, *(f"{i['line']} (task_id: {i['task_id']})" for i in items), server_more])
+        self.assertEqual(len(printed), 2_000)
+        body = _named_session_start_payload()
+        body["news"] = {"space_id": "sp-1", "heading": heading, "items": items, "more_line": server_more}
+        with _fake_server_ctx(lambda _q, _a, _n: (200, body)) as server, tempfile.TemporaryDirectory() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+                with self.subTest(harness=harness):
+                    env, _ = setup_fn(Path(tmp) / harness, mcp_url)
+                    res = _run_hook("session-start", {"session_id": f"s-{harness}", "cwd": tmp, "source": "startup"}, env)
+                    ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+                    if harness == "claude":
+                        self.assertIn(printed, ctx)
+                    else:
+                        news_part = [p for p in ctx.split("\n\n") if p.startswith(heading)][0]
+                        self.assertLessEqual(len(news_part.encode("utf-8")), 2_000)
+                        self.assertTrue(news_part.endswith("\nOthers worked on more tasks · list_tasks"))
+                        self.assertNotIn(server_more, news_part)
+
+    def test_antigravity_asks_for_no_others_work(self):
+        with (
+            _fake_server_ctx(
+                lambda _q, _a, _n: (200, _named_session_start_payload()),
+                arrivals_responder=lambda _p, _q, _a, _n: (200, {"items": []}),
+            ) as server,
+            _hook_tmpdir() as tmp,
+        ):
+            root = Path(tmp)
+            env, _ = _setup_antigravity_env(root, f"http://127.0.0.1:{server.server_address[1]}/mcp/acme")
+            sid = str(uuid.uuid4())
+            _antigravity("SessionStart", _antigravity_payload(sid, root), env)
+            _antigravity_turn(env, str(uuid.uuid4()), root, "hi")
+            _antigravity_turn(env, sid, root, "next")
+            self.assertEqual(
+                [req["path"] for req in server.state["requests"]],
+                [
+                    "/api/v1/namespaces/acme/session-start",
+                    "/api/v1/namespaces/acme/session-start",
+                    "/api/v1/namespaces/acme/agents/a-1/arrivals",
+                ],
+            )
+            for req in server.state["requests"]:
+                self.assertNotIn("news", req["query"])
+
+
+def _issue_run_credential(handler):
+    handler._send_json(200, {"access_token": "run-access-secret", "refresh_token": RUN_CREDENTIAL})
+
+
+class UnattendedRunCommandTest(unittest.TestCase):
+    def setUp(self):
+        _test_server_urls.clear()
+
+    @contextmanager
+    def _tool(self, harness, token_responder=_issue_run_credential):
+        setup = _setup_claude_env if harness == "claude" else _setup_codex_env
+        with _hook_tmpdir() as tmp, _fake_server_ctx(lambda *_: (404, {})) as server:
+            root = Path(tmp)
+            env, _ = setup(root, f"http://127.0.0.1:{server.server_port}/mcp/acme")
+            server.state["token_responder"] = token_responder
+            yield server, env, root
+
+    def _type(self, harness, env, root, prompt=None, run=_run_hook):
+        sigil = "$" if harness == "codex" else "/"
+        payload = {"session_id": "s1", "cwd": str(root), "prompt": prompt or f"{sigil}lorebay:unattended-run {RUN_CODE}"}
+        proc = run("user-prompt-submit", payload, env)
+        answer = json.loads(proc.stdout or "{}")
+        fields = {"decision": "block", "reason": answer.get("reason")}
+        # Claude Code would quote the prompt; Codex lets it through on a field it doesn't know.
+        if harness == "claude":
+            fields["hookSpecificOutput"] = {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": True}
+        self.assertEqual(answer, fields)
+        return proc, answer["reason"]
+
+    def _assert_kept_private(self, proc, root):
+        """The code is in no output, and neither secret is in the error output or any file the hook can write."""
+        files = [path.read_text(errors="replace") for path in root.rglob("*") if path.is_file()]
+        self.assertNotIn(RUN_CODE, proc.stdout)
+        for secret in (RUN_CODE, RUN_CREDENTIAL, "run-access-secret"):
+            self.assertNotIn(secret, "".join([proc.stderr, *files]))
+
+    def test_unattended_run_gives_credential_and_server_to_person_alone(self):
+        for harness, note in (
+            ("claude", ["Claude Code keeps this message in its session transcript on this computer."]),
+            ("codex", []),
+        ):
+            with self.subTest(harness), self._tool(harness) as (server, env, root):
+                proc, reason = self._type(harness, env, root)
+
+                self.assertEqual(
+                    reason.splitlines(),
+                    [
+                        f"LOREBAY_RUN_CREDENTIAL={RUN_CLIENT_ID}.{RUN_CREDENTIAL}",
+                        f"LOREBAY_SERVER={server.state['api_base']}",
+                        "Store this as the run's secret LOREBAY_RUN_CREDENTIAL. It won't show again.",
+                        *note,
+                    ],
+                )
+                [request] = server.state["oauth_token_requests"]
+                self.assertEqual(request["content_type"], "application/x-www-form-urlencoded")
+                form = {"grant_type": "urn:lorebay:params:oauth:grant-type:run-code", "client_id": RUN_CLIENT_ID, "code": RUN_CODE}
+                self.assertEqual(dict(urllib.parse.parse_qsl(request["body"])), form)
+                self._assert_kept_private(proc, root)
+
+    def test_unattended_run_tells_person_why_server_refused_code(self):
+        sentence = "This code connects a Claude run to Harbor; it can't be used from Codex."
+        refusal = {"error": "invalid_grant", "error_description": sentence}
+
+        for harness in ("claude", "codex"):
+            with self.subTest(harness), self._tool(harness, lambda h: h._send_json(400, refusal)) as (_, env, root):
+                proc, reason = self._type(harness, env, root)
+
+                self.assertEqual(reason, sentence)
+                self._assert_kept_private(proc, root)
+
+    def test_unattended_run_stays_blocked_when_no_answer_comes(self):
+        sent, release = threading.Event(), threading.Event()
+
+        def hold_answer(_handler):
+            sent.set()
+            release.wait(5)
+
+        def run_into_deadline(mode, payload, env):
+            pipe = subprocess.PIPE
+            with subprocess.Popen([str(RUN_SH), mode], stdin=pipe, stdout=pipe, stderr=pipe, text=True, env=env) as hook:
+                try:
+                    hook.stdin.write(json.dumps(payload))
+                    hook.stdin.close()
+                    self.assertTrue(sent.wait(5))
+                    # The hook's deadline ends its wait with this signal; sending it now spares the test 2.5 s.
+                    hook.send_signal(signal.SIGALRM)
+                    hook.wait(5)
+                    return subprocess.CompletedProcess(hook.args, hook.returncode, hook.stdout.read(), hook.stderr.read())
+                finally:
+                    hook.kill()
+
+        with self._tool("claude", hold_answer) as (_, env, root):
+            try:
+                proc, reason = self._type("claude", env, root, run=run_into_deadline)
+            finally:
+                release.set()
+
+            self.assertIn("the code may be used up", reason)
+            self._assert_kept_private(proc, root)
+
+    def test_unattended_run_follows_no_redirect(self):
+        with _fake_server_ctx(lambda *_: (404, {})) as elsewhere:
+            def redirect(handler):
+                handler.send_response(302)
+                handler.send_header("Location", f"{elsewhere.state['api_base']}/oauth/token")
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
+
+            with self._tool("codex", redirect) as (_, env, root):
+                proc, reason = self._type("codex", env, root)
+
+                self.assertEqual(reason, "Lorebay returned HTTP 302.")
+                self.assertEqual(elsewhere.state["user_agents"], [])
+                self._assert_kept_private(proc, root)
+
+    def test_unattended_run_blocks_code_behind_editor_note(self):
+        note = "<ide_opened_file>The user opened run.yml in the IDE.</ide_opened_file>"
+        for case, between in (("its own line", "\n"), ("the same line", "")):
+            with self.subTest(case), self._tool("claude") as (server, env, root):
+                prompt = f"{note}{between}/lorebay:unattended-run {RUN_CODE}"
+                proc, reason = self._type("claude", env, root, prompt)
+
+                self.assertIn(RUN_CREDENTIAL, reason)
+                self._assert_kept_private(proc, root)
+
+    def test_unattended_run_blocks_prompt_and_keeps_code_unsent(self):
+        def no_client_id(server, env):
+            store = Path(env["CODEX_HOME"]) / ".credentials.json"
+            data = json.loads(store.read_text(encoding="utf-8"))
+            next(iter(data.values())).pop("client_id")
+            store.write_text(json.dumps(data), encoding="utf-8")
+
+        def second_organization(server, env):
+            url = f"http://127.0.0.1:{server.server_port}/mcp/"
+            connections = {CLAUDE_CONNECTION: f"{url}acme", "lorebay-globex": f"{url}globex"}
+            _write_claude_connections(Path(env["CLAUDE_CONFIG_DIR"]), connections)
+
+        def token_address(path):
+            def arrange(server, env):
+                server.state["token_endpoint"] = f"http://127.0.0.1:{server.server_port}{path}"
+
+            return arrange
+
+        command = "lorebay:unattended-run"
+        for case, harness, prompt, arrange, said in (
+            ("second line", "claude", f"/{command} {RUN_CODE}\nnow", None, "Usage: /lorebay:unattended-run <code>"),
+            ("no space", "codex", f"${command}{RUN_CODE}", None, "Usage: $lorebay:unattended-run <code>"),
+            ("no client ID", "codex", None, no_client_id, "can't read this tool's Lorebay sign-in"),
+            ("two organizations", "claude", None, second_organization, f"{PAUSED_LINE} The code is still unused."),
+            ("address off the API", "codex", None, token_address("/elsewhere/oauth/token"), "still unused"),
+            ("address stepping off the API", "codex", None, token_address("/api/%2e%2e/oauth/token"), "still unused"),
+        ):
+            with self.subTest(case), self._tool(harness) as (server, env, root):
+                if arrange:
+                    arrange(server, env)
+                proc, reason = self._type(harness, env, root, prompt)
+
+                self.assertIn(said, reason)
+                self.assertEqual(server.state["oauth_token_requests"], [])
+                self._assert_kept_private(proc, root)
+
+    def test_unattended_run_rejects_control_characters_in_credential(self):
+        def dirty_token(handler):
+            handler._send_json(200, {"access_token": "run-access-secret", "refresh_token": "tok\n\x07\u202e1"})
+
+        def space_token(handler):
+            handler._send_json(200, {"access_token": "run-access-secret", "refresh_token": "tok 1"})
+
+        def dirty_client_id(_server, env):
+            store = Path(env["CODEX_HOME"]) / ".credentials.json"
+            data = json.loads(store.read_text(encoding="utf-8"))
+            next(iter(data.values()))["client_id"] = f"{RUN_CLIENT_ID}\n\x07\u202e1"
+            store.write_text(json.dumps(data), encoding="utf-8")
+
+        def dirty_api_base(server, _env):
+            server.state["api_base"] = f"http://127.0.0.1:{server.server_port}/api\x07\u202e"
+
+        for case, harness, responder, arrange, expected, unsent in (
+            ("dirty refresh_token", "claude", dirty_token, None, "unusable run credential", False),
+            ("dirty refresh_token", "codex", dirty_token, None, "unusable run credential", False),
+            ("space refresh_token", "codex", space_token, None, "unusable run credential", False),
+            ("dirty client_id", "codex", _issue_run_credential, dirty_client_id, "the code is still unused", True),
+            ("dirty api_base", "codex", _issue_run_credential, dirty_api_base, "unusable server address", True),
+        ):
+            with self.subTest(case=case, harness=harness), self._tool(harness, responder) as (server, env, root):
+                if arrange:
+                    arrange(server, env)
+                proc, reason = self._type(harness, env, root)
+
+                self.assertIn(expected, reason)
+                for forbidden in ("LOREBAY_RUN_CREDENTIAL=", "LOREBAY_SERVER=", RUN_CREDENTIAL, RUN_CLIENT_ID, "tok", "\x07", "\u202e"):
+                    self.assertNotIn(forbidden, reason)
+                if unsent:
+                    self.assertEqual(server.state["oauth_token_requests"], [])
+                self._assert_kept_private(proc, root)
 
 
 if __name__ == "__main__":

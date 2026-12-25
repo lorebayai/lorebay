@@ -22,8 +22,8 @@ use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 use crate::helpers::{
     DEVICE_A, PKCE_CHALLENGE, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, agent_path,
     assert_problem, authorize_for, call, create_password_session_ok, create_space, decode_claims,
-    list, list_page, list_response, login, named_agent_id, namespace_path, namespace_space_path,
-    request, task_key, walk, write_users,
+    list, list_page, list_response, login, named_agent_id, namespace_path, request, task_key, walk,
+    write_users,
 };
 
 #[tokio::test]
@@ -160,6 +160,21 @@ async fn assert_roles_after_restarts(server: Server, ids: &BTreeMap<String, Stri
         json!({"role": "member"}),
     )
     .await;
+    let status = reqwest::StatusCode::CONFLICT;
+    assert_problem(response, status, "server.configured_admin").await;
+    let directory = server.stop().await;
+    let server = Server::restart_with_users_configured(directory, &users, |config| {
+        name_admin(config, "user-24");
+    })
+    .await;
+    let response = request(
+        &server,
+        &admin,
+        reqwest::Method::PATCH,
+        &namespace_path(&format!("/people/{}", ids["alice"])),
+        json!({"role": "member"}),
+    )
+    .await;
     assert_eq!(response.status().as_u16(), 200);
     assert_eq!(
         admin_ids(&server, &admin).await,
@@ -170,7 +185,6 @@ async fn assert_roles_after_restarts(server: Server, ids: &BTreeMap<String, Stri
         name_admin(config, "alice");
     })
     .await;
-    let admin = login(&server, "user-24").await;
     assert_eq!(
         admin_ids(&server, &admin).await,
         BTreeSet::from([ids["alice"].clone(), ids["user-24"].clone()])
@@ -254,35 +268,6 @@ async fn list_users_allows_agent_and_refuses_people_only_routes() {
     );
     assert_agent_namespaces_refused(&server, &agent.tokens).await;
     assert_agent_cli_sign_ins_refused(&server, &owner, &agent.tokens).await;
-    let addition = json!({"person":"bob","role":"viewer"});
-    let role = json!({"role":"viewer"});
-    for key in ["team", "missing"] {
-        let members = format!("{}/members", namespace_space_path(key));
-        for (method, path, body) in [
-            (Method::POST, members.clone(), addition.clone()),
-            (Method::PATCH, format!("{members}/bob"), role.clone()),
-            (
-                Method::DELETE,
-                format!("{members}/bob"),
-                json!({"confirm":true}),
-            ),
-        ] {
-            let response = request(&server, &agent.tokens, method, &path, body).await;
-            assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
-        }
-    }
-    assert_eq!(
-        list(
-            &server,
-            &owner,
-            &format!("{}/members", namespace_space_path("team"))
-        )
-        .await
-        .as_array()
-        .unwrap()
-        .len(),
-        1
-    );
     server.stop().await;
 }
 

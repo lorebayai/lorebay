@@ -68,6 +68,7 @@ pub enum RunMode {
 /// | 21 | `core.change_goal_health` | `CHANGE_GOAL_HEALTH_LEASE` | `lorebay-core` |
 /// | 19 | `core.revoke_exports` | `REVOKE_EXPORTS_LEASE` | `lorebay-core` |
 /// | 23 | `core.preview_backfill` | `PREVIEW_BACKFILL_LEASE` | `lorebay-core` |
+/// | 24 | `server.retain_preview_grants` | `PREVIEW_GRANT_RETENTION_LEASE` | `lorebay-server` |
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct LeaseKey {
     class: i32,

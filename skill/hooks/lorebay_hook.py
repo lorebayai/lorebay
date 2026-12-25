@@ -84,6 +84,8 @@ CODEX_APPROX_BYTES_PER_TOKEN = 4
 SESSION_START_AGENT_PART_LIMIT = 1_000
 # Tasks and waiting requests each stay under 2,000.
 SESSION_START_LIST_PART_LIMIT = 1_999
+OTHERS_WORK_PART_LIMIT = 2_000
+OTHERS_WORK_CUT_LINE = "Others worked on more tasks · list_tasks"
 SESSION_START_TOO_LONG_LINE = (
     "This briefing is longer than this tool shows at once. If it was saved to a file, "
     "read the whole file before you work; otherwise call get_session_start."
@@ -104,6 +106,16 @@ STOP_REMINDER_CMD_RE = re.compile(r"^\s*[/$]lorebay:stop-reminder(?:\s+(.*?))?\s
 CHOOSE_CMD_RE = re.compile(r"^\s*[/$]lorebay:choose(?:\s+(.*?))?\s*$", re.IGNORECASE)
 CLEAR_CHOICE_CMD_RE = re.compile(r"^\s*[/$]lorebay:clear-choice(?:\s+(.*?))?\s*$", re.IGNORECASE)
 STATUS_CMD_RE = re.compile(r"^\s*[/$]lorebay:status(?:\s+(.*?))?\s*$", re.IGNORECASE)
+# Any line, or after an editor's note of its open file: a prompt this misses reaches the model with its code.
+UNATTENDED_RUN_CMD_RE = re.compile(
+    r"(?:^|</ide_\w+>)\s*[/$]lorebay:unattended-run(.*)", re.IGNORECASE | re.DOTALL | re.MULTILINE
+)
+RUN_CODE_GRANT = "urn:lorebay:params:oauth:grant-type:run-code"
+RUN_NOT_SENT_LINE = "Lorebay could not be reached, so the code is still unused. Try again."
+RUN_NO_ANSWER_LINE = (
+    "No answer came back from Lorebay, so the code may be used up. "
+    "If it is, disconnect that unattended run and add another."
+)
 CHOICE_FIELDS = (
     "agent_id",
     "agent_name",
@@ -188,6 +200,11 @@ class _SingleOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
                 if key.lower() == "authorization":
                     del next_req.headers[key]
         return next_req
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def _normalize_url(url: str | None) -> str | None:
@@ -425,7 +442,13 @@ def _entry_matches_server(entry: dict[str, Any], mcp_url: str) -> bool:
     return False
 
 
-def _find_token_in_store(data: dict[str, Any], harness: str, mcp_url: str, names: list[str]) -> str | None:
+def _find_in_store(
+    data: dict[str, Any],
+    harness: str,
+    mcp_url: str,
+    names: list[str],
+    extract: Callable[[dict[str, Any]], str | None],
+) -> str | None:
     if harness == "claude":
         oauth = data.get("mcpOAuth")
         if not isinstance(oauth, dict):
@@ -436,9 +459,9 @@ def _find_token_in_store(data: dict[str, Any], harness: str, mcp_url: str, names
     name_field = "serverName" if harness == "claude" else "server_name"
     for entry in entries:
         if isinstance(entry, dict) and entry.get(name_field) in names and _entry_matches_server(entry, mcp_url):
-            token = _extract_token_from_entry(entry)
-            if token:
-                return token
+            value = extract(entry)
+            if value:
+                return value
     return None
 
 
@@ -510,9 +533,25 @@ def _read_antigravity_token(mcp_url: str) -> str | None:
     return None
 
 
+def _extract_client_id(entry: dict[str, Any]) -> str | None:
+    # Claude Code saves a registration before its sign-in finishes; only a signed-in entry counts.
+    if not _extract_token_from_entry(entry):
+        return None
+    for key in ("clientId", "client_id"):
+        val = entry.get(key)
+        if isinstance(val, str) and val.strip():
+            return val
+    return None
+
+
 def read_access_token(harness: str, mcp_url: str) -> str | None:
     if harness == "antigravity":
         return _read_antigravity_token(mcp_url)
+    return _read_sign_in(harness, mcp_url, _extract_token_from_entry)
+
+
+def _read_sign_in(harness: str, mcp_url: str, extract: Callable[[dict[str, Any]], str | None]) -> str | None:
+    """One value of the sign-in Claude Code or Codex holds for its connection."""
     # Only the one organization's sign-in: a second one stops running shells too.
     connection = read_connection(harness)
     if not connection or connection[0] != mcp_url:
@@ -520,9 +559,9 @@ def read_access_token(harness: str, mcp_url: str) -> str | None:
     names = connection[1]
     cred_path = (claude_config_dir() if harness == "claude" else codex_home()) / ".credentials.json"
     if cred_path.is_file():
-        token = _find_token_in_store(read_json(cred_path), harness, mcp_url, names)
-        if token:
-            return token
+        value = _find_in_store(read_json(cred_path), harness, mcp_url, names, extract)
+        if value:
+            return value
     if sys.platform != "darwin":
         return None
     if harness == "claude":
@@ -538,7 +577,7 @@ def read_access_token(harness: str, mcp_url: str) -> str | None:
             return None
         service = "Codex MCP Credentials"
     store = _read_mac_keychain_json(service)
-    return _find_token_in_store(store, harness, mcp_url, names) if store else None
+    return _find_in_store(store, harness, mcp_url, names, extract) if store else None
 
 
 def build_ssl_context() -> ssl.SSLContext:
@@ -547,6 +586,14 @@ def build_ssl_context() -> ssl.SSLContext:
         if cafile and Path(cafile).is_file():
             return ssl.create_default_context(cafile=cafile)
     return ssl.create_default_context()
+
+
+def _json_object(raw: bytes) -> dict[str, Any] | None:
+    try:
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def _http_json(
@@ -567,19 +614,31 @@ def _http_json(
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with opener.open(request, timeout=max(0.1, timeout)) as response:
-            body = response.read().decode("utf-8", errors="replace")
-            try:
-                parsed = json.loads(body)
-            except ValueError:
-                parsed = None
-            return response.status, parsed if isinstance(parsed, dict) else None
+            return response.status, _json_object(response.read())
     except urllib.error.HTTPError as err:
-        body = err.read().decode("utf-8", errors="replace")
-        try:
-            parsed = json.loads(body)
-        except ValueError:
-            parsed = None
-        return err.code, parsed if isinstance(parsed, dict) else None
+        return err.code, _json_object(err.read())
+
+
+def _post_form(
+    url: str,
+    form: dict[str, str],
+    timeout: float,
+    ssl_ctx: ssl.SSLContext,
+) -> tuple[int, dict[str, Any] | None]:
+    """Posts a form that holds a secret, so no redirect carries it on."""
+    handlers = [_NoRedirectHandler(), urllib.request.HTTPSHandler(context=ssl_ctx)]
+    # Plain HTTP is allowed to this machine alone, and a proxy would carry the form off it.
+    if urllib.parse.urlsplit(url).scheme == "http":
+        handlers.append(urllib.request.ProxyHandler({}))
+    data = urllib.parse.urlencode(form).encode("ascii")
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    request = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        response = urllib.request.build_opener(*handlers).open(request, timeout=max(0.1, timeout))
+    except urllib.error.HTTPError as err:
+        response = err
+    with response:
+        return response.status, _json_object(response.read())
 
 
 def http_get_json(
@@ -1080,7 +1139,7 @@ def _session_hook_context(payload: dict[str, Any]) -> tuple[str, str, str, str] 
 
 def _problem_detail(status: int, body: dict[str, Any] | None) -> str:
     detail = body.get("detail") if isinstance(body, dict) and isinstance(body.get("detail"), str) else None
-    return detail or f"Lorebay returned HTTP {status}."
+    return _clean_line(detail or "") or f"Lorebay returned HTTP {status}."
 
 
 def _get_api_json(
@@ -1159,6 +1218,10 @@ def _circuit_open(circuit_path: Path, mcp_url: str) -> bool:
 
 def _clean_line(value: str) -> str:
     return CONTROL_RUN_RE.sub(" ", TEXT_DIRECTION_RE.sub("", value)).strip()
+
+
+def _has_control_or_space(value: str) -> bool:
+    return _clean_line(value) != value or any(ch.isspace() for ch in value)
 
 
 def _clean_response(value: Any, path: tuple[str, ...] = ()) -> Any:
@@ -1312,6 +1375,21 @@ def _render_part4_requests(data: dict[str, Any], harness: str) -> str:
     return _shorten_list(lines, SESSION_START_LIST_PART_LIMIT, harness, render)
 
 
+def _render_others_work(news: Any, harness: str) -> str:
+    if not news:
+        return ""
+    heading, server_more = news["heading"], news.get("more_line")
+    lines = [item["line"] + " (task_id: " + item["task_id"] + ")" for item in news["items"]]
+    if not heading or not (lines or server_more):
+        return ""
+
+    def render(kept: list[str], dropped: int) -> str:
+        more = OTHERS_WORK_CUT_LINE if dropped else server_more
+        return "\n".join([heading, *kept, *([more] if more else [])])
+
+    return _shorten_list(lines, OTHERS_WORK_PART_LIMIT, harness, render)
+
+
 def _render_part5(data: dict[str, Any]) -> str:
     sections = [data.get("space_instruction")]
     for rule in data.get("rules") or []:
@@ -1339,6 +1417,7 @@ def _render_session_start_output(session_id: str, data: dict[str, Any], namespac
         "" if named else "Your spaces couldn't be read here · call list_spaces",
         _safe_text(_render_part2_tasks, data, harness, unread="Your tasks couldn't be read here · ask for your tasks"),
         _safe_text(_render_part4_requests, data, harness, unread="The requests waiting on you couldn't be read here · ask for your requests"),
+        _safe_text(_render_others_work, data.get("news"), harness),
         _render_part5({"space_instruction": _nonempty_str(data.get("space_instruction")), "rules": readable}),
         "" if readable == rules else "Some Rules couldn't be read here · call get_session_start",
         *(_safe_text(_render_part5, {key: data.get(key)}) for key in ("personal_context", "map")),
@@ -1658,6 +1737,8 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         params["agent_id"] = agent_id
     if isinstance(space, str) and space:
         params["space"] = space
+    if harness != "antigravity":
+        params["news"] = "true"
     response = _get_api_json(
         mcp_url,
         paths,
@@ -1846,14 +1927,15 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
 
 def _arrival_text_line(item: dict[str, Any], agent_name: str) -> str:
     words = item.get("words")
-    if isinstance(words, str) and words:
-        return words
+    if isinstance(words, str) and (cleaned := _clean_line(words)):
+        return cleaned
     count = item.get("count")
     if isinstance(count, int) and not isinstance(count, bool):
+        safe_agent = _clean_line(agent_name) or "this agent"
         if count == 1:
-            return f"1 request waits on you in a space {agent_name} hasn't joined."
-        return f"{count} requests wait on you in spaces {agent_name} hasn't joined."
-    return _nonempty_str(item.get("kind")) or "arrival"
+            return f"1 request waits on you in a space {safe_agent} hasn't joined."
+        return f"{count} requests wait on you in spaces {safe_agent} hasn't joined."
+    return _clean_line(_nonempty_str(item.get("kind")) or "") or "arrival"
 
 
 def _format_arrivals(data: dict[str, Any], items: list[dict[str, Any]], agent_name: str) -> str:
@@ -1945,8 +2027,15 @@ def _emit_command_result(command: str, line: str) -> int:
 
 
 def _describe_choice(entry: dict[str, Any]) -> str:
-    agent = _nonempty_str(entry.get("agent_name")) or _nonempty_str(entry.get("agent_id")) or "unselected agent"
-    space = _nonempty_str(entry.get("space_slug")) or _nonempty_str(entry.get("space_id"))
+    agent = (
+        _clean_line(_nonempty_str(entry.get("agent_name")) or "")
+        or _clean_line(_nonempty_str(entry.get("agent_id")) or "")
+        or "unselected agent"
+    )
+    space = (
+        _clean_line(_nonempty_str(entry.get("space_slug")) or "")
+        or _clean_line(_nonempty_str(entry.get("space_id")) or "")
+    )
     return f"{agent} in {space}" if space else agent
 
 
@@ -2074,13 +2163,14 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
     agent_obj = body.get("agent") if isinstance(body.get("agent"), dict) else None
     if agent_obj is None:
         if "connection" in body:
-            msg = _nonempty_str(body.get("next_step")) or "No agent is connected on this sign-in yet."
+            msg = _clean_line(_nonempty_str(body.get("next_step")) or "") or "No agent is connected on this sign-in yet."
             return _emit_command_result("choose", msg)
         if isinstance(body.get("agents"), list):
             names = [
-                a["name"]
+                cleaned
                 for a in body["agents"]
-                if isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"].strip()
+                if isinstance(a, dict) and isinstance(a.get("name"), str)
+                if (cleaned := _clean_line(a["name"]))
             ]
             listed = ", ".join(names) if names else "multiple agents"
             return _emit_command_result(
@@ -2088,7 +2178,7 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
                 f"This sign-in carries {listed}; pass --agent <name>. Saved choices were not changed.",
             )
         if "joins" in body:
-            msg = _nonempty_str(body.get("status")) or "Space join is still pending approval."
+            msg = _clean_line(_nonempty_str(body.get("status")) or "") or "Space join is still pending approval."
             return _emit_command_result("choose", msg)
         return _emit_command_result("choose", "Could not verify the choice; saved choices were not changed.")
 
@@ -2303,25 +2393,28 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
     )
 
     agent = (
-        (_nonempty_str(session_rec.get("agent_name")) or _nonempty_str(session_rec.get("agent_id")))
+        (
+            _clean_line(_nonempty_str(session_rec.get("agent_name")) or "")
+            or _clean_line(_nonempty_str(session_rec.get("agent_id")) or "")
+        )
         if session_rec
-        else None
+        else ""
     ) or "no agent"
     space = (
         (
-            _nonempty_str(session_rec.get("space_name"))
-            or _nonempty_str(session_rec.get("space_slug"))
-            or _nonempty_str(session_rec.get("space_id"))
+            _clean_line(_nonempty_str(session_rec.get("space_name")) or "")
+            or _clean_line(_nonempty_str(session_rec.get("space_slug")) or "")
+            or _clean_line(_nonempty_str(session_rec.get("space_id")) or "")
         )
         if session_rec
-        else None
+        else ""
     ) or "no space"
     org_names = sessions_doc.get("org_names") if isinstance(sessions_doc.get("org_names"), dict) else {}
     org = (
-        (_nonempty_str(session_rec.get("org_name")) if session_rec else None)
-        or _nonempty_str(org_names.get(mcp_url))
-        or (_nonempty_str(session_rec.get("tenant")) if session_rec else None)
-        or namespace
+        _clean_line((_nonempty_str(session_rec.get("org_name")) if session_rec else None) or "")
+        or _clean_line(_nonempty_str(org_names.get(mcp_url)) or "")
+        or _clean_line((_nonempty_str(session_rec.get("tenant")) if session_rec else None) or "")
+        or _clean_line(namespace)
     )
 
     matched = None
@@ -2337,13 +2430,92 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
 
     last_reached = sessions_doc.get("last_reached") if isinstance(sessions_doc.get("last_reached"), dict) else {}
     reached_part = _format_last_reached(_parse_timestamp(last_reached.get(mcp_url)))
-    line = " · ".join((agent, space, org, _server_display(mcp_url), saved_part, reached_part))
+    line = _clean_line(" · ".join((agent, space, org, _server_display(mcp_url), saved_part, reached_part)))
     return _emit_command_result("status", line)
+
+
+def _token_endpoint(api_base: str, timeout: float, ssl_ctx: ssl.SSLContext) -> str | None:
+    """The token address the server's OAuth metadata gives, only where it is on the API base."""
+    parts = urllib.parse.urlsplit(api_base)
+    path = parts.path.rstrip("/")
+    url = f"{parts.scheme}://{parts.netloc}/.well-known/oauth-authorization-server{path}"
+    status, body = http_get_json(url, timeout, {"Accept": "application/json"}, ssl_ctx)
+    endpoint = _nonempty_str(body.get("token_endpoint")) if status == 200 and body else None
+    if not endpoint or not endpoint.startswith(f"{api_base}/"):
+        return None
+    # A proxy decodes %2e and %2f before it resolves "..", so the path is checked decoded.
+    steps = urllib.parse.unquote(endpoint[len(api_base) :]).split("/")
+    return None if "?" in endpoint or "#" in endpoint or ".." in steps else endpoint
+
+
+def _exchange_run_code(harness: str, code: str) -> str:
+    """What the person is told after their run's one-time code is exchanged, or isn't."""
+    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
+    sent = False
+    try:
+        with _alarm_budget(deadline - time.monotonic()):
+            mcp_url = read_mcp_url(harness)
+            if not mcp_url or not is_allowed_url(mcp_url):
+                return f"{_no_server_line(harness)} The code is still unused."
+            client_id = _read_sign_in(harness, mcp_url, _extract_client_id)
+            if not client_id:
+                return "The plugin can't read this tool's Lorebay sign-in, so the code is still unused."
+            if _has_control_or_space(client_id):
+                return "This tool's Lorebay sign-in client ID is unusable, so the code is still unused."
+            ssl_ctx = build_ssl_context()
+            api_base, _ = discover_api_base(mcp_url, state_paths(harness)["discovery"], deadline, ssl_ctx)
+            if api_base and _has_control_or_space(api_base):
+                return "Lorebay returned an unusable server address, so the code is still unused."
+            endpoint = _token_endpoint(api_base, deadline - time.monotonic(), ssl_ctx) if api_base else None
+            if not endpoint:
+                return RUN_NOT_SENT_LINE
+            sent = True
+            form = {"grant_type": RUN_CODE_GRANT, "client_id": client_id, "code": code}
+            status, body = _post_form(endpoint, form, deadline - time.monotonic(), ssl_ctx)
+    # Anything that escaped would end the hook with no answer, and the prompt would reach the model.
+    except Exception:
+        return RUN_NO_ANSWER_LINE if sent else RUN_NOT_SENT_LINE
+
+    raw_credential = body.get("refresh_token") if status == 200 and body else None
+    if not isinstance(raw_credential, str) or not raw_credential.strip():
+        refusal = _nonempty_str(body.get("error_description")) if body else None
+        return _clean_line(refusal or _problem_detail(status, body))
+    if _has_control_or_space(raw_credential):
+        return "Lorebay returned an unusable run credential, so the code may be used up. Disconnect that unattended run and add another."
+    lines = [
+        f"LOREBAY_RUN_CREDENTIAL={client_id}.{raw_credential}",
+        f"LOREBAY_SERVER={api_base}",
+        "Store this as the run's secret LOREBAY_RUN_CREDENTIAL. It won't show again.",
+    ]
+    if harness == "claude":
+        lines.append("Claude Code keeps this message in its session transcript on this computer.")
+    return "\n".join(lines)
+
+
+def _handle_unattended_run(harness: str, raw_args: str) -> int:
+    code = raw_args.strip()
+    if raw_args[:1].isspace() and len(code.split()) == 1:
+        answer = _exchange_run_code(harness, code)
+    else:
+        answer = f"Usage: {'$' if harness == 'codex' else '/'}lorebay:unattended-run <code>"
+    # A blocked prompt and its reason stay out of the model's context.
+    output: dict[str, Any] = {"decision": "block", "reason": answer}
+    # Claude Code quotes the blocked prompt unless told not to. Codex rejects an answer with a
+    # field it doesn't know, and lets the prompt through.
+    if harness == "claude":
+        output["hookSpecificOutput"] = {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": True}
+    sys.stdout.write(json.dumps(output, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+    return 0
 
 
 def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     prompt = payload.get("prompt")
     if isinstance(prompt, str):
+        run_match = UNATTENDED_RUN_CMD_RE.search(prompt)
+        if run_match and not _is_antigravity_hook():
+            # An unknown tool gets Codex's answer, which Claude Code takes too.
+            return _handle_unattended_run(detect_harness() or "codex", run_match.group(1))
         if payload.get("no_folder") is True:
             for command, pattern in (
                 ("stop-reminder", STOP_REMINDER_CMD_RE),
@@ -2425,6 +2597,8 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     last_seen = _nonempty_str(session_rec.get("last_seen_arrival_id"))
     if last_seen:
         params["seen"] = last_seen
+    if harness != "antigravity":
+        params["news"] = "true"
     response = _get_api_json(
         mcp_url,
         paths,
@@ -2449,14 +2623,19 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     if status != 200 or not isinstance(body, dict):
         return 0
 
+    news = body.pop("news", None)
+    others_work = _safe_text(_render_others_work, _clean_response(news), harness)
     raw_items = body.get("items")
     dict_items = [item for item in raw_items if isinstance(item, dict)] if isinstance(raw_items, list) else []
-    if not dict_items:
+    if not dict_items and not others_work:
         return 0
 
     agent_name = _nonempty_str(session_rec.get("agent_name")) or "this agent"
+    blocks = [_format_arrivals(body, dict_items, agent_name)] if dict_items else []
+    if others_work:
+        blocks.append(others_work)
     # Flush stdout before updating last_seen_arrival_id so a timeout kill replays rather than loses items.
-    _emit_hook_context("UserPromptSubmit", _format_arrivals(body, dict_items, agent_name))
+    _emit_hook_context("UserPromptSubmit", "\n\n".join(blocks))
     newest_id = _newest_arrival_id(dict_items)
     resumed_refs = _resumed_task_refs_from_arrivals(dict_items)
     if (newest_id or resumed_refs[0] or resumed_refs[1]) and (deadline - time.monotonic()) >= 0.2:
@@ -4102,7 +4281,7 @@ def handle_stop(payload: dict[str, Any]) -> int:
             and now - float(last_reminded) < STOP_REMINDER_COOLDOWN_SECONDS
         ):
             continue
-        key = _nonempty_str(rec.get("key"))
+        key = _clean_line(_nonempty_str(rec.get("key")) or "")
         if not key:
             continue
         since_ts = rec.get("checkpoint_at") or rec.get("acquired_at") or rec.get("touched_at") or now

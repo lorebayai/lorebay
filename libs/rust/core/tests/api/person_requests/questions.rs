@@ -1431,13 +1431,13 @@ async fn expired_waiting_band(
                     .resolution
                     .as_ref()
                     .map(|value| value.decision.as_str()),
-                item.decided_by.as_str(),
+                item.decided_by.as_deref(),
                 item.decided_at,
             )),
         Some((
             &read.details.status,
             Some(resolution.decision.as_str()),
-            resolution.by.name.as_str(),
+            resolution.by.as_ref().map(|by| by.name.as_str()),
             resolution.resolved_at.0.timestamp_millis(),
         ))
     );
@@ -1502,7 +1502,14 @@ async fn assert_expired_answers(
             .key
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("space request key"))?,
-        read.details.resolution.as_ref().unwrap().by.name,
+        read.details
+            .resolution
+            .as_ref()
+            .unwrap()
+            .by
+            .as_ref()
+            .unwrap()
+            .name,
         deadline.format("%H:%M")
     );
     for input in [json!({"undo":true}), json!({"text":"Late answer"})] {
@@ -1865,7 +1872,7 @@ pub(super) async fn change_result(
     Ok(())
 }
 
-pub(super) async fn backdate(fixture: &Fixture, id: &str) -> anyhow::Result<DateTime<Utc>> {
+pub(crate) async fn backdate(fixture: &Fixture, id: &str) -> anyhow::Result<DateTime<Utc>> {
     let deadline = (Utc::now() - Duration::seconds(15))
         .with_nanosecond(0)
         .unwrap();
@@ -1916,7 +1923,7 @@ pub(super) async fn settlement_job(fixture: &Fixture) -> anyhow::Result<RunningJ
     settlement_job_with(fixture, fixture.state.clone()).await
 }
 
-pub(super) async fn settlement_job_with(
+pub(crate) async fn settlement_job_with(
     fixture: &Fixture,
     state: lorebay_core::LibraryState,
 ) -> anyhow::Result<RunningJobs> {

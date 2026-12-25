@@ -15,6 +15,7 @@ use uuid::Uuid;
 use super::CallerError;
 use super::TaskKeyword;
 use super::agent_members::check_agent_name;
+use super::agent_space_access::ended_host_join;
 use super::agent_waiting::{SESSION_START_OPERATION, session_start_space_allowed};
 use super::id::primary_key;
 use super::pagination::{
@@ -1498,8 +1499,10 @@ async fn authorize_repeat_in(
             return Ok(());
         }
         RepeatAccess::GoalDecision => {
-            return super::goals::authorize_decision_repeat(handle, caller, operation, target)
-                .await;
+            return super::goals::authorize_decision_repeat(
+                state, handle, caller, operation, target,
+            )
+            .await;
         }
         RepeatAccess::GoalOwner => {
             return super::goals::authorize_owner_repeat(handle, caller, target).await;
@@ -1980,6 +1983,12 @@ pub async fn create_begun_agent_space(
 ) -> Result<CreatedAgentSpace, SpaceError> {
     let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
     check_agent_name(&agent.name)?;
+    // Creating a space joins it, and the write above is authorized as the sponsor alone.
+    if let Some(error @ SpaceAccessError::AgentJoinWithdrawn { .. }) =
+        Box::pin(ended_host_join(write.transaction(), caller)).await?
+    {
+        return Err(error.into());
+    }
     write.act_as(caller);
     let space_id = primary_key();
     let target = TargetSpace {

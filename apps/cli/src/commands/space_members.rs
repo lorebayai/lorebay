@@ -54,7 +54,9 @@ pub(super) async fn run(
             sponsor: None,
             role: Role::Viewer,
             yes,
-        } => make_viewer(store, space.as_deref(), &member, yes, mode).await,
+        } if store.agent.is_none() => {
+            make_viewer(store, space.as_deref(), &member, yes, mode).await
+        }
         MemberCommand::Change {
             space,
             member,
@@ -135,6 +137,13 @@ async fn remove(
     let space = Space::required(store, space, MEMBER_GROUP)?;
     let http = Http::new()?;
     let path = space.path(&[SPACE_MEMBERS, username])?;
+    // An agent's call asks its person, so it has no preview to confirm.
+    if store.agent.is_some() {
+        let body = http
+            .authorized(&space.session, Method::DELETE, &path, Some(&json!({})))
+            .await?;
+        return Ok(Outcome::completion_with_body(body, "Member removed."));
+    }
     let result = http
         .authorized_without_key(
             &space.session,

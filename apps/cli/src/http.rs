@@ -18,7 +18,7 @@ use typed_builder::TypedBuilder;
 use url::{Host, Url};
 use uuid::Uuid;
 
-use crate::agent_shell::{self, AgentShell};
+use crate::agent_shell::AgentShell;
 use crate::constants::{
     ACCESS_DENIED, AGENT_HEADER, AUTH_UNAUTHORIZED, CLI_CONNECTION, CLI_CREDENTIALS,
     CLI_LOGIN_REQUIRED, CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE, DISCOVERY_PATH,
@@ -198,6 +198,29 @@ impl Http {
         let response = self
             .call(&CallAuth::person(sign_in), &request, &mut None)
             .await?;
+        decode(response, &[]).await
+    }
+
+    /// Reads with a run's access token before its agent is known; both secrets are redacted.
+    pub async fn get_with_token(
+        &self,
+        bases: &Bases,
+        (access_token, refresh_token): (&str, &str),
+        path: &str,
+    ) -> Result<Value> {
+        let request = ApiRequest::builder()
+            .method(Method::GET)
+            .path(path)
+            .body(None)
+            .write(None)
+            .build();
+        let auth = CallAuth {
+            bases,
+            access_token,
+            refresh_token,
+            agent: None,
+        };
+        let response = self.call(&auth, &request, &mut None).await?;
         decode(response, &[]).await
     }
 
@@ -391,7 +414,7 @@ impl Http {
         let token = agent.token().await;
         let headers = AgentHeaders {
             agent: agent.id.to_string(),
-            session: agent.session.clone(),
+            session: agent.session().map(str::to_owned),
         };
         let auth = CallAuth {
             bases,
@@ -409,9 +432,7 @@ impl Http {
                     agent: Some(&headers),
                 };
                 match self.call(&retry_auth, request, retry).await {
-                    Err(err) if err.body()[CODE] == AUTH_UNAUTHORIZED => {
-                        Err(agent_shell::sentence_a(agent.tool))
-                    }
+                    Err(err) if err.body()[CODE] == AUTH_UNAUTHORIZED => Err(agent.ended()),
                     other => other,
                 }
             }
@@ -627,9 +648,10 @@ impl Http {
             .request(request.method.clone(), url)
             .bearer_auth(auth.access_token);
         if let Some(agent) = auth.agent {
-            outgoing = outgoing
-                .header(AGENT_HEADER, &agent.agent)
-                .header(SESSION_HEADER, &agent.session);
+            outgoing = outgoing.header(AGENT_HEADER, &agent.agent);
+            if let Some(session) = &agent.session {
+                outgoing = outgoing.header(SESSION_HEADER, session);
+            }
         }
         if let Some(accept) = request.accept {
             outgoing = outgoing.header(ACCEPT, accept);
@@ -811,7 +833,7 @@ const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(35);
 
 struct AgentHeaders {
     agent: String,
-    session: String,
+    session: Option<String>,
 }
 
 struct CallAuth<'a> {
@@ -929,16 +951,22 @@ pub(crate) fn api_url(bases: &Bases, path: &str) -> Result<Url> {
     Ok(url)
 }
 
-fn server_url(text: &str) -> Result<Url> {
+/// The address `text` writes, path included; a bare host is read as HTTPS.
+pub(crate) fn written_url(text: &str) -> Result<Url> {
     let text = if text.contains("://") {
         text.to_owned()
     } else {
         format!("https://{text}")
     };
-    let mut url = Url::parse(&text).map_err(|_| invalid_url())?;
+    let url = Url::parse(&text).map_err(|_| invalid_url())?;
     if !allowed(&url) {
         return Err(invalid_url());
     }
+    Ok(url)
+}
+
+fn server_url(text: &str) -> Result<Url> {
+    let mut url = written_url(text)?;
     url.set_path("/");
     Ok(url)
 }

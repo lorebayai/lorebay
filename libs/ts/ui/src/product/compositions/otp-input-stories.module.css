@@ -11,7 +11,7 @@
   min-inline-size: 0;
 }
 
-.phone nav[aria-label="Sections"] {
+.phone nav[data-shell-nav="sections"] {
   visibility: hidden;
 }
 
