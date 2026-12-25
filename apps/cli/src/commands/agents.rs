@@ -5,11 +5,12 @@ use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use crate::addressing::{self, Space};
+use crate::agent_shell;
 use crate::args::{AgentCommand, OutputMode, Page};
-use crate::constants::{AGENT_GROUP, NAMESPACES, OUTCOME_WAITING};
+use crate::constants::{AGENT_GROUP, CODE, NAMESPACES, OUTCOME_WAITING, VALIDATION_FAILED};
 use crate::credentials::{Session, Store};
-use crate::error::Result;
-use crate::http::Http;
+use crate::error::{Failure, Result};
+use crate::http::{Http, required_text};
 use crate::output::{self, Field, Fields, Outcome};
 
 use super::spaces::space_name;
@@ -17,6 +18,7 @@ use super::{Listing, api_path, display_field, display_value, list_page, list_pag
 
 pub(super) async fn run(command: AgentCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
+        AgentCommand::AddRun { agent, space } => add_run(store, &agent, space.as_deref()).await,
         AgentCommand::Decline { agent, space } => decline(store, &agent, space.as_deref()).await,
         AgentCommand::Disconnect {
             agent,
@@ -131,6 +133,7 @@ async fn sign_ins(
 
 fn sign_in_field(item: &Value, field: &str) -> String {
     match field {
+        "tool" if item["kind"] == "unattended_run" => "unattended run".to_owned(),
         "tool" => display_value(&item["tool"]["name"]),
         _ => display_field(item, field),
     }
@@ -153,14 +156,126 @@ pub(super) async fn post_ok(session: &Session, agent: &str, space: Option<&str>)
         .await
 }
 
-async fn ok(store: &Store, agent: &str, space: Option<&str>, no_wait: bool) -> Result<Outcome> {
-    let (session, slug) = match space {
+/// The sign-in a `--space` picks, and the space's name in it.
+fn space_target(store: &Store, space: Option<&str>) -> Result<(Session, Option<String>)> {
+    Ok(match space {
         Some(space) => {
             let resolved = Space::resolve(store, space, AGENT_GROUP)?;
             (resolved.session, Some(resolved.slug))
         }
         None => (addressing::resolve_sign_in(store, AGENT_GROUP)?, None),
+    })
+}
+
+async fn add_run(store: &Store, agent: &str, space: Option<&str>) -> Result<Outcome> {
+    if let Some(signed_in) = &store.agent {
+        return agent_shell::refuse_person_only(store, signed_in, "agent add-run", None).await;
+    }
+    let (session, space) = space_target(store, space)?;
+    let namespace = session.sign_in.namespace.as_str();
+    let record = api_path(&[NAMESPACES, namespace, "agents", agent])?;
+    let runs = api_path(&[NAMESPACES, namespace, "agents", agent, "runs"])?;
+    let body = match post_run(&session, &runs, space.as_deref()).await {
+        Err(refusal)
+            if space.is_none() && io::stdin().is_terminal() && asks_for_space(&refusal) =>
+        {
+            let chosen = choose_space(&session, &record, refusal).await?;
+            post_run(&session, &runs, Some(&chosen)).await?
+        }
+        result => result?,
     };
+    run_output(body)
+}
+
+async fn post_run(session: &Session, path: &str, space: Option<&str>) -> Result<Value> {
+    let input = space.map_or_else(|| json!({}), |space| json!({"space": space}));
+    // The space is part of the retry key, so a rerun that asks again finds the run it added.
+    Http::new()?
+        .authorized_input(session, (Method::POST, path), Some(&input), space)
+        .await
+}
+
+fn asks_for_space(refusal: &Failure) -> bool {
+    let body = refusal.body();
+    body[CODE] == VALIDATION_FAILED
+        && body["errors"]
+            .as_array()
+            .is_some_and(|errors| errors.iter().any(|error| error["field"] == "space"))
+}
+
+/// The ID of the agent's space the person picks by number, name or slug.
+async fn choose_space(session: &Session, record: &str, refusal: Failure) -> Result<String> {
+    let agent = Http::new()?
+        .authorized(session, Method::GET, record, None)
+        .await?;
+    let Some(spaces) = agent["spaces"].as_array().filter(|all| !all.is_empty()) else {
+        return Err(refusal);
+    };
+    output::hint(&refusal.human())?;
+    for (number, space) in (1..).zip(spaces) {
+        let name = required_text(space, "name")?;
+        output::hint(&format!("{number}: {name}"))?;
+    }
+    output::hint("For which space?")?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    let answer = answer.trim();
+    let numbered = answer
+        .parse::<usize>()
+        .ok()
+        .and_then(|number| spaces.get(number.checked_sub(1)?));
+    let chosen = spaces
+        .iter()
+        .find(|space| space["name"] == answer || space["slug"] == answer)
+        .or(numbered)
+        .ok_or_else(|| Failure::Usage("Choose one of the listed spaces.".into()))?;
+    Ok(required_text(chosen, "id")?.to_owned())
+}
+
+fn run_output(body: Value) -> Result<Outcome> {
+    let sign_in = &body["sign_in"];
+    let id = required_text(sign_in, "id")?.to_owned();
+    let Some(code) = body["code"].as_str().map(str::to_owned) else {
+        let text = format!(
+            "The run was added, but its code showed only in the first answer. Run lorebay agent disconnect-sign-in {id}, then add another."
+        );
+        return Ok(Outcome::sentence(body, text));
+    };
+    // Only a Claude Code or Codex agent gets a run.
+    let codex = sign_in["vendor"]["code"] == "codex"
+        || sign_in["tool"]["name"]
+            .as_str()
+            .is_some_and(|name| name.to_ascii_lowercase().starts_with("codex"));
+    let release = concat!("v", env!("CARGO_PKG_VERSION"));
+    let (tool, install) = if codex {
+        (
+            "Codex",
+            format!(
+                "codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref {release} && codex plugin add lorebay@lorebay, then start codex once to trust its hooks."
+            ),
+        )
+    } else {
+        (
+            "Claude Code",
+            format!(
+                "claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#{release}"
+            ),
+        )
+    };
+    let fields = vec![
+        Field::SingleLine("Code", code),
+        Field::SingleLine("Sign-in", id),
+        Field::SingleLine("Expires", display_field(&body, "expires_at")),
+    ];
+    Ok(Outcome::new(body, Fields::builder().values(fields).build())
+        .with_human_footer(format!(
+            "Use this code once, with the plugin's unattended-run command in {tool} on your computer."
+        ))
+        .with_human_footer(format!("No Lorebay plugin in {tool} yet? Run: {install}")))
+}
+
+async fn ok(store: &Store, agent: &str, space: Option<&str>, no_wait: bool) -> Result<Outcome> {
+    let (session, slug) = space_target(store, space)?;
     let body = post_ok(&session, agent, slug.as_deref()).await?;
     if body["outcome"].as_str() == Some(OUTCOME_WAITING) {
         return super::person_requests::hand_off_browser_approval(&session, body, no_wait).await;

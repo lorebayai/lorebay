@@ -3,10 +3,9 @@ use std::process::Output;
 
 use reqwest::Method;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
 
-use crate::helpers::{PASSWORD, Server, WAIT, assert_success, create};
+use crate::helpers::{Server, WAIT, assert_success, create};
 
 #[tokio::test]
 async fn export_saves_ready_export_without_new_one() {
@@ -48,56 +47,20 @@ async fn export_saves_ready_export_without_new_one() {
 
 #[expect(
     clippy::unwrap_used,
-    reason = "The scenario fails immediately when its confirmation subprocess cannot be driven."
+    reason = "The scenario fails immediately when its export cannot start."
 )]
 async fn export_with_confirmation(server: &Server, space: &str) -> Output {
     let (opener, _) = server.browser_opener();
-    let browser = server
-        .internal_json(
-            Method::POST,
-            "/v1/me/sessions",
-            json!({"method": "password", "login": server.username, "password": PASSWORD}),
-            None,
-        )
-        .await;
-    let mut child = server
+    let child = server
         .cli(&["export", "--space", space, "--to", "reports.zip"])
         .env("BROWSER", opener)
         .spawn()
         .unwrap();
-    let mut stderr = BufReader::new(child.stderr.take().unwrap());
-    let mut log = Vec::new();
-    for action in [
+    let actions = [
         "starting an export of Export reports",
         "saving the export of Export reports",
-    ] {
-        let code = loop {
-            let mut line = String::new();
-            assert_ne!(
-                stderr.read_line(&mut line).await.unwrap(),
-                0,
-                "{}",
-                String::from_utf8_lossy(&log)
-            );
-            log.extend_from_slice(line.as_bytes());
-            if let Some(code) = line.trim().strip_prefix("Enter this code: ") {
-                break code.to_owned();
-            }
-        };
-        let bearer = browser["access_token"].as_str();
-        let path = format!("/v1/me/device-requests/{code}");
-        let step = server
-            .internal_json(Method::GET, &path, Value::Null, bearer)
-            .await;
-        assert_eq!(step["step"]["label"], action);
-        server
-            .internal_json(Method::POST, &path, json!({"decision":"confirm"}), bearer)
-            .await;
-    }
-    stderr.read_to_end(&mut log).await.unwrap();
-    let mut output = child.wait_with_output().await.unwrap();
-    output.stderr = log;
-    output
+    ];
+    server.finish_confirming(child, &actions).await
 }
 
 async fn export_by_scope(server: &Server, space: &str) -> Value {

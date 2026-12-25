@@ -15,7 +15,7 @@ cargo run -p lorebay-cli -- status # or: profile show --json
 cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York --email sam@example.com
 cargo run -p lorebay-cli -- namespace list
 cargo run -p lorebay-cli -- agent list --json
-cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait
+cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait # or: agent add-run Alpha
 cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team
 cargo run -p lorebay-cli -- goal list --space acme/team
 cargo run -p lorebay-cli -- goal confirm G-1 --space acme/team # or: goal not-yet G-1 --reason "The EU page isn't live"
@@ -59,8 +59,7 @@ cargo run -p lorebay-cli -- knowledge edit K-1 --space acme/team --content-file 
 cargo run -p lorebay-cli -- knowledge move K-1 --space acme/team --to deploy/production.md
 cargo run -p lorebay-cli -- knowledge remove K-1 --space acme/team --yes --version 1
 cargo run -p lorebay-cli -- knowledge restore K-1 --space acme/team --version 1
-cargo run -p lorebay-cli -- request list
-cargo run -p lorebay-cli -- request show 'acme/team#R-1'
+cargo run -p lorebay-cli -- request list # or: request show 'acme/team#R-1'
 cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team --summary 'Staging steps' --content-file guide.md
 cargo run -p lorebay-cli -- request change K-1 --space acme/team --version 1 --content '# Test'
 cargo run -p lorebay-cli -- request delete K-1 --space acme/team --version 1
@@ -94,6 +93,7 @@ Move and restore read the current revision. Edit, remove and Rule use `--version
 | Environment variable | Default | Values |
 | --- | --- | --- |
 | `LOREBAY_HOME` | `$HOME/.lorebay` | Nonempty directory for `credentials.json`, `credentials.lock` and `agents/` |
+| `LOREBAY_RUN_CREDENTIAL`, `LOREBAY_SERVER` | Unset | A run's secret `<client_id>.<credential>`, which puts its agent ahead of any other sign-in and is never saved, and its server as `login --server` takes it |
 | `HOME` | Operating environment | Home directory when `LOREBAY_HOME` is unset; always holds Codex's and Antigravity's `.lorebay/agent-shells/` |
 | `SSL_CERT_FILE` | System trust store | PEM certificate authorities; replaces system trust |
 | `LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS` | `5` | Whole seconds from 1 to 60 that `login` spends ending the replaced sign-in, after its result |

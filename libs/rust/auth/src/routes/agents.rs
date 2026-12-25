@@ -986,6 +986,7 @@ pub(crate) async fn disconnect(
     responses(
         (status = 200, body = AgentControlResponse),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "agent_sign_in.only_one", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "idempotency.in_progress; server.timeout", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
