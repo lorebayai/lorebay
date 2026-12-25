@@ -1919,14 +1919,15 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
 
 def _arrival_text_line(item: dict[str, Any], agent_name: str) -> str:
     words = item.get("words")
-    if isinstance(words, str) and words:
-        return words
+    if isinstance(words, str) and (cleaned := _clean_line(words)):
+        return cleaned
     count = item.get("count")
     if isinstance(count, int) and not isinstance(count, bool):
+        safe_agent = _clean_line(agent_name) or "this agent"
         if count == 1:
-            return f"1 request waits on you in a space {agent_name} hasn't joined."
-        return f"{count} requests wait on you in spaces {agent_name} hasn't joined."
-    return _nonempty_str(item.get("kind")) or "arrival"
+            return f"1 request waits on you in a space {safe_agent} hasn't joined."
+        return f"{count} requests wait on you in spaces {safe_agent} hasn't joined."
+    return _clean_line(_nonempty_str(item.get("kind")) or "") or "arrival"
 
 
 def _format_arrivals(data: dict[str, Any], items: list[dict[str, Any]], agent_name: str) -> str:
@@ -2018,8 +2019,15 @@ def _emit_command_result(command: str, line: str) -> int:
 
 
 def _describe_choice(entry: dict[str, Any]) -> str:
-    agent = _nonempty_str(entry.get("agent_name")) or _nonempty_str(entry.get("agent_id")) or "unselected agent"
-    space = _nonempty_str(entry.get("space_slug")) or _nonempty_str(entry.get("space_id"))
+    agent = (
+        _clean_line(_nonempty_str(entry.get("agent_name")) or "")
+        or _clean_line(_nonempty_str(entry.get("agent_id")) or "")
+        or "unselected agent"
+    )
+    space = (
+        _clean_line(_nonempty_str(entry.get("space_slug")) or "")
+        or _clean_line(_nonempty_str(entry.get("space_id")) or "")
+    )
     return f"{agent} in {space}" if space else agent
 
 
@@ -2377,25 +2385,28 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
     )
 
     agent = (
-        (_nonempty_str(session_rec.get("agent_name")) or _nonempty_str(session_rec.get("agent_id")))
+        (
+            _clean_line(_nonempty_str(session_rec.get("agent_name")) or "")
+            or _clean_line(_nonempty_str(session_rec.get("agent_id")) or "")
+        )
         if session_rec
-        else None
+        else ""
     ) or "no agent"
     space = (
         (
-            _nonempty_str(session_rec.get("space_name"))
-            or _nonempty_str(session_rec.get("space_slug"))
-            or _nonempty_str(session_rec.get("space_id"))
+            _clean_line(_nonempty_str(session_rec.get("space_name")) or "")
+            or _clean_line(_nonempty_str(session_rec.get("space_slug")) or "")
+            or _clean_line(_nonempty_str(session_rec.get("space_id")) or "")
         )
         if session_rec
-        else None
+        else ""
     ) or "no space"
     org_names = sessions_doc.get("org_names") if isinstance(sessions_doc.get("org_names"), dict) else {}
     org = (
-        (_nonempty_str(session_rec.get("org_name")) if session_rec else None)
-        or _nonempty_str(org_names.get(mcp_url))
-        or (_nonempty_str(session_rec.get("tenant")) if session_rec else None)
-        or namespace
+        _clean_line((_nonempty_str(session_rec.get("org_name")) if session_rec else None) or "")
+        or _clean_line(_nonempty_str(org_names.get(mcp_url)) or "")
+        or _clean_line((_nonempty_str(session_rec.get("tenant")) if session_rec else None) or "")
+        or _clean_line(namespace)
     )
 
     matched = None
@@ -2411,7 +2422,7 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
 
     last_reached = sessions_doc.get("last_reached") if isinstance(sessions_doc.get("last_reached"), dict) else {}
     reached_part = _format_last_reached(_parse_timestamp(last_reached.get(mcp_url)))
-    line = " · ".join((agent, space, org, _server_display(mcp_url), saved_part, reached_part))
+    line = _clean_line(" · ".join((agent, space, org, _server_display(mcp_url), saved_part, reached_part)))
     return _emit_command_result("status", line)
 
 
@@ -2453,7 +2464,8 @@ def _exchange_run_code(harness: str, code: str) -> str:
     except Exception:
         return RUN_NO_ANSWER_LINE if sent else RUN_NOT_SENT_LINE
 
-    credential = _nonempty_str(body.get("refresh_token")) if status == 200 and body else None
+    raw_credential = _nonempty_str(body.get("refresh_token")) if status == 200 and body else None
+    credential = _clean_line(raw_credential) if raw_credential else ""
     if not credential:
         refusal = _nonempty_str(body.get("error_description")) if body else None
         return _clean_line(refusal or _problem_detail(status, body))
@@ -2464,7 +2476,7 @@ def _exchange_run_code(harness: str, code: str) -> str:
     ]
     if harness == "claude":
         lines.append("Claude Code keeps this message in its session transcript on this computer.")
-    return "\n".join(lines)
+    return "\n".join(_clean_line(line) for line in lines)
 
 
 def _handle_unattended_run(harness: str, raw_args: str) -> int:
@@ -4256,7 +4268,7 @@ def handle_stop(payload: dict[str, Any]) -> int:
             and now - float(last_reminded) < STOP_REMINDER_COOLDOWN_SECONDS
         ):
             continue
-        key = _nonempty_str(rec.get("key"))
+        key = _clean_line(_nonempty_str(rec.get("key")) or "")
         if not key:
             continue
         since_ts = rec.get("checkpoint_at") or rec.get("acquired_at") or rec.get("touched_at") or now
