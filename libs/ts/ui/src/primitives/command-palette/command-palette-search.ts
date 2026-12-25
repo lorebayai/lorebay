@@ -1,3 +1,4 @@
+import { fold } from "../../format/search-text";
 import type {
   CommandPaletteGroup,
   CommandPaletteItem,
@@ -15,15 +16,9 @@ const hasKey = (item: CommandPaletteItem, key: string) =>
 const spaceOrder = (item: CommandPaletteItem) =>
   item.archived ? 2 : item.current ? 0 : 1;
 
-const words = (text: string) =>
-  text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-
 const matchesName = (item: CommandPaletteItem, query: string) =>
   [item.title, item.key, ...(item.keywords ?? [])].some(
-    (name) => name && words(name).includes(query),
+    (name) => name && fold(name).includes(query),
   );
 
 export function searchKey(
@@ -50,7 +45,7 @@ export function searchNames(
   query: string,
 ) {
   const key = normalizeKey(query);
-  const normalized = words(query);
+  const normalized = fold(query);
   const exact = (item: CommandPaletteItem) => Number(hasKey(item, key));
 
   return groups

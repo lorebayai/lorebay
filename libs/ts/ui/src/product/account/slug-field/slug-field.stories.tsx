@@ -367,3 +367,12 @@ export const InAFormRightToLeft: Story = {
   globals: { direction: "rtl" },
   render: () => usernameInput,
 };
+export const RepairAddress: Story = {
+  render: () => <Organization {...callbacks} defaultDraft="Großbäckerei" />,
+  play: async ({ canvas }) => {
+    const button = await canvas.findByRole("button", {
+      name: /Use grossbackerei/u,
+    });
+    await expect(button).toBeVisible();
+  },
+};

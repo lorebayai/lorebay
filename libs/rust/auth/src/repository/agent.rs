@@ -150,6 +150,20 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
             .await
     }
 
+    /// Each agent's `(id, sponsor_person_id)`.
+    pub async fn sponsors_by_ids(&self, ids: &[Uuid]) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::SponsorPersonId])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn sponsored_counts(
         &self,
         tenant: Uuid,

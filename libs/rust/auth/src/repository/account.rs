@@ -2,8 +2,9 @@ use lorebay_types::{HashKey, Secret};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait, JoinType, LockType, Query};
 use sea_orm::{
-    ActiveEnum as _, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set, Unchanged,
+    ActiveEnum as _, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr,
+    EntityTrait, FromQueryResult, NotSet, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set,
+    Unchanged,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -15,6 +16,13 @@ use crate::entity::account::{ActiveModel, Column, Entity, Model};
 use crate::entity::{account_change, account_password, account_person};
 use crate::repository::account_change::AccountChangeKind;
 use crate::sign_up_policy::address::address_key;
+
+/// An account's `(id, stopped_at, restarted_at)`.
+pub(crate) type StopRow = (
+    Uuid,
+    Option<DateTimeWithTimeZone>,
+    Option<DateTimeWithTimeZone>,
+);
 
 /// The account a login names, its password hash and when that password was set.
 pub(crate) type LoginRow = (Uuid, Option<Secret<String>>, Option<DateTimeWithTimeZone>);
@@ -168,18 +176,42 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
         model.update(self.connection).await
     }
 
-    pub async fn set_stopped_at(
+    /// Stops the account at `at`, or starts it again then.
+    pub async fn set_stop(
         &self,
         id: Uuid,
-        stopped_at: Option<DateTimeWithTimeZone>,
+        stopped: bool,
+        at: DateTimeWithTimeZone,
     ) -> Result<Model, DbErr> {
+        let (stopped_at, restarted_at) = if stopped {
+            (Set(Some(at)), NotSet)
+        } else {
+            (Set(None), Set(Some(at)))
+        };
         ActiveModel {
             id: Unchanged(id),
-            stopped_at: Set(stopped_at),
+            stopped_at,
+            restarted_at,
             ..Default::default()
         }
         .update(self.connection)
         .await
+    }
+
+    /// Each account's `(id, stopped_at, restarted_at)`, of those a server ever stopped.
+    pub async fn stops_by_ids(&self, ids: &[Uuid]) -> Result<Vec<StopRow>, DbErr> {
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::StoppedAt, Column::RestartedAt])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(
+                Condition::any()
+                    .add(Column::StoppedAt.is_not_null())
+                    .add(Column::RestartedAt.is_not_null()),
+            )
+            .into_tuple()
+            .all(self.connection)
+            .await
     }
 
     pub async fn mark_signed_in(&self, account: &Model) -> Result<(), DbErr> {

@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats } from "@lorebay/ui/format";
 import { useTranslations } from "#translator";
 import { isReleased } from "../../../../capabilities";
 import { copyText } from "../../../../shell/copy-text";
@@ -256,8 +257,9 @@ function KnowledgeLibrary(
     !listBlocked && canReview && canWrite ? waiting : undefined;
   const searching = Boolean(shownQuery.trim());
   const reviewHref = `${baseHref}?view=review`;
+  const format = useFormats();
   const results = searching
-    ? searchKnowledge(at, levels, shownQuery, canSeeProposed)
+    ? searchKnowledge(at, levels, shownQuery, canSeeProposed, format.compare)
     : undefined;
   const personalContext =
     isReleased("space_pages", navigation.released) &&

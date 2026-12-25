@@ -2574,13 +2574,15 @@ impl<'a> Write<'a> {
         self.records.len()
     }
 
-    /// Adds `metadata` to every event of the records made after the first `from`.
+    /// Adds `metadata` to the events of this write's caller in the records after the first `from`.
     pub(crate) fn add_record_metadata(
         &mut self,
         from: usize,
         metadata: &BTreeMap<String, serde_json::Value>,
     ) {
-        for record in self.records.iter_mut().skip(from) {
+        // A holder's decision that this write settles or takes back is recorded as theirs.
+        let own = |record: &&mut OperationWriteRecord| record.caller == self.caller;
+        for record in self.records.iter_mut().skip(from).filter(own) {
             record.metadata.extend(metadata.clone());
             for transition in &mut record.work_transitions {
                 transition.metadata.extend(metadata.clone());
