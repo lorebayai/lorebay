@@ -58,8 +58,9 @@ pub use inbound::*;
 pub use jobs::*;
 pub use lorebay_core::OrgRole;
 pub use me::{
-    add_identity_route, delete_current_session_route, delete_session_route, list_identities_route,
-    list_sessions_route, password_route, profile_routes, remove_identity_route,
+    add_identity_route, appearance_routes, delete_current_session_route, delete_session_route,
+    list_identities_route, list_sessions_route, password_route, profile_routes,
+    remove_identity_route,
 };
 pub use migration::*;
 pub use notification_reads::*;
