@@ -409,47 +409,54 @@ pub(super) async fn lock_for_click(
 }
 
 /// Judges an approval's change before its row resolves.
-pub(super) async fn prepare_change(
-    write: &Write<'_>,
-    caller: &Caller,
-    row: &space_person_request::Model,
-) -> Result<Prepared, PersonRequestError> {
-    let Some(control) = of(row)? else {
-        return Ok(Prepared::Nothing);
-    };
-    let space = row_space(row)?;
-    let arguments = row.arguments.clone().unwrap_or_default();
-    let approver = authorize(write, control, caller, (space, &arguments)).await?;
-    let subject = match control.check(write.transaction(), row).await? {
-        Verdict::Ready(subject) => subject,
-        Verdict::AlreadyHolds(_) => return Ok(Prepared::Nothing),
-        Verdict::Refused(refusal) => return Err(refusal),
-        Verdict::Gone { cause, words } => return Ok(Prepared::Withdraw { cause, words }),
-    };
-    write
-        .allow_write(
-            &approver,
-            control.operation(),
-            Some(&space.to_string()),
-            subject.as_ref().map(OwnSubject::subject),
-        )
-        .await??;
-    Ok(Prepared::Change(control, approver))
+// Boxed where it is built: inline, its future grows the stack every other decision needs.
+pub(super) fn prepare_change<'a>(
+    write: &'a Write<'_>,
+    caller: &'a Caller,
+    row: &'a space_person_request::Model,
+) -> BoxFuture<'a, Result<Prepared, PersonRequestError>> {
+    async move {
+        let Some(control) = of(row)? else {
+            return Ok(Prepared::Nothing);
+        };
+        let space = row_space(row)?;
+        let arguments = row.arguments.clone().unwrap_or_default();
+        let approver = authorize(write, control, caller, (space, &arguments)).await?;
+        let subject = match control.check(write.transaction(), row).await? {
+            Verdict::Ready(subject) => subject,
+            Verdict::AlreadyHolds(_) => return Ok(Prepared::Nothing),
+            Verdict::Refused(refusal) => return Err(refusal),
+            Verdict::Gone { cause, words } => return Ok(Prepared::Withdraw { cause, words }),
+        };
+        write
+            .allow_write(
+                &approver,
+                control.operation(),
+                Some(&space.to_string()),
+                subject.as_ref().map(OwnSubject::subject),
+            )
+            .await??;
+        Ok(Prepared::Change(control, approver))
+    }
+    .boxed()
 }
 
 /// Makes the change as its own operation would, and names the request and agent on its events.
-pub(super) async fn make_change(
-    write: &mut Write<'_>,
-    (control, approver): (&dyn ControlOperation, Caller),
-    row: &space_person_request::Model,
-) -> Result<(), PersonRequestError> {
-    let before = write.record_count();
-    let outer = write.set_current_operation(Some(control.operation()));
-    let made = control.change(write, &approver, row).await;
-    write.set_current_operation(outer);
-    made?;
-    write.add_record_metadata(before, &approval_metadata(row));
-    Ok(())
+pub(super) fn make_change<'a>(
+    write: &'a mut Write<'_>,
+    (control, approver): (&'a dyn ControlOperation, Caller),
+    row: &'a space_person_request::Model,
+) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+    async move {
+        let before = write.record_count();
+        let outer = write.set_current_operation(Some(control.operation()));
+        let made = control.change(write, &approver, row).await;
+        write.set_current_operation(outer);
+        made?;
+        write.add_record_metadata(before, &approval_metadata(row));
+        Ok(())
+    }
+    .boxed()
 }
 
 async fn lock_in_space(

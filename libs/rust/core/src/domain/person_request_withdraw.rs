@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::Utc;
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
@@ -147,56 +149,59 @@ async fn prepare_host_withdrawal(
 }
 
 /// Withdraws a request Lorebay ends itself, and gives the stored row.
-pub(super) async fn apply_withdrawal(
-    write: &mut Write<'_>,
-    tenant: &str,
+pub(super) fn apply_withdrawal<'a>(
+    write: &'a mut Write<'_>,
+    tenant: &'a str,
     row: request::Model,
-    (code, words, actor): (&str, &str, Option<Uuid>),
+    (code, words, actor): (&'a str, &'a str, Option<Uuid>),
     now: chrono::DateTime<Utc>,
-) -> Result<request::Model, PersonRequestError> {
-    let prior_waits_on = row.waits_on;
-    let fixed_now = now.fixed_offset();
-    let mut updated = row.clone().into_active_model();
-    updated.status = Set("withdrawn".into());
-    updated.cause = Set(Some(code.into()));
-    updated.reason = Set(Some(words.into()));
-    updated.open_task_id = Set(None);
-    updated.waits_on = Set(None);
-    updated.decided_by = Set(actor);
-    updated.decided_at = Set(Some(fixed_now));
-    let stored = PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(updated)
-        .await?;
-    let mut row = stored.clone();
-    row.waits_on = prior_waits_on;
-    let (refs, mut metadata) = event_parts(&row, "pending");
-    metadata.insert("cause".into(), json!(code));
-    metadata.insert(
-        "recipients".into(),
-        json!(
-            row.requester_agent_id
-                .is_none()
-                .then_some(row.requested_by)
-                .into_iter()
-                .collect::<Vec<_>>()
-        ),
-    );
-    write.record_kind_metadata(
-        WriteOperation::WithdrawRequest,
-        REQUEST_WITHDRAWN,
-        tenant,
-        (refs, metadata),
-    );
-    super::task_leases::reconcile_request(write, &row).await?;
-    let attached_members = withdraw_request_approvals(write, row.id, None, fixed_now).await?;
-    // A held join's agent hears through its join.
-    if attached_members.is_empty() {
-        queue_withdrawal(write, &row, fixed_now);
+) -> BoxFuture<'a, Result<request::Model, PersonRequestError>> {
+    async move {
+        let prior_waits_on = row.waits_on;
+        let fixed_now = now.fixed_offset();
+        let mut updated = row.clone().into_active_model();
+        updated.status = Set("withdrawn".into());
+        updated.cause = Set(Some(code.into()));
+        updated.reason = Set(Some(words.into()));
+        updated.open_task_id = Set(None);
+        updated.waits_on = Set(None);
+        updated.decided_by = Set(actor);
+        updated.decided_at = Set(Some(fixed_now));
+        let stored = PersonRequestRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(updated)
+            .await?;
+        let mut row = stored.clone();
+        row.waits_on = prior_waits_on;
+        let (refs, mut metadata) = event_parts(&row, "pending");
+        metadata.insert("cause".into(), json!(code));
+        metadata.insert(
+            "recipients".into(),
+            json!(
+                row.requester_agent_id
+                    .is_none()
+                    .then_some(row.requested_by)
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            ),
+        );
+        write.record_kind_metadata(
+            WriteOperation::WithdrawRequest,
+            REQUEST_WITHDRAWN,
+            tenant,
+            (refs, metadata),
+        );
+        super::task_leases::reconcile_request(write, &row).await?;
+        let attached_members = withdraw_request_approvals(write, row.id, None, fixed_now).await?;
+        // A held join's agent hears through its join.
+        if attached_members.is_empty() {
+            queue_withdrawal(write, &row, fixed_now);
+        }
+        admit_unblocked_members(write, tenant, &attached_members).await?;
+        Ok(stored)
     }
-    admit_unblocked_members(write, tenant, &attached_members).await?;
-    Ok(stored)
+    .boxed()
 }
 
 pub(crate) fn valid_host_reason_code(code: &str) -> bool {

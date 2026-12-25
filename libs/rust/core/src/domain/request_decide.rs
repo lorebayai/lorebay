@@ -1758,9 +1758,7 @@ async fn resolve_immediate(
     };
     if let Prepared::Withdraw { cause, words } = &change {
         let end = (*cause, words.as_str(), stored_id(caller.person_id()));
-        // Boxed: inline, this rare end grows the stack every other decision needs.
-        let withdrawal = apply_withdrawal(write, &caller.tenant_id, row.clone(), end, now);
-        *row = Box::pin(withdrawal).await?;
+        *row = apply_withdrawal(write, &caller.tenant_id, row.clone(), end, now).await?;
         return Ok(());
     }
     let decider = kind_decider(caller)?;
