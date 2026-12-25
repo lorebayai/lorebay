@@ -39,7 +39,7 @@ use uuid::Uuid;
 use self::harness::{
     CommitPause, CommitResult, Effect, EventsDatabase, KIND, Recorder, append,
     await_committed_events, backlog_event, event, on_both_backends, register, run, run_job, start,
-    start_at, start_observed, start_observed_with, wait_effects,
+    start_at, start_observed, start_observed_with, start_retention_keeping, wait_effects,
 };
 
 use super::agent_file_stores::support::StoresRecorded;
@@ -872,6 +872,29 @@ async fn event_retention_keeps_every_event_a_consumer_has_not_applied() {
         );
         running.stop().await;
     }).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn event_retention_deletes_events_older_than_history_changes() {
+    on_both_backends(async |db| {
+        let now = Utc::now();
+        let events = [31, 29].map(|days| event(KIND, now - TimeDelta::days(days)));
+        append(&db.database, &empty_log(), &events).await.unwrap();
+        await_committed_events(db, &ids(&events)).await;
+        let month = Duration::from_secs(30 * 86_400);
+        let running = start_retention_keeping(db, month).await;
+        assert!(
+            eventually(WAIT, async || {
+                read_events(db.database.connection(), Position::START, 10)
+                    .await
+                    .is_ok_and(|stored| ids(&stored) == [events[1].id])
+            })
+            .await,
+            "history.changes of 30d deletes the event 31 days old and keeps the one 29 days old"
+        );
+        running.stop().await;
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
