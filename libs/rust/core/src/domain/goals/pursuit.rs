@@ -33,8 +33,9 @@ use crate::repository::{
     MemberRepository, unique_uuids,
 };
 use crate::{
-    CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, SpaceAccessError,
-    SpaceEntry, SpaceRole, TargetKind, TextSanitizer, Write, WriteOperation, open_space,
+    CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, PersonRequestError,
+    SpaceAccessError, SpaceEntry, SpaceRole, TargetKind, TextSanitizer, Write, WriteOperation,
+    open_space,
 };
 
 /// Names a goal by its ID, or by its key in a space.
@@ -612,6 +613,30 @@ pub(in crate::domain) async fn end_departed_pursuits(
     Ok(())
 }
 
+/// Refreshes health in bulk for goals whose Achievement request just reopened.
+pub(in crate::domain) async fn refresh_reopened_many(
+    write: &mut Write<'_>,
+    goal_ids: &[Uuid],
+) -> Result<(), PersonRequestError> {
+    if goal_ids.is_empty() {
+        return Ok(());
+    }
+    let mut ids = goal_ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let latest: HashMap<_, _> = GoalPursuitRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .latest_for(&ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.goal_id, row))
+        .collect();
+    let now = stored_time(write.now_millis()?)?.to_utc();
+    refresh_goals_health(write, &ids, &latest, now).await?;
+    Ok(())
+}
+
 // Goals that derive the same health share one update, however many agents left.
 async fn refresh_released_goals(
     write: &mut Write<'_>,
@@ -619,10 +644,19 @@ async fn refresh_released_goals(
     now: DateTime<Utc>,
 ) -> Result<(), DbErr> {
     let ids: Vec<_> = ended.keys().copied().collect();
+    refresh_goals_health(write, &ids, ended, now).await
+}
+
+async fn refresh_goals_health(
+    write: &mut Write<'_>,
+    ids: &[Uuid],
+    pursuits: &HashMap<Uuid, space_goal_pursuit::Model>,
+    now: DateTime<Utc>,
+) -> Result<(), DbErr> {
     let goals = GoalRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_ids(&ids)
+        .by_ids(ids)
         .await?;
     let pairs: Vec<_> = goals
         .iter()
@@ -654,7 +688,7 @@ async fn refresh_released_goals(
             .get(&goal.id)
             .ok_or_else(|| DbErr::RecordNotFound("Missing current goal terms".into()))?;
         let checks = standings.get(&goal.id).map_or(&[][..], Vec::as_slice);
-        let pursuit = (ended.get(&goal.id), waiting.contains(&goal.id));
+        let pursuit = (pursuits.get(&goal.id), waiting.contains(&goal.id));
         let derived = health::for_goal(goal, terms, pursuit, checks, now);
         if goal.health != derived.health() {
             health::record_change(write, operation, goal, &derived);

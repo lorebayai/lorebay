@@ -161,7 +161,7 @@ async fn settle_hold(
         && row.status == "pending"
         && let Some(goal_id) = row.goal_id
     {
-        super::goals::refresh_reopened(write, goal_id).await?;
+        super::goals::refresh_reopened_many(write, &[goal_id]).await?;
     }
     if settled.state != "settled" {
         write.finish_without_record();

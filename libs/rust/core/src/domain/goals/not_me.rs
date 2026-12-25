@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::change::goal_key;
 use super::words::goal_achieved_reason;
-use super::{confirmation, health, pursuit};
+use super::{confirmation, pursuit};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
 use crate::domain::request_ask::invalid;
@@ -136,27 +136,6 @@ pub(in crate::domain) async fn reopen_achievement(
         .build()
         .update(row.into_active_model().reset_all())
         .await?)
-}
-
-/// Recomputes a goal's health after its Achievement request reopened to wait again.
-pub(in crate::domain) async fn refresh_reopened(
-    write: &mut Write<'_>,
-    goal_id: Uuid,
-) -> Result<(), PersonRequestError> {
-    let goal = GoalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_id(&goal_id.to_string())
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
-    let latest = pursuit::latest_row(write, goal.id)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let now = health::now(write).map_err(anyhow::Error::from)?;
-    pursuit::update_goal(write, &goal, latest.as_ref(), now)
-        .await
-        .map_err(anyhow::Error::from)?;
-    Ok(())
 }
 
 async fn build_plan(

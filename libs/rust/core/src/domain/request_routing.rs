@@ -732,9 +732,7 @@ async fn take_back_lost_holds(
         .filter(|row| was_resolved.contains(&row.id) && row.status == "pending")
         .filter_map(|row| row.goal_id)
         .collect();
-    for goal_id in reopened {
-        super::goals::refresh_reopened(write, goal_id).await?;
-    }
+    super::goals::refresh_reopened_many(write, &reopened).await?;
     Ok(())
 }
 

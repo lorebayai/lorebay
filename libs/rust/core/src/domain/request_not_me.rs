@@ -786,7 +786,7 @@ async fn not_me_decision(
             && row.status == "pending"
             && let Some(goal_id) = row.goal_id
         {
-            super::goals::refresh_reopened(write, goal_id).await?;
+            super::goals::refresh_reopened_many(write, &[goal_id]).await?;
         }
         return judge_undo(write, caller, &row, (hold, recorded)).await;
     }
@@ -812,7 +812,7 @@ async fn not_me_decision(
         && parent.status == "pending"
         && let Some(goal_id) = parent.goal_id
     {
-        super::goals::refresh_reopened(write, goal_id).await?;
+        super::goals::refresh_reopened_many(write, &[goal_id]).await?;
     }
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
     // After the record, which gives the task's waiting entry its actor.

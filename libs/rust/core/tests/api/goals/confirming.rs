@@ -1346,6 +1346,97 @@ async fn already_answered_still_runs_quote_and_relay_gate() {
     .await;
 }
 
+#[tokio::test]
+async fn take_back_lost_holds_refreshes_reopened_goals_in_bulk() {
+    databases(async |f| {
+        let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
+        let mut terms = input();
+        terms.checks = vec![pass_fail("The release is usable")];
+        let pass = NewFinding {
+            verdict: Some(lorebay_core::GoalVerdict::Pass),
+            evidence: Some("https://ci.example.com/runs/1".into()),
+            wording_version: Some(1),
+            ..NewFinding::default()
+        };
+        let web = Caller {
+            channel: Some(ActorChannel::Web),
+            ..r.sam.clone()
+        };
+        for key in ["G-2", "G-3"] {
+            r.state
+                .run_write(async |w| set_goal(w, &r.sam, SPACE, terms.clone()).await)
+                .await
+                .unwrap();
+            r.state
+                .run_write(async |w| {
+                    lorebay_core::add_finding(w, &r.dana, at(key), "C-1", pass.clone()).await
+                })
+                .await
+                .unwrap();
+        }
+        for key in ["G-1", "G-2", "G-3"] {
+            let waiting_req = &read(&r.state, &r.sam, key).await.waiting[0].request;
+            let (req_key, req_id) = (waiting_req.key.clone(), waiting_req.id.to_string());
+            let answer = GoalNotYetAnswer {
+                request: None,
+                reason: NOT_YET.into(),
+                quote: Some("Wait.".into()),
+            };
+            r.state
+                .run_write(async |w| not_yet_goal(w, &r.juno, at(key), answer).await)
+                .await
+                .unwrap();
+            let hold = NotMeRequestInput {
+                decision: decision_id(&r.state, &r.sam, &req_key).await.to_string(),
+                quote: None,
+                hold: Some(true),
+                undo: None,
+                confirm: None,
+                preview: None,
+            };
+            let target = PersonRequestTarget::Space {
+                space: SPACE,
+                request: &req_key,
+            };
+            r.state
+                .run_write(async |w| not_me_request(w, &web, target, hold).await)
+                .await
+                .unwrap();
+            backdate(f, &req_id).await.unwrap();
+        }
+        r.clock.advance(2 * DAY);
+        tick(&r.state).await;
+        let reads = Arc::new(AtomicUsize::new(0));
+        let count = reads.clone();
+        let mut db = f.database.clone();
+        db.set_metric_callback(move |info| {
+            if info.statement.sql.contains("FROM \"space_goal_pursuit\"") {
+                count.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        let metered = f.state_on(
+            &db,
+            Gates {
+                clock: Some(r.clock.clone()),
+                ..Gates::default()
+            },
+        );
+        change_space_member_role(&metered, &f.person, SPACE, "sam", SpaceRole::Viewer)
+            .await
+            .unwrap();
+        assert_eq!(reads.load(Ordering::Relaxed), 3);
+        for key in ["G-1", "G-2", "G-3"] {
+            let g = read(&r.state, &f.person, key).await;
+            assert_eq!(g.health.health, None);
+            assert_eq!(
+                read_req(&r.state, &f.person, &g.waiting[0].request.key).await["status"],
+                "pending"
+            );
+        }
+    })
+    .await;
+}
+
 async fn hold_and_settle_not_me(f: &Fixture, r: &RelayTeam, req_key: &str, req_id: &str) {
     let web = Caller {
         channel: Some(ActorChannel::Web),

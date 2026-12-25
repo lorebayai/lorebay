@@ -21,7 +21,8 @@ pub(crate) use departure::{goal_successor, pass_ineligible_goals, preview_passin
 pub use findings::{add_finding, goal_check_id, read_finding};
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
-pub(in crate::domain) use not_me::{not_me_goal, refresh_reopened, reopen_achievement};
+pub(in crate::domain) use not_me::{not_me_goal, reopen_achievement};
+pub(in crate::domain) use pursuit::refresh_reopened_many;
 pub use pursuit::{PursuitTarget, pursue_goal, release_goal};
 pub(super) use pursuit::{end_departed_pursuits, named_agents};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};

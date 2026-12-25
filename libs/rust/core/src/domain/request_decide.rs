@@ -587,7 +587,7 @@ pub async fn record_request_pickup(
         && row.status == "pending"
         && let Some(goal_id) = row.goal_id
     {
-        super::goals::refresh_reopened(write, goal_id).await?;
+        super::goals::refresh_reopened_many(write, &[goal_id]).await?;
     }
     super::task_leases::reconcile_request(write, &row).await?;
     if row.status == "resolved" && row.picked_up_at.is_none() {
