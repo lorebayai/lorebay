@@ -53,7 +53,7 @@ function Rows({ narrow, zoom }: { narrow?: boolean; zoom?: boolean }) {
           key={id}
           actor={actor}
           description={description}
-          date="Nov 30, 10:02"
+          date="Nov 30, 10:02 AM"
           selected={selected === id}
           onOpen={() => {
             setSelected(id);

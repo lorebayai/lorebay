@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
 use lorebay_core::{InboxTask, inbox_records};
 use lorebay_database::Database;
+use lorebay_messages::english_clock;
 use url::Url;
 use uuid::Uuid;
 
@@ -453,17 +454,18 @@ impl Cadence {
     }
 
     fn schedule(self, setting: &digest_setting::Model, ask: &DigestAsk) -> Option<String> {
-        let hour = setting.hour;
+        let hour = u32::try_from(setting.hour).ok()?;
+        let time = english_clock(NaiveTime::from_hms_opt(hour, 0, 0)?);
         let zone = zone_name(ask.window.end, &ask.zone)?;
         Some(match (self, setting.skip_quiet) {
             (Self::Daily, true) => {
-                format!("Sent daily at {hour}:00 {zone} when something is new.")
+                format!("Sent daily at {time} {zone} when something is new.")
             }
-            (Self::Daily, false) => format!("Sent daily at {hour}:00 {zone}."),
+            (Self::Daily, false) => format!("Sent daily at {time} {zone}."),
             (Self::Weekly, true) => {
-                format!("Sent each Monday at {hour}:00 {zone} when something is new.")
+                format!("Sent each Monday at {time} {zone} when something is new.")
             }
-            (Self::Weekly, false) => format!("Sent each Monday at {hour}:00 {zone}."),
+            (Self::Weekly, false) => format!("Sent each Monday at {time} {zone}."),
         })
     }
 }

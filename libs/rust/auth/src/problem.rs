@@ -18,7 +18,7 @@ use lorebay_http::{
     payload_too_large, prepend_problem_notice, server_internal, server_timeout,
     unsupported_media_type, validation_failed,
 };
-use lorebay_messages::{Message, TimeStyle, Value as MessageValue, message};
+use lorebay_messages::{Message, TimeStyle, Value as MessageValue, ceil_minute, message};
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemMembers};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -92,7 +92,7 @@ impl AuthProblem {
                 messages,
                 "agent-sign-in-too-many-connects",
                 limit = MessageValue::Count(i64::from(limit)),
-                retry_at = stamp(retry_at)
+                retry_at = retry_clock(retry_at)
             ))
             .retry_after(Some(retry_after))
             .retry_at(Some(formatted_retry_at.into_boxed_str()))
@@ -123,7 +123,7 @@ impl AuthProblem {
             .detail(message!(
                 messages,
                 "sign-in-too-many-app-checks",
-                retry_at = stamp(retry_at)
+                retry_at = retry_clock(retry_at)
             ))
             .retry_after(Some(retry_after))
             .retry_at(Some(formatted_retry_at.into_boxed_str()))
@@ -790,6 +790,14 @@ fn stamp(at: ApiTime) -> MessageValue {
         at: at.0,
         zone: None,
         style: TimeStyle::Stamp,
+    }
+}
+
+fn retry_clock(at: ApiTime) -> MessageValue {
+    MessageValue::Time {
+        at: ceil_minute(at.0),
+        zone: None,
+        style: TimeStyle::Clock,
     }
 }
 

@@ -31,10 +31,10 @@ const LEDGER: Uuid = Uuid::from_u128(1_906);
 const INKWELL: Uuid = Uuid::from_u128(1_907);
 const LARK_ACCOUNT: Uuid = Uuid::from_u128(1);
 const SHORT_LINK: &str = "https://lorebay.example.com/team/r/k3x9";
-const SAME_DAY: &str = "Still waiting on you since 10:02 Berlin time: Harbor's question on Refunds batch 3 · Annual plans";
+const SAME_DAY: &str = "Still waiting on you since 10:02 AM Berlin time: Harbor's question on Refunds batch 3 · Annual plans";
 const LATER_DAY: &str =
     "Still waiting on you since Monday: Harbor's question on Refunds batch 3 · Annual plans";
-const AFTER_MIDNIGHT_IN_BERLIN: &str = "Still waiting on you since 00:30 Berlin time: Harbor's question on Refunds batch 3 · Annual plans";
+const AFTER_MIDNIGHT_IN_BERLIN: &str = "Still waiting on you since 12:30 AM Berlin time: Harbor's question on Refunds batch 3 · Annual plans";
 const MULTI_LINE: &str = "Can the batch\n  go out\ttoday? The bank closes at five and the run takes an hour, so say which.";
 const MULTI_LINE_SUBJECT: &str = "Harbor asks you: \"Can the batch go out today? The bank closes at five and the run takes an hour, s…\" · Refunds batch 3 · Annual plans";
 const HOST_KEY: &str = "test.host_request";
@@ -838,7 +838,7 @@ fn assert_trigger_details(emails: &[RenderedEmail]) -> Result<()> {
     assert!(
         gate.text
             .contains(&format!("Open in Lorebay: {SHORT_LINK}"))
-            && gate.text.contains("Blocking since 10:02 Berlin time"),
+            && gate.text.contains("Blocking since 10:02 AM Berlin time"),
         "a Blocking approval is opened, not answered, and says when it began blocking"
     );
     let blocked_goal = by_subject(
@@ -864,7 +864,7 @@ fn assert_trigger_details(emails: &[RenderedEmail]) -> Result<()> {
     assert!(
         blocking
             .text
-            .contains("Blocking since 10:02 Berlin time on December 4, 2026"),
+            .contains("Blocking since 10:02 AM Berlin time on December 4, 2026"),
         "a Blocking request says when it began blocking"
     );
     assert!(

@@ -189,7 +189,7 @@ export const ConfirmLinkRateLimited: Story = {
     switchAccount,
     notice: {
       tone: "warning",
-      message: "Too many tries. Try again at 2026-12-18T16:30:00.000Z.",
+      message: "Too many tries. Try again at 4:30 PM UTC.",
     },
   },
 };

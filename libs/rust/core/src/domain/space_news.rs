@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use lorebay_database::WRITE_BOUND;
+use lorebay_messages::english_clock;
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ColumnTrait, Condition, DatabaseTransaction, DbErr};
@@ -440,11 +441,13 @@ fn task_line(
     let name = names
         .get(&agent)
         .map_or_else(|| FORMER_AGENT.to_owned(), |name| quote_for_agent(name));
+    let utc = time.with_timezone(&Utc);
     let line = format!(
-        "- {name} · {} {} · {} · {said}",
+        "- {name} · {} {} · {} {} UTC · {said}",
         format_key(KeyKind::Task, task.number),
         quote_for_agent(&task.title),
-        time.with_timezone(&Utc).format("%b %-d %H:%M UTC"),
+        utc.format("%b %-d"),
+        english_clock(utc),
     );
     Some(
         SpaceNewsItem::builder()

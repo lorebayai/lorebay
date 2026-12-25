@@ -378,16 +378,11 @@ function taskChapter(
   checkpoint: TaskCheckpoint,
   { locale, timeZone, now }: TaskClock,
 ): HistoryChapter {
-  const clock = new Intl.DateTimeFormat("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone,
-  }).format(new Date(checkpoint.at));
+  const format = formats(locale, timeZone);
   return {
     number: checkpoint.chapter,
     headline: checkpoint.headline,
-    when: `${formats(locale, timeZone).date(checkpoint.at, now)}, ${clock}`,
+    when: `${format.date(checkpoint.at, now)}, ${format.time(checkpoint.at)}`,
     dateTime: checkpoint.at,
     author: checkpoint.agent.name,
     harness: checkpoint.agent_vendor?.name,

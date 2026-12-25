@@ -21,7 +21,7 @@ Stories in Storybook
 ```text
 Tasks › T-41                             Copy link · Outline | Canvas · Pause live view · Comments 3
 T-41  Refunds batch 3                                                      ▌ Working · 47 min
-Harbor (Claude) for you · G-3 Vendor payments · started 9:58
+Harbor (Claude) for you · G-3 Vendor payments · started 9:58 AM
 Now  4 "Refunding order #4821" · 6 min in · last change 2 min ago · Harbor's steps · 5 of 7 · (Dana)(Sam) here
 So far  Tested ●●◐◐✕ · 2 of 5 checked · ◌ 1 change waiting
 Since you looked 1 h ago  1 question · 1 answer · 1 change  [ Step through ]  Mark all seen
@@ -33,7 +33,7 @@ Since you looked 1 h ago  1 question · 1 answer · 1 change  [ Step through ]  
 │        │            │ ▴ you      │ (Dana) suggested        │ (Sam) answered R-12          ┊ │thumb│ v3 · draft ┄│
 ├────────┼────────────┼────────────┼─────────────────────────┼──────────────────────────────┤ └─────┘ v1 v2 v3    │
 │ ASKED &│ 1 decision │ 1 decision │ Batch by region         │ R-12 (Sam) "Refund in full?" ┊ ▤ PR #88 · open     │
-│ DECIDED│ 1 dead end │ 1 dead end │   ⊣ by date: "mixes VAT"│   "Refund $500" · web · 10:24┊   at 10:31          │
+│ DECIDED│ 1 dead end │ 1 dead end │   ⊣ by date: "mixes VAT"│  "Refund $500"·web·10:24 AM  ┊   at 10:31 AM       │
 │        │            │            │                         │ Cap $500, answers R-12       ┊ + 3 supporting      │
 ├────────┼────────────┼────────────┼─────────────────────────┼──────────────────────────────┤                     │
 │ CHECKED│ ●          │ ●◐         │ ✕ Order #4790 refunded  │ Found: EU VAT not covered    ┊ PROPOSED 1          │

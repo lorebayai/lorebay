@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -15,6 +15,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { formats } from "../../format";
 import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { cx } from "../../styles/cx";
@@ -634,6 +635,7 @@ function TimelineAgenda({
   agendaGroups?: boolean;
   text: TimelineChartLabels;
 }) {
+  const locale = useLocale();
   const groupId = useId();
   const leading = markers === "leading";
   const timeOf = ({ item }: ResolvedItem) =>
@@ -689,8 +691,11 @@ function TimelineAgenda({
               ? item.cadence
               : item.kind === "point"
                 ? due === today
-                  ? text.todayBy(item.time)
-                  : text.by(formatDay(due), item.time)
+                  ? text.todayBy(formats(locale).clockTime(item.time))
+                  : text.by(
+                      formatDay(due),
+                      formats(locale).clockTime(item.time),
+                    )
                 : isWeekly
                   ? text.thenWeekly(due - today)
                   : relative;
@@ -800,9 +805,10 @@ export function TimelineChart({
   ...props
 }: TimelineChartProps) {
   const t = useTranslations();
+  const locale = useLocale();
   const text = { ...timelineChartLabels(t), ...labels };
   const day = calendarDay(today);
-  const entries = items.map((item) => resolveItem(item, day, text));
+  const entries = items.map((item) => resolveItem(item, day, text, locale));
   return renderElement(
     "div",
     mergeProps(
