@@ -12,11 +12,11 @@ use lorebay_config::Checks;
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    AccountStop, Action, AddressRead, AddressedSend, Category, Channel, CurrentNotification,
-    Delivery, DeliveryIntent, DeliveryState, EmailClass, EmailPace, EmailRule, EmailSettings,
-    EmailsConfig, EventPolicy, Fields, Link, NotificationClass, NotificationConsumer,
-    NotificationFacts, NotificationType, Notifier, NotifierCapabilities, RenderContext,
-    RenderedEmail, RenderedText, TypeHandler, TypeRegistry, UpdateKind, core_types,
+    AccountStop, Action, AddressRead, AddressedSend, CLAIM_EVERY, Category, Channel,
+    CurrentNotification, Delivery, DeliveryIntent, DeliveryState, EmailClass, EmailPace, EmailRule,
+    EmailSettings, EmailsConfig, EventPolicy, Fields, Link, NotificationClass,
+    NotificationConsumer, NotificationFacts, NotificationType, Notifier, NotifierCapabilities,
+    RenderContext, RenderedEmail, RenderedText, TypeHandler, TypeRegistry, UpdateKind, core_types,
     list_deliveries, retry_at,
 };
 use serde_json::{Value, json};
@@ -93,21 +93,20 @@ fn waiting_mail(at: DateTime<Utc>) -> Result<(Vec<Event>, Directory)> {
     Ok((events, directory))
 }
 
-/// Waits on real time, moving tokio's paused clock only far enough for the first round.
-async fn all_sent(provider: &SlowProvider) -> Result<()> {
+/// Waits on real time for `done` while tokio's clock is paused, moving that clock by `nudge` at most.
+async fn paused_until(mut nudge: Duration, done: impl Fn() -> bool) -> Result<()> {
     let deadline = Instant::now() + WAIT;
-    loop {
-        let sent = provider.sent.load(Ordering::SeqCst) as u128;
-        if sent == WAITING_EMAILS {
-            return Ok(());
-        }
-        ensure!(Instant::now() < deadline, "only {sent} sent in one round");
-        if sent == 0 {
+    let step = Duration::from_millis(1);
+    while !done() {
+        ensure!(Instant::now() < deadline, "the paused worker stopped early");
+        if !nudge.is_zero() {
             // A timer set for now is rounded up to the next millisecond.
-            time::advance(Duration::from_millis(1)).await;
+            time::advance(step).await;
+            nudge = nudge.saturating_sub(step);
         }
         spawn_blocking(|| thread::sleep(Duration::from_millis(10))).await?;
     }
+    Ok(())
 }
 
 #[tokio::test]
@@ -124,7 +123,11 @@ async fn worker_sends_200_waiting_emails_without_waiting_for_next_round() -> Res
         let (release, held) = mpsc::channel::<()>();
         let hold = spawn_blocking(move || held.recv());
         let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
-        let sent = all_sent(&provider).await;
+        let count = || provider.sent.load(Ordering::SeqCst) as u128;
+        // Less than a round in all, so only the first round ever comes.
+        let sent = paused_until(CLAIM_EVERY / 2, || count() == WAITING_EMAILS)
+            .await
+            .with_context(|| format!("only {} sent in one round", count()));
         drop(release);
         let _released = hold.await;
         time::resume();
