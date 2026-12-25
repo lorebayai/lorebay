@@ -3,6 +3,8 @@ use std::slice::from_ref;
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use uuid::Uuid;
 
+use super::change::goal_key;
+use super::words::goal_achieved_reason;
 use super::{confirmation, health, pursuit};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
@@ -201,13 +203,17 @@ async fn restorable_pursuit(
     let Some(finished_at) = goal.finished_at else {
         return Ok(None);
     };
+    let achieved_reason = goal_achieved_reason(&goal_key(goal));
     let Some(pursuit) = GoalPursuitRepository::builder()
         .connection(write.transaction())
         .build()
         .for_goal(goal.id)
         .await?
         .into_iter()
-        .filter(|row| row.ended_at == Some(finished_at))
+        .filter(|row| {
+            row.ended_at == Some(finished_at)
+                && row.end_reason.as_deref() == Some(achieved_reason.as_str())
+        })
         .max_by_key(|row| (row.started_at, row.id))
     else {
         return Ok(None);

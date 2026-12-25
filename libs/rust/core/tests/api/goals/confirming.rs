@@ -1162,6 +1162,20 @@ async fn reopen_achievement_refreshes_checks_after_goal_edit() {
     .await;
 }
 
+#[tokio::test]
+async fn not_me_does_not_restore_pursuit_released_at_same_timestamp() {
+    databases(async |f| {
+        let r = relay_setup(f, vec![pass_fail("The release is usable")], (true, true)).await;
+        release(&r.state, &r.sam, "G-1", "Done working")
+            .await
+            .unwrap();
+        let (_, req_key, decision) = relay_confirm(&r, &r.juno, "Confirm G-1.").await;
+        confirm_not_me(&r, &req_key, decision).await;
+        assert!(read(&r.state, &r.sam, "G-1").await.pursuer.is_none());
+    })
+    .await;
+}
+
 async fn hold_and_settle_not_me(f: &Fixture, r: &RelayTeam, req_key: &str, req_id: &str) {
     let web = Caller {
         channel: Some(ActorChannel::Web),
