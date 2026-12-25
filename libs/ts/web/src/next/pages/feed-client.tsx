@@ -999,13 +999,6 @@ export function FeedClient({
       optimistic.has("all")
     )
       return;
-    const spaceId =
-      space?.id ??
-      data.spaceId ??
-      (scope.space
-        ? spaces.find(({ slug }) => slug === scope.space)?.id
-        : undefined);
-    if (scope.space && !spaceId) return;
     cancelLoad();
     setOptimistic((before) => new Set([...before, "all"]));
     setReceipt(undefined);
@@ -1025,7 +1018,7 @@ export function FeedClient({
     const result = await sender.enqueue(
       "all",
       {
-        space: spaceId,
+        space: space?.id ?? data.spaceId,
         mark: {
           kind: "all",
           as_of: position,

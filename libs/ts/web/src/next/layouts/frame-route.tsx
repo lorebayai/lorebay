@@ -608,6 +608,19 @@ export default function FrameRoute({
           window.location.assign(target.href);
           return;
         }
+        // Keep the current slug in the address so a router push stays on it and matches the frame.
+        if (slug === namespaceId) {
+          if (destination.params.namespace === namespaceId) {
+            const rest = target.pathname.slice(basePath.length);
+            const prefix = `/${namespaceId}`;
+            if (rest === prefix || rest.startsWith(`${prefix}/`)) {
+              target.pathname = `${basePath}/${namespace.slug}${rest.slice(prefix.length)}`;
+            }
+          }
+          if (target.searchParams.get("namespace") === namespaceId) {
+            target.searchParams.set("namespace", namespace.slug);
+          }
+        }
         const pushOptions =
           destination.id === "agent" || destination.id === "file"
             ? { scroll: false }
