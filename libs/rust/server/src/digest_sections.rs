@@ -160,17 +160,17 @@ fn row(
         .unwrap_or(item.asked_at)
         .0;
     let action = link.map(|url| Action {
-        sentence: String::new(),
+        sentence: None,
         link: Some(Link {
-            label: format!("Open {title}"),
+            label: format!("Open {title}").into(),
             url,
         }),
     });
     DigestRequest {
         text: RenderedText {
-            subject: title,
-            preheader,
-            lines: vec![line],
+            subject: title.into(),
+            preheader: preheader.map(Into::into),
+            lines: vec![line.into()],
             action,
         },
         blocking: item.blocking,

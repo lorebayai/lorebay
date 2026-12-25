@@ -63,14 +63,14 @@ pub fn always_sent(
     let phrases: Vec<_> = core
         .into_iter()
         .flat_map(phrases_for)
-        .chain(relay.then_some(RELAY_COPY_PHRASE))
+        .chain(relay.then(|| RELAY_COPY_PHRASE.to_owned()))
         .chain(host.into_iter().flat_map(phrases_for))
         .filter(|phrase| {
-            let key = match *phrase {
+            let key = match phrase.as_str() {
                 "Security" => SECURITY_PHRASE,
                 phrase => phrase,
             };
-            seen.insert(key)
+            seen.insert(key.to_owned())
         })
         .collect();
     settings_sentence(&phrases)
@@ -181,7 +181,7 @@ impl Choice {
 fn always_sent_phrases<'a>(
     notice: &'a NotificationType,
     classes: &'a [EmailClass],
-) -> impl Iterator<Item = &'a str> + 'a {
+) -> impl Iterator<Item = String> + 'a {
     iter::once((notice.class, &notice.email))
         .chain(
             notice
@@ -192,32 +192,31 @@ fn always_sent_phrases<'a>(
         .filter_map(move |(class, email)| always_sent_phrase(class, email, classes))
 }
 
-fn always_sent_phrase<'a>(
+fn always_sent_phrase(
     class: NotificationClass,
-    email: &'a EmailRule,
+    email: &EmailRule,
     classes: &[EmailClass],
-) -> Option<&'a str> {
+) -> Option<String> {
     match (class, email) {
         (NotificationClass::Security, EmailRule::Always { .. })
             if classes.contains(&EmailClass::Security) =>
         {
-            Some(SECURITY_PHRASE)
+            Some(SECURITY_PHRASE.into())
         }
-        (NotificationClass::Transactional, EmailRule::Always { phrase, .. })
+        (NotificationClass::Transactional, EmailRule::Always { listed, .. })
             if classes.contains(&EmailClass::Transactional) =>
         {
-            let phrase = phrase.trim();
-            let words = phrase.strip_prefix("emails about ").unwrap_or(phrase);
-            (!words.is_empty()).then_some(words)
+            let words = listed.as_ref()?.english();
+            (!words.trim().is_empty()).then(|| words.trim().to_owned())
         }
         _ => None,
     }
 }
 
-fn settings_sentence(phrases: &[&str]) -> String {
+fn settings_sentence(phrases: &[String]) -> String {
     let words = match phrases {
         [] => return String::new(),
-        [only] => (*only).to_owned(),
+        [only] => only.clone(),
         [first, last] => format!("{first} and {last}"),
         [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
     };

@@ -1,6 +1,8 @@
 use axum::body::Body;
 use axum::extract::rejection::{PathRejection, QueryRejection};
-use axum::extract::{FromRef, FromRequestParts, OriginalUri, Path, Query, Request, State};
+use axum::extract::{
+    Extension, FromRef, FromRequestParts, OriginalUri, Path, Query, Request, State,
+};
 use axum::http::Method;
 use axum::http::header::AUTHORIZATION;
 use axum::response::{IntoResponse, Response};
@@ -13,8 +15,8 @@ use lorebay_core::{
 };
 use lorebay_http::{
     DEFAULT_PAGE_LIMIT, IdempotencyCaller, IdempotencyKey, KeyedWrite, MAX_PAGE_LIMIT,
-    NOT_FOUND_GENERIC, PageQuery, ProblemResponse, RequestDigest, RouteCall, WriteResult,
-    idempotency_layer, malformed, method_not_allowed, validation_failed,
+    NOT_FOUND_GENERIC, PageQuery, ProblemResponse, RequestDigest, RequestLanguage, RouteCall,
+    WriteResult, idempotency_layer, malformed, method_not_allowed, validation_failed,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
@@ -276,7 +278,7 @@ pub(crate) struct InboxListQueryParams {
 pub(crate) async fn list(
     State(state): State<NotificationsState>,
     State(auth): State<AuthState>,
-    caller: VerifiedCaller,
+    (caller, language): (VerifiedCaller, Option<Extension<RequestLanguage>>),
     path: Result<Path<String>, PathRejection>,
     query: Result<Query<Vec<(String, String)>>, QueryRejection>,
 ) -> Result<Response, AuthProblem> {
@@ -314,6 +316,7 @@ pub(crate) async fn list(
         include_read,
         kind: parsed.kind,
         limit: parsed.limit,
+        locale: asked(language).locale(),
         new_work: parsed.new_work,
         order: parsed.order,
         space,
@@ -322,7 +325,7 @@ pub(crate) async fn list(
     let page = list_inbox_page(&state, &scope, &options, &library_caller)
         .await
         .map_err(|error| inbox_problem(error, "list Inbox updates"))?;
-    Ok((no_store_headers(), Json(page)).into_response())
+    Ok(worded_answer(asked(language), page))
 }
 
 #[utoipa::path(get, path = "/v1/namespaces/{namespace}/inbox/{update}", operation_id = "get_inbox_update",
@@ -344,6 +347,7 @@ pub(crate) async fn show(
     State(auth): State<AuthState>,
     caller: VerifiedCaller,
     path: Result<Path<(String, String)>, PathRejection>,
+    language: Option<Extension<RequestLanguage>>,
 ) -> Result<Response, AuthProblem> {
     caller.person()?;
     let Path((namespace, update)) = path.map_err(|_| AuthProblem::from(TenantError::NotFound))?;
@@ -358,10 +362,12 @@ pub(crate) async fn show(
     .map_err(scope_problem)?;
     let account_id = Uuid::parse_str(caller.account_id())
         .map_err(|error| internal(&error, "read account ID"))?;
-    let detail = show_inbox_update(&state, &scope, account_id, &update, &library_caller)
+    let language = asked(language);
+    let shown = (update.as_str(), language.locale());
+    let detail = show_inbox_update(&state, &scope, account_id, shown, &library_caller)
         .await
         .map_err(|error| inbox_problem(error, "read Inbox update"))?;
-    Ok((no_store_headers(), Json(detail)).into_response())
+    Ok(worded_answer(language, detail))
 }
 
 #[utoipa::path(get, path = "/v1/namespaces/{namespace}/inbox/counts", operation_id = "get_inbox_counts",
@@ -622,6 +628,20 @@ struct RawListQuery {
     order: Option<InboxOrder>,
     space: Option<String>,
     unread: Option<bool>,
+}
+
+/// A request that asked for no offered language is answered in English.
+fn asked(language: Option<Extension<RequestLanguage>>) -> RequestLanguage {
+    language.map_or_else(
+        || RequestLanguage { asked: None },
+        |Extension(language)| language,
+    )
+}
+
+fn worded_answer(language: RequestLanguage, answer: impl Serialize) -> Response {
+    let mut response = (no_store_headers(), Json(answer)).into_response();
+    language.apply(response.headers_mut());
+    response
 }
 
 fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ParsedListQuery, AuthProblem> {

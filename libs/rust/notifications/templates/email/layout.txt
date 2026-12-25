@@ -1,30 +1,30 @@
-{{ data.title }}
-{% for line in data.rendered.body_lines() %}
-{{ line }}{%- endfor %}
+{{ data.title|plain(data.locale) }}
+{% for line in data.rendered.body_lines(data.locale) %}
+{{ line|plain(data.locale) }}{%- endfor %}
 {% for section in data.sections %}{% if let Some(heading) = section.heading %}
-{{ heading }}
+{{ heading|plain(data.locale) }}
 {%- endif %}{% for row in section.rows %}
-{% if let Some(chip) = row.chip %}[{{ chip }}] {% endif %}{{ row.title }}{% if let Some(aside) = row.aside %} · {{ aside }}{% endif %}{% for detail in row.details %}
-{{ detail }}{%- endfor %}{% if let Some(url) = row.url %}
+{% if let Some(chip) = row.chip %}[{{ chip|plain(data.locale) }}] {% endif %}{{ row.title|plain(data.locale) }}{% if let Some(aside) = row.aside %} · {{ aside|plain(data.locale) }}{% endif %}{% for detail in row.details %}
+{{ detail|plain(data.locale) }}{%- endfor %}{% if let Some(url) = row.url %}
 {{ url }}{%- endif %}
 {%- endfor %}
 {% endfor %}
 {%- if let Some(action) = data.rendered.action %}
-{%- if !action.sentence.is_empty() %}
-{{ action.sentence }}{%- endif %}{% if let Some(link) = action.link %}
-{{ link.label }}: {{ link.url }}{% endif %}
+{%- if let Some(sentence) = action.sentence %}
+{{ sentence|plain(data.locale) }}{%- endif %}{% if let Some(link) = action.link %}
+{{ link.label|plain(data.locale) }}: {{ link.url }}{% endif %}
 {%- endif %}
 {% for entry in data.entries %}
-{{ entry.subject }}{% for line in entry.body_lines() %}
-{{ line }}{%- endfor %}{% if let Some(action) = entry.action %}
-{%- if !action.sentence.is_empty() %}
-{{ action.sentence }}{%- endif %}{% if let Some(link) = action.link %}
-{{ link.label }}: {{ link.url }}{% endif %}
+{{ entry.subject|plain(data.locale) }}{% for line in entry.body_lines(data.locale) %}
+{{ line|plain(data.locale) }}{%- endfor %}{% if let Some(action) = entry.action %}
+{%- if let Some(sentence) = action.sentence %}
+{{ sentence|plain(data.locale) }}{%- endif %}{% if let Some(link) = action.link %}
+{{ link.label|plain(data.locale) }}: {{ link.url }}{% endif %}
 {%- endif %}
 {%- endfor %}
 {% for line in data.footer %}
-{{ line }}{%- endfor %}
+{{ line|plain(data.locale) }}{%- endfor %}
 {%- if let Some(link) = data.unsubscribe %}
-Unsubscribe from {{ link.category }} email: {{ link.url }}{%- endif %}
+{{ link.words|plain(data.locale) }}: {{ link.url }}{%- endif %}
 {%- if let Some(url) = data.settings %}
-Manage email notifications: {{ url }}{%- endif %}
+{{ data.manage|plain(data.locale) }}: {{ url }}{%- endif %}

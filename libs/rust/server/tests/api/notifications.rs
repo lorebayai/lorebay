@@ -82,7 +82,7 @@ impl TypeHandler for HostMilestoneHandler {
         let m = fields.0.get("milestone")?.as_str()?;
         let r = RenderedText::builder()
             .subject(format!("Milestone {m}"))
-            .lines(vec![format!("Reached {m}.")])
+            .lines(vec![format!("Reached {m}.").into()])
             .action(None::<Action>);
         Some(r.build())
     }

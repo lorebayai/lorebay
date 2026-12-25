@@ -313,6 +313,56 @@ async fn create_confirm_link_sends_nothing_when_address_reaches_daily_limit() ->
     Ok(())
 }
 
+#[tokio::test]
+async fn create_confirm_link_mails_in_requester_language() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let server = ConfirmServer::start(email_fixture(&stub).await?, Vec::new()).await;
+    let token = sign_up_in(&server, "qaa").await?;
+    let link = server.issue(INVITED).await;
+
+    done(server.confirm(link.id).bearer_auth(&token)).await;
+
+    let mails = stub.wait_for_messages(1, MAIL_BUDGET).await?;
+    let mail = &mails[0];
+    let subject = mail.subject.as_deref().context("missing subject")?;
+    assert!(subject.starts_with("[qaa] Confirm joining "), "{subject}");
+    let text = mail.text.as_deref().context("missing email text")?;
+    for words in [
+        "[qaa] Someone signed in to Lorebay",
+        "[qaa] Join ",
+        "[qaa] Lorebay always sends confirm links.",
+    ] {
+        assert!(text.contains(words), "{words} in {text}");
+    }
+    let html = mail.html.as_deref().context("missing email HTML")?;
+    assert!(html.contains("lang=\"qaa\""));
+    server.stop().await;
+    Ok(())
+}
+
+/// Signs a new person up from a browser that asks for `language`.
+async fn sign_up_in(server: &ConfirmServer, language: &str) -> Result<String> {
+    let link = server.issue("newcomer@example.com").await;
+    let code = link.code.context("a new link carries its code")?;
+    let response = answer(
+        server
+            .request(Method::POST, "/v1/me/account")
+            .header("Accept-Language", language)
+            .header("Lorebay-Device", SESSION_DEVICE)
+            .header("Lorebay-Client-Address", "192.0.2.2")
+            .json(&json!({
+                "email":"newcomer@example.com", "name":"Newcomer", "username":"newcomer",
+                "password":"test-password", "time_zone":"UTC", "code":code.expose()
+            })),
+        StatusCode::CREATED,
+    )
+    .await;
+    Ok(response["access_token"]
+        .as_str()
+        .context("missing access token")?
+        .to_owned())
+}
+
 async fn second_browser(server: &ConfirmServer) -> String {
     let response = answer(
         server

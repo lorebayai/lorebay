@@ -7,6 +7,7 @@ use base64::Engine;
 use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
 use chrono::Utc;
 use lorebay_database::{Database, WriteError};
+use lorebay_messages::Locale;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 use url::Url;
@@ -161,8 +162,11 @@ pub async fn unsubscribe(
 }
 
 /// Builds the footer's confirmation link on a validated web base, preserving its path prefix.
-pub fn unsubscribe_page(web_base: &Url, token: &str) -> Url {
-    unsubscribe_url(web_base, ["notifications", "unsubscribe"], token)
+/// `lang` names the mail's language; the token doesn't sign it.
+pub fn unsubscribe_page(web_base: &Url, token: &str, locale: &Locale) -> Url {
+    let mut url = unsubscribe_url(web_base, ["notifications", "unsubscribe"], token);
+    url.query_pairs_mut().append_pair("lang", locale.as_str());
+    url
 }
 
 /// Signs an account's category for use in its email unsubscribe links.
