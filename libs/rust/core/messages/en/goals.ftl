@@ -87,15 +87,15 @@ goal-check-changed-finding = { $kind ->
 }
 goal-check-changed-preview = { $goal }'s checks changed since you read them. Read them, then confirm again.
 goal-confirm-claimed-many = Only { $count } agents report { $keys } { $pass ->
-    [1] passes
+    [one] passes
    *[other] pass
 }
 goal-confirm-claimed-one = Only { $agent } says { $keys } { $pass ->
-    [1] passes
+    [one] passes
    *[other] pass
 }
 goal-confirm-claimed-two = Only { $agents } report { $keys } { $pass ->
-    [1] passes
+    [one] passes
    *[other] pass
 }
 goal-confirm-wait = { $statement }. This server has no step-up page, so check { $keys } yourself, then confirm { $goal }.
@@ -104,13 +104,15 @@ goal-decider-not-allowed =
 goal-decider-not-allowed-agent = Not saved: only a person can decide a check.
 goal-decider-not-allowed-not-member = Not saved: only people in { $space } can decide a check.
 goal-decider-not-allowed-viewer = Not saved: Viewers in { $space } can't decide a check.
-goal-drop-preview-cancel-many = { $place ->
-    [next] cancels { $count } planned tasks
-   *[first] Cancels { $count } planned tasks
-}
-goal-drop-preview-cancel-one = { $place ->
-    [next] cancels 1 planned task
-   *[first] Cancels 1 planned task
+goal-drop-preview-cancel = { $place ->
+    [next] { $count ->
+        [one] cancels 1 planned task
+       *[other] cancels { $count } planned tasks
+    }
+   *[first] { $count ->
+        [one] Cancels 1 planned task
+       *[other] Cancels { $count } planned tasks
+    }
 }
 goal-drop-preview-release = Takes { $agent } off { $goal }
 goal-drop-preview-tell-many = { $place ->
@@ -135,7 +137,7 @@ goal-not-ready =
     .title = Goal not ready
 goal-not-ready-no-finding = { $goal } isn't ready to confirm: no finding came since the Not yet.
 goal-not-ready-no-pass = { $goal } isn't ready to confirm: { $checks } { $count ->
-    [1] has
+    [one] has
    *[other] have
 } no pass.
 goal-not-target-check = Not recorded: C-{ $check } takes a pass or a fail, not a reading.

@@ -162,11 +162,11 @@ task-passage-out-of-range =
 task-passage-out-of-range-empty = Nothing was recorded. { $file } v{ $version } is empty, so note { $note }'s passage can't name its lines. Say where to look in the note instead.
 task-passage-out-of-range-lines = { $span ->
     [single] Nothing was recorded. { $file } v{ $version } has { $lines ->
-        [1] 1 line
+        [one] 1 line
        *[other] { $lines } lines
     }, and note { $note }'s passage names line { $start }. Name lines from 1 to { $lines }.
    *[range] Nothing was recorded. { $file } v{ $version } has { $lines ->
-        [1] 1 line
+        [one] 1 line
        *[other] { $lines } lines
     }, and note { $note }'s passage names lines { $start } to { $end }. Name lines from 1 to { $lines }.
 }

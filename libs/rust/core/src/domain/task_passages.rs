@@ -94,23 +94,7 @@ impl TaskPassageError {
         let ucount = |value: u64| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
         let text = |value: &str| MessageValue::Text(value.to_owned());
         match self {
-            Self::Ambiguous {
-                note,
-                file,
-                version,
-                count: matching,
-                lines,
-                more,
-            } => message!(
-                messages,
-                "task-passage-ambiguous-lines",
-                note = count(*note),
-                file = text(file),
-                version = ucount(*version),
-                count = count(*matching),
-                lines = text(lines),
-                more = count(*more),
-            ),
+            Self::Ambiguous { .. } => ambiguous_message(self),
             Self::NotDeliverable { note, task } => message!(
                 messages,
                 "task-passage-not-deliverable-file",
@@ -143,23 +127,59 @@ impl TaskPassageError {
                 start,
                 end,
             } => out_of_range_message((*note, file, *version, *lines, *start, *end)),
-            Self::VersionMismatch {
-                note,
-                task,
-                file,
-                holds,
-                given,
-            } => message!(
-                messages,
-                "task-passage-version-mismatch-result",
-                note = count(*note),
-                task = text(task),
-                file = text(file),
-                holds = ucount(*holds),
-                given = MessageValue::Count(*given),
-            ),
+            Self::VersionMismatch { .. } => version_mismatch_message(self),
         }
     }
+}
+
+fn ambiguous_message(error: &TaskPassageError) -> Message {
+    let TaskPassageError::Ambiguous {
+        note,
+        file,
+        version,
+        count,
+        lines,
+        more,
+    } = error
+    else {
+        return Message::default();
+    };
+    let to_count = |value: usize| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
+    let ucount = |value: u64| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
+    message!(
+        messages,
+        "task-passage-ambiguous-lines",
+        note = to_count(*note),
+        file = MessageValue::Text(file.clone()),
+        version = ucount(*version),
+        count = to_count(*count),
+        lines = MessageValue::Text(lines.clone()),
+        more = to_count(*more),
+    )
+}
+
+fn version_mismatch_message(error: &TaskPassageError) -> Message {
+    let TaskPassageError::VersionMismatch {
+        note,
+        task,
+        file,
+        holds,
+        given,
+    } = error
+    else {
+        return Message::default();
+    };
+    let to_count = |value: usize| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
+    let ucount = |value: u64| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
+    message!(
+        messages,
+        "task-passage-version-mismatch-result",
+        note = to_count(*note),
+        task = MessageValue::Text(task.clone()),
+        file = MessageValue::Text(file.clone()),
+        holds = ucount(*holds),
+        given = MessageValue::Count(*given),
+    )
 }
 
 /// Finds the current version and line number for any passage in `result` that omits `lines`.

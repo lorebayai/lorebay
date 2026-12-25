@@ -152,16 +152,10 @@ pub(super) fn ending_preview_lines(
             goal = MessageValue::Text(goal_key(goal)),
         ));
     }
-    if planned == 1 {
+    if planned > 0 {
         preview.push(message!(
             messages,
-            "goal-drop-preview-cancel-one",
-            place = place(preview.is_empty()),
-        ));
-    } else if planned > 1 {
-        preview.push(message!(
-            messages,
-            "goal-drop-preview-cancel-many",
+            "goal-drop-preview-cancel",
             place = place(preview.is_empty()),
             count = MessageValue::Count(i64::try_from(planned).unwrap_or(i64::MAX)),
         ));

@@ -196,13 +196,14 @@ async fn finish_confirmation(
     if caller.is_agent() {
         kept_from_goal_relay(write, caller, (row, &request), claimed.as_ref()).await?;
     } else if !repeated && let Some((statement, keys)) = claimed {
-        let wait = claimed_wait(write, caller, (row, &request), (&statement, &keys)).await?;
-        // A request opened or reopened here stays, so the goal no longer wants an agent.
-        if reopened {
-            refresh_health(write, row).await?;
-        } else {
-            write.finish_without_record();
-        }
+        let wait = wait_for_claims(
+            write,
+            caller,
+            (row, &request),
+            (&statement, &keys),
+            reopened,
+        )
+        .await?;
         return Ok(ConfirmGoalOutcome::Waiting(wait));
     }
     if !input.confirm {
@@ -221,22 +222,55 @@ async fn finish_confirmation(
     )
     .await
     .map_err(goal_relay_error)?;
-    let updated = if repeated {
-        write.finish_without_record();
-        row.clone()
-    } else {
-        let updated = end_goal(write, caller, row, (Ending::Achieved, open)).await?;
-        resolve(
-            write,
-            caller,
-            (row, request),
-            (CONFIRMED, None, RelayAct::ConfirmGoal),
-            relay.as_ref(),
-        )
-        .await?;
-        updated
-    };
+    let updated = commit_confirmation(
+        write,
+        caller,
+        (row, request),
+        (open, repeated),
+        relay.as_ref(),
+    )
+    .await?;
     done(write, caller, updated, space).await
+}
+
+async fn commit_confirmation(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (row, request): (&space_goal::Model, space_person_request::Model),
+    (open, repeated): (Vec<space_task::Model>, bool),
+    relay: Option<&RelayContext>,
+) -> Result<space_goal::Model, GoalError> {
+    if repeated {
+        write.finish_without_record();
+        return Ok(row.clone());
+    }
+    let updated = end_goal(write, caller, row, (Ending::Achieved, open)).await?;
+    resolve(
+        write,
+        caller,
+        (row, request),
+        (CONFIRMED, None, RelayAct::ConfirmGoal),
+        relay,
+    )
+    .await?;
+    Ok(updated)
+}
+
+async fn wait_for_claims(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (row, request): (&space_goal::Model, &space_person_request::Model),
+    (statement, keys): (&Message, &MessageValue),
+    reopened: bool,
+) -> Result<StepUpWait, GoalError> {
+    let wait = claimed_wait(write, caller, (row, request), (statement, keys)).await?;
+    // A request opened or reopened here stays, so the goal no longer wants an agent.
+    if reopened {
+        refresh_health(write, row).await?;
+    } else {
+        write.finish_without_record();
+    }
+    Ok(wait)
 }
 
 /// Answers that a goal isn't achieved yet, for a one-line reason; a new finding asks again.

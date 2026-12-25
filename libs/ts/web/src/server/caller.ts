@@ -35,7 +35,6 @@ export class WebApiError extends Error {
   readonly fieldErrors?: WebApiFieldError[];
   readonly retryAfter?: string;
   readonly retryAt?: string;
-  readonly messageCode?: string;
   readonly members?: Record<string, unknown>;
   readonly #challenge?: string;
   /** The path template of the operation the Web API refused. */
@@ -57,7 +56,6 @@ export class WebApiError extends Error {
     challenge?: string,
     members?: Record<string, unknown>,
     retryAt?: string,
-    messageCode?: string,
   ) {
     super("Web API request failed");
     this.name = "WebApiError";
@@ -72,7 +70,6 @@ export class WebApiError extends Error {
     this.#challenge = challenge;
     this.members = members;
     this.retryAt = retryAt;
-    this.messageCode = messageCode;
   }
 }
 
@@ -103,7 +100,6 @@ const problemSchema = z.object({
   suggestion: z.string().optional(),
   preview: z.array(z.unknown()).optional().catch(undefined),
   retry_at: z.iso.datetime({ offset: true }).optional().catch(undefined),
-  message_code: z.string().optional().catch(undefined),
   errors: z.array(fieldError).optional().catch(undefined),
   challenge: z
     .string()
@@ -127,7 +123,6 @@ const reservedProblemMembers = new Set([
   "removed",
   "preview",
   "retiring",
-  "message_code",
 ]);
 const endpointInput = z.record(z.string(), z.unknown());
 const idempotencyKey = z.uuidv7();
@@ -305,7 +300,6 @@ async function send(
         problem.data.challenge,
         members,
         problem.data.retry_at,
-        problem.data.message_code,
       );
       refused.operation = endpoint.path;
       throw refused;

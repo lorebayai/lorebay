@@ -21,7 +21,7 @@ use lorebay_http::{
     validation_failed,
 };
 use lorebay_messages::{Message, message};
-use lorebay_problem::{InvalidField, Problem, ProblemDocument};
+use lorebay_problem::{InvalidField, Problem, ProblemDocument, ProblemMembers};
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey, encode_keyset_cursor};
 use serde::Deserialize;
 use serde::de::value::{Error as DeError, StrDeserializer};
@@ -599,7 +599,7 @@ pub(crate) fn space_problem(error: SpaceAccessError) -> AuthProblem {
         return match error {
             SpaceAccessError::PermissionRequired => {
                 problem.detail = message!(messages, "audit-access-role-not-allowed");
-                problem.message_code = None;
+                problem.members = ProblemMembers::default();
                 problem.into()
             }
             SpaceAccessError::Tenant(TenantError::NotFound) | SpaceAccessError::NotFound => {

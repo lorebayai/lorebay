@@ -44,14 +44,16 @@ export async function answerAction<T, K extends string = never>(
             ? { detail: unavailable }
             : unavailable),
       };
+    const messageCode =
+      typeof error.members?.message_code === "string"
+        ? error.members.message_code
+        : undefined;
     return {
       ok: false,
       code: error.code,
       detail: error.detail,
       fieldErrors: error.fieldErrors,
-      ...(error.messageCode !== undefined && {
-        messageCode: error.messageCode,
-      }),
+      ...(messageCode !== undefined && { messageCode }),
       ...(error.suggestion !== undefined && { suggestion: error.suggestion }),
     };
   }

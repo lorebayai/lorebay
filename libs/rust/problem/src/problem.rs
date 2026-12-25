@@ -145,7 +145,7 @@ impl TryFrom<Map<String, Value>> for ProblemMembers {
     type Error = ReservedProblemMember;
 
     fn try_from(members: Map<String, Value>) -> Result<Self, Self::Error> {
-        const RESERVED: [&str; 16] = [
+        const RESERVED: [&str; 15] = [
             "type",
             "title",
             "code",
@@ -161,7 +161,6 @@ impl TryFrom<Map<String, Value>> for ProblemMembers {
             "removed",
             "preview",
             "retiring",
-            "message_code",
         ];
         for name in RESERVED {
             if members.contains_key(name) {
@@ -199,9 +198,6 @@ pub struct Problem {
     pub challenge: Option<Redacted>,
     #[builder(default = None)]
     pub reason: Option<Box<str>>,
-    /// Marks a specific refusal variant when one `code` serves several sentences.
-    #[builder(default = None)]
-    pub message_code: Option<Box<str>>,
 }
 
 /// The JSON body of a problem response.
@@ -254,11 +250,6 @@ pub struct ProblemDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub reason: Option<Box<str>>,
-    /// Marks a specific refusal variant when one `code` serves several sentences.
-    #[builder(default = None)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub message_code: Option<Box<str>>,
 }
 
 /// The JSON members for one invalid input field.
@@ -362,7 +353,6 @@ impl Problem {
             removed: self.removed.clone(),
             challenge: self.challenge.clone(),
             reason: self.reason.clone(),
-            message_code: self.message_code.clone(),
             errors: self
                 .errors
                 .iter()

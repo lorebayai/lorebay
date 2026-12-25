@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use lorebay_http::{ApiTime, NOT_FOUND_GENERIC, SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
 use lorebay_messages::{Message, Value as MessageValue, message};
-use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, PreviewWords, Problem, Redacted};
+use lorebay_problem::{
+    ErrorCode, InvalidField, PreviewItem, PreviewWords, Problem, ProblemMembers, Redacted,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -13,12 +15,15 @@ use crate::{
     SpaceRoleCapPreview, TenantError, ViewChoiceError, messages,
 };
 
-/// Marks the general `access.role_not_allowed` refusal so clients do not match its sentence.
-pub const GENERAL_ROLE_REFUSAL_CODE: &str = "access.role_not_allowed.general";
+const GENERAL_ROLE_REFUSAL_CODE: &str = "access.role_not_allowed.general";
 
 /// Marks `problem` as the general `access.role_not_allowed` refusal.
 pub fn mark_general_role_refusal(problem: &mut Problem) {
-    problem.message_code = Some(GENERAL_ROLE_REFUSAL_CODE.into());
+    let mut members = problem.members.as_map().clone();
+    members.insert("message_code".into(), json!(GENERAL_ROLE_REFUSAL_CODE));
+    if let Ok(members) = ProblemMembers::try_from(members) {
+        problem.members = members;
+    }
 }
 
 impl crate::ExportError {
@@ -450,7 +455,7 @@ impl AgentMembershipError {
                     .problem()
                     .map(|mut problem| {
                         problem.detail = self.message();
-                        problem.message_code = None;
+                        problem.members = ProblemMembers::default();
                         problem
                     })
             }
