@@ -32,13 +32,11 @@ import type { RemovalData } from "../../views/spaces/spaces/remove-someone/remov
 import {
   addMemberAction,
   changeMemberAction,
-  previewViewerRoleAction,
   removeMemberAction,
 } from "../actions/space-members";
 import {
   apiRole,
   buildRemovalData,
-  buildViewerRemovalData,
   memberActionRefusal,
   membersAddress,
   membersSearch,
@@ -220,7 +218,7 @@ export function SpaceMembersClient({
         router.refresh();
         return;
       }
-      setRemoval(buildRemovalData(answer.value, person, reader));
+      setRemoval(buildRemovalData(answer.value, person));
       setDialog({ kind: "remove", id: person.id });
     } catch (error) {
       if (isRedirect(error)) return;
@@ -235,7 +233,10 @@ export function SpaceMembersClient({
     }
   }
 
-  async function openViewerDialog(person: RosterPerson) {
+  async function openViewerDialog(
+    person: RosterPerson,
+    member: { member: string; sponsor?: string },
+  ) {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     confirmKeyRef.current = undefined;
@@ -244,15 +245,12 @@ export function SpaceMembersClient({
     setReceipt(undefined);
     setRefusal(undefined);
     try {
-      const answer = await previewViewerRoleAction({
+      const answer = await changeMemberAction({
         namespace: namespace.slug,
         space: space.slug,
-        memberId: person.id,
-        agentIds: person.agents
-          .filter(
-            (agent) => !agent.left && agent.status !== "Waiting for an OK",
-          )
-          .map((agent) => agent.id),
+        ...member,
+        role: "viewer",
+        idempotencyKey: newIdempotencyKey(),
       });
       if (!answer.ok) {
         setRemoval({
@@ -273,7 +271,17 @@ export function SpaceMembersClient({
         setDialog({ kind: "viewer", id: person.id });
         return;
       }
-      setRemoval(buildViewerRemovalData(answer.value, person, rows));
+      if (answer.value.kind === "changed") {
+        clearConfirmationState();
+        setReceipt(
+          <>
+            <bdi>{person.name}</bdi> is now a Viewer.
+          </>,
+        );
+        router.refresh();
+        return;
+      }
+      setRemoval(buildRemovalData(answer.value, person));
       setDialog({ kind: "viewer", id: person.id });
     } catch (error) {
       if (isRedirect(error)) return;
@@ -375,8 +383,8 @@ export function SpaceMembersClient({
   ) {
     const subject = roleSubject(target.id);
     if (!subject || target.role === role || inFlightRef.current) return;
-    if (role === "Viewer") {
-      void openViewerDialog(subject.person);
+    if (role === "Viewer" && subject.member.sponsor === undefined) {
+      void openViewerDialog(subject.person, subject.member);
       return;
     }
     inFlightRef.current = true;
@@ -444,6 +452,11 @@ export function SpaceMembersClient({
           idempotencyKey,
         });
         if (answer.ok) {
+          if (answer.value.kind === "preview") {
+            confirmKeyRef.current = undefined;
+            setRemoval(buildRemovalData(answer.value, person));
+            return;
+          }
           clearConfirmationState();
           setRefusal(undefined);
           setReceipt(
