@@ -1,0 +1,231 @@
+use std::collections::{BTreeSet, HashMap};
+
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect};
+use uuid::Uuid;
+
+use super::DeclineReason;
+use super::knowledge::display_name_or_derived;
+use super::notification_reads::{READ_BATCH, TOMBSTONE_BATCH};
+use super::person_request_list::format_decline_reason;
+use crate::entity::{space_knowledge as entry, space_knowledge_proposal as proposal};
+
+/// What a proposal's notice is about, as its event names it.
+#[derive(Clone, Copy)]
+pub(super) enum ProposalSource {
+    Approved {
+        request: Uuid,
+        entry: Uuid,
+        decision: Uuid,
+    },
+    Declined {
+        request: Uuid,
+        decision: Uuid,
+    },
+    OutOfDate {
+        request: Option<Uuid>,
+        entry: Uuid,
+        proposal: Option<Uuid>,
+    },
+}
+
+struct Entry {
+    path: String,
+    removed: bool,
+    title: String,
+}
+
+/// What each proposal notice says, by event ID: its entry's title, under the entry's ID or the
+/// declining decision's, and under the request's ID why it was declined or the approved entry's path.
+/// A notice whose proposal, request or entry is erased or deleted says nothing of it.
+pub(super) async fn load_proposal_words(
+    connection: &impl ConnectionTrait,
+    sources: &[(Uuid, ProposalSource)],
+) -> Result<HashMap<Uuid, Vec<(Uuid, String)>>, DbErr> {
+    let proposals = load_proposals(connection, sources).await?;
+    let mut entry_ids = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    for (_, source) in sources {
+        ids.extend(source.request());
+        match *source {
+            ProposalSource::Approved { entry, .. } | ProposalSource::OutOfDate { entry, .. } => {
+                entry_ids.insert(entry);
+            }
+            ProposalSource::Declined { .. } => {}
+        }
+    }
+    for row in proposals.values().flatten() {
+        ids.insert(row.id);
+        entry_ids.insert(row.knowledge_id);
+        entry_ids.extend(row.decline_duplicate_of);
+    }
+    ids.extend(&entry_ids);
+    let gone = load_tombstoned(connection, &ids.into_iter().collect::<Vec<_>>()).await?;
+    entry_ids.retain(|id| !gone.contains(id));
+    let entries = load_entries(connection, &entry_ids.into_iter().collect::<Vec<_>>()).await?;
+    let words = sources.iter().filter_map(|(event, source)| {
+        let rows: Vec<_> = source.proposals(&proposals).collect();
+        // A request whose proposal is no longer stored says nothing either.
+        if source.request().is_some() && rows.is_empty() {
+            return None;
+        }
+        let mut ids = source
+            .request()
+            .into_iter()
+            .chain(rows.iter().map(|row| row.id));
+        if ids.any(|id| gone.contains(&id)) {
+            return None;
+        }
+        Some((*event, source.words(rows.first().copied(), &entries)?))
+    });
+    Ok(words.collect())
+}
+
+impl ProposalSource {
+    fn request(&self) -> Option<Uuid> {
+        match *self {
+            Self::Approved { request, .. } | Self::Declined { request, .. } => Some(request),
+            Self::OutOfDate { request, .. } => request,
+        }
+    }
+
+    /// The proposals the notice may be about: one, or each on the entry for an out-of-date event
+    /// recorded without its proposal's ID.
+    fn proposals(
+        self,
+        proposals: &HashMap<Uuid, Vec<proposal::Model>>,
+    ) -> impl Iterator<Item = &proposal::Model> {
+        let rows = self.request().and_then(|request| proposals.get(&request));
+        rows.into_iter().flatten().filter(move |row| match self {
+            Self::Approved { decision, .. } | Self::Declined { decision, .. } => {
+                row.decision_id == Some(decision)
+            }
+            Self::OutOfDate {
+                proposal: Some(id), ..
+            } => row.id == id,
+            Self::OutOfDate { entry, .. } => row.knowledge_id == entry,
+        })
+    }
+
+    fn words(
+        &self,
+        row: Option<&proposal::Model>,
+        entries: &HashMap<Uuid, Entry>,
+    ) -> Option<Vec<(Uuid, String)>> {
+        match *self {
+            Self::Approved { request, entry, .. } => {
+                let found = entries.get(&entry)?;
+                let mut words = vec![(entry, found.title.clone())];
+                words.extend((!found.removed).then(|| (request, found.path.clone())));
+                Some(words)
+            }
+            Self::OutOfDate { entry, .. } => {
+                Some(vec![(entry, entries.get(&entry)?.title.clone())])
+            }
+            Self::Declined { request, decision } => {
+                let row = row?;
+                let title = entries.get(&row.knowledge_id)?.title.clone();
+                let mut words = vec![(decision, title)];
+                words.extend(why(row, entries).map(|why| (request, why)));
+                Some(words)
+            }
+        }
+    }
+}
+
+fn why(row: &proposal::Model, entries: &HashMap<Uuid, Entry>) -> Option<String> {
+    let reason = row
+        .decline_reason
+        .as_deref()
+        .and_then(|code| DeclineReason::try_from(code).ok());
+    let duplicate = row
+        .decline_duplicate_of
+        .and_then(|id| entries.get(&id))
+        .filter(|entry| !entry.removed);
+    format_decline_reason(
+        reason,
+        duplicate.map(|entry| entry.path.as_str()),
+        row.reject_reason.as_deref(),
+    )
+}
+
+/// The proposals of the requests that the notices name, by request, found through its index.
+async fn load_proposals(
+    connection: &impl ConnectionTrait,
+    sources: &[(Uuid, ProposalSource)],
+) -> Result<HashMap<Uuid, Vec<proposal::Model>>, DbErr> {
+    let requests: BTreeSet<_> = sources
+        .iter()
+        .filter_map(|(_, source)| source.request())
+        .collect();
+    let mut proposals: HashMap<_, Vec<_>> = HashMap::new();
+    for batch in requests.into_iter().collect::<Vec<_>>().chunks(READ_BATCH) {
+        let rows = proposal::Entity::find()
+            .filter(proposal::Column::RequestId.is_in(batch.iter().copied()))
+            .all(connection)
+            .await?;
+        for row in rows {
+            proposals.entry(row.request_id).or_default().push(row);
+        }
+    }
+    Ok(proposals)
+}
+
+/// The records among these that an erasure or deletion covers; what was only removed keeps its name.
+async fn load_tombstoned(
+    connection: &impl ConnectionTrait,
+    ids: &[Uuid],
+) -> Result<BTreeSet<Uuid>, DbErr> {
+    let mut gone = BTreeSet::new();
+    for batch in ids.chunks(TOMBSTONE_BATCH) {
+        let scopes: Vec<_> = batch
+            .iter()
+            .map(|&id| Scope::builder().kind(ScopeKind::Record).id(id).build())
+            .collect();
+        let rows = covering_tombstones(connection, &scopes)
+            .await
+            .map_err(|error| DbErr::Custom(error.to_string()))?;
+        let gone_rows = rows
+            .into_iter()
+            .filter(|row| row.cause != ErasureCause::Removal);
+        gone.extend(gone_rows.map(|row| row.scope.id));
+    }
+    Ok(gone)
+}
+
+/// The entries' current titles, soft-removed ones too.
+async fn load_entries(
+    connection: &impl ConnectionTrait,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Entry>, DbErr> {
+    let mut entries = HashMap::new();
+    for batch in ids.chunks(READ_BATCH) {
+        let rows = entry::Entity::find()
+            .select_only()
+            .columns([
+                entry::Column::Id,
+                entry::Column::Path,
+                entry::Column::DisplayName,
+                entry::Column::DeletedAt,
+            ])
+            .filter(entry::Column::Id.is_in(batch.iter().copied()))
+            .into_tuple::<(Uuid, String, Option<String>, Option<DateTimeWithTimeZone>)>()
+            .all(connection)
+            .await?;
+        entries.extend(
+            rows.into_iter()
+                .map(|(id, path, display_name, deleted_at)| {
+                    let title = display_name_or_derived(&path, display_name.as_deref());
+                    let removed = deleted_at.is_some();
+                    let entry = Entry {
+                        path,
+                        removed,
+                        title,
+                    };
+                    (id, entry)
+                }),
+        );
+    }
+    Ok(entries)
+}

@@ -987,8 +987,25 @@ impl LibraryState {
         }
     }
 
+    /// Runs an in-transaction consumer write, appends its events, and leaves commit to the caller.
+    pub async fn run_consumer_write<T, E: From<anyhow::Error>>(
+        &self,
+        transaction: &DatabaseTransaction,
+        write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let outcome = self.run_write_in_transaction(transaction, write).await?;
+        if outcome.rate_limit_reservation.is_some() || !outcome.erasure_records.is_empty() {
+            return Err(anyhow::anyhow!(
+                "A consumer write cannot reserve rate limits or record erasures"
+            )
+            .into());
+        }
+        append_write_events(self, transaction, &outcome.records).await?;
+        Ok(outcome.value)
+    }
+
     /// The product owns commit/rollback and must roll back on error.
-    /// Call once per transaction; later operations target only tenants or spaces created here.
+    /// Call once per transaction; later operations target only tenants, spaces, or accounts handled here (or run via [`Self::run_consumer_write`]).
     pub async fn run_write_in_transaction<T, E: From<anyhow::Error>>(
         &self,
         transaction: &DatabaseTransaction,
@@ -1381,6 +1398,10 @@ impl LibraryState {
     pub fn events(&self) -> &EventLog {
         &self.events
     }
+
+    pub(crate) fn caller_policy(&self) -> &dyn CallerPolicy {
+        self.caller_policy.as_ref()
+    }
 }
 
 impl fmt::Debug for LibraryState {
@@ -1666,7 +1687,7 @@ enum JoinPass {
 }
 
 impl<'a> Write<'a> {
-    pub(crate) fn clock_time(&self) -> DateTime<Utc> {
+    pub fn clock_time(&self) -> DateTime<Utc> {
         self.state.read_time()
     }
 
@@ -2523,6 +2544,26 @@ impl<'a> Write<'a> {
         self.record_scoped(operation, WriteScope::Tenant(tenant.to_owned()), refs);
     }
 
+    /// Records that `stopped_at` changed to `stopped` for `account_id`.
+    pub fn record_account_stop(&mut self, account_id: Uuid, stopped: bool) -> InterfaceResult<()> {
+        self.begin_server_operation_as(WriteOperation::ChangeAccountStop)?;
+        self.record_scoped(
+            WriteOperation::ChangeAccountStop,
+            WriteScope::Account(account_id.to_string()),
+            vec![object_refs("account", account_id, None)],
+        );
+        if let Some(record) = self.records.last_mut() {
+            record.event_kind = Some(crate::ACCOUNT_STOP_CHANGED);
+            record
+                .metadata
+                .insert("before".into(), serde_json::json!({ "stopped": !stopped }));
+            record
+                .metadata
+                .insert("after".into(), serde_json::json!({ "stopped": stopped }));
+        }
+        Ok(())
+    }
+
     pub(crate) fn record_kind(
         &mut self,
         operation: WriteOperation,
@@ -2713,6 +2754,19 @@ impl<'a> Write<'a> {
         self.record_metadata(operation, tenant, refs, metadata);
         if let Some(record) = self.records.last_mut() {
             record.fact_names = fact_names;
+        }
+    }
+
+    /// Records the start at the export row's own `started_at`, by which its build finds it.
+    pub(crate) fn record_export_created(
+        &mut self,
+        tenant: &str,
+        started_at: DateTime<Utc>,
+        (refs, metadata): (Vec<Refs>, BTreeMap<String, serde_json::Value>),
+    ) {
+        self.record_metadata(WriteOperation::CreateExport, tenant, refs, metadata);
+        if let Some(record) = self.records.last_mut() {
+            record.occurred_at = Some(started_at);
         }
     }
 
@@ -3052,6 +3106,7 @@ pub enum WriteOperation {
     AskQuestion,
     BindAgentSession,
     CancelTask,
+    ChangeAccountStop,
     ChangeGoal,
     ChangeGoalGates,
     ChangeGoalHealth,

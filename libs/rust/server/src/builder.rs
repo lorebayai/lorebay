@@ -100,6 +100,7 @@ pub struct ServerBuilder {
     edition: String,
     jobs: Vec<Arc<dyn Job>>,
     initialize: Option<Initializer>,
+    library_hook: Option<LibraryHook>,
     mcp_tools: Vec<McpTool>,
     mcp_server_name: String,
     migrations: HostMigrations,
@@ -152,6 +153,7 @@ impl Server {
             edition: DEFAULT_EDITION.to_owned(),
             jobs: Vec::new(),
             initialize: None,
+            library_hook: None,
             mcp_tools: Vec::new(),
             mcp_server_name: DEFAULT_MCP_SERVER_NAME.to_owned(),
             migrations: HostMigrations::default(),
@@ -173,6 +175,15 @@ impl ServerBuilder {
     pub fn account_store(mut self, account_store: Arc<dyn AccountStore>) -> Self {
         self.custom_account_store = true;
         self.parts.insert(account_store);
+        self
+    }
+
+    /// Runs host setup once Core's library opens, before org bootstrap and users-file sync.
+    pub fn on_library(
+        mut self,
+        hook: impl FnOnce(&Arc<LibraryState>) -> Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.library_hook = Some(Box::new(hook));
         self
     }
 
@@ -718,6 +729,10 @@ impl ServerBuilder {
             .get::<Arc<dyn Entitlements>>()
             .context("missing Entitlements")?;
         let events = self.parts.get::<EventLog>().context("missing EventLog")?;
+        let core = self
+            .parts
+            .get::<lorebay_core::Settings>()
+            .context("missing core Settings")?;
         let erasure = ErasureRegistry::new(
             [
                 purge_functions(),
@@ -725,11 +740,11 @@ impl ServerBuilder {
                 space_purge_functions(),
                 comment_purge_functions(),
                 pin_purge_functions(),
-                home_purge_functions(),
+                home_purge_functions(core.purge_batch_rows),
                 space_layout_purge_functions(),
                 render_job_purge_functions(),
                 preview_grant_purge_functions(),
-                file_purge_functions(entitlements.clone(), events),
+                file_purge_functions(entitlements.clone(), events, &core),
                 record_deletion_purge_functions(entitlements),
                 lorebay_core::space_rows_purge_functions(),
                 lorebay_auth::tenant_purge_functions(),
@@ -1117,17 +1132,21 @@ impl ServerBuilder {
         }
         settings.decision_pages = decision_pages(self.serves_pages, &settings.released);
         let library = library_state(settings, database, &self.parts)?;
+        let shared_library = Arc::new(library.clone());
         if let Some(accounts) = self.parts.get::<Arc<DatabaseAccounts>>() {
-            let account_library = Arc::new(library.clone());
-            accounts.bind_library(&account_library)?;
-            self.parts.insert(account_library);
+            accounts.bind_library(&shared_library)?;
         }
+        if let Some(hook) = self.library_hook.take() {
+            hook(&shared_library)?;
+        }
+        self.parts.insert(shared_library);
         self.parts.insert(library);
         Ok(())
     }
 }
 
 type Initializer = Box<dyn FnOnce(&AppState) -> Result<()> + Send + Sync>;
+type LibraryHook = Box<dyn FnOnce(&Arc<LibraryState>) -> Result<()> + Send + Sync>;
 
 fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
     let web = serves_pages && released.contains(Surface("web"));

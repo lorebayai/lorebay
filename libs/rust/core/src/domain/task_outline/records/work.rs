@@ -8,7 +8,7 @@ use super::{
 };
 use crate::domain::agent_file_stores::{file_scopes, version_scopes};
 use crate::domain::agent_files::link_person_names;
-use crate::domain::agent_names::agent_names;
+use crate::domain::agent_names::agent_names_for_caller;
 use crate::domain::space_files::{FileVisibility, file_summary};
 use crate::domain::stored::{require_stored_id, wire_time};
 use crate::domain::task_results::build_result_versions;
@@ -115,7 +115,7 @@ impl OutlineRead<'_> {
         )
         .await?;
         let mut by_file = versions_by_file(&versions);
-        let agents = agent_names(tx, &[self.task.space_id]).await?;
+        let agents = agent_names_for_caller(tx, &[self.task.space_id], self.caller).await?;
         let people = link_person_names(tx, &self.caller.tenant_id, &files).await?;
         let turned_down = TurnedDown::load(tx, &files).await?;
         for file in files {

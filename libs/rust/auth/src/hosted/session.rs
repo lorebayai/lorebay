@@ -1,6 +1,7 @@
 use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use lorebay_core::WriteOperation;
 use lorebay_http::ApiTime;
+use lorebay_messages::{Message, message};
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set, TransactionTrait};
@@ -9,9 +10,8 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::AuthState;
 use crate::domain::account::account_scoped_record;
-use crate::domain::account_deletion::{refuse_deleted_account, refuse_deleted_identity};
+use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
 use crate::domain::primary_key;
 use crate::domain::recovery_proof::{RECOVERY_WINDOW, RecoveryProof, mint};
 use crate::domain::session::{DeviceSignIn, parse_client_agent, record_device, session_is_live};
@@ -27,6 +27,7 @@ use crate::oidc_verifier::OutsideToken;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::session::SessionRepository;
+use crate::{AuthState, messages};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -63,12 +64,22 @@ pub(crate) enum HostedSessionError {
     Inbound(#[from] InboundError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Send a time within an hour of the recovery link's sign-in.")]
+    #[error("{}", self.message().english())]
     RecoveryExpiry,
     #[error("This session ended.")]
     SessionEnded,
     #[error("Sign-in required.")]
     Unauthorized,
+}
+
+impl HostedSessionError {
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::Inbound(error) => error.message(),
+            Self::RecoveryExpiry => message!(messages, "auth-validation-failed-recovery-expiry"),
+            Self::Internal(_) | Self::SessionEnded | Self::Unauthorized => Message::default(),
+        }
+    }
 }
 
 impl From<DbErr> for HostedSessionError {
@@ -209,7 +220,7 @@ async fn find_recorded_session(
         .by_pair(issuer, subject)
         .await?;
     let recorded = if let Some(identity) = identity {
-        refuse_deleted_account(&transaction, identity.account_id)
+        refuse_inactive_account(&transaction, identity.account_id)
             .await
             .map_err(InboundError::from)?;
         recorded_session(&transaction, identity.account_id, session_key, now).await?
@@ -260,7 +271,7 @@ async fn prepare_hosted_session(
 ) -> Result<PreparedWrite<HostedSession>, HostedSessionError> {
     let accounts = AccountRepository::builder().connection(transaction).build();
     let account = accounts.lock_for_no_key_update(account_id).await?;
-    refuse_deleted_account(transaction, account_id)
+    refuse_inactive_account(transaction, account_id)
         .await
         .map_err(InboundError::from)?;
     let account = account.ok_or(HostedSessionError::SessionEnded)?;

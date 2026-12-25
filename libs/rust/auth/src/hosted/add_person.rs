@@ -2,7 +2,10 @@ use lorebay_core::{
     Caller, CallerError, OrgRole, Person, PersonDetails, PersonError, Tenant, TenantError,
     TenantKind, Write, WriteOperation, lock_tenant_for_person_change, person_by_id,
 };
-use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL};
+use lorebay_http::{
+    CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, NOT_FOUND_GENERIC, SERVER_INTERNAL,
+};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::is_id_shaped;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -12,31 +15,33 @@ use uuid::Uuid;
 use crate::SetupLinkJoined;
 use crate::domain::access::{AccessError, tenant_kind};
 use crate::domain::account::{OrgJoin, add_linked_person};
-use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use crate::domain::primary_key;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, account_person};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_person::AccountPersonRepository;
-use crate::{AuthState, begin_org_write};
+use crate::{AuthState, begin_org_write, messages};
 
 #[derive(Debug, Error)]
 pub enum AddOrgPersonError {
-    #[error("This account was deleted.")]
+    #[error("{}", self.message().english())]
     AccountDeleted,
-    #[error("This account already belongs to the org.")]
+    #[error("{}", self.message().english())]
+    AccountStopped,
+    #[error("{}", self.message().english())]
     AlreadyMember,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Org or account not found")]
+    #[error("{}", self.message().english())]
     NotFound,
     #[error(transparent)]
     Person(#[from] PersonError),
-    #[error("{name}'s org is only for {name}, so no one else can join it.")]
+    #[error("{}", self.message().english())]
     PersonalNamespace { name: String },
-    #[error("Only admins of {tenant_name} can add people.")]
+    #[error("{}", self.message().english())]
     RoleNotAllowed { tenant_name: String },
     #[error(transparent)]
     Tenant(#[from] TenantError),
@@ -55,9 +60,32 @@ pub struct OrgPersonJoin {
 }
 
 impl AddOrgPersonError {
+    /// The refusal's words; empty for failures answered as server errors.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::AccountDeleted => CallerError::AccountDeleted.message(),
+            Self::AccountStopped => CallerError::AccountStopped.message(),
+            Self::AlreadyMember => message!(messages, "person-already-member"),
+            Self::Caller(error) => error.message(),
+            Self::Internal(_) => Message::default(),
+            Self::NotFound => message!(messages, "auth-not-found-generic-org-or-account"),
+            Self::Person(error) => error.message(),
+            Self::PersonalNamespace { name } => {
+                TenantError::PersonalNamespace { name: name.clone() }.message()
+            }
+            Self::RoleNotAllowed { tenant_name } => message!(
+                messages,
+                "auth-access-role-not-allowed-add",
+                tenant_name = MessageValue::Text(tenant_name.clone())
+            ),
+            Self::Tenant(error) => error.message(),
+        }
+    }
+
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED.code,
+            Self::AccountStopped => CALLER_ACCOUNT_STOPPED.code,
             Self::AlreadyMember => "person.already_member",
             Self::Caller(error) => error.code(),
             Self::Internal(_) => SERVER_INTERNAL.code,
@@ -80,6 +108,7 @@ impl From<AccessError> for AddOrgPersonError {
     fn from(error: AccessError) -> Self {
         match error {
             AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
             error => Self::Internal(error.into()),
         }
     }
@@ -180,7 +209,7 @@ pub(crate) async fn authorize_org_add(
     if !actor_present {
         return Err(OrgAddAuthError::Add(AddOrgPersonError::NotFound));
     }
-    refuse_deleted_account(transaction, auth.actor_account_id)
+    refuse_inactive_account(transaction, auth.actor_account_id)
         .await
         .map_err(|error| OrgAddAuthError::Add(error.into()))?;
     let tenant_id = auth.tenant_id.to_string();

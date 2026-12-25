@@ -39,7 +39,7 @@ async fn waiting_change(fixture: &Fixture) -> anyhow::Result<(Caller, String)> {
     Ok((bob, key))
 }
 
-async fn change_summary(
+pub(super) async fn change_summary(
     fixture: &Fixture,
     caller: &Caller,
     key: &str,
@@ -210,7 +210,7 @@ async fn assert_approved_writer(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn summary_change(key: &str, summary: &str) -> anyhow::Result<PersonRequestContent> {
+pub(super) fn summary_change(key: &str, summary: &str) -> anyhow::Result<PersonRequestContent> {
     let target = KnowledgeTarget::new(None, Some(key.to_owned()))?;
     Ok(PersonRequestContent::Change {
         target: VersionedKnowledgeTarget::new(target, 1)?,

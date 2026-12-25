@@ -4569,7 +4569,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         states = ["Working", "Working · claim lapsed", "Waiting on a person", "Working", "Working"]
         once += [f"T-{n} (task_id: task-{n}) · Audit release notes {n} · Annual plans · {state} · Finished step {n}" for n, state in enumerate(states, 1)]
         address = "https://lorebay.example.com/team/annual-plans/requests"
-        once += [f"- Annual plans · answer · asked by Harbor for Ana{' · blocking' if n % 2 else ''} · {address}/R-{n} · R-{n}" for n in range(1, 10)]
+        once += [f"- Annual plans · answer · asked by Harbor{' · blocking' if n % 2 else ''} · {address}/R-{n} · R-{n}" for n in range(1, 10)]
         for selected, agent_part in agent_parts.items():
             body = _large_session_start_payload(selected=selected)
             with _fake_server_ctx(lambda _q, _a, _n, b=body: (200, b)) as server, tempfile.TemporaryDirectory() as tmp:
@@ -4616,7 +4616,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         self.assertEqual([line for line in lines if line.startswith(("Personal context for", '"Always approve'))], [])
         self.assertEqual([line for line in lines if line.startswith("Follow this Rule")], [body["rules"][0]["ending"]])
         self.assertIn(f"- {cleaned} disconnected Harbor from Ops.", lines)
-        self.assertIn(f"- {cleaned} · answer · asked by {cleaned} for {cleaned} · https://lorebay.example.com/r/R-1 · R-1", lines)
+        self.assertIn(f"- {cleaned} · answer · asked by {cleaned} · https://lorebay.example.com/r/R-1 · R-1", lines)
         self.assertIn(f"- {cleaned} (#K-1) — {cleaned}", lines)
         for other in normal:
             self.assertIn(other, ctx)

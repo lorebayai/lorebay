@@ -2,7 +2,7 @@
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ChevronRight, Target } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { expect, within } from "storybook/test";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
@@ -70,9 +70,9 @@ function GoalsContext() {
 type SetupSceneOptions = {
   phone?: boolean;
   bringYourOwn?: boolean;
+  connected?: boolean;
   showSetupCardLine?: boolean;
   long?: boolean;
-  hidden?: boolean;
   failConnect?: boolean;
   joinAfterCopy?: boolean;
 };
@@ -81,17 +81,18 @@ function SetupScene({
   initialStep,
   phone = false,
   bringYourOwn = false,
+  connected: initiallyConnected = false,
   showSetupCardLine = false,
   long = false,
-  hidden = false,
   failConnect = false,
   joinAfterCopy = true,
 }: SetupSceneOptions & { initialStep: SetupCardProps["step"] }) {
   const [step, setStep] = useState(initialStep);
+  const [connected, setConnected] = useState(initiallyConnected);
+  const [hidden, setHidden] = useState(false);
+  const [joined, setJoined] = useState(false);
   const [destination, setDestination] = useState("");
   const [completePending, setCompletePending] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const phoneContext = useRef<HTMLParagraphElement>(null);
   const data = long ? worst : sample;
   const title = phone ? "My agents" : "Home";
 
@@ -102,7 +103,7 @@ function SetupScene({
     ).matches;
     const timer = window.setTimeout(
       () => {
-        setStep("complete");
+        setJoined(true);
       },
       reduced ? 0 : 1800,
     );
@@ -135,44 +136,46 @@ function SetupScene({
         </header>
       )}
       <div className={styles.body}>
-        {!phone && (
-          <h1 ref={heading} tabIndex={-1}>
-            {title}
-          </h1>
+        {!phone && <h1>{title}</h1>}
+        {!hidden && !joined && (
+          <SetupCard
+            data={data}
+            step={step}
+            size={phone ? "S" : "L"}
+            connected={connected}
+            joinPrompt={exampleAgentJoinPrompt(
+              { name: data.space, slug: researchSlug },
+              world.org,
+              exampleJoinCodes.research,
+            )}
+            connectHref="#connect-tool"
+            goalHref="#new-goal"
+            setupCardLine={
+              showSetupCardLine && <SlotPlaceholder name="setupCardLine" />
+            }
+            defaultBringYourOwnOpen={bringYourOwn}
+            onHide={() => {
+              setHidden(true);
+            }}
+            onConnect={async () => {
+              const reduced = window.matchMedia(
+                "(prefers-reduced-motion: reduce)",
+              ).matches;
+              await new Promise<void>((resolve) =>
+                window.setTimeout(resolve, reduced ? 0 : 700),
+              );
+              if (failConnect) throw new Error("Connection unavailable");
+              if (step === "connect") setStep("join");
+              else setConnected(true);
+            }}
+            onJoinPromptCopied={() => {
+              if (joinAfterCopy) setCompletePending(true);
+            }}
+          />
         )}
-        <SetupCard
-          data={data}
-          step={step}
-          joinPrompt={exampleAgentJoinPrompt(
-            { name: data.space, slug: researchSlug },
-            world.org,
-            exampleJoinCodes.research,
-          )}
-          connectHref="#connect-tool"
-          goalHref="#new-goal"
-          setupCardLine={
-            showSetupCardLine && <SlotPlaceholder name="setupCardLine" />
-          }
-          defaultBringYourOwnOpen={bringYourOwn}
-          defaultHidden={hidden}
-          focusAfterExit={phone ? phoneContext : heading}
-          onConnect={async () => {
-            const reduced = window.matchMedia(
-              "(prefers-reduced-motion: reduce)",
-            ).matches;
-            await new Promise<void>((resolve) =>
-              window.setTimeout(resolve, reduced ? 0 : 700),
-            );
-            if (failConnect) throw new Error("Connection unavailable");
-            setStep("join");
-          }}
-          onJoinPromptCopied={() => {
-            if (joinAfterCopy) setCompletePending(true);
-          }}
-        />
         {phone ? (
-          <p ref={phoneContext} tabIndex={-1} className={styles.empty}>
-            {step === "complete"
+          <p className={styles.empty}>
+            {joined
               ? `${data.agent} joined ${data.space}.`
               : "No agents yet. Yours show up here once they join."}
           </p>
@@ -217,10 +220,25 @@ function setupStory(
 }
 
 export const ZeroOfTwo = setupStory("connect");
+export const ZeroOfTwoOnPhone: Story = {
+  ...setupStory("connect", { phone: true }),
+  globals: { viewport: { value: "phone" } },
+};
 export const OneOfTwo = setupStory("join");
 export const NoRequiredStep = setupStory("optional");
+export const NoRequiredStepToolConnected = setupStory("optional", {
+  connected: true,
+});
+export const NoRequiredStepOnPhone: Story = {
+  ...setupStory("optional", { phone: true }),
+  globals: { viewport: { value: "phone" } },
+};
 export const BringYourOwnAgentOpened = setupStory("optional", {
   bringYourOwn: true,
+});
+export const BringYourOwnAgentToolConnected = setupStory("optional", {
+  bringYourOwn: true,
+  connected: true,
 });
 export const WithSetupCardLine = setupStory("optional", {
   showSetupCardLine: true,
@@ -228,12 +246,10 @@ export const WithSetupCardLine = setupStory("optional", {
 function PromptReplacementScene() {
   const [alternate, setAlternate] = useState(false);
   const [completedCopies, setCompletedCopies] = useState(0);
-  const replace = useRef<HTMLButtonElement>(null);
   return (
     <main className={styles.scene}>
       <div className={styles.body}>
         <Button
-          ref={replace}
           onClick={() => {
             setAlternate(!alternate);
           }}
@@ -244,7 +260,6 @@ function PromptReplacementScene() {
         <SetupCard
           data={sample}
           step="join"
-          focusAfterExit={replace}
           connectHref="#connect-tool"
           goalHref="#new-goal"
           joinPrompt={exampleAgentJoinPrompt(
@@ -332,8 +347,6 @@ export const OnPhone: Story = {
   ...setupStory("join", { phone: true }),
   globals: { viewport: { value: "phone" } },
 };
-export const Hidden = setupStory("join", { hidden: true });
-export const Complete = setupStory("complete");
 export const ConnectionUnavailable = setupStory("connect", {
   failConnect: true,
 });

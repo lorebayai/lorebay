@@ -119,7 +119,7 @@ pub async fn not_me_knowledge(
     if !input.confirm {
         return Err(PersonRequestError::ConfirmRequired {
             noun: "approval",
-            preview: vec![take_back_preview(write, &context).await?],
+            preview: vec![take_back_preview(write, caller, &context).await?],
         });
     }
     let words = relay_words(
@@ -293,8 +293,29 @@ async fn restore_path_available(
         .all(|other| other.id == locked.entry.id))
 }
 
+async fn preview_asker(
+    write: &Write<'_>,
+    caller: &Caller,
+    locked: &LockedProposalChild,
+) -> Result<String, PersonRequestError> {
+    if locked.parent.reverses_decision.is_some() {
+        return Ok("Lorebay".to_owned());
+    }
+    if let Some(id) = locked.parent.requester_agent_id {
+        let agents = super::agent_names::agent_names_for_caller(
+            write.transaction(),
+            &[locked.entry.space_id],
+            caller,
+        )
+        .await?;
+        return Ok(super::agent_names::agent_name(&agents, id)?);
+    }
+    person_name(write, locked.parent.tenant_id, locked.parent.requested_by).await
+}
+
 async fn take_back_preview(
     write: &Write<'_>,
+    caller: &Caller,
     context: &TakeBackContext,
 ) -> Result<String, PersonRequestError> {
     let TakeBackContext {
@@ -309,15 +330,7 @@ async fn take_back_preview(
         .entry
         .latest_version
         .ok_or(PersonRequestError::NotFound)?;
-    let asker = if locked.parent.reverses_decision.is_some() {
-        "Lorebay".to_owned()
-    } else if let Some(id) = locked.parent.requester_agent_id {
-        let agents =
-            super::agent_names::agent_names(write.transaction(), &[locked.entry.space_id]).await?;
-        super::agent_names::agent_name(&agents, id)?
-    } else {
-        person_name(write, locked.parent.tenant_id, locked.parent.requested_by).await?
-    };
+    let asker = preview_asker(write, caller, locked).await?;
     let mut preview = match path {
         TakeBackPath::InForce if context.removes_entry() => {
             format!("Removes {name} and reopens {asker}'s change")

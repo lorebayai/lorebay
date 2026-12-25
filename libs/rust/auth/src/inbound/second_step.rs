@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{AccountInbound, EndedSessions, InboundError};
 use crate::domain::account::account_scoped_record;
-use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::account_deletion::refuse_inactive_account;
 use crate::domain::session::session_idle_cutoff;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::session;
@@ -93,7 +93,7 @@ impl AccountInbound {
             .lock_for_no_key_update(account_id)
             .await?
             .ok_or(InboundError::NotFound)?;
-        refuse_deleted_account(transaction, account_id).await?;
+        refuse_inactive_account(transaction, account_id).await?;
         let sessions = SessionRepository::builder().connection(transaction).build();
         let open = sessions.lock_open_for_account(account_id).await?;
 

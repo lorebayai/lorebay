@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use super::spaces::{check_offers, offers, stored_offers};
 use super::{NewSetupLink, SETUP_LINK_MAX_LIFETIME, SetupLinkError, SetupLinkGiven};
-use crate::domain::access::tenant_kind;
-use crate::domain::account_deletion::account_is_live_in;
+use crate::domain::access::{AccessError, tenant_kind};
+use crate::domain::account_deletion::refuse_deleted_account;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::setup_link::{ActiveModel, Model};
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
@@ -197,7 +197,11 @@ async fn bound_account_is_live(
     row: &Model,
 ) -> anyhow::Result<bool> {
     match row.signed_up_account_id {
-        Some(account_id) => account_is_live_in(transaction, account_id).await,
+        Some(account_id) => match refuse_deleted_account(transaction, account_id).await {
+            Ok(()) => Ok(true),
+            Err(AccessError::AccountDeleted) => Ok(false),
+            Err(error) => Err(error.into()),
+        },
         None => Ok(true),
     }
 }

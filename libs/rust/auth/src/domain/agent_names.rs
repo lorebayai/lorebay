@@ -28,24 +28,11 @@ pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
     if key.is_empty() {
         return Ok(None);
     }
-    let reserved: HashSet<String> = active_person_names(connection, &tenant.to_string())
-        .await?
-        .into_iter()
-        .flat_map(|(name, username)| [compare_key(&name), compare_key(&username)])
-        .chain([PRODUCT_KEY.to_owned()])
-        .filter(|key| !key.is_empty())
-        .collect();
+    let reserved = reserved_keys(connection, tenant).await?;
     if !reserved.contains(&key) {
         return Ok(None);
     }
-    let taken = AgentRepository::builder()
-        .connection(connection)
-        .build()
-        .in_sponsor(tenant, sponsor)
-        .await?
-        .into_iter()
-        .map(|agent| agent.name_key)
-        .collect();
+    let taken = sponsor_name_keys(connection, tenant, sponsor).await?;
     let choose = match free_tool_name(vendor_name, &reserved, &taken) {
         Some(tool) => format!("Choose another name, such as \"{tool}\"."),
         None => "Choose a name that says what this agent is for.".to_owned(),
@@ -53,6 +40,65 @@ pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
     Ok(Some(format!(
         "An agent can't be named Lorebay or after a person. {choose}"
     )))
+}
+
+/// Picks the sign-in's tool name when valid, unreserved, and not held by another tool,
+/// else `fallback`. Returns `Err` with the names that collided with another tool.
+pub(crate) async fn choose_default_agent_name<C: ConnectionTrait>(
+    connection: &C,
+    (tenant, vendor_name, fallback): (Uuid, &str, &str),
+    other_vendor_keys: &HashSet<String>,
+) -> Result<Result<String, Vec<String>>, DbErr> {
+    let reserved = reserved_keys(connection, tenant).await?;
+    let mut seen = HashSet::new();
+    let mut collided = Vec::new();
+    for candidate in [vendor_name.trim(), fallback.trim()] {
+        let key = candidate.to_lowercase();
+        if !seen.insert(key.clone()) || !usable_default_name(candidate, &reserved) {
+            continue;
+        }
+        if other_vendor_keys.contains(&key) {
+            collided.push(candidate.to_owned());
+            continue;
+        }
+        return Ok(Ok(candidate.to_owned()));
+    }
+    Ok(Err(collided))
+}
+
+async fn reserved_keys<C: ConnectionTrait>(
+    connection: &C,
+    tenant: Uuid,
+) -> Result<HashSet<String>, DbErr> {
+    Ok(active_person_names(connection, &tenant.to_string())
+        .await?
+        .into_iter()
+        .flat_map(|(name, username)| [compare_key(&name), compare_key(&username)])
+        .chain([PRODUCT_KEY.to_owned()])
+        .filter(|key| !key.is_empty())
+        .collect())
+}
+
+async fn sponsor_name_keys<C: ConnectionTrait>(
+    connection: &C,
+    tenant: Uuid,
+    sponsor: Uuid,
+) -> Result<HashSet<String>, DbErr> {
+    Ok(AgentRepository::builder()
+        .connection(connection)
+        .build()
+        .in_sponsor(tenant, sponsor)
+        .await?
+        .into_iter()
+        .map(|agent| agent.name_key)
+        .collect())
+}
+
+fn usable_default_name(name: &str, reserved: &HashSet<String>) -> bool {
+    validate_agent_name(name).is_ok()
+        && refused_name_text(name).is_none()
+        && !name.contains('"')
+        && !reserved.contains(&compare_key(name))
 }
 
 /// Why nobody's agent can take `name`, decided without reading anyone's name.
@@ -122,10 +168,6 @@ fn free_tool_name<'a>(
     taken: &HashSet<String>,
 ) -> Option<&'a str> {
     let tool = vendor_name.trim();
-    let free = validate_agent_name(tool).is_ok()
-        && refused_name_text(tool).is_none()
-        && !tool.contains('"')
-        && !reserved.contains(&compare_key(tool))
-        && !taken.contains(&tool.to_lowercase());
+    let free = usable_default_name(tool, reserved) && !taken.contains(&tool.to_lowercase());
     free.then_some(tool)
 }

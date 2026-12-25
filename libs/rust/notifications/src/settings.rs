@@ -22,6 +22,7 @@ use lorebay_http::{
     malformed, missing_content_type, payload_too_large, server_internal, server_timeout,
     unsupported_media_type, validation_failed,
 };
+use lorebay_messages::{Message, message};
 use lorebay_problem::{ErrorCode, InvalidField, Problem};
 use sea_orm::{ActiveEnum, DatabaseTransaction, DbErr};
 use serde::de::DeserializeOwned;
@@ -39,7 +40,7 @@ use crate::repository::digest_setting::DigestSettingRows;
 use crate::unsubscribe::{UnsubscribeAccountStatus, UnsubscribeError, unsubscribe};
 use crate::{
     Category, Channel, Choice, DEFAULT_DIGEST_HOUR, DigestFrequency, DigestSetting, EmailClass,
-    EmailRule, NotificationClass, NotificationsState, QuietDays, always_sent,
+    EmailRule, NotificationClass, NotificationsState, QuietDays, always_sent, messages,
     notification_preferences,
 };
 
@@ -120,20 +121,35 @@ pub(crate) struct DigestChange {
 
 #[derive(Debug, Error)]
 pub(crate) enum SettingsError {
-    #[error("This account was deleted.")]
+    #[error("{}", self.message().english())]
     AccountDeleted,
+    #[error("{}", self.message().english())]
+    AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
-    #[error(
-        "This unsubscribe link doesn't work. Change your email in Settings \u{203a} Notifications."
-    )]
+    #[error("{}", self.message().english())]
     InvalidUnsubscribeToken,
     #[error("account not found")]
     NotFound,
     #[error(transparent)]
     Unavailable(#[from] anyhow::Error),
+}
+
+impl SettingsError {
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::AccountDeleted => CallerError::AccountDeleted.message(),
+            Self::AccountStopped => CallerError::AccountStopped.message(),
+            Self::Caller(error) => error.message(),
+            Self::Idempotency(error) => error.message(),
+            Self::InvalidUnsubscribeToken => {
+                message!(messages, "notifications-unsubscribe-token-invalid")
+            }
+            Self::NotFound | Self::Unavailable(_) => Message::default(),
+        }
+    }
 }
 
 impl SettingsChange {
@@ -175,6 +191,7 @@ pub(crate) async fn read_settings(
     let time_zone = match read_notification_account_in(&tx, account_id).await? {
         LiveAccountStatus::Active { time_zone } => time_zone,
         LiveAccountStatus::Deleting => return Err(SettingsError::AccountDeleted),
+        LiveAccountStatus::Stopped => return Err(SettingsError::AccountStopped),
         LiveAccountStatus::Gone => return Err(SettingsError::NotFound),
     };
     let prefs = notification_preferences(&tx, account_id).await?;
@@ -268,7 +285,9 @@ pub(crate) async fn unsubscribe_with_token(
         &categories,
         async |tx, account_id| {
             Ok(match lock_notification_account_in(tx, account_id).await? {
-                LiveAccountStatus::Active { .. } => UnsubscribeAccountStatus::Active,
+                LiveAccountStatus::Active { .. } | LiveAccountStatus::Stopped => {
+                    UnsubscribeAccountStatus::Active
+                }
                 LiveAccountStatus::Deleting => UnsubscribeAccountStatus::Deleting,
                 LiveAccountStatus::Gone => UnsubscribeAccountStatus::Gone,
             })
@@ -318,24 +337,24 @@ pub(crate) fn parse_signed_change(
                 return Err(field_problem(
                     field,
                     "read_only",
-                    "Your server decides which emails are always sent.",
+                    message!(messages, "notifications-validation-failed-always-sent"),
                 ));
             }
             "waiting_on_you" => {
-                change.waiting_on_you = Some(parse_enum(value, field, "Choose on or off.")?);
+                change.waiting_on_you = Some(parse_enum(value, field, on_or_off_message())?);
             }
             "digest" => {
                 let obj = value.as_object().ok_or_else(|| {
-                    field_problem("digest", "invalid", "Send an object of digest settings.")
+                    field_problem(
+                        "digest",
+                        "invalid",
+                        message!(messages, "notifications-validation-failed-digest-object"),
+                    )
                 })?;
                 change.digest = Some(parse_digest_change(obj)?);
             }
             _ => {
-                return Err(field_problem(
-                    field,
-                    "unknown",
-                    "Unknown notification setting.",
-                ));
+                return Err(field_problem(field, "unknown", unknown_setting_message()));
             }
         }
     }
@@ -344,11 +363,7 @@ pub(crate) fn parse_signed_change(
 
 pub(crate) fn parse_unsubscribe_body(body: &Map<String, Value>) -> Result<String, AuthProblem> {
     if let Some(unknown) = body.keys().find(|k| k.as_str() != "unsubscribe_token") {
-        return Err(field_problem(
-            unknown,
-            "unknown",
-            "Unknown notification setting.",
-        ));
+        return Err(field_problem(unknown, "unknown", unknown_setting_message()));
     }
     match body.get("unsubscribe_token") {
         Some(Value::String(token)) if !token.is_empty() => Ok(UnsubscribeTokenRequest {
@@ -358,12 +373,18 @@ pub(crate) fn parse_unsubscribe_body(body: &Map<String, Value>) -> Result<String
         Some(Value::String(_)) | None => Err(field_problem(
             "unsubscribe_token",
             "required",
-            "Send the unsubscribe token.",
+            message!(
+                messages,
+                "notifications-validation-failed-unsubscribe-token-required"
+            ),
         )),
         Some(_) => Err(field_problem(
             "unsubscribe_token",
             "invalid",
-            "Send the unsubscribe token as text.",
+            message!(
+                messages,
+                "notifications-validation-failed-unsubscribe-token-text"
+            ),
         )),
     }
 }
@@ -371,16 +392,17 @@ pub(crate) fn parse_unsubscribe_body(body: &Map<String, Value>) -> Result<String
 pub(crate) fn settings_problem(error: SettingsError) -> AuthProblem {
     match error {
         SettingsError::AccountDeleted => CallerError::AccountDeleted.into(),
+        SettingsError::AccountStopped => CallerError::AccountStopped.into(),
         SettingsError::Caller(error) => error.into(),
         SettingsError::Idempotency(error) => error.into(),
         SettingsError::InvalidUnsubscribeToken => Problem::builder()
             .code(NOTIFICATIONS_UNSUBSCRIBE_TOKEN_INVALID)
-            .detail(error.to_string())
+            .detail(error.message())
             .build()
             .into(),
         SettingsError::NotFound => Problem::builder()
             .code(NOT_FOUND_GENERIC)
-            .detail("It doesn't exist or you don't have access.")
+            .detail(not_found_generic_message())
             .build()
             .into(),
         SettingsError::Unavailable(error) => internal(error.as_ref(), "notification settings"),
@@ -439,6 +461,7 @@ async fn write_settings_change(
     let time_zone = match lock_notification_account_in(tx, account_id).await? {
         LiveAccountStatus::Active { time_zone } => time_zone,
         LiveAccountStatus::Deleting => return Err(SettingsError::AccountDeleted),
+        LiveAccountStatus::Stopped => return Err(SettingsError::AccountStopped),
         LiveAccountStatus::Gone => return Err(SettingsError::NotFound),
     };
     state
@@ -565,13 +588,13 @@ fn parse_digest_change(object: &Map<String, Value>) -> Result<DigestChange, Auth
                 digest.frequency = Some(parse_enum(
                     value,
                     "digest.frequency",
-                    "Choose daily, weekly, or off.",
+                    message!(messages, "notifications-validation-failed-digest-frequency"),
                 )?)
             }
             "hour" => digest.hour = Some(parse_hour(value)?),
             "skip_quiet_days" => {
                 digest.quiet_days = Some(
-                    match parse_enum(value, "digest.skip_quiet_days", "Choose on or off.")? {
+                    match parse_enum(value, "digest.skip_quiet_days", on_or_off_message())? {
                         Choice::On => QuietDays::Skip,
                         Choice::Off => QuietDays::Send,
                     },
@@ -581,14 +604,17 @@ fn parse_digest_change(object: &Map<String, Value>) -> Result<DigestChange, Auth
                 return Err(field_problem(
                     "digest.time_zone",
                     "read_only",
-                    "Change your time zone in Profile settings.",
+                    message!(messages, "notifications-validation-failed-digest-time-zone"),
                 ));
             }
             _ => {
                 return Err(field_problem(
                     format!("digest.{field}"),
                     "unknown",
-                    "Unknown digest setting.",
+                    message!(
+                        messages,
+                        "notifications-validation-failed-unknown-digest-setting"
+                    ),
                 ));
             }
         }
@@ -621,7 +647,7 @@ fn supported_categories(state: &NotificationsState) -> Vec<Category> {
 fn parse_enum<T: DeserializeOwned>(
     value: &Value,
     field: &str,
-    detail: &'static str,
+    detail: impl Into<Message>,
 ) -> Result<T, AuthProblem> {
     value
         .is_string()
@@ -635,7 +661,7 @@ fn parse_hour(value: &Value) -> Result<u8, AuthProblem> {
         field_problem(
             "digest.hour",
             "invalid",
-            "Pick a whole hour, such as 08:00.",
+            message!(messages, "notifications-validation-failed-digest-hour"),
         )
     };
     let [a, b, b':', b'0', b'0'] = value.as_str().ok_or_else(invalid)?.as_bytes() else {
@@ -647,10 +673,22 @@ fn parse_hour(value: &Value) -> Result<u8, AuthProblem> {
         .ok_or_else(invalid)
 }
 
+pub(crate) fn not_found_generic_message() -> Message {
+    message!(messages, "notifications-not-found-generic")
+}
+
+fn on_or_off_message() -> Message {
+    message!(messages, "notifications-validation-failed-on-or-off")
+}
+
+fn unknown_setting_message() -> Message {
+    message!(messages, "notifications-validation-failed-unknown-setting")
+}
+
 pub(crate) fn field_problem(
     field: impl Into<String>,
     code: &'static str,
-    detail: &'static str,
+    detail: impl Into<Message>,
 ) -> AuthProblem {
     validation_failed(vec![
         InvalidField::builder()

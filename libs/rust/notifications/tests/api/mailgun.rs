@@ -318,6 +318,27 @@ async fn mailgun_retries_after_delay() -> Result<()> {
 }
 
 #[tokio::test]
+async fn mailgun_retries_after_delay_over_sending_limit() -> Result<()> {
+    let server = MockServer::start().await;
+    let notifier = configured_notifier(&server)?;
+    let email = email_from(&notifier, EmailClass::Security, None)?;
+    mount_security(
+        &server,
+        ResponseTemplate::new(420).insert_header("Retry-After", "120"),
+    )
+    .await;
+    assert_eq!(
+        notifier.deliver(&email).await,
+        Delivery::Retry {
+            wait: Some(Duration::from_secs(120)),
+            status: Some(420)
+        },
+        "a sending limit delays the email instead of losing it"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn mailgun_retries_after_http_date() -> Result<()> {
     let server = MockServer::start().await;
     let notifier = configured_notifier(&server)?;

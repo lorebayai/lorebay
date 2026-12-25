@@ -4,6 +4,7 @@ use lorebay_core::{AccountCall, ActorChannel, CallerError, WriteOperation};
 use lorebay_http::{
     Claim, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write, find_outcome,
 };
+use lorebay_messages::{Message, message};
 use lorebay_types::{Secret, unix_millis};
 use sea_orm::ActiveValue::{Set, Unchanged};
 use sea_orm::{DatabaseTransaction, DbErr};
@@ -22,7 +23,6 @@ use super::recovery_proof::holds_proof;
 use super::session::SessionError;
 use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write};
-use crate::AuthState;
 use crate::account_store::{AccountChangeError, EndedCounts, FlowMode, PasswordChangeReason};
 use crate::database_accounts::{PasswordError, PasswordSet, PreparedPassword};
 use crate::database_accounts::{prepare_password, set_password_in};
@@ -30,6 +30,7 @@ use crate::entity::{account, session};
 use crate::inbound::sessions::SessionEndInput;
 use crate::inbound::{AccountInbound, SessionsEnd};
 use crate::repository::session::SessionRepository;
+use crate::{AuthState, messages};
 
 /// A new password set on the authority of a recovery proof.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -48,6 +49,8 @@ pub(crate) struct PasswordRecovery {
 pub(crate) enum PasswordChangeError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", self.message().english())]
+    AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -58,8 +61,21 @@ pub(crate) enum PasswordChangeError {
     Store(AccountChangeError),
     #[error(transparent)]
     Unavailable(#[from] anyhow::Error),
-    #[error("This recovery ended. Ask for a new link.")]
+    #[error("{}", self.message().english())]
     Unproven,
+}
+
+impl PasswordChangeError {
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::AccountStopped => CallerError::AccountStopped.message(),
+            Self::Caller(error) => error.message(),
+            Self::Idempotency(error) => error.message(),
+            Self::Store(error) => error.message(),
+            Self::Unproven => message!(messages, "auth-session-fresh-sign-in-required-recovery"),
+            Self::AccountDeleted | Self::NotFound | Self::Unavailable(_) => Message::default(),
+        }
+    }
 }
 
 impl From<DbErr> for PasswordChangeError {
@@ -72,6 +88,7 @@ impl From<ProfileError> for PasswordChangeError {
     fn from(error: ProfileError) -> Self {
         match error {
             ProfileError::AccountDeleted => Self::AccountDeleted,
+            ProfileError::AccountStopped => Self::AccountStopped,
             ProfileError::Caller(error) => Self::Caller(error),
             ProfileError::Idempotency(error) => Self::Idempotency(error),
             ProfileError::NotFound => Self::NotFound,
@@ -459,7 +476,7 @@ fn password_refusal(error: PasswordError) -> PasswordChangeError {
     match error {
         PasswordError::TooLong | PasswordError::TooShort => {
             PasswordChangeError::Store(AccountChangeError::PasswordRule {
-                sentence: error.to_string().into(),
+                sentence: error.message(),
             })
         }
         PasswordError::Database(error) => error.into(),
@@ -470,6 +487,7 @@ fn password_refusal(error: PasswordError) -> PasswordChangeError {
 fn session_refusal(error: SessionError) -> PasswordChangeError {
     match error {
         SessionError::AccountDeleted => PasswordChangeError::AccountDeleted,
+        SessionError::AccountStopped => PasswordChangeError::AccountStopped,
         SessionError::NotFound => PasswordChangeError::NotFound,
         error => PasswordChangeError::Unavailable(error.into()),
     }

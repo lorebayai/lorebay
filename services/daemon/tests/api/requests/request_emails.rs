@@ -70,6 +70,8 @@ async fn request_email_goes_to_the_new_waiter_after_reassignment() -> Result<()>
     .await?;
     let link = format!("{WEB_BASE}/team/{slug}/requests/{request_key}");
     assert!(mail_contains(&passed, &link));
+    let why = "It was waiting on bob, who is no longer in Annual plans.";
+    assert!(mail_contains(&passed, why));
     wait_for_deliveries(&server, bob_account, |rows| {
         rows.iter()
             .any(|row| row.purpose == "request" && row.state == DeliveryState::Skipped)
@@ -426,6 +428,38 @@ async fn question_waiting_email_shows_chat_footer_when_readers_agent_can_relay()
                 && text.contains("Answer on the page") == has_chat,
             "{address}: only a reader with a chat is told where to answer"
         );
+    }
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn question_email_qualifies_asker_for_other_readers() -> Result<()> {
+    let (issuer, stub, stub_url) = email_env().await?;
+    let server = blocked_server(&issuer).await;
+    let (_, sam) = person_with_email(&server, "alice", "alice@example.com").await?;
+    person_with_email(&server, "bob", "bob@example.com").await?;
+    let space = create_space_as(&server, &sam, "Annual plans").await?;
+    let slug = space["slug"].as_str().context("space slug")?.to_owned();
+    add_member(&server, &sam, &slug, "bob", "contributor").await?;
+    let juno = authorized_agent(&server, &sam, "Juno").await;
+    let space_id = space["id"].as_str().context("space id")?;
+    for username in ["alice", "bob"] {
+        let to = person_id(&server, &sam, username).await?;
+        let arguments = json!({"question":format!("Question for {username}?"),"options":[]});
+        ask_question(&server, &juno, space_id, &to, arguments).await?;
+    }
+    let server = restart_delivering(server, &issuer, &stub_url).await?;
+    for (address, asker) in [
+        ("alice@example.com", "Juno"),
+        ("bob@example.com", "alice's Juno"),
+    ] {
+        wait_for_mail(&stub, 0, ACT_DOMAIN, address, |mail| {
+            mail.subject
+                .as_deref()
+                .is_some_and(|subject| subject.starts_with(&format!("{asker} asks you:")))
+        })
+        .await?;
     }
     server.stop().await;
     Ok(())

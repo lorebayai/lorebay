@@ -10,7 +10,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::agent_names::agent_names;
+use super::agent_names::agent_names_for_caller;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
 use super::knowledge_diff::{
@@ -356,7 +356,7 @@ pub async fn list_knowledge_proposals(
                     paginate_groups(&summary, filters.by, after.as_ref(), (&binding, &options));
                 let items = hydrate_groups(
                     (handle.transaction(), state),
-                    (&caller.tenant_id, access.space.id, access.role, now),
+                    (caller, access.space.id, access.role, now),
                     page_groups,
                 )
                 .await?;
@@ -808,13 +808,13 @@ fn group_by_folder(summary: &ClassifiedSummary) -> Vec<PendingGroup> {
 
 async fn hydrate_groups(
     (transaction, state): (&DatabaseTransaction, &LibraryState),
-    (tenant_id, space_id, role, now): (&str, Uuid, SpaceRole, DateTime<Utc>),
+    (caller, space_id, role, now): (&Caller, Uuid, SpaceRole, DateTime<Utc>),
     groups: Vec<PendingGroup>,
 ) -> Result<Vec<KnowledgeProposalGroup>, PersonRequestError> {
     if groups.is_empty() {
         return Ok(Vec::new());
     }
-    let lookups = load_lookups((transaction, state), (tenant_id, space_id, now), &groups).await?;
+    let lookups = load_lookups((transaction, state), (caller, space_id, now), &groups).await?;
     groups
         .into_iter()
         .map(|group| build_group(group, role, (&lookups, state.settings())))
@@ -860,9 +860,10 @@ fn collect_lookup_ids(groups: &[PendingGroup]) -> LookupIds {
 
 async fn load_lookups(
     (transaction, state): (&DatabaseTransaction, &LibraryState),
-    (tenant_id, space_id, now): (&str, Uuid, DateTime<Utc>),
+    (caller, space_id, now): (&Caller, Uuid, DateTime<Utc>),
     groups: &[PendingGroup],
 ) -> Result<HydrateLookups, PersonRequestError> {
+    let tenant_id = caller.tenant_id.as_str();
     let ids = collect_lookup_ids(groups);
     let proposal_repo = KnowledgeProposalRepository::builder()
         .connection(transaction)
@@ -897,7 +898,7 @@ async fn load_lookups(
         .published_in_folders(space_id, &ids.folders)
         .await?;
     let people = people_names(transaction, tenant_id, &ids.people).await?;
-    let agents = agent_names(transaction, &[space_id]).await?;
+    let agents = agent_names_for_caller(transaction, &[space_id], caller).await?;
     let marks = state
         .agent_vendor_marks(transaction, require_stored_id(tenant_id)?, &ids.agents, now)
         .await?;

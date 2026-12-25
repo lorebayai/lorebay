@@ -1,9 +1,9 @@
 import { routePath } from "../routes";
 import { agent, world } from "@lorebay/ui/story-data";
 import { datedReadingWords } from "@lorebay/ui/target-readings";
+import { formats } from "@lorebay/ui/format";
 import type { SavedGoalTerms } from "./goal-findings";
 import {
-  dateLabel,
   type GoalCheck,
   type GoalTab,
   type StandingPeriod,
@@ -644,7 +644,7 @@ export function sampleDetails(
         ? [
             {
               label: "Due",
-              value: dateLabel("en", due.date),
+              value: formats("en", "UTC").monthDay(due.date),
               inferred,
               narrow: !inferred,
             },
@@ -691,7 +691,7 @@ export function sampleDetails(
         ? []
         : paceDays.map((id, index) => ({
             id,
-            label: dateLabel("en", id),
+            label: formats("en", "UTC").monthDay(id),
             value: Math.round(
               spend.used * ([0, 0.16, 0.48, 0.87, 1][index] ?? 0),
             ),

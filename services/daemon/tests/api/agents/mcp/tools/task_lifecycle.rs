@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::helpers::{
     Server, assert_problem, authorize_for, call, call_error, create_space, grant_org_admin,
     join_agent_in_space, list_page, login, namespace_path, namespace_space_path, request, task_key,
-    upload_ok, with_millis,
+    two_people, upload_ok, with_millis,
 };
 use crate::requests::person_requests::helpers::{proposal_path, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -530,7 +530,7 @@ async fn assert_non_holder_refusals(server: &Server, peer: &Value, task: &Value)
             error["detail"]
                 .as_str()
                 .unwrap()
-                .contains("Record your work on your own task.")
+                .contains("Tell your person. To help, start a task of your own for your part.")
         );
     }
 }
@@ -1528,6 +1528,29 @@ async fn assert_outline_mcp_refusals(server: &Server, agent: &Value, task: &Valu
 }
 
 #[tokio::test]
+async fn claim_task_qualifies_other_persons_agent_with_same_name() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    let bob = login(&server, "bob").await;
+    create_space(&server, &alice, "Team").await;
+    tasks::space_member(&server, &alice, Method::POST, "contributor").await;
+    let alice_agent = authorize_for(&server, &alice, "Claude Code").await;
+    let bob_agent = authorize_for(&server, &bob, "Claude Code").await;
+    let task = tasks::create(&server, &alice_agent, SPACE, "Held work").await;
+    let error = refused_hold(&server, &bob_agent, &task, "claim_task").await;
+    let detail = error["detail"].as_str().unwrap();
+    assert_eq!(error["code"], "task.held");
+    assert!(
+        detail.starts_with("T-1 is already claimed by alice's Claude Code since ")
+            && detail.ends_with(
+                " UTC. Tell your person. To help, start a task of your own for your part."
+            ),
+        "{detail}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn start_task_without_space_id_uses_sole_space() {
     let (server, _, agent) = tasks::setup().await;
     let started = call(
@@ -1568,6 +1591,27 @@ async fn start_task_without_space_id_refuses_multiple_spaces() {
     assert_eq!(
         list_page(&server, &person, &other_tasks, &[]).await["items"],
         json!([])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn claim_task_keeps_holder_name_bare_for_same_persons_other_agent() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let first = authorize_for(&server, &alice, "Claude Code").await;
+    let second = authorize_for(&server, &alice, "Claude Code 2").await;
+    let task = tasks::create(&server, &first, SPACE, "Held work").await;
+    let error = refused_hold(&server, &second, &task, "claim_task").await;
+    let detail = error["detail"].as_str().unwrap();
+    assert_eq!(error["code"], "task.held");
+    assert!(
+        detail.starts_with("T-1 is already claimed by Claude Code since ")
+            && detail.ends_with(
+                " UTC. Tell your person. To help, start a task of your own for your part."
+            ),
+        "{detail}"
     );
     server.stop().await;
 }
@@ -1732,5 +1776,41 @@ async fn start_task_without_space_id_with_only_waiting_join_reports_waiting() {
         detail.contains("Echo") && detail.contains("Ops"),
         "{detail}"
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn review_task_without_reviewer_rotates_outside_lead() {
+    let (server, person, agent) = tasks::setup().await;
+    tasks::space_member(&server, &person, Method::POST, "admin").await;
+    let people = list_page(&server, &person, &namespace_path("/people"), &[]).await;
+    let bob_id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == "bob")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let task = tasks::create(&server, &agent, SPACE, "Default reviewer task").await;
+    call(
+        &server,
+        &agent,
+        "finish_task",
+        json!({"task_id": task["task_id"], "state": "done", "result": {"headline": "Ready"}}),
+    )
+    .await;
+    let asked = call(
+        &server,
+        &agent,
+        "review_task",
+        json!({"task_id": task["task_id"]}),
+    )
+    .await;
+    assert_eq!(asked["review"], "unreviewed");
+    assert_eq!(asked["request"]["waits_on"]["id"], bob_id);
+    assert_eq!(asked["request"]["waits_on"]["name"], "bob");
+    assert!(asked["say"].as_str().unwrap().contains("bob"));
     server.stop().await;
 }

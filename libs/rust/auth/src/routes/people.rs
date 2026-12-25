@@ -11,7 +11,7 @@ use lorebay_http::{
     ApiTime, DEFAULT_BODY_LIMIT, IdempotencyError, IdempotencyKey, ProblemResponse, malformed,
     payload_too_large, server_internal, validation_failed,
 };
-use lorebay_messages::Message;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, ProblemDocument};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -24,10 +24,11 @@ use crate::domain::people_admin::{
 };
 use crate::domain::stored::stored_id;
 use crate::problem::{
-    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, api_time, internal, not_found, person_only,
-    person_problem, read_json, refused, tenant_problem,
+    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, api_time, confirm_removal_message, internal,
+    name_or_role_message, not_found, org_role_field_message, person_only, person_problem,
+    personal_namespace_role_message, read_json, refused, tenant_problem,
 };
-use crate::{AuthState, OrgPersonError, OrgRole};
+use crate::{AuthState, OrgPersonError, OrgRole, messages};
 
 pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
     code: "tenant.personal_namespace",
@@ -80,7 +81,7 @@ pub(crate) struct PersonResponse {
     responses(
         (status = 200, body = ChangePersonResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -150,7 +151,7 @@ pub(crate) struct RemovePersonRequest {
     responses(
         (status = 200, body = OutcomeResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -214,12 +215,14 @@ async fn read_remove_person_request(
         return Err(validation_failed(vec![invalid_field(
             "confirm",
             "invalid",
-            "Send a JSON object.",
+            message!(messages, "auth-validation-failed-json-object"),
         )])
         .into());
     }
     serde_json::from_value(body).map_err(|error| {
-        validation_failed(vec![invalid_field("confirm", "invalid", error.to_string())]).into()
+        #[expect(clippy::disallowed_methods, reason = "the parser's own words")]
+        let detail = Message::verbatim(error.to_string());
+        validation_failed(vec![invalid_field("confirm", "invalid", detail)]).into()
     })
 }
 
@@ -227,7 +230,7 @@ fn confirmation_response(preview: PersonRemovalPreview) -> Response {
     let mut problem = validation_failed(vec![invalid_field(
         "confirm",
         "required",
-        "Confirm the removal.",
+        confirm_removal_message(),
     )]);
     problem.preview = Some(render_removal_preview(preview));
     (
@@ -248,16 +251,32 @@ fn access_preview(preview: &PersonRemovalPreview) -> PreviewItem {
         ..
     } = preview;
     let name = &person.name;
+    let text = |value: &String| MessageValue::Text(value.clone());
     let line = if person.removed_at.is_some() && person.left {
-        format!("{name} already left {org}; confirming changes nothing.")
+        message!(
+            messages,
+            "person-remove-preview-already-left",
+            name = text(name),
+            org = text(org)
+        )
     } else if person.removed_at.is_some() {
-        format!("{name} was already removed from {org}; confirming changes nothing.")
+        message!(
+            messages,
+            "person-remove-preview-already-removed",
+            name = text(name),
+            org = text(org)
+        )
     } else if *leaving {
-        format!("You lose access to {org} now; your work stays as a former member's.")
+        message!(messages, "person-remove-preview-self", org = text(org))
     } else {
-        format!("{name} loses access to {org} now; their work stays as a former member's.")
+        message!(
+            messages,
+            "person-remove-preview-other",
+            name = text(name),
+            org = text(org)
+        )
     };
-    PreviewItem::Line(line.into())
+    PreviewItem::Line(line)
 }
 
 fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
@@ -364,7 +383,7 @@ fn validate_patch_body(
         return Err(validation_failed(vec![invalid_field(
             "body",
             "invalid",
-            "Send `name` or `role`.",
+            name_or_role_message(),
         )])
         .into());
     }
@@ -384,7 +403,11 @@ fn validate_patch_body(
             _ => errors.push(invalid_field(
                 field.clone(),
                 "unknown",
-                format!("`{field}` is not a recognized field."),
+                message!(
+                    messages,
+                    "auth-validation-failed-field-unrecognized",
+                    field = MessageValue::Text(field)
+                ),
             )),
         }
     }
@@ -397,10 +420,14 @@ fn validate_patch_body(
 
 fn parse_name(value: &Value) -> Result<String, InvalidField> {
     let Some(name) = value.as_str() else {
-        return Err(invalid_field("name", "invalid", "Send `name` as a string."));
+        return Err(invalid_field(
+            "name",
+            "invalid",
+            message!(messages, "auth-validation-failed-name-string"),
+        ));
     };
     people_admin::validate_person_name(name)
-        .map_err(|error| invalid_field("name", "invalid", error.to_string()))?;
+        .map_err(|error| invalid_field("name", "invalid", error.message()))?;
     Ok(name.to_owned())
 }
 
@@ -409,17 +436,13 @@ fn parse_role(value: &Value, kind: TenantKind) -> Result<OrgRole, InvalidField> 
         return Err(invalid_field(
             "role",
             "invalid",
-            "A person's own org has no roles.",
+            personal_namespace_role_message(),
         ));
     }
     match value.as_str() {
         Some("admin") => Ok(OrgRole::Admin),
         Some("member") => Ok(OrgRole::Member),
-        _ => Err(invalid_field(
-            "role",
-            "invalid",
-            "Send `admin` or `member`.",
-        )),
+        _ => Err(invalid_field("role", "invalid", org_role_field_message())),
     }
 }
 
@@ -474,12 +497,12 @@ fn people_problem(error: PeopleError) -> ProblemResponse {
         PeopleError::Person(error) => person_problem(error),
         PeopleError::PersonalNamespace { .. } => Problem::builder()
             .code(TENANT_PERSONAL_NAMESPACE)
-            .detail(error.to_string())
+            .detail(error.message())
             .build()
             .into(),
         PeopleError::UsersFile { .. } => Problem::builder()
             .code(PERSON_USERS_FILE)
-            .detail(error.to_string())
+            .detail(error.message())
             .build()
             .into(),
     }
@@ -488,6 +511,7 @@ fn people_problem(error: PeopleError) -> ProblemResponse {
 fn org_person_problem(error: OrgPersonError) -> ProblemResponse {
     match error {
         OrgPersonError::AccountDeleted => CallerError::AccountDeleted.problem().into(),
+        OrgPersonError::AccountStopped => CallerError::AccountStopped.problem().into(),
         OrgPersonError::Caller(error) => people_problem(PeopleError::Caller(error)),
         OrgPersonError::Database(error) => internal(&error, "people write"),
         OrgPersonError::Internal(error) => internal(error.as_ref(), "people write"),
@@ -497,11 +521,11 @@ fn org_person_problem(error: OrgPersonError) -> ProblemResponse {
         OrgPersonError::NotFound => not_found(),
         OrgPersonError::Person(error) => person_problem(error),
         OrgPersonError::PersonalNamespaceRole => {
-            validation_failed(vec![invalid_field("role", "invalid", error.to_string())]).into()
+            validation_failed(vec![invalid_field("role", "invalid", error.message())]).into()
         }
         OrgPersonError::RoleNotAllowed { .. } => Problem::builder()
             .code(ACCESS_ROLE_NOT_ALLOWED)
-            .detail(error.to_string())
+            .detail(error.message())
             .build()
             .into(),
     }

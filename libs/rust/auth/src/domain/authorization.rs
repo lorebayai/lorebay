@@ -7,8 +7,8 @@ use tokio::task::spawn;
 use uuid::Uuid;
 
 use lorebay_core::{
-    AGENT_NAME_MAX_CHARS, NamespaceIdentity, Person, TenantError, VendorMark, namespace_name,
-    tenants_by_id, tenants_by_slug,
+    AGENT_NAME_MAX_CHARS, CallerError, NamespaceIdentity, Person, TenantError, VendorMark,
+    namespace_name, tenants_by_id, tenants_by_slug,
 };
 use lorebay_http::{
     ApiTime, AttemptLimit, Claim, Decision, FreshRun, IdempotencyError, KeyedWrite,
@@ -53,6 +53,8 @@ pub(crate) enum AuthorizationDecision {
 pub(crate) enum AuthorizationError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("{}", CallerError::AccountStopped)]
+    AccountStopped,
     #[error("Agent name must be at most {AGENT_NAME_MAX_CHARS} characters.")]
     AgentNameTooLong,
     #[error("This app can't connect.")]
@@ -120,6 +122,7 @@ impl From<AccessError> for AuthorizationError {
                 Self::Internal(anyhow::anyhow!("This tool connection ended: {reason}"))
             }
             AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
             AccessError::Database(error) => Self::Database(error),
             AccessError::Internal(error) => Self::Internal(error),
             AccessError::Tenant(error) => Self::Tenant(error),
@@ -153,6 +156,8 @@ pub(crate) struct AuthorizationDetails {
     pub posts: Option<bool>,
     /// The host of the document a document app describes itself in.
     pub document_host: Option<String>,
+    /// The request's redirect address, once the client is found to list it.
+    pub redirect_uri: String,
 }
 
 #[derive(Clone, Debug)]
@@ -660,6 +665,7 @@ async fn client_details<C: ConnectionTrait>(
         .vendor(vendor)
         .posts(posts)
         .document_host(document_host)
+        .redirect_uri(input.redirect_uri.clone())
         .build())
 }
 

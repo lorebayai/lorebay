@@ -140,6 +140,7 @@ fn agent_sign_in() -> TableCreateStatement {
         .col(uuid(AgentSignIn::AccountId))
         .col(uuid(AgentSignIn::TenantId))
         .col(uuid(AgentSignIn::OauthClientId))
+        .col(text(AgentSignIn::RedirectUri))
         .col(uuid(AgentSignIn::SponsorPersonId))
         .col(text_null(AgentSignIn::LastRefusedName))
         .check((

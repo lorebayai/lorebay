@@ -109,6 +109,7 @@ async function readPage(address: string) {
     released: frame.released,
     timeZone,
     t: await getTranslations(),
+    locale: await getLocale(),
   });
   const mode = spaces.length
     ? ("ready" as const)

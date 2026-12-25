@@ -78,6 +78,7 @@ pub enum LiveAccountStatus {
     Active { time_zone: String },
     Deleting,
     Gone,
+    Stopped,
 }
 
 /// Locks a single account `FOR NO KEY UPDATE` and checks whether deletion has started.
@@ -375,20 +376,6 @@ pub async fn agent_names_in(
     Ok(names)
 }
 
-/// Reads vendor names by ID for agents across all tenants.
-pub async fn agent_vendor_names_in(
-    connection: &impl ConnectionTrait,
-    ids: &[Uuid],
-) -> Result<BTreeMap<Uuid, String>, DbErr> {
-    let ids = unique_ids(ids);
-    let agents = AgentRepository::builder().connection(connection).build();
-    let mut names = BTreeMap::new();
-    for batch in ids.chunks(READ_BATCH) {
-        names.extend(agents.vendors_by_ids(batch).await?);
-    }
-    Ok(names)
-}
-
 /// Reads sign-in display names (agent tool names and person sign-in device names) by ID.
 pub async fn sign_in_names_in(
     connection: &impl ConnectionTrait,
@@ -476,6 +463,9 @@ async fn live_account_status(
         .is_some();
     if deleting {
         return Ok(LiveAccountStatus::Deleting);
+    }
+    if account.stopped_at.is_some() {
+        return Ok(LiveAccountStatus::Stopped);
     }
     Ok(LiveAccountStatus::Active {
         time_zone: account.time_zone,

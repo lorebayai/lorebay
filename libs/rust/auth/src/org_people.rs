@@ -1,38 +1,47 @@
 use lorebay_core::{
     Caller, CallerError, Namespace, OrgRole, Person, PersonError, TenantError, require_live_tenant,
 };
-use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL, VALIDATION_FAILED};
+use lorebay_http::{
+    CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, NOT_FOUND_GENERIC, SERVER_INTERNAL,
+    VALIDATION_FAILED,
+};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{ConnectionTrait, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::access::AccessError;
 use crate::domain::stored::{require_stored_id, stored_id};
+use crate::messages;
+use crate::problem::personal_namespace_role_message;
 use crate::repository::account_person::AccountPersonRepository;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum OrgPersonError {
-    #[error("This account was deleted.")]
+    #[error("{}", self.message().english())]
     AccountDeleted,
+    #[error("{}", self.message().english())]
+    AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("{detail}")]
+    #[error("{}", self.message().english())]
     InvalidChange {
         field: &'static str,
-        detail: &'static str,
+        detail: Message,
     },
-    #[error("Person not found")]
+    #[error("{}", self.message().english())]
     NotFound,
     #[error(transparent)]
     Person(#[from] PersonError),
-    #[error("A person's own org has no roles.")]
+    #[error("{}", self.message().english())]
     PersonalNamespaceRole,
-    #[error("Only {tenant_name}'s admins change its people.")]
+    #[error("{}", self.message().english())]
     RoleNotAllowed { tenant_name: String },
 }
 
@@ -99,9 +108,29 @@ pub struct OrgRoleState {
 }
 
 impl OrgPersonError {
+    /// The refusal's words; empty for failures answered as server errors.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::AccountDeleted => CallerError::AccountDeleted.message(),
+            Self::AccountStopped => CallerError::AccountStopped.message(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::InvalidChange { detail, .. } => detail.clone(),
+            Self::NotFound => message!(messages, "auth-not-found-generic-person"),
+            Self::Person(error) => error.message(),
+            Self::PersonalNamespaceRole => personal_namespace_role_message(),
+            Self::RoleNotAllowed { tenant_name } => message!(
+                messages,
+                "auth-access-role-not-allowed-change",
+                tenant_name = MessageValue::Text(tenant_name.clone())
+            ),
+        }
+    }
+
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED.code,
+            Self::AccountStopped => CALLER_ACCOUNT_STOPPED.code,
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => SERVER_INTERNAL.code,
             Self::InvalidChange { .. } | Self::PersonalNamespaceRole => VALIDATION_FAILED.code,
@@ -119,6 +148,18 @@ impl From<TenantError> for OrgPersonError {
             TenantError::Database(error) => Self::Database(error),
             TenantError::Internal(error) => Self::Internal(error),
             TenantError::NotFound => Self::NotFound,
+            other => Self::Internal(other.into()),
+        }
+    }
+}
+
+impl From<AccessError> for OrgPersonError {
+    fn from(error: AccessError) -> Self {
+        match error {
+            AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
+            AccessError::Database(error) => Self::Database(error),
+            AccessError::Tenant(error) => error.into(),
             other => Self::Internal(other.into()),
         }
     }

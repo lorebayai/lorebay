@@ -9,6 +9,7 @@ use lorebay_http::{
     FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
     RequestDigest, RouteCall, find_outcome,
 };
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{Reference, unix_millis};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
@@ -20,7 +21,7 @@ use super::access::AccessError;
 use super::access::PersonCaller;
 use super::account::{NewAccountRow, create_database_account};
 use super::account_change::read_personal_slug;
-use super::account_deletion::refuse_deleted_account;
+use super::account_deletion::refuse_inactive_account;
 use super::people_admin::{ClaimedWrite, PeopleError, begin_and_claim, rollback};
 use super::primary_key;
 use super::stored::{require_stored_id, stored_time};
@@ -30,12 +31,15 @@ use crate::hosted::{
     AuthorizedOrgAdd, OrgAddAuth, OrgAddAuthError, OrgTargetJoin, authorize_org_add,
     join_org_target, verify_org_admin_actor,
 };
+use crate::problem::{ambiguous_name_message, setup_links_only_message};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::AccountChangeRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::account_password::AccountPasswordRepository;
 use crate::repository::account_person::{AccountPersonRepository, PersonLookupRow};
-use crate::{AddOrgPersonError, AuthState, PeopleSource, SetupLinkJoined, VerifiedCaller};
+use crate::{
+    AddOrgPersonError, AuthState, PeopleSource, SetupLinkJoined, VerifiedCaller, messages,
+};
 
 const PEOPLE_ROUTE: &str = "/v1/namespaces/{namespace}/people";
 
@@ -69,9 +73,11 @@ pub(crate) struct AmbiguousPersonChoice {
 
 #[derive(Debug, Error)]
 pub(crate) enum PersonAddError {
-    #[error("This account was deleted.")]
+    #[error("{}", self.message().english())]
     AccountDeleted,
-    #[error("Several people are named {name}, so add one with --id.")]
+    #[error("{}", self.message().english())]
+    AccountStopped,
+    #[error("{}", self.message().english())]
     AmbiguousName {
         name: String,
         choices: Vec<AmbiguousPersonChoice>,
@@ -88,27 +94,67 @@ pub(crate) enum PersonAddError {
     NotFound,
     #[error(transparent)]
     Person(#[from] PersonError),
-    #[error("{name}'s org is only for {name}, so no one else can join it.")]
+    #[error("{}", self.message().english())]
     PersonalNamespace { name: String },
-    #[error("Only a Server admin can add people to {tenant_name}.")]
+    #[error("{}", self.message().english())]
     RoleNotAllowed { tenant_name: String },
-    #[error("Only a setup link adds a person here.")]
+    #[error("{}", self.message().english())]
     SetupLinksOnly,
-    #[error("The username {username} is taken on this server.")]
+    #[error("{}", self.message().english())]
     SlugTaken {
         username: String,
         suggestion: Option<String>,
     },
-    #[error("{name} is new to {org}, so add them with --username.")]
+    #[error("{}", self.message().english())]
     UsernameRequired { name: String, org: String },
-    #[error("{org}'s people come from its Users file, so add them there.")]
+    #[error("{}", self.message().english())]
     UsersFile { org: String },
+}
+
+impl PersonAddError {
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::AccountDeleted => CallerError::AccountDeleted.message(),
+            Self::AccountStopped => CallerError::AccountStopped.message(),
+            Self::AmbiguousName { name, .. } => ambiguous_name_message(name),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) | Self::NotFound => Message::default(),
+            Self::Idempotency(error) => error.message(),
+            Self::Person(error) => error.message(),
+            Self::PersonalNamespace { name } => {
+                TenantError::PersonalNamespace { name: name.clone() }.message()
+            }
+            Self::RoleNotAllowed { tenant_name } => message!(
+                messages,
+                "auth-access-role-not-allowed-server-add",
+                tenant_name = MessageValue::Text(tenant_name.clone())
+            ),
+            Self::SetupLinksOnly => setup_links_only_message(),
+            Self::SlugTaken { username, .. } => message!(
+                messages,
+                "auth-tenant-slug-taken-server",
+                username = MessageValue::Text(username.clone())
+            ),
+            Self::UsernameRequired { name, org } => message!(
+                messages,
+                "person-username-required",
+                name = MessageValue::Text(name.clone()),
+                org = MessageValue::Text(org.clone())
+            ),
+            Self::UsersFile { org } => message!(
+                messages,
+                "person-users-file-add",
+                org = MessageValue::Text(org.clone())
+            ),
+        }
+    }
 }
 
 impl From<AccessError> for PersonAddError {
     fn from(error: AccessError) -> Self {
         match error {
             AccessError::AccountDeleted => Self::AccountDeleted,
+            AccessError::AccountStopped => Self::AccountStopped,
             AccessError::Database(error) => Self::Database(error),
             AccessError::Tenant(error) => error.into(),
             AccessError::Unauthorized => Self::NotFound,
@@ -123,6 +169,7 @@ impl From<AddOrgPersonError> for PersonAddError {
     fn from(error: AddOrgPersonError) -> Self {
         match error {
             AddOrgPersonError::AccountDeleted => Self::AccountDeleted,
+            AddOrgPersonError::AccountStopped => Self::AccountStopped,
             AddOrgPersonError::AlreadyMember => {
                 Self::Internal(anyhow::anyhow!("direct add must not reject active members"))
             }
@@ -299,7 +346,7 @@ async fn check_actor_and_server(
     context: &AddContext,
     tenant: &Tenant,
 ) -> Result<(), PersonAddError> {
-    refuse_deleted_account(tx, context.actor_account_id).await?;
+    refuse_inactive_account(tx, context.actor_account_id).await?;
     let actor_link = AccountPersonRepository { connection: tx }
         .by_account_and_tenant(context.actor_account_id, context.tenant_uuid)
         .await?;

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
+use lorebay_messages::{Value, message};
 use lorebay_types::Secret;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::Serialize;
@@ -30,15 +31,13 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallTarget, Caller, EventKind, LibrarySettings, LibraryState, RequestWordClass,
-    TargetKind, Write, WriteOperation, lock_tenant_for_write,
+    TargetKind, Write, WriteOperation, lock_tenant_for_write, messages,
 };
 
 pub const TASK_REVIEW_ASKED: EventKind = EventKind {
     name: "task.review_asked",
     version: 1,
 };
-
-const INVALID_REVIEWER_DETAIL: &str = "Name an active Owner, Admin, or Contributor in this space.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -97,10 +96,11 @@ impl ReviewerRef {
     }
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ReviewTaskInput {
-    pub reviewer: ReviewerRef,
+    #[builder(default = None)]
+    pub reviewer: Option<ReviewerRef>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -152,7 +152,9 @@ pub async fn review_task(
     target: TaskTarget<'_>,
     input: ReviewTaskInput,
 ) -> Result<ReviewTaskResult, TaskError> {
-    validate_reviewer_ref(&input.reviewer, true)?;
+    if let Some(reviewer) = input.reviewer.as_ref() {
+        validate_reviewer_ref(reviewer, true)?;
+    }
     write
         .begin_operation(caller, WriteOperation::ReviewTask, target.into())
         .await??;
@@ -164,7 +166,7 @@ pub async fn review_task(
     let outcome = ask_task_review(
         write,
         caller,
-        (&task, Some(&input.reviewer)),
+        (&task, input.reviewer.as_ref()),
         WriteOperation::ReviewTask,
         now,
     )
@@ -255,7 +257,7 @@ pub(super) fn validate_reviewer_ref(
             } else {
                 "invalid"
             },
-            detail: INVALID_REVIEWER_DETAIL.into(),
+            detail: message!(messages, "core-validation-failed-reviewer"),
         });
     }
     if matches!(reviewer, ReviewerRef::Id(id) if stored_id(id).is_none()) {
@@ -511,23 +513,35 @@ async fn ensure_no_open_result(
     else {
         return Ok(());
     };
-    let reviewer = match existing.waits_on {
-        Some(id) => people_names(transaction, &caller.tenant_id, &[id.to_string()])
-            .await?
-            .remove(&id.to_string())
-            .ok_or_else(|| anyhow::anyhow!("Missing reviewer name"))?,
-        None => "a reviewer".to_owned(),
-    };
-    let task_key = format_key(KeyKind::Task, task.number);
-    let request_key = format_key(
+    let task_key = Value::Text(format_key(KeyKind::Task, task.number));
+    let request_key = Value::Text(format_key(
         KeyKind::Request,
         existing
             .number
             .ok_or_else(|| anyhow::anyhow!("Result request missing number"))?,
-    );
-    Err(TaskError::ReviewOpen(format!(
-        "{task_key}'s result already waits on {reviewer} ({request_key})."
-    )))
+    ));
+    let detail = match existing.waits_on {
+        Some(id) => {
+            let reviewer = people_names(transaction, &caller.tenant_id, &[id.to_string()])
+                .await?
+                .remove(&id.to_string())
+                .ok_or_else(|| anyhow::anyhow!("Missing reviewer name"))?;
+            message!(
+                messages,
+                "task-review-open",
+                task = task_key,
+                reviewer = Value::Text(reviewer),
+                request = request_key
+            )
+        }
+        None => message!(
+            messages,
+            "task-review-open-unassigned",
+            task = task_key,
+            request = request_key
+        ),
+    };
+    Err(TaskError::ReviewOpen(detail))
 }
 
 async fn ensure_result_unreviewed(
@@ -814,6 +828,6 @@ fn invalid_reviewer() -> TaskError {
     TaskError::Validation {
         field: "reviewer",
         code: "invalid",
-        detail: INVALID_REVIEWER_DETAIL.into(),
+        detail: message!(messages, "core-validation-failed-reviewer"),
     }
 }

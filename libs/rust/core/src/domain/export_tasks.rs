@@ -256,7 +256,7 @@ impl TaskResults {
         let mut deliverables = HashMap::<_, Vec<_>>::new();
         let mut hydrated = hydrate_results_for_tasks(
             tx,
-            (&tenant, space),
+            (&tenant, space, None),
             (&task_numbers, agents),
             &rows,
             |result, file, version| {

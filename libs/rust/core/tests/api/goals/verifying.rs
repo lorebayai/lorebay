@@ -200,7 +200,7 @@ async fn add_finding_names_the_agent_that_flipped_a_check() {
             record(&t, agent, check, pass()).await;
         }
         let told = [
-            "C-1 of G-1 passed · Scout checked this · Dec 1",
+            "C-1 of G-1 passed · dana's Scout checked this · Dec 1",
             "C-2 of G-1 has a claimed pass · Harbor says it passes · Dec 1",
         ]
         .map(|words| ("check_flipped".to_owned(), words.to_owned()));

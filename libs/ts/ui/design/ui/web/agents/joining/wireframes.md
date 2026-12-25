@@ -11,6 +11,8 @@ data terms:
 ```text
 [!] Only continue if you just started this yourself.
 
+Sign-in returns to this computer.
+
 Works only in Rowanfield.
 Can work in the spaces it joins and pass on your answers.
 Codex gets what it reads there and your Personal context, under Codex's terms ›
@@ -22,14 +24,22 @@ Disconnect it any time on My agents.
 ( Connect Codex )  ( Cancel )
 ```
 
-The warning shows unless the tool's mark is verified and its sign-in returns
-to a web address. A tool whose mark is unverified
+A page opened from a link always shows the warning. The page the tool opens
+shows it unless the tool's mark is verified and its sign-in returns to a web
+address. A tool whose mark is unverified
 also carries "unverified" after its name beside the marks. For a person who
 may only read in the org's spaces, the second row reads "Can only read in
 the Rowanfield spaces it joins." followed by "Can pass on your answers." or
 the shared channel's sentence. Where Lorebay doesn't know the tool's data
 terms, the third row ends "Lorebay doesn't know this tool's data terms."
 What exactly › gives the same permissions in detail.
+
+Under any warning, one line says where the sign-in goes: "Sign-in returns to
+claude.ai.", or "Sign-in returns to this computer." for a loopback address.
+A later connection's page opens from a link, perhaps on a phone, so it reads
+"Its sign-in went to claude.ai." or "Its sign-in went to a program on a
+computer." The domain is never cut, an international one is in its ASCII
+form, and a sign-in with no stored address has no line.
 
 For a tool that can post in shared channels, "Only to you" is the answer
 already given, so Connect works at once, and one line under the rows says
@@ -59,10 +69,9 @@ You're signed in as sam@example.com. This account can't use this connection.
 ( Use another account )
 ```
 
-For an app that describes itself in a document, a line above the rows reads
-"App details come from claude.ai." and "Sign-in returns to claude.ai.", or
-"Sign-in returns to this computer." When Lorebay can't
-accept the app's details, the page shows "This app can't connect", one
+For an app that describes itself in a document, "App details come from
+claude.ai." stands above that line. When Lorebay can't accept the app's
+details, the page shows "This app can't connect", one
 sentence saying why and what to do, then "Nothing was connected."
 
 Stories in Storybook
@@ -72,6 +81,8 @@ Stories in Storybook
 - Viewer
 - Unverified tool
 - Add a tool
+- Add a tool that returns to a website
+- Add a tool with a long domain
 - Add an agent
 - Choose where the tool posts
 - Shared channel declared by the tool

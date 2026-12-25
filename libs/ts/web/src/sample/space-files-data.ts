@@ -1,6 +1,4 @@
-import { englishTranslator } from "./translator";
 import { routePath } from "../routes";
-import { ageText } from "../views/spaces/requests/request";
 import { requiredFixture } from "./required-fixture";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type {
@@ -16,6 +14,7 @@ import type {
   FileThumbnailPreview,
 } from "@lorebay/ui/file-thumbnail";
 import { taskFileMedia, world } from "@lorebay/ui/story-data";
+import { formats } from "@lorebay/ui/format";
 
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import type { FileCopy } from "../views/spaces/files/file-view/file-record";
@@ -1068,7 +1067,7 @@ export function filesResultTask(
     waiter: status === "to review" ? lead.reviewer : undefined,
     version: lead.submittedVersion ?? lead.version,
     result: lead.filename,
-    age: ageText(englishTranslator, lead.days * 1440),
+    age: formats("en").age(lead.days * 1440),
     minutes: lead.days * 1440,
   };
 }

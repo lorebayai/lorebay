@@ -27,6 +27,7 @@ import {
 } from "../../views/agents/join-prompt/join-view";
 import type { Connect } from "./connect-ai-data";
 import { joinTool, joinToolCatalog, joinToolLabel } from "./join-tools";
+import { useReadOnReturn } from "./use-read-on-return";
 
 const tools = joinToolCatalog.map(({ code, label }) => ({
   id: code,
@@ -58,22 +59,6 @@ export type ConnectAiProps = {
   secondary?: boolean;
   onSteps?: (open: boolean) => void;
 };
-
-/** The reader goes to their tool and comes back, so the page reads again on return. */
-function useReadOnReturn(watching: boolean, read: () => void) {
-  useEffect(() => {
-    if (!watching) return;
-    const look = () => {
-      if (document.visibilityState === "visible") read();
-    };
-    window.addEventListener("focus", look);
-    document.addEventListener("visibilitychange", look);
-    return () => {
-      window.removeEventListener("focus", look);
-      document.removeEventListener("visibilitychange", look);
-    };
-  }, [read, watching]);
-}
 
 export function ConnectAi({
   data: { namespace, state, onlyNamespace },

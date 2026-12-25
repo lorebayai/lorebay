@@ -9,6 +9,7 @@ use lorebay_http::{
     IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall, WriteResult,
     check_idempotency_headers, feature_unsupported,
 };
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde_json::Value;
@@ -22,9 +23,12 @@ use crate::domain::password_change::{PasswordRecovery, recover_password};
 use crate::domain::recovery_proof::{hash_reference, recovery_flow};
 use crate::domain::session_end::wait_for_next_second;
 use crate::oauth::no_store_headers;
-use crate::problem::{AuthProblem, field_problem, internal_problem, read_json};
+use crate::problem::{
+    AuthProblem, field_not_accepted_message, field_problem, internal_problem, read_json,
+    string_field_message,
+};
 use crate::repository::session::SessionRepository;
-use crate::{AuthState, SecondStepRoute, verify_web_api_bearer};
+use crate::{AuthState, SecondStepRoute, messages, verify_web_api_bearer};
 
 /// The documented body; the handler reads it by member to tell the branches apart.
 #[derive(Clone, Debug, ToSchema, TypedBuilder)]
@@ -46,7 +50,7 @@ pub(crate) struct ChangePasswordRequest {
     responses(
         (status = 200, body = WriteResult<SessionsEnded>, headers(("Cache-Control" = String, description = "no-store"))),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; session.ended; caller.account_deleted", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; session.ended; caller.account_deleted; caller.account_stopped", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "Host Entitlements refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only; session.fresh_sign_in_required; session.provider_sign_in_required; session.second_step_required; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -78,14 +82,14 @@ pub(crate) async fn change(
         return Err(field_problem(
             "Idempotency-Key",
             "required",
-            "Send an Idempotency-Key to do this.",
+            message!(messages, "auth-validation-failed-idempotency-key"),
         )
         .into());
     };
     let password = string_field("password", body.remove("password"))?;
     let reference = reference.map(reference_field).transpose()?;
     if let Some(field) = body.keys().next() {
-        return Err(field_problem(field, "invalid", format!("`{field}` is not accepted.")).into());
+        return Err(field_problem(field, "invalid", field_not_accepted_message(field)).into());
     }
 
     let reference_hash =
@@ -121,7 +125,7 @@ async fn require_built_branch(
         (Some(_), Some(_)) => Err(field_problem(
             "code",
             "invalid",
-            "Send a setup code or a recovery reference, not both.",
+            message!(messages, "auth-validation-failed-setup-code-or-recovery"),
         )
         .into()),
         (Some(_), None) => Err(feature_unsupported("sign_in").into()),
@@ -178,7 +182,7 @@ fn route_write(
 fn string_field(field: &str, value: Option<Secret<Value>>) -> Result<Secret<String>, AuthProblem> {
     match value.as_ref().map(Secret::expose) {
         Some(Value::String(value)) => Ok(Secret::from(value.clone())),
-        _ => Err(field_problem(field, "invalid", "Send a string.").into()),
+        _ => Err(field_problem(field, "invalid", string_field_message()).into()),
     }
 }
 
@@ -190,7 +194,7 @@ fn reference_field(value: Secret<Value>) -> Result<Secret<String>, AuthProblem> 
             field_problem(
                 "recovery_reference",
                 "invalid",
-                "Send the recovery reference.",
+                message!(messages, "auth-validation-failed-recovery-reference"),
             )
             .into()
         })

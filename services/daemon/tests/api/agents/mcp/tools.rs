@@ -10,10 +10,10 @@ use crate::helpers::named_agent_id;
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, REDIRECT_URI, TEST_USERNAME, agent_path, assert_invalid_cursor_times,
     assert_problem, authorize_for, call, call_error, call_version, confirm_agent_join,
-    create_password_session_ok, create_space, create_space_with_slug, exchange_client_with,
-    initialize, invoke, invoke_at, list_page, list_response, login, millis, namespace_path,
-    namespace_space_path, request, task_key, two_people, two_people_with_personal_spaces,
-    with_millis,
+    connect_personal_agent, create_password_session_ok, create_space, create_space_with_slug,
+    exchange_client_with, initialize, invoke, invoke_at, list_page, list_response, login, millis,
+    namespace_path, namespace_space_path, request, task_key, two_people,
+    two_people_with_personal_spaces, with_millis,
 };
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -542,12 +542,6 @@ async fn call_create_task_returns_task_id_and_key() {
     let empty = call(&server, &agent, "get_session_start", json!({})).await;
     assert!(empty["connection"].is_string());
     assert!(empty.get("agent").is_none());
-    let nameless = call_error(&server, &agent, "create_space", json!({"name":"Unjoined"})).await;
-    assert_eq!(nameless["code"], "agent.not_named");
-    assert_eq!(
-        nameless["detail"],
-        "Choose a name for yourself, such as the name your person calls you, and create the space again with it as agent_name."
-    );
     let refused = call_error(
         &server,
         &agent,
@@ -1566,54 +1560,6 @@ async fn assert_created_session_start(server: &Server, person: &Value, created: 
     assert_eq!(created_space, expected_owner);
 }
 
-async fn connect_personal_agent(server: &Server, alice: &Value) -> Value {
-    let bearer = alice["access_token"].as_str().unwrap();
-    let created = server
-        .internal(
-            Method::POST,
-            &format!("/v1/namespaces/{TEST_USERNAME}/spaces"),
-            "127.0.0.1",
-        )
-        .bearer_auth(bearer)
-        .json(&json!({"name":"Personal"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(created.status(), StatusCode::CREATED);
-    let prompt: Value = server
-        .internal(
-            Method::GET,
-            &format!("/v1/namespaces/{TEST_USERNAME}/spaces/personal/join-prompt?tool=other"),
-            "127.0.0.1",
-        )
-        .bearer_auth(bearer)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let client = server.register_client("Personal agent").await;
-    let resource = format!("{}/{TEST_USERNAME}", server.mcp_resource);
-    let code = server
-        .approve_code_for(&client, bearer, Some(&resource))
-        .await;
-    let response = server.exchange_code(&client, &code).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let agent: Value = response.json().await.unwrap();
-    let mcp = format!("/mcp/{TEST_USERNAME}");
-    let joined = invoke_at(
-        (server, &mcp),
-        &agent,
-        "join_space",
-        json!({"name":"Personal agent", "code":prompt["join_code"]}),
-        NEWEST_VERSION,
-    )
-    .await;
-    assert_eq!(joined["isError"], false, "{joined}");
-    agent
-}
-
 async fn personal_space_count(server: &Server, bearer: &str) -> usize {
     let path = format!("/v1/namespaces/{TEST_USERNAME}/spaces");
     server
@@ -1637,7 +1583,7 @@ async fn personal_namespace_space_refuses_a_visibility() {
     })
     .await;
     let alice = create_password_session_ok(&server, DEVICE_A).await;
-    let agent = connect_personal_agent(&server, &alice).await;
+    let agent = connect_personal_agent(&server, &alice, TEST_USERNAME).await;
     let bearer = alice["access_token"].as_str().unwrap();
     let before_count = personal_space_count(&server, bearer).await;
     let mcp = format!("/mcp/{TEST_USERNAME}");

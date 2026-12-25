@@ -141,7 +141,7 @@ async fn not_me_knowledge_restores_previous_version_and_reopens_proposal() {
     assert_eq!(preview["code"], "validation.failed");
     assert_eq!(
         preview["preview"],
-        json!(["Restores v1 of Harbor guide and reopens Harbor's change"])
+        json!(["Restores v1 of Harbor guide and reopens bob's Harbor's change"])
     );
     let key = pending["target"]["key"].as_str().unwrap();
     assert_eq!(entry(&server, &sam, key).await["version"], 2);

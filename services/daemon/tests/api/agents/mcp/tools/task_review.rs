@@ -79,7 +79,7 @@ async fn planned_task_keeps_planner_after_cross_party_claim() {
     let claimed = hold(&server, &other, &task, "claim_task").await;
     assert_eq!(claimed["person"], "bob");
     assert_eq!(claimed["planner"], "alice");
-    assert_eq!(claimed["planner_agent_name"], "Research agent");
+    assert_eq!(claimed["planner_agent_name"], "alice's Research agent");
     server.stop().await;
 }
 

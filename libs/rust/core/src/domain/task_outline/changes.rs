@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use aws_lc_rs::digest::{Context, SHA256};
+use lorebay_messages::message;
 use lorebay_storage::{TombstoneWindow, read_tombstone_window};
 use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -20,7 +21,7 @@ use crate::events::{
     TASK_PLANNED, backfill_position, outline_event_id, read_events,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
-use crate::{Allowance, CallContext, CallOperation, CallTarget};
+use crate::{Allowance, CallContext, CallOperation, CallTarget, messages};
 
 pub(super) const EVENT_LIMIT: u64 = 500;
 const TOMBSTONE_LIMIT: u64 = 500;
@@ -512,7 +513,7 @@ pub(super) fn reset_for(field: &'static str) -> TaskError {
     TaskError::Validation {
         field,
         code: "invalid",
-        detail: "Read the outline again.".into(),
+        detail: message!(messages, "core-validation-failed-outline-since"),
     }
 }
 

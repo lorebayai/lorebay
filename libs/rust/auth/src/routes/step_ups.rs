@@ -21,7 +21,8 @@ use crate::domain::caller::VerifiedCaller;
 use crate::domain::step_up::{StepUpInput, create_step_up as create_domain_step_up};
 use crate::oauth::no_store_headers;
 use crate::problem::{
-    AuthProblem, field_problem, internal_problem, not_found_problem, read_json, require_non_empty,
+    AuthProblem, empty_field_message, field_problem, internal_problem, not_found_problem,
+    read_json, require_non_empty,
 };
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
@@ -67,7 +68,7 @@ struct StepUpResponse {
         (status = 201, description = "Step-up recorded", body = StepUpResponse,
             headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -141,11 +142,11 @@ fn parse_input(
 fn required_text_field(field: &str, value: Option<&Value>) -> Result<String, AuthProblem> {
     match value {
         None | Some(Value::Null) => {
-            Err(field_problem(field, "required", "Must not be empty.").into())
+            Err(field_problem(field, "required", empty_field_message()).into())
         }
         Some(Value::String(value)) => {
             if value.trim().is_empty() {
-                Err(field_problem(field, "required", "Must not be empty.").into())
+                Err(field_problem(field, "required", empty_field_message()).into())
             } else {
                 Ok(value.clone())
             }

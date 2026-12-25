@@ -805,7 +805,7 @@ async fn load_lookups(
     let mut tasks = load_tasks(tx, rows, &requests).await?;
     let verdicts = load_sent_back(tx, rows, &mut tasks).await?;
     let pursuits = load_pursuits(tx, rows).await?;
-    let flips = load_flips((tx, state), &caller.tenant_id, rows).await?;
+    let flips = load_flips((tx, state), caller, rows).await?;
     let goals = load_goals(tx, rows, &tasks, (&pursuits, &flips)).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
@@ -887,7 +887,7 @@ async fn load_pursuits(
 
 async fn load_flips(
     (tx, state): (&DatabaseTransaction, &LibraryState),
-    tenant: &str,
+    caller: &Caller,
     rows: &[agent_arrival::Model],
 ) -> Result<HashMap<Uuid, FlippedCheck>, PersonRequestError> {
     let flipped = || rows.iter().filter(|row| row.kind == CHECK_FLIPPED);
@@ -909,9 +909,15 @@ async fn load_flips(
     let spaces: Vec<_> = flipped().filter_map(|row| row.space_id).collect();
     let authors: Vec<_> = findings.iter().filter_map(|row| row.agent_id).collect();
     let (spaces, authors) = (unique_uuids(&spaces), unique_uuids(&authors));
-    let agents = named_agents((tx, state), tenant, &spaces, &authors)
-        .await
-        .map_err(anyhow::Error::from)?;
+    let agents = named_agents(
+        (tx, state),
+        &caller.tenant_id,
+        &spaces,
+        &authors,
+        Some(caller),
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
     Ok(findings
         .into_iter()
         .filter_map(|finding| {

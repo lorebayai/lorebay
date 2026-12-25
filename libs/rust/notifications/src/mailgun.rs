@@ -11,7 +11,7 @@ use reqwest::redirect::Policy;
 use reqwest::{Client, Response, StatusCode};
 use serde::Deserialize;
 use thiserror::Error;
-use tracing::error;
+use tracing::{error, warn};
 use url::Url;
 
 use crate::email::valid_email_url_base;
@@ -21,6 +21,8 @@ use crate::{
 
 pub const MAILGUN_API_URL: &str = "https://api.mailgun.net";
 pub const MAILGUN_TIMEOUT: Duration = Duration::from_secs(10);
+/// The provider answers 420 over its hourly sending limit.
+const SENDING_LIMIT: u16 = 420;
 
 #[derive(Debug, Error)]
 pub enum NotifierError {
@@ -251,16 +253,23 @@ async fn response_outcome(response: Response, class: EmailClass) -> Delivery {
         }
         return Delivery::Sent { message };
     }
-    let wait = if status == StatusCode::TOO_MANY_REQUESTS {
+    let limited = status == StatusCode::TOO_MANY_REQUESTS || status.as_u16() == SENDING_LIMIT;
+    let wait = if limited {
+        warn!(%status, ?class, "mail provider is limiting sends");
         response
             .headers()
             .get(RETRY_AFTER)
             .and_then(|value| value.to_str().ok())
             .and_then(retry_after)
-    } else if matches!(
-        status,
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
-    ) {
+    } else if status == StatusCode::FORBIDDEN {
+        error!(
+            %status,
+            ?class,
+            "mail provider refused the send: check the credentials, \
+             and whether the account is paused or limited"
+        );
+        None
+    } else if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND) {
         error!(%status, ?class, "mail provider refused the credentials");
         None
     } else if status.is_client_error() {
