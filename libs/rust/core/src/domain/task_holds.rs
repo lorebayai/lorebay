@@ -1,5 +1,6 @@
 use lorebay_messages::{Value, message};
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
@@ -78,13 +79,23 @@ pub async fn claim_task(
     save_hold(write, caller, task, &original.state).await
 }
 
+/// The task snapshot returned by [`renew_task_claim`] and whether the caller holds its claim.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskClaimRenewal {
+    /// The current task snapshot with tool marks skipped.
+    pub task: TaskRead,
+    /// Whether the calling session holds this task's claim.
+    pub renewed: bool,
+}
+
 /// Renews the task's claim lease only when the calling session holds it, leaving other tasks and `quiet` untouched.
 /// The answer carries no tool marks.
 pub async fn renew_task_claim(
     write: &mut Write<'_>,
     caller: &Caller,
     target: TaskTarget<'_>,
-) -> Result<TaskRead, TaskError> {
+) -> Result<TaskClaimRenewal, TaskError> {
     let (agent, mut task) = begin_claim(write, caller, target).await?;
     if task.state == "done" {
         return Err(claim_state_error(&task, caller).into());
@@ -94,7 +105,8 @@ pub async fn renew_task_claim(
             .holding_sign_in_id
             .zip(task.holding_session_key.as_deref())
             == caller.holding_session();
-    if matches!(task.state.as_str(), "working" | "waiting") && same_session {
+    let renewed = matches!(task.state.as_str(), "working" | "waiting") && same_session;
+    if renewed {
         super::task_leases::renew_lease_only(write, caller, &mut task).await?;
     }
     let result = full_task(
@@ -110,7 +122,10 @@ pub async fn renew_task_claim(
     )
     .await?;
     write.finish_without_record();
-    Ok(result)
+    Ok(TaskClaimRenewal::builder()
+        .task(result)
+        .renewed(renewed)
+        .build())
 }
 
 pub(super) fn set_holding_session(task: &mut space_task::Model, caller: &Caller) {

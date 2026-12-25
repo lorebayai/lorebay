@@ -600,6 +600,8 @@ pub(crate) struct ClaimRenewalResponse {
     task_id: String,
     state: String,
     claim: Option<SessionStartTaskClaimResponse>,
+    /// Whether the calling session holds this task's claim.
+    renewed: bool,
 }
 
 impl From<SessionRule> for SessionRuleResponse {
@@ -1891,6 +1893,7 @@ pub(crate) async fn renew_claim(
             .task_id(outcome.task_id)
             .state(outcome.state)
             .claim(claim)
+            .renewed(outcome.renewed)
             .build(),
     ))
 }
