@@ -5556,7 +5556,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
     def test_user_prompt_submit_prints_others_work_after_arrived_or_alone(self):
         arr_mode: dict = {"items": [], "news": None}
         arr_responder = lambda _p, _q, _a, _c: (200, {"items": list(arr_mode["items"]), **({"news": arr_mode["news"]} if arr_mode["news"] is not None else {})})
-        news = {"heading": "Others' work in \"Ops\"", "items": [{"task_id": "t-9", "line": "Sam · T-9 · \"Thursday 16:00\""}]}
+        news = {"heading": "Others'\nwork\x07\u202ein \"Ops\"", "items": [{"task_id": "t-9", "line": "Sam\n· T-9\x07\u202e· \"Thursday 16:00\""}]}
         news_block = "Others' work in \"Ops\"\nSam · T-9 · \"Thursday 16:00\" (task_id: t-9)"
         with _fake_server_ctx(lambda _q, _a, _c: (200, {}), arrivals_responder=arr_responder) as server, tempfile.TemporaryDirectory() as tmp:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
@@ -5573,6 +5573,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     arrived_part, other_part = ctx1.split("\n\n", 1)
                     self.assertNotIn("news", json.loads(arrived_part.splitlines()[-1]))
                     self.assertEqual(other_part, news_block)
+                    self.assertNotIn("\x07", ctx1)
+                    self.assertNotIn("\u202e", ctx1)
                     self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][sid]["last_seen_arrival_id"], "arr-1")
                     arr_mode["items"], arr_mode["news"] = [], news
                     res2 = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": tmp, "prompt": "p2"}, env)
@@ -5716,7 +5718,14 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             _antigravity("SessionStart", _antigravity_payload(sid, root), env)
             _antigravity_turn(env, str(uuid.uuid4()), root, "hi")
             _antigravity_turn(env, sid, root, "next")
-            self.assertEqual(len(server.state["requests"]), 3)
+            self.assertEqual(
+                [req["path"] for req in server.state["requests"]],
+                [
+                    "/api/v1/namespaces/acme/session-start",
+                    "/api/v1/namespaces/acme/session-start",
+                    "/api/v1/namespaces/acme/agents/a-1/arrivals",
+                ],
+            )
             for req in server.state["requests"]:
                 self.assertNotIn("news", req["query"])
 
