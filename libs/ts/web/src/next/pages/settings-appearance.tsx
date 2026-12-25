@@ -1,0 +1,63 @@
+import { host } from "@host";
+import { pageTitleMetadata } from "../page-metadata";
+
+import { requestAddress } from "../../server/address";
+import { readAppearance } from "../../server/frame";
+import { gate } from "../../server/gate";
+import { pageNamespace } from "../../server/namespace";
+import { requireViewer } from "../../server/session";
+import { SettingsReadFailure } from "../../shell/settings-section";
+import { DrawnNamespace } from "../layouts/current-namespace";
+import { withAreas } from "../messages";
+import LinkNoticePage from "./link-notice";
+import { guardedRead } from "./read-guard";
+import { SettingsAppearanceClient } from "./settings-appearance-client";
+
+export const generateMetadata = pageTitleMetadata("settings_appearance");
+
+async function SettingsAppearancePage() {
+  const address = await requestAddress();
+  const result = await guardedRead(address, async () => {
+    const access = await gate("settings_appearance");
+    if (access.kind === "notice") return { kind: "notice" as const };
+    const viewer = await requireViewer(address);
+    const [appearance, namespace] = await Promise.all([
+      readAppearance(),
+      pageNamespace(),
+    ]);
+    return {
+      kind: "open" as const,
+      viewerId: viewer.userId,
+      namespaceId: namespace.id,
+      appearance,
+    };
+  });
+
+  if (result.kind === "failed") {
+    return (
+      <SettingsReadFailure
+        detail={result.detail}
+        retryHref={new URL(address, host.bases.web).href}
+        sectionTitle="Appearance"
+      />
+    );
+  }
+  if (result.value.kind === "notice") {
+    return <LinkNoticePage />;
+  }
+
+  const { viewerId, namespaceId, appearance } = result.value;
+
+  return (
+    <>
+      <DrawnNamespace id={namespaceId} address={address} />
+      <SettingsAppearanceClient
+        key={viewerId}
+        viewerId={viewerId}
+        initialAppearance={appearance}
+      />
+    </>
+  );
+}
+
+export default withAreas(["account"], SettingsAppearancePage);
