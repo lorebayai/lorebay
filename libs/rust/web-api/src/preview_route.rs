@@ -15,7 +15,7 @@ use lorebay_types::Bases;
 use crate::files::content::range;
 use crate::files::headers::range_headers;
 use crate::live_mode::{list_header, single_header};
-use crate::preview_grants::{GRANT_REFUSED_CODE, GRANT_REFUSED_DETAIL};
+use crate::preview_grants::{GRANT_REFUSED_CODE, grant_refused_message};
 use crate::previews::refusal;
 use crate::problems::ApiProblem;
 use crate::{GrantPurpose, OpenedGrant, WebApiState, live_scripts_on};
@@ -271,5 +271,5 @@ fn not_found() -> Response {
 }
 
 fn refused() -> Response {
-    ApiProblem::new(GRANT_REFUSED, GRANT_REFUSED_DETAIL).into_response()
+    ApiProblem::new(GRANT_REFUSED, grant_refused_message()).into_response()
 }

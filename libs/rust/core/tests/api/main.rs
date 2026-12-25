@@ -2818,7 +2818,7 @@ async fn assert_ownerless_review_task_no_reviewer(
                     task_id: &delivered.read.task.key,
                 },
                 ReviewTaskInput {
-                    reviewer: ReviewerRef::IdOrUsername(fixture.person.person_id.clone()),
+                    reviewer: Some(ReviewerRef::IdOrUsername(fixture.person.person_id.clone())),
                 },
             )
             .await
@@ -3001,7 +3001,7 @@ async fn finish_and_ask_review_on_delivered(
                 &fixture.agent,
                 target(&delivered),
                 ReviewTaskInput {
-                    reviewer: ReviewerRef::IdOrUsername(bob_id.to_owned()),
+                    reviewer: Some(ReviewerRef::IdOrUsername(bob_id.to_owned())),
                 },
             )
             .await
@@ -3257,7 +3257,7 @@ async fn finish_and_ask_review_on_delivered_by_alice(
                 &fixture.person,
                 space_target(&delivered.read.task.key),
                 ReviewTaskInput {
-                    reviewer: ReviewerRef::IdOrUsername(bob.person_id.clone()),
+                    reviewer: Some(ReviewerRef::IdOrUsername(bob.person_id.clone())),
                 },
             )
             .await

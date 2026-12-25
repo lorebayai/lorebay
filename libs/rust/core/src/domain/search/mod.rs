@@ -3,6 +3,7 @@ mod typos;
 
 use std::time::Duration;
 
+use lorebay_messages::{Message, Value, message};
 use lorebay_problem::Problem;
 use sea_orm::DbErr;
 use serde::Serialize;
@@ -14,6 +15,7 @@ use utoipa::ToSchema;
 
 use read::{Found, Search};
 
+use crate::messages;
 use crate::problems::search_problem;
 use crate::search_text::fold;
 use crate::{
@@ -96,7 +98,7 @@ pub struct SearchResults {
 pub enum SearchError {
     #[error(transparent)]
     Access(#[from] SpaceAccessError),
-    #[error("Search is busy. Try again in a moment.")]
+    #[error("{}", self.message().english())]
     Busy,
     #[error(transparent)]
     Caller(#[from] CallerError),
@@ -104,10 +106,28 @@ pub enum SearchError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Search for 1 to {QUERY_MAX_CHARS} characters.")]
+    #[error("{}", self.message().english())]
     InvalidQuery,
-    #[error("Search is unavailable.")]
+    #[error("{}", self.message().english())]
     Unsupported,
+}
+
+impl SearchError {
+    /// The refusal's words; empty for failures answered as server errors.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::Busy => message!(messages, "core-search-busy"),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::InvalidQuery => message!(
+                messages,
+                "core-search-invalid-query",
+                max = Value::Count(i64::try_from(QUERY_MAX_CHARS).unwrap_or(i64::MAX)),
+            ),
+            Self::Unsupported => message!(messages, "core-search-unsupported"),
+        }
+    }
 }
 
 // `SpaceAccessError` already answers a tenant that is gone and a refused caller.
