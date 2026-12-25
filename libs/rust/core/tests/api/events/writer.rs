@@ -3,15 +3,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::Utc;
-use lorebay_core::{
-    EventLog, EventWake, FactName, Position, cancel_task, keep_moment_facts, read_events,
-};
+use lorebay_core::{EventLog, EventWake, FactName, cancel_task, keep_moment_facts};
 use lorebay_database::is_database_timeout;
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use super::super::helpers::{Fixture, Gates, target, with_postgres, with_sqlite};
-use super::harness::{KIND, append, event, on_both_backends};
+use super::harness::{KIND, append, await_committed_events, event, on_both_backends};
 use super::writer_parity::{plan, stop};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -28,14 +26,8 @@ async fn append_keeps_order_of_more_events_than_one_statement_binds() {
 
         append(&db.database, &log, &events).await.unwrap();
 
-        let stored = read_events(db.database.connection(), Position::START, 3_000).await;
-        assert!(
-            stored
-                .unwrap()
-                .iter()
-                .map(|event| event.id)
-                .eq(events.iter().map(|event| event.id))
-        );
+        let ids: Vec<_> = events.iter().map(|event| event.id).collect();
+        await_committed_events(db, &ids).await;
     })
     .await;
 }

@@ -4,12 +4,12 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    Caller, CancelTaskInput, CreatedTask, Event, FactsReader, LinkAddress, NewAgentFileLink,
-    NewKnowledgeEntry, PersonRequestContent, PersonRequestSource, Position, SpaceChanges,
+    ACCOUNT_STOP_CHANGED, Caller, CancelTaskInput, CreatedTask, Event, FactsReader, LinkAddress,
+    NewAgentFileLink, NewKnowledgeEntry, PersonRequestContent, PersonRequestSource, SpaceChanges,
     SpaceRole, SpaceRoleCapInput, TaskCancelCode, TaskCancelReason, TaskReason, TaskTitle,
     TenantKind, add_space_member, approve_person_request, archive_space, ask_question, cancel_task,
     change_space, change_space_role_cap, claim_task, decide_agent_join, delete_agent_file,
-    link_agent_file, moment_facts, plan_task, read_agent_admissions, read_events, remove_agent,
+    link_agent_file, moment_facts, plan_task, read_agent_admissions, remove_agent,
     submit_person_request,
 };
 use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::super::helpers::{
     Fixture, Gates, PERSON_ID, SPACE, TENANT_ID, TestCallerResolver, change_space_member_role,
-    new_space, new_task, org_member, target, with_postgres, with_sqlite,
+    new_space, new_task, org_member, target, wait_for_events, with_postgres, with_sqlite,
 };
 use crate::task_claims::StepClock;
 
@@ -231,9 +231,12 @@ pub(super) fn stop() -> CancelTaskInput {
 
 /// One block per event, in log order, with each ID written as the order it first appears in.
 async fn render(fixture: &Fixture) -> String {
-    let events = read_events(&fixture.database, Position::START, 1_000)
-        .await
-        .unwrap();
+    // The account stop is the last write: once its event is readable, every earlier one is.
+    let events = wait_for_events(&fixture.database, 1, |event| {
+        event.kind == ACCOUNT_STOP_CHANGED.name
+    })
+    .await
+    .unwrap();
     let mut labels = Labels::default();
     let rows: Vec<_> = events.iter().map(|event| labels.event(event)).collect();
     let ids: Vec<_> = events.iter().map(|event| event.id).collect();
