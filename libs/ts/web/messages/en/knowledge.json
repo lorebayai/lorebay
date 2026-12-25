@@ -27,5 +27,8 @@
   "contributorApproval": "You’re a Contributor here, so a space lead approves your change.",
   "ruleEditorUnapprovable": "Rule changes can’t be approved here yet.",
   "unfollowableLinks": "Readers can’t follow {links}. Use Link to an entry, or a full web address.",
-  "invalidFolderName": "Enter a folder name. A folder can’t be named “.” or “..”."
+  "invalidFolderName": "Enter a folder name. A folder can’t be named “.” or “..”.",
+  "viewingVersion": "Version {version}.",
+  "versionInForce": "Version {version} is in force.",
+  "viewCurrentVersion": "View current version"
 }

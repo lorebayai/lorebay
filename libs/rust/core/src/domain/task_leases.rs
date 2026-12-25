@@ -35,7 +35,8 @@ use crate::repository::{
     app_hold_episodes,
 };
 use crate::{
-    Caller, EventKind, LibraryState, TASK_CANCELED, TASK_UNCLAIMED, Write, WriteOperation, messages,
+    Caller, EventKind, LibraryState, TASK_CANCELED, TASK_UNCLAIMED, TaskSettings, Write,
+    WriteOperation, messages,
 };
 
 pub const TASK_FLAGS_CHANGED: EventKind = EventKind {
@@ -46,30 +47,10 @@ pub const TASK_FINISHED: EventKind = EventKind {
     name: "task.finished",
     version: 1,
 };
-const DAY_MS: i64 = 86_400_000;
-
 /// Position in a sweep of tasks whose claims may have lapsed.
 pub type LapseCursor = (Option<DateTime<Utc>>, Uuid);
 
 const LAPSE_PAGE_SIZE: u64 = 32;
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct TaskTimers {
-    #[builder(default = Duration::from_secs(1800))]
-    pub claim_lease: Duration,
-    #[builder(default = Duration::from_secs(86400))]
-    pub lapse: Duration,
-    #[builder(default = Duration::from_secs(14400))]
-    pub quiet: Duration,
-    #[builder(default = Duration::from_secs(1800))]
-    pub quiet_early: Duration,
-}
-impl Default for TaskTimers {
-    fn default() -> Self {
-        Self::builder().build()
-    }
-}
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -83,13 +64,13 @@ pub struct TaskClaim {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskFlagKind {
-    /// Waiting task whose holding agent has made no recorded call for at least 24 hours.
+    /// Waiting task whose holding agent has made no recorded call for at least 24 hours, unless the server sets another time.
     AgentSilent,
     /// Open task blocked by a task that hasn't ended Done or Canceled.
     Blocked,
     /// Working task whose claim lease has lapsed.
     ClaimLapsed,
-    /// Planned task unstarted for at least 24 hours.
+    /// Planned task unstarted for at least 24 hours, unless the server sets another time.
     NotStarted,
     /// Working task with no recent writes beyond its quiet threshold.
     Quiet,
@@ -366,14 +347,15 @@ async fn current_flags_at(
         .await?
         .remove(&row.space_id)
         .unwrap_or_default();
-    let timers = write.task_timers();
+    let timers = write.task_settings();
     let claim = task_claim_at(row, now, &episodes, timers.lapse)?;
-    Ok(flags(row, now.timestamp_millis(), &episodes, claim))
+    let at = (now.timestamp_millis(), timers.stalled_after);
+    Ok(flags(row, at, &episodes, claim))
 }
 
 pub(super) fn flags(
     row: &task::Model,
-    now: i64,
+    (now, stalled_after): (i64, Duration),
     episodes: &HoldEpisodes,
     claim: Option<EffectiveClaim>,
 ) -> Vec<TaskFlag> {
@@ -392,7 +374,7 @@ pub(super) fn flags(
             "claim lapsed".into(),
         ),
         (
-            row.state == "planned" && planned_age >= DAY_MS,
+            row.state == "planned" && lasted(planned_age, stalled_after),
             TaskFlagKind::NotStarted,
             format!("planned {} · not started", age(planned_age)),
         ),
@@ -406,7 +388,7 @@ pub(super) async fn waiting_silent_flag<C: ConnectionTrait>(
     connection: &C,
     tenant: &str,
     row: &task::Model,
-    now: i64,
+    (now, stalled_after): (i64, Duration),
 ) -> anyhow::Result<Option<TaskFlag>> {
     if row.state != "waiting" {
         return Ok(None);
@@ -420,15 +402,19 @@ pub(super) async fn waiting_silent_flag<C: ConnectionTrait>(
         .last_call(require_stored_id(tenant)?, holder)
         .await?;
     let episodes = silence_episodes(connection, row, last_call).await?;
-    Ok(agent_silent_flag(last_call, now, &episodes))
+    Ok(agent_silent_flag(
+        last_call,
+        (now, stalled_after),
+        &episodes,
+    ))
 }
 
 pub(super) fn agent_silent_flag(
     last_call: Option<DateTimeWithTimeZone>,
-    now: i64,
+    at: (i64, Duration),
     episodes: &HoldEpisodes,
 ) -> Option<TaskFlag> {
-    silent_elapsed(last_call, now, episodes).map(|elapsed| TaskFlag {
+    silent_elapsed(last_call, at, episodes).map(|elapsed| TaskFlag {
         kind: TaskFlagKind::AgentSilent,
         words: format!("agent silent for {}", age(elapsed)),
     })
@@ -513,7 +499,7 @@ async fn renew_with(
     };
     row.claim_lapsed_at = None;
     row.lapsed_holder = None;
-    let deadline = stored_time(now + millis(write.task_timers().claim_lease)?)?;
+    let deadline = stored_time(now + millis(write.task_settings().claim_lease)?)?;
     row.claim_lapses_at = (row.state == "working").then_some(deadline);
     row.claim_lease_started_at = row.claim_lapses_at.map(|_| stored_time(now)).transpose()?;
     flag_event(write, &caller.tenant_id, row, &before, now).await?;
@@ -556,7 +542,7 @@ async fn lapsed_refusal(
         .await?
         .and_then(|claim| claim.grace_ends_at)
         .map(Into::into);
-    ended.state_reason = Some(lapse_failure(write.task_timers().lapse));
+    ended.state_reason = Some(lapse_failure(write.task_settings().lapse));
     ended_refusal((write.state(), write.handle(), caller), &ended, error).await
 }
 
@@ -642,7 +628,8 @@ async fn wait_snapshot(write: &Write<'_>, id: Uuid) -> anyhow::Result<task::Mode
     let connection = write.transaction();
     let db_now = write.pick_now().await?;
     let snapshot =
-        TaskSnapshot::for_tasks(connection, &[id], db_now, write.task_timers().claim_lease).await?;
+        TaskSnapshot::for_tasks(connection, &[id], db_now, write.task_settings().claim_lease)
+            .await?;
     TaskRepository::builder()
         .connection(connection)
         .snapshot(Some(snapshot))
@@ -745,7 +732,7 @@ async fn next_lapse_candidate(
     let tx = write.transaction();
     let now = write.clock_millis()?;
     let db_now = live_database_now(tx).await?;
-    let timers = write.task_timers();
+    let timers = write.task_settings();
     let candidates = TaskRepository::builder()
         .connection(tx)
         .build()
@@ -805,7 +792,7 @@ async fn current_claim(
         .await?
         .remove(&row.space_id)
         .unwrap_or_default();
-    let timers = write.task_timers();
+    let timers = write.task_settings();
     task_claim(row, now, &episodes, timers.lapse)
 }
 
@@ -900,6 +887,7 @@ pub async fn change_quiet_flags(
         .median_gaps(
             require_stored_id(&tenant)?,
             row.holder.into_iter().collect(),
+            write.task_settings().quiet_samples,
         )
         .await?;
     let episodes = task_episodes(write.transaction(), from_ref(&row))
@@ -913,7 +901,7 @@ pub async fn change_quiet_flags(
             &row,
             episodes.active_elapsed(wire_time(row.last_holder_write_at), now),
             &gaps,
-            write.task_timers(),
+            write.task_settings(),
         )?
     };
     if quiet != row.quiet {
@@ -1114,7 +1102,12 @@ async fn save_agent_call(
     last_call: Option<DateTimeWithTimeZone>,
 ) -> anyhow::Result<()> {
     let now = state.now_millis()?;
-    let due_at = now - millis(state.settings().core.agent_activity_saved_every)?;
+    let core = &state.settings().core;
+    // At most half the silence limit, so an agent that keeps calling never reads as silent.
+    let every = core
+        .agent_activity_saved_every
+        .min(core.tasks.stalled_after / 2);
+    let due_at = now - millis(every)?;
     let due = |last: DateTimeWithTimeZone| wire_time(last) <= due_at;
     if !last_call.is_none_or(due) {
         return Ok(());
@@ -1192,11 +1185,15 @@ async fn silence_episodes<C: ConnectionTrait>(
 
 fn silent_elapsed(
     last_call: Option<DateTimeWithTimeZone>,
-    now: i64,
+    (now, stalled_after): (i64, Duration),
     episodes: &HoldEpisodes,
 ) -> Option<i64> {
     let elapsed = episodes.active_elapsed(wire_time(last_call?), now);
-    (elapsed >= DAY_MS).then_some(elapsed)
+    lasted(elapsed, stalled_after).then_some(elapsed)
+}
+
+fn lasted(elapsed_millis: i64, period: Duration) -> bool {
+    u64::try_from(elapsed_millis).is_ok_and(|millis| Duration::from_millis(millis) >= period)
 }
 
 async fn confirm_abandoned(
@@ -1227,25 +1224,17 @@ async fn confirm_abandoned(
                         .median_gaps(
                             require_stored_id(&caller.tenant_id)?,
                             row.holder.into_iter().collect(),
+                            write.task_settings().quiet_samples,
                         )
                         .await?,
-                    write.task_timers(),
+                    write.task_settings(),
                 )?
         }
-        "planned" => app.active_elapsed(wire_time(row.state_changed_at), now) >= DAY_MS,
-        "waiting" => {
-            let tx = write.transaction();
-            let last_call = AgentActivityRepository::builder()
-                .connection(tx)
-                .build()
-                .lock_last_call(
-                    require_stored_id(&caller.tenant_id)?,
-                    row.holder.context("Waiting task has no holder")?,
-                )
-                .await?;
-            let episodes = silence_episodes(tx, row, last_call).await?;
-            silent_elapsed(last_call, now, &episodes).is_some()
-        }
+        "planned" => lasted(
+            app.active_elapsed(wire_time(row.state_changed_at), now),
+            write.task_settings().stalled_after,
+        ),
+        "waiting" => holder_silent(write, caller, row, now).await?,
         _ => false,
     };
     if !abandoned || !confirm {
@@ -1263,17 +1252,38 @@ async fn confirm_abandoned(
     Ok(())
 }
 
+async fn holder_silent(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &task::Model,
+    now: i64,
+) -> Result<bool, TaskError> {
+    let tx = write.transaction();
+    let last_call = AgentActivityRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_last_call(
+            require_stored_id(&caller.tenant_id)?,
+            row.holder.context("Waiting task has no holder")?,
+        )
+        .await?;
+    let episodes = silence_episodes(tx, row, last_call).await?;
+    let stalled_after = write.task_settings().stalled_after;
+    Ok(silent_elapsed(last_call, (now, stalled_after), &episodes).is_some())
+}
+
 fn quiet(
     row: &task::Model,
     elapsed: i64,
     gaps: &HashMap<Uuid, f64>,
-    timers: &TaskTimers,
+    timers: &TaskSettings,
 ) -> anyhow::Result<bool> {
     let gap = gaps
         .get(&row.holder.unwrap_or_default())
         .copied()
         .unwrap_or(millis(timers.quiet_early)? as f64);
-    Ok(row.state == "working" && elapsed as f64 > (2.0 * gap).max(millis(timers.quiet)? as f64))
+    let usual = f64::from(timers.quiet_factor) * gap;
+    Ok(row.state == "working" && elapsed as f64 > usual.max(millis(timers.quiet)? as f64))
 }
 
 async fn lapse_outcome(
@@ -1310,7 +1320,7 @@ async fn lapse_outcome(
                 row.person_id = planner;
                 row.state = "planned".into();
                 row.ended_at = None;
-                let lapse = write.task_timers().lapse;
+                let lapse = write.task_settings().lapse;
                 row.state_reason = Some(format!(
                     "{} recorded nothing for {}",
                     super::agent_names::agent_name(
@@ -1329,7 +1339,7 @@ async fn lapse_outcome(
         } else {
             row.state = "failed".into();
             row.ended_at = Some(row.state_changed_at);
-            row.state_reason = Some(lapse_failure(write.task_timers().lapse));
+            row.state_reason = Some(lapse_failure(write.task_settings().lapse));
             TASK_FINISHED
         }
     })

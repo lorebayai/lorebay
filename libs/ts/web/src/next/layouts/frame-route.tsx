@@ -1,6 +1,5 @@
 "use client";
 
-import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { hasBasePath } from "next/dist/client/has-base-path";
 import { removeBasePath } from "next/dist/client/remove-base-path";
 import {
@@ -38,7 +37,13 @@ import {
   withinBasePath,
   withPageQuery,
 } from "../../routes/web-address";
-import { routeIsVisible } from "../../shell/route-navigation";
+import { allowedRouteHref, routeIsVisible } from "../../shell/route-navigation";
+import { slugFromSpaceHref } from "../../views/spaces/space-address";
+import {
+  SpaceCreateDialog,
+  useCreateSpace,
+} from "../pages/space-create-dialog";
+import { usePhone } from "../pages/use-phone";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
 import { useRecordSearch } from "./record-search";
 import { HoldMove, MoveHeld, StartMove } from "./moved-address";
@@ -67,7 +72,6 @@ import {
 import type { DeletedNotice } from "../../server/deleted-notice";
 import type { FrameData } from "../../server/frame";
 import {
-  isDroppedConnection,
   isUnansweredStatus,
   type ActionResult,
 } from "../../shell/action-result";
@@ -342,6 +346,19 @@ export default function FrameRoute({
     .slice(0, 100)
     .map(({ id }: { id: string }) => id);
   const namespaceId = namespace.id;
+  const personal = namespace.kind === "personal";
+  const phone = usePhone();
+  const [creatingSpace, setCreatingSpace] = useState(false);
+  const spaceSlugs = useMemo(
+    () =>
+      new Set(
+        frame.spaces.flatMap((entry) => {
+          const slug = slugFromSpaceHref(entry.href);
+          return slug ? [slug] : [];
+        }),
+      ),
+    [frame.spaces],
+  );
   const countsKey = `${reader}/${namespaceId}/${namespace.slug}`;
   const seenState = isReleased("seen_state", frame.released);
   const spaceSnapshot = seenState ? frame.spaces : undefined;
@@ -377,7 +394,6 @@ export default function FrameRoute({
   );
   const restoringRef = useRef(latestNavigation().kept === true);
   const signingOut = useRef(false);
-  const ownSignOutRedirected = useRef(false);
   const signInHref = base + routePath("sign_in");
   const namespaceSlug = namespace.slug;
   const leaveSignedOut = useCallback(
@@ -471,13 +487,6 @@ export default function FrameRoute({
       return false;
     },
   });
-  // Reload once Next navigates to sign-in so the in-memory router cache drops prior pages.
-  useEffect(
-    () => () => {
-      if (ownSignOutRedirected.current) window.location.replace(signInHref);
-    },
-    [signInHref],
-  );
   const [pageNotices, setPageNotices] = useState(0);
   const countNotice = useCallback(() => {
     setPageNotices((count) => count + 1);
@@ -914,6 +923,29 @@ export default function FrameRoute({
     spaces: frame.spaces,
     pageRoutes: pages,
   };
+  const canCreateSpace =
+    !endingSession &&
+    namespace.permissions.has("write_content") &&
+    allowedRouteHref(
+      base,
+      navigation,
+      routePath("namespace", { namespace: namespace.slug }),
+      "namespace",
+      { params: { namespace: namespace.slug } },
+    ) !== undefined &&
+    (!personal || isReleased("personal_spaces", frame.released));
+  const createSpace = useCreateSpace({
+    namespace: namespace.slug,
+    organization: frame.namespace.name,
+    webBase: base,
+    personal,
+    canCreate: canCreateSpace,
+    takenSlugs: spaceSlugs,
+    startMove,
+    onCreated: () => {
+      setCreatingSpace(false);
+    },
+  });
   const activeSpace = currentSpace ? match?.params.space : undefined;
   const params: Readonly<Record<string, string>> = activeSpace
     ? { namespace: namespace.slug, space: activeSpace }
@@ -1026,21 +1058,21 @@ export default function FrameRoute({
     liveOutline.session?.stop();
     setRegisteredView(undefined);
     setEndingSession(true);
-    startTransition(async () => {
-      await pendingPost.current;
-      try {
-        await signOut();
-      } catch (error) {
-        if (isRedirectError(error)) {
-          ownSignOutRedirected.current = true;
-          announceSignOut(basePath);
-          throw error;
-        }
-        signingOut.current = false;
-        setEndingSession(false);
-        setSignOutFailed(true);
-        setOffline(isDroppedConnection(error) ? "offline" : "away");
+    void pendingPost.current.then(async () => {
+      const response = await fetch(base + "/web/sign-out", {
+        method: "POST",
+        headers: { "X-Lorebay-Request": "1" },
+      }).catch(() => undefined);
+      // Only the handler answers 204; a gateway's page can answer 200 with the cookies kept.
+      if (response?.status === 204) {
+        announceSignOut(basePath);
+        window.location.replace(signInHref);
+        return;
       }
+      signingOut.current = false;
+      setEndingSession(false);
+      setSignOutFailed(true);
+      setOffline(response ? "away" : "offline");
     });
   };
   const frameProps: Omit<AppFrameProps, "children"> = {
@@ -1101,6 +1133,37 @@ export default function FrameRoute({
     hideDesktopHeader: true,
     phonePage: match?.id === "task" ? "full" : undefined,
     scrollPhoneWorkspace: true,
+    onCreateSpace: canCreateSpace
+      ? () => {
+          createSpace.reset();
+          setCreatingSpace(true);
+        }
+      : undefined,
+    frameDialogs: (
+      <>
+        {frame.frameDialogs}
+        {canCreateSpace && (
+          <SpaceCreateDialog
+            open={creatingSpace}
+            phone={phone}
+            navigation={navigation}
+            namespace={namespace.slug}
+            webBase={base}
+            organization={frame.namespace.name}
+            personal={personal}
+            pending={createSpace.pending}
+            refusal={createSpace.refusal}
+            takenSlugs={createSpace.takenSlugs}
+            onClose={() => {
+              setCreatingSpace(false);
+            }}
+            onCreate={(draft) => {
+              void createSpace.handleCreate(draft);
+            }}
+          />
+        )}
+      </>
+    ),
     onNavigate: navigate,
     onSignOut: runSignOut,
   };

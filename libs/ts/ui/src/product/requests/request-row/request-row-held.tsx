@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -54,12 +55,15 @@ export function RequestRowHeld({
   undoRef,
   undoPending,
   silent,
-  undoLabel = "Undo",
-  undoHint = "Undo for 10 seconds.",
+  undoLabel,
+  undoHint,
   render,
   className,
   ...props
 }: RequestRowHeldProps) {
+  const t = useTranslations();
+  const label = undoLabel ?? t("ui.requests.requestRowHeld.undo");
+  const hint = undoHint ?? t("ui.requests.requestRowHeld.undoHint");
   const textId = useId();
   const syncTimer = useCallback(
     (bar: HTMLSpanElement | null) => {
@@ -97,7 +101,7 @@ export function RequestRowHeld({
                   <strong>{detail}</strong>
                 </>
               )}
-              <VisuallyHidden>. {undoHint}</VisuallyHidden>
+              <VisuallyHidden>. {hint}</VisuallyHidden>
             </p>
             <Button
               ref={undoRef}
@@ -108,7 +112,7 @@ export function RequestRowHeld({
               aria-describedby={textId}
               onClick={onUndo}
             >
-              {undoLabel}
+              {label}
             </Button>
             <span className={styles.timer} aria-hidden="true">
               <span ref={syncTimer} />

@@ -1,12 +1,12 @@
 import { useTranslations } from "#translator";
 import { Figure } from "@lorebay/ui/figure";
+import { useFormats } from "@lorebay/ui/format";
 
 import {
   Agent,
   Count,
   Empty,
   Rows,
-  dollars,
   inScope,
   sizeLimit,
   type WidgetContentProps,
@@ -51,6 +51,7 @@ export function HomeAgentSpend({
   };
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const records = data.spend
     .filter(
       (row) =>
@@ -66,17 +67,17 @@ export function HomeAgentSpend({
           ? compareReports(a.record, b.record, "largest-figure")
           : 0) ||
         compareReports(a.record, b.record, "latest-report") ||
-        a.name.localeCompare(b.name),
+        format.compare(a.name, b.name),
     );
   if (!records.length)
     return (
       <Empty
-        name="Agent spend"
-        message="Spend will appear here when your agents report it."
+        name={t("ui.widgets.agentSpend.title")}
+        message={t("ui.widgets.agentSpend.homeEmpty")}
       />
     );
   const reported = records.flatMap(({ record }) => record ?? []);
-  const history = spendHistory(data.spendDays ?? [], reported);
+  const history = spendHistory(data.spendDays ?? [], reported, t, format);
   const showHistory =
     !phone &&
     (size !== "S" || fullList) &&
@@ -96,19 +97,28 @@ export function HomeAgentSpend({
   const missing = records.filter(
     ({ record }) => !record || record.report.kind === "stopped",
   ).length;
-  const count = [
-    subscriptions > 0 && `${String(subscriptions)} on a subscription`,
-    missing > 0 && `${String(missing)} not reporting`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const subscriptionText =
+    subscriptions > 0
+      ? t("ui.widgets.agentSpend.onSubscription", { count: subscriptions })
+      : "";
+  const missingText =
+    missing > 0
+      ? t("ui.widgets.agentSpend.notReporting", { count: missing })
+      : "";
+  const count =
+    subscriptionText && missingText
+      ? t("ui.widgets.agentSpend.summaryBoth", {
+          subscriptions: subscriptionText,
+          stopped: missingText,
+        })
+      : subscriptionText || missingText;
   return (
     <>
-      <Figure name="Spend reported by agents">
+      <Figure name={t("ui.widgets.agentSpend.homeFigureName")}>
         <div className={css.countLine}>
           <Count
-            value={dollars.format(history.todayTotal)}
-            label="reported today"
+            value={format.money(history.todayTotal)}
+            label={t("ui.widgets.agentSpend.reportedToday")}
           />
           {count && <p className={css.countComparison}>{count}</p>}
         </div>
@@ -129,34 +139,46 @@ export function HomeAgentSpend({
             .slice(0, fullList ? undefined : sizeLimit[size])
             .map(({ name, id, record }) => {
               const report = record?.report;
+              const basis =
+                report?.kind === "reported"
+                  ? t(
+                      report.basis === "estimated"
+                        ? "ui.widgets.agentSpend.estimated"
+                        : "ui.widgets.agentSpend.metered",
+                    )
+                  : "";
               return {
                 id: name,
                 title: <Agent name={name} contributors={contributors} />,
                 note:
                   report?.kind === "reported"
-                    ? [
-                        report.amountPeriod === "cumulative" &&
-                          cumulativeSpendLabel(t),
-                        report.basis === "estimated" ? "Estimated" : "Metered",
-                        `${report.age} ago`,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")
+                    ? report.amountPeriod === "cumulative"
+                      ? t("ui.widgets.agentSpend.reportedCumulativeNote", {
+                          period: cumulativeSpendLabel(t),
+                          basis,
+                          age: report.age,
+                        })
+                      : t("ui.widgets.agentSpend.reportedNote", {
+                          basis,
+                          age: report.age,
+                        })
                     : report?.kind === "stopped"
-                      ? `Reports stopped ${report.age} ago`
+                      ? t("ui.widgets.agentSpend.stoppedNote", {
+                          age: report.age,
+                        })
                       : undefined,
                 mark:
                   report?.kind === "reported"
-                    ? dollars.format(report.amount)
+                    ? format.money(report.amount)
                     : report?.kind === "subscription"
-                      ? "Subscription"
-                      : "No report",
+                      ? t("ui.widgets.agentSpend.subscription")
+                      : t("ui.widgets.agentSpend.noReport"),
                 open: offline
                   ? undefined
                   : () => {
                       onOpen(
                         name,
-                        "Spend reported by the agent",
+                        t("ui.widgets.agentSpend.spendReportedByAgent"),
                         `/agents/${id}#spend`,
                       );
                     },
@@ -169,13 +191,16 @@ export function HomeAgentSpend({
       ) : null}
       {!preview && !readOnly && (
         <p className={css.caption}>
-          Reported by agents
+          {t("ui.widgets.agentSpend.reportedByAgents")}
           {!offline && records[0] && (
             <>
               {" · "}
               <a href={`/agents/${records[0].id}#spend`}>
-                How to stop{" "}
-                {records.length === 1 ? records[0].name : "an agent"}
+                {t.rich("ui.widgets.agentSpend.howToStopHome", {
+                  single: records.length === 1 ? "yes" : "no",
+                  name: records[0].name,
+                  v: (chunks) => <bdi>{chunks}</bdi>,
+                })}
               </a>
             </>
           )}

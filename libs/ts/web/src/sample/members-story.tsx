@@ -53,6 +53,7 @@ import {
 import { manyAgents, manyEffects, sampleOperation } from "./org-members-states";
 import {
   memberRole,
+  roleImpact,
   type MemberRecord,
   type RemovalImpact,
   type MembersFilters,
@@ -1911,11 +1912,13 @@ export function OrgMembersStory({
   };
   const privateRolePreview = state === "host-role-private";
   const listsCoreRoleIds = state === "host-role-core-ids";
+  const resumedPreview = state === "role-resumed-changed-preview";
   const offersHostRole =
     state === "host-role" ||
     state === "host-role-filter" ||
     privateRolePreview ||
-    listsCoreRoleIds;
+    listsCoreRoleIds ||
+    resumedPreview;
   const orgRoles: readonly HostRole[] =
     offersHostRole || state === "host-role-off"
       ? [...coreRoleList(englishTranslator), readerRole]
@@ -2169,6 +2172,51 @@ export function OrgMembersStory({
       person: { id: target.personId, role },
     });
   };
+  function readerChange(privateOnly: boolean) {
+    const preview: RoleChangeEffect[] = [];
+    if (!privateOnly) {
+      preview.push(
+        {
+          kind: "space",
+          space: { id: "crew", name: crewSpaceName },
+          from: "admin",
+          to: "viewer",
+          goals: [
+            { id: "launch-checklist", key: "G-3" },
+            { id: "launch-faq", key: "G-7" },
+          ],
+          requests: 2,
+          lines: ["Their launch review passes on."],
+        },
+        {
+          kind: "space",
+          space: {
+            id: "research",
+            name:
+              world.spaces.find(({ id }) => id === "research")?.name ??
+              "Customer research",
+          },
+          from: "contributor",
+          to: "viewer",
+          goals: [],
+          requests: 0,
+          lines: [],
+        },
+      );
+    }
+    preview.push({
+      kind: "private_spaces",
+      spaces: 1,
+      goals: 1,
+      requests: 2,
+      lines: [],
+    });
+    return {
+      applied: false,
+      preview,
+      hostLines: ["They leave the Weekly digest list."],
+    };
+  }
   const hostChangeRole: NonNullable<
     NonNullable<PersonRecordViewProps["roleChange"]>["host"]
   > = (target, roleId, confirm) => {
@@ -2182,54 +2230,11 @@ export function OrgMembersStory({
       });
     }
     if (!confirm) {
-      const preview: RoleChangeEffect[] = [];
-      if (roleId === readerRole.id) {
-        if (!privateRolePreview) {
-          preview.push(
-            {
-              kind: "space",
-              space: { id: "crew", name: crewSpaceName },
-              from: "admin",
-              to: "viewer",
-              goals: [
-                { id: "launch-checklist", key: "G-3" },
-                { id: "launch-faq", key: "G-7" },
-              ],
-              requests: 2,
-              lines: ["Their launch review passes on."],
-            },
-            {
-              kind: "space",
-              space: {
-                id: "research",
-                name:
-                  world.spaces.find(({ id }) => id === "research")?.name ??
-                  "Customer research",
-              },
-              from: "contributor",
-              to: "viewer",
-              goals: [],
-              requests: 0,
-              lines: [],
-            },
-          );
-        }
-        preview.push({
-          kind: "private_spaces",
-          spaces: 1,
-          goals: 1,
-          requests: 2,
-          lines: [],
-        });
-      }
-      return Promise.resolve({
-        applied: false,
-        preview,
-        hostLines:
-          roleId === readerRole.id
-            ? ["They leave the Weekly digest list."]
-            : [],
-      });
+      return Promise.resolve(
+        roleId === readerRole.id
+          ? readerChange(privateRolePreview)
+          : { applied: false, preview: [], hostLines: [] },
+      );
     }
     const { namespaceId, personId } = target;
     if (roleId === readerRole.id) {
@@ -2326,11 +2331,33 @@ export function OrgMembersStory({
               member={current}
               phone={phone}
               availability={recordAvailability}
-              initialOperation={sampleOperation(
-                state,
-                current,
-                removalImpact(current),
-              )}
+              initialOperation={
+                resumedPreview
+                  ? {
+                      kind: "role",
+                      intent: {
+                        kind: "role",
+                        from: memberRole(current, orgRoles),
+                        to: readerRole.id,
+                      },
+                      option: readerRole,
+                      change: readerChange(false),
+                      impact: roleImpact(current, readerChange(false)),
+                      previewChanged: true,
+                      confirm: async () => {
+                        const receipt = await hostChangeRole(
+                          { namespaceId: namespace.id, personId: current.id },
+                          readerRole.id,
+                          true,
+                        );
+                        if ("refusal" in receipt) return receipt;
+                        return receipt.applied
+                          ? { role: readerRole.id }
+                          : { preview: receipt };
+                      },
+                    }
+                  : sampleOperation(state, current, removalImpact(current))
+              }
               onRetry={retry}
               canManage={canManage}
               canReadRegistry={admin}

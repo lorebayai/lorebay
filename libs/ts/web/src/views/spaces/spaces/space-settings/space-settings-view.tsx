@@ -117,6 +117,7 @@ type SpaceSettingEditor =
       hint?: string;
       maxLength?: number;
       optional?: boolean;
+      validate?: (value: string) => string | undefined;
     }
   | {
       kind: "radio" | "cards" | "select";
@@ -521,11 +522,16 @@ function Editor({
     setPrevEditError(edit.error);
     setError(edit.error);
   }
+  const liveError =
+    field.kind === "text" && field.validate
+      ? field.validate(value.trim())
+      : undefined;
+  const shownError = error ?? liveError;
   const id = useId();
   let input: ReactNode;
   if (field.kind === "text") {
     input = (
-      <Field invalid={!!error}>
+      <Field invalid={!!shownError}>
         <VisuallyHidden>
           <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
         </VisuallyHidden>
@@ -540,7 +546,7 @@ function Editor({
           }}
         />
         {field.hint && <FieldDescription>{field.hint}</FieldDescription>}
-        {error && <FieldError>{error}</FieldError>}
+        {shownError && <FieldError>{shownError}</FieldError>}
       </Field>
     );
   } else if (field.kind === "select") {
@@ -608,7 +614,7 @@ function Editor({
   }
   const canSave =
     field.kind === "text"
-      ? value.trim() !== "" || field.optional
+      ? !liveError && (value.trim() !== "" || field.optional)
       : field.choices.some(
           (choice) => choice.value === value && !choice.disabled,
         );

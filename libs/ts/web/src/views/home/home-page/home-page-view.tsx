@@ -228,6 +228,8 @@ export interface HomePageViewProps {
   emptyCard?: ReactNode;
   /** The Host's banner, such as a waiting invitation, above the page's content. */
   inboxBanner?: ReactNode;
+  /** Whether a banner is currently open (distinct while a dismissed banner finishes collapsing). */
+  hasBanner?: boolean;
   /** Kinds this server serves; the others are neither drawn nor offered. */
   offered?: (kind: WidgetKind) => boolean;
 }
@@ -688,6 +690,7 @@ function HomePageContent({
   homeEmpty,
   emptyCard,
   inboxBanner,
+  hasBanner,
   offered,
   actionError,
   setActionError,
@@ -2145,6 +2148,7 @@ function HomePageContent({
             homeEmpty={homeEmpty}
             emptyCard={emptyCard}
             inboxBanner={inboxBanner}
+            hasBanner={hasBanner}
           />
         ) : failed ? (
           <>
@@ -2367,7 +2371,11 @@ function HomePageContent({
                     canBrowseSpaces && namespaceHref && namespaceName ? (
                       <Button
                         // The banner holds the view's one primary action.
-                        variant={inboxBanner ? "secondary" : "primary"}
+                        variant={
+                          (hasBanner ?? Boolean(inboxBanner))
+                            ? "secondary"
+                            : "primary"
+                        }
                         size="lg"
                         render={<a href={namespaceHref} />}
                         onClick={(event) => {

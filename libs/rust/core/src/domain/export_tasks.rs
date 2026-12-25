@@ -15,7 +15,7 @@ use super::live_database_now;
 use super::people::people_names;
 use super::space_hold::HoldEpisodes;
 use super::spaces::space_identity;
-use super::task_leases::{TaskTimers, agent_silent_flag, task_episodes_since};
+use super::task_leases::{agent_silent_flag, task_episodes_since};
 use super::task_links::load_task_links;
 use super::task_results::{ResultVersionContext, hydrate_results_for_tasks, result_version};
 use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
@@ -34,7 +34,7 @@ use crate::repository::{
 };
 use crate::{
     Checkpoint, LibrarySettings, LibraryState, OperationHandle, ParentTask, ResultDeliverable,
-    Task, TaskGoal, TaskResult, TaskResultVersion, TaskState, TaskVerdict,
+    Task, TaskGoal, TaskResult, TaskResultVersion, TaskSettings, TaskState, TaskVerdict,
     TombstoneDeliverableRole,
 };
 
@@ -62,7 +62,7 @@ pub(super) async fn read_tasks(
         &[space],
         None,
         db_now,
-        state.settings().core.task_timers.claim_lease,
+        state.settings().core.tasks.claim_lease,
     )
     .await?;
     let rows = TaskRepository::builder()
@@ -112,12 +112,12 @@ async fn project_tasks(
         space_name,
         now,
         episodes,
-        timers: &state.settings().core.task_timers,
+        timers: &state.settings().core.tasks,
         settings: state.settings(),
     };
     let mut checkpoints = load_checkpoints(tx, &rows, &agents).await?;
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
-    let lease = state.settings().core.task_timers.claim_lease;
+    let lease = state.settings().core.tasks.claim_lease;
     let tenant = rows.first().map(|row| row.tenant_id).unwrap_or_default();
     let mut links = load_task_links((state, None), tx, (tenant, &ids), (db_now, lease)).await?;
     let entries = rows
@@ -202,7 +202,7 @@ struct TaskContext<'a> {
     space_name: String,
     now: i64,
     episodes: HoldEpisodes,
-    timers: &'a TaskTimers,
+    timers: &'a TaskSettings,
     settings: &'a LibrarySettings,
 }
 
@@ -315,8 +315,9 @@ impl TaskResults {
         task.result = current_result_versions(&row)
             .find_map(|version| rows.iter().find(|result| result.version == version))
             .and_then(|row| self.hydrated.get(&row.id).cloned());
+        let silence = (context.now, context.timers.stalled_after);
         if task.state == TaskState::Waiting
-            && let Some(flag) = agent_silent_flag(last_call, context.now, &context.episodes)
+            && let Some(flag) = agent_silent_flag(last_call, silence, &context.episodes)
         {
             task.flags.push(flag);
         }

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
@@ -128,6 +128,20 @@ fn assert_claim_stopped(after: &Value, before: &Value) {
 }
 
 #[tokio::test]
+async fn claim_lasts_the_configured_lapse_when_its_lease_is_unset() {
+    let server = Server::configured(|config| config["tasks"]["lapse"] = json!("20m")).await;
+    let (person, space, agent) = setup_pair(&server).await;
+    let callers = (&server, &person, &agent.tokens);
+    let space_id = space["id"].as_str().unwrap();
+
+    let task = create_held(callers, space_id, "Short lapse", "sess-1").await;
+
+    let left = rfc3339_millis(&task["claim"]["lapses_at"]) - Utc::now().timestamp_millis();
+    assert!((19 * 60_000..=20 * 60_000).contains(&left), "{task}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn renewal_token_extends_its_claim_until_rotated() {
     let server = Server::start().await;
     let (person, space, agent) = setup_pair(&server).await;
@@ -146,6 +160,8 @@ async fn renewal_token_extends_its_claim_until_rotated() {
     let before = read_task(&server, &person, space_id, first_id).await;
     let response = post_renewal(&server, "team", original, body.clone()).await;
     assert_eq!(response.status(), StatusCode::OK);
+    let body_json: Value = response.json().await.unwrap();
+    assert_eq!(body_json["renewed"], true);
     let renewed = read_task(&server, &person, space_id, first_id).await;
     assert!(
         rfc3339_millis(&renewed["claim"]["lapses_at"])
@@ -306,6 +322,7 @@ async fn verify_passthrough_cases(
     assert_eq!(status, StatusCode::OK, "{text}");
     let unchanged: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(unchanged["state"], "working");
+    assert_eq!(unchanged["renewed"], false);
     assert_eq!(
         rfc3339_millis(&unchanged["claim"]["lapses_at"]),
         rfc3339_millis(&task["claim"]["lapses_at"])

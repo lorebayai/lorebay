@@ -170,4 +170,4 @@ async function readAppFrame(
   return { frame, namespace, reader: viewer.userId, moved, deleted };
 }
 
-export default withAreas(["agents", "catchUp"], AppLayout);
+export default withAreas(["agents", "catchUp", "spaces"], AppLayout);

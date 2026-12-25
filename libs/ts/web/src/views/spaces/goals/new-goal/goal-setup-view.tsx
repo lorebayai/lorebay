@@ -1,9 +1,12 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { isReleased } from "../../../../capabilities";
 import { DatePicker, type DatePickerProps } from "@lorebay/ui/date-picker";
+import { useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { Input } from "@lorebay/ui/input";
 import {
   Select,
@@ -26,11 +29,9 @@ import css from "../decision-shell/decision-shell.module.css";
 import { Cancel, Modal } from "@lorebay/ui/space-list";
 import layout from "./goal-setup.module.css";
 
-const formatDay = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-});
+export const defaultGoalFinding = "a link or a note";
+const isolate = (value: string) => `\u2068${value}\u2069`;
+const noOffer = "";
 
 export const cadences = [
   "Daily",
@@ -38,6 +39,12 @@ export const cadences = [
   "Every two weeks",
   "Monthly",
 ] as const;
+const cadenceKeys = {
+  Daily: "web.goals.setup.cadenceDaily",
+  Weekly: "web.goals.setup.cadenceWeekly",
+  "Every two weeks": "web.goals.setup.cadenceTwoWeeks",
+  Monthly: "web.goals.setup.cadenceMonthly",
+} as const;
 
 type Due = NonNullable<DatePickerProps["value"]>;
 type InitialGoalTerms = {
@@ -50,25 +57,35 @@ type InitialGoalTerms = {
   budget: number | null;
 };
 type CheckKind = "pass-fail" | "target" | "judgment";
-const kinds = {
-  "pass-fail": "Pass/fail",
-  target: "Target",
-  judgment: "Judgment",
-};
+const kindKeys = {
+  "pass-fail": "web.goals.setup.kindPassFail",
+  target: "web.goals.setup.kindTarget",
+  judgment: "web.goals.setup.kindJudgment",
+} as const;
 const periods = {
-  Day: "day",
-  Week: "week",
-  "Two weeks": "two weeks",
-  Month: "month",
-};
+  day: "day",
+  week: "week",
+  two_weeks: "two weeks",
+  month: "month",
+} as const;
 type Period = keyof typeof periods;
+const periodKeys = {
+  day: "web.goals.setup.periodDay",
+  week: "web.goals.setup.periodWeek",
+  two_weeks: "web.goals.setup.periodTwoWeeks",
+  month: "web.goals.setup.periodMonth",
+} as const;
+const directionKeys = {
+  at_most: "web.goals.setup.directionAtMost",
+  at_least: "web.goals.setup.directionAtLeast",
+} as const;
 type CheckDraft = {
   key: number;
   wording: string;
   proof: string;
   kind: CheckKind;
   unit: string;
-  direction: "at most" | "at least";
+  direction: "at_most" | "at_least";
   baseline: string;
   target: string;
   decider: string;
@@ -92,7 +109,7 @@ function blankCheck(key: number, owner: string): CheckDraft {
     proof: "",
     kind: "pass-fail",
     unit: "",
-    direction: "at most",
+    direction: "at_most",
     baseline: "",
     target: "",
     decider: owner,
@@ -137,8 +154,14 @@ const options = <T extends string>(values: readonly T[]) =>
 
 export type GoalGateDraft = { action: string; approver: string };
 
-export function goalGateWords({ action, approver }: GoalGateDraft) {
-  return `${action.trim()} · ${approver} approves`;
+export function goalGateWords(
+  t: Translate,
+  { action, approver }: GoalGateDraft,
+) {
+  return t("web.goals.setup.gateWords", {
+    action: isolate(action.trim()),
+    approver: isolate(approver),
+  });
 }
 
 export function GoalGateFields({
@@ -152,19 +175,19 @@ export function GoalGateFields({
   optional?: boolean;
   onChange: (value: GoalGateDraft) => void;
 }) {
+  const t = useTranslations();
   const id = useId();
   return (
     <>
       <div className={css.field}>
         <label className={css.label} htmlFor={id}>
-          {optional ? (
-            <>
-              Ask before&nbsp;
-              <span className={layout.optional}>·&nbsp;optional</span>
-            </>
-          ) : (
-            "Action agents must ask about"
-          )}
+          {optional
+            ? t.rich("web.goals.setup.askBeforeOptional", {
+                opt: (chunks) => (
+                  <span className={layout.optional}>{chunks}</span>
+                ),
+              })
+            : t("web.goals.setup.actionAgentsMustAsk")}
         </label>
         <Input
           id={id}
@@ -172,14 +195,14 @@ export function GoalGateFields({
           onValueChange={(action) => {
             onChange({ ...value, action });
           }}
-          placeholder="e.g. Payments over $1,000"
+          placeholder={t("web.goals.setup.actionPlaceholder")}
         />
       </div>
       {value.action.trim() && (
         <div className={css.field}>
-          <span className={css.label}>Who approves?</span>
+          <span className={css.label}>{t("web.goals.setup.whoApproves")}</span>
           <Picker
-            label="Who approves?"
+            label={t("web.goals.setup.whoApproves")}
             value={value.approver}
             set={(approver) => {
               onChange({ ...value, approver });
@@ -240,6 +263,8 @@ export function GoalSetupView({
     },
   ) => void;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const id = useId();
   const checkKinds =
     !requireFutureDue && isReleased("goal_check_forms", released);
@@ -265,13 +290,13 @@ export function GoalSetupView({
   const [period, setPeriod] = useState<Period>(
     (Object.keys(periods) as Period[]).find(
       (value) => periods[value] === initial?.cadence,
-    ) ?? "Week",
+    ) ?? "week",
   );
   const [gate, setGate] = useState<GoalGateDraft>({
     action: "",
     approver: owner,
   });
-  const [offer, setOffer] = useState("No one");
+  const [offer, setOffer] = useState(noOffer);
   const [constraints, setConstraints] = useState(initial?.constraints ?? "");
   const [cadence, setCadence] = useState(initial?.cadence ?? "Weekly");
   const [budget, setBudget] = useState(initial?.budget?.toString() ?? "");
@@ -318,34 +343,31 @@ export function GoalSetupView({
               !Number.isFinite(Number(check.baseline)) ||
               !Number.isFinite(Number(check.target))),
         )
-        .map(({ key }) => [
-          key,
-          "Enter a unit, a numeric baseline and a numeric target.",
-        ]),
+        .map(({ key }) => [key, t("web.goals.setup.targetError")]),
     );
     const nextErrors: Errors = {
-      name: name.trim() ? undefined : "Enter a title.",
-      outcome: outcome.trim() ? undefined : "Describe the outcome.",
+      name: name.trim() ? undefined : t("web.goals.setup.nameError"),
+      outcome: outcome.trim() ? undefined : t("web.goals.setup.outcomeError"),
       due: repeating
         ? undefined
         : !due
-          ? "Choose a due date."
-          : requireFutureDue && due.localeCompare(today) <= 0
-            ? "Choose a due date after today."
-            : !initial && due.localeCompare(today) < 0
-              ? "Choose today or a later date."
+          ? t("web.goals.setup.dueMissingError")
+          : requireFutureDue && due <= today
+            ? t("web.goals.setup.dueFutureError")
+            : !initial && due < today
+              ? t("web.goals.setup.dueTodayOrLaterError")
               : undefined,
       targets: Object.keys(targetErrors).length ? targetErrors : undefined,
       check:
         incompleteCheck >= 0
-          ? "Enter the check wording."
+          ? t("web.goals.setup.checkWordingError")
           : entries.length
             ? undefined
-            : "Add at least one check.",
+            : t("web.goals.setup.checkMissingError"),
       budget:
         budget.trim() &&
         (!Number.isFinite(Number(budget)) || Number(budget) < 0)
-          ? "Enter a budget of $0 or more."
+          ? t("web.goals.setup.budgetError")
           : undefined,
     };
     setErrors(nextErrors);
@@ -369,19 +391,23 @@ export function GoalSetupView({
           id: "C-" + String(initial ? check.key : index + 1),
           title: check.wording.trim(),
           state: "unchecked",
-          finding: check.proof.trim() || "a link or a note",
+          finding: check.proof.trim() || defaultGoalFinding,
           summary: "Not checked yet",
           decider: check.kind === "judgment" ? check.decider : undefined,
           targetTerms:
             check.kind === "target"
-              ? `${check.direction} ${check.target.trim()} ${check.unit.trim()} · baseline ${check.baseline.trim()} ${check.unit.trim()}`
+              ? t("web.goals.setup.targetTerms", {
+                  direction: t(directionKeys[check.direction]),
+                  target: isolate(check.target.trim()),
+                  baseline: isolate(check.baseline.trim()),
+                  unit: isolate(check.unit.trim()),
+                })
               : undefined,
           target:
             check.kind === "target"
               ? {
                   name: check.wording.trim(),
-                  direction:
-                    check.direction === "at most" ? "at_most" : "at_least",
+                  direction: check.direction,
                   unit: check.unit.trim(),
                   baseline: Number(check.baseline),
                   target: Number(check.target),
@@ -394,8 +420,8 @@ export function GoalSetupView({
         constraints: constraints.trim(),
         cadence: repeating ? undefined : cadence,
         budget: budget.trim() ? Number(budget) : undefined,
-        gate: gate.action.trim() ? goalGateWords(gate) : undefined,
-        offer: offer === "No one" ? undefined : offer,
+        gate: gate.action.trim() ? goalGateWords(t, gate) : undefined,
+        offer: offer === noOffer ? undefined : offer,
       },
       {
         due,
@@ -424,7 +450,11 @@ export function GoalSetupView({
 
   return (
     <Modal
-      title={initial ? "Edit goal" : `New goal in ${space}`}
+      title={
+        initial
+          ? t("web.goals.setup.editTitle")
+          : t("web.goals.setup.newTitle", { space: isolate(space) })
+      }
       description={context}
       phone={phone}
       onClose={onClose}
@@ -433,7 +463,9 @@ export function GoalSetupView({
         <>
           <Cancel onClick={onClose} />
           <Button variant="primary" type="submit" form={id}>
-            {initial ? "Save changes" : "Create goal"}
+            {initial
+              ? t("web.goals.setup.saveChanges")
+              : t("web.goals.setup.createGoal")}
           </Button>
         </>
       }
@@ -450,7 +482,7 @@ export function GoalSetupView({
         >
           <div className={css.field}>
             <label className={css.label} htmlFor={`${id}-name`}>
-              Title
+              {t("web.goals.setup.titleLabel")}
             </label>
             <Input
               id={`${id}-name`}
@@ -466,7 +498,7 @@ export function GoalSetupView({
           </div>
           <div className={css.field}>
             <label className={css.label} htmlFor={`${id}-outcome`}>
-              Outcome
+              {t("web.goals.setup.outcomeLabel")}
             </label>
             <Textarea
               id={`${id}-outcome`}
@@ -484,17 +516,20 @@ export function GoalSetupView({
           <div className={layout.formDates}>
             {repeating ? (
               <div className={css.field}>
-                <span className={css.label}>Every</span>
+                <span className={css.label}>{t("web.goals.setup.every")}</span>
                 <Picker
-                  label="Every"
+                  label={t("web.goals.setup.every")}
                   value={period}
                   set={setPeriod}
-                  options={options(Object.keys(periods) as Period[])}
+                  options={(Object.keys(periods) as Period[]).map((value) => ({
+                    value,
+                    label: t(periodKeys[value]),
+                  }))}
                 />
               </div>
             ) : (
               <div className={css.field}>
-                <span className={css.label}>Due</span>
+                <span className={css.label}>{t("web.goals.setup.due")}</span>
                 <DatePicker
                   today={today}
                   value={due}
@@ -504,8 +539,10 @@ export function GoalSetupView({
                   }}
                   triggerLabel={(value) =>
                     value
-                      ? `Due ${formatDay.format(new Date(value))}`
-                      : "Choose a due date"
+                      ? t("web.goals.setup.dueTrigger", {
+                          date: format.monthDay(value),
+                        })
+                      : t("web.goals.setup.chooseDueDate")
                   }
                   renderTrigger={<Button {...errorProps("due")} />}
                 />
@@ -522,12 +559,14 @@ export function GoalSetupView({
                 >
                   <CheckboxIndicator />
                 </Checkbox>
-                Repeats
+                {t("web.goals.setup.repeats")}
               </label>
             )}
           </div>
           <fieldset className={css.fields}>
-            <legend className={css.label}>How will we know?</legend>
+            <legend className={css.label}>
+              {t("web.goals.setup.howWillWeKnow")}
+            </legend>
             {draft.map((check, index) => (
               <div className={layout.checkDraft} key={check.key}>
                 <div className={layout.checkFields}>
@@ -537,8 +576,12 @@ export function GoalSetupView({
                       htmlFor={`${id}-check-${String(check.key)}`}
                     >
                       {check.kind === "target"
-                        ? "Target name"
-                        : `Check ${String(index + 1)}`}
+                        ? t("web.goals.setup.targetName")
+                        : t("web.goals.setup.checkNumber", {
+                            number: format.number(index + 1, {
+                              useGrouping: false,
+                            }),
+                          })}
                     </label>
                     <Input
                       id={`${id}-check-${String(check.key)}`}
@@ -555,8 +598,11 @@ export function GoalSetupView({
                       className={css.label}
                       htmlFor={`${id}-proof-${String(check.key)}`}
                     >
-                      Proof to look for&nbsp;
-                      <span className={layout.optional}>·&nbsp;optional</span>
+                      {t.rich("web.goals.setup.proofToLookFor", {
+                        opt: (chunks) => (
+                          <span className={layout.optional}>{chunks}</span>
+                        ),
+                      })}
                     </label>
                     <Input
                       id={`${id}-proof-${String(check.key)}`}
@@ -564,33 +610,41 @@ export function GoalSetupView({
                       onValueChange={(value) => {
                         updateCheck(check.key, "proof", value);
                       }}
-                      placeholder="e.g. the live page"
+                      placeholder={t("web.goals.setup.proofPlaceholder")}
                     />
                   </div>
                 </div>
                 {checkKinds && (
                   <>
                     <div className={css.field}>
-                      <span className={css.label}>Kind</span>
+                      <span className={css.label}>
+                        {t("web.goals.setup.kindLabel")}
+                      </span>
                       <Picker
-                        label={`Kind for check ${String(index + 1)}`}
+                        label={t("web.goals.setup.kindForCheck", {
+                          number: format.number(index + 1, {
+                            useGrouping: false,
+                          }),
+                        })}
                         value={check.kind}
                         set={(value) => {
                           updateCheck(check.key, "kind", value);
                         }}
-                        options={Object.entries(kinds).map(
-                          ([value, label]) => ({
-                            value: value as CheckKind,
-                            label,
+                        options={(Object.keys(kindKeys) as CheckKind[]).map(
+                          (value) => ({
+                            value,
+                            label: t(kindKeys[value]),
                           }),
                         )}
                       />
                     </div>
                     {check.kind === "judgment" && (
                       <div className={css.field}>
-                        <span className={css.label}>Who decides?</span>
+                        <span className={css.label}>
+                          {t("web.goals.setup.whoDecides")}
+                        </span>
                         <Picker
-                          label="Who decides?"
+                          label={t("web.goals.setup.whoDecides")}
                           value={check.decider}
                           set={(value) => {
                             updateCheck(check.key, "decider", value);
@@ -608,50 +662,57 @@ export function GoalSetupView({
                       <>
                         <div className={layout.checkFields}>
                           <div className={css.field}>
-                            <span className={css.label}>Direction</span>
+                            <span className={css.label}>
+                              {t("web.goals.setup.directionLabel")}
+                            </span>
                             <Picker
-                              label="Direction"
+                              label={t("web.goals.setup.directionLabel")}
                               value={check.direction}
                               set={(value) => {
                                 updateCheck(check.key, "direction", value);
                               }}
-                              options={options([
-                                "at most",
-                                "at least",
-                              ] as const)}
+                              options={(["at_most", "at_least"] as const).map(
+                                (value) => ({
+                                  value,
+                                  label: t(directionKeys[value]),
+                                }),
+                              )}
                             />
                           </div>
-                          {(["unit", "baseline", "target"] as const).map(
-                            (field) => (
-                              <div className={css.field} key={field}>
-                                <label
-                                  className={css.label}
-                                  htmlFor={`${id}-${field}-${String(check.key)}`}
-                                >
-                                  {field.charAt(0).toUpperCase() +
-                                    field.slice(1)}
-                                </label>
-                                <Input
-                                  id={`${id}-${field}-${String(check.key)}`}
-                                  value={check[field]}
-                                  onValueChange={(value) => {
-                                    updateCheck(check.key, field, value);
-                                  }}
-                                  inputMode={
-                                    field === "unit" ? undefined : "decimal"
-                                  }
-                                  aria-invalid={
-                                    !!errors.targets?.[check.key] || undefined
-                                  }
-                                  aria-describedby={
-                                    errors.targets?.[check.key]
-                                      ? `${id}-target-error-${String(check.key)}`
-                                      : undefined
-                                  }
-                                />
-                              </div>
-                            ),
-                          )}
+                          {(
+                            [
+                              ["unit", "web.goals.setup.unitLabel"],
+                              ["baseline", "web.goals.setup.baselineLabel"],
+                              ["target", "web.goals.setup.targetLabel"],
+                            ] as const
+                          ).map(([field, labelKey]) => (
+                            <div className={css.field} key={field}>
+                              <label
+                                className={css.label}
+                                htmlFor={`${id}-${field}-${String(check.key)}`}
+                              >
+                                {t(labelKey)}
+                              </label>
+                              <Input
+                                id={`${id}-${field}-${String(check.key)}`}
+                                value={check[field]}
+                                onValueChange={(value) => {
+                                  updateCheck(check.key, field, value);
+                                }}
+                                inputMode={
+                                  field === "unit" ? undefined : "decimal"
+                                }
+                                aria-invalid={
+                                  !!errors.targets?.[check.key] || undefined
+                                }
+                                aria-describedby={
+                                  errors.targets?.[check.key]
+                                    ? `${id}-target-error-${String(check.key)}`
+                                    : undefined
+                                }
+                              />
+                            </div>
+                          ))}
                         </div>
                         {errors.targets?.[check.key] && (
                           <p
@@ -680,17 +741,22 @@ export function GoalSetupView({
                   ]);
                 }}
               >
-                Add a check
+                {t("web.goals.setup.addCheck")}
               </Button>
             </div>
           </fieldset>
           <Disclosure open={settingsOpen} onOpenChange={setSettingsOpen}>
-            <DisclosureTrigger>More goal settings</DisclosureTrigger>
+            <DisclosureTrigger>
+              {t("web.goals.setup.moreSettings")}
+            </DisclosureTrigger>
             <DisclosurePanel className={css.form}>
               <div className={css.field}>
                 <label className={css.label} htmlFor={`${id}-constraints`}>
-                  Constraints&nbsp;
-                  <span className={layout.optional}>·&nbsp;optional</span>
+                  {t.rich("web.goals.setup.constraintsLabel", {
+                    opt: (chunks) => (
+                      <span className={layout.optional}>{chunks}</span>
+                    ),
+                  })}
                 </label>
                 <Textarea
                   id={`${id}-constraints`}
@@ -701,21 +767,25 @@ export function GoalSetupView({
               </div>
               {!repeating && (
                 <div className={css.field}>
-                  <span className={css.label}>Updates</span>
+                  <span className={css.label}>
+                    {t("web.goals.setup.updatesLabel")}
+                  </span>
                   <Select
                     value={cadence}
                     onValueChange={(value) => {
                       if (typeof value === "string") setCadence(value);
                     }}
                   >
-                    <SelectTrigger aria-label="Updates">
+                    <SelectTrigger
+                      aria-label={t("web.goals.setup.updatesLabel")}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectList>
                         {cadences.map((value) => (
                           <SelectItem value={value} key={value}>
-                            {value}
+                            {t(cadenceKeys[value])}
                           </SelectItem>
                         ))}
                       </SelectList>
@@ -725,9 +795,13 @@ export function GoalSetupView({
               )}
               <div className={css.field}>
                 <label className={css.label} htmlFor={`${id}-budget`}>
-                  Budget in dollars{repeating ? ` per ${periods[period]}` : ""}
-                  &nbsp;
-                  <span className={layout.optional}>·&nbsp;optional</span>
+                  {t.rich("web.goals.setup.budgetLabel", {
+                    repeating: repeating ? "yes" : "no",
+                    period,
+                    opt: (chunks) => (
+                      <span className={layout.optional}>{chunks}</span>
+                    ),
+                  })}
                 </label>
                 <Input
                   id={`${id}-budget`}
@@ -758,17 +832,21 @@ export function GoalSetupView({
                     ]}
                   />
                   <div className={css.field}>
-                    <span className={css.label}>Offer to another member</span>
+                    <span className={css.label}>
+                      {t("web.goals.setup.offerToMember")}
+                    </span>
                     <Picker
-                      label="Offer to another member"
+                      label={t("web.goals.setup.offerToMember")}
                       value={offer}
                       set={setOffer}
-                      options={options([
-                        "No one",
-                        ...members
-                          .map(({ name }) => name)
-                          .filter((name) => name !== owner),
-                      ])}
+                      options={[
+                        { value: noOffer, label: t("web.goals.setup.noOne") },
+                        ...options(
+                          members
+                            .map(({ name }) => name)
+                            .filter((name) => name !== owner),
+                        ),
+                      ]}
                     />
                   </div>
                 </>

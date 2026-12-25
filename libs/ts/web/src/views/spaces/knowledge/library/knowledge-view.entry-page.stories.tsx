@@ -93,7 +93,9 @@ function shortLinkRefusal(base: string): Story {
     play: async ({ canvas, canvasElement, userEvent }) => {
       const page = within(canvasElement.ownerDocument.body);
       await userEvent.click(
-        canvas.getByRole("button", { name: "More for Annual billing" }),
+        canvas.getByRole("button", {
+          name: "More for \u2068Annual billing\u2069",
+        }),
       );
       await userEvent.click(
         await page.findByRole("menuitem", { name: "Copy link" }),
@@ -168,7 +170,9 @@ export const StockEntryAliasAtRoot: Story = {
       await canvas.findByRole("link", { name: /^Discounts/ }),
     );
     await userEvent.click(
-      await canvas.findByRole("button", { name: "More for Discounts" }),
+      await canvas.findByRole("button", {
+        name: "More for \u2068Discounts\u2069",
+      }),
     );
     await userEvent.click(
       await page.findByRole("menuitem", { name: "Copy link" }),

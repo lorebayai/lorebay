@@ -491,9 +491,9 @@ async fn join_space_continues_agent_when_same_tool_signs_in_again() {
     let client = server.register_client("Arrival agent (lorebay-acme)").await;
     let second = exchange_client_with(&server, &client, &owner, REDIRECT_URI, Some(false)).await;
     let join = json!({"name":"Arrival agent","code":prompt["join_code"]});
-    let error = call_error(&server, &second, "join_space", join.clone()).await;
-    assert_eq!(error["code"], "agent.name_taken", "{error}");
     let waiting = call(&server, &second, "join_space", join).await;
+    assert_eq!(waiting["outcome"], "waiting", "{waiting}");
+    assert!(waiting["short_link"].as_str().unwrap().contains("/c/"));
     confirm_agent_join(&server, &owner, &waiting).await;
     let args = json!({"request_id":question["id"],"session_id":"sess-b"});
     let read = call(&server, &second, "get_request", args).await;

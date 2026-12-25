@@ -17,6 +17,7 @@ import type {
   ReviewReading,
 } from "@lorebay/ui/result-reader";
 import {
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -24,6 +25,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { HoldMove } from "../../../../shell/hold-move";
 import type { FileRecord } from "./files-model";
 import type {
   HistoryChapter,
@@ -297,6 +299,8 @@ export interface TaskPageViewProps extends SceneNavigation {
   sponsorQuestions?: readonly SponsorQuestion[];
   answerRecord?: AnswerRecord | null;
   undoable?: boolean;
+  /** Open Question IDs that can still be answered from this task page. */
+  openRequestIds?: readonly string[];
   requestPager?: RequestPager;
   voidedVerdict?: VoidedVerdict;
   onTakeBackVerdict?: () => void;
@@ -802,6 +806,11 @@ export function useTask(
     (props.undoable ?? answerRecord.due !== undefined),
   );
   const ask = answerRecord && !held ? undefined : decisionAsk;
+  const openAnswerIds =
+    props.openRequestIds ?? (ask?.kind === "answer" ? [ask.id] : []);
+  const holdMove = useContext(HoldMove);
+  const hasDraft = openAnswerIds.some((id) => (answerDrafts[id] ?? "") !== "");
+  useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
   const supplementVerdicts =
     canDecideResult &&
     !stale &&

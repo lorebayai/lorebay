@@ -1,6 +1,7 @@
 import { host } from "@host";
 import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { getOpenApi } from "../../api/openapi";
 import { isReleased } from "../../capabilities";
@@ -11,6 +12,8 @@ import { projectOpenApiDocument } from "../../shell/api-reference/api-reference-
 import { ApiReferenceView } from "../../shell/api-reference/api-reference-view";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { noticeWayBack } from "./notice-namespace";
+
+export const generateMetadata = pageTitleMetadata("api_reference");
 
 async function ApiReferenceContent({
   fullHref,

@@ -37,8 +37,8 @@ export type FileThumbnailPreview =
   | { kind: "md"; head: string; lines: readonly string[] }
   | {
       kind: "sheet";
-      rows: string;
-      cols: string;
+      rows: number;
+      cols: number;
       cells: readonly (readonly string[])[];
     }
   | {
@@ -260,7 +260,6 @@ function Preview({
             )}
           </span>
           <Text className={cx(styles.count, styles.keep)}>
-            {/* TODO(#1424): take numeric rows/cols and use ICU plurals once a real sheet preview exists. */}
             {t.rich("ui.files.fileThumbnail.sheetSize", {
               rows: preview.rows,
               cols: preview.cols,

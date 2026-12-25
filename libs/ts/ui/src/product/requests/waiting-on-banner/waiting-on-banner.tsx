@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -35,11 +36,16 @@ export function WaitingOnBanner({
   status,
   size = "default",
   settling = false,
-  answeredLabel = (answer) => `${answer} · on the web`,
+  answeredLabel,
   className,
   render,
   ...props
 }: WaitingOnBannerProps) {
+  const t = useTranslations();
+  const formatAnswered =
+    answeredLabel ??
+    ((answer: string) =>
+      t("ui.requests.waitingOnBanner.answeredOnWeb", { answer }));
   const waiting = status.state === "waiting";
   const variant = waiting ? (status.forViewer ? "you" : "other") : "answered";
 
@@ -67,7 +73,7 @@ export function WaitingOnBanner({
               {waiting ? status.age : status.time}
             </span>
             <span className={styles.message}>
-              {waiting ? status.message : answeredLabel(status.answer)}
+              {waiting ? status.message : formatAnswered(status.answer)}
             </span>
           </>
         ),

@@ -110,14 +110,11 @@ function NotificationRow({
   return (
     <SettingsRow
       variant={variant}
-      label="Email me at once"
+      label="Request emails"
       value="When something waits on me"
       saveState={saveState}
       action={
-        <Switch
-          aria-label="Email me at once"
-          defaultChecked={saveState == null}
-        >
+        <Switch aria-label="Request emails" defaultChecked={saveState == null}>
           <SwitchThumb />
         </Switch>
       }

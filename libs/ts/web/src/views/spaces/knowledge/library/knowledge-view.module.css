@@ -295,7 +295,7 @@
   margin-inline-start: auto;
 }
 
-.trail nav[aria-label="Folders above"] [dir="auto"] {
+.trail nav[data-path-bar] [dir="auto"] {
   overflow: visible;
   white-space: normal;
   overflow-wrap: anywhere;

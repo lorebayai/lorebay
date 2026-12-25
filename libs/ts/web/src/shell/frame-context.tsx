@@ -1,4 +1,6 @@
-import { createContext, type ReactNode } from "react";
+"use client";
+
+import { createContext, useCallback, useContext, type ReactNode } from "react";
 import type { AppFrameProps, SpaceSection } from "./app-frame";
 
 /** The title the Settings frame draws over its page. */
@@ -17,3 +19,11 @@ export const FrameContext = createContext<
     }
   | undefined
 >(undefined);
+
+const noop = () => {};
+
+/** Holds the frame's move while this page ends its namespace; call the returned function if the change fails or is refused. Outside a frame it does nothing. */
+export function useFrameLeave(): () => () => void {
+  const leave = useContext(FrameContext)?.leave;
+  return useCallback(() => leave?.() ?? noop, [leave]);
+}

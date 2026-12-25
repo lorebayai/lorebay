@@ -11,6 +11,7 @@ import {
   Table as TableIcon,
   TriangleAlert,
 } from "lucide-react";
+import { useTranslations } from "#translator";
 import {
   isValidElement,
   useCallback,
@@ -21,6 +22,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
+import type { Translate } from "../../../messages";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
@@ -53,17 +55,19 @@ export interface FigureLabels {
   updated: (age: string) => string;
 }
 
-export const figureLabels: FigureLabels = {
-  showTable: "Show as table",
-  hideTable: "Hide table",
-  loading: (title) => `Loading ${title}`,
-  loaded: (title) => `${title} loaded.`,
-  failed: (title) => `Couldn't load ${title}.`,
-  retry: "Retry",
-  retrying: "Retrying",
-  empty: "Nothing yet",
-  updated: (age) => `Updated ${age} ago`,
-};
+export function figureLabels(t: Translate): FigureLabels {
+  return {
+    showTable: t("ui.patterns.figure.showTable"),
+    hideTable: t("ui.patterns.figure.hideTable"),
+    loading: (title) => t("ui.patterns.figure.loading", { title }),
+    loaded: (title) => t("ui.patterns.figure.loaded", { title }),
+    failed: (title) => t("ui.patterns.figure.failed", { title }),
+    retry: t("ui.patterns.figure.retry"),
+    retrying: t("ui.patterns.figure.retrying"),
+    empty: t("ui.patterns.figure.empty"),
+    updated: (age) => t("ui.patterns.figure.updated", { age }),
+  };
+}
 
 export type FigureProps = Omit<
   PartProps<"figure">,
@@ -245,7 +249,8 @@ export function Figure({
   render,
   ...props
 }: FigureProps) {
-  const text = { ...figureLabels, ...labels };
+  const t = useTranslations();
+  const text = { ...figureLabels(t), ...labels };
   const loaded = text.loaded(title);
   const id = useId();
   const statusRef = useRef<HTMLSpanElement>(null);

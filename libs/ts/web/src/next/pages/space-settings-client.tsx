@@ -16,7 +16,14 @@ import { Notice } from "@lorebay/ui/notice";
 import { Download } from "lucide-react";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useRouter } from "next/navigation";
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type { ExportRecord } from "../../api/exports";
 
@@ -32,6 +39,14 @@ import {
 } from "../../api/space-settings";
 import type { SpaceMemberRole } from "../../api/space-members";
 import { routePath } from "../../routes";
+import {
+  dropResume,
+  freshSignInUrl,
+  pruneResumes,
+  readResume,
+  saveResume,
+  stripResumeParam,
+} from "../../shell/resume";
 import { withPageQuery } from "../../routes/web-address";
 import {
   connectionMissingKey,
@@ -55,6 +70,10 @@ import css from "./space-settings-client.module.css";
 import { ActionDialog } from "../../shell/dialog-parts";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { settingsCompactViewport } from "../../shell/settings-frame";
+import {
+  slugFromSpaceHref,
+  validateSpaceSlug,
+} from "../../views/spaces/space-address";
 import {
   SpaceAddress,
   SpaceExportProgress,
@@ -245,9 +264,6 @@ function exportDownloadHref(
   return `${url.pathname}${url.search}`;
 }
 
-const freshResumePrefix = "lorebay:fresh-resume:";
-const freshResumeMaxAgeMs = 10 * 60 * 1000;
-
 type FreshResumeEntry = {
   readonly action: "startSpaceExport";
   readonly args: { readonly namespace: string; readonly space: string };
@@ -256,102 +272,28 @@ type FreshResumeEntry = {
   readonly made: number;
 };
 
-function pruneFreshResumes(nowMs: number) {
-  try {
-    const expired: string[] = [];
-    for (let i = 0; i < window.sessionStorage.length; i += 1) {
-      const storageKey = window.sessionStorage.key(i);
-      if (!storageKey?.startsWith(freshResumePrefix)) continue;
-      const raw = window.sessionStorage.getItem(storageKey);
-      const parsed = raw
-        ? (JSON.parse(raw) as Partial<FreshResumeEntry>)
-        : null;
-      if (
-        !parsed ||
-        typeof parsed.made !== "number" ||
-        nowMs - parsed.made >= freshResumeMaxAgeMs
-      ) {
-        expired.push(storageKey);
-      }
-    }
-    for (const key of expired) window.sessionStorage.removeItem(key);
-  } catch {
-    // Ignore storage failures.
-  }
-}
-
-function saveFreshResume(entry: FreshResumeEntry): boolean {
-  try {
-    window.sessionStorage.setItem(
-      freshResumePrefix + entry.key,
-      JSON.stringify(entry),
-    );
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function readFreshResume(
   resumeKey: string,
   namespaceId: string,
   spaceId: string,
   nowMs: number,
 ): FreshResumeEntry | null {
-  try {
-    const raw = window.sessionStorage.getItem(freshResumePrefix + resumeKey);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<FreshResumeEntry>;
-    if (
-      parsed.action !== "startSpaceExport" ||
-      parsed.key !== resumeKey ||
-      parsed.args?.namespace !== namespaceId ||
-      parsed.args.space !== spaceId ||
-      typeof parsed.personId !== "string" ||
-      typeof parsed.made !== "number" ||
-      nowMs - parsed.made >= freshResumeMaxAgeMs
-    ) {
-      window.sessionStorage.removeItem(freshResumePrefix + resumeKey);
-      return null;
-    }
-    return parsed as FreshResumeEntry;
-  } catch {
-    try {
-      window.sessionStorage.removeItem(freshResumePrefix + resumeKey);
-    } catch {
-      // Ignore storage failures.
-    }
-    return null;
-  }
-}
-
-function dropFreshResume(resumeKey: string) {
-  try {
-    window.sessionStorage.removeItem(freshResumePrefix + resumeKey);
-  } catch {
-    // Ignore storage failures.
-  }
-}
-
-function stripResumeParam() {
-  const url = new URL(window.location.href);
-  if (!url.searchParams.has("resume")) return;
-  url.searchParams.delete("resume");
-  window.history.replaceState(
-    null,
-    "",
-    `${url.pathname}${url.search}${url.hash}`,
+  return readResume(
+    resumeKey,
+    (raw, expectedKey): raw is FreshResumeEntry => {
+      if (typeof raw !== "object" || raw === null) return false;
+      const parsed = raw as Partial<FreshResumeEntry>;
+      return (
+        parsed.action === "startSpaceExport" &&
+        parsed.key === expectedKey &&
+        parsed.args?.namespace === namespaceId &&
+        parsed.args.space === spaceId &&
+        typeof parsed.personId === "string" &&
+        typeof parsed.made === "number"
+      );
+    },
+    nowMs,
   );
-}
-
-function freshSignInUrl(webBase: string, key: string): string {
-  const returnUrl = new URL(window.location.href);
-  returnUrl.searchParams.set("resume", key);
-  const signIn = new URL(webBase.replace(/\/+$/u, "") + routePath("sign_in"));
-  signIn.searchParams.set("fresh", "1");
-  signIn.searchParams.set("for", "export");
-  signIn.searchParams.set("next", `${returnUrl.pathname}${returnUrl.search}`);
-  return signIn.href;
 }
 
 function joinPromptEndpoint(
@@ -574,7 +516,13 @@ export function SpaceSettingsClient({
       if (!result.ok) {
         clearKeyAfterResult(slot, false, result.code);
         const detail = result.detail ?? unavailableMessage;
-        if (rowId === "visibility") {
+        if (result.code === "space.name_changed") {
+          setEdit(undefined);
+          setEditError(undefined);
+          setSaved(undefined);
+          setRefusal(result.detail ?? t("web.spaces.settings.nameChanged"));
+          router.refresh();
+        } else if (rowId === "visibility") {
           setConfirmation((current) =>
             current?.kind === "visibility"
               ? { ...current, error: detail }
@@ -914,14 +862,15 @@ export function SpaceSettingsClient({
       if (resume) {
         if (!result.ok && result.messageKey === connectionMissingKey) {
           setExportError(
-            refusalText(t, result) ?? t("web.spaces.spaceExport.unavailable"),
+            refusalText(t, result) ??
+              t("web.spaces.spaceExport.unavailable", { brand: t("brand") }),
           );
           return;
         }
-        dropFreshResume(resume.key);
+        dropResume(resume.key);
         stripResumeParam();
       } else if (result.ok || result.messageKey !== connectionMissingKey) {
-        dropFreshResume(key);
+        dropResume(key);
         stripResumeParam();
       }
       clearKeyAfterResult(slot, result.ok, result.ok ? undefined : result.code);
@@ -934,16 +883,22 @@ export function SpaceSettingsClient({
           "personId" in result &&
           result.personId
         ) {
-          const saved = saveFreshResume({
+          const entry: FreshResumeEntry = {
             action: "startSpaceExport",
             args: { namespace: namespace.id, space: space.id },
             key: result.key,
             personId: result.personId,
             made: Date.now(),
-          });
+          };
+          const saved = saveResume(entry);
           if (saved) {
             navigating = true;
-            window.location.assign(freshSignInUrl(webBase, result.key));
+            window.location.assign(
+              freshSignInUrl(webBase, {
+                resumeKey: result.key,
+                purpose: "export",
+              }),
+            );
             return;
           }
         }
@@ -974,7 +929,8 @@ export function SpaceSettingsClient({
           return;
         }
         const detail =
-          refusalText(t, result) ?? t("web.spaces.spaceExport.unavailable");
+          refusalText(t, result) ??
+          t("web.spaces.spaceExport.unavailable", { brand: t("brand") });
         if (resume) {
           setExportError(detail);
           setConfirmation(undefined);
@@ -1010,12 +966,12 @@ export function SpaceSettingsClient({
     if (resumedRef.current) return;
     resumedRef.current = true;
     const nowMs = Date.now();
-    pruneFreshResumes(nowMs);
+    pruneResumes(nowMs);
     const resumeKey = new URLSearchParams(window.location.search).get("resume");
     if (!resumeKey) return;
     const entry = readFreshResume(resumeKey, namespace.id, space.id, nowMs);
     if (!entry || !isOwner) {
-      dropFreshResume(resumeKey);
+      dropResume(resumeKey);
       stripResumeParam();
       return;
     }
@@ -1217,6 +1173,17 @@ export function SpaceSettingsClient({
   const mayShowMessage =
     !space.held && Boolean(navigation.permissions?.has("write_content"));
 
+  const takenSlugs = useMemo(
+    () =>
+      new Set(
+        (navigation.spaces ?? []).flatMap((entry) => {
+          const slug = slugFromSpaceHref(entry.href);
+          return slug ? [slug] : [];
+        }),
+      ),
+    [navigation.spaces],
+  );
+
   const generalRows: readonly SpaceSetting[] = [
     {
       id: "name",
@@ -1234,7 +1201,10 @@ export function SpaceSettingsClient({
         error: edit === "name" ? editError : undefined,
         pending: pending?.kind === "edit" && pending.id === "name",
         onSave: (value) => {
-          void savePatch("edit:name", "name", "edit", { name: value });
+          void savePatch("edit:name", "name", "edit", {
+            name: value,
+            expected_name: space.name,
+          });
           return undefined;
         },
       },
@@ -1256,6 +1226,25 @@ export function SpaceSettingsClient({
           label: "Address",
           initial: space.slug,
           hint: "Old links work until another space takes the name.",
+          validate: (value) =>
+            value === ""
+              ? undefined
+              : validateSpaceSlug(
+                  value,
+                  takenSlugs,
+                  {
+                    reserved: t("web.spaces.address.reserved", {
+                      organization: namespace.name,
+                    }),
+                    invalid: t("web.spaces.address.invalid"),
+                    taken: (suggestion) =>
+                      t("web.spaces.address.taken", {
+                        organization: namespace.name,
+                        suggestion,
+                      }),
+                  },
+                  space.slug,
+                ),
         },
         error: edit === "slug" ? editError : undefined,
         pending: pending?.kind === "edit" && pending.id === "slug",

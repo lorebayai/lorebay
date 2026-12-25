@@ -34,7 +34,7 @@ use lorebay_core::{
     get_personal_context, list_comments, personal_context_purge_function, pin_purge_functions,
     prepare_comment_call, propose_personal_context, put_agent_file_part, read_space, read_task,
     record_deletion_purge_functions, remove_person, remove_space_member_in, report_agent_file,
-    set_personal_context, space_of_target, start_agent_file_store,
+    set_personal_context, space_of_target, start_agent_file_store, view_choice_purge_functions,
 };
 use lorebay_core::{SpaceMember, change_space_member_role_in};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
@@ -533,7 +533,7 @@ pub struct Gates {
     pub request_kinds: lorebay_core::RequestKinds,
     pub decision_pages: lorebay_core::DecisionPages,
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
-    pub task_timers: Option<lorebay_core::TaskTimers>,
+    pub task_timers: Option<lorebay_core::TaskSettings>,
     pub request_reminder: Option<Duration>,
     pub empty_commit_delay: Option<Duration>,
     pub begin_started: Option<Arc<Notify>>,
@@ -1463,6 +1463,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
             purge_functions(),
             comment_purge_functions(),
             pin_purge_functions(),
+            view_choice_purge_functions(),
             record_deletion_purge_functions(Arc::new(AllowAll)),
             lorebay_core::space_rows_purge_functions(),
         ]
@@ -1472,13 +1473,11 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
     .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
     .unwrap();
     let personal_context_erasure = Arc::new(PersonalContextErasure::new(registry.clone()));
-    let state = state(
-        database.clone(),
-        Gates {
-            personal_context_erasure: Some(personal_context_erasure.clone()),
-            ..Gates::default()
-        },
-    );
+    let gates = Gates {
+        personal_context_erasure: Some(personal_context_erasure.clone()),
+        ..Gates::default()
+    };
+    let state = state(database.clone(), gates);
     Fixture {
         runtime,
         database,
@@ -1500,9 +1499,9 @@ pub fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
 fn test_settings(gates: &mut Gates) -> LibrarySettings {
     let request_kinds = take(&mut gates.request_kinds);
     let mut core = lorebay_core::Settings::default();
-    core.task_timers = gates.task_timers.take().unwrap_or_default();
+    core.tasks = gates.task_timers.take().unwrap_or_default();
     if let Some(reminder) = gates.request_reminder.take() {
-        core.request_reminder = reminder;
+        core.requests.remind_after = reminder;
     }
     let mut surfaces = HashSet::from([
         lorebay_core::SHORT_LINKS_SURFACE,

@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { isReleased } from "../../../../capabilities";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
@@ -77,6 +79,8 @@ function operationKey(dialog: SecurityDialog) {
   return `${prefix}${operation.kind}`;
 }
 
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
 function SignInMethodRow({
   entry,
   phone,
@@ -86,7 +90,9 @@ function SignInMethodRow({
   phone: boolean;
   onOpen: (change: SecurityChange) => void;
 }) {
+  const t = useTranslations();
   const { method, value, set, change, blockedReason } = entry;
+  const label = securityMethodLabel(method, t);
   const action = change && (
     <Button
       size={phone ? "touch" : "page-action"}
@@ -94,9 +100,14 @@ function SignInMethodRow({
       aria-label={
         method.kind === "password"
           ? change === "set"
-            ? "Set a password"
-            : "Change password"
-          : `${change === "link" ? "Link" : "Unlink"} ${securityMethodLabel(method)}`
+            ? t("web.account.security.actions.setPassword")
+            : t("web.account.security.actions.changePassword")
+          : t(
+              change === "link"
+                ? "web.account.security.actions.linkLabel"
+                : "web.account.security.actions.unlinkLabel",
+              { name: isolate(label) },
+            )
       }
       onClick={() => {
         if (method.kind === "password")
@@ -106,27 +117,27 @@ function SignInMethodRow({
       }}
     >
       {change === "set"
-        ? "Set a password…"
+        ? t("web.account.security.actions.setPasswordMore")
         : change === "change"
-          ? "Change password…"
+          ? t("web.account.security.actions.changePasswordMore")
           : change === "link"
-            ? "Link…"
-            : "Unlink…"}
+            ? t("web.account.security.actions.linkMore")
+            : t("web.account.security.actions.unlinkMore")}
     </Button>
   );
   const reading =
     method.kind === "password" ? (
       value ? (
-        `Changed ${value}`
+        t("web.account.security.methodStatus.changed", { date: value })
       ) : set ? (
-        "Set"
+        t("web.account.security.methodStatus.set")
       ) : (
-        "Not set"
+        t("web.account.security.methodStatus.notSet")
       )
     ) : value ? (
       <EmailAddress address={value} />
     ) : (
-      "Not linked"
+      t("web.account.security.methodStatus.notLinked")
     );
   return (
     <SettingsRow
@@ -134,7 +145,7 @@ function SignInMethodRow({
       data-phone={phone || undefined}
       data-has-action={change && !blockedReason ? "" : undefined}
       data-has-reason={blockedReason ? "" : undefined}
-      label={securityMethodLabel(method)}
+      label={label}
       leading={<ProviderMark method={method} decorative />}
       value={reading}
       variant="sign-in"
@@ -163,6 +174,8 @@ export function SecurityView({
   onSubmit,
   ...page
 }: SecurityViewProps) {
+  const t = useTranslations();
+  const format = useFormats();
   const showSecondStep =
     supportsSecondStep && isReleased("second_step", page.frame.released);
   const agentsHref = useAccountDestination(
@@ -172,7 +185,8 @@ export function SecurityView({
   );
   const activeDialog =
     dialog && (showSecondStep || !needsSecondStep(dialog)) ? dialog : undefined;
-  const orderedBrowsers = [...browsers].sort(
+  const liveBrowsers = browsers.filter((browser) => browser.live !== false);
+  const orderedBrowsers = [...liveBrowsers].sort(
     (a, b) => Number(Boolean(b.current)) - Number(Boolean(a.current)),
   );
   const status = useRef<HTMLParagraphElement>(null);
@@ -190,14 +204,14 @@ export function SecurityView({
           if (showSecondStep || !changesSecondStep(change.kind)) onOpen(change);
         });
         const required = showSecondStep && !authenticator && requiredBy;
-        const otherLiveBrowsers = browsers.filter(
-          (browser) => !browser.current && browser.live !== false,
+        const otherLiveBrowsers = liveBrowsers.filter(
+          (browser) => !browser.current,
         );
-        const scrollBrowsers = phone && browsers.length > 5;
+        const scrollBrowsers = phone && liveBrowsers.length > 5;
         const ways =
           methods.length > 0 ? (
             <SettingsTray
-              heading="Ways to sign in"
+              heading={t("web.account.security.waysToSignIn")}
               icon={KeyRound}
               trayClassName={phone ? styles.flatTray : undefined}
             >
@@ -221,24 +235,30 @@ export function SecurityView({
             tabIndex={-1}
             className={styles.section}
             role="group"
-            aria-label="Two-step sign-in"
+            aria-label={t("web.account.security.twoStep.heading")}
           >
             <SettingsTray
-              heading="Two-step sign-in"
+              heading={t("web.account.security.twoStep.heading")}
               icon={ShieldCheck}
               trayClassName={phone ? styles.flatTray : undefined}
               description={
                 required
-                  ? `${requiredBy} requires two-step sign-in.`
+                  ? t("web.account.security.twoStep.requiredBy", {
+                      org: isolate(required),
+                    })
                   : undefined
               }
             >
               <div>
                 <SettingsRow
                   variant="sign-in"
-                  label="Authenticator app"
+                  label={t("web.account.security.twoStep.authenticatorApp")}
                   value={
-                    authenticator ? `On since ${authenticator.since}` : "Off"
+                    authenticator
+                      ? t("web.account.security.twoStep.onSince", {
+                          date: authenticator.since,
+                        })
+                      : t("web.account.security.twoStep.off")
                   }
                   action={
                     <Button
@@ -257,15 +277,20 @@ export function SecurityView({
                         });
                       }}
                     >
-                      {authenticator ? "Remove…" : "Set up…"}
+                      {authenticator
+                        ? t("web.account.security.twoStep.removeMore")
+                        : t("web.account.security.twoStep.setUpMore")}
                     </Button>
                   }
                 />
                 {authenticator && (
                   <SettingsRow
                     variant="sign-in"
-                    label="Backup codes"
-                    value={`${String(authenticator.backupCodesLeft)} of 10 left`}
+                    label={t("web.account.security.twoStep.backupCodes")}
+                    value={t("web.account.security.twoStep.backupCodesLeft", {
+                      count: authenticator.backupCodesLeft,
+                      total: format.number(10),
+                    })}
                     action={
                       <Button
                         size="page-action"
@@ -274,7 +299,7 @@ export function SecurityView({
                           openChange({ kind: "new" });
                         }}
                       >
-                        New codes…
+                        {t("web.account.security.twoStep.newCodesMore")}
                       </Button>
                     }
                   />
@@ -291,10 +316,10 @@ export function SecurityView({
             tabIndex={-1}
             className={styles.section}
             role="group"
-            aria-label="Where you’re signed in"
+            aria-label={t("web.account.security.sessions.heading")}
           >
             <SettingsTray
-              heading="Where you’re signed in"
+              heading={t("web.account.security.sessions.heading")}
               icon={Monitor}
               trayClassName={phone ? styles.flatTray : undefined}
             >
@@ -304,38 +329,45 @@ export function SecurityView({
                 data-scroll={scrollBrowsers || undefined}
                 tabIndex={scrollBrowsers ? 0 : undefined}
                 role={scrollBrowsers ? "region" : undefined}
-                aria-label={scrollBrowsers ? "Signed-in browsers" : undefined}
+                aria-label={
+                  scrollBrowsers
+                    ? t("web.account.security.sessions.browsersLabel")
+                    : undefined
+                }
               >
                 {orderedBrowsers.map((browser) => (
                   <SettingsRow
                     key={browser.id}
                     className={styles.browserRow}
-                    data-has-action={
-                      browser.live !== false && !browser.current
-                        ? ""
-                        : undefined
-                    }
+                    data-has-action={!browser.current ? "" : undefined}
                     label={browser.name}
                     leading={
                       <Icon icon={browser.mobile ? Smartphone : Monitor} />
                     }
                     value={
-                      browser.live === false ? null : (
-                        <span className={styles.browserFacts}>
-                          {browser.current && <strong>This browser</strong>}
-                          <span>Signed in {browser.lastSignIn}</span>
+                      <span className={styles.browserFacts}>
+                        {browser.current && (
+                          <strong>
+                            {t("web.account.security.sessions.thisBrowser")}
+                          </strong>
+                        )}
+                        <span>
+                          {t("web.account.security.sessions.signedInAt", {
+                            date: browser.lastSignIn,
+                          })}
                         </span>
-                      )
+                      </span>
                     }
                     action={
-                      browser.current ? undefined : browser.live === false ? (
-                        <span className={styles.muted}>Signed out</span>
-                      ) : (
+                      browser.current ? undefined : (
                         <Button
                           className={phone ? styles.browserSignOut : undefined}
                           size={phone ? "touch" : "page-action"}
                           variant="secondary"
-                          aria-label={`Sign out ${browser.name}`}
+                          aria-label={t(
+                            "web.account.security.sessions.signOutBrowserLabel",
+                            { name: isolate(browser.name) },
+                          )}
                           onClick={() => {
                             openChange({
                               kind: "sign-out-browser",
@@ -343,14 +375,14 @@ export function SecurityView({
                             });
                           }}
                         >
-                          Sign out…
+                          {t("web.account.security.sessions.signOutMore")}
                         </Button>
                       )
                     }
                   />
                 ))}
               </div>
-              {otherLiveBrowsers.length > 0 ? (
+              {otherLiveBrowsers.length > 0 && (
                 <div
                   className={styles.sessionsFoot}
                   data-phone={phone || undefined}
@@ -363,18 +395,15 @@ export function SecurityView({
                       openChange({ kind: "sign-out" });
                     }}
                   >
-                    Sign out everywhere else…
+                    {t("web.account.security.sessions.signOutEverywhereMore")}
                   </Button>
                   <p>
-                    Every other browser signed in to your account is signed out.
-                    Ends your CLI sign-ins
-                    {tokenCount
-                      ? ` and ${String(tokenCount)} personal ${tokenCount === 1 ? "token" : "tokens"}`
-                      : ""}
-                    .
+                    {t("web.account.security.sessions.everyOtherBrowser", {
+                      count: tokenCount,
+                    })}
                   </p>
                   <p>
-                    Agents stay connected.
+                    {t("web.account.security.sessions.agentsStayConnected")}
                     {agentsHref && (
                       <>
                         {" "}
@@ -392,16 +421,12 @@ export function SecurityView({
                             page.frame.onNavigate(agentsHref);
                           }}
                         >
-                          My agents
+                          {t("web.account.security.sessions.myAgents")}
                         </Link>
                       </>
                     )}
                   </p>
                 </div>
-              ) : (
-                <p className={styles.onlyBrowser}>
-                  This is the only browser signed in.
-                </p>
               )}
             </SettingsTray>
           </div>
@@ -439,7 +464,7 @@ export function SecurityView({
             )}
             {showSecurityEmails && (
               <p className={styles.securityEmails}>
-                Security emails are always sent.
+                {t("web.account.security.securityEmails")}
               </p>
             )}
             <ConfirmDialogPresence
