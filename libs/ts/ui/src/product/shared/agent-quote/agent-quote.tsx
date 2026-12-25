@@ -108,6 +108,9 @@ export function AgentQuote({
               {hasWords
                 ? t.rich("ui.shared.agentQuote.inlineSays", {
                     mark: () => mark,
+                    label: (chunks) => (
+                      <span className={styles.label}>{chunks}</span>
+                    ),
                     quote: () =>
                       preview ? (
                         <InlineDisclosure

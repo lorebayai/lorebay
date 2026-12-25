@@ -142,12 +142,14 @@ export function PromptCopy({
           ? t.rich("ui.shared.promptCopy.copiedHint", {
               agent: agentName,
               strong: (chunks) => <strong>{chunks}</strong>,
+              v: (value) => <bdi>{value}</bdi>,
             })
           : feedback?.kind === "refused"
             ? t.rich("ui.shared.promptCopy.refusedHint", {
                 shortcut: feedback.shortcut,
                 agent: agentName,
                 strong: (chunks) => <strong>{chunks}</strong>,
+                v: (value) => <bdi>{value}</bdi>,
               })
             : instruction}
       </p>

@@ -81,7 +81,7 @@
   "agentQuote": {
     "more": "more",
     "less": "less",
-    "inlineSays": "<mark></mark> says <quote></quote>",
+    "inlineSays": "<mark></mark> <label>says</label> <quote></quote>",
     "inlineNoNote": "<mark></mark> left no note.",
     "noNote": "<v>{name}</v> left no note."
   },
@@ -91,9 +91,9 @@
     "manualCopyLabel": "Text to copy by hand"
   },
   "halo": {
-    "statusChanged": "{status}, was {previous}, {actor}, {time}.",
-    "statusWas": "was {previous}, {actor}, {time}.",
-    "textChange": "{text}, {actor}, {time}.",
+    "statusChanged": "{status}, was {previous}, \u2068{actor}\u2069, {time}.",
+    "statusWas": "was {previous}, \u2068{actor}\u2069, {time}.",
+    "textChange": "\u2068{text}\u2069, \u2068{actor}\u2069, {time}.",
     "was": "was <strong>{status}</strong>",
     "fewer": "Fewer",
     "more": "{number, plural, one {{count} more} other {{count} more}}",
@@ -120,7 +120,7 @@
     "takenBackOn": "Taken back by you (Not me) · {date}",
     "takenBackRecord": "taken back by you (Not me)",
     "confirmTitle": "Take back your approval of the new deadline?",
-    "confirmDescription": "Returns {goal}'s deadline to {previousDueDate} and removes {checkKey} \"{checkTitle}\".",
+    "confirmDescription": "Returns \u2068{goal}\u2069's deadline to {previousDueDate} and removes \u2068{checkKey}\u2069 \"\u2068{checkTitle}\u2069\".",
     "cancel": "Cancel",
     "confirm": "Take it back",
     "confirmFailed": "Couldn’t take back the approval. Try again.",
@@ -143,10 +143,10 @@
     "pinnedNameToPlacesBy": "Pinned \u2068{name}\u2069 to {places} by \u2068{by}\u2069",
     "pinnedTwoGroups": "Pinned {firstBy, select, yes {to {firstPlaces} by \u2068{firstAuthor}\u2069} other {to {firstPlaces}}}, and {secondBy, select, yes {to {secondPlaces} by \u2068{secondAuthor}\u2069} other {to {secondPlaces}}}",
     "pinnedNameTwoGroups": "Pinned \u2068{name}\u2069 {firstBy, select, yes {to {firstPlaces} by \u2068{firstAuthor}\u2069} other {to {firstPlaces}}}, and {secondBy, select, yes {to {secondPlaces} by \u2068{secondAuthor}\u2069} other {to {secondPlaces}}}",
-    "pinnedTo": "Pinned to {label}",
-    "unpinFrom": "Unpin from {label}",
-    "pinTo": "Pin to {label}",
-    "unpinnedFrom": "Unpinned from {label}",
+    "pinnedTo": "Pinned to \u2068{label}\u2069",
+    "unpinFrom": "Unpin from \u2068{label}\u2069",
+    "pinTo": "Pin to \u2068{label}\u2069",
+    "unpinnedFrom": "Unpinned from \u2068{label}\u2069",
     "pinnedBy": "Pinned by <v>{name}</v>"
   },
   "pinFeedback": {
@@ -169,14 +169,14 @@
     "empty": "Nothing pinned. Pin a goal, task or Knowledge entry to keep it here."
   },
   "promptCopy": {
-    "copyFor": "Copy a prompt for {agent}",
+    "copyFor": "Copy a prompt for \u2068{agent}\u2069",
     "renew": "Get a new prompt",
     "copied": "Copied",
     "copyAgain": "Copy again",
     "expired": "This prompt has expired. Get a new one.",
-    "pasteHint": "Paste it into {agent}'s chat to pick up {task}.",
-    "copiedHint": "<strong>Copied. Next, paste it into {agent}'s chat</strong>",
-    "refusedHint": "<strong>Press {shortcut}</strong> to copy the selected prompt, then paste it into {agent}'s chat."
+    "pasteHint": "Paste it into \u2068{agent}\u2069's chat to pick up \u2068{task}\u2069.",
+    "copiedHint": "<strong>Copied. Next, paste it into <v>{agent}</v>'s chat</strong>",
+    "refusedHint": "<strong>Press {shortcut}</strong> to copy the selected prompt, then paste it into <v>{agent}</v>'s chat."
   },
   "provenanceLine": {
     "forName": "for <v>{name}</v>",
@@ -211,7 +211,7 @@
   },
   "samplePromptAction": {
     "copy": "Copy a prompt for your agent",
-    "copyFor": "Copy a prompt for {agent}",
+    "copyFor": "Copy a prompt for \u2068{agent}\u2069",
     "copied": "Copied",
     "retry": "Try again",
     "copiedAnnouncement": "Prompt copied",

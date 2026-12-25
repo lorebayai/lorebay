@@ -3,7 +3,6 @@
 import { useTranslations } from "#translator";
 import type { Translate } from "../../../../messages";
 import { Archive, Check, Copy, Ellipsis, Pin } from "lucide-react";
-import { useFormats, type Formats } from "../../../format";
 import {
   useId,
   useLayoutEffect,
@@ -57,6 +56,23 @@ export interface PinButtonProps {
   pending?: boolean;
 }
 
+function PinNotice({
+  kind,
+  name,
+}: {
+  kind: "pinnedName" | "unpinnedName" | "pinnedTo" | "unpinnedFrom";
+  name: string;
+}) {
+  const t = useTranslations();
+  if (kind === "pinnedTo")
+    return t("ui.shared.pinButton.pinnedTo", { label: name });
+  if (kind === "unpinnedFrom")
+    return t("ui.shared.pinButton.unpinnedFrom", { label: name });
+  if (kind === "pinnedName")
+    return t("ui.shared.pinButton.pinnedName", { name });
+  return t("ui.shared.pinButton.unpinnedName", { name });
+}
+
 export function PinButton({
   className,
   objectName,
@@ -75,20 +91,15 @@ export function PinButton({
     if (pinned) {
       feedback?.unpinned(
         id,
-        t("ui.shared.pinButton.unpinnedName", { name: objectName }),
+        <PinNotice kind="unpinnedName" name={objectName} />,
         () => {
           if (onPinnedChange(true, "undo") === false) return false;
           button.current?.focus({ preventScroll: true });
-          feedback.announce(
-            t("ui.shared.pinButton.pinnedName", { name: objectName }),
-          );
+          feedback.announce(<PinNotice kind="pinnedName" name={objectName} />);
         },
       );
     } else {
-      feedback?.pinned(
-        id,
-        t("ui.shared.pinButton.pinnedName", { name: objectName }),
-      );
+      feedback?.pinned(id, <PinNotice kind="pinnedName" name={objectName} />);
     }
   }
 
@@ -143,7 +154,6 @@ export type PinIconButtonProps = RecordPinControls &
 
 function pinSummary(
   t: Translate,
-  formats: Formats,
   targets: readonly PinTarget[],
   objectName?: string,
 ) {
@@ -153,11 +163,15 @@ function pinSummary(
   const groups = Array.from(places).filter(([, names]) => names.length > 0);
   if (groups.length === 0) return undefined;
 
-  const formatGroup = ([by, names]: readonly [
-    string | undefined,
-    readonly string[],
-  ]) => {
-    const joined = joinNames(t, names);
+  const isolatePlaces = (names: readonly string[]) =>
+    joinNames(
+      t,
+      names.map((name) => `\u2068${name}\u2069`),
+    );
+
+  if (groups.length === 1 && groups[0]) {
+    const [by, names] = groups[0];
+    const joined = isolatePlaces(names);
     if (objectName !== undefined) {
       return by
         ? t("ui.shared.pinButton.pinnedNameToPlacesBy", {
@@ -173,17 +187,15 @@ function pinSummary(
     return by
       ? t("ui.shared.pinButton.pinnedToPlacesBy", { places: joined, by })
       : t("ui.shared.pinButton.pinnedToPlaces", { places: joined });
-  };
-
-  if (groups.length === 1 && groups[0]) return formatGroup(groups[0]);
+  }
   if (groups.length === 2 && groups[0] && groups[1]) {
     const [first, second] = groups;
     const values = {
       firstBy: first[0] ? "yes" : "no",
-      firstPlaces: joinNames(t, first[1]),
+      firstPlaces: isolatePlaces(first[1]),
       firstAuthor: first[0] ?? "",
       secondBy: second[0] ? "yes" : "no",
-      secondPlaces: joinNames(t, second[1]),
+      secondPlaces: isolatePlaces(second[1]),
       secondAuthor: second[0] ?? "",
     };
     return objectName !== undefined
@@ -193,7 +205,13 @@ function pinSummary(
         })
       : t("ui.shared.pinButton.pinnedTwoGroups", values);
   }
-  return formats.list(groups.map(formatGroup), "and");
+  const allPlaces = isolatePlaces(groups.flatMap(([, names]) => names));
+  return objectName !== undefined
+    ? t("ui.shared.pinButton.pinnedNameToPlaces", {
+        name: objectName,
+        places: allPlaces,
+      })
+    : t("ui.shared.pinButton.pinnedToPlaces", { places: allPlaces });
 }
 
 /** The pins as a reader sees them: only what is pinned, and by whom, when they can't change it. */
@@ -228,21 +246,20 @@ function useTargetChange(
   onTargetChange: RecordPinControls["onTargetChange"],
   trigger: RefObject<HTMLButtonElement | null>,
 ) {
-  const t = useTranslations();
   const id = useId();
   const feedback = usePinFeedback();
 
   return (target: PinTarget, pinned: boolean) => {
     if (!onTargetChange || onTargetChange(target.id, pinned) === false) return;
     const key = `${id}-${target.id}`;
-    const message = t("ui.shared.pinButton.pinnedTo", { label: target.label });
+    const message = <PinNotice kind="pinnedTo" name={target.label} />;
     if (pinned) {
       feedback?.pinned(key, message);
       return;
     }
     feedback?.unpinned(
       key,
-      t("ui.shared.pinButton.unpinnedFrom", { label: target.label }),
+      <PinNotice kind="unpinnedFrom" name={target.label} />,
       () => {
         if (onTargetChange(target.id, true, "undo") === false) return false;
         trigger.current?.focus({ preventScroll: true });
@@ -297,11 +314,10 @@ export function PinIconButton({
   ...openProps
 }: PinIconButtonProps) {
   const t = useTranslations();
-  const formats = useFormats();
   const trigger = useRef<HTMLButtonElement>(null);
   const changeTarget = useTargetChange(onTargetChange, trigger);
-  const tipSummary = pinSummary(t, formats, targets);
-  const nameSummary = pinSummary(t, formats, targets, objectName);
+  const tipSummary = pinSummary(t, targets);
+  const nameSummary = pinSummary(t, targets, objectName);
   const tip = tipSummary ?? t("ui.shared.pinButton.pin");
   const name =
     nameSummary ?? t("ui.shared.pinButton.pinName", { name: objectName });
@@ -457,13 +473,11 @@ export function PinnedList({
     }
     feedback?.unpinned(
       `${id}-${item.id}`,
-      t("ui.shared.pinButton.unpinnedName", { name: item.name }),
+      <PinNotice kind="unpinnedName" name={item.name} />,
       () => {
         if (onPinnedChange(item.id, true, "undo") === false) return false;
         if (heading.current) nextFocus.current = [item.id];
-        feedback.announce(
-          t("ui.shared.pinButton.pinnedName", { name: item.name }),
-        );
+        feedback.announce(<PinNotice kind="pinnedName" name={item.name} />);
       },
     );
   }
