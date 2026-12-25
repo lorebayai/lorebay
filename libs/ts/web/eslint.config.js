@@ -29,7 +29,6 @@ const unconverted = [
   //
   "src/next/pages/{namespace,space}*",
   //
-  "src/next/layouts/space*",
   //
   "src/views/account/**",
   //

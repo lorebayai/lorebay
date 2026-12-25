@@ -156,6 +156,7 @@ async function SpaceFrontPage({
   if (overview) {
     redirectToCurrentSpace(address, "space", { namespace, space }, record);
     const scope = { namespace: page.namespace.slug, space: record.slug };
+    const t = await getTranslations();
     return (
       <>
         <DrawnNamespace id={page.namespace.id} address={address} />
@@ -184,7 +185,7 @@ async function SpaceFrontPage({
               href:
                 basedRouteHref(host.bases.web, "space", scope) ??
                 routePath("space", scope),
-              label: "Back to Overview",
+              label: t("web.spaces.spaceFront.backToOverview"),
             }}
           />
         )}

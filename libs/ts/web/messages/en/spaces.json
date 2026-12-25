@@ -41,12 +41,77 @@
     "seeAllInFeed": "See all in Feed"
   },
   "joinSpace": {
-    "offer": "You can join this space."
+    "offer": "You can join this space.",
+    "joinLabel": "Join {name}",
+    "join": "Join",
+    "joined": "You joined {name}.",
+    "unavailable": "Lorebay couldn’t get the result of this change. Try again."
+  },
+  "spacePanel": {
+    "fileLabel": "File {name}",
+    "fileFallback": "File",
+    "taskLabel": "Task {key}",
+    "recordFallback": "Record"
+  },
+  "spaceNotice": {
+    "offline": "You’re offline. This is the last saved copy.",
+    "moved": "This space moved."
+  },
+  "activity": {
+    "backToSpaces": "Back to Spaces"
+  },
+  "layoutEditor": {
+    "resetToTemplate": "Reset to template",
+    "versions": "Versions"
+  },
+  "spaceRecord": {
+    "openSpace": "Open space",
+    "joinAsOwnerTrigger": "Join as Space owner…",
+    "join": "Join",
+    "restore": "Restore",
+    "readOnly": "This space is read-only.",
+    "privateTeaser": "Private · Only its members and anyone with reach into every space can find it",
+    "privateLabel": "Private",
+    "ownerJoinTitle": "Join <name>{space}</name> as Space owner?",
+    "ownerJoinConfirm": "Join as Space owner",
+    "cancel": "Cancel",
+    "ownerJoinBody": "You’ll be able to read and decide in this space. Its Owners and Admins will be told, and <org>{organization}</org>’s audit log will record your join."
+  },
+  "createSpace": {
+    "title": "Create a space",
+    "submit": "Create space",
+    "cancel": "Cancel",
+    "nameLabel": "Name",
+    "nameRequired": "Enter a space name.",
+    "addressLabel": "Address",
+    "editAddress": "Edit address",
+    "addressReserved": "That address is used by <org>{organization}</org>.",
+    "addressTaken": "Taken in <org>{organization}</org>. Try <slug>{suggestion}</slug>.",
+    "addressInvalid": "Enter an address with lowercase letters, numbers and hyphens.",
+    "visibilityLabel": "Who can find it?",
+    "visibilityOpen": "Open",
+    "visibilityPrivate": "Private"
+  },
+  "spaceFront": {
+    "backToOverview": "Back to Overview"
+  },
+  "spaceLayout": {
+    "unavailableOnServer": "This isn’t available on this server.",
+    "layoutChanged": "Somebody else changed the layout.",
+    "saveFailed": "Couldn't save the layout. Try again.",
+    "showGetStartedFailed": "Couldn't show Get started. Try again.",
+    "hideGetStartedFailed": "Couldn't hide Get started. Try again."
   },
   "unpin": {
     "stillPinned": "{name} is still pinned. {reason}",
     "notRestored": "{name} wasn’t pinned again. {reason}",
-    "undoFailed": "Couldn’t pin it again. Try again."
+    "undoFailed": "Couldn’t pin it again. Try again.",
+    "failed": "Couldn't unpin. Try again.",
+    "kindEntry": "Entry",
+    "kindFile": "File",
+    "kindGoal": "Goal",
+    "kindLink": "Link",
+    "kindLiveView": "Live view"
   },
   "personalUpdates": {
     "errorDetail": "Your updates couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page."

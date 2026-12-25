@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useContext } from "react";
 import { filled } from "../../../../slots";
 import { isReleased } from "../../../../capabilities";
@@ -82,6 +83,7 @@ export function CreateASpaceView({
   onClose,
   onCreate,
 }: CreateASpaceViewProps) {
+  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = webBase ?? inheritedBase;
   const form = useId();
@@ -103,15 +105,23 @@ export function CreateASpaceView({
       .replace(/-+$/u, "");
   const validSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(slug);
   const availability = validSlug ? addressUnavailable(slug) : undefined;
-  const nameError = name.trim() ? "" : "Enter a space name.";
+  const nameError = name.trim() ? "" : t("web.spaces.createSpace.nameRequired");
   const addressError =
     availability === "reserved"
-      ? `That address is used by ${organization}.`
+      ? t.rich("web.spaces.createSpace.addressReserved", {
+          organization,
+          org: (chunks) => <bdi>{chunks}</bdi>,
+        })
       : availability === "taken"
-        ? `Taken in ${organization}. Try ${slug}-2.`
+        ? t.rich("web.spaces.createSpace.addressTaken", {
+            organization,
+            suggestion: `${slug}-2`,
+            org: (chunks) => <bdi>{chunks}</bdi>,
+            slug: (chunks) => <span className={css.slugToken}>{chunks}</span>,
+          })
         : validSlug
           ? ""
-          : "Enter an address with lowercase letters, numbers and hyphens.";
+          : t("web.spaces.createSpace.addressInvalid");
   const shownRefusal =
     refusal &&
     name.trim() === refusal.draft.name &&
@@ -124,7 +134,7 @@ export function CreateASpaceView({
     (shownRefusal?.field === "name" ? shownRefusal.message : "");
   const addressMessage =
     (attempted && addressError) ||
-    (shownRefusal?.field === "slug" ? shownRefusal.message : "");
+    (shownRefusal?.field === "slug" ? shownRefusal.message : undefined);
   const size = phone ? "touch" : "lg";
   const canCreate =
     allowedRouteHref(
@@ -172,7 +182,7 @@ export function CreateASpaceView({
       phone={phone}
       onClose={onClose}
       origin={origin}
-      title="Create a space"
+      title={t("web.spaces.createSpace.title")}
       footer={
         <>
           <Button
@@ -183,10 +193,10 @@ export function CreateASpaceView({
             disabled={visibilityBlocked}
             loading={pending}
           >
-            Create space
+            {t("web.spaces.createSpace.submit")}
           </Button>
           <Button size={size} onClick={onClose}>
-            Cancel
+            {t("web.spaces.createSpace.cancel")}
           </Button>
         </>
       }
@@ -200,7 +210,7 @@ export function CreateASpaceView({
       >
         <Field invalid={Boolean(nameMessage)}>
           <label className={css.nameLabel} htmlFor={form + "-name"}>
-            Name
+            {t("web.spaces.createSpace.nameLabel")}
           </label>
           <Input
             id={form + "-name"}
@@ -228,26 +238,30 @@ export function CreateASpaceView({
                 setEdited(slug);
               }}
             >
-              Edit address
+              {t("web.spaces.createSpace.editAddress")}
             </Link>
           </div>
         ) : (
           <Field invalid={Boolean(addressMessage)}>
-            <FieldLabel className={css.label}>Address</FieldLabel>
+            <FieldLabel className={css.label}>
+              {t("web.spaces.createSpace.addressLabel")}
+            </FieldLabel>
             <Input value={slug} onValueChange={setEdited} />
             {addressMessage && (
               <FieldError>
-                {addressMessage
-                  .split(/([a-z0-9]+(?:-[a-z0-9]+)+\.?)/gu)
-                  .map((part, index) =>
-                    index % 2 === 1 ? (
-                      <span className={css.slugToken} key={index}>
-                        {part}
-                      </span>
-                    ) : (
-                      part
-                    ),
-                  )}
+                {typeof addressMessage === "string"
+                  ? addressMessage
+                      .split(/([a-z0-9]+(?:-[a-z0-9]+)+\.?)/gu)
+                      .map((part, index) =>
+                        index % 2 === 1 ? (
+                          <span className={css.slugToken} key={index}>
+                            {part}
+                          </span>
+                        ) : (
+                          part
+                        ),
+                      )
+                  : addressMessage}
               </FieldError>
             )}
           </Field>
@@ -255,7 +269,7 @@ export function CreateASpaceView({
         {showVisibility && !personal && (
           <div className={css.visibility}>
             <span className={css.label} id={form + "-visibility"}>
-              Who can find it?
+              {t("web.spaces.createSpace.visibilityLabel")}
             </span>
             <Select
               value={visibility}
@@ -266,13 +280,21 @@ export function CreateASpaceView({
               }}
             >
               <SelectTrigger aria-labelledby={form + "-visibility"}>
-                <SelectValue />
+                <SelectValue>
+                  {visibility === "Private"
+                    ? t("web.spaces.createSpace.visibilityPrivate")
+                    : t("web.spaces.createSpace.visibilityOpen")}
+                </SelectValue>
               </SelectTrigger>
-              <SelectContent sheetTitle="Who can find it?">
+              <SelectContent
+                sheetTitle={t("web.spaces.createSpace.visibilityLabel")}
+              >
                 <SelectList>
-                  <SelectItem value="Open">Open</SelectItem>
+                  <SelectItem value="Open">
+                    {t("web.spaces.createSpace.visibilityOpen")}
+                  </SelectItem>
                   <SelectItem value="Private" disabled={Boolean(privateLimit)}>
-                    Private
+                    {t("web.spaces.createSpace.visibilityPrivate")}
                   </SelectItem>
                 </SelectList>
               </SelectContent>
