@@ -846,13 +846,16 @@ function WaitingOnPeople({
           {phone && (
             <span>
               {t("web.spaceOverview.overview.waitingCount", {
+                number: waitCount,
                 count: format.number(waitCount),
               })}
+              {" · "}
             </span>
           )}
           <span>
             <bdi>
               {t("web.spaceOverview.overview.blockingCount", {
+                number: blockingCount,
                 count: format.number(blockingCount),
               })}
             </bdi>
@@ -874,6 +877,7 @@ function WaitingOnPeople({
                 <span className={css.actor}>
                   <PersonFace name={reader} />{" "}
                   {t("web.spaceOverview.overview.onYouCount", {
+                    number: ownCount,
                     count: format.number(ownCount),
                   })}
                 </span>
@@ -886,6 +890,7 @@ function WaitingOnPeople({
                     <PersonFace name={who} />{" "}
                     <span>
                       {t.rich("web.spaceOverview.overview.onPersonCount", {
+                        number: count,
                         count: format.number(count),
                         who,
                         bdi: (chunks) => <bdi>{chunks}</bdi>,
@@ -900,12 +905,15 @@ function WaitingOnPeople({
       {question && (
         <>
           <p className={css.spread}>
-            <span className={css.actor}>
-              <Identity
-                actor={actorOf(question.askerId, question.asker)}
-                name={question.asker}
-              />{" "}
-              {t("web.spaceOverview.overview.asks")}
+            <span>
+              {t.rich("web.spaceOverview.overview.asks", {
+                person: () => (
+                  <Identity
+                    actor={actorOf(question.askerId, question.asker)}
+                    name={question.asker}
+                  />
+                ),
+              })}
             </span>
             <span>
               <bdi>{question.age}</bdi>
@@ -963,13 +971,19 @@ function WaitingOnPeople({
             followRouteLink(event, reviewHref, navigation.onNavigate);
           }}
         >
-          <Identity
-            actor={actorOf(reviewRequest.askerId, reviewRequest.asker)}
-            name={reviewRequest.asker}
-          />{" "}
-          {t("web.spaceOverview.overview.reviewPrefix")} ·{" "}
-          <bdi>{reviewRequest.target.title}</bdi> ·{" "}
-          <bdi>{reviewRequest.age}</bdi>
+          <span>
+            {t.rich("web.spaceOverview.overview.reviewItem", {
+              person: () => (
+                <Identity
+                  actor={actorOf(reviewRequest.askerId, reviewRequest.asker)}
+                  name={reviewRequest.asker}
+                />
+              ),
+              title: reviewRequest.target.title,
+              age: reviewRequest.age,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </span>
         </Button>
       )}
       {!phone &&

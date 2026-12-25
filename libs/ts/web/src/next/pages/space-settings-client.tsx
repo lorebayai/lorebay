@@ -1753,8 +1753,9 @@ export function SpaceSettingsClient({
             }),
       description:
         value === "Open"
-          ? t("web.spaceManage.settingsClient.makeOpenDescription", {
+          ? t.rich("web.spaceManage.settingsClient.makeOpenDescription", {
               organization: namespace.name,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
             })
           : t("web.spaceManage.settingsClient.makePrivateDescription"),
       children: (

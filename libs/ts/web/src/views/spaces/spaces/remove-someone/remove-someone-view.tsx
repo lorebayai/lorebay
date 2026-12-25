@@ -226,7 +226,7 @@ export function RemoveSomeoneView({
           <SelectTrigger
             className={css.recipientTrigger}
             aria-label={t("web.spaceManage.removeSomeone.passToLabel", {
-              label: handoff.label,
+              label: `\u2068${handoff.label}\u2069`,
             })}
           >
             <SelectValue>{selected?.name}</SelectValue>
@@ -235,7 +235,7 @@ export function RemoveSomeoneView({
             sheetTitle={
               phone
                 ? t("web.spaceManage.removeSomeone.passLabelTo", {
-                    label: handoff.label,
+                    label: `\u2068${handoff.label}\u2069`,
                   })
                 : undefined
             }

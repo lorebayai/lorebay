@@ -593,25 +593,26 @@ export function memberActionRefusal(
   code: string,
   detail: string | undefined,
   fallback: string,
-  context: {
-    action: "remove" | "changeRole" | "add" | "leave";
-    targetName?: string;
-    spaceName: string;
-    agent?: boolean;
-  },
+  context:
+    | { action: "leave"; spaceName: string }
+    | { action: "remove" | "add"; targetName: string; spaceName: string }
+    | {
+        action: "changeRole";
+        targetName: string;
+        spaceName: string;
+        agent?: boolean;
+      },
 ): string {
   if (code === "access.role_not_allowed") {
     // TODO(#1777): Core has no structured mark for the generic role refusal yet; drop this comparison once it does.
     if (detail && detail !== genericRoleRefusal) return detail;
-    const space = `\u2068${context.spaceName}\u2069`;
-    const target = context.targetName
-      ? `\u2068${context.targetName}\u2069`
-      : t("web.spaceManage.membersData.thisPerson");
-    if (context.action === "remove") {
-      return t("web.spaceManage.membersData.refuseRemove", { target, space });
-    }
     if (context.action === "leave") {
       return detail ?? fallback;
+    }
+    const space = `\u2068${context.spaceName}\u2069`;
+    const target = `\u2068${context.targetName}\u2069`;
+    if (context.action === "remove") {
+      return t("web.spaceManage.membersData.refuseRemove", { target, space });
     }
     if (context.action === "changeRole") {
       return context.agent
@@ -624,12 +625,7 @@ export function memberActionRefusal(
             space,
           });
     }
-    return t("web.spaceManage.membersData.refuseAdd", {
-      target: context.targetName
-        ? `\u2068${context.targetName}\u2069`
-        : t("web.spaceManage.membersData.people"),
-      space,
-    });
+    return t("web.spaceManage.membersData.refuseAdd", { target, space });
   }
   if (code === "space.last_owner") {
     return t("web.spaceManage.membersData.lastOwner", {

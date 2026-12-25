@@ -1030,7 +1030,7 @@ function Roster({
                       {t("web.spaceManage.members.agentRange", {
                         start: format.number(offset + 1),
                         end: format.number(offset + shown.length),
-                        total: format.number(agents.length),
+                        total: agents.length,
                       })}
                     </span>
                     {offset > 0 && (

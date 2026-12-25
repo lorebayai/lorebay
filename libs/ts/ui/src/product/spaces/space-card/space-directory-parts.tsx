@@ -222,8 +222,13 @@ export function SpaceHolding({
     <div className={[css.holding, className].filter(Boolean).join(" ")}>
       <BookOpen size={24} aria-hidden="true" />
       <p>
-        {t("ui.spaces.directory.knowledgeCount", {
+        {t.rich("ui.spaces.directory.knowledgeCount", {
           count: space.entries ?? 0,
+          dot: (chunks) => (
+            <span className={css.dot} aria-hidden="true">
+              {chunks}
+            </span>
+          ),
         })}
       </p>
     </div>
@@ -298,10 +303,11 @@ export function HealthFigure({
       {showTotal && (
         <div className={css.plot}>
           <p className={css.goalTotal}>
-            <strong>{fmt.number(total)}</strong>{" "}
-            {t("ui.spaces.directory.goalCount", { count: total })
-              .replace(fmt.number(total), "")
-              .trim()}
+            {t.rich("ui.spaces.directory.goalCount", {
+              number: total,
+              count: fmt.number(total),
+              b: (chunks) => <strong>{chunks}</strong>,
+            })}
           </p>
           {mode === "marks" &&
             counts.length > 0 &&
@@ -331,7 +337,13 @@ export function HealthFigure({
           {counts.map(({ health, total }) => (
             <li key={health}>
               <HealthMark health={health} />
-              <span>{t(healthCountKeys[health], { count: total })}</span>
+              <span>
+                {t.rich(healthCountKeys[health], {
+                  number: total,
+                  count: fmt.number(total),
+                  b: (chunks) => <strong>{chunks}</strong>,
+                })}
+              </span>
             </li>
           ))}
         </ul>

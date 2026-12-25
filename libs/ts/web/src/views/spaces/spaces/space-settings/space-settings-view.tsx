@@ -492,7 +492,10 @@ function accessRows(
   onlyOpen: boolean,
 ): SpaceSetting[] {
   const descriptions = {
-    Open: t("web.spaceManage.spaceSettings.openDescription", { organization }),
+    Open: t.rich("web.spaceManage.spaceSettings.openDescription", {
+      organization,
+      bdi: (chunks) => <bdi>{chunks}</bdi>,
+    }),
     Private: t("web.spaceManage.spaceSettings.privateDescription"),
   };
   const save = access.onSave;
@@ -504,7 +507,10 @@ function accessRows(
       value:
         access.visibility === "Private"
           ? t("web.spaceManage.spaceSettings.privateRowValue")
-          : t("web.spaceManage.spaceSettings.openRowValue", { organization }),
+          : t.rich("web.spaceManage.spaceSettings.openRowValue", {
+              organization,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            }),
       hint: access.privateLimit && (
         <>
           {access.privateLimit.line}
