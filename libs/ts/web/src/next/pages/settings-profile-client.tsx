@@ -18,10 +18,7 @@ import type {
   ProfileSave,
 } from "../../views/account/accounts/profile/model";
 import { ProfileView } from "../../views/account/accounts/profile/profile-view";
-import {
-  canonicalTimeZone,
-  sameTimeZone,
-} from "../../views/account/accounts/profile/time-zones";
+import { sameTimeZone } from "../../views/account/accounts/profile/time-zones";
 import { withPageQuery } from "../../routes/web-address";
 import {
   connectionMissing,
@@ -34,7 +31,6 @@ import { PersonalSection } from "./personal-section";
 
 // TODO(#1456): persist via appearance.time_zone_offered once the daemon releases appearance.
 const offeredZonePrefix = "lorebay:time-zone-offered:";
-const offeredZoneListeners = new Set<() => void>();
 
 function emptySubscribe() {
   return () => {};
@@ -49,20 +45,6 @@ function offeredZoneKey(viewerId: string): string {
   return `${offeredZonePrefix}${encodeURIComponent(viewerId)}`;
 }
 
-function subscribeOfferedZone(listener: () => void) {
-  offeredZoneListeners.add(listener);
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key.startsWith(offeredZonePrefix)) {
-      listener();
-    }
-  };
-  window.addEventListener("storage", onStorage);
-  return () => {
-    offeredZoneListeners.delete(listener);
-    window.removeEventListener("storage", onStorage);
-  };
-}
-
 function readOfferedZone(viewerId: string): string | null {
   try {
     return window.localStorage.getItem(offeredZoneKey(viewerId));
@@ -71,42 +53,20 @@ function readOfferedZone(viewerId: string): string | null {
   }
 }
 
-function writeOfferedZone(viewerId: string, zone: string, notify: boolean) {
+function writeOfferedZone(viewerId: string, zone: string) {
   try {
     window.localStorage.setItem(offeredZoneKey(viewerId), zone);
   } catch {
     // Ignore storage failures so answering still hides the offer for this view.
   }
-  if (notify) {
-    for (const listener of offeredZoneListeners) listener();
-  }
 }
 
-function supportedTimeZones(
-  current: string,
-  device: string,
-): readonly string[] {
-  const seen = new Set<string>();
-  const zones: string[] = [];
-  const push = (raw: string) => {
-    const zone = raw.trim();
-    if (!zone) return;
-    const canonical = canonicalTimeZone(zone);
-    if (seen.has(canonical)) return;
-    seen.add(canonical);
-    zones.push(zone);
-  };
-  push(current);
-  push(device);
-  push("UTC");
+function supportedTimeZones(): readonly string[] {
   try {
-    for (const zone of Intl.supportedValuesOf("timeZone")) {
-      push(zone);
-    }
+    return ["UTC", ...Intl.supportedValuesOf("timeZone")];
   } catch {
-    // Hosts without full ICU still keep the current zone, device zone and UTC.
+    return ["UTC"];
   }
-  return zones;
 }
 
 function savedMessage(field: ProfileField): string {
@@ -157,6 +117,7 @@ export function SettingsProfileClient({
     viewerId: string;
     zone: string;
   } | null>(null);
+  const [offeredCache] = useState(() => new Map<string, string | null>());
   const pendingRetry = useRef<{ signature: string; key: string } | null>(null);
   const submittingRef = useRef(false);
 
@@ -165,15 +126,21 @@ export function SettingsProfileClient({
     getDeviceTimeZone,
     () => "",
   );
-  const storedOfferedZone = useSyncExternalStore(
-    subscribeOfferedZone,
-    () => readOfferedZone(viewerId),
+  // Capture the stored value once per mount and viewer so recording on view keeps the offer up.
+  const initialOfferedZone = useSyncExternalStore(
+    emptySubscribe,
+    () => {
+      if (!offeredCache.has(viewerId)) {
+        offeredCache.set(viewerId, readOfferedZone(viewerId));
+      }
+      return offeredCache.get(viewerId) ?? null;
+    },
     () => null,
   );
   const offeredZone =
     answeredOverride?.viewerId === viewerId
       ? answeredOverride.zone
-      : storedOfferedZone;
+      : initialOfferedZone;
   const deviceZoneOffer =
     deviceZone &&
     !sameTimeZone(deviceZone, account.zone) &&
@@ -182,20 +149,16 @@ export function SettingsProfileClient({
       : undefined;
 
   useEffect(() => {
-    // Record on first view without notifying subscribers so the offer stays up for this visit.
     if (!deviceZoneOffer) return;
     if (sameTimeZone(deviceZoneOffer, readOfferedZone(viewerId))) return;
-    writeOfferedZone(viewerId, deviceZoneOffer, false);
+    writeOfferedZone(viewerId, deviceZoneOffer);
   }, [deviceZoneOffer, viewerId]);
 
   const editableFields = useMemo<readonly ProfileField[]>(
     () => (usernameChange ? ["name", "username", "zone"] : ["name", "zone"]),
     [usernameChange],
   );
-  const timeZones = useMemo(
-    () => supportedTimeZones(account.zone, deviceZone),
-    [account.zone, deviceZone],
-  );
+  const timeZones = useMemo(() => supportedTimeZones(), []);
 
   return (
     <PersonalSection title="Profile">
@@ -267,7 +230,7 @@ export function SettingsProfileClient({
                   if (field === "zone") {
                     const answered = deviceZone || result.value.time_zone;
                     setAnsweredOverride({ viewerId, zone: answered });
-                    writeOfferedZone(viewerId, answered, true);
+                    writeOfferedZone(viewerId, answered);
                   }
                   const currentUrl = new URL(window.location.href);
                   if (
@@ -334,7 +297,7 @@ export function SettingsProfileClient({
             deviceZoneOffer={deviceZoneOffer}
             onDismissZoneOffer={(zone) => {
               setAnsweredOverride({ viewerId, zone });
-              writeOfferedZone(viewerId, zone, true);
+              writeOfferedZone(viewerId, zone);
             }}
             onSaveField={(field, value) => {
               if (!offline) handleSaveField(field, value);

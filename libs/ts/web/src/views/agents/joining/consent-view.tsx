@@ -14,7 +14,11 @@ import {
   FocusedPageParties,
   FocusedPagePermissions,
 } from "@lorebay/ui/focused-page";
-import { HarnessLogo, resolveHarness } from "@lorebay/ui/harness-logo";
+import {
+  HarnessLogo,
+  harnessNamedBy,
+  resolveHarness,
+} from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { Logo } from "@lorebay/ui/logo";
@@ -212,7 +216,10 @@ function ConsentParties({
   const agent = {
     ...tileParty(request.agent),
     // A party's mark is hidden from screen readers unless it is named.
-    markLabel: harness && resolveHarness(harness).name,
+    markLabel:
+      harness && !harnessNamedBy(request.agent.name, harness)
+        ? resolveHarness(harness).name
+        : undefined,
     supplement: harness && (
       <HarnessLogo
         harness={harness}

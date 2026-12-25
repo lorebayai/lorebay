@@ -16,6 +16,10 @@ const zoneAliases: Readonly<Record<string, string>> = {
   "Europe/Kiev": "Europe/Kyiv",
   "Europe/Uzhgorod": "Europe/Kyiv",
   "Europe/Zaporozhye": "Europe/Kyiv",
+  "Atlantic/Faeroe": "Atlantic/Faroe",
+  "Africa/Asmera": "Africa/Asmara",
+  "America/Coral_Harbour": "America/Atikokan",
+  "Pacific/Enderbury": "Pacific/Kanton",
   "Pacific/Ponape": "Pacific/Pohnpei",
   "Pacific/Truk": "Pacific/Chuuk",
 };
