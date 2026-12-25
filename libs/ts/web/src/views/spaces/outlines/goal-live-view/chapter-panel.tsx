@@ -6,6 +6,7 @@ import {
   RecordRow as Row,
   StationGlyph,
 } from "@lorebay/ui/goal-live-road";
+import { GoalThingMenu } from "./goal-outline-menus";
 import { PersonLine } from "./request-panel";
 import { count, type Chapter, type Thing } from "./records";
 import css from "./panel-content.module.css";
@@ -71,11 +72,13 @@ export function ChapterRecords({
   view,
   open,
   periodPanel,
+  onSuggest,
 }: {
   chapter: Chapter;
   view: LiveView;
   open: PanelSelection;
   periodPanel?: boolean;
+  onSuggest?: (target: Parameters<PanelSelection>[0], id: string) => void;
 }) {
   const spend = periodPanel ? undefined : chapter.spend;
   return (
@@ -117,6 +120,16 @@ export function ChapterRecords({
                 <Row
                   key={thing.id}
                   title={thing.title}
+                  action={
+                    view.phone && !periodPanel ? (
+                      <GoalThingMenu
+                        thing={thing}
+                        view={view}
+                        open={open}
+                        onSuggest={onSuggest}
+                      />
+                    ) : undefined
+                  }
                   line={
                     <>
                       <span>{thing.line}</span>

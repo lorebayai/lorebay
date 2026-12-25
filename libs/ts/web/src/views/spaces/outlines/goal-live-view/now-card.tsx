@@ -5,8 +5,10 @@ import {
   TaskRow,
   type NowCanvasLayout,
 } from "@lorebay/ui/goal-live-road";
+import { OutlineActionRow } from "../outline-menu";
 import { useActor } from "./actors";
 import { openThing } from "./chapter-panel";
+import { GoalThingMenu } from "./goal-outline-menus";
 import type { Ask, Chapter, Thing } from "./records";
 import type { LiveView, Open } from "./view-model";
 
@@ -21,6 +23,7 @@ export function StoryTask({
   detail,
   outline,
   canvas,
+  onSuggest,
 }: {
   thing: Thing;
   view: LiveView;
@@ -29,6 +32,7 @@ export function StoryTask({
   detail?: boolean;
   outline?: boolean;
   canvas?: NowCanvasLayout;
+  onSuggest?: (target: Open, id: string) => void;
 }) {
   const other = view.scene.otherAsks?.find((ask) => about(ask, thing));
   const actor = useActor(other?.waitsOn ?? "");
@@ -40,7 +44,7 @@ export function StoryTask({
   const held = view.heldFor(requestId);
   const receipt = requestId ? view.receiptFor(requestId) : undefined;
   const figure = held ? held.answer.answer + " · Pending" : receipt?.answer;
-  return (
+  const row = (
     <TaskRow
       thing={thing}
       approver={approver}
@@ -57,6 +61,21 @@ export function StoryTask({
       }}
     />
   );
+  if (!outline || !view.phone) return row;
+  return (
+    <OutlineActionRow
+      action={
+        <GoalThingMenu
+          thing={thing}
+          view={view}
+          open={open}
+          onSuggest={onSuggest}
+        />
+      }
+    >
+      {row}
+    </OutlineActionRow>
+  );
 }
 
 export function NowCard({
@@ -66,6 +85,7 @@ export function NowCard({
   rowsVisible = 3,
   outline,
   canvas,
+  onSuggest,
 }: {
   view: LiveView;
   chapter: Chapter;
@@ -73,6 +93,7 @@ export function NowCard({
   rowsVisible?: number;
   outline?: boolean;
   canvas?: NowCanvasLayout;
+  onSuggest?: (target: Open, id: string) => void;
 }) {
   const things = chapter.things.filter((item) =>
     ["working", "waiting", "stopped"].includes(item.kind),
@@ -130,6 +151,7 @@ export function NowCard({
       answeredDate={thing.answeredDate}
       outline={outline}
       canvas={canvas}
+      onSuggest={onSuggest}
     />
   );
   const groups = [...ownerGroups].map(([title, rows]) => ({

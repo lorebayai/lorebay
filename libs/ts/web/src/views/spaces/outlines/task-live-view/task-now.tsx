@@ -11,13 +11,17 @@ import {
   TaskSteps,
   count,
   type RoadActor,
+  type ShelfFile,
 } from "@lorebay/ui/goal-live-road";
 import { ChevronRight } from "lucide-react";
+import type { ReactNode } from "react";
+import { OutlineActionRow } from "../outline-menu";
 import { recordSelection } from "./chapter-body";
 import {
   isStopped,
   type TaskLiveChapter,
   type TaskLiveFile,
+  type TaskLiveRecord,
   type TaskLiveScene,
   type TaskLiveSelection,
 } from "./model";
@@ -45,11 +49,15 @@ export function TaskShelf({
   actor,
   open,
   outline,
+  fileAction,
+  proposalAction,
 }: {
   scene: TaskLiveScene;
   actor: RoadActor;
   open: OpenTaskRecord;
   outline?: boolean;
+  fileAction?: (file: ShelfFile) => ReactNode;
+  proposalAction?: ReactNode;
 }) {
   const files = scene.files.filter(({ group }) => group !== "support");
   return (
@@ -63,6 +71,8 @@ export function TaskShelf({
       }
       proposal={scene.proposal}
       outline={outline}
+      fileAction={fileAction}
+      proposalAction={proposalAction}
       onOpen={() => {
         open({ kind: "files" });
       }}
@@ -85,6 +95,7 @@ export function TaskNow({
   incoming,
   outline,
   suggest,
+  recordAction,
 }: {
   scene: TaskLiveScene;
   chapter: TaskLiveChapter;
@@ -94,6 +105,7 @@ export function TaskNow({
   incoming: boolean;
   outline?: boolean;
   suggest?: boolean;
+  recordAction?: (record: TaskLiveRecord) => ReactNode;
 }) {
   const waiting = scene.children.filter((child) => child.status === "Waiting");
   const failed = scene.children.filter((child) => child.status === "Failed");
@@ -190,20 +202,21 @@ export function TaskNow({
         <p className={css.muted}>{scene.reason}</p>
       )}
       {visibleRecords.map((record) => (
-        <TaskRow
-          key={record.id}
-          thing={{
-            id: record.id,
-            kind: "decided",
-            title: record.title,
-            line: record.detail ?? "",
-          }}
-          detail
-          outcome={record.mark}
-          onClick={() => {
-            open(recordSelection(record));
-          }}
-        />
+        <OutlineActionRow key={record.id} action={recordAction?.(record)}>
+          <TaskRow
+            thing={{
+              id: record.id,
+              kind: "decided",
+              title: record.title,
+              line: record.detail ?? "",
+            }}
+            detail
+            outcome={record.mark}
+            onClick={() => {
+              open(recordSelection(record));
+            }}
+          />
+        </OutlineActionRow>
       ))}
     </NowChapterCard>
   );

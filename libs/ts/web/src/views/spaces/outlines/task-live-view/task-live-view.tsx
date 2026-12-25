@@ -1417,6 +1417,11 @@ function ScopedTaskLive(
                 atEarlier={earlier}
                 order={props.outlineOrder ?? outlineOrder}
                 more={props.chapterPage}
+                spaceId={props.spaceId}
+                webBase={props.webBase}
+                navigation={props.navigation}
+                onNavigate={props.onNavigate}
+                onCopyLink={props.onCopyLink}
                 onOrderChange={(order) => {
                   setOutlineOrder(order);
                   props.onOutlineOrderChange?.(order);
