@@ -16,7 +16,11 @@ document's version, the public API base address in monospace with copy, and a
 single link back to the start page. Below the header, an index column stays in
 view on wide screens with a search field (matching route path, method, summary,
 operation ID or problem code) and route groups ordered by their first resource
-segment.
+segment. When a group holds two or more distinct paths that share a leading
+start, the index shows that shared start once above the group's entries and
+lists each entry's remaining path, wrapping at a slash when it is still too
+long. Each link keeps the full method and path in its accessible name and on the
+route card itself, so no two different paths look the same without hovering.
 
 The main column opens with the document's description when present, followed by
 grouped route sections. Each route is a sheet with a colored method chip (`GET`,
@@ -42,19 +46,19 @@ disclosure that opens:
 │ [Search routes…      ]  │ An unsupported method returns 405…             │
 │                         │                                                │
 │ DISCOVERY               │ DISCOVERY                                      │
-│   GET /v1/discovery     │ ┌────────────────────────────────────────────┐ │
-│   GET /v1/openapi.json  │ │ GET  /v1/discovery            No sign-in › │ │
-│                         │ │ Public server capabilities and bases       │ │
-│ NAMESPACES              │ └────────────────────────────────────────────┘ │
-│   GET /v1/namespaces    │                                                │
-│   GET /v1/namespaces/…  │ NAMESPACES                                     │
-│                         │ ┌────────────────────────────────────────────┐ │
-│                         │ │ GET  /v1/namespaces         Bearer token ⌄ │ │
-│                         │ │ List namespaces for the caller             │ │
-│                         │ │                                            │ │
-│                         │ │ ARGUMENTS                                  │ │
-│                         │ │ limit   query   integer   Page size        │ │
-│                         │ │ cursor  query   string    Pagination token │ │
+│ /v1                     │ ┌────────────────────────────────────────────┐ │
+│   GET /discovery        │ │ GET  /v1/discovery            No sign-in › │ │
+│   GET /openapi.json     │ │ Public server capabilities and bases       │ │
+│                         │ └────────────────────────────────────────────┘ │
+│ AGENTS                  │                                                │
+│ /v1/namespaces          │ AGENTS                                         │
+│ /{namespace}            │ ┌────────────────────────────────────────────┐ │
+│   GET  /agents          │ │ GET  /v1/namespaces/{namespace}/agents   ⌄ │ │
+│   GET  /agents/{agent}  │ │ List agents in a namespace                 │ │
+│   POST /agents/{agent}  │ │                                            │ │
+│        /disconnect      │ │ ARGUMENTS                                  │ │
+│   DELETE /spaces/{space}│ │ limit   query   integer   Page size        │ │
+│          /agents/{agent}│ │ cursor  query   string    Pagination token │ │
 │                         │ │                                            │ │
 │                         │ │ ANSWERS                                    │ │
 │                         │ │ 200  application/json  { items, next_cur…} │ │
@@ -71,6 +75,8 @@ Stories in Storybook:
 
 - API reference
 - API reference on a phone
+- Long paths
+- Long paths on a phone
 
 ## API reference on a phone
 
