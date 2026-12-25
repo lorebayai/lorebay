@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { Button } from "@lorebay/ui/button";
@@ -63,6 +65,8 @@ function Actions({
   );
 }
 
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
 function AuthenticatorField({
   label,
   value,
@@ -80,6 +84,7 @@ function AuthenticatorField({
   phone: boolean;
   onEdit: (next: string) => void;
 }) {
+  const t = useTranslations();
   const status = verification?.status;
   return (
     <div className={styles.codeField} data-phone={phone || undefined}>
@@ -90,8 +95,7 @@ function AuthenticatorField({
         hint={codeRule}
         error={
           status === "wrong"
-            ? (verification?.message ??
-              "That code didn't work. Check your app and try again.")
+            ? (verification?.message ?? t("web.account.security.code.wrong"))
             : undefined
         }
         autoComplete="one-time-code"
@@ -101,9 +105,11 @@ function AuthenticatorField({
       {(status === "verifying" || status === "locked") && (
         <p role="status">
           {verification?.message ??
-            (status === "verifying"
-              ? "Checking…"
-              : "Too many tries. Try again later.")}
+            t(
+              status === "verifying"
+                ? "web.account.security.code.verifying"
+                : "web.account.security.code.locked",
+            )}
         </p>
       )}
     </div>
@@ -136,6 +142,8 @@ export function AuthenticatorSetupView({
   onClose,
   onVerify,
 }: AuthenticatorSetupViewProps) {
+  const t = useTranslations();
+  const brand = t("brand");
   const form = useId();
   const key = useRef<HTMLElement>(null);
   const [code, setCode] = useState(setup.verification?.value ?? "");
@@ -151,14 +159,16 @@ export function AuthenticatorSetupView({
     code.trim().length > 0 &&
     feedback?.status !== "locked" &&
     feedback?.status !== "verifying";
-  const title = recovery
-    ? "Set up a new authenticator"
-    : "Set up two-step sign-in";
+  const title = t(
+    recovery
+      ? "web.account.security.setup.recoveryTitle"
+      : "web.account.security.setup.title",
+  );
   const symbol = setup.qrPayload && (
     <QrCode
       variant="authenticator"
       value={setup.qrPayload}
-      aria-label="Authenticator setup QR code"
+      aria-label={t("web.account.security.setup.qrLabel")}
     />
   );
   const accept = (
@@ -170,7 +180,11 @@ export function AuthenticatorSetupView({
       loading={busy}
       disabled={!controls && !ready}
     >
-      {recovery ? "Set up authenticator" : "Turn on and view codes"}
+      {t(
+        recovery
+          ? "web.account.security.setup.recoverySubmit"
+          : "web.account.security.setup.submit",
+      )}
     </Button>
   );
   const cancel = (backHref || !controls) && (
@@ -180,7 +194,11 @@ export function AuthenticatorSetupView({
       render={backHref ? <a href={backHref} /> : undefined}
       onClick={backHref ? undefined : onClose}
     >
-      {recovery ? "Back to sign in" : "Cancel"}
+      {t(
+        recovery
+          ? "web.account.security.setup.backToSignIn"
+          : "web.account.security.setup.cancel",
+      )}
     </Button>
   );
   const body = (
@@ -202,7 +220,7 @@ export function AuthenticatorSetupView({
           <div className={styles.scan}>
             {phone && !keyOnly && (
               <>
-                <p>Add Lorebay to your authenticator app</p>
+                <p>{t("web.account.security.setup.addApp", { brand })}</p>
                 <Button
                   size="page-action"
                   render={
@@ -218,35 +236,41 @@ export function AuthenticatorSetupView({
                         }
                   }
                 >
-                  Open in your authenticator
+                  {t("web.account.security.setup.openInAuthenticator")}
                 </Button>
                 {showManual && (
                   <p className={styles.muted} role="status">
-                    Add Lorebay manually using the key below.
+                    {t("web.account.security.setup.addManually", { brand })}
                   </p>
                 )}
               </>
             )}
             {!phone && symbol && (
               <>
-                <p>Scan with your authenticator app</p>
+                <p>{t("web.account.security.setup.scanQr")}</p>
                 {symbol}
               </>
             )}
             {!phone && setup.authenticatorHref && (
               <div className={styles.appLink}>
                 <Link href={setup.authenticatorHref}>
-                  Open in your authenticator
+                  {t("web.account.security.setup.openInAuthenticator")}
                 </Link>
               </div>
             )}
             <div className={styles.manual} data-alone={keyOnly || undefined}>
-              <span>{keyOnly ? "Enter this key" : "Or enter this key"}</span>
+              <span>
+                {t(
+                  keyOnly
+                    ? "web.account.security.setup.enterKey"
+                    : "web.account.security.setup.orEnterKey",
+                )}
+              </span>
               <div className={styles.manualRow}>
                 <code ref={key}>{setup.key.match(/.{1,4}/gu)?.join(" ")}</code>
                 <CopyButton
                   iconOnly
-                  label="Copy setup key"
+                  label={t("web.account.security.setup.copyKey")}
                   text={setup.key}
                   selectionRef={key}
                 />
@@ -261,19 +285,21 @@ export function AuthenticatorSetupView({
                   variant="inline"
                   className={styles.qrTrigger}
                 >
-                  Show the QR code
+                  {t("web.account.security.setup.showQr")}
                 </DisclosureTrigger>
                 <DisclosurePanel>
                   <div className={styles.qrPreview}>
                     {symbol}
-                    <p className={styles.muted}>Scan it from another device.</p>
+                    <p className={styles.muted}>
+                      {t("web.account.security.setup.scanOtherDevice")}
+                    </p>
                   </div>
                 </DisclosurePanel>
               </Disclosure>
             )}
           </div>
           <AuthenticatorField
-            label="Code from your authenticator app"
+            label={t("web.account.security.code.label")}
             codeRule={setup.codeRule}
             value={code}
             verification={feedback}
@@ -283,8 +309,11 @@ export function AuthenticatorSetupView({
           />
         </div>
         <p className={styles.muted}>
-          Every other browser signed in to your account is signed out.
-          {!recovery && " Next, save 10 backup codes."}
+          {t(
+            recovery
+              ? "web.account.security.setup.otherBrowsersRecoveryNote"
+              : "web.account.security.setup.otherBrowsersNote",
+          )}
         </p>
       </div>
     </AccountForm>
@@ -300,8 +329,7 @@ export function AuthenticatorSetupView({
         actionLayout="stack"
       >
         <p className={styles.recoveryLead}>
-          You signed in with a backup code. Set up your authenticator app again
-          to continue.
+          {t("web.account.security.setup.recoveryLead")}
         </p>
         <AccountAlert notice={notice} />
         {body}
@@ -309,10 +337,10 @@ export function AuthenticatorSetupView({
     );
   return (
     <ActionDialog
-      backLabel="Back to Sign-in & security"
+      backLabel={t("web.account.security.setup.backLabel")}
       appearance="form"
       title={title}
-      description="Step 1 of 2 · Connect your authenticator"
+      description={t("web.account.security.setup.description")}
       phone={phone}
       onClose={onClose}
       actions={<Actions phone={phone} accept={accept} cancel={cancel} />}
@@ -337,6 +365,7 @@ function ManageCodes({
   onClose: () => void;
   onSubmit: (action: SecuritySubmission) => void;
 }) {
+  const t = useTranslations();
   const [code, setCode] = useState(dialog.verification?.value ?? "");
   const removing = dialog.kind === "remove";
   const verification =
@@ -351,18 +380,22 @@ function ManageCodes({
       onOpenChange={(open, details) => {
         if (!open && details.reason !== "action") onClose();
       }}
-      title={removing ? "Remove two-step sign-in?" : "Make new backup codes?"}
-      description={
+      title={t(
         removing
-          ? "When you sign in, you’ll no longer enter a code from your authenticator app."
-          : "Your unused backup codes will stop working. You’ll see the 10 new codes once."
-      }
+          ? "web.account.security.manageCodes.removeTitle"
+          : "web.account.security.manageCodes.newTitle",
+      )}
+      description={t(
+        removing
+          ? "web.account.security.manageCodes.removeDescription"
+          : "web.account.security.manageCodes.newDescription",
+      )}
       consequences={
         removing &&
         organizations.length > 0 && (
           <ConsequenceList
             variant="counts"
-            summary="You’ll lose access to these organizations, and your personal tokens there will be held until you set up two-step sign-in again."
+            summary={t("web.account.security.manageCodes.removeSummary")}
             items={organizations.map((org) => ({ id: org, content: org }))}
           />
         )
@@ -370,7 +403,7 @@ function ManageCodes({
       variant="required-reason"
       reason={
         <AuthenticatorField
-          label="Code from your authenticator app"
+          label={t("web.account.security.code.label")}
           value={code}
           verification={verification}
           codeRule={dialog.codeRule}
@@ -380,18 +413,20 @@ function ManageCodes({
       }
       reasonFilled={code.trim().length > 0 && verification?.status !== "locked"}
       confirmDisabled={verification?.status === "verifying"}
-      blockedLabel="Enter your code"
+      blockedLabel={t("web.account.security.code.enter")}
       tone="danger"
-      cancelLabel={
+      cancelLabel={t(
         dialog.unconfirmed
-          ? "Close"
+          ? "web.account.security.manageCodes.close"
           : removing
-            ? "Keep two-step sign-in"
-            : "Keep existing codes"
-      }
-      confirmLabel={
-        removing ? "Remove two-step sign-in" : "Make new backup codes"
-      }
+            ? "web.account.security.manageCodes.keepTwoStep"
+            : "web.account.security.manageCodes.keepExisting",
+      )}
+      confirmLabel={t(
+        removing
+          ? "web.account.security.manageCodes.removeConfirm"
+          : "web.account.security.manageCodes.newConfirm",
+      )}
       onConfirm={() => {
         onSubmit({ kind: dialog.kind, code });
       }}
@@ -410,16 +445,21 @@ function PasswordDialog({
   onClose: () => void;
   onSubmit: (action: SecuritySubmission) => void;
 }) {
+  const t = useTranslations();
   const form = useId();
   const [password, setPassword] = useState(dialog.initialPassword ?? "");
   const [edited, setEdited] = useState(false);
   return (
     <ActionDialog
-      backLabel="Back to Sign-in & security"
+      backLabel={t("web.account.security.setup.backLabel")}
       appearance="form"
       phone={phone}
-      title={dialog.isNew ? "Set a password" : "Change password"}
-      description="Every other browser signed in to your account is signed out. Your tokens, CLI sign-ins and agents stay connected."
+      title={t(
+        dialog.isNew
+          ? "web.account.security.password.setTitle"
+          : "web.account.security.password.changeTitle",
+      )}
+      description={t("web.account.security.password.description")}
       onClose={onClose}
       actions={
         <Actions
@@ -432,12 +472,16 @@ function PasswordDialog({
               size="page-action"
               loading={dialog.busy}
             >
-              {dialog.isNew ? "Set password" : "Change password"}
+              {t(
+                dialog.isNew
+                  ? "web.account.security.password.setConfirm"
+                  : "web.account.security.password.changeTitle",
+              )}
             </Button>
           }
           cancel={
             <Button size="page-action" variant="ghost" onClick={onClose}>
-              Keep current sign-in
+              {t("web.account.security.password.keepCurrent")}
             </Button>
           }
         />
@@ -455,7 +499,7 @@ function PasswordDialog({
         }}
       >
         <AccountPasswordField
-          label="New password"
+          label={t("web.account.security.password.newPassword")}
           required
           autoComplete="new-password"
           value={password}
@@ -482,6 +526,7 @@ function FreshDialog({
   onClose: () => void;
   onSubmit: (action: SecuritySubmission) => void;
 }) {
+  const t = useTranslations();
   const form = useId();
   const initialMethod = dialog.methods[0]?.method;
   const [selectedMethod, setMethod] = useState(
@@ -505,9 +550,11 @@ function FreshDialog({
       : undefined;
   const description = dialog.ended
     ? dialog.change.kind === "setup"
-      ? "Your session ended. Sign in to continue to two-step setup."
-      : `Your session ended. Sign in to continue: ${dialog.summary}.`
-    : "Sign in again to continue with this change.";
+      ? t("web.account.security.fresh.endedSetup")
+      : t.rich("web.account.security.fresh.endedSummary", {
+          summary: () => <bdi>{dialog.summary}</bdi>,
+        })
+    : t("web.account.security.fresh.description");
   const feedback =
     dialog.verification?.status === "wrong" &&
     dialog.verification.value !== code
@@ -520,9 +567,13 @@ function FreshDialog({
     : method === undefined;
   return (
     <ActionDialog
-      backLabel="Back to Sign-in & security"
+      backLabel={t("web.account.security.setup.backLabel")}
       appearance="form"
-      title={second ? "Enter your sign-in code" : "Sign in again"}
+      title={t(
+        second
+          ? "web.account.security.fresh.codeTitle"
+          : "web.account.security.fresh.title",
+      )}
       description={description}
       phone={phone}
       onClose={onClose}
@@ -538,13 +589,15 @@ function FreshDialog({
               disabled={blocked}
             >
               {!second && method && method.kind !== "password"
-                ? `Continue with ${securityMethodLabel(method)}`
-                : "Continue"}
+                ? t.rich("web.account.security.fresh.continueWith", {
+                    name: () => <bdi>{securityMethodLabel(method, t)}</bdi>,
+                  })
+                : t("web.account.security.fresh.continue")}
             </Button>
           }
           cancel={
             <Button size="page-action" variant="ghost" onClick={onClose}>
-              Cancel
+              {t("web.account.security.fresh.cancel")}
             </Button>
           }
         />
@@ -570,11 +623,17 @@ function FreshDialog({
         }}
       >
         <ConsequenceList
-          rows={[{ id: "change", label: "Change", content: dialog.summary }]}
+          rows={[
+            {
+              id: "change",
+              label: t("web.account.security.fresh.changeLabel"),
+              content: dialog.summary,
+            },
+          ]}
         />
         {!second && dialog.methods.length > 1 && (
           <fieldset className={styles.methods} data-phone={phone || undefined}>
-            <legend>Way to sign in</legend>
+            <legend>{t("web.account.security.fresh.wayLegend")}</legend>
             {dialog.methods.map(({ method: choice }) => (
               <Button
                 key={securityMethodKey(choice)}
@@ -588,7 +647,7 @@ function FreshDialog({
               >
                 <span className={styles.methodChoice}>
                   <ProviderMark method={choice} decorative size="sm" />
-                  {securityMethodLabel(choice)}
+                  {securityMethodLabel(choice, t)}
                 </span>
               </Button>
             ))}
@@ -596,7 +655,7 @@ function FreshDialog({
         )}
         {second ? (
           <AuthenticatorField
-            label="Code from your authenticator app"
+            label={t("web.account.security.code.label")}
             value={code}
             verification={feedback}
             codeRule={dialog.codeRule}
@@ -605,7 +664,7 @@ function FreshDialog({
           />
         ) : choice?.method.kind === "password" ? (
           <AccountPasswordField
-            label="Password"
+            label={t("web.account.security.fresh.passwordLabel")}
             required
             autoComplete="current-password"
             value={password}
@@ -620,7 +679,9 @@ function FreshDialog({
           choice && (
             <>
               <p className={styles.muted}>
-                Continue as <EmailAddress address={choice.address} />.
+                {t.rich("web.account.security.fresh.continueAs", {
+                  address: () => <EmailAddress address={choice.address} />,
+                })}
               </p>
               {error && (
                 <Notice tone="danger" role="alert">
@@ -654,6 +715,8 @@ export function SecurityOverlay({
   onQrOpenChange: (open: boolean) => void;
   onSubmit: (action: SecuritySubmission) => void;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const presentation = phone ? "sheet" : "dialog";
   const busySignOut =
     (dialog.kind === "sign-out" || dialog.kind === "sign-out-browser") &&
@@ -732,32 +795,41 @@ export function SecurityOverlay({
           dismissible={!dialog.busy}
           onOpenChange={close}
           tone="danger"
-          title="Sign out everywhere else?"
-          description="Every other browser signed in to your account is signed out."
+          title={t("web.account.security.signOut.title")}
+          description={t("web.account.security.signOut.description")}
           consequences={
             <>
               <ConsequenceList
                 rows={[
                   {
                     id: "current",
-                    label: "This browser",
-                    content: "Stays signed in",
+                    label: t("web.account.security.signOut.thisBrowser"),
+                    content: t("web.account.security.signOut.staysSignedIn"),
                   },
                   {
                     id: "cli",
-                    label: "CLI sign-ins",
-                    content: "End on every device",
+                    label: t("web.account.security.signOut.cliSignIns"),
+                    content: t("web.account.security.signOut.endEveryDevice"),
                   },
                   ...(tokenCount
                     ? [
                         {
                           id: "tokens",
-                          label: "Personal tokens",
-                          content: `All ${String(tokenCount)} end`,
+                          label: t(
+                            "web.account.security.signOut.personalTokens",
+                          ),
+                          content: t(
+                            "web.account.security.signOut.allTokensEnd",
+                            { count: format.number(tokenCount) },
+                          ),
                         },
                       ]
                     : []),
-                  { id: "agents", label: "Agents", content: "Stay connected" },
+                  {
+                    id: "agents",
+                    label: t("web.account.security.signOut.agents"),
+                    content: t("web.account.security.signOut.stayConnected"),
+                  },
                 ]}
               />
               {dialog.error && (
@@ -768,9 +840,9 @@ export function SecurityOverlay({
             </>
           }
           confirmLoading={dialog.busy || undefined}
-          confirmLoadingLabel="Signing out…"
-          cancelLabel="Keep other browsers signed in"
-          confirmLabel="Sign out everywhere else"
+          confirmLoadingLabel={t("web.account.security.signOut.signingOut")}
+          cancelLabel={t("web.account.security.signOut.keepOthers")}
+          confirmLabel={t("web.account.security.signOut.confirm")}
           onConfirm={() => {
             onSubmit({ kind: "sign-out" });
           }}
@@ -784,8 +856,10 @@ export function SecurityOverlay({
           dismissible={!dialog.busy}
           onOpenChange={close}
           tone="danger"
-          title={`Sign out ${dialog.session.name}?`}
-          description="That browser will need to sign in again."
+          title={t("web.account.security.signOut.browserTitle", {
+            name: isolate(dialog.session.name),
+          })}
+          description={t("web.account.security.signOut.browserDescription")}
           consequences={
             <>
               <ConsequenceList
@@ -793,15 +867,19 @@ export function SecurityOverlay({
                 rows={[
                   {
                     id: "current",
-                    label: "This browser",
-                    content: "Stays signed in",
+                    label: t("web.account.security.signOut.thisBrowser"),
+                    content: t("web.account.security.signOut.staysSignedIn"),
                   },
                   {
                     id: "other",
-                    label: "Other browsers & CLI",
-                    content: "Stay signed in",
+                    label: t("web.account.security.signOut.otherBrowsersCli"),
+                    content: t("web.account.security.signOut.staySignedIn"),
                   },
-                  { id: "agents", label: "Agents", content: "Stay connected" },
+                  {
+                    id: "agents",
+                    label: t("web.account.security.signOut.agents"),
+                    content: t("web.account.security.signOut.stayConnected"),
+                  },
                 ]}
               />
               {dialog.error && (
@@ -812,9 +890,9 @@ export function SecurityOverlay({
             </>
           }
           confirmLoading={dialog.busy || undefined}
-          confirmLoadingLabel="Signing out…"
-          cancelLabel="Keep signed in"
-          confirmLabel="Sign out browser"
+          confirmLoadingLabel={t("web.account.security.signOut.signingOut")}
+          cancelLabel={t("web.account.security.signOut.keepSignedIn")}
+          confirmLabel={t("web.account.security.signOut.confirmBrowser")}
           onConfirm={() => {
             onSubmit({ kind: "sign-out-browser", id: dialog.session.id });
           }}
@@ -822,6 +900,7 @@ export function SecurityOverlay({
       );
     case "provider": {
       const { id, name } = dialog.provider;
+      const isolatedName = isolate(name);
       const submit = () => {
         onSubmit({
           kind: "provider",
@@ -836,46 +915,61 @@ export function SecurityOverlay({
             presentation={presentation}
             onOpenChange={close}
             tone="danger"
-            title={`Unlink ${name}?`}
+            title={t("web.account.security.provider.unlinkTitle", {
+              name: isolatedName,
+            })}
             description={
-              <>
-                You’ll lose the ability to sign in with {name}
-                {dialog.address && (
-                  <>
-                    {" "}
-                    as{" "}
-                    <bdi className={styles.unlinkAddress}>{dialog.address}</bdi>
-                  </>
-                )}
-                . Browsers that signed in through {name} will be signed out.
-              </>
+              dialog.address
+                ? t.rich("web.account.security.provider.unlinkDescriptionAs", {
+                    name: () => <bdi>{name}</bdi>,
+                    address: () => (
+                      <bdi className={styles.unlinkAddress}>
+                        {dialog.address}
+                      </bdi>
+                    ),
+                  })
+                : t.rich("web.account.security.provider.unlinkDescription", {
+                    name: () => <bdi>{name}</bdi>,
+                  })
             }
-            cancelLabel={`Keep ${name} linked`}
-            confirmLabel={`Unlink ${name}`}
+            cancelLabel={t("web.account.security.provider.keepLinked", {
+              name: isolatedName,
+            })}
+            confirmLabel={t("web.account.security.provider.unlinkConfirm", {
+              name: isolatedName,
+            })}
             onConfirm={submit}
           />
         );
       return (
         <ActionDialog
-          backLabel="Back to Sign-in & security"
+          backLabel={t("web.account.security.setup.backLabel")}
           appearance="form"
           phone={phone}
           onClose={onClose}
-          title={`Link ${name}`}
-          description={`Continue with ${name} to add it as a way to sign in to Lorebay.`}
+          title={t("web.account.security.provider.linkTitle", {
+            name: isolatedName,
+          })}
+          description={t.rich("web.account.security.provider.linkDescription", {
+            name: () => <bdi>{name}</bdi>,
+            brand: t("brand"),
+          })}
           actions={
             <Actions
               phone={phone}
               accept={
                 <Button size="page-action" variant="primary" onClick={submit}>
-                  {dialog.refused
-                    ? `Try again with ${name}`
-                    : `Continue with ${name}`}
+                  {t.rich(
+                    dialog.refused
+                      ? "web.account.security.provider.tryAgainWith"
+                      : "web.account.security.provider.continueWith",
+                    { name: () => <bdi>{name}</bdi> },
+                  )}
                 </Button>
               }
               cancel={
                 <Button size="page-action" variant="ghost" onClick={onClose}>
-                  Cancel
+                  {t("web.account.security.setup.cancel")}
                 </Button>
               }
             />
@@ -883,7 +977,9 @@ export function SecurityOverlay({
         >
           {dialog.refused && (
             <Notice tone="danger" role="alert">
-              That {name} account can&apos;t be linked. Try another one.
+              {t.rich("web.account.security.provider.refused", {
+                name: () => <bdi>{name}</bdi>,
+              })}
             </Notice>
           )}
         </ActionDialog>
