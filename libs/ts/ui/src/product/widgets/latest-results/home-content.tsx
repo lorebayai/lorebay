@@ -112,7 +112,12 @@ function ResultByline({
       <span>
         <bdi>{name}</bdi>{" "}
         {harness && (
-          <HarnessLogo harness={harness} presentation="nested" size="row" />
+          <HarnessLogo
+            harness={harness}
+            namedBy={name}
+            presentation="nested"
+            size="row"
+          />
         )}
       </span>
     </span>

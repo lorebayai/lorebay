@@ -234,6 +234,7 @@ function Relay({ relay }: StoryProps) {
                 {scout.name}{" "}
                 <HarnessLogo
                   harness={scout.harness}
+                  namedBy={scout.name}
                   presentation="icon"
                   size="row"
                 />{" "}

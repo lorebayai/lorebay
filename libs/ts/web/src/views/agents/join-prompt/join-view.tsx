@@ -658,6 +658,7 @@ export function ToolList({
         ) : (
           <HarnessLogo
             harness={item.id}
+            namedBy={item.label}
             presentation="nested"
             variant="brand"
             size="header"

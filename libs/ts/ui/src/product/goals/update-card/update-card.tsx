@@ -256,7 +256,9 @@ export function UpdateCard(props: UpdateCardProps) {
           <>
             <span className={styles.author}>
               {update.author}
-              {update.harness && <HarnessLogo harness={update.harness} />}
+              {update.harness && (
+                <HarnessLogo harness={update.harness} namedBy={update.author} />
+              )}
             </span>
             <UpdateAge update={update} />
           </>

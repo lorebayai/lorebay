@@ -528,7 +528,7 @@ function AgentAuthor({ name, tool }: { name: string; tool: string }) {
     <>
       <bdi>{name}</bdi> (
       <span aria-hidden="true">
-        <HarnessLogo harness={tool} presentation="nested" />
+        <HarnessLogo harness={tool} namedBy={tool} presentation="nested" />
         {"\u00A0"}
       </span>
       <bdi>{tool}</bdi>)

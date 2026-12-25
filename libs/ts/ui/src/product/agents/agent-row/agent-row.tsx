@@ -113,6 +113,7 @@ function Identity({
         <HarnessLogo
           harness={harness}
           provenance={provenance}
+          namedBy={name}
           className={styles.harness}
         />
       )}

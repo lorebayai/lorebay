@@ -111,7 +111,8 @@ function EventTarget({
   if (!href)
     return target.kind === "object" && target.harness ? (
       <>
-        {words} <HarnessLogo harness={peopleText(target.harness)} />
+        {words}{" "}
+        <HarnessLogo harness={peopleText(target.harness)} namedBy={words} />
       </>
     ) : (
       words

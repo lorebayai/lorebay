@@ -45,6 +45,7 @@ export type FrameData = Pick<
   | "navItems"
   | "personalSettingsNavItems"
   | "namespaceMenuEnd"
+  | "frameDialogs"
 > & {
   hostPages: readonly HostPageRoute[];
   pageNames: Readonly<Record<string, string>>;
@@ -213,6 +214,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     ),
     personalSettingsNavItems,
     namespaceMenuEnd: host.slots.namespaceMenuEnd?.(ctx),
+    frameDialogs: host.slots.frameDialogs?.(ctx),
   };
   return { frame, spacesComplete: availability.spaces };
 });
