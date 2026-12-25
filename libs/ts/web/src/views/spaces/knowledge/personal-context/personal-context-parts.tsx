@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { ActorMark } from "@lorebay/ui/actor-mark";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Link } from "@lorebay/ui/link";
@@ -39,6 +41,7 @@ export function WriterLine({
   approvedBy?: string;
   now?: number;
 }) {
+  const t = useTranslations();
   return (
     <p className={css.writer}>
       {writer.kind === "agent" ? (
@@ -51,7 +54,11 @@ export function WriterLine({
       )}
       <span>
         <RelativeTime dateTime={at} variant="sentence" now={now} />
-        {approvedBy && ` · approved by ${approvedBy}`}
+        {approvedBy &&
+          t.rich("web.library.personalContext.approvedBy", {
+            name: approvedBy,
+            person: (name) => <bdi>{name}</bdi>,
+          })}
       </span>
     </p>
   );
@@ -66,14 +73,15 @@ export function PlainText({ children }: { children: ReactNode }) {
 }
 
 export function SaveDisclosure({
-  lead,
+  approveLead,
   text,
   agents,
 }: {
-  lead?: string;
+  approveLead?: boolean;
   text: string;
   agents: LinkToAgents;
 }) {
+  const t = useTranslations();
   const { href, onNavigate } = agents;
   const name = "My agents";
   const at = href ? text.indexOf(name) : -1;
@@ -90,14 +98,14 @@ export function SaveDisclosure({
             followRouteLink(event, href, onNavigate);
           }}
         >
-          {name}
+          {t("web.library.personalContext.myAgentsLink")}
         </Link>
         {text.slice(at + name.length)}
       </>
     );
   return (
     <p className={css.disclosure}>
-      {lead ? `${lead} ` : null}
+      {approveLead ? `${t("web.library.personalContext.approveLead")} ` : null}
       {content}
     </p>
   );
@@ -108,12 +116,14 @@ export function Removals({
 }: {
   removed: readonly PersonalContextRemoval[];
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   if (!removed.length) return null;
   return (
     <Notice tone="warning" variant="boxed" role="status">
       {removed.map((removal, index) => (
         <span key={index} className={css.removal}>
-          {removalSentence(removal)}
+          {removalSentence(t, format, removal)}
         </span>
       ))}
     </Notice>
@@ -134,6 +144,7 @@ export function StepOutcome({
   onReload?: () => void;
   hideOutcome?: boolean;
 }) {
+  const t = useTranslations();
   const line = useRef<HTMLDivElement>(null);
   const { outcome, readFailure, readAgain } = session;
   const visibleOutcome = hideOutcome ? undefined : outcome;
@@ -147,9 +158,15 @@ export function StepOutcome({
         onRetry={visibleOutcome?.retry && (onRetry ?? visibleOutcome.retry)}
         action={
           visibleOutcome?.readAgain
-            ? { label: "Read it again", onClick: onReadAgain ?? readAgain }
+            ? {
+                label: t("web.library.personalContext.readAgain"),
+                onClick: onReadAgain ?? readAgain,
+              }
             : visibleOutcome?.kind === "unknown" && onReload
-              ? { label: "Reload", onClick: onReload }
+              ? {
+                  label: t("web.library.personalContext.reload"),
+                  onClick: onReload,
+                }
               : undefined
         }
       />

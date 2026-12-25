@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
@@ -59,8 +61,9 @@ export type PersonalContextProps = {
 };
 
 function Loading() {
+  const t = useTranslations();
   return (
-    <div role="status" aria-label="Loading Personal context">
+    <div role="status" aria-label={t("web.library.personalContext.loading")}>
       <Delayed className={css.loading}>
         <Skeleton />
         <Skeleton shape="block" />
@@ -102,6 +105,7 @@ function ReadStep({
   onApprove: () => void;
   onDecline: () => void;
 }) {
+  const t = useTranslations();
   const { document, readFailure, pending, readAgain } = session;
   const retryBox = useRef<HTMLDivElement>(null);
   const retried = useRef(false);
@@ -142,7 +146,7 @@ function ReadStep({
   const writes = access.kind === "write";
   return (
     <PanelStep
-      title="Current text"
+      title={t("web.library.personalContext.currentText")}
       titleHidden={!hasProposal}
       moved={moved && !readFailure}
       headingRef={headingRef}
@@ -169,7 +173,9 @@ function ReadStep({
         <>
           <Removals removed={removed} />
           {document.text === null ? (
-            <p className={css.empty}>No Personal context in this space.</p>
+            <p className={css.empty}>
+              {t("web.library.personalContext.empty")}
+            </p>
           ) : (
             <>
               {document.writer && document.updatedAt && (
@@ -201,7 +207,7 @@ function ReadStep({
                   disabled={Boolean(pending)}
                   onClick={onEdit}
                 >
-                  Edit
+                  {t("web.library.personalContext.edit")}
                 </Button>
               )}
               {writes && document.text !== null && (
@@ -210,7 +216,7 @@ function ReadStep({
                   disabled={Boolean(pending)}
                   onClick={onShare}
                 >
-                  Propose to Knowledge
+                  {t("web.library.personalContext.proposeToKnowledge")}
                 </Button>
               )}
               {document.text !== null && (
@@ -222,14 +228,14 @@ function ReadStep({
                   loading={pending === "preview-delete"}
                   onClick={onDelete}
                 >
-                  Delete
+                  {t("web.library.personalContext.delete")}
                 </Button>
               )}
             </div>
           )}
           {document.proposal && (
             <div className={css.proposal}>
-              <h3>Proposed text</h3>
+              <h3>{t("web.library.personalContext.proposedText")}</h3>
               <WriterLine
                 writer={document.proposal.writer}
                 at={document.proposal.createdAt}
@@ -250,7 +256,7 @@ function ReadStep({
           )}
           {writes && document.proposal && (
             <SaveDisclosure
-              lead="If you approve:"
+              approveLead
               text={document.disclosure}
               agents={agents}
             />
@@ -278,7 +284,7 @@ function ReadStep({
                   loading={pending === "decline"}
                   onClick={onDecline}
                 >
-                  Decline
+                  {t("web.library.personalContext.decline")}
                 </Button>
               }
               main={
@@ -290,7 +296,7 @@ function ReadStep({
                     loading={pending === "approve"}
                     onClick={onApprove}
                   >
-                    Approve
+                    {t("web.library.personalContext.approve")}
                   </Button>
                 ) : undefined
               }
@@ -317,6 +323,8 @@ function EditStep({
   onDone: (removed: readonly PersonalContextRemoval[]) => void;
   onCancel: () => void;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const [draft, setDraft] = useState(start.text ?? "");
   const heading = useRef<HTMLHeadingElement>(null);
   const latestHeading = useRef<HTMLHeadingElement>(null);
@@ -328,12 +336,12 @@ function EditStep({
   const blank = !hasText(draft);
   const excess = count - personalContextLimit;
   const unavailable = blank || excess > 0;
-  const problem = excess > 0 ? textProblem(draft) : undefined;
+  const problem = excess > 0 ? textProblem(t, format, draft) : undefined;
   const saveLabel = blank
-    ? "Write some text first"
+    ? t("web.library.personalContext.writeFirst")
     : excess > 0
-      ? `Cut ${excess.toLocaleString("en-US")} character${excess === 1 ? "" : "s"}`
-      : "Save";
+      ? t("web.library.personalContext.cutCharacters", { count: excess })
+      : t("web.library.personalContext.save");
   const busy = Boolean(pending);
   const saving = pending === "save";
 
@@ -366,7 +374,7 @@ function EditStep({
 
   return (
     <PanelStep
-      title="Edit Personal context"
+      title={t("web.library.personalContext.editTitle")}
       titleHidden
       moved={false}
       headingRef={heading}
@@ -381,10 +389,12 @@ function EditStep({
       {changed && (
         <div className={css.version}>
           <h3 ref={latestHeading} tabIndex={-1}>
-            Latest saved text
+            {t("web.library.personalContext.latestSavedText")}
           </h3>
           {current.text === null ? (
-            <p className={css.empty}>No Personal context in this space.</p>
+            <p className={css.empty}>
+              {t("web.library.personalContext.empty")}
+            </p>
           ) : (
             <PlainText>{current.text}</PlainText>
           )}
@@ -393,9 +403,11 @@ function EditStep({
       <Field invalid={Boolean(problem)}>
         <FieldLabel>
           {changed ? (
-            "Your unsent edits"
+            t("web.library.personalContext.unsentEdits")
           ) : (
-            <VisuallyHidden>Personal context</VisuallyHidden>
+            <VisuallyHidden>
+              {t("web.library.personalContext.title")}
+            </VisuallyHidden>
           )}
         </FieldLabel>
         <Textarea
@@ -408,8 +420,10 @@ function EditStep({
           onValueChange={setDraft}
         />
         <FieldDescription className={css.count}>
-          {count.toLocaleString("en-US")} of{" "}
-          {personalContextLimit.toLocaleString("en-US")} characters
+          {t("web.library.personalContext.characterCount", {
+            count: format.number(count),
+            limit: format.number(personalContextLimit),
+          })}
         </FieldDescription>
         {problem && <FieldError match>{problem}</FieldError>}
       </Field>
@@ -424,7 +438,7 @@ function EditStep({
       <SidePanelActions
         other={
           <Button size="page-action" disabled={busy} onClick={onCancel}>
-            Cancel
+            {t("web.library.personalContext.cancel")}
           </Button>
         }
         main={
@@ -482,6 +496,7 @@ export function PersonalContextPanel({
   onNavigate?: (href: string) => void;
   onClose: () => void;
 }) {
+  const t = useTranslations();
   const session = usePersonalContextSession(source);
   const {
     document,
@@ -537,8 +552,8 @@ export function PersonalContextPanel({
     <SidePanel
       variant="record"
       className={css.panel}
-      label="Personal context"
-      closeLabel="Close Personal context"
+      label={t("web.library.personalContext.title")}
+      closeLabel={t("web.library.personalContext.close")}
       open={lifecycle.open}
       onOpenChange={(open) => {
         if (!open) {
@@ -692,10 +707,10 @@ export function PersonalContextPanel({
           <ConfirmDialog
             {...presence}
             tone="danger"
-            title="Delete Personal context?"
+            title={t("web.library.personalContext.deleteTitle")}
             description={effect}
-            cancelLabel="Cancel"
-            confirmLabel="Delete"
+            cancelLabel={t("web.library.personalContext.cancel")}
+            confirmLabel={t("web.library.personalContext.delete")}
             dismissible={pending !== "delete"}
             confirmLoading={pending === "delete"}
             finalFocus={() =>

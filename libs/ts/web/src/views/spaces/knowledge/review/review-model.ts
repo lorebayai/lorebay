@@ -353,37 +353,60 @@ export function proposalRevision(proposal: ReviewProposal) {
     .join("");
 }
 
-export function changeStatus(
+export type ChangeStatusCode =
+  | "needsRedoing"
+  | "withdrawn"
+  | "declined"
+  | "editedAndApproved"
+  | "approved"
+  | "viewed"
+  | "notViewed";
+
+export function changeStatusCode(
   decision: Decision | undefined,
   viewed: boolean | undefined,
   stale?: boolean,
   withdrawn?: boolean,
-) {
-  if (stale && !decision && !withdrawn) return "Needs redoing";
-  if (withdrawn) return "Withdrawn";
-  if (decision?.kind === "declined") return "Declined";
+): ChangeStatusCode | undefined {
+  if (stale && !decision && !withdrawn) return "needsRedoing";
+  if (withdrawn) return "withdrawn";
+  if (decision?.kind === "declined") return "declined";
   if (
     decision?.after !== undefined ||
     decision?.name !== undefined ||
     decision?.destinationPath
   )
-    return "Edited and approved";
-  if (decision?.kind === "approved") return "Approved";
+    return "editedAndApproved";
+  if (decision?.kind === "approved") return "approved";
   if (viewed === undefined) return undefined;
-  return viewed ? "Viewed" : "Not viewed";
+  return viewed ? "viewed" : "notViewed";
 }
+
+export function changeStatus(
+  t: Translate,
+  decision: Decision | undefined,
+  viewed: boolean | undefined,
+  stale?: boolean,
+  withdrawn?: boolean,
+) {
+  const status = changeStatusCode(decision, viewed, stale, withdrawn);
+  return status ? t("web.knowledge.status", { status }) : undefined;
+}
+
+const isolate = (value: string) => `\u2068${value}\u2069`;
 
 /** What an out-of-date change says to this reader. */
 export function redoLine(
+  t: Translate,
   mine: ReviewProposal["mine"],
   agent: string,
   declinable: boolean,
   mayTakeBack: boolean,
 ) {
-  const lead = "Needs redoing. The entry changed after";
-  if (mine === "person")
-    return `${lead} you wrote this.${mayTakeBack ? " Take it back and edit the entry again." : ""}`;
-  if (mine === "agent")
-    return `${lead} this was written. Ask ${agent} to redo it${declinable ? ", or decline it" : ""}.`;
-  return `${lead} this was written${declinable ? ", so it can’t be approved" : ""}.`;
+  return t("web.knowledge.redoLine", {
+    mine: mine ?? "other",
+    agent: isolate(agent),
+    declinable: declinable ? "yes" : "no",
+    mayTakeBack: mayTakeBack ? "yes" : "no",
+  });
 }

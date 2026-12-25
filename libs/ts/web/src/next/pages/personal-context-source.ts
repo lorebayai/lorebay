@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import type { WebMessageKey } from "../../../messages";
 import { getPersonalContext } from "../../api/personal-context";
 import { newIdempotencyKey } from "../../shell/action-result";
 import type {
@@ -25,6 +26,7 @@ type ApiWriter = NonNullable<ApiDocument["writer"]>;
 const problem = z.object({
   code: z.string(),
   detail: z.string().optional(),
+  messageKey: z.string().optional(),
 });
 
 function agentWriter(
@@ -118,6 +120,9 @@ export function personalContextSource(
               code: failure.data.code,
               ...(failure.data.detail !== undefined
                 ? { detail: failure.data.detail }
+                : {}),
+              ...(failure.data.messageKey !== undefined
+                ? { messageKey: failure.data.messageKey as WebMessageKey }
                 : {}),
             }
           : { ok: false, code: "server.invalid_answer" };

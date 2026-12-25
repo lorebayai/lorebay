@@ -1,3 +1,5 @@
+import type { Formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import type { WebMessageKey } from "../../../../../messages";
 import type { ActionResult } from "../../../../shell/action-result";
 
@@ -119,27 +121,24 @@ export function hasText(text: string) {
   return /\P{White_Space}/u.test(text);
 }
 
-export function textProblem(text: string) {
+export function textProblem(t: Translate, format: Formats, text: string) {
   const count = characterCount(text);
   if (count > personalContextLimit)
-    return `Personal context is ${count.toLocaleString("en-US")} characters. The limit is ${personalContextLimit.toLocaleString("en-US")}.`;
+    return t("web.library.personalContext.textTooLong", {
+      count: format.number(count),
+      limit: format.number(personalContextLimit),
+    });
 }
 
-export function removalSentence({
-  field,
-  kind,
-  count,
-  line,
-}: PersonalContextRemoval) {
-  const amount = String(count);
-  const rotate = `Rotate ${count === 1 ? "it" : "them"}.`;
-  if (field === "summary") {
-    return kind === "hidden"
-      ? `${amount} hidden ${count === 1 ? "character" : "characters"} removed from the summary.`
-      : `${amount} ${count === 1 ? "secret" : "secrets"} removed from the summary. ${rotate}`;
-  }
-  const place = `on line ${String(line)}.`;
-  return kind === "hidden"
-    ? `${amount} hidden ${count === 1 ? "character" : "characters"} removed ${place}`
-    : `${amount} ${count === 1 ? "secret" : "secrets"} removed from Personal context ${place} ${rotate}`;
+export function removalSentence(
+  t: Translate,
+  format: Formats,
+  { field, kind, count, line }: PersonalContextRemoval,
+) {
+  return t("web.library.personalContext.removal", {
+    field,
+    kind,
+    count,
+    line: format.number(line),
+  });
 }

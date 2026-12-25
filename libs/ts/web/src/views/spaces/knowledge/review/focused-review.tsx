@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import {
   Accordion,
   AccordionHeader,
@@ -71,6 +72,7 @@ import { ChangeEvidence, type DiffLayout } from "./review-evidence";
 import {
   changeRevision,
   changeStatus,
+  changeStatusCode,
   isRuleChange,
   previewApprovals,
   leftToDecide,
@@ -96,14 +98,7 @@ import {
   type RuleConfirmationSnapshot,
 } from "./rule-confirmation";
 
-const changeKinds = {
-  edit: undefined,
-  new: "New entry",
-  move: "Move",
-  rename: "Rename",
-  remove: "Removal",
-  rule: "Becomes a Rule",
-} as const;
+const isolate = (value: string) => `\u2068${value}\u2069`;
 
 function ChangeRowLabel({
   change,
@@ -112,7 +107,12 @@ function ChangeRowLabel({
   change: Change;
   status?: string;
 }) {
-  const detail = [status, changeKinds[change.kind]].filter(Boolean).join(" · ");
+  const t = useTranslations();
+  const kind =
+    change.kind === "edit"
+      ? undefined
+      : t("web.knowledge.focusedReview.changeKind", { kind: change.kind });
+  const detail = [status, kind].filter(Boolean).join(" · ");
   return (
     <span className={css.changeTitle}>
       <span>{change.title}</span>
@@ -167,6 +167,7 @@ export function FocusedReview({
   outcome?: WriteOutcome;
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const inheritedBase = useContext(FrameWebBase);
   const base = context.webBase ?? inheritedBase;
   const { navigation } = context;
@@ -360,6 +361,8 @@ export function FocusedReview({
   const impact =
     confirmationRule &&
     ruleImpact(
+      t,
+      format,
       context,
       confirmationRule,
       reviewAfter(confirmationRule, confirmationDraft, context),
@@ -384,12 +387,22 @@ export function FocusedReview({
     }),
   );
   const receipt = [
-    approved ? `${String(approved)} approved` : "",
-    declined ? `${String(declined)} declined` : "",
-    withdrawnChanges.length
-      ? `${String(withdrawnChanges.length)} withdrawn`
+    approved
+      ? t("web.knowledge.focusedReview.receiptApproved", { count: approved })
       : "",
-    stale.length ? `${String(stale.length)} needs redoing` : "",
+    declined
+      ? t("web.knowledge.focusedReview.receiptDeclined", { count: declined })
+      : "",
+    withdrawnChanges.length
+      ? t("web.knowledge.focusedReview.receiptWithdrawn", {
+          count: withdrawnChanges.length,
+        })
+      : "",
+    stale.length
+      ? t("web.knowledge.focusedReview.receiptNeedsRedoing", {
+          count: stale.length,
+        })
+      : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -397,10 +410,13 @@ export function FocusedReview({
     ({ id }) => decisions[id]?.recordedBy,
   );
   const batchReceipt = pending.length ? (
-    `${String(viewedCount)} of ${String(reviewable.length)} viewed`
+    t("web.knowledge.focusedReview.viewedOf", {
+      viewed: format.number(viewedCount),
+      total: format.number(reviewable.length),
+    })
   ) : (approved || declined) && !hasRecordedReviewer ? (
     <>
-      <span>{receipt} by</span>
+      <span>{t("web.knowledge.focusedReview.receiptBy", { receipt })}</span>
       <ActorMark actor={reviewer} />
     </>
   ) : (
@@ -593,13 +609,10 @@ export function FocusedReview({
       decisions[change.id] ?? ruleDrafts[change.id],
       context,
     );
-    const limit = ruleImpact(context, change, after);
-    const effects = change.effects.filter(
-      (effect) => !effect.startsWith("Rules limit"),
-    );
+    const limit = ruleImpact(t, format, context, change, after);
     return {
       ...change,
-      effects: limit ? [...effects, limit.text] : change.effects,
+      effects: limit ? [...change.effects, limit.text] : change.effects,
     };
   }
 
@@ -687,10 +700,14 @@ export function FocusedReview({
 
   const approvalLabel =
     pending.length === changes.length
-      ? `Approve all ${String(changes.length)}`
+      ? t("web.knowledge.focusedReview.approveAll", {
+          count: format.number(changes.length),
+        })
       : pending.length > 1
-        ? `Approve the other ${String(pending.length)}`
-        : "Approve 1";
+        ? t("web.knowledge.focusedReview.approveOther", {
+            count: format.number(pending.length),
+          })
+        : t("web.knowledge.focusedReview.approveOne");
 
   const Heading = phone ? DialogTitle : "h2";
   const headingProps = {
@@ -715,11 +732,15 @@ export function FocusedReview({
   const words =
     pending.length === 0
       ? stale.length
-        ? "Needs redoing"
-        : "Review complete"
+        ? t("web.knowledge.focusedReview.needsRedoing")
+        : t("web.knowledge.focusedReview.reviewComplete")
       : rule
-        ? `Review the Rule change to ${proposal.title}.`
-        : `Review ${leftToDecide(t, proposal, pending, "one")}.`;
+        ? t("web.knowledge.focusedReview.reviewRuleTitle", {
+            title: isolate(proposal.title),
+          })
+        : t("web.knowledge.focusedReview.reviewWhat", {
+            what: leftToDecide(t, proposal, pending, format.number(1)),
+          });
   // The visible title is the entry's, so the sentence that says what is reviewed names the pane.
   const paneName =
     pending.length > 0 && !confirmationRule && !proposal.erasure && !reversing
@@ -751,7 +772,9 @@ export function FocusedReview({
           ref={paneBody}
           tabIndex={phone ? 0 : undefined}
           role={phone ? "region" : undefined}
-          aria-label={phone ? "Proposal details" : undefined}
+          aria-label={
+            phone ? t("web.knowledge.focusedReview.proposalDetails") : undefined
+          }
           data-pinned={pinned && !commentsSheet ? "" : undefined}
         >
           {body}
@@ -788,7 +811,7 @@ export function FocusedReview({
                   else onBack?.();
                 }}
               >
-                Back to Review
+                {t("web.knowledge.focusedReview.backToReview")}
               </Button>
             )}
           </div>
@@ -858,7 +881,9 @@ export function FocusedReview({
     : (reversalEntry?.name ?? proposal.title);
   const requestMeta = (
     <div className={css.requestMeta}>
-      {rule && <Tag icon={Eye}>Rule change</Tag>}
+      {rule && (
+        <Tag icon={Eye}>{t("web.knowledge.focusedReview.ruleChange")}</Tag>
+      )}
       <span>{proposal.age}</span>
     </div>
   );
@@ -909,12 +934,15 @@ export function FocusedReview({
       ) : (
         <>
           {reversing ? (
-            "Lorebay by rule"
+            t("web.knowledge.focusedReview.brandByRule", { brand: t("brand") })
           ) : (
             <AgentMark name={proposal.agent} harness={proposal.harness} />
           )}{" "}
           <span>
-            for <bdi>{proposal.sponsor}</bdi>
+            {t.rich("web.knowledge.focusedReview.forSponsor", {
+              sponsor: proposal.sponsor,
+              person: (name) => <bdi>{name}</bdi>,
+            })}
           </span>
         </>
       )}
@@ -975,8 +1003,8 @@ export function FocusedReview({
   const viewerFoot = (
     <CapabilityLine cause="read-only" className={css.outcome}>
       {proposal.adminDecides
-        ? "An owner or admin decides this Rule change."
-        : "Viewers can read this proposal."}
+        ? t("web.knowledge.focusedReview.adminDecidesRule")
+        : t("web.knowledge.focusedReview.viewerCanRead")}
     </CapabilityLine>
   );
   function changeFoot(change: Change) {
@@ -1001,18 +1029,26 @@ export function FocusedReview({
         {reference}
         {byline}
         <Heading {...headingProps}>
-          Change erased by {erasure.name} ·{" "}
-          <time dateTime={erasure.isoDate}>{erasure.date}</time>
+          {t.rich("web.knowledge.focusedReview.erasedTitle", {
+            name: erasure.name,
+            date: erasure.date,
+            person: (name) => <bdi>{name}</bdi>,
+            when: (value) => <time dateTime={erasure.isoDate}>{value}</time>,
+          })}
         </Heading>
         <p className={css.outcome}>
-          The proposal’s text, rationale and difference were erased.
+          {t("web.knowledge.focusedReview.erasedNote")}
         </p>
       </header>,
       recorded.length > 0 && (
         <div className={css.outcomes}>
           {recorded.map(({ id, decision }) => (
             <p key={id} className={css.outcome} role="status">
-              <span>{changeStatus(decision, true)} by</span>
+              <span>
+                {t("web.knowledge.reviewActions.statusBy", {
+                  status: changeStatus(t, decision, true) ?? "",
+                })}
+              </span>
               <ActorMark actor={decision.recordedBy?.reviewer ?? reviewer} />
               {decision.reason && <span>· {decision.reason}</span>}
             </p>
@@ -1032,8 +1068,7 @@ export function FocusedReview({
           {secondLine(first)}
           {!clean && (
             <p className={css.outcome}>
-              The entry changed since, so this can’t be undone here. Edit the
-              entry, or dismiss this.
+              {t("web.knowledge.focusedReview.reversalBlocked")}
             </p>
           )}
         </header>
@@ -1050,8 +1085,11 @@ export function FocusedReview({
           titleLevel={2}
         />
         {!clean && entry && (
-          <section className={css.evidence} aria-label="Current text">
-            <h3>Current text</h3>
+          <section
+            className={css.evidence}
+            aria-label={t("web.knowledge.focusedReview.currentText")}
+          >
+            <h3>{t("web.knowledge.focusedReview.currentText")}</h3>
             <MarkdownView markdown={entry.body} entries={links} />
           </section>
         )}
@@ -1067,7 +1105,9 @@ export function FocusedReview({
               else finish(first, { kind: "approved" });
             }}
           >
-            {rule ? "Continue to approval" : "Approve"}
+            {rule
+              ? t("web.knowledge.focusedReview.continueToApproval")
+              : t("web.knowledge.focusedReview.approve")}
           </Button>
         )}
         {entry && !entry.removed && entryHref && onEntry && (
@@ -1084,7 +1124,7 @@ export function FocusedReview({
               });
             }}
           >
-            Edit entry
+            {t("web.knowledge.focusedReview.editEntry")}
           </Button>
         )}
         <Button
@@ -1093,7 +1133,9 @@ export function FocusedReview({
             finish(first, { kind: "declined" });
           }}
         >
-          {clean ? "Dismiss proposal" : "Dismiss"}
+          {clean
+            ? t("web.knowledge.focusedReview.dismissProposal")
+            : t("web.knowledge.focusedReview.dismiss")}
         </Button>
       </div>,
     );
@@ -1115,7 +1157,7 @@ export function FocusedReview({
         size={actionSize}
         variant="primary"
         disabled={!impact || Boolean(impact.restriction)}
-        data-agent-confirm={`${operation} this Rule`}
+        data-agent-confirm={`${operation}-rule`}
         render={handoff ? <a href={handoff} /> : undefined}
         onClick={(event) => {
           if (!impact || impact.restriction) return;
@@ -1127,7 +1169,7 @@ export function FocusedReview({
           finish(confirmationRule, { kind: "approved", ...confirmationDraft });
         }}
       >
-        Approve Rule
+        {t("web.knowledge.focusedReview.approveRule")}
       </Button>
     );
     const cancel = (
@@ -1136,7 +1178,7 @@ export function FocusedReview({
         variant={arrangeConfirmation ? "secondary" : "ghost"}
         onClick={closeStepUp}
       >
-        Back to Rule change
+        {t("web.knowledge.focusedReview.backToRuleChange")}
       </Button>
     );
     return renderPane(
@@ -1145,7 +1187,9 @@ export function FocusedReview({
           {requestMeta}
           {reference}
           {byline}
-          <Heading {...headingProps}>Approve Rule change</Heading>
+          <Heading {...headingProps}>
+            {t("web.knowledge.focusedReview.approveRuleChange")}
+          </Heading>
         </header>
         <RuleConfirmation
           rule={confirmationRule}
@@ -1185,14 +1229,16 @@ export function FocusedReview({
     <>
       {proposal.condition === "revised" && (
         <p className={css.outcome} role="status">
-          Changed since you opened it. Read the updated words before{" "}
-          {approvable ? "approving" : "deciding"}.
+          {t("web.knowledge.focusedReview.revisedNotice", {
+            approvable: approvable ? "yes" : "no",
+          })}
         </p>
       )}
       {proposal.leftToAdmin && pending.length > 0 && (
         <p className={css.outcome}>
-          {proposal.mine === "person" ? "You" : "Your agent"} proposed this, so
-          an owner or admin approves it.
+          {t("web.knowledge.focusedReview.leftToAdminNotice", {
+            mine: proposal.mine === "person" ? "person" : "agent",
+          })}
         </p>
       )}
     </>
@@ -1232,17 +1278,17 @@ export function FocusedReview({
   const layoutControl = (
     <SegmentedControl
       className={css.wideToggle}
-      aria-label="Difference layout"
+      aria-label={t("web.knowledge.focusedReview.diffLayout")}
       value={layout}
       onValueChange={(value) => {
         if (value === "inline" || value === "side-by-side") setLayout(value);
       }}
     >
       <SegmentedControlItem className={css.toolOption} value="inline">
-        Inline
+        {t("web.knowledge.focusedReview.layoutInline")}
       </SegmentedControlItem>
       <SegmentedControlItem className={css.toolOption} value="side-by-side">
-        Side by side
+        {t("web.knowledge.focusedReview.layoutSideBySide")}
       </SegmentedControlItem>
     </SegmentedControl>
   );
@@ -1255,10 +1301,15 @@ export function FocusedReview({
         <Avatar size="sm" aria-hidden="true">
           <AvatarFallback>{settlement.initials}</AvatarFallback>
         </Avatar>
-        <span>{settlement.name} approved this</span>
+        <span>
+          {t.rich("web.knowledge.focusedReview.approvedThis", {
+            name: settlement.name,
+            person: (name) => <bdi>{name}</bdi>,
+          })}
+        </span>
       </>
     ) : (
-      "Already decided"
+      t("web.knowledge.focusedReview.alreadyDecided")
     );
     return renderPane(
       <>
@@ -1268,9 +1319,9 @@ export function FocusedReview({
           {byline}
           <Heading {...headingProps} className={css.decisionTitle}>
             {withdrawal
-              ? "Withdrawn"
+              ? t("web.knowledge.focusedReview.withdrawn")
               : phone && single
-                ? "Review complete"
+                ? t("web.knowledge.focusedReview.reviewComplete")
                 : outcome}
           </Heading>
           {!withdrawal && phone && single && (
@@ -1302,9 +1353,16 @@ export function FocusedReview({
                     <p className={css.meta}>
                       {summary.after
                         ? summary.before
-                          ? `Summary · ${summary.before} → ${summary.after}`
-                          : `Summary · ${summary.after}`
-                        : `Summary · Removed (${summary.before})`}
+                          ? t("web.knowledge.focusedReview.summaryChange", {
+                              before: summary.before,
+                              after: summary.after,
+                            })
+                          : t("web.knowledge.focusedReview.summaryAdded", {
+                              after: summary.after,
+                            })
+                        : t("web.knowledge.focusedReview.summaryRemoved", {
+                            before: summary.before,
+                          })}
                     </p>
                   )}
                   {change.after ? (
@@ -1316,7 +1374,9 @@ export function FocusedReview({
                     />
                   ) : change.kind === "remove" ? (
                     <p className={css.meta}>
-                      Proposed removal of {change.title}.
+                      {t("web.knowledge.focusedReview.proposedRemoval", {
+                        title: isolate(change.title),
+                      })}
                     </p>
                   ) : null}
                 </Fragment>
@@ -1344,9 +1404,13 @@ export function FocusedReview({
               {batchReceipt}
             </p>
           )}
-          <ul className={css.phoneSummary} aria-label="Changes in this batch">
+          <ul
+            className={css.phoneSummary}
+            aria-label={t("web.knowledge.focusedReview.changesInBatch")}
+          >
             {changes.map((change) => {
               const status = changeStatus(
+                t,
                 decisions[change.id],
                 ownParty || !approveAll ? undefined : isViewed(change.id),
                 change.stale,
@@ -1388,15 +1452,14 @@ export function FocusedReview({
                   </Button>
                   {!batchReady && (
                     <p className={css.outcome}>
-                      View every change you can approve to approve them
-                      together.
+                      {t("web.knowledge.focusedReview.viewEveryChange")}
                     </p>
                   )}
                 </div>
               ),
       );
     }
-    const status = changeStatus(
+    const statusCode = changeStatusCode(
       decisions[phoneChange.id],
       ownParty || !approveAll ? undefined : isViewed(phoneChange.id),
       phoneChange.stale,
@@ -1410,15 +1473,22 @@ export function FocusedReview({
         <header className={css.requestHead}>
           {!single && (
             <p className={css.meta} aria-live="polite">
-              {t("web.knowledge.position", {
-                position: phoneIndex + 1,
-                total: changes.length,
-              })}
-              {status && ` · ${status.toLowerCase()}`}
+              {statusCode
+                ? t("web.knowledge.focusedReview.positionWithStatus", {
+                    position: format.number(phoneIndex + 1),
+                    total: format.number(changes.length),
+                    status: statusCode,
+                  })
+                : t("web.knowledge.position", {
+                    position: format.number(phoneIndex + 1),
+                    total: format.number(changes.length),
+                  })}
             </p>
           )}
           <Heading {...headingProps}>
-            {reviewComplete ? "Review complete" : title}
+            {reviewComplete
+              ? t("web.knowledge.focusedReview.reviewComplete")
+              : title}
           </Heading>
           {reviewComplete && <p>{title}</p>}
           {secondLine(phoneChange)}
@@ -1462,7 +1532,9 @@ export function FocusedReview({
               else openEnd();
             }}
           >
-            {followingChange ? "Next" : "Finish review"}
+            {followingChange
+              ? t("web.knowledge.focusedReview.next")
+              : t("web.knowledge.focusedReview.finishReview")}
           </Button>
         </div>
       ),
@@ -1555,6 +1627,7 @@ export function FocusedReview({
                     <ChangeRowLabel
                       change={change}
                       status={changeStatus(
+                        t,
                         decisions[change.id],
                         ownParty || !approveAll
                           ? undefined

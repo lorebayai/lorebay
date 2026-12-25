@@ -1,3 +1,4 @@
+import { getTranslations } from "next-intl/server";
 import "server-only";
 
 import type { KnowledgeDeclineReason } from "../api/knowledge";
@@ -14,12 +15,13 @@ const declineReasonMap: Record<
   unneeded: "not_needed",
 };
 
-function invalidDuplicate(): never {
+async function invalidDuplicate(): Promise<never> {
+  const t = await getTranslations();
   throw new WebApiError(
     422,
     "validation.failed",
     "problem",
-    "Enter another entry’s key or path in this space.",
+    t("web.knowledge.refusal.invalidDuplicate"),
   );
 }
 
@@ -45,14 +47,14 @@ export async function resolveKnowledgeDecline({
   let duplicate_of: string | undefined;
   if (reason === "duplicate") {
     const ref = text?.trim() ?? "";
-    if (!ref) invalidDuplicate();
+    if (!ref) return invalidDuplicate();
     try {
       duplicate_of = (
         await call(readKnowledge, { namespace, space, entry: ref })
       ).id;
     } catch (error) {
       if (error instanceof WebApiError && error.code === "not_found.generic")
-        invalidDuplicate();
+        return invalidDuplicate();
       throw error;
     }
   }

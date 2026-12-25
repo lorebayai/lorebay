@@ -22,10 +22,13 @@ import type {
   PersonalContextResult,
   PersonalContextSharePreview,
 } from "../../views/spaces/knowledge/personal-context/personal-context-model";
+import type { WebMessageKey } from "../../../messages";
 import { answerAction } from "./answer-action";
 
-const unavailable =
-  "Lorebay couldn’t get the result of this change. Try again.";
+const unavailable = {
+  detail: "Lorebay couldn’t get the result of this change. Try again.",
+  messageKey: "web.knowledge.refusal.write" as const satisfies WebMessageKey,
+};
 const scopeFields = { namespace: liveSlug, space: liveSlug };
 const revision = z.string();
 const proposal = z.string();
@@ -78,9 +81,11 @@ async function run<Schema extends z.ZodType, Output>(
 ): Promise<PersonalContextResult<Output>> {
   const checked = schema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
+  let localKey: WebMessageKey | undefined;
   const result = await answerAction(async () => {
     await requireViewer(await requestAddress());
     if (!isReleased("space_pages", await readReleasedSurfaces())) {
+      localKey = "web.knowledge.refusal.unavailable";
       throw new WebApiError(
         403,
         "access.denied",
@@ -98,13 +103,12 @@ async function run<Schema extends z.ZodType, Output>(
   }
   if (result.code === "knowledge.path_taken" && result.detail)
     fields.path = result.detail;
+  const messageKey = localKey ?? result.messageKey;
   return {
     ok: false,
     code: result.code,
     ...(result.detail !== undefined ? { detail: result.detail } : {}),
-    ...(result.messageKey !== undefined
-      ? { messageKey: result.messageKey }
-      : {}),
+    ...(messageKey !== undefined ? { messageKey } : {}),
     ...(Object.keys(fields).length > 0 ? { fields } : {}),
   };
 }

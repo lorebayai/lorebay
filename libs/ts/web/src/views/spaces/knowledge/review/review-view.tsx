@@ -47,14 +47,10 @@ import {
   type ReviewOpening,
   type ReviewProposal,
 } from "./review-model";
-import { thrownWrite } from "../../../../shell/action-result";
+import { refusalText, thrownWrite } from "../../../../shell/action-result";
 import css from "./review-view.module.css";
 
-const groups = [
-  { id: "you", name: "Waiting on you" },
-  { id: "also", name: "You can also decide" },
-  { id: "agents", name: "From you and your agents" },
-] as const;
+const groupIds = ["you", "also", "agents"] as const;
 
 export interface ReviewViewProps extends SceneNavigation {
   proposals: readonly ReviewProposal[];
@@ -86,6 +82,7 @@ export interface ReviewViewProps extends SceneNavigation {
 }
 
 export function ReviewView(props: ReviewViewProps) {
+  const t = useTranslations();
   const frameBase = useContext(FrameWebBase);
   const claimed = useRef(new Set<string>());
   const [results, setResults] = useState<
@@ -111,7 +108,14 @@ export function ReviewView(props: ReviewViewProps) {
             for (const key of keys) claimed.current.delete(key);
           setResults((current) => new Map(current).set(target, answer));
         } catch (error) {
-          const answer = thrownWrite(error);
+          const raw = thrownWrite(error);
+          const answer =
+            raw.kind === "refused"
+              ? {
+                  kind: "refused" as const,
+                  message: refusalText(t, raw) ?? raw.message,
+                }
+              : raw;
           if (answer.kind === "refused")
             for (const key of keys) claimed.current.delete(key);
           setResults((current) => new Map(current).set(target, answer));
@@ -295,7 +299,7 @@ function KnowledgeReview({
   ];
   const groupControl = queue.length > 0 && (
     <SegmentedControl
-      aria-label="Group changes"
+      aria-label={t("web.knowledge.reviewView.groupChanges")}
       value={grouping}
       onValueChange={(value) => {
         if (value !== "batch" && value !== "folder") return;
@@ -304,10 +308,10 @@ function KnowledgeReview({
       }}
     >
       <SegmentedControlItem className={css.groupOption} value="batch">
-        By batch
+        {t("web.knowledge.reviewView.byBatch")}
       </SegmentedControlItem>
       <SegmentedControlItem className={css.groupOption} value="folder">
-        By folder
+        {t("web.knowledge.reviewView.byFolder")}
       </SegmentedControlItem>
     </SegmentedControl>
   );
@@ -398,7 +402,7 @@ function KnowledgeReview({
             name: proposal.agent,
             type: proposal.person ? "person" : "agent",
           }}
-          kind="Review"
+          kind={"Review"}
           words={
             proposal.changes.length === 1 &&
             proposal.changes[0]?.kind === "rule"
@@ -427,7 +431,10 @@ function KnowledgeReview({
                     />{" "}
                   </>
                 )}
-                for <bdi>{proposal.sponsor}</bdi>
+                {t.rich("web.knowledge.focusedReview.forSponsor", {
+                  sponsor: proposal.sponsor,
+                  person: (name) => <bdi>{name}</bdi>,
+                })}
               </>
             )
           }
@@ -450,12 +457,12 @@ function KnowledgeReview({
           leadingIcon={ArrowLeft}
           onClick={onBack}
         >
-          Back to Knowledge
+          {t("web.knowledge.reviewView.backToKnowledge")}
         </Button>
       )}
       <header className={css.title}>
         <h1 ref={pageHeading} tabIndex={-1}>
-          Review
+          {t("web.knowledge.reviewView.title")}
         </h1>
         <AgeLine hours={waits} phone={phone} />
       </header>
@@ -471,29 +478,34 @@ function KnowledgeReview({
         <div className={css.queue}>
           {!queue.length && !current && (
             <PageListState
-              title="Nothing waits on you"
-              line="Knowledge changes your agents propose show up here for your review."
+              title={t("web.knowledge.reviewView.emptyTitle")}
+              line={t("web.knowledge.reviewView.emptyLine")}
               action={
                 phone
                   ? undefined
-                  : { label: "Back to Knowledge", onClick: onBack }
+                  : {
+                      label: t("web.knowledge.reviewView.backToKnowledge"),
+                      onClick: onBack,
+                    }
               }
             />
           )}
-          {groups.map((group) => {
+          {groupIds.map((groupId) => {
             const items = queue.filter(
-              ({ proposal }) => proposal.group === group.id,
+              ({ proposal }) => proposal.group === groupId,
             );
             if (!items.length) return null;
             const folders = [
               ...new Set(items.map(({ proposal }) => proposal.folder)),
             ];
             return (
-              <section className={css.group} key={group.id}>
+              <section className={css.group} key={groupId}>
                 <header className={css.groupHeader}>
-                  <h2>{group.name}</h2>
-                  {(group.id === "you" ||
-                    (!hasWaiting && group.id === queue[0]?.proposal.group)) &&
+                  <h2>
+                    {t("web.knowledge.reviewView.group", { id: groupId })}
+                  </h2>
+                  {(groupId === "you" ||
+                    (!hasWaiting && groupId === queue[0]?.proposal.group)) &&
                     groupControl}
                 </header>
                 {grouping === "folder"
@@ -516,14 +528,16 @@ function KnowledgeReview({
           })}
           {!!otherWaits.length && (
             <p>
-              {otherWaits.length}{" "}
-              {otherWaits.length === 1 ? "change" : "changes"} waiting on other
-              people
+              {t("web.knowledge.reviewView.otherWaits", {
+                count: otherWaits.length,
+              })}
             </p>
           )}
           {!!hiddenRules && (
             <p>
-              {hiddenRules} Rule change waiting. An owner or admin decides it.
+              {t("web.knowledge.reviewView.hiddenRules", {
+                count: hiddenRules,
+              })}
             </p>
           )}
         </div>

@@ -8,7 +8,7 @@ import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { useState, type Ref } from "react";
-import { thrownWrite } from "../../../../shell/action-result";
+import { refusalText, thrownWrite } from "../../../../shell/action-result";
 import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
 import {
   declineKnowledge,
@@ -54,6 +54,8 @@ export type TakeBackChange = (
   changeId: string,
 ) => Promise<GoalDecisionResult>;
 
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
 export function TakeBack({
   phone,
   size,
@@ -65,24 +67,32 @@ export function TakeBack({
   disabled?: boolean;
   onTakeBack: () => Promise<GoalDecisionResult>;
 }) {
+  const t = useTranslations();
   const [outcome, setOutcome] = useState<WriteOutcome>();
   return (
     <ConfirmDialog
       presentation={phone ? "sheet" : "dialog"}
       trigger={
         <Button size={size} disabled={disabled}>
-          Take back
+          {t("web.knowledge.reviewActions.takeBack")}
         </Button>
       }
-      title="Take back this change?"
-      confirmLabel="Take back"
-      cancelLabel="Keep it"
+      title={t("web.knowledge.reviewActions.takeBackTitle")}
+      confirmLabel={t("web.knowledge.reviewActions.takeBack")}
+      cancelLabel={t("web.knowledge.reviewActions.keepIt")}
       onOpenChange={() => {
         setOutcome(undefined);
       }}
       onConfirm={async () => {
-        const refused = await onTakeBack().catch(thrownWrite);
-        if (!refused) return;
+        const raw = await onTakeBack().catch(thrownWrite);
+        if (!raw) return;
+        const refused =
+          raw.kind === "refused"
+            ? {
+                kind: "refused" as const,
+                message: refusalText(t, raw) ?? raw.message,
+              }
+            : raw;
         setOutcome(refused);
         // A rejected action keeps the dialog open over its outcome.
         throw new Error(refused.message);
@@ -159,11 +169,7 @@ export function ReviewChangeActions({
   if (withdrawn) {
     return (
       <p className={css.outcome} role="status">
-        <WithdrawnOutcome
-          withdrawal={withdrawn}
-          fallbackSubject="this change"
-          prefix="Withdrawn · "
-        />
+        <WithdrawnOutcome withdrawal={withdrawn} itemKind="change" showPrefix />
       </p>
     );
   }
@@ -173,9 +179,19 @@ export function ReviewChangeActions({
       folderLabel(folders, decision.destinationPath);
     return (
       <p className={css.outcome} role="status">
-        <span>{changeStatus(decision, true)} by</span>
+        <span>
+          {t("web.knowledge.reviewActions.statusBy", {
+            status: changeStatus(t, decision, true) ?? "",
+          })}
+        </span>
         <ActorMark actor={decision.recordedBy?.reviewer ?? reviewer} />
-        {destination && <span>· Destination · {destination}</span>}
+        {destination && (
+          <span>
+            {t("web.knowledge.reviewActions.destination", {
+              folder: isolate(destination),
+            })}
+          </span>
+        )}
         {decision.name && <span>· {decision.name}</span>}
         {decision.reason && <span>· {decision.reason}</span>}
       </p>
@@ -199,13 +215,17 @@ export function ReviewChangeActions({
         <ReasonForm
           key={id}
           form={{
-            label: "Why decline?",
+            label: t("web.knowledge.reviewActions.whyDecline"),
             variant: "optional",
             options: declineKnowledge(t),
-            placeholder: "Write a reason",
-            duplicatePlaceholder: "Entry name or key",
-            hint: `Your reason goes back to ${agent}.`,
-            submit: "Decline change",
+            placeholder: t("web.knowledge.reviewActions.writeReason"),
+            duplicatePlaceholder: t(
+              "web.knowledge.reviewActions.duplicatePlaceholder",
+            ),
+            hint: t("web.knowledge.reviewActions.declineHint", {
+              agent: isolate(agent),
+            }),
+            submit: t("web.knowledge.reviewActions.declineSubmit"),
           }}
           phone={phone}
           stacked={phone}
@@ -246,19 +266,23 @@ export function ReviewChangeActions({
         onOpenForm("decline");
       }}
     >
-      Decline…
+      {t("web.knowledge.reviewActions.decline")}
     </Button>
   );
 
   if (stale) {
     if (change.staleReason === "removed")
-      return <p className={css.outcome}>Entry was removed</p>;
+      return (
+        <p className={css.outcome}>
+          {t("web.knowledge.reviewActions.entryRemoved")}
+        </p>
+      );
     // An out-of-date change of the reader's own by hand is taken back, not declined.
     const declinable = declines && mine !== "person";
     return (
       <div className={css.outcomes}>
         <p className={css.outcome}>
-          {redoLine(mine, agent, declinable, Boolean(takeBack))}
+          {redoLine(t, mine, agent, declinable, Boolean(takeBack))}
         </p>
         {(takeBack || declinable) && (
           <div className={css.actions}>
@@ -305,7 +329,9 @@ export function ReviewChangeActions({
             else onDecision(change, { kind: "approved" });
           }}
         >
-          {rule ? "Continue to approval" : "Approve"}
+          {rule
+            ? t("web.knowledge.reviewActions.continueToApproval")
+            : t("web.knowledge.reviewActions.approve")}
         </Button>
       )}
       {canEdit && (
@@ -317,7 +343,7 @@ export function ReviewChangeActions({
             onOpenForm("edit");
           }}
         >
-          Edit
+          {t("web.knowledge.reviewActions.edit")}
         </Button>
       )}
       {takeBack}
@@ -330,7 +356,7 @@ export function ReviewChangeActions({
             onMarkViewed(id);
           }}
         >
-          Mark viewed
+          {t("web.knowledge.reviewActions.markViewed")}
         </Button>
       )}
     </div>
