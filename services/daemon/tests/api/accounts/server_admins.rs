@@ -112,13 +112,37 @@ async fn read_setup_link_names_the_server_admin() {
 }
 
 #[tokio::test]
+async fn read_setup_link_offers_a_signed_in_caller_no_acceptance() {
+    let mut server = Server::configured(name_admin).await;
+    let code = printed_codes(&mut server).remove(0);
+    let seeded = seed_link(&server, "team").await;
+    let created = create_account(&server, Some(&seeded.code)).await;
+    let ren: Value = created.json().await.unwrap();
+    let path = format!("/v1/me/setup-links/by-code?code={code}");
+
+    let read = server
+        .internal(Method::GET, &path, "127.0.0.1")
+        .bearer_auth(ren["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(read.status(), StatusCode::OK);
+    let link: Value = read.json().await.unwrap();
+    assert_eq!(link.get("acceptance"), None, "{link}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn server_admin_sets_a_password_from_the_start_setup_link() {
     let mut server = Server::configured(name_admin).await;
     let code = printed_codes(&mut server).remove(0);
 
     let set = set_password(&server, &code, PASSWORD).await;
 
-    signed_in(set).await;
+    let body: Value = set.json().await.unwrap();
+    let ended = json!({"browsers": 0, "cli_sign_ins": 0, "tokens": 0});
+    assert_eq!((&body["outcome"], &body["ended"]), (&json!("done"), &ended));
     assert_eq!(
         sign_in(&server, PASSWORD).await.status(),
         StatusCode::CREATED
@@ -309,7 +333,11 @@ async fn set_password(server: &Server, code: &str, password: &str) -> Response {
 async fn signed_in(response: Response) -> Value {
     assert_eq!(response.status(), StatusCode::OK);
     let mut body: Value = response.json().await.unwrap();
-    body["session"].take()
+    let session = body["session"].take();
+    for field in ["access_token", "refresh_token", "expires_at"] {
+        assert!(session[field].is_string(), "{session}");
+    }
+    session
 }
 
 async fn sign_in(server: &Server, password: &str) -> Response {
