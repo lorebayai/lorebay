@@ -83,7 +83,7 @@ impl Render for ContextText {
 }
 
 async fn show(store: &Store, space: Option<&str>) -> Result<Outcome> {
-    let space = Space::required(store, space, CONTEXT_GROUP)?;
+    let space = Space::required(store, space, CONTEXT_GROUP).await?;
     let body = Http::new()?
         .authorized(
             &space.session,
@@ -103,7 +103,7 @@ async fn set(
     input: ContextTextOptions,
     mode: OutputMode,
 ) -> Result<Outcome> {
-    let space = Space::required(store, space, CONTEXT_GROUP)?;
+    let space = Space::required(store, space, CONTEXT_GROUP).await?;
     let text = content::read_private(input.text, input.body_file)?;
     let cached = ensure_cached_space(&space).await?;
     if matches!(mode, OutputMode::Human) {
@@ -150,7 +150,7 @@ async fn delete(
     yes: bool,
     mode: OutputMode,
 ) -> Result<Outcome> {
-    let space = Space::required(store, space, CONTEXT_GROUP)?;
+    let space = Space::required(store, space, CONTEXT_GROUP).await?;
     let cached = ensure_cached_space(&space).await?;
     let path = space.path(&[CONTEXT_PATH])?;
     let http = Http::new()?;
@@ -216,7 +216,7 @@ async fn propose(
     revision: Uuid,
     input: ContextTextOptions,
 ) -> Result<Outcome> {
-    let space = Space::required(store, space, CONTEXT_GROUP)?;
+    let space = Space::required(store, space, CONTEXT_GROUP).await?;
     let text = content::read_private(input.text, input.body_file)?;
     let cached = ensure_cached_space(&space).await?;
     let index = private_index(PrivateContextOp::Propose, &cached, revision, None);
@@ -254,7 +254,7 @@ async fn approve(
     revision: Uuid,
     mode: OutputMode,
 ) -> Result<Outcome> {
-    let space = Space::required(store, space, CONTEXT_GROUP)?;
+    let space = Space::required(store, space, CONTEXT_GROUP).await?;
     let cached = ensure_cached_space(&space).await?;
     if matches!(mode, OutputMode::Human) {
         output::hint(PERSONAL_CONTEXT_DISCLOSURE)?;
@@ -286,7 +286,7 @@ async fn decline(
     proposal: Uuid,
     revision: Uuid,
 ) -> Result<Outcome> {
-    let space = Space::required(store, space, CONTEXT_GROUP)?;
+    let space = Space::required(store, space, CONTEXT_GROUP).await?;
     let cached = ensure_cached_space(&space).await?;
     let index = private_index(PrivateContextOp::Decline, &cached, revision, Some(proposal));
     let proposal_str = proposal.to_string();
@@ -314,7 +314,7 @@ async fn propose_knowledge(
     (lines, path, summary): ((i64, i64), String, String),
     (yes, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
-    let space = Space::required(store, space, CONTEXT_GROUP)?;
+    let space = Space::required(store, space, CONTEXT_GROUP).await?;
     let http = Http::new()?;
     let url_path = space.path(&[CONTEXT_PATH, "propose"])?;
     let mut body = json!({

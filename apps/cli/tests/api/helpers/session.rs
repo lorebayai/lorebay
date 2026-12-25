@@ -131,7 +131,7 @@ impl Server {
         serde_json::to_writer(
             file,
             &json!({
-                "current_server": discovery["bases"]["api"],
+                "current": {"server": discovery["bases"]["api"], "namespace": namespace["id"]},
                 "sign_ins": [{
                     "id": Uuid::now_v7(),
                     "namespace": tokens["namespace"],

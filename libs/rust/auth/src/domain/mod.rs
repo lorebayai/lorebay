@@ -12,6 +12,7 @@ pub(crate) mod agent_ending;
 pub(crate) mod agent_names;
 pub(crate) mod agent_runs;
 pub(crate) mod agents;
+pub(crate) mod appearance;
 pub(crate) mod authorization;
 pub(crate) mod caller;
 pub(crate) mod cli_step;

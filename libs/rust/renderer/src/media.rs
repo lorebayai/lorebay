@@ -1,11 +1,13 @@
 use std::ffi::OsStr;
 use std::path::Path;
+use std::time::Duration;
 
 use image::load_from_memory;
 use typed_builder::TypedBuilder;
 
+use crate::config::OutputSettings;
 use crate::convert::{ConvertError, Converted, failed};
-use crate::job::SandboxJob;
+use crate::job::{ConvertLimits, SandboxJob};
 use crate::pack::{Pack, write_pack};
 use crate::probe::{FFPROBE_INPUT, Probe, plays_from_source, probe};
 use crate::raster::{STILL_MAX_ASPECT, STILL_WIDTH, add_still, encode, fit_width};
@@ -16,7 +18,7 @@ use crate::{Facts, FileKind};
 /// AAC in M4A for audio. The facts give the duration and whether the source plays.
 pub(crate) fn playable(source: &[u8], job: &SandboxJob) -> Result<Converted, ConvertError> {
     let input = write_source(source, job.extension.as_deref())?;
-    let probed = probe(&input)?;
+    let probed = probe(&input, &job.limits)?;
     let facts = source_facts(source, job.file_kind, &probed);
     let pack = if facts.plays_from_source == Some(true) {
         Vec::new()
@@ -26,25 +28,29 @@ pub(crate) fn playable(source: &[u8], job: &SandboxJob) -> Result<Converted, Con
     Ok(Converted::builder().pack(pack).facts(facts).build())
 }
 
-/// A poster from the video's frame at 1 second, or from its first frame when it has no frame there or no known
-/// duration, 240, 480 and 960 px wide, as JPEG, or PNG when the frame has transparency. The facts give the largest
-/// poster's size, the duration and whether the source plays.
+/// A poster from the video's frame at `output.poster_at`, or from its first frame when it has no frame there or no
+/// known duration, 240, 480 and 960 px wide, as JPEG, or PNG when the frame has transparency. The facts give the
+/// largest poster's size, the duration and whether the source plays.
 pub(crate) fn still(source: &[u8], job: &SandboxJob) -> Result<Converted, ConvertError> {
     let input = write_source(source, job.extension.as_deref())?;
-    let probed = probe(&input)?;
+    let probed = probe(&input, &job.limits)?;
     let poster = Path::new(SCRATCH).join(POSTER_FILE);
-    let past_one_second = probed.duration_ms.is_some_and(|ms| ms >= POSTER_AT_MS);
-    // The picture can end before 1 s while the file lasts that long, as when its sound runs on; the first frame
+    let output = &job.limits.output;
+    let poster_at_ms = milliseconds(output.poster_at);
+    let lasts = probed.duration_ms.is_some_and(|ms| ms >= poster_at_ms);
+    // The picture can end before that time while the file lasts that long, as when its sound runs on; the first frame
     // stands in.
-    let written = (past_one_second && write_poster(&input, POSTER_AT_MS, &poster)?)
-        || write_poster(&input, 0, &poster)?;
+    let written = (lasts && write_poster(&input, poster_at_ms, &poster, &job.limits)?)
+        || write_poster(&input, 0, &poster, &job.limits)?;
     if !written {
         return Err(failed("the video has no frame to show"));
     }
     let image = load_from_memory(&read_capped(&poster, PNG_LIMIT)?).map_err(failed)?;
     let mut pack = Pack::default();
-    let (width, height) =
-        add_still(&mut pack, fit_width(image, STILL_WIDTH), encode).map_err(failed)?;
+    let (width, height) = add_still(&mut pack, fit_width(image, STILL_WIDTH), |picture| {
+        encode(picture, output.jpeg_quality)
+    })
+    .map_err(failed)?;
     let facts = Facts {
         width: Some(width),
         height: Some(height),
@@ -56,16 +62,16 @@ pub(crate) fn still(source: &[u8], job: &SandboxJob) -> Result<Converted, Conver
         .build())
 }
 
-/// One sheet of the video's frames, a second or more apart from 0 and at most 200, each fitting inside 160 × 90 px,
-/// up to 10 a row. The facts give the frames' interval and one frame's size, the duration and whether the source
-/// plays; a video with no duration fails.
+/// One sheet of the video's frames, `output.sprite_every` or more apart from 0 and at most `output.sprite_frames`,
+/// each fitting inside 160 × 90 px, up to 10 a row. The facts give the frames' interval and one frame's size, the
+/// duration and whether the source plays; a video with no duration fails.
 pub(crate) fn sprite(source: &[u8], job: &SandboxJob) -> Result<Converted, ConvertError> {
     let input = write_source(source, job.extension.as_deref())?;
-    let probed = probe(&input)?;
+    let probed = probe(&input, &job.limits)?;
     let duration_ms = probed
         .duration_ms
         .ok_or_else(|| failed("the video has no duration to space its frames by"))?;
-    let layout = SheetLayout::of(duration_ms);
+    let layout = SheetLayout::of(duration_ms, &job.limits.output);
     let output = Path::new(SCRATCH).join(SPRITE_FILE);
     ffmpeg(
         &["-skip_frame", "nokey"],
@@ -86,9 +92,10 @@ pub(crate) fn sprite(source: &[u8], job: &SandboxJob) -> Result<Converted, Conve
             "png",
         ],
         &output,
+        &job.limits,
     )?;
     let sheet = load_from_memory(&read_capped(&output, PNG_LIMIT)?).map_err(failed)?;
-    let encoded = encode(&sheet).map_err(failed)?;
+    let encoded = encode(&sheet, job.limits.output.jpeg_quality).map_err(failed)?;
     let facts = Facts {
         width: Some(frame_side(sheet.width(), layout.columns)?),
         height: Some(frame_side(sheet.height(), layout.rows)?),
@@ -122,32 +129,28 @@ const AUDIO_ENCODING: [&str; 13] = [
 const AUDIO_FILE: &str = "playable.m4a";
 const AUDIO_MP4: &str = "audio/mp4";
 const FFMPEG: &str = "/usr/bin/ffmpeg";
-// `ffprobe`'s input flags, plus no stdin and the sandbox's two CPUs for decoding.
-const FFMPEG_INPUT: [&str; 9] = {
+// `ffprobe`'s input flags, plus no stdin.
+const FFMPEG_INPUT: [&str; 7] = {
     let [a, b, c, d, e, f] = FFPROBE_INPUT;
-    [a, b, c, d, e, f, "-nostdin", "-threads", "2"]
+    [a, b, c, d, e, f, "-nostdin"]
 };
+// Fixed: the page reads a sheet by this layout, and stored sheets keep it.
 // Frames fit inside 160 × 90 px, so 10 columns and 20 rows keep a sheet within 1,600 × 1,800.
 const FRAME_MAX_HEIGHT: u32 = 90;
 const FRAME_MAX_WIDTH: u32 = 160;
 const HEAD_LENGTH: usize = 64;
-const MAX_SPRITE_FRAMES: u64 = 200;
-const MIN_FRAME_INTERVAL_MS: u64 = 1_000;
 // `V` skips attached pictures, which the mov demuxer can list before the movie.
 const MOVIE_STREAM: &str = "0:V:0";
-// FFmpeg sizes encoder and filter threads by the host's cores, not by the sandbox's two CPUs and 512 pids.
-const OUTPUT_THREADS: [&str; 4] = ["-threads", "2", "-filter_threads", "2"];
 const PLAYABLE_PART: &str = "playable";
 // Holds an incompressible 1,600 × 1,800 sheet or 960 × 1,920 poster at 16 bits a channel with alpha.
 const PNG_LIMIT: u64 = 32 << 20;
-const POSTER_AT_MS: u64 = 1_000;
 const POSTER_FILE: &str = "poster.png";
 const SPRITE_COLUMNS: u64 = 10;
 const SPRITE_FILE: &str = "sprite.png";
 const SPRITE_PART: &str = "sprite";
 // Non-square pixels widen or narrow to square ones, so a frame keeps the shape it plays at.
 const SQUARE_PIXELS: &str = "scale=iw*sar:ih,setsar=1";
-const VIDEO_ENCODING: [&str; 24] = [
+const VIDEO_ENCODING: [&str; 22] = [
     "-map",
     MOVIE_STREAM,
     "-map",
@@ -160,8 +163,6 @@ const VIDEO_ENCODING: [&str; 24] = [
     "superfast",
     "-crf",
     "28",
-    "-vf",
-    VIDEO_FILTER,
     "-c:a",
     "aac",
     "-b:a",
@@ -174,9 +175,6 @@ const VIDEO_ENCODING: [&str; 24] = [
     "mp4",
 ];
 const VIDEO_FILE: &str = "playable.mp4";
-// At most 720p keeps a transcode within its time limit; every browser plays 4:2:0 H.264, which needs even sides.
-const VIDEO_FILTER: &str = "scale='min(1280,iw)':'min(720,ih)'\
-    :force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p";
 const VIDEO_MP4: &str = "video/mp4";
 
 /// A sheet's frames, `interval_ms` apart from 0, in `columns` and `rows` of at least 1.
@@ -190,14 +188,13 @@ struct SheetLayout {
 }
 
 impl SheetLayout {
-    fn of(duration_ms: u64) -> Self {
+    fn of(duration_ms: u64, output: &OutputSettings) -> Self {
+        let most = output.sprite_frames;
         let interval_ms = duration_ms
-            .div_ceil(MAX_SPRITE_FRAMES)
-            .max(MIN_FRAME_INTERVAL_MS);
+            .div_ceil(most)
+            .max(milliseconds(output.sprite_every));
         // Rounds up: every interval that starts before the end gets its frame.
-        let frames = duration_ms
-            .div_ceil(interval_ms)
-            .clamp(1, MAX_SPRITE_FRAMES);
+        let frames = duration_ms.div_ceil(interval_ms).clamp(1, most);
         Self::builder()
             .interval_ms(interval_ms)
             .frames(frames)
@@ -237,7 +234,12 @@ fn source_facts(source: &[u8], file_kind: FileKind, probed: &Probe) -> Facts {
 
 /// Answers whether FFmpeg wrote a poster: it exits with success and writes nothing when no frame comes at or after
 /// the seek.
-fn write_poster(input: &Path, seek_ms: u64, poster: &Path) -> Result<bool, ConvertError> {
+fn write_poster(
+    input: &Path,
+    seek_ms: u64,
+    poster: &Path,
+    limits: &ConvertLimits,
+) -> Result<bool, ConvertError> {
     // `add_still` keeps a frame's top 1:2, so cropping to it before scaling bounds every frame at 960 × 1,920;
     // `exact` keeps an odd width, which cropping 4:2:0 would round down.
     let filter = format!(
@@ -259,6 +261,7 @@ fn write_poster(input: &Path, seek_ms: u64, poster: &Path) -> Result<bool, Conve
             "png",
         ],
         poster,
+        limits,
     )?;
     Ok(poster.is_file())
 }
@@ -270,12 +273,22 @@ fn transcode(input: &Path, job: &SandboxJob) -> Result<Vec<u8>, ConvertError> {
     };
     let output = Path::new(SCRATCH).join(file);
     let size_limit = job.bound.saturating_add(1).to_string();
+    // Every browser plays 4:2:0 H.264, which needs even sides.
+    let scale = format!(
+        "scale='min({},iw)':'min({},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
+        job.limits.output.video_width, job.limits.output.video_height
+    );
+    let filter: &[&str] = match job.file_kind {
+        FileKind::Video => &["-vf", &scale],
+        _ => &[],
+    };
     let options: Vec<&str> = encoding
         .iter()
+        .chain(filter)
         .copied()
         .chain(["-fs", size_limit.as_str()])
         .collect();
-    ffmpeg(&[], input, &options, &output)?;
+    ffmpeg(&[], input, &options, &output, &job.limits)?;
     // `-fs` stops FFmpeg once the file reaches the bound, yet the file it finishes can pass it, so the length decides.
     let bytes = read_capped(&output, job.bound)?;
     if bytes.is_empty() {
@@ -291,20 +304,28 @@ fn ffmpeg(
     input: &Path,
     output_options: &[&str],
     output: &Path,
+    limits: &ConvertLimits,
 ) -> Result<(), ConvertError> {
+    // FFmpeg sizes decoder, encoder and filter threads by the host's cores, not by the sandbox's CPUs and processes.
+    let threads = limits.threads.to_string();
     let exit = Tool::new(FFMPEG)
         .args(FFMPEG_INPUT)
+        .args(["-threads", &threads])
         .args(input_options)
         .args([OsStr::new("-i"), input.as_os_str()])
-        .args(OUTPUT_THREADS)
+        .args(["-threads", &threads, "-filter_threads", &threads])
         .args(output_options)
         .args([output])
-        .run(TOOL_LIMIT)?;
+        .run(TOOL_LIMIT, limits.tool_poll)?;
     if exit.success {
         Ok(())
     } else {
         Err(failed(exit.stderr))
     }
+}
+
+fn milliseconds(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn frame_side(sheet_side: u32, count: u64) -> Result<u32, ConvertError> {
@@ -365,7 +386,7 @@ mod tests {
     #[test]
     fn sheet_layout_spaces_at_most_200_frames_one_second_or_more_apart() {
         for (case, duration_ms, expected) in CASES {
-            let layout = SheetLayout::of(duration_ms);
+            let layout = SheetLayout::of(duration_ms, &OutputSettings::default());
             assert_eq!(
                 (
                     layout.interval_ms,

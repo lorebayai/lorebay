@@ -15,7 +15,7 @@ pub(super) async fn run(store: &Store, input: &str) -> Result<Outcome> {
     if let Some(agent) = &store.agent {
         return agent_shell::refuse_person_only(store, agent, "space use", None).await;
     }
-    let space = Space::resolve(store, input, SPACE_GROUP)?;
+    let space = Space::resolve(store, input, SPACE_GROUP).await?;
     let body = Http::new()?
         .authorized(&space.session, Method::GET, &space.path(&[])?, None)
         .await?;
@@ -31,7 +31,7 @@ pub(super) async fn run(store: &Store, input: &str) -> Result<Outcome> {
         .build();
     store.keep_space(space.session.sign_in.id, kept).await?;
     let detail = format!("Commands on this device act in {name} unless --space names another.");
-    let namespace = &space.session.sign_in.namespace;
+    let namespace = &space.session.sign_in.slug;
     let body = json!({
         "namespace": namespace,
         "id": id,

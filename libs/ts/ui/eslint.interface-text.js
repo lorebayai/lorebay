@@ -37,7 +37,6 @@ const textProps = [
   ["DigestItemCard", "wait"],
   ["Status", "age"],
   ["RequestRowHeld", "verb"],
-  ["LiveRoadCamera", "kind"],
   ["StaticRow", "meta"],
   ["*", "aria-{roledescription,valuetext,placeholder}"],
 ];

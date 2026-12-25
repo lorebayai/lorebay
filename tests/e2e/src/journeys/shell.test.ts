@@ -481,17 +481,39 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     await expect(shortcuts).toBeVisible();
   });
 
-  await test.step("with them off, the Help item drops ? and ? opens nothing", async () => {
+  await test.step("with them off, the Help item drops ?, reload and a second session keep them off, and turning them back on restores ?", async () => {
     const shortcuts = shell.shortcuts();
     await shell.setSingleKeys(shortcuts, false);
     await signedIn.keyboard.press("Escape");
     await expect(shortcuts).toBeHidden();
+    await signedIn.reload();
     const menu = await shell.openAccountMenu();
     await shell.expectHelpShortcut(menu, false);
     await signedIn.keyboard.press("Escape");
     await expect(menu).toBeHidden();
     await signedIn.keyboard.press("?");
     await expect(shortcuts).toBeHidden();
+
+    const second = await signIn(org, owner);
+    try {
+      await second.page.goto(at(web, org.slug).href);
+      const secondShell = new Shell(second.page, web);
+      const secondMenu = await secondShell.openAccountMenu();
+      await secondShell.expectHelpShortcut(secondMenu, false);
+      await second.page.keyboard.press("Escape");
+      await expect(secondMenu).toBeHidden();
+      await second.page.keyboard.press("?");
+      await expect(secondShell.shortcuts()).toBeHidden();
+    } finally {
+      await second.page.context().close();
+    }
+
+    const reopened = await shell.openShortcuts();
+    await shell.setSingleKeys(reopened, true);
+    await signedIn.keyboard.press("Escape");
+    await expect(reopened).toBeHidden();
+    await signedIn.keyboard.press("?");
+    await expect(shortcuts).toBeVisible();
   });
 });
 

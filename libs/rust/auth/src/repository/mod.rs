@@ -24,6 +24,7 @@ pub(crate) mod account_password;
 pub(crate) mod account_person;
 pub(crate) mod account_previous_email;
 pub(crate) mod agent_sign_in;
+pub(crate) mod appearance;
 pub(crate) mod device;
 pub(crate) mod device_sign_in_request;
 pub(crate) mod oauth_code;

@@ -19,7 +19,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 function TimeField({
-  label = "Daily digest at",
+  label = "Summary email at",
   ...props
 }: TimeInputProps & { label?: string }) {
   const errorId = useId();
@@ -87,7 +87,7 @@ export const LongLabel: Story = {
   render: (args) => (
     <TimeField
       {...args}
-      label="Daily digest for Rowanfield onboarding and partner requests"
+      label="Summary email for Rowanfield onboarding and partner requests"
     />
   ),
 };

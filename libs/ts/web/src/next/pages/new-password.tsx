@@ -6,11 +6,13 @@ import { gate } from "../../server/gate";
 import { passwordRule } from "../../views/account/accounts/sign-up/account-validation";
 import { newPasswordAction } from "../actions/new-password";
 import { entryAddress } from "../auth/account-entry";
-import { AuthLinkNotice, withAuthPageRetry } from "../auth/auth-page";
+import {
+  AuthLinkNotice,
+  authPageMetadata,
+  withAuthPageRetry,
+} from "../auth/auth-page";
 import { withAreas } from "../messages";
 import { NewPasswordClient } from "./new-password-client";
-
-import { authPageMetadata } from "../auth/auth-page";
 
 export const generateMetadata = authPageMetadata("new_password");
 

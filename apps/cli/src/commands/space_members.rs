@@ -29,7 +29,7 @@ pub(super) async fn run(
             role,
         } => add(store, space.as_deref(), &username, role.map(Role::as_str)).await,
         MemberCommand::List { space, page } => {
-            let space = Space::required(store, space.as_deref(), MEMBER_GROUP)?;
+            let space = Space::required(store, space.as_deref(), MEMBER_GROUP).await?;
             list_page(
                 &space.session,
                 page,
@@ -86,7 +86,7 @@ async fn add(
     username: &str,
     role: Option<&str>,
 ) -> Result<Outcome> {
-    let space = Space::required(store, space, MEMBER_GROUP)?;
+    let space = Space::required(store, space, MEMBER_GROUP).await?;
     let mut request = json!({"person": username});
     if let Some(role) = role {
         request["role"] = json!(role);
@@ -112,7 +112,7 @@ async fn add(
 }
 
 fn already_member(space: &Space, person: &str, held: &Value, asked: &str) -> Failure {
-    let place = format!("{}/{}", space.session.sign_in.namespace, space.slug);
+    let place = format!("{}/{}", space.session.sign_in.slug, space.slug);
     Failure::local(
         CLI_ALREADY_MEMBER,
         format!(
@@ -134,7 +134,7 @@ async fn remove(
     mode: OutputMode,
 ) -> Result<Outcome> {
     api_path(&[username])?;
-    let space = Space::required(store, space, MEMBER_GROUP)?;
+    let space = Space::required(store, space, MEMBER_GROUP).await?;
     let http = Http::new()?;
     let path = space.path(&[SPACE_MEMBERS, username])?;
     // An agent's call asks its person, so it has no preview to confirm.
@@ -253,7 +253,7 @@ async fn make_viewer(
     mode: OutputMode,
 ) -> Result<Outcome> {
     api_path(&[username])?;
-    let space = Space::required(store, space, MEMBER_GROUP)?;
+    let space = Space::required(store, space, MEMBER_GROUP).await?;
     let http = Http::new()?;
     let path = space.path(&[SPACE_MEMBERS, username])?;
     let role = Role::Viewer.as_str();
@@ -300,7 +300,7 @@ async fn set_role(
     role: &str,
 ) -> Result<Outcome> {
     api_path(&[member])?;
-    let space = Space::required(store, space, MEMBER_GROUP)?;
+    let space = Space::required(store, space, MEMBER_GROUP).await?;
     let request = match sponsor {
         Some(sponsor) => json!({"role": role, "sponsor": sponsor}),
         None => json!({"role": role}),

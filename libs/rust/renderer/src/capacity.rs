@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use anyhow::{Result, ensure};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// The sandboxes one replica runs at once.
@@ -10,15 +9,10 @@ pub(crate) struct Capacity {
 }
 
 impl Capacity {
-    pub(crate) fn new(limit: usize) -> Result<Self> {
-        ensure!(
-            limit <= Semaphore::MAX_PERMITS,
-            "sandbox.max_concurrent exceeds the platform limit of {}",
-            Semaphore::MAX_PERMITS
-        );
-        Ok(Self {
+    pub(crate) fn new(limit: usize) -> Self {
+        Self {
             permits: Arc::new(Semaphore::new(limit)),
-        })
+        }
     }
 
     pub(crate) fn try_take(&self) -> Option<OwnedSemaphorePermit> {

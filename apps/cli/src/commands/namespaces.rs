@@ -4,18 +4,18 @@ use serde_json::Value;
 use crate::addressing::{resolve_namespace_sign_in, resolve_sign_in};
 use crate::agent_shell;
 use crate::args::{NamespaceCommand, Page};
-use crate::constants::{CLI_USAGE, NAMESPACE_GROUP, NAMESPACES};
+use crate::constants::{NAMESPACE_GROUP, NAMESPACES};
 use crate::credentials::{Session, Store};
-use crate::error::{Failure, Result};
+use crate::error::Result;
 use crate::http::Http;
 use crate::output::{Field, Fields, Outcome, shell_word};
 
-use super::{Listing, api_path, display_field, display_value, list_page};
+use super::{Listing, api_path, display_field, display_value, page_outcome, read_page};
 
 pub(super) async fn run(command: NamespaceCommand, store: &Store) -> Result<Outcome> {
     match command {
         NamespaceCommand::List(page) => list(store, page).await,
-        NamespaceCommand::Show { slug } => show(store, &slug).await,
+        NamespaceCommand::Show { name } => show(store, &name).await,
     }
 }
 
@@ -31,33 +31,38 @@ async fn list(store: &Store, page: Page) -> Result<Outcome> {
     if let Some(agent) = &store.agent {
         return agent_shell::refuse_person_only(store, agent, "namespace list", None).await;
     }
-    let namespace = shell_word(&session.sign_in.namespace);
-    list_page(
-        &session,
-        page,
-        Listing::builder()
-            .path(api_path(&[NAMESPACES])?)
-            .command(format!("namespace list --namespace {namespace}"))
-            .columns(vec!["Slug", "Name", "Kind", "Role", "Waiting"])
-            .fields(vec!["slug", "name", "kind", "role", "waiting"])
-            .build(),
-    )
-    .await
+    let mut listing = Listing::builder()
+        .path(api_path(&[NAMESPACES])?)
+        .command(String::new())
+        .columns(vec!["Slug", "Name", "Kind", "Role", "Waiting", "ID"])
+        .fields(vec!["slug", "name", "kind", "role", "waiting", "id"])
+        .build();
+    let body = read_page(&session, &page, &listing).await?;
+    let named: Vec<_> = body["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| Some((item["id"].as_str()?, item["slug"].as_str()?)))
+        .collect();
+    session.store.keep_slugs(&session.sign_in, &named).await?;
+    // The next page's command names the slug just saved, which the old one no longer matches.
+    let own = named
+        .iter()
+        .find(|(id, _)| *id == session.sign_in.namespace);
+    let slug = own.map_or(session.sign_in.slug.as_str(), |(_, slug)| slug);
+    listing.command = format!("namespace list --namespace {}", shell_word(slug));
+    page_outcome(&listing, &body)
 }
 
-async fn show(store: &Store, slug: &str) -> Result<Outcome> {
-    if store
-        .namespace
-        .as_deref()
-        .is_some_and(|named| named != slug)
-    {
-        return Err(Failure::local(
-            CLI_USAGE,
-            "The argument and --namespace name different namespaces.",
-        ));
-    }
-    let session = resolve_namespace_sign_in(store, slug, NAMESPACE_GROUP)?;
+async fn show(store: &Store, name: &str) -> Result<Outcome> {
+    let session = resolve_namespace_sign_in(store, name, NAMESPACE_GROUP).await?;
     let namespace = read(&session).await?;
+    if let (Some(id), Some(slug)) = (namespace["id"].as_str(), namespace["slug"].as_str()) {
+        session
+            .store
+            .keep_slugs(&session.sign_in, &[(id, slug)])
+            .await?;
+    }
     let mut values: Vec<_> = [
         ("Name", "name"),
         ("Slug", "slug"),
@@ -81,6 +86,7 @@ async fn show(store: &Store, slug: &str) -> Result<Outcome> {
         permissions.join(", ")
     };
     values.push(Field::SingleLine("Permissions", permissions));
+    values.push(Field::SingleLine("ID", display_field(&namespace, "id")));
     Ok(Outcome::new(
         namespace,
         Fields::builder().values(values).build(),

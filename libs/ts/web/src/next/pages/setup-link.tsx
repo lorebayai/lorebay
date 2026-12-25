@@ -26,6 +26,7 @@ import {
 import { entryAddress } from "../auth/account-entry";
 import {
   AuthLinkNotice,
+  authPageMetadata,
   authRequest,
   withAuthPageRetry,
 } from "../auth/auth-page";
@@ -33,8 +34,6 @@ import { withAreas } from "../messages";
 import { NewPasswordClient, SetupLinkRefused } from "./new-password-client";
 import { SetupLinkClient } from "./setup-link-client";
 import { SignUpPageContent } from "./sign-up";
-
-import { authPageMetadata } from "../auth/auth-page";
 
 export const generateMetadata = authPageMetadata("sign_in_setup");
 
