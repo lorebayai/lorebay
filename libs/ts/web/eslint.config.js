@@ -16,11 +16,11 @@ const unconverted = [
   //
   "src/views/spaces/outlines/**",
   //
-  "src/views/spaces/knowledge/**",
+  "src/views/spaces/knowledge/{health,personal-context,review}/**",
   //
   "src/views/spaces/requests/**",
   //
-  "src/next/pages/{focused-request,knowledge}*",
+  "src/next/pages/focused-request*",
   //
   "src/server/knowledge-review.ts",
   //

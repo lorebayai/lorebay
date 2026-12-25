@@ -1031,7 +1031,7 @@ pub(crate) enum PersonRequestCommand {
         )]
         rationale: Option<String>,
     },
-    /// Decline an Approval or single Knowledge proposal request by its key, ID, address or short link.
+    /// Decline an Approval, single Knowledge proposal, or Question on a finished task by its key, ID, address or short link.
     Decline {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,

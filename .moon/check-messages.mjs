@@ -25,6 +25,10 @@ const owners = [
   [/^views\/people\/audit-log\//, "audit"],
   [/^views\/(home|agents|people|account)\//],
   [/^views\/catch-up\//, "catchUp"],
+  [
+    /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,
+    "library",
+  ],
   [/^views\/spaces\/([a-z]+)\//],
   [/^(views\/spaces\/|widgets\.|next\/layouts\/space)/, "spaces"],
   [/^core-roles\./, "people"],
@@ -36,6 +40,7 @@ const owners = [
   [byName("file|notice-files"), "files"],
   [byName("task|use-task"), "tasks"],
   [byName("request|focused-request|review-decision|answer-action"), "requests"],
+  [/^next\/pages\/knowledge/, "library"],
   [byName("knowledge"), "knowledge"],
   [byName("start"), "home"],
   [byName("inbox|feed"), "catchUp"],

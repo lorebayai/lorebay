@@ -51,6 +51,28 @@ export function CheckRows({
   );
 }
 
+export type RelatedWorkItem =
+  | { id: string; title: string; kind: "thing"; thing: Thing }
+  | { id: string; title: string; kind: "step" };
+
+export function relatedWork(
+  view: LiveView,
+  links?: readonly string[],
+): RelatedWorkItem[] {
+  if (!links?.length) return [];
+  const items: RelatedWorkItem[] = [];
+  for (const id of links) {
+    const thing = findThing(view.scene, id);
+    if (thing) {
+      items.push({ id, title: thing.title, kind: "thing", thing });
+      continue;
+    }
+    const step = view.scene.steps.find((item) => item.id === id);
+    if (step) items.push({ id, title: step.title, kind: "step" });
+  }
+  return items;
+}
+
 function Related({
   view,
   links,
@@ -60,39 +82,21 @@ function Related({
   links?: readonly string[];
   open: PanelSelection;
 }) {
-  if (!links?.length) return null;
-  const records = links.flatMap((id) => {
-    const thing = findThing(view.scene, id);
-    const step = view.scene.steps.find((item) => item.id === id);
-    if (thing)
-      return [
-        {
-          id,
-          title: thing.title,
-          onClick: () => {
-            openThing(view, thing, open);
-          },
-        },
-      ];
-    if (step)
-      return [
-        {
-          id,
-          title: step.title,
-          onClick: () => {
-            open({ kind: "step", id });
-          },
-        },
-      ];
-    return [];
-  });
+  const records = relatedWork(view, links);
   if (!records.length) return null;
   return (
     <section className={css.group}>
       <h3>Related work</h3>
       <RecordList>
         {records.map((item) => (
-          <Row key={item.id} title={item.title} onClick={item.onClick} />
+          <Row
+            key={item.id}
+            title={item.title}
+            onClick={() => {
+              if (item.kind === "thing") openThing(view, item.thing, open);
+              else open({ kind: "step", id: item.id });
+            }}
+          />
         ))}
       </RecordList>
     </section>

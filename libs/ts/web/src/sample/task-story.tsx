@@ -24,7 +24,7 @@ import {
   type FileRecord,
 } from "../views/spaces/tasks/task-page/files-model";
 import { type FileRecords } from "../views/spaces/files/file-view/file-record";
-import { tombstoneWords } from "./space-files";
+import { tombstoneWords } from "./file-tombstone";
 import type { TaskPageViewProps } from "../views/spaces/tasks/task-page/task-page-view";
 import {
   isUnrequestedDelivery,

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -118,6 +119,7 @@ export function TaskClient({
   focusedRequest?: FocusedRequestModel;
   clock: TaskClock;
 }) {
+  const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
@@ -251,7 +253,7 @@ export function TaskClient({
         )
       : 0;
   const requestPager =
-    readerHolds.length > 1
+    !completed && readerHolds.length > 1
       ? {
           position: activeHoldIndex + 1,
           total: readerHolds.length,
@@ -329,6 +331,7 @@ export function TaskClient({
         }
       : undefined;
   const projected = projectTask(task, {
+    t,
     reader,
     space,
     writable,
@@ -396,11 +399,10 @@ export function TaskClient({
     setSyncedAskKey(activeAskKey);
     if (decisionOpen) setDecisionOpen(false);
   }
-  const heldRequest = readerHolds.some(
-    ({ id }) => id === activeWaitingRequest?.id,
-  )
-    ? activeWaitingRequest?.id
-    : undefined;
+  const heldRequest =
+    !completed && readerHolds.some(({ id }) => id === activeWaitingRequest?.id)
+      ? activeWaitingRequest?.id
+      : undefined;
   // A result review waits on its reader without holding the Done task.
   const resultReview =
     task.state === "done" && !selectedRow ? task.review_request : undefined;
@@ -426,7 +428,9 @@ export function TaskClient({
             object={{ kind: "task", id: task.task_id }}
             request={
               focusedRequest?.id ??
-              (chapter === undefined ? activeWaitingRequest?.id : undefined)
+              (!completed && chapter === undefined
+                ? activeWaitingRequest?.id
+                : undefined)
             }
           />
           {inlineRequest && (
