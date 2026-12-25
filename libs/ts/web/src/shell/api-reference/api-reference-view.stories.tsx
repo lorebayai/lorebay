@@ -47,6 +47,27 @@ export const SearchNoMatches: Story = {
       }),
     );
     await expect(main.getByText("/v1/discovery")).toBeVisible();
+    await expect(search).toHaveFocus();
+  },
+};
+
+export const SearchNoMatchesPhone: Story = {
+  name: "Search with no matches on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvas, userEvent }) => {
+    const search = canvas.getByRole("searchbox", { name: "Search routes" });
+    await userEvent.type(search, "no-such-route");
+    const empty = canvas.getByText("No routes match this search");
+    await expect(empty).toBeVisible();
+    const panel = empty.parentElement;
+    if (!panel) throw new Error("Missing empty state panel");
+    await userEvent.click(
+      within(panel).getByRole("button", { name: "Clear search" }),
+    );
+    await expect(
+      within(canvas.getByRole("main")).getByText("/v1/discovery"),
+    ).toBeVisible();
+    await expect(search).toHaveFocus();
   },
 };
 

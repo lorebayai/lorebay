@@ -185,6 +185,7 @@
   display: grid;
   gap: var(--space-sm);
   min-inline-size: 0;
+  scroll-margin-block-start: var(--space-lg);
 }
 
 .groupHeading {
@@ -314,6 +315,17 @@
   color: var(--color-on-surface);
 }
 
+.typeLink {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.typeLink:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
 .description {
   margin: 0;
   max-inline-size: var(--space-reading-max);
@@ -344,9 +356,69 @@
   color: var(--color-on-surface-muted);
 }
 
+.variantList {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.variantCard {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  min-inline-size: 0;
+}
+
+.variantName {
+  margin: 0;
+  font: var(--type-mono-sm);
+  color: var(--color-on-surface);
+}
+
 .required {
   font: var(--type-mono-xs);
   color: var(--color-danger);
+}
+
+.desktopTable {
+  display: block;
+}
+
+.phoneList {
+  display: none;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phoneRow {
+  display: grid;
+  gap: var(--space-3xs);
+  padding: var(--space-xs) var(--space-sm);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.phoneMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2xs);
+  font: var(--type-mono-xs);
+  color: var(--color-on-surface-muted);
+}
+
+.phoneDescription {
+  margin: 0;
+  font: var(--type-body-xs);
+  color: var(--color-on-surface-muted);
 }
 
 .problemList {
@@ -373,6 +445,12 @@
   color: var(--color-danger);
 }
 
+.problemBody {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
 .problemCodes {
   display: flex;
   flex-wrap: wrap;
@@ -392,6 +470,29 @@
 .problemText {
   font: var(--type-body-xs);
   color: var(--color-on-surface-muted);
+}
+
+.typeCard {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-md);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  scroll-margin-block-start: var(--space-lg);
+}
+
+.typeHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-xs);
+}
+
+.typeName {
+  margin: 0;
+  font: var(--type-mono-md);
+  color: var(--color-on-surface);
 }
 
 .loadingStack {
@@ -440,5 +541,15 @@
 
   .problemRow {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (width <= 640px) {
+  .desktopTable {
+    display: none;
+  }
+
+  .phoneList {
+    display: grid;
   }
 }

@@ -26,9 +26,15 @@ import { useMemo, useRef, useState } from "react";
 import { AddressStateView } from "../not-found/address-state-view";
 import { followRouteLink } from "../route-navigation";
 import type {
+  ApiAuth,
   ApiReferenceField,
   ApiReferenceGroup,
+  ApiReferenceMedia,
   ApiReferenceOperation,
+  ApiReferenceParameter,
+  ApiReferenceType,
+  ApiReferenceTypeRef,
+  ApiReferenceVariant,
   ApiReferenceViewProps,
 } from "./api-reference-model";
 import styles from "./api-reference-view.module.css";
@@ -45,6 +51,31 @@ function renderInlineCode(text: string) {
   );
 }
 
+function renderTypeSummary(
+  type: string,
+  refs?: readonly ApiReferenceTypeRef[],
+) {
+  if (!refs?.length) return type;
+  const escaped = refs
+    .map(({ name }) => name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+    .sort((a, b) => b.length - a.length);
+  const byName = new Map(refs.map((ref) => [ref.name, ref]));
+  const pattern = new RegExp(`\\b(${escaped.join("|")})\\b`, "gu");
+  return type.split(pattern).map((part, index) => {
+    const ref = byName.get(part);
+    if (!ref) return part;
+    return (
+      <a
+        key={`${ref.id}-${String(index)}`}
+        href={`#${ref.id}`}
+        className={styles.typeLink}
+      >
+        {ref.name}
+      </a>
+    );
+  });
+}
+
 function matchesQuery(
   operation: ApiReferenceOperation,
   query: string,
@@ -57,7 +88,7 @@ function matchesQuery(
     ...operation.problems.flatMap((problem) => [
       problem.status,
       ...problem.codes,
-      problem.description ?? "",
+      problem.detail ?? "",
     ]),
   ]
     .join(" ")
@@ -65,44 +96,239 @@ function matchesQuery(
   return haystack.includes(query);
 }
 
-function FieldsTable({ fields }: { fields: readonly ApiReferenceField[] }) {
+function authLabelKey(auth: ApiAuth) {
+  if (auth === "none") return "web.shell.apiReference.authNone";
+  if (auth === "optional") return "web.shell.apiReference.authOptional";
+  return "web.shell.apiReference.authBearer";
+}
+
+function FieldsTable({
+  fields,
+  label,
+}: {
+  fields: readonly ApiReferenceField[];
+  label: string;
+}) {
   const t = useTranslations();
   if (!fields.length) return null;
   return (
-    <Table variant="framed">
-      <TableHeader>
-        <TableRow>
-          <TableHead>{t("web.shell.apiReference.columnName")}</TableHead>
-          <TableHead>{t("web.shell.apiReference.columnType")}</TableHead>
-          <TableHead>{t("web.shell.apiReference.columnDescription")}</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
+    <>
+      <div className={styles.desktopTable}>
+        <Table variant="framed" aria-label={label}>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("web.shell.apiReference.columnName")}</TableHead>
+              <TableHead>{t("web.shell.apiReference.columnType")}</TableHead>
+              <TableHead>
+                {t("web.shell.apiReference.columnDescription")}
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {fields.map((field) => (
+              <TableRow key={field.name}>
+                <TableCell>
+                  <code className={styles.mono} dir="ltr">
+                    {field.name}
+                  </code>
+                  {field.required && (
+                    <>
+                      {" "}
+                      <span className={styles.required}>
+                        {t("web.shell.apiReference.required")}
+                      </span>
+                    </>
+                  )}
+                </TableCell>
+                <TableCell>
+                  <code className={styles.mono} dir="ltr">
+                    {renderTypeSummary(field.type, field.typeRefs)}
+                  </code>
+                </TableCell>
+                <TableCell lang="en" dir="ltr">
+                  {field.description
+                    ? renderInlineCode(field.description)
+                    : "—"}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <ul className={styles.phoneList}>
         {fields.map((field) => (
-          <TableRow key={field.name}>
-            <TableCell>
-              <code className={styles.mono} dir="ltr">
-                {field.name}
-              </code>
+          <li key={field.name} className={styles.phoneRow}>
+            <div className={styles.phoneMeta} dir="ltr">
+              <code className={styles.mono}>{field.name}</code>
+              <span>·</span>
+              <code>{renderTypeSummary(field.type, field.typeRefs)}</code>
               {field.required && (
                 <>
-                  {" "}
+                  <span>·</span>
                   <span className={styles.required}>
                     {t("web.shell.apiReference.required")}
                   </span>
                 </>
               )}
-            </TableCell>
-            <TableCell>
-              <code className={styles.mono} dir="ltr">
-                {field.type}
-              </code>
-            </TableCell>
-            <TableCell>{field.description ?? "—"}</TableCell>
-          </TableRow>
+            </div>
+            {field.description && (
+              <p className={styles.phoneDescription} lang="en" dir="ltr">
+                {renderInlineCode(field.description)}
+              </p>
+            )}
+          </li>
         ))}
-      </TableBody>
-    </Table>
+      </ul>
+    </>
+  );
+}
+
+function VariantsList({
+  variants,
+}: {
+  variants: readonly ApiReferenceVariant[];
+}) {
+  return (
+    <ul className={styles.variantList}>
+      {variants.map((variant) => (
+        <li key={variant.name} className={styles.variantCard}>
+          <div className={styles.payloadMeta}>
+            <h4 className={styles.variantName} lang="en" dir="ltr">
+              {renderTypeSummary(variant.name, variant.typeRefs)}
+            </h4>
+            {variant.type !== variant.name && (
+              <code className={styles.mono} dir="ltr">
+                {renderTypeSummary(variant.type, variant.typeRefs)}
+              </code>
+            )}
+          </div>
+          {variant.description && (
+            <p className={styles.description} lang="en" dir="ltr">
+              {renderInlineCode(variant.description)}
+            </p>
+          )}
+          <FieldsTable fields={variant.fields} label={variant.name} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function MediaBlock({
+  media,
+  label,
+}: {
+  media: ApiReferenceMedia;
+  label: string;
+}) {
+  return (
+    <div className={styles.subSection}>
+      <div className={styles.payloadMeta}>
+        <code className={styles.mono} dir="ltr">
+          {media.contentType}
+        </code>
+        <code className={styles.mono} dir="ltr">
+          {renderTypeSummary(media.schemaSummary, media.typeRefs)}
+        </code>
+      </div>
+      <FieldsTable fields={media.fields} label={label} />
+      {media.variants && <VariantsList variants={media.variants} />}
+    </div>
+  );
+}
+
+function ParametersBlock({
+  parameters,
+  label,
+}: {
+  parameters: readonly ApiReferenceParameter[];
+  label: string;
+}) {
+  const t = useTranslations();
+  return (
+    <>
+      <div className={styles.desktopTable}>
+        <Table variant="framed" aria-label={label}>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("web.shell.apiReference.columnName")}</TableHead>
+              <TableHead>
+                {t("web.shell.apiReference.columnLocation")}
+              </TableHead>
+              <TableHead>{t("web.shell.apiReference.columnType")}</TableHead>
+              <TableHead>
+                {t("web.shell.apiReference.columnDescription")}
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {parameters.map((parameter) => (
+              <TableRow key={`${parameter.location}:${parameter.name}`}>
+                <TableCell>
+                  <code className={styles.mono} dir="ltr">
+                    {parameter.name}
+                  </code>
+                  {parameter.required && (
+                    <>
+                      {" "}
+                      <span className={styles.required}>
+                        {t("web.shell.apiReference.required")}
+                      </span>
+                    </>
+                  )}
+                </TableCell>
+                <TableCell>
+                  <code className={styles.mono} dir="ltr">
+                    {parameter.location}
+                  </code>
+                </TableCell>
+                <TableCell>
+                  <code className={styles.mono} dir="ltr">
+                    {renderTypeSummary(parameter.type, parameter.typeRefs)}
+                  </code>
+                </TableCell>
+                <TableCell lang="en" dir="ltr">
+                  {parameter.description
+                    ? renderInlineCode(parameter.description)
+                    : "—"}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <ul className={styles.phoneList}>
+        {parameters.map((parameter) => (
+          <li
+            key={`${parameter.location}:${parameter.name}`}
+            className={styles.phoneRow}
+          >
+            <div className={styles.phoneMeta} dir="ltr">
+              <code className={styles.mono}>{parameter.name}</code>
+              <span>·</span>
+              <code>{parameter.location}</code>
+              <span>·</span>
+              <code>
+                {renderTypeSummary(parameter.type, parameter.typeRefs)}
+              </code>
+              {parameter.required && (
+                <>
+                  <span>·</span>
+                  <span className={styles.required}>
+                    {t("web.shell.apiReference.required")}
+                  </span>
+                </>
+              )}
+            </div>
+            {parameter.description && (
+              <p className={styles.phoneDescription} lang="en" dir="ltr">
+                {renderInlineCode(parameter.description)}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -131,12 +357,12 @@ function OperationCard({
                 {operation.path}
               </code>
               <span className={styles.auth}>
-                {operation.auth === "none"
-                  ? t("web.shell.apiReference.authNone")
-                  : t("web.shell.apiReference.authBearer")}
+                {t(authLabelKey(operation.auth))}
               </span>
             </span>
-            <span className={styles.summary}>{operation.summary}</span>
+            <span className={styles.summary} lang="en" dir="ltr">
+              {renderInlineCode(operation.summary)}
+            </span>
           </span>
         </DisclosureTrigger>
         <DisclosurePanel className={styles.operationPanel}>
@@ -150,82 +376,46 @@ function OperationCard({
           )}
           {operation.description &&
             operation.description !== operation.summary && (
-              <p className={styles.description}>{operation.description}</p>
+              <p className={styles.description} lang="en" dir="ltr">
+                {renderInlineCode(operation.description)}
+              </p>
             )}
           {operation.parameters.length > 0 && (
             <section className={styles.subSection}>
               <h3 className={styles.subHeading}>
                 {t("web.shell.apiReference.arguments")}
               </h3>
-              <Table variant="framed">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>
-                      {t("web.shell.apiReference.columnName")}
-                    </TableHead>
-                    <TableHead>
-                      {t("web.shell.apiReference.columnLocation")}
-                    </TableHead>
-                    <TableHead>
-                      {t("web.shell.apiReference.columnType")}
-                    </TableHead>
-                    <TableHead>
-                      {t("web.shell.apiReference.columnDescription")}
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {operation.parameters.map((parameter) => (
-                    <TableRow key={`${parameter.location}:${parameter.name}`}>
-                      <TableCell>
-                        <code className={styles.mono} dir="ltr">
-                          {parameter.name}
-                        </code>
-                        {parameter.required && (
-                          <>
-                            {" "}
-                            <span className={styles.required}>
-                              {t("web.shell.apiReference.required")}
-                            </span>
-                          </>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <code className={styles.mono} dir="ltr">
-                          {parameter.location}
-                        </code>
-                      </TableCell>
-                      <TableCell>
-                        <code className={styles.mono} dir="ltr">
-                          {parameter.type}
-                        </code>
-                      </TableCell>
-                      <TableCell>{parameter.description ?? "—"}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <ParametersBlock
+                parameters={operation.parameters}
+                label={`${operation.method} ${operation.path} ${t("web.shell.apiReference.arguments")}`}
+              />
             </section>
           )}
           {operation.requestBody && (
             <section className={styles.subSection}>
               <h3 className={styles.subHeading}>
                 {t("web.shell.apiReference.requestBody")}
-              </h3>
-              <div className={styles.payloadMeta}>
-                <code className={styles.mono} dir="ltr">
-                  {operation.requestBody.contentType}
-                </code>
-                <code className={styles.mono} dir="ltr">
-                  {operation.requestBody.schemaSummary}
-                </code>
                 {operation.requestBody.required && (
-                  <span className={styles.required}>
-                    {t("web.shell.apiReference.required")}
-                  </span>
+                  <>
+                    {" "}
+                    <span className={styles.required}>
+                      {t("web.shell.apiReference.required")}
+                    </span>
+                  </>
                 )}
-              </div>
-              <FieldsTable fields={operation.requestBody.fields} />
+              </h3>
+              {operation.requestBody.description && (
+                <p className={styles.description} lang="en" dir="ltr">
+                  {renderInlineCode(operation.requestBody.description)}
+                </p>
+              )}
+              {operation.requestBody.media.map((media) => (
+                <MediaBlock
+                  key={media.contentType}
+                  media={media}
+                  label={`${operation.method} ${operation.path} ${t("web.shell.apiReference.requestBody")} ${media.contentType}`}
+                />
+              ))}
             </section>
           )}
           {operation.answers.length > 0 && (
@@ -239,19 +429,19 @@ function OperationCard({
                     <code className={styles.mono} dir="ltr">
                       {answer.status}
                     </code>
-                    {answer.contentType && (
-                      <code className={styles.mono} dir="ltr">
-                        {answer.contentType}
-                      </code>
+                    {answer.description && (
+                      <span lang="en" dir="ltr">
+                        {renderInlineCode(answer.description)}
+                      </span>
                     )}
-                    {answer.schemaSummary && (
-                      <code className={styles.mono} dir="ltr">
-                        {answer.schemaSummary}
-                      </code>
-                    )}
-                    {answer.description && <span>{answer.description}</span>}
                   </div>
-                  <FieldsTable fields={answer.fields} />
+                  {answer.media.map((media) => (
+                    <MediaBlock
+                      key={media.contentType}
+                      media={media}
+                      label={`${operation.method} ${operation.path} ${answer.status} ${media.contentType}`}
+                    />
+                  ))}
                 </div>
               ))}
             </section>
@@ -267,23 +457,30 @@ function OperationCard({
                     <code className={styles.problemStatus} dir="ltr">
                       {problem.status}
                     </code>
-                    {problem.codes.length > 0 ? (
-                      <div className={styles.problemCodes}>
-                        {problem.codes.map((code) => (
-                          <code
-                            key={code}
-                            className={styles.problemCode}
-                            dir="ltr"
-                          >
-                            {code}
-                          </code>
-                        ))}
-                      </div>
-                    ) : (
-                      <span className={styles.problemText}>
-                        {problem.description ?? problem.status}
-                      </span>
-                    )}
+                    <div className={styles.problemBody}>
+                      {problem.codes.length > 0 && (
+                        <div className={styles.problemCodes}>
+                          {problem.codes.map((code) => (
+                            <code
+                              key={code}
+                              className={styles.problemCode}
+                              dir="ltr"
+                            >
+                              {code}
+                            </code>
+                          ))}
+                        </div>
+                      )}
+                      {problem.detail && (
+                        <span
+                          className={styles.problemText}
+                          lang="en"
+                          dir="ltr"
+                        >
+                          {renderInlineCode(problem.detail)}
+                        </span>
+                      )}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -295,12 +492,37 @@ function OperationCard({
   );
 }
 
+function TypeCard({ type }: { type: ApiReferenceType }) {
+  return (
+    <article id={type.id} className={styles.typeCard}>
+      <div className={styles.typeHeader}>
+        <h3 className={styles.typeName} lang="en" dir="ltr">
+          {type.name}
+        </h3>
+        {type.type !== type.name && (
+          <code className={styles.mono} dir="ltr">
+            {type.type}
+          </code>
+        )}
+      </div>
+      {type.description && (
+        <p className={styles.description} lang="en" dir="ltr">
+          {renderInlineCode(type.description)}
+        </p>
+      )}
+      <FieldsTable fields={type.fields} label={type.name} />
+      {type.variants && <VariantsList variants={type.variants} />}
+    </article>
+  );
+}
+
 export function ApiReferenceView(props: ApiReferenceViewProps) {
   const t = useTranslations();
   const [query, setQuery] = useState("");
   const [copyFailed, setCopyFailed] = useState(false);
   const baseRef = useRef<HTMLElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const phoneSearchRef = useRef<HTMLInputElement>(null);
 
   const normalizedQuery = query.trim().toLowerCase();
   const groups: readonly ApiReferenceGroup[] = useMemo(() => {
@@ -315,6 +537,16 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
       }))
       .filter((group) => group.operations.length > 0);
   }, [normalizedQuery, props]);
+
+  const focusSearch = () => {
+    const desktop = searchRef.current;
+    const phone = phoneSearchRef.current;
+    if (desktop && desktop.getClientRects().length > 0) {
+      desktop.focus();
+      return;
+    }
+    phone?.focus();
+  };
 
   if (props.state === "error") {
     const errorProps =
@@ -339,6 +571,7 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
           0,
         )
       : 0;
+  const types = props.state === "ready" ? props.document.types : [];
   const firstOperationId = groups[0]?.operations[0]?.id;
 
   return (
@@ -415,14 +648,16 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                 value={query}
                 onValueChange={setQuery}
               />
-              {groups.length > 0 && (
+              {(groups.length > 0 || types.length > 0) && (
                 <nav
                   className={styles.nav}
                   aria-label={t("web.shell.apiReference.routesLabel")}
                 >
                   {groups.map((group) => (
                     <div key={group.id} className={styles.navGroup}>
-                      <h2 className={styles.navHeading}>{group.label}</h2>
+                      <h2 className={styles.navHeading} lang="en" dir="ltr">
+                        {group.label}
+                      </h2>
                       <ul className={styles.navList}>
                         {group.operations.map((operation) => (
                           <li key={operation.id}>
@@ -443,6 +678,32 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                       </ul>
                     </div>
                   ))}
+                  {types.length > 0 && (
+                    <div className={styles.navGroup}>
+                      <h2 className={styles.navHeading}>
+                        {t("web.shell.apiReference.types")}
+                      </h2>
+                      <ul className={styles.navList}>
+                        {types.map((type) => (
+                          <li key={type.id}>
+                            <a
+                              className={styles.navLink}
+                              href={`#${type.id}`}
+                              title={type.name}
+                            >
+                              <span
+                                className={styles.navPath}
+                                lang="en"
+                                dir="ltr"
+                              >
+                                {type.name}
+                              </span>
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </nav>
               )}
             </>
@@ -465,6 +726,7 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
               {totalRoutes > 0 && (
                 <div className={styles.phoneSearch}>
                   <SearchField
+                    inputRef={phoneSearchRef}
                     label={t("web.shell.apiReference.searchLabel")}
                     placeholder={t("web.shell.apiReference.searchPlaceholder")}
                     clearLabel={t("web.shell.apiReference.clearSearch")}
@@ -475,7 +737,7 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
               )}
 
               {props.document.description && (
-                <div className={styles.intro}>
+                <div className={styles.intro} lang="en" dir="ltr">
                   {props.document.description
                     .split(/\n{2,}/u)
                     .map((paragraph, index) => (
@@ -500,7 +762,7 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                       variant="secondary"
                       onClick={() => {
                         setQuery("");
-                        searchRef.current?.focus();
+                        focusSearch();
                       }}
                     >
                       {t("web.shell.apiReference.clearSearch")}
@@ -514,7 +776,12 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                     className={styles.groupSection}
                     aria-labelledby={group.id}
                   >
-                    <h2 id={group.id} className={styles.groupHeading}>
+                    <h2
+                      id={group.id}
+                      className={styles.groupHeading}
+                      lang="en"
+                      dir="ltr"
+                    >
                       {group.label}
                     </h2>
                     <ul className={styles.operationList}>
@@ -531,6 +798,21 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                     </ul>
                   </section>
                 ))
+              )}
+
+              {types.length > 0 && (
+                <section
+                  id="types"
+                  className={styles.groupSection}
+                  aria-labelledby="types-heading"
+                >
+                  <h2 id="types-heading" className={styles.groupHeading}>
+                    {t("web.shell.apiReference.types")}
+                  </h2>
+                  {types.map((type) => (
+                    <TypeCard key={type.id} type={type} />
+                  ))}
+                </section>
               )}
             </>
           )}

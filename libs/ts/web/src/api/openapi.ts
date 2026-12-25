@@ -17,6 +17,7 @@ export const openApiDocumentSchema = z.looseObject({
       }),
     )
     .optional(),
+  security: z.array(z.record(z.string(), z.unknown())).optional(),
   paths: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
   components: z
     .looseObject({

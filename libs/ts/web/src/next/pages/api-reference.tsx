@@ -1,32 +1,24 @@
 import { host } from "@host";
 import { getTranslations } from "next-intl/server";
+import { Suspense } from "react";
 
 import { getOpenApi } from "../../api/openapi";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
+import { projectOpenApiDocument } from "../../shell/api-reference/api-reference-projection";
 import { ApiReferenceView } from "../../shell/api-reference/api-reference-view";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
-import { projectOpenApiDocument } from "./api-reference-projection";
 import { noticeWayBack } from "./notice-namespace";
 
-export default async function ApiReferencePage() {
-  const [address, released] = await Promise.all([
-    requestAddress(),
-    readReleasedSurfaces(),
-  ]);
-  const full = new URL(address, host.bases.web);
-  if (!isReleased("api_reference", released)) {
-    return (
-      <LinkNoticeView
-        address={full.href}
-        frame="standalone"
-        back={noticeWayBack()}
-      />
-    );
-  }
-
+async function ApiReferenceContent({
+  fullHref,
+  backHref,
+}: {
+  fullHref: string;
+  backHref: string;
+}) {
   let document;
   try {
     document = projectOpenApiDocument(await call(getOpenApi, {}));
@@ -37,7 +29,7 @@ export default async function ApiReferencePage() {
     ) {
       return (
         <LinkNoticeView
-          address={full.href}
+          address={fullHref}
           frame="standalone"
           back={noticeWayBack()}
         />
@@ -52,9 +44,9 @@ export default async function ApiReferencePage() {
       <ApiReferenceView
         state="error"
         apiBase={host.bases.api}
-        backHref={noticeWayBack().href}
+        backHref={backHref}
         detail={detail}
-        retryHref={full.href}
+        retryHref={fullHref}
       />
     );
   }
@@ -64,7 +56,39 @@ export default async function ApiReferencePage() {
       state="ready"
       document={document}
       apiBase={host.bases.api}
-      backHref={noticeWayBack().href}
+      backHref={backHref}
     />
+  );
+}
+
+export default async function ApiReferencePage() {
+  const [address, released] = await Promise.all([
+    requestAddress(),
+    readReleasedSurfaces(),
+  ]);
+  const full = new URL(address, host.bases.web);
+  const backHref = noticeWayBack().href;
+  if (!isReleased("api_reference", released)) {
+    return (
+      <LinkNoticeView
+        address={full.href}
+        frame="standalone"
+        back={noticeWayBack()}
+      />
+    );
+  }
+
+  return (
+    <Suspense
+      fallback={
+        <ApiReferenceView
+          state="loading"
+          apiBase={host.bases.api}
+          backHref={backHref}
+        />
+      }
+    >
+      <ApiReferenceContent fullHref={full.href} backHref={backHref} />
+    </Suspense>
   );
 }
