@@ -18,7 +18,7 @@ use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
 use crate::pagination::{api_page, page_options};
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
-use crate::tasks::{AgentPersonResponse, ApiAgentFileRole, ApiFileVersionState, TaskSpaceResponse};
+use crate::tasks::{ApiAgentFileRole, ApiFileVersionState, TaskSpaceResponse};
 use crate::times::api_time;
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -90,9 +90,6 @@ pub(crate) struct SpaceFileResponse {
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    agent_sponsor: Option<AgentPersonResponse>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     size: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     scanned: Option<bool>,
@@ -121,7 +118,6 @@ impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
             agent_id: file.file.agent_id,
             agent_name: file.file.agent_name,
             agent_vendor: file.file.agent_vendor.map(|mark| *mark),
-            agent_sponsor: file.file.agent_sponsor.map(|person| (*person).into()),
             size: file.file.size,
             scanned: file.file.scanned,
             link: file.file.link.map(TryInto::try_into).transpose()?,

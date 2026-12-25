@@ -10,13 +10,12 @@ use crate::constants::{CLI_USAGE, DESTINATION, KNOWLEDGE_GROUP};
 use crate::credentials::{Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
-use crate::output::{self, Field, Fields, Outcome, Table};
+use crate::output::{self, Field, Fields, Outcome};
 use crate::writes::WriteKey;
 
 use super::records::{self, RecordKind};
 use super::{
-    Listing, content, display_field, display_value, knowledge_proposals, knowledge_rules,
-    list_page, next_page, read_page,
+    Listing, content, display_field, display_value, knowledge_proposals, knowledge_rules, list_page,
 };
 
 pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
@@ -304,55 +303,36 @@ async fn history(
 ) -> Result<Outcome> {
     let (space, entry, _) =
         entry_named(store, supplied.as_deref(), &entry, KNOWLEDGE_GROUP).await?;
-    let listing = Listing::builder()
-        .path(space.knowledge_path(&entry, Some("history"))?)
-        .command(format!(
-            "knowledge history {} --space {}",
-            output::shell_word(&entry),
-            space.argument()
-        ))
-        .columns(vec![
-            "Version",
-            "Kind",
-            "Written by",
-            "Approved by",
-            "At",
-            "Request",
-        ])
-        .fields(vec![
-            "version",
-            "kind",
-            "written_by",
-            "approved_by",
-            "at",
-            "request_key",
-        ])
-        .build();
-    let body = read_page(&space.session, &page, &listing).await?;
-    let items = body["items"]
-        .as_array()
-        .ok_or_else(invalid_response)?
-        .clone();
-    let rows: Vec<_> = items
-        .iter()
-        .map(|item| {
-            listing
-                .fields
-                .iter()
-                .map(|field| version_field(item, field))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let mut outcome = Outcome::list(
-        items,
-        Table::builder().columns(listing.columns).rows(rows).build(),
-    );
-    outcome.delivery = output::extract_delivery(&body);
-    outcome.next = body["next_cursor"]
-        .as_str()
-        .filter(|cursor| !cursor.is_empty())
-        .map(|cursor| next_page(&listing.command, cursor));
-    Ok(outcome)
+    list_page(
+        &space.session,
+        page,
+        Listing::builder()
+            .path(space.knowledge_path(&entry, Some("history"))?)
+            .command(format!(
+                "knowledge history {} --space {}",
+                output::shell_word(&entry),
+                space.argument()
+            ))
+            .columns(vec![
+                "Version",
+                "Kind",
+                "Written by",
+                "Approved by",
+                "At",
+                "Request",
+            ])
+            .fields(vec![
+                "version",
+                "kind",
+                "written_by",
+                "approved_by",
+                "at",
+                "request_key",
+            ])
+            .display_field(version_field as fn(&Value, &str) -> String)
+            .build(),
+    )
+    .await
 }
 
 async fn list(

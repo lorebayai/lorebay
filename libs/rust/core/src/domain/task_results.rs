@@ -13,7 +13,7 @@ use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
-use super::task_marks::{add_agent_details, result_slots};
+use super::task_marks::{add_agent_marks, result_slots};
 use super::task_result_sections::{
     ConfidenceLevel, PreparedResultSections, ResultConfidence, insert_decisions, insert_open_notes,
     load_decisions_for_results, load_deliverables_for_results, load_open_notes_for_results,
@@ -52,9 +52,6 @@ pub struct TaskResultVersion {
     #[builder(default = None)]
     #[serde(skip)]
     pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
-    #[builder(default = None)]
-    #[serde(skip)]
-    pub agent_sponsor: Option<Box<super::agent_names::AgentPerson>>,
     pub created_at: i64,
 }
 
@@ -74,7 +71,7 @@ pub async fn read_task_results(
                 let task = task_in_space(handle, caller, space, key).await?;
                 let mut page = result_page(handle, (state, caller), &task, options).await?;
                 let slots = page.items.iter_mut().flat_map(result_slots).collect();
-                add_agent_details(state, handle.transaction(), &caller.tenant_id, slots).await?;
+                add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
                 Ok(page)
             },
         )
@@ -580,7 +577,6 @@ pub(super) fn result_version(
         agent_id: row.agent_id.to_string(),
         agent_name: agent_name(context.agents, row.agent_id)?,
         agent_vendor: None,
-        agent_sponsor: None,
         created_at: wire_time(row.created_at),
     })
 }

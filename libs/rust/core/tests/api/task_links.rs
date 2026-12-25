@@ -56,9 +56,6 @@ async fn assert_claim_names_sub_tasks(fixture: &Fixture) {
             ("Check the quotes", TaskState::Planned, false),
         ]
     );
-    assert!(task.agent_sponsor.is_some());
-    assert_eq!(task.subtasks[0].agent_sponsor, task.agent_sponsor);
-    assert_eq!(task.subtasks[1].agent_sponsor, None);
 }
 
 #[tokio::test]

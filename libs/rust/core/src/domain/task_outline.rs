@@ -9,7 +9,7 @@ use super::agent_names::agent_names_for_caller;
 use super::key::{KeyKind, format_key};
 use super::live::can_read_live_task;
 use super::stored::wire_time;
-use super::task_marks::{add_agent_details, outline_slots};
+use super::task_marks::{add_agent_marks, outline_slots};
 use super::tasks::{named_checkpoint, task_in_space};
 use super::{Checkpoint, PageArgument, PersonRequest, TaskError, TaskSummary, encode_task_id};
 use crate::entity::space_task;
@@ -315,7 +315,7 @@ impl OutlineRead<'_> {
         let mut objects = self.objects(keys, records).await?;
         let slots = outline_slots(header.as_mut(), &mut objects);
         let tx = self.handle.transaction();
-        add_agent_details(self.state, tx, &self.caller.tenant_id, slots).await?;
+        add_agent_marks(self.state, tx, &self.caller.tenant_id, slots).await?;
         Ok(TaskOutline {
             header,
             header_fields: delta.map(changes::Changes::header_fields),

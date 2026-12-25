@@ -1904,3 +1904,55 @@ async fn task_show_results_names_another_persons_agent_for_cli_reader() {
         "{other_head}"
     );
 }
+
+#[tokio::test]
+async fn task_show_results_keeps_relayed_verdict_words_bare_for_cli_reader() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                &space,
+                "--role",
+                "owner",
+            ])
+            .await,
+    );
+    let harbor = server.agent("Harbor").await;
+    let task = create_task(&server, &space, &harbor, "Relayed result").await;
+    finish_attempts(&server, &space, &task, &[&harbor]).await;
+    server
+        .json(
+            Method::POST,
+            &format!("{}/tasks/T-1/return", space_path(&space)),
+            json!({"version":1,"reason":"Add evidence.","quote":"Return it for evidence."}),
+            harbor["access_token"].as_str(),
+        )
+        .await;
+    let sponsor = &server.username;
+    let other = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "task",
+                "show",
+                "T-1",
+                "--space",
+                &space,
+                "--results",
+                "--json",
+            ],
+        )
+        .await;
+    assert_success(&other);
+    let verdict = &list_items(&other)[0]["verdicts"][0];
+    assert_eq!(
+        verdict["relay"]["agent"]["name"],
+        format!("{sponsor}'s Harbor")
+    );
+    assert_eq!(verdict["channel"], "relayed by Harbor (Harbor)");
+}

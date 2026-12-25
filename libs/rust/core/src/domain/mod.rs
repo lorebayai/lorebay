@@ -438,7 +438,7 @@ pub(crate) mod agent_space_access;
 mod agent_waiting;
 mod agent_waiting_list;
 
-pub use agent_names::{AgentPerson, qualified_agent_name};
+pub use agent_names::qualified_agent_name;
 mod agent_names;
 
 /// Validates the optional opaque session key before a transport selects or drops it.

@@ -2021,7 +2021,7 @@ async fn ok_pending(
             key: handoff.key,
             short_link: handoff.short_link,
             space: handoff.space,
-            agent: pending.agent.name,
+            agent: handoff.agent,
         }));
     }
     Box::pin(commit_ok_pending(state, caller, pending, (input, key)))

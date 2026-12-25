@@ -520,30 +520,6 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         Ok(rows)
     }
 
-    pub async fn agents_by_ids(&self, tenant: Uuid, agents: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        if agents.is_empty() {
-            return Ok(Vec::new());
-        }
-        let unique: Vec<_> = agents
-            .iter()
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let mut rows = Vec::new();
-        for chunk in unique.chunks(super::RESULT_BATCH) {
-            rows.extend(
-                Entity::find()
-                    .filter(Column::TenantId.eq(tenant))
-                    .filter(Column::AgentId.is_in(chunk.iter().copied()))
-                    .order_by_asc(Column::SpaceId)
-                    .all(self.connection)
-                    .await?,
-            );
-        }
-        Ok(rows)
-    }
-
     pub async fn current_agents_in_spaces(
         &self,
         spaces: &[Uuid],

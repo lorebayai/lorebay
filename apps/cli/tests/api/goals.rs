@@ -6,7 +6,7 @@ use std::process::Output;
 use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use crate::helpers::{
     SECOND_USERNAME, Server, assert_json_error, assert_success, body, create, knowledge_context,
-    list_items, space_path, task_context,
+    list_items, space_path, task_context, team,
 };
 
 #[tokio::test]
@@ -919,4 +919,132 @@ async fn assert_cli_doing_now(server: &Server, space: &str) {
         .await;
     assert_success(&shown_json);
     assert_eq!(body(&shown_json)["doing_now"], web_goal["doing_now"]);
+}
+
+#[tokio::test]
+async fn goal_list_pursuer_accepts_reader_form_and_refuses_ambiguous_name() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    let member = ["member", "add", SECOND_USERNAME, "--space", &space];
+    assert_success(
+        &server
+            .run(&[&member[..], &["--role", "contributor"]].concat())
+            .await,
+    );
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    assert_success(&set(&server, &space, &["--check", "Done"]).await);
+    let mine = server.agent("Harbor").await;
+    let theirs = server.agent_as("Harbor", SECOND_USERNAME).await;
+    let mine_id = find_agent_id(&server, "Harbor").await;
+    for (goal, agent) in [("G-1", &mine), ("G-2", &theirs)] {
+        let path = format!("{}/goals/{goal}/pursue", space_path(&space));
+        server
+            .json(
+                Method::POST,
+                &path,
+                json!(null),
+                agent["access_token"].as_str(),
+            )
+            .await;
+    }
+    assert_pursuer_filters(&server, &space, &mine_id).await;
+}
+
+async fn assert_pursuer_filters(server: &Server, space: &str, mine_id: &str) {
+    let sponsor = &server.username;
+    for flag in [format!("{sponsor}'s Harbor"), mine_id.to_owned()] {
+        let out = server
+            .run_as(
+                SECOND_USERNAME,
+                &[
+                    "goal",
+                    "list",
+                    "--space",
+                    space,
+                    "--pursuer",
+                    &flag,
+                    "--json",
+                ],
+            )
+            .await;
+        assert_success(&out);
+        let items = list_items(&out);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["key"], "G-1");
+    }
+    let ambiguous = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "goal",
+                "list",
+                "--space",
+                space,
+                "--pursuer",
+                "Harbor",
+                "--json",
+            ],
+        )
+        .await;
+    assert_eq!(ambiguous.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&ambiguous.stderr);
+    assert!(
+        stderr.contains(&format!("{sponsor}'s Harbor ({mine_id})")),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Harbor ("), "{stderr}");
+}
+
+#[tokio::test]
+async fn goal_show_qualifies_another_persons_verifier_agent() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                &space,
+                "--role",
+                "contributor",
+            ])
+            .await,
+    );
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let harbor = server.agent("Harbor").await;
+    server
+        .json(
+            Method::POST,
+            &format!("{}/goals/G-1/join", space_path(&space)),
+            json!(null),
+            harbor["access_token"].as_str(),
+        )
+        .await;
+    let sponsor = &server.username;
+    let owner = server
+        .run(&["goal", "show", "G-1", "--space", &space])
+        .await;
+    assert_success(&owner);
+    let owner_text = String::from_utf8_lossy(&owner.stdout);
+    assert!(
+        owner_text.contains("Harbor (Harbor) · verifying G-1 since "),
+        "{owner_text}"
+    );
+    assert!(
+        !owner_text.contains(&format!("{sponsor}'s Harbor")),
+        "{owner_text}"
+    );
+    let other = server
+        .run_as(SECOND_USERNAME, &["goal", "show", "G-1", "--space", &space])
+        .await;
+    assert_success(&other);
+    let other_text = String::from_utf8_lossy(&other.stdout);
+    assert!(
+        other_text.contains(&format!(
+            "{sponsor}'s Harbor (Harbor) · verifying G-1 since "
+        )),
+        "{other_text}"
+    );
 }

@@ -18,7 +18,7 @@ use super::people::people_names;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
 use super::task_endings::clean_task_text;
-use super::task_marks::{add_agent_details, verified_slots};
+use super::task_marks::{add_agent_marks, verified_slots};
 use super::task_result_sections::{RESULT_SECTION_MAX_CHARACTERS, ResultSection};
 use super::tasks::{TaskError, TaskTarget, readable_task};
 use super::{AgentFileTextError, KnowledgeProposalVendor, TaskNote, TaskTextError, reject_nul};
@@ -72,9 +72,6 @@ pub struct VerifiedActor {
     #[builder(default = None)]
     #[serde(skip)]
     pub vendor: Option<Box<KnowledgeProposalVendor>>,
-    #[builder(default = None)]
-    #[serde(skip)]
-    pub sponsor: Option<Box<super::agent_names::AgentPerson>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -193,7 +190,7 @@ pub async fn verify_task(
     let mut result = record_verified_outcome(write, caller, &task, item_key, validated).await?;
     let slots = verified_slots([&mut result.item]).collect();
     let (state, tx) = (write.state(), write.transaction());
-    add_agent_details(state, tx, &caller.tenant_id, slots).await?;
+    add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
     Ok(result)
 }
 
@@ -243,7 +240,7 @@ pub async fn read_verified_item(
                     .cloned()
                     .ok_or(TaskError::VerifiedItemNotFound)?;
                 let slots = verified_slots([&mut item]).collect();
-                add_agent_details(state, tx, &caller.tenant_id, slots).await?;
+                add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
                 Ok(VerifyTaskResult::builder()
                     .task_id(Secret::from(encode_task_id(task.random_id)))
                     .key(format_key(KeyKind::Task, task.number))

@@ -8,6 +8,9 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_names::{
+    agent_name, agent_names_for, agent_names_for_caller, matches_agent_query,
+};
 use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
@@ -112,6 +115,7 @@ pub struct PendingAgentJoin {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PendingJoinHandoff {
+    pub agent: String,
     pub key: String,
     pub space: String,
     pub waiting_on: String,
@@ -1329,7 +1333,10 @@ pub async fn read_pending_join_handoff(
                     &state.settings().web_base,
                     &namespace.slug,
                 );
+                let names = agent_names_for_caller(transaction, &[space_id], caller).await?;
+                let agent = agent_name(&names, require_stored_id(&pending.agent.id)?)?;
                 Ok(PendingJoinHandoff {
+                    agent,
                     short_link: request_short_link(state.settings(), &row.link_token),
                     key: format_key(KeyKind::Request, number),
                     space: space.name,
@@ -1427,14 +1434,22 @@ async fn find_waiting_join(
 
     let id = stored_id(agent);
     let name = agent.to_lowercase();
+    let reader_names = if id.is_none() {
+        let spaces: Vec<_> = scope.spaces.keys().copied().collect();
+        agent_names_for(transaction, &caller.tenant_id, &spaces, caller.person_id()).await?
+    } else {
+        HashMap::new()
+    };
     let mut refusal = AgentMembershipError::NotFound;
     let mut matches = Vec::new();
     for member in members.iter().filter(|row| match id {
         Some(id) => row.agent_id == Some(id),
-        None => row
-            .agent_name
-            .as_ref()
-            .is_some_and(|value| value.to_lowercase() == name),
+        None => row.agent_name.as_ref().is_some_and(|value| {
+            let reader_name = row
+                .agent_id
+                .and_then(|aid| reader_names.get(&aid).map(String::as_str));
+            matches_agent_query(value, reader_name, &name)
+        }),
     }) {
         let rows = approvals_by_member
             .get(&member.id)

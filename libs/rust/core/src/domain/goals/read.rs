@@ -16,7 +16,7 @@ use super::pursuit::{current_pursuers, latest_pursuit};
 use super::verifying::verifiers;
 use super::words::{self, enum_value};
 use super::*;
-use crate::domain::agent_names::agent_names;
+use crate::domain::agent_names::{agent_names, agent_names_for, matches_agent_query};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::request_decide::live_database_now;
@@ -582,7 +582,7 @@ async fn people_filter(
     (query, own): (&GoalQuery, bool),
 ) -> Result<PeopleFilter, GoalError> {
     let owner = owner_filter(tx, caller, query.owner.as_deref()).await?;
-    let pursuers = pursuer_filter(tx, spaces, query.pursuer.as_deref()).await?;
+    let pursuers = pursuer_filter(tx, caller, spaces, query.pursuer.as_deref()).await?;
     if !own {
         return Ok(PeopleFilter {
             owner,
@@ -606,9 +606,10 @@ async fn people_filter(
     })
 }
 
-/// The agents a `pursuer` query names: an agent's ID, or a name agents hold in the listed spaces.
+/// The agents a `pursuer` query names: an ID, a bare name, or the reader's form.
 async fn pursuer_filter(
     tx: &DatabaseTransaction,
+    caller: &Caller,
     spaces: &[Uuid],
     pursuer: Option<&str>,
 ) -> Result<Option<Vec<Uuid>>, GoalError> {
@@ -618,14 +619,30 @@ async fn pursuer_filter(
     if let Ok(id) = Uuid::parse_str(pursuer) {
         return Ok(Some(vec![id]));
     }
-    let agents = agent_names(tx, spaces).await?;
-    Ok(Some(
-        agents
+    let query = pursuer.to_lowercase();
+    let bare = agent_names(tx, spaces).await?;
+    let shown = agent_names_for(tx, &caller.tenant_id, spaces, caller.person_id()).await?;
+    let mut matches: Vec<(Uuid, String)> = bare
+        .into_iter()
+        .filter_map(|(id, name)| {
+            let reader_name = shown.get(&id)?;
+            matches_agent_query(&name, Some(reader_name.as_str()), &query)
+                .then(|| (id, reader_name.clone()))
+        })
+        .collect();
+    if matches.len() > 1 {
+        matches.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let list = matches
             .into_iter()
-            .filter(|(_, name)| name == pursuer)
-            .map(|(id, _)| id)
-            .collect(),
-    ))
+            .map(|(id, name)| format!("{name} ({id})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(GoalError::Validation {
+            field: "pursuer".into(),
+            detail: format!("Several agents match {pursuer}: {list}. Use the agent's ID."),
+        });
+    }
+    Ok(Some(matches.into_iter().map(|(id, _)| id).collect()))
 }
 
 async fn owner_filter(

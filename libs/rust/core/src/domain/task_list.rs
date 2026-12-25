@@ -2,7 +2,7 @@ use super::request_decide::live_database_now;
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{TaskTimers, task_episodes};
 use super::task_links::blocked_flags;
-use super::task_marks::{add_agent_details, summary_slots};
+use super::task_marks::{add_agent_marks, summary_slots};
 use std::collections::HashMap;
 
 use lorebay_types::{CursorBinding, SortKey};
@@ -237,7 +237,7 @@ pub(super) async fn summaries(
         })
         .collect::<Result<Vec<_>, TaskError>>()?;
     let slots = summary_slots(&mut tasks);
-    add_agent_details(state, handle.transaction(), &caller.tenant_id, slots).await?;
+    add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
     Ok(tasks)
 }
 
