@@ -1,4 +1,4 @@
-use chrono::TimeDelta;
+use chrono::{DateTime, Local, TimeDelta};
 use reqwest::Method;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -157,6 +157,21 @@ pub(crate) fn display_value(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(text) => text.clone(),
+        value => value.to_string(),
+    }
+}
+
+pub(crate) fn display_time(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(raw) => DateTime::parse_from_rfc3339(raw).map_or_else(
+            |_| raw.clone(),
+            |time| {
+                time.with_timezone(&Local)
+                    .format("%b %-d, %-I:%M %p")
+                    .to_string()
+            },
+        ),
         value => value.to_string(),
     }
 }

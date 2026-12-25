@@ -14,8 +14,8 @@ use crate::output::{self, Field, Fields, Outcome, Render, Table};
 use super::pages::Paging;
 use super::records::{self, RecordKind};
 use super::{
-    Listing, content, display_field, display_value, list_page, list_page_with_total, next_page,
-    page_outcome, read_page, shown_of_total,
+    Listing, content, display_field, display_time, display_value, list_page, list_page_with_total,
+    next_page, page_outcome, read_page, shown_of_total,
 };
 
 pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
@@ -132,7 +132,7 @@ fn checkpoint_output(body: Value) -> Outcome {
         let text = multiline_indent(text.trim_end_matches('\n'));
         fields.push(Field::Multiline("Body", text));
     }
-    fields.push(Field::SingleLine("Saved at", display_value(&saved["at"])));
+    fields.push(Field::SingleLine("Saved at", display_time(&saved["at"])));
     fields.push(Field::SingleLine("ID", display_value(&saved["id"])));
     Outcome::new(body, Fields::builder().values(fields).build())
 }
@@ -479,7 +479,7 @@ fn task_field(item: &Value, field: &str) -> String {
         if claim.is_null() {
             String::new()
         } else {
-            display_value(&claim["lapses_at"])
+            display_time(&claim["lapses_at"])
         }
     } else if field == "state"
         && item["state"] == "canceled"
@@ -502,6 +502,8 @@ fn task_field(item: &Value, field: &str) -> String {
             .as_str()
             .map(str::to_owned)
             .unwrap_or_else(|| display_field(item, field))
+    } else if field.ends_with("_at") {
+        display_time(&item[field])
     } else {
         display_field(item, field)
     }
@@ -576,7 +578,7 @@ fn version_fields(version: &Value) -> (String, Fields) {
         display_field(version, "version"),
         display_field(version, "review_words"),
         display_field(version, "agent_name"),
-        display_field(version, "created_at")
+        display_time(&version["created_at"])
     );
     let mut fields = Vec::new();
     push_result_sections(
@@ -617,6 +619,7 @@ fn outline_field(item: &Value, field: &str) -> String {
         "agent" => display_value(&item["agent"]["name"]),
         "steps" if item["steps"].is_null() => String::new(),
         "steps" => format!("{} of {}", item["steps"]["done"], item["steps"]["of"]),
+        "at" => display_time(&item["at"]),
         _ => display_field(item, field),
     }
 }
@@ -883,7 +886,7 @@ fn verdict_lines(verdicts: &Value) -> Option<Field> {
                 "{} ({}, {})",
                 display_field(verdict, "words"),
                 display_field(verdict, "channel"),
-                display_field(verdict, "at")
+                display_time(&verdict["at"])
             )
         })
         .collect::<Vec<_>>()
@@ -1049,8 +1052,8 @@ fn task_files(files: &Value) -> String {
                 size,
                 display_value(&file["summary"]),
                 display_value(&file["agent_name"]),
-                display_field(file, "created_at"),
-                display_field(file, "completed_at"),
+                display_time(&file["created_at"]),
+                display_time(&file["completed_at"]),
             ]
         })
         .collect();

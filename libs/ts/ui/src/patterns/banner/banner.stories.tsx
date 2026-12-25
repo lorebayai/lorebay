@@ -173,7 +173,7 @@ export const PageEdge: Story = {
           <span aria-current="page">Home</span>
         </nav>
         <header className={styles.pageHeader}>
-          <h1>Good morning, Elena</h1>
+          <h1>Hello, Elena</h1>
           <p>Saturday, November 21</p>
         </header>
       </Card>

@@ -422,6 +422,7 @@ function KnowledgeReview({
                     <HarnessLogo
                       className={css.harness}
                       harness={proposal.harness}
+                      namedBy={proposal.agent}
                       presentation="nested"
                     />{" "}
                   </>

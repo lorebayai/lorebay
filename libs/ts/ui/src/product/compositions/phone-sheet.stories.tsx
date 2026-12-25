@@ -56,8 +56,11 @@ const meta = {
           <ActorMark
             actor={{ kind: "agent", name: task.agent ?? asker.name }}
           />{" "}
-          <HarnessLogo harness={task.agent && agent(task.agent)?.harness} /> for{" "}
-          {task.agent && agent(task.agent)?.sponsor} · {state}
+          <HarnessLogo
+            harness={task.agent && agent(task.agent)?.harness}
+            namedBy={task.agent ?? asker.name}
+          />{" "}
+          for {task.agent && agent(task.agent)?.sponsor} · {state}
         </>
       ),
       questionContext: `${asker.name} · ${ops.name} · ${refund.fig} · ${refund.age}`,

@@ -40,7 +40,7 @@ export function RegistryVendorBar({
             }}
           >
             <span className={css.vendorLabel}>
-              <HarnessLogo harness={id} presentation="nested" />
+              <HarnessLogo harness={id} namedBy={name} presentation="nested" />
               <span>
                 {name} <strong>{count}</strong>
               </span>
@@ -77,7 +77,9 @@ export function RegistryAgentMark({
   agent,
   variant,
 }: {
-  agent: Pick<RegistryAgent, "letter" | "harness" | "tone">;
+  agent: Pick<RegistryAgent, "letter" | "harness" | "tone"> & {
+    name?: string;
+  };
   variant?: "pane";
 }) {
   return (
@@ -89,7 +91,11 @@ export function RegistryAgentMark({
         aria-hidden="true"
       />
       <span className={css.tileBadge}>
-        <HarnessLogo harness={agent.harness} presentation="nested" />
+        <HarnessLogo
+          harness={agent.harness}
+          namedBy={agent.name ?? null}
+          presentation="nested"
+        />
       </span>
     </span>
   );
@@ -253,7 +259,8 @@ export function RegistryVendorChoice({
       aria-pressed={selected}
       onClick={onToggle}
     >
-      <HarnessLogo harness={vendor} presentation="nested" /> {label}
+      <HarnessLogo harness={vendor} namedBy={label} presentation="nested" />{" "}
+      {label}
     </Button>
   );
 }

@@ -79,7 +79,11 @@ function Contributors({ people }: { people: readonly HomeContributor[] }) {
               letter={Array.from(record.name)[0] ?? ""}
             />
             <span className={css.contributorHarness}>
-              <HarnessLogo harness={record.harness} presentation="nested" />
+              <HarnessLogo
+                harness={record.harness}
+                namedBy={record.name}
+                presentation="nested"
+              />
             </span>
           </span>
         ) : (

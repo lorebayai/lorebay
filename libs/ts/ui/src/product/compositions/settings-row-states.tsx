@@ -355,7 +355,7 @@ const waitingOnYou = {
 };
 const sendDigest = {
   label: "Send the digest",
-  value: "Daily at 8:00, New York time",
+  value: "Daily at 8:00 AM, New York time",
 };
 
 function NotificationRow({

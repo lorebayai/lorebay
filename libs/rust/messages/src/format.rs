@@ -1,6 +1,6 @@
 use std::fmt::Display;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, Timelike, Utc};
 use icu_datetime::fieldsets::zone::ExemplarCity;
 use icu_datetime::fieldsets::{E, MD, T, YMD};
 use icu_datetime::input::{DateTime as IcuDateTime, Time, TimeZone as IcuTimeZone};
@@ -19,18 +19,20 @@ use crate::{Locale, Marks, Value, message, messages};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum TimeStyle {
-    /// `10:02 Berlin time`
+    /// `10:02 AM Berlin time`
     Clock,
     /// `Dec 4, 2026`
     Date,
-    /// `Dec 4, 09:02 UTC`
+    /// `Dec 4, 9:02 AM UTC`
     DateClock,
-    /// `10:02 Berlin time on December 4, 2026`
+    /// `10:02 AM Berlin time on December 4, 2026`
     LongDateClock,
     /// `Dec 4`
     ShortDate,
     /// `2026-12-04T09:02:00.000Z`; in other languages a UTC date and time.
     Stamp,
+    /// `10:02 AM`
+    Time,
     /// `Friday`
     Weekday,
     /// `Berlin time`
@@ -175,6 +177,7 @@ fn time(
             message!(messages, "formats-clock-on-date", clock = clock, date = day).render(&locale)
         }
         TimeStyle::ShortDate => date(&local, DatePart::MonthDay, locale),
+        TimeStyle::Time => clock_words(&local, locale),
         TimeStyle::Weekday => date(&local, DatePart::Weekday, locale),
         TimeStyle::Zone => match zone_name(&local, locale)? {
             ZoneName::City(city) => {
@@ -218,18 +221,40 @@ fn date(local: &ZonedDateTime, part: DatePart, locale: Locale) -> Option<String>
     })
 }
 
-/// A wall time with its zone, such as `10:02 Berlin time`, `09:02 UTC` or `04:02 -05`.
-fn clock(local: &ZonedDateTime, locale: Locale) -> Option<String> {
-    let time = if by_hand(locale) {
-        local.strftime("%H:%M").to_string()
+/// Rounds `at` up to the next whole minute so a "try again at" clock time is never too early.
+pub fn ceil_minute(at: DateTime<Utc>) -> DateTime<Utc> {
+    let millis = at.timestamp_millis();
+    let rem = millis.rem_euclid(60_000);
+    if rem == 0 {
+        at
     } else {
-        let preferences = (&icu(locale)?).into();
-        let formatter = NoCalendarFormatter::try_new(preferences, T::hm()).ok()?;
+        DateTime::from_timestamp_millis(millis + (60_000 - rem)).unwrap_or(at)
+    }
+}
+
+/// A time of day in English 12-hour shape, such as `7:37 PM` or `12:05 AM`.
+pub fn english_clock(at: impl Timelike) -> String {
+    let (is_pm, hour) = at.hour12();
+    let period = if is_pm { "PM" } else { "AM" };
+    format!("{hour}:{:02} {period}", at.minute())
+}
+
+fn clock_words(local: &ZonedDateTime, locale: Locale) -> Option<String> {
+    if by_hand(locale) {
+        return Some(local.strftime("%-I:%M %p").to_string());
+    }
+    let preferences = (&icu(locale)?).into();
+    let formatter = NoCalendarFormatter::try_new(preferences, T::hm()).ok()?;
+    Some(
         formatter
             .format(&Time::convert_from(local.time()))
-            .to_string()
-    };
-    let time = Value::Text(time);
+            .to_string(),
+    )
+}
+
+/// A wall time with its zone, such as `10:02 AM Berlin time`, `9:02 AM UTC` or `4:02 AM -05`.
+fn clock(local: &ZonedDateTime, locale: Locale) -> Option<String> {
+    let time = Value::Text(clock_words(local, locale)?);
     let words = match zone_name(local, locale)? {
         ZoneName::City(city) => {
             let city = Value::Text(city);
@@ -277,8 +302,9 @@ fn zone_name(local: &ZonedDateTime, locale: Locale) -> Option<ZoneName> {
 mod tests {
     use jiff::tz::TimeZone;
 
-    use super::TimeStyle;
+    use super::{TimeStyle, ceil_minute};
     use crate::{Locale, Value};
+    use chrono::SecondsFormat;
 
     const CHINESE: Locale = Locale("zh-CN");
 
@@ -294,26 +320,37 @@ mod tests {
     fn time_styles_keep_english_shapes() {
         let berlin = Some("Europe/Berlin");
         for (zone, style, expected) in [
-            (berlin, TimeStyle::Clock, "10:02 Berlin time"),
+            (berlin, TimeStyle::Clock, "10:02 AM Berlin time"),
             (berlin, TimeStyle::Date, "Dec 4, 2026"),
-            (berlin, TimeStyle::DateClock, "Dec 4, 10:02 Berlin time"),
+            (berlin, TimeStyle::DateClock, "Dec 4, 10:02 AM Berlin time"),
             (
                 berlin,
                 TimeStyle::LongDateClock,
-                "10:02 Berlin time on December 4, 2026",
+                "10:02 AM Berlin time on December 4, 2026",
             ),
             (berlin, TimeStyle::ShortDate, "Dec 4"),
             (berlin, TimeStyle::Stamp, "2026-12-04T09:02:00.000Z"),
+            (berlin, TimeStyle::Time, "10:02 AM"),
             (berlin, TimeStyle::Weekday, "Friday"),
             (berlin, TimeStyle::Zone, "Berlin time"),
-            (None, TimeStyle::DateClock, "Dec 4, 09:02 UTC"),
-            (Some("UTC"), TimeStyle::Clock, "09:02 UTC"),
-            (Some("Etc/GMT+5"), TimeStyle::Clock, "04:02 -05"),
+            (None, TimeStyle::DateClock, "Dec 4, 9:02 AM UTC"),
+            (Some("UTC"), TimeStyle::Clock, "9:02 AM UTC"),
+            (Some("Etc/GMT+5"), TimeStyle::Clock, "4:02 AM -05"),
             (Some("Etc/GMT+5"), TimeStyle::Zone, "-05"),
         ] {
             let words = friday_morning(zone, style).render(&Locale::ENGLISH);
             assert_eq!(words.as_deref(), Some(expected), "{zone:?} {style:?}");
         }
+        assert_eq!(
+            ceil_minute("2026-12-04T09:02:00.000Z".parse().unwrap())
+                .to_rfc3339_opts(SecondsFormat::Millis, true),
+            "2026-12-04T09:02:00.000Z"
+        );
+        assert_eq!(
+            ceil_minute("2026-12-04T09:02:00.001Z".parse().unwrap())
+                .to_rfc3339_opts(SecondsFormat::Millis, true),
+            "2026-12-04T09:03:00.000Z"
+        );
     }
 
     #[test]
@@ -331,6 +368,7 @@ mod tests {
             ),
             (berlin, TimeStyle::ShortDate, "12月4日"),
             (berlin, TimeStyle::Stamp, "09:02 UTC on 2026年12月4日"),
+            (berlin, TimeStyle::Time, "10:02"),
             (berlin, TimeStyle::Weekday, "星期五"),
             (berlin, TimeStyle::Zone, "柏林 time"),
             (None, TimeStyle::DateClock, "12月4日, 09:02 UTC"),

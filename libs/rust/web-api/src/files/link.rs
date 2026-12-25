@@ -169,7 +169,7 @@ fn optional_link_text(
     value
         .map(LinkText::try_from)
         .transpose()
-        .map_err(|error| ApiProblem::invalid(field, "invalid", error.to_string()))
+        .map_err(|error| ApiProblem::invalid(field, "invalid", error.message()))
 }
 
 impl TryFrom<LinkRequest> for NewAgentFileLink {
@@ -177,7 +177,7 @@ impl TryFrom<LinkRequest> for NewAgentFileLink {
 
     fn try_from(request: LinkRequest) -> Result<Self, Self::Error> {
         let invalid = |field: &'static str, error: AgentFileTextError| {
-            ApiProblem::invalid(field, "invalid", error.to_string())
+            ApiProblem::invalid(field, "invalid", error.message())
         };
         Ok(Self::builder()
             .address(LinkAddress::try_from(request.address).map_err(|e| invalid("address", e))?)

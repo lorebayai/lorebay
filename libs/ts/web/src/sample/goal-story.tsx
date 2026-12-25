@@ -743,7 +743,11 @@ function GoalRecordStory({
       {requester && (
         <>
           {" "}
-          <HarnessLogo harness={requester.harness} presentation="nested" />
+          <HarnessLogo
+            harness={requester.harness}
+            namedBy={requesterTitle}
+            presentation="nested"
+          />
         </>
       )}
     </>
@@ -1681,6 +1685,7 @@ function GoalRecordStory({
                         {visible.agent}{" "}
                         <HarnessLogo
                           harness={visible.source?.harness}
+                          namedBy={visible.agent}
                           presentation="nested"
                         />
                       </>

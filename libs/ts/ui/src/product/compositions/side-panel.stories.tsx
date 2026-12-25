@@ -39,7 +39,9 @@ const meta = {
           />
         );
       },
-      harness: (name) => <HarnessLogo harness={agent(name)?.harness} />,
+      harness: (name) => (
+        <HarnessLogo harness={agent(name)?.harness} namedBy={name} />
+      ),
       goals: (
         <div>
           {world.goals.slice(0, 3).map((goal) => (

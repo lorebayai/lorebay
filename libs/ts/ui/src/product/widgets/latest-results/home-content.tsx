@@ -112,7 +112,12 @@ function ResultByline({
       <span>
         <bdi>{name}</bdi>{" "}
         {harness && (
-          <HarnessLogo harness={harness} presentation="nested" size="row" />
+          <HarnessLogo
+            harness={harness}
+            namedBy={name}
+            presentation="nested"
+            size="row"
+          />
         )}
       </span>
     </span>
@@ -177,7 +182,7 @@ export function HomeLatestResults({
     return (
       <Empty
         name="Latest results"
-        message="Results will appear here when agents deliver them."
+        message="Files your agents deliver show up here."
       />
     );
 
