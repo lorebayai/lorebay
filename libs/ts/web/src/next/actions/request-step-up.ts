@@ -50,12 +50,12 @@ export type RuleStepUpActionOutcome =
       kind: "refused";
       code: string;
       detail?: string;
-      retryAt?: string;
       retryAtLabel?: string;
     }
   | { kind: "decline_refused"; detail?: string }
   | { kind: "changed"; page: RuleStepUpModel; detail?: string }
   | { kind: "done"; page: RuleStepUpModel }
+  | { kind: "recorded_refresh_failed" }
   | { kind: "not_found" };
 
 async function runStepUpAction(
@@ -98,6 +98,23 @@ async function rereadAfterChange(
       return undefined;
     }
     throw error;
+  }
+}
+
+async function rereadAfterDecision(
+  token: string,
+): Promise<RuleStepUpActionOutcome> {
+  try {
+    const page = await readRuleStepUp(token, { allowClosed: true });
+    return page ? { kind: "done", page } : { kind: "not_found" };
+  } catch (error) {
+    if (
+      error instanceof WebApiError &&
+      (error.status === 404 || error.status === 403)
+    ) {
+      return { kind: "not_found" };
+    }
+    return { kind: "recorded_refresh_failed" };
   }
 }
 
@@ -168,7 +185,6 @@ export async function approveRuleAction(
           kind: "refused",
           code: error.code,
           detail: error.detail,
-          retryAt: error.retryAt,
           retryAtLabel,
         };
       }
@@ -197,8 +213,7 @@ export async function approveRuleAction(
       throw error;
     }
 
-    const page = await rereadAfterChange(token);
-    return page ? { kind: "done", page } : { kind: "not_found" };
+    return rereadAfterDecision(token);
   }, "web.requests.stepUp.approveUnavailable");
 }
 
@@ -261,7 +276,6 @@ export async function declineRuleAction(
       throw error;
     }
 
-    const page = await rereadAfterChange(token);
-    return page ? { kind: "done", page } : { kind: "not_found" };
+    return rereadAfterDecision(token);
   }, "web.requests.stepUp.declineUnavailable");
 }

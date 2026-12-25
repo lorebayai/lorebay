@@ -33,6 +33,7 @@ export function RequestStepUpClient({
   const [model, setModel] = useState<RuleStepUpModel>(initial);
   const [notFound, setNotFound] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [cards, setCards] = useState<Record<string, RuleStepUpCardState>>({});
   const approveKeys = useRef(new Map<string, string>());
   const modelRef = useRef<RuleStepUpModel>(initial);
@@ -181,7 +182,6 @@ export function RequestStepUpClient({
             code: outcome.code,
             detail:
               outcome.detail ?? t("web.requests.stepUp.approveUnavailable"),
-            retryAt: outcome.retryAt,
             retryAtLabel: outcome.retryAtLabel,
           },
         }));
@@ -191,6 +191,10 @@ export function RequestStepUpClient({
         return;
       case "done":
         applyReread(outcome.page, change.id);
+        return;
+      case "recorded_refresh_failed":
+        setRefreshFailed(true);
+        updateCard(change.id, () => initialCardState);
         return;
       case "not_found":
         setNotFound(true);
@@ -257,6 +261,10 @@ export function RequestStepUpClient({
       case "done":
         applyReread(outcome.page, change.id);
         return;
+      case "recorded_refresh_failed":
+        setRefreshFailed(true);
+        updateCard(change.id, () => initialCardState);
+        return;
       case "not_found":
         setNotFound(true);
         return;
@@ -292,6 +300,7 @@ export function RequestStepUpClient({
         webBase={webBase}
         phone={phone}
         online={!offline}
+        refreshFailed={refreshFailed}
         cards={cards}
         navigation={{ released, namespace: model.namespaceSlug }}
         onRetryOnline={() => {

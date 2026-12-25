@@ -8,10 +8,9 @@ export type RuleStepUpOpener =
   { kind: "cli" } | { kind: "tool"; name: string } | null;
 
 export type RuleStepUpAsker =
-  | { kind: "person"; id: string; name: string; initials: string }
+  | { kind: "person"; name: string; initials: string }
   | {
       kind: "agent";
-      id: string;
       name: string;
       sponsorName: string;
       harness?: string;
@@ -23,7 +22,6 @@ export type RuleStepUpOpenChange = {
   id: string;
   title: string;
   hash: string;
-  revision: number;
   rationale: string | null;
   outdated: boolean;
   isReversal: boolean;
@@ -36,9 +34,6 @@ export type RuleStepUpUnlistedOpenChange = {
   kind: "unlisted_open";
   id: string;
   title: string;
-  hash: string;
-  rationale: string | null;
-  outdated: boolean;
 };
 
 export type RuleStepUpDecidedChange = {
@@ -60,12 +55,9 @@ export type RuleStepUpModel = {
   namespaceId: string;
   namespaceSlug: string;
   spaceId: string;
-  spaceSlug: string;
-  spaceName: string;
   requestId: string;
   requestKey: string | null;
   status: PersonRequestDetail["status"];
-  createdAt: string;
   age: string;
   asker: RuleStepUpAsker;
   opener: RuleStepUpOpener;
@@ -79,7 +71,6 @@ export type RuleStepUpModel = {
 export type RuleStepUpRefusal = {
   code: string;
   detail: string;
-  retryAt?: string;
   retryAtLabel?: string;
 };
 

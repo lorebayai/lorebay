@@ -238,7 +238,7 @@ export function Receipt({
     <div
       className={css.receipt}
       role={live ? "status" : undefined}
-      tabIndex={focusWhenOpened ? -1 : undefined}
+      tabIndex={focusWhenOpened || live ? -1 : undefined}
       ref={notice}
     >
       <Notice tone={tone} title={receipt.title}>

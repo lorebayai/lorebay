@@ -4,6 +4,7 @@ import { getLocale } from "next-intl/server";
 
 import { formats } from "@lorebay/ui/format";
 import { getLink } from "../api/keys";
+import { getNamespace } from "../api/namespaces";
 import {
   getPersonRequest,
   type PersonRequestDetail,
@@ -56,7 +57,6 @@ function askerOf(request: PersonRequestDetail): RuleStepUpAsker {
   if (asker?.kind === "agent") {
     return {
       kind: "agent",
-      id: asker.id,
       name: asker.name,
       sponsorName: request.requested_by,
       harness: asker.vendor?.name,
@@ -65,7 +65,6 @@ function askerOf(request: PersonRequestDetail): RuleStepUpAsker {
   if (request.requester_agent_name && request.requester_agent_id) {
     return {
       kind: "agent",
-      id: request.requester_agent_id,
       name: request.requester_agent_name,
       sponsorName: request.requested_by,
     };
@@ -76,7 +75,6 @@ function askerOf(request: PersonRequestDetail): RuleStepUpAsker {
       : request.requested_by;
   return {
     kind: "person",
-    id: asker?.id ?? "",
     name,
     initials: initialsOf(name),
   };
@@ -86,7 +84,6 @@ export type ResolvedRuleStepUpLink = {
   namespaceId: string;
   namespaceSlug: string;
   spaceId: string;
-  spaceSlug: string;
   requestId: string;
 };
 
@@ -100,7 +97,6 @@ export async function resolveRuleStepUpLink(
     namespaceId: link.namespace.id,
     namespaceSlug: link.namespace.slug,
     spaceId: link.space.id,
-    spaceSlug: link.space.slug,
     requestId: link.id,
   };
 }
@@ -137,13 +133,18 @@ export async function readRuleStepUp(
   const hasPendingRules = ruleProposals.some(
     (item) => item.status === "pending",
   );
+  const viewerPersonId =
+    resolved.namespaceId === namespace.id
+      ? namespace.person_id
+      : (await call(getNamespace, { namespace: resolved.namespaceId }))
+          .person_id;
   const space = await readSpace(resolved.namespaceId, resolved.spaceId);
   const batch = hasPendingRules
     ? await readKnowledgeBatch(
         resolved.namespaceId,
         space,
         request,
-        namespace.person_id,
+        viewerPersonId,
       )
     : undefined;
   const openById = new Map(
@@ -183,15 +184,13 @@ export async function readRuleStepUp(
           kind: "unlisted_open",
           id: item.id,
           title: requestAsTitle(item),
-          hash: item.hash,
-          rationale: item.rationale,
-          outdated: item.outdated === true,
         };
       }
       const isReversal = hasOp(item.decisions, "dismiss_knowledge");
       const canDecline =
         isReversal || hasOp(item.decisions, "decline_knowledge");
       const canApprove =
+        review.complete &&
         hasOp(item.decisions, "approve_knowledge") &&
         stepUpApprove(item.id, item.hash);
       return {
@@ -199,7 +198,6 @@ export async function readRuleStepUp(
         id: item.id,
         title: review.title || requestAsTitle(item),
         hash: item.hash,
-        revision: item.revision,
         rationale: review.rationale ?? item.rationale,
         outdated:
           review.out_of_date || item.outdated === true || Boolean(review.unfit),
@@ -241,19 +239,16 @@ export async function readRuleStepUp(
     namespaceId: resolved.namespaceId,
     namespaceSlug: resolved.namespaceSlug,
     spaceId: resolved.spaceId,
-    spaceSlug: space.slug,
-    spaceName: space.name,
     requestId: request.id,
     requestKey: request.key,
     status: request.status,
-    createdAt: request.created_at,
     age: fmt.age(ageMinutes),
     asker: askerOf(request),
     opener: request.step_up?.opener ?? null,
     waitsOnReader:
       request.status === "pending" &&
-      Boolean(namespace.person_id) &&
-      request.waits_on?.id === namespace.person_id,
+      Boolean(viewerPersonId) &&
+      request.waits_on?.id === viewerPersonId,
     target: {
       title: request.target?.title ?? space.name,
       href: targetHref,

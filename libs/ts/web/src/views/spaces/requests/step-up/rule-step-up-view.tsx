@@ -32,7 +32,8 @@ import ruleCss from "./rule-step-up.module.css";
 
 type FocusTarget = {
   changeId: string;
-  target: "confirm" | "password" | "receipt" | "continue" | "decline";
+  target:
+    "confirm" | "password" | "receipt" | "continue" | "decline" | "refusal";
 };
 
 export type RuleStepUpViewProps = {
@@ -40,6 +41,7 @@ export type RuleStepUpViewProps = {
   webBase: string;
   phone: boolean;
   online: boolean;
+  refreshFailed?: boolean;
   cards: Readonly<Record<string, RuleStepUpCardState>>;
   navigation: RouteNavigation;
   onRetryOnline?: () => void;
@@ -63,6 +65,7 @@ export function RuleStepUpView({
   webBase,
   phone,
   online,
+  refreshFailed = false,
   cards,
   navigation,
   onRetryOnline,
@@ -82,6 +85,7 @@ export function RuleStepUpView({
   const pendingFocus = useRef<FocusTarget | null>(null);
   const previousNeedsPassword = useRef<Record<string, boolean>>({});
   const previousKinds = useRef<Record<string, string>>({});
+  const previousRefusalCodes = useRef<Record<string, string | undefined>>({});
 
   useEffect(() => {
     for (const change of model.changes) {
@@ -91,7 +95,8 @@ export function RuleStepUpView({
       }
       previousKinds.current[change.id] = change.kind;
 
-      const needsPassword = Boolean(cards[change.id]?.needsPassword);
+      const card = cards[change.id];
+      const needsPassword = Boolean(card?.needsPassword);
       if (
         change.kind === "open" &&
         !previousNeedsPassword.current[change.id] &&
@@ -100,6 +105,16 @@ export function RuleStepUpView({
         pendingFocus.current = { changeId: change.id, target: "password" };
       }
       previousNeedsPassword.current[change.id] = needsPassword;
+
+      const refusalCode = card?.refusal?.code;
+      if (
+        change.kind === "open" &&
+        refusalCode === "changed" &&
+        previousRefusalCodes.current[change.id] !== "changed"
+      ) {
+        pendingFocus.current = { changeId: change.id, target: "refusal" };
+      }
+      previousRefusalCodes.current[change.id] = refusalCode;
     }
 
     const request = pendingFocus.current;
@@ -113,6 +128,8 @@ export function RuleStepUpView({
       element = card.querySelector<HTMLButtonElement>('button[type="submit"]');
     } else if (request.target === "receipt") {
       element = card.querySelector<HTMLElement>("[role='status']");
+    } else if (request.target === "refusal") {
+      element = card.querySelector<HTMLElement>("[data-refusal-notice]");
     } else if (request.target === "continue") {
       element = card.querySelector<HTMLButtonElement>("[data-continue-action]");
     } else {
@@ -201,6 +218,11 @@ export function RuleStepUpView({
           {t("web.requests.stepUp.offline")}
         </OfflineNotice>
       )}
+      {refreshFailed && (
+        <Notice tone="warning" role="status">
+          {t("web.requests.stepUp.recordedRefreshFailed")}
+        </Notice>
+      )}
       {model.status === "withdrawn" && (
         <Notice tone="stale" title={t("web.requests.stepUp.withdrawnTitle")}>
           {t("web.requests.stepUp.withdrawnDetail")}
@@ -264,6 +286,7 @@ export function RuleStepUpView({
             refusal?.code === "step_up.password_mismatch";
           const isLocked = refusal?.code === "sign_in.locked";
           const mayAct =
+            !refreshFailed &&
             model.status === "pending" &&
             (change.canApprove || change.canDecline);
           const canConfirm = change.canApprove && !change.outdated;
@@ -308,21 +331,24 @@ export function RuleStepUpView({
                 </FrameWebBase.Provider>
               </section>
               {refusal && (
-                <Notice tone="danger" role="alert">
-                  <div className={ruleCss.refusalBody}>
-                    <p dir="auto">{refusal.detail}</p>
-                    {isPasswordRefusal && (
-                      <p>{t("web.requests.stepUp.stillOpen")}</p>
-                    )}
-                    {isLocked && refusal.retryAtLabel && (
-                      <p>
-                        {t("web.requests.stepUp.retryAt", {
-                          time: refusal.retryAtLabel,
-                        })}
-                      </p>
-                    )}
-                  </div>
-                </Notice>
+                <div tabIndex={-1} data-refusal-notice="">
+                  <Notice tone="danger" role="alert">
+                    <div className={ruleCss.refusalBody}>
+                      {isLocked && refusal.retryAtLabel ? (
+                        <p>
+                          {t("web.requests.stepUp.lockedRetryAt", {
+                            time: refusal.retryAtLabel,
+                          })}
+                        </p>
+                      ) : (
+                        <p dir="auto">{refusal.detail}</p>
+                      )}
+                      {isPasswordRefusal && (
+                        <p>{t("web.requests.stepUp.stillOpen")}</p>
+                      )}
+                    </div>
+                  </Notice>
+                </div>
               )}
               {!mayAct ? (
                 <p className={css.next}>{t("web.requests.stepUp.readOnly")}</p>
@@ -340,6 +366,7 @@ export function RuleStepUpView({
                   phone={phone}
                   stacked={phone}
                   actionSize={actionSize}
+                  focused={{ disabled }}
                   disabled={disabled}
                   error={card.declineError}
                   onClearError={() => {

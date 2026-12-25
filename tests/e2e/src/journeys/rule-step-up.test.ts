@@ -18,12 +18,6 @@ import {
 import { SignInPage } from "../pages/sign-in";
 import type { Org, Person } from "../target";
 
-interface ProposalSummary {
-  readonly id: string;
-  readonly key: string;
-  readonly short_link: string | null;
-}
-
 interface RequestSummary {
   readonly id: string;
   readonly key: string;
@@ -48,10 +42,10 @@ async function proposeRules(
     path: string;
     summary: string;
     content: string;
-    rationale: string;
+    rationale?: string;
   }[],
   batch?: { readonly token: string; readonly taskId: string },
-): Promise<ProposalSummary> {
+): Promise<RequestSummary> {
   const entries = [];
   for (const rule of rules) {
     const entry = await createEntry(
@@ -84,7 +78,7 @@ async function proposeRules(
           version: entry.version,
           rule: true,
           content: `${rule.content}\nUpdated for review.`,
-          ...(batch ? { rationale: rule.rationale } : {}),
+          ...(batch && rule.rationale ? { rationale: rule.rationale } : {}),
         })),
       }),
     },
@@ -136,7 +130,6 @@ test("core/spaces/knowledge: Keep Rule changes unapprovable when step-up is off"
       path: "policies/release-gate.md",
       summary: "Release gate",
       content: "Every release passes CI.",
-      rationale: "Keep default behavior unchanged.",
     },
   ]);
   expect(proposed.short_link).toBeTruthy();
@@ -177,7 +170,6 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
         path: "policies/cli-rule.md",
         summary: "CLI rule",
         content: "Approve Rule changes on the step-up page.",
-        rationale: "Require confirmation before changing Rules.",
       },
     ]);
 

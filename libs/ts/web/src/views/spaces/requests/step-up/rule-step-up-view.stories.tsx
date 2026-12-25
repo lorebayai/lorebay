@@ -66,8 +66,7 @@ const lockedCard: Record<string, RuleStepUpCardState> = {
     needsPassword: true,
     refusal: {
       code: "sign_in.locked",
-      detail: "Too many wrong passwords.",
-      retryAt: "2026-11-25T10:52:00.000Z",
+      detail: "Too many tries. Try again at 2026-11-25T10:52:00.000Z.",
       retryAtLabel: "10:52 AM",
     },
   },
@@ -127,6 +126,10 @@ export const OneDecidedOfTwo: Story = {
 
 export const Receipt: Story = {
   args: { model: sampleRuleStepUp.receipt },
+};
+
+export const ReceiptPhone: Story = {
+  args: { model: sampleRuleStepUp.receipt, phone: true },
 };
 
 export const Revised: Story = {
