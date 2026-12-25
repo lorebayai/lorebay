@@ -535,7 +535,7 @@ def _extract_client_id(entry: dict[str, Any]) -> str | None:
     # Claude Code saves a registration before its sign-in finishes; only a signed-in entry counts.
     if not _extract_token_from_entry(entry):
         return None
-    return _nonempty_str(entry.get("clientId") or entry.get("client_id"))
+    return _nonempty_str(entry.get("clientId")) or _nonempty_str(entry.get("client_id"))
 
 
 def read_access_token(harness: str, mcp_url: str) -> str | None:
