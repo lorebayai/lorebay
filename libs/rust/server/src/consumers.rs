@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use lorebay_audit::AuditRetention;
 use lorebay_core::{ChangeConsumer, Entitlements, LiveBus, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK};
 use lorebay_notifications::{
     DigestTimer, Instance, NotificationHistory, Notifier, PipelineSettings, RecipientDirectory,
@@ -25,9 +24,6 @@ pub(crate) fn oss_consumers(
     let live = parts
         .get::<lorebay_live::Settings>()
         .context("missing live Settings")?;
-    let audit = parts
-        .get::<AuditRetention>()
-        .context("missing AuditRetention")?;
     let audit_kinds = [
         lorebay_core::event_kinds(),
         lorebay_auth::event_kinds(),
@@ -53,7 +49,7 @@ pub(crate) fn oss_consumers(
             live.reload_after,
         ),
         vec![digest_defaults_consumer(clock.clone(), digest.0)],
-        lorebay_audit::consumers(entitlements.clone(), bus.clone(), (audit_kinds, audit)),
+        lorebay_audit::consumers(entitlements.clone(), bus.clone(), audit_kinds),
     ]
     .concat())
 }
