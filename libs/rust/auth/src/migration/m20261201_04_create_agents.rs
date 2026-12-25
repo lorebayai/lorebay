@@ -49,8 +49,13 @@ impl MigrationTrait for Migration {
     }
 }
 
-fn agent_indexes() -> [IndexCreateStatement; 9] {
+fn agent_indexes() -> [IndexCreateStatement; 10] {
     [
+        index(
+            "consent_hand_off_tenant_id_agent_sign_in_id_idx",
+            ConsentHandOff::Table,
+            [ConsentHandOff::TenantId, ConsentHandOff::AgentSignInId],
+        ),
         index(
             "agent_sign_in_account_tenant_id_idx",
             AgentSignIn::Table,
@@ -153,13 +158,6 @@ fn agent_sign_in() -> TableCreateStatement {
             Expr::col(AgentSignIn::Kind).is_in(["tool", "unattended_run"]),
         ))
         .col(uuid_null(AgentSignIn::SpaceId))
-        .col(text_null(AgentSignIn::LastRefusedName))
-        .check((
-            "agent_sign_in_last_refused_name_check",
-            Expr::col(AgentSignIn::LastRefusedName)
-                .is_null()
-                .or(length(AgentSignIn::LastRefusedName).between(1, INDEXED_LINE_CEILING)),
-        ))
         .col(timestamp_with_time_zone_null(AgentSignIn::FirstUsedAt))
         .col(timestamp_with_time_zone_null(AgentSignIn::LastUsedAt))
         .col(timestamp_with_time_zone_null(AgentSignIn::UnusedNotifiedAt))

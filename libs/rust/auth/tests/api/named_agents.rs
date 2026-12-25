@@ -1964,6 +1964,172 @@ async fn create_space_second_sign_in_other_person_cannot_open_or_confirm() -> Re
     .await
 }
 
+fn named_space_key_for(
+    auth: &AuthState,
+    unnamed: &Caller,
+    name: &str,
+) -> Result<lorebay_http::KeyedWrite> {
+    Ok(lorebay_auth::named_space_key(
+        unnamed,
+        &json!({"name": name}),
+        lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("UUIDv7")?,
+        lorebay_http::RouteCall::builder()
+            .method("tools/call")
+            .route("create_space")
+            .tenant_id(Some(Uuid::parse_str(&unnamed.tenant_id)?))
+            .build(),
+        auth.clock.now(),
+    )?)
+}
+
+#[tokio::test]
+async fn create_space_second_sign_in_keyed_repeat_after_confirm_creates_space() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let first = connection(&auth, token(&alice)?, "Creator").await?;
+        join_agent_setup(&auth, token(&alice)?, (&first, "Helper")).await?;
+        let second = connection(&auth, token(&alice)?, "Creator").await?;
+        let unnamed = verified(&auth, token(&second)?).await?.library_caller();
+        let key = named_space_key_for(&auth, &unnamed, "Second")?;
+        let input = NewSpace::new("Second".into(), None)?;
+        let lorebay_auth::CreateSpaceOutcome::Waiting(waiting) =
+            create_named_outcome(&auth, &unnamed, input.clone(), Some(key.clone())).await?
+        else {
+            anyhow::bail!("expected waiting hand-off");
+        };
+        let browser = create_browser_session(&auth, "alice").await?;
+        let token_str = waiting
+            .short_link
+            .as_deref()
+            .and_then(|link| link.rsplit('/').next())
+            .context("token")?;
+        let sponsor = verified(&auth, token(&browser)?).await?;
+        lorebay_auth::decide_hand_off(&auth, &sponsor, token_str, true).await?;
+        let (created, ..) = create_named(&auth, &unnamed, input, Some(key)).await?;
+        assert_eq!(created.space.name, "Second");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_second_sign_in_keyed_repeat_after_lapse_returns_new_link() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let first = connection(&auth, token(&alice)?, "Creator").await?;
+        join_agent_setup(&auth, token(&alice)?, (&first, "Helper")).await?;
+        let second = connection(&auth, token(&alice)?, "Creator").await?;
+        let unnamed = verified(&auth, token(&second)?).await?.library_caller();
+        let key = named_space_key_for(&auth, &unnamed, "Second")?;
+        let input = NewSpace::new("Second".into(), None)?;
+        let lorebay_auth::CreateSpaceOutcome::Waiting(waiting) =
+            create_named_outcome(&auth, &unnamed, input.clone(), Some(key.clone())).await?
+        else {
+            anyhow::bail!("expected waiting hand-off");
+        };
+        harness
+            .clock
+            .set(auth.clock.now() + Duration::from_secs(601));
+        let lorebay_auth::CreateSpaceOutcome::Waiting(renewed) =
+            create_named_outcome(&auth, &unnamed, input, Some(key)).await?
+        else {
+            anyhow::bail!("expected renewed waiting hand-off");
+        };
+        assert_ne!(renewed.short_link, waiting.short_link);
+        assert!(
+            renewed
+                .short_link
+                .as_deref()
+                .is_some_and(|l| l.contains("/c/"))
+        );
+        Ok(())
+    })
+    .await
+}
+
+struct RefuseJoinWrite;
+
+impl CallerPolicy for RefuseJoinWrite {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a sea_orm::DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _tx: &'a sea_orm::DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        let refuse = matches!(
+            call.operation,
+            CallOperation::Write(lorebay_core::WriteOperation::JoinSpace)
+        );
+        Box::pin(async move { Ok(join_limit_answer(refuse)) })
+    }
+}
+
+#[tokio::test]
+async fn create_space_second_sign_in_confirm_respects_caller_policy_refusal() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let first = connection(&auth, token(&alice)?, "Claude Code").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let limited = harness.with_policy(&auth, Arc::new(JoinLimit::Join))?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        join_new_agent(
+            &limited,
+            token(&first)?,
+            target,
+            "Helper",
+            StatusCode::PAYMENT_REQUIRED,
+        )
+        .await?;
+        let second = connection(&auth, token(&alice)?, "Claude Code (x)").await?;
+        let unnamed = verified(&auth, token(&second)?).await?.library_caller();
+        let input = NewSpace::new("Second".into(), None)?;
+        let lorebay_auth::CreateSpaceOutcome::Waiting(waiting) =
+            create_named_outcome(&auth, &unnamed, input, None).await?
+        else {
+            anyhow::bail!("expected waiting hand-off");
+        };
+        let browser = create_browser_session(&auth, "alice").await?;
+        let token_str = waiting
+            .short_link
+            .as_deref()
+            .and_then(|link| link.rsplit('/').next())
+            .context("token")?;
+        let refused_auth = harness.with_policy(&auth, Arc::new(RefuseJoinWrite))?;
+        let sponsor = verified(&refused_auth, token(&browser)?).await?;
+        let confirm = lorebay_auth::decide_hand_off(&refused_auth, &sponsor, token_str, true).await;
+        assert!(matches!(
+            confirm,
+            Err(NamedAgentError::Caller(CallerError::Refused(_)))
+        ));
+        let caller = resolve_agent(&parts, token(&second)?)
+            .await?
+            .context("caller")?;
+        assert_eq!(caller.agent, None);
+        let person = Some(token(&alice)?);
+        let listed = auth_json(
+            &auth,
+            (Method::GET, "/namespaces/org-a/agents"),
+            Value::Null,
+            person,
+            StatusCode::OK,
+        )
+        .await?;
+        assert!(listed["items"][0]["refusal"].is_string(), "{listed}");
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test]
 async fn agent_writes_refuse_ended_connection() -> Result<()> {
     with_database(async |db| {

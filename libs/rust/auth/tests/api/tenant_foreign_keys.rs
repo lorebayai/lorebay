@@ -67,7 +67,6 @@ enum AgentSignIn {
     FirstUsedAt,
     Id,
     Kind,
-    LastRefusedName,
     LastUsedAt,
     OauthClientId,
     Posts,
@@ -1134,7 +1133,7 @@ async fn insert_agent(
     .await
 }
 
-fn agent_sign_in_columns() -> [AgentSignIn; 25] {
+fn agent_sign_in_columns() -> [AgentSignIn; 24] {
     [
         AgentSignIn::Id,
         AgentSignIn::AccountId,
@@ -1143,7 +1142,6 @@ fn agent_sign_in_columns() -> [AgentSignIn; 25] {
         AgentSignIn::RedirectUri,
         AgentSignIn::SponsorPersonId,
         AgentSignIn::Kind,
-        AgentSignIn::LastRefusedName,
         AgentSignIn::FirstUsedAt,
         AgentSignIn::LastUsedAt,
         AgentSignIn::UnusedNotifiedAt,
@@ -1187,7 +1185,6 @@ async fn insert_agent_sign_in(
                 "http://127.0.0.1/callback".into(),
                 sponsor_person_id.into(),
                 "tool".into(),
-                Option::<String>::None.into(),
                 Option::<DateTime<FixedOffset>>::None.into(),
                 Option::<DateTime<FixedOffset>>::None.into(),
                 Option::<DateTime<FixedOffset>>::None.into(),

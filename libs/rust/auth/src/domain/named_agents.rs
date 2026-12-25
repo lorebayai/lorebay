@@ -233,28 +233,34 @@ impl From<DeliveryError> for NamedAgentError {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SecondSignInSource {
+    Create,
+    Join,
+}
+
 #[derive(Clone, Debug)]
-enum SecondSignInPrompt {
-    Create {
-        name: String,
-        org: String,
-        person: String,
-    },
-    Join {
-        name: String,
-        org: String,
-        person: String,
-    },
+struct SecondSignInPrompt {
+    source: SecondSignInSource,
+    name: String,
+    org: String,
+    person: String,
 }
 
 impl SecondSignInPrompt {
     fn render(&self, link: &str) -> String {
-        match self {
-            Self::Create { name, org, person } => format!(
-                "Nothing was created. You already have {name} in {org}. Give {person} this link ({link}) and say: \"You already have {name} in {org}, so I'll continue as {name}. Please confirm in your browser.\" Wait for their confirmation; never confirm for them. After they confirm, read your spaces first and create a space only if {person} asked for one. Create under another name only if {person} asks for a second agent, named for what it's for; never add a number."
+        let Self {
+            source,
+            name,
+            org,
+            person,
+        } = self;
+        match source {
+            SecondSignInSource::Create => format!(
+                "Nothing was created. You already have {name} in {org}. Give {person} this link ({link}) and say: \"You already have {name} in {org}, so I'll continue as {name}. Please confirm in your browser.\" Wait for their confirmation; never confirm for them. After they confirm, read your spaces first and create a space only if {person} asked for one (with a new idempotency_key, if you sent one). Create under another name only if {person} asks for a second agent, named for what it's for; never add a number."
             ),
-            Self::Join { name, org, person } => format!(
-                "You already have {name} in {org}. Give {person} this link ({link}) and say: \"You already have {name} in {org}, so I'll continue as {name}. Please confirm in your browser.\" Wait for their confirmation; never confirm for them. After they confirm, call join_space again with the same arguments. Join under another name only if {person} asks for a second agent, named for what it's for; never add a number."
+            SecondSignInSource::Join => format!(
+                "You already have {name} in {org}. Give {person} this link ({link}) and say: \"You already have {name} in {org}, so I'll continue as {name}. Please confirm in your browser.\" Wait for their confirmation; never confirm for them. After they confirm, call get_session_start (or if you need to join again, send a new idempotency_key). Join under another name only if {person} asks for a second agent, named for what it's for; never add a number."
             ),
         }
     }
@@ -1268,7 +1274,9 @@ async fn finish_created_space(
             let (space_id, fresh_caller, answer) = *repeated;
             replay_created_space(state, fresh_caller, space_id, answer).await
         }
-        CreateSpaceAttempt::Waiting(_) => Err(NamedAgentError::NotFound),
+        CreateSpaceAttempt::Waiting(_) => Err(NamedAgentError::Internal(anyhow::anyhow!(
+            "unexpected waiting hand-off in finish_created_space"
+        ))),
     }
 }
 
@@ -1456,7 +1464,7 @@ async fn run_named_create(
     input: NewSpace,
     keyed: Option<&KeyedWrite>,
 ) -> Result<CreateSpaceAttempt, RoleRefreshStep> {
-    let (run, recorded) = claim_create(write, current_caller, keyed).await?;
+    let (mut run, recorded) = claim_create(write, current_caller, keyed).await?;
     let rows = locked_sign_ins(state, write.transaction(), (current_caller, connection)).await?;
     let carried = live_carried_agents(write.transaction(), connection).await?;
     if let Some(name) = name {
@@ -1464,7 +1472,10 @@ async fn run_named_create(
     }
     if let Some(outcome) = recorded {
         let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-        return replay_named_create(write, (current_caller, connection), &outcome, now).await;
+        match replay_named_create(write, (current_caller, connection), &outcome, now).await? {
+            CreateReplay::Done(attempt) => return Ok(attempt),
+            CreateReplay::Confirmed => run = None,
+        }
     }
     let creator = match (name, &current_caller.agent) {
         (None, Some(selected)) => {
@@ -1527,23 +1538,58 @@ async fn resolve_named_creator(
     }
 }
 
-/// The answer a named create's key recorded: the waiting link or the space, as the agent that made it.
+enum CreateReplay {
+    Done(CreateSpaceAttempt),
+    Confirmed,
+}
+
+/// The answer a named create's key recorded: the waiting link, the space, or confirmed continuation.
 async fn replay_named_create(
     write: &mut Write<'_>,
     (current_caller, connection): (&Caller, &AgentCaller),
     outcome: &RecordedOutcome,
     now: i64,
-) -> Result<CreateSpaceAttempt, RoleRefreshStep> {
+) -> Result<CreateReplay, RoleRefreshStep> {
     if outcome.status == WAITING_SPACE_STATUS {
         let id = outcome
             .result_ids
             .first()
             .copied()
             .ok_or(NamedAgentError::NotFound)?;
-        let row = open_hand_off_by_id(write.transaction(), connection, id, now).await?;
+        let row = hand_off_by_id(write.transaction(), connection, id).await?;
+        if row.taken_at.is_none() && wire_time(row.expires_at) > now {
+            write.finish_without_record();
+            let answer = waiting_for_row(write.transaction(), connection, &row).await?;
+            return Ok(CreateReplay::Done(CreateSpaceAttempt::Waiting(Box::new(
+                answer,
+            ))));
+        }
+        if row.decision.as_deref() == Some("connect") {
+            return Ok(CreateReplay::Confirmed);
+        }
+        if row.decision.as_deref() == Some("cancel") {
+            return Err(NamedAgentError::NotFound.into());
+        }
+        let (_, token) = insert_or_reuse_hand_off(
+            write.transaction(),
+            connection,
+            (row.agent_id, &row.name, &row.kind),
+            None,
+            now,
+        )
+        .await?;
         write.finish_without_record();
-        let answer = waiting_for_row(write.transaction(), connection, &row).await?;
-        return Ok(CreateSpaceAttempt::Waiting(Box::new(answer)));
+        let name = current_hand_off_name(write.transaction(), connection, &row).await?;
+        let answer = waiting_second_sign_in(
+            write.transaction(),
+            connection,
+            (&name, token),
+            SecondSignInSource::Create,
+        )
+        .await?;
+        return Ok(CreateReplay::Done(CreateSpaceAttempt::Waiting(Box::new(
+            answer,
+        ))));
     }
     let [space_id, agent_id] = outcome.result_ids[..] else {
         return Err(NamedAgentError::NotFound.into());
@@ -1558,7 +1604,11 @@ async fn replay_named_create(
     write.finish_without_record();
     let fresh_caller = acting_as(current_caller, &agent);
     let answer = SpaceAnswer::of(outcome);
-    Ok(CreateSpaceAttempt::repeated(space_id, fresh_caller, answer))
+    Ok(CreateReplay::Done(CreateSpaceAttempt::repeated(
+        space_id,
+        fresh_caller,
+        answer,
+    )))
 }
 
 async fn create_space_hand_off(
@@ -1588,7 +1638,7 @@ async fn create_space_hand_off(
         write.transaction(),
         connection,
         (&existing.name, token),
-        true,
+        SecondSignInSource::Create,
     )
     .await?;
     Ok(CreateSpaceAttempt::Waiting(Box::new(answer)))
@@ -2240,6 +2290,12 @@ async fn execute_hand_off(
     )
     .await?;
     let run = finish_hand_off_claim(claim, input.decision, &allowance).await?;
+    if input.decision == AuthorizationDecision::Approve
+        && join_input.is_none()
+        && let Allowance::Refused(refusal) = allowance
+    {
+        return Err(NamedAgentError::Caller(CallerError::Refused(refusal)).into());
+    }
     let locked = lock_checked_hand_off(
         state,
         write,
@@ -2305,11 +2361,24 @@ async fn hand_off_allowance(
     (discovered, join_input): (&consent_hand_off::Model, Option<&NamedJoinInput>),
     decision: AuthorizationDecision,
 ) -> Result<Allowance, HandOffDecisionError> {
-    let Some(join_input) = join_input.filter(|_| decision == AuthorizationDecision::Approve) else {
+    if decision == AuthorizationDecision::Decline {
         write
             .begin_agent_join_cancel(&VerifiedCaller::Agent(agent_caller.clone()).library_caller())
             .map_err(NamedAgentError::from)?;
         return Ok(Allowance::Allowed);
+    }
+    let Some(join_input) = join_input else {
+        lock_join_link(write, agent_caller).await?;
+        let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
+        return match write
+            .begin_operation(&library_caller, WriteOperation::JoinSpace, CallTarget::None)
+            .await
+            .map_err(NamedAgentError::from)?
+        {
+            Ok(()) => Ok(Allowance::Allowed),
+            Err(CallerError::Refused(refusal)) => Ok(Allowance::Refused(refusal)),
+            Err(error) => Err(NamedAgentError::from(error).into()),
+        };
     };
     lock_join_link(write, agent_caller).await?;
     let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
@@ -3028,21 +3097,73 @@ async fn replay_join(
                 .first()
                 .copied()
                 .ok_or(NamedAgentError::NotFound)?;
-            let row = open_hand_off_by_id(transaction, caller, id, now).await?;
-            Ok(JoinAttempt::Answer(Box::new(
-                waiting_for_row(transaction, caller, &row).await?,
-            )))
+            let row = hand_off_by_id(transaction, caller, id).await?;
+            replay_join_hand_off(transaction, settings, caller, &row, now).await
         }
         200 => replay_admission(transaction, settings, caller, &recorded.result_ids).await,
         _ => Err(anyhow::anyhow!("invalid recorded join outcome").into()),
     }
 }
 
-async fn open_hand_off_by_id(
+async fn replay_join_hand_off(
+    transaction: &DatabaseTransaction,
+    settings: &LibrarySettings,
+    caller: &AgentCaller,
+    row: &consent_hand_off::Model,
+    now: i64,
+) -> Result<JoinAttempt, NamedAgentError> {
+    if row.taken_at.is_none() && wire_time(row.expires_at) > now {
+        return Ok(JoinAttempt::Answer(Box::new(
+            waiting_for_row(transaction, caller, row).await?,
+        )));
+    }
+    if row.decision.as_deref() == Some("cancel") {
+        return Ok(JoinAttempt::Answer(Box::new(canceled_join())));
+    }
+    if row.decision.as_deref() == Some("connect") {
+        let space_id = row.space_id.ok_or(NamedAgentError::NotFound)?;
+        let agent_id = match row.agent_id {
+            Some(id) => id,
+            None => carried_agents(transaction, row.tenant_id, row.agent_sign_in_id)
+                .await?
+                .into_iter()
+                .find(|agent| agent.name_key == row.name.to_lowercase())
+                .map(|agent| agent.id)
+                .ok_or(NamedAgentError::NotFound)?,
+        };
+        return replay_admission(transaction, settings, caller, &[agent_id, space_id]).await;
+    }
+    let (space_id, join_code) = row
+        .space_id
+        .zip(row.join_code.as_deref())
+        .ok_or(NamedAgentError::NotFound)?;
+    let (_, token) = insert_or_reuse_hand_off(
+        transaction,
+        caller,
+        (row.agent_id, &row.name, &row.kind),
+        Some((space_id, join_code)),
+        now,
+    )
+    .await?;
+    let name = current_hand_off_name(transaction, caller, row).await?;
+    let answer = if row.kind == "second_sign_in" {
+        waiting_second_sign_in(
+            transaction,
+            caller,
+            (&name, token),
+            SecondSignInSource::Join,
+        )
+        .await?
+    } else {
+        waiting_hand_off(transaction, caller, token, None).await?
+    };
+    Ok(JoinAttempt::Answer(Box::new(answer)))
+}
+
+async fn hand_off_by_id(
     transaction: &DatabaseTransaction,
     caller: &AgentCaller,
     id: Uuid,
-    now: i64,
 ) -> Result<consent_hand_off::Model, NamedAgentError> {
     ConsentHandOffRepository::builder()
         .connection(transaction)
@@ -3052,8 +3173,6 @@ async fn open_hand_off_by_id(
         .filter(|row| {
             row.tenant_id.to_string() == caller.tenant_id
                 && row.agent_sign_in_id.to_string() == caller.agent_sign_in_id
-                && row.taken_at.is_none()
-                && wire_time(row.expires_at) > now
         })
         .ok_or(NamedAgentError::NotFound)
 }
@@ -3908,7 +4027,13 @@ async fn hand_off(
     .await?;
     write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
     let answer = if kind == "second_sign_in" {
-        waiting_second_sign_in(write.transaction(), caller, (&input.name, token), false).await?
+        waiting_second_sign_in(
+            write.transaction(),
+            caller,
+            (&input.name, token),
+            SecondSignInSource::Join,
+        )
+        .await?
     } else {
         waiting_hand_off(write.transaction(), caller, token, None).await?
     };
@@ -3958,20 +4083,38 @@ async fn insert_or_reuse_hand_off(
     Ok((id, token))
 }
 
+async fn current_hand_off_name(
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+    row: &consent_hand_off::Model,
+) -> Result<String, NamedAgentError> {
+    let Some(agent_id) = row.agent_id else {
+        return Ok(row.name.clone());
+    };
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    Ok(AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(tenant, &[agent_id])
+        .await?
+        .into_iter()
+        .next()
+        .map_or_else(|| row.name.clone(), |agent| agent.name))
+}
+
 async fn waiting_for_row(
     transaction: &DatabaseTransaction,
     caller: &AgentCaller,
     row: &consent_hand_off::Model,
 ) -> Result<NamedJoin, NamedAgentError> {
     if row.kind == "second_sign_in" {
-        let is_create = row.space_id.is_none();
-        waiting_second_sign_in(
-            transaction,
-            caller,
-            (&row.name, row.token.clone()),
-            is_create,
-        )
-        .await
+        let source = if row.space_id.is_none() {
+            SecondSignInSource::Create
+        } else {
+            SecondSignInSource::Join
+        };
+        let name = current_hand_off_name(transaction, caller, row).await?;
+        waiting_second_sign_in(transaction, caller, (&name, row.token.clone()), source).await
     } else {
         waiting_hand_off(transaction, caller, row.token.clone(), None).await
     }
@@ -3981,7 +4124,7 @@ async fn waiting_second_sign_in(
     transaction: &DatabaseTransaction,
     caller: &AgentCaller,
     (name, token): (&str, String),
-    is_create: bool,
+    source: SecondSignInSource,
 ) -> Result<NamedJoin, NamedAgentError> {
     let org = org_name(transaction, &caller.tenant_id, caller.tenant_kind).await?;
     let person_id = require_stored_id(&caller.person_id)?;
@@ -3992,18 +4135,11 @@ async fn waiting_second_sign_in(
         "your person",
     )
     .await?;
-    let prompt = if is_create {
-        SecondSignInPrompt::Create {
-            name: name.to_owned(),
-            org,
-            person,
-        }
-    } else {
-        SecondSignInPrompt::Join {
-            name: name.to_owned(),
-            org,
-            person,
-        }
+    let prompt = SecondSignInPrompt {
+        source,
+        name: name.to_owned(),
+        org,
+        person,
     };
     waiting_hand_off(transaction, caller, token, Some(prompt)).await
 }
@@ -4017,7 +4153,10 @@ async fn waiting_hand_off(
     let person = require_stored_id(&caller.person_id)?;
     let waiting_on =
         person_name(transaction, &caller.tenant_id, Some(person), "your sponsor").await?;
-    let is_create = matches!(prompt, Some(SecondSignInPrompt::Create { .. }));
+    let is_create = matches!(
+        prompt.as_ref().map(|p| p.source),
+        Some(SecondSignInSource::Create)
+    );
     let mut join = NamedJoin::builder()
         .outcome("waiting")
         .join((!is_create).then(|| "waiting".into()))

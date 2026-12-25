@@ -2948,7 +2948,7 @@ async fn start_task_says_which_ids_to_pass_when_session_id_is_missing() {
 }
 
 #[tokio::test]
-async fn keyed_join_under_taken_name_replays_refusal_then_waits() {
+async fn keyed_join_returns_same_link_when_name_is_taken() {
     let server = Server::start().await;
     let person = server.tokens().await;
     create_space(&server, &person, "Team").await;
@@ -2992,6 +2992,16 @@ async fn keyed_join_under_taken_name_replays_refusal_then_waits() {
     }
     assert_eq!(repeated_key["short_link"], first_wait["short_link"]);
     assert_eq!(second_wait["short_link"], first_wait["short_link"]);
+    confirm_agent_join(&server, &person, &first_wait).await;
+    let after_confirm = call(
+        &server,
+        &second,
+        "join_space",
+        json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k1}),
+    )
+    .await;
+    assert_eq!(after_confirm["outcome"], "done", "{after_confirm}");
+    assert_eq!(after_confirm["join"], "joined", "{after_confirm}");
 }
 
 #[tokio::test]
