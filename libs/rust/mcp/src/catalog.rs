@@ -51,6 +51,7 @@ pub(crate) enum ToolName {
     GetSpace,
     GetTask,
     GetTaskHistory,
+    GetTaskOutline,
     JoinGoal,
     LinkFile,
     ListArrivals,
@@ -112,6 +113,7 @@ impl ToolName {
             Self::GetSpace => "get_space",
             Self::GetTask => "get_task",
             Self::GetTaskHistory => "get_task_history",
+            Self::GetTaskOutline => "get_task_outline",
             Self::JoinGoal => "join_goal",
             Self::LinkFile => "link_file",
             Self::ListArrivals => "list_arrivals",
@@ -210,6 +212,7 @@ pub(crate) fn tool_target(
         | ToolName::FinishTask
         | ToolName::GetTask
         | ToolName::GetTaskHistory
+        | ToolName::GetTaskOutline
         | ToolName::LinkFile
         | ToolName::ProposeKnowledge
         | ToolName::ReturnTask
@@ -349,6 +352,7 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         list_tasks(settings.core.tasks.done_shown_for),
         get_task(),
         get_task_history(),
+        get_task_outline(),
         add_checkpoint(),
         claim_task(),
         verify_task(),
@@ -453,6 +457,22 @@ fn get_task_history() -> (ToolName, Tool) {
         ToolName::GetTaskHistory,
         "Read every checkpoint of a task by task_id, oldest first, each with headline, body, steps, chapter, agent, at, and result (the snapshot kept with that checkpoint when one was sent, with added and notes_since). count is the task's total checkpoints, not its steps. Follow next_cursor with cursor to read the next page.",
         paged(json!({"task_id":{"type":"string"}})),
+        &["task_id"],
+        true,
+    )
+}
+
+fn get_task_outline() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetTaskOutline,
+        "Read a task's outline as text by task_id, capped at 8,000 characters. Returns kind, task_id, key, revision, part, parts, text, and chapters ({number, name, state}). When parts is more than 1, read every part of the same revision before acting. Pass chapter to read one chapter, part with revision to read another part, and order (oldest or newest) to choose order. A chapter or part 1 of a revision answers \"Read the outline again.\" after the task's state, title, holder or draft changes (a wait starting or ending aside), or a child task's; later parts of the whole outline still read then. Whenever you get that answer, read again without revision.",
+        json!({
+            "task_id": {"type":"string"},
+            "chapter": {"type":"integer", "minimum":1, "maximum":i64::MAX},
+            "part": {"type":"integer", "minimum":1, "maximum":i64::MAX},
+            "revision": {"type":"string"},
+            "order": {"type":"string", "enum":["oldest", "newest"]}
+        }),
         &["task_id"],
         true,
     )

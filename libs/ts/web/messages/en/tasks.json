@@ -38,6 +38,8 @@
   "openRequestViewOnly": "Open request · View only",
   "doesNotBlockTask": "Doesn’t block task",
   "taskFinished": "Task finished",
+  "copyPrompt": "Copy a prompt for your agent",
+  "copyPromptFor": "Copy a prompt for <v>{agent}</v>",
   "liveViewPin": {
     "unavailable": "This isn’t available on this server.",
     "updateFailed": "Couldn’t update this pin. Try again.",

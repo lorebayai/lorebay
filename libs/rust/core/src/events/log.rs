@@ -185,6 +185,66 @@ pub(crate) async fn outline_event_id(
         .await
 }
 
+pub(crate) async fn outline_event_by_id(
+    tx: &impl ConnectionTrait,
+    id: Uuid,
+) -> Result<Option<Event>, EventError> {
+    Entity::find()
+        .filter(committed_prefix(tx.get_database_backend()))
+        .filter(Column::Id.eq(id))
+        .one(tx)
+        .await?
+        .map(Event::try_from)
+        .transpose()
+}
+
+pub(crate) async fn head_event(
+    tx: &impl ConnectionTrait,
+) -> Result<Option<(Position, Uuid)>, DbErr> {
+    let mut query = prefix_edge(tx.get_database_backend(), Order::Desc);
+    query.column(Column::Id);
+    tx.query_one(&query)
+        .await?
+        .map(|row| {
+            Ok((
+                Position {
+                    xid: row.try_get_by_index(0)?,
+                    seq: row.try_get_by_index(1)?,
+                },
+                row.try_get_by_index(2)?,
+            ))
+        })
+        .transpose()
+}
+
+pub(crate) async fn has_uncommitted_space_event(
+    tx: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    space_id: Uuid,
+) -> Result<bool, DbErr> {
+    if tx.get_database_backend() != DbBackend::Postgres {
+        return Ok(false);
+    }
+    let xmin = Func::cust(Alias::new("pg_snapshot_xmin"))
+        .arg(Func::cust(Alias::new("pg_current_snapshot")));
+    let found: Option<i32> = Entity::find()
+        .select_only()
+        .expr(Expr::val(1_i32))
+        .filter(Expr::col(Column::Xid).gte(bigint_xid(xmin)))
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(
+            Condition::any()
+                .add(Column::SpaceId.eq(space_id))
+                .add(Column::SpaceId.is_null())
+                .add(Column::Kind.eq(super::AGENT_RENAMED.name)),
+        )
+        .limit(1)
+        .into_tuple()
+        .one(tx)
+        .await?;
+    Ok(found.is_some())
+}
+
 pub(super) const MAX_EVENT_SCOPES: u64 = 1_000;
 
 pub(super) async fn events_by_id(

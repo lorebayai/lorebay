@@ -51,7 +51,7 @@ use crate::repository::{
     TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
-    AgentVendorMark, CallTarget, Caller, HostTarget, LibrarySettings, LibraryState,
+    AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings, LibraryState,
     OperationHandle, VendorStrength,
 };
 
@@ -105,6 +105,21 @@ pub struct ProposalWordTarget {
 #[builder(field_defaults(setter(into)))]
 pub struct AchievementWords {
     pub checks: Vec<AchievementCheck>,
+}
+
+impl AchievementWords {
+    /// The checks' wordings as one text, `; ` between checks.
+    pub fn wordings(&self) -> String {
+        let worded = |check: &AchievementCheck| {
+            let parts = check.wording.parts.iter().map(|part| match part {
+                GoalTextPart::Inferred { inferred } => inferred.as_str(),
+                GoalTextPart::Quoted { quoted, .. } => quoted.as_str(),
+            });
+            parts.collect::<String>()
+        };
+        let checks = self.checks.iter().map(worded);
+        checks.collect::<Vec<_>>().join("; ")
+    }
 }
 
 /// One check as the owner confirms it.
