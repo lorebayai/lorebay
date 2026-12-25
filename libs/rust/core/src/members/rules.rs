@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::slice::from_ref;
+use std::sync::Arc;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -382,7 +383,7 @@ pub async fn list_space_members(
                     .map_err(SpaceAccessError::from)?;
                 let (space, _) = tenant_space(tx, caller, slug).await?;
                 check_role(
-                    tx,
+                    handle,
                     caller,
                     SpaceReference {
                         id: space.id.to_string(),
@@ -462,7 +463,7 @@ async fn check_people_adder(
     let space = member_add_space(handle, &person, reference, Some(SpaceRole::Viewer)).await?;
     let tx = handle.transaction();
     if caller.is_agent() {
-        if role_in_space(tx, caller, &space.checked.id)
+        if role_in_space(handle, caller, &space.checked.id)
             .await?
             .is_none()
         {
@@ -673,7 +674,7 @@ async fn member_add_space(
     let tx = handle.transaction();
     let (space, slug) = tenant_space(tx, caller, reference).await?;
     let id = space.id.to_string();
-    let caller_role = role_in_space(tx, caller, &id)
+    let caller_role = role_in_space(handle, caller, &id)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     if space.state == "archived" {
@@ -793,7 +794,7 @@ pub(crate) async fn add_member(
     (space, person): (&str, &str),
     role: SpaceRole,
 ) -> Result<(), SpaceMemberError> {
-    let handle = OperationHandle::Read(write.transaction());
+    let handle = OperationHandle::Read(write.transaction(), &write.state().settings().catalogs);
     let space = member_add_space(handle, caller, space, Some(role)).await?;
     let plan = member_add_target(write.transaction(), caller, space, (person, None)).await?;
     finish_member_add(write, caller, plan).await?;
@@ -808,9 +809,11 @@ async fn add_member_in(
     role: Option<SpaceRole>,
 ) -> Result<(MemberAddition, Uuid), SpaceMemberError> {
     caller.person()?;
+    // Owned, so that later writes can borrow `write` again.
+    let catalogs = Arc::clone(&write.state().settings().catalogs);
     let tx = write.transaction();
     let caller = admission_caller(write.state().read_caller(tx, caller).await)?;
-    let handle = OperationHandle::Read(tx);
+    let handle = OperationHandle::Read(tx, &catalogs);
     let observed = member_add_space(handle, &caller, reference, role).await;
     let space = if let Some(id) = pinned {
         let space = observed.map_err(stale_if_changed)?;
@@ -835,7 +838,8 @@ async fn add_member_in(
         .map_err(SpaceAccessError::from)
         .map_err(SpaceMemberError::from)
         .map_err(stale_if_changed)?;
-    recheck_member_add(tx, &caller, (reference, role), subject, &plan).await?;
+    let handle = OperationHandle::Read(tx, &catalogs);
+    recheck_member_add(handle, &caller, (reference, role), subject, &plan).await?;
     if plan.active().is_none() {
         let id = plan.person.id.to_string();
         let ask = plan.ask(&caller, &id);
@@ -844,6 +848,7 @@ async fn add_member_in(
             .await??;
     }
     let tx = write.transaction();
+    let handle = OperationHandle::Read(tx, &catalogs);
     let person_id = plan.person.id;
     lock_member_person(tx, &caller, (subject.0, Some(person_id)))
         .await?
@@ -856,7 +861,7 @@ async fn add_member_in(
     let refreshed =
         admission_caller(write.state().read_caller(tx, &caller).await).map_err(stale_if_changed)?;
     check_admission_caller(&caller, &refreshed)?;
-    recheck_member_add(tx, &caller, (reference, role), subject, &plan).await?;
+    recheck_member_add(handle, &caller, (reference, role), subject, &plan).await?;
     finish_member_add(write, &caller, plan).await
 }
 
@@ -912,13 +917,14 @@ fn stale_if_changed(error: SpaceMemberError) -> SpaceMemberError {
 }
 
 async fn recheck_member_add(
-    tx: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     (reference, role): (&str, Option<SpaceRole>),
     subject: (&str, Option<Uuid>),
     plan: &MemberAddTarget,
 ) -> Result<(), SpaceMemberError> {
-    let space = member_add_space(OperationHandle::Read(tx), caller, reference, role)
+    let tx = handle.transaction();
+    let space = member_add_space(handle, caller, reference, role)
         .await
         .map_err(stale_if_changed)?;
     if plan.space != space {
@@ -944,15 +950,10 @@ async fn finish_member_add(
         id: plan.space.checked.id,
     };
     // The planned role already passed the add rules, which admit a Contributor in some spaces.
-    let authorized = check_role(
-        write.transaction(),
-        caller,
-        reference,
-        &[plan.space.caller_role],
-    )
-    .await
-    .map_err(SpaceMemberError::from)
-    .map_err(stale_if_changed)?;
+    let authorized = check_role(write.handle(), caller, reference, &[plan.space.caller_role])
+        .await
+        .map_err(SpaceMemberError::from)
+        .map_err(stale_if_changed)?;
     let space = open_space(write, id, SpaceEntry::Target(authorized.role))
         .await
         .map_err(SpaceMemberError::from)
@@ -1147,7 +1148,7 @@ pub(crate) async fn change_agent_role(
         .await
         .map_err(SpaceAccessError::from)?;
     let sponsor = lock_sponsor_person(tx, caller, target).await?;
-    let (authorized, _) = check_locked_space(tx, caller, slug).await?;
+    let (authorized, _) = check_locked_space(write.handle(), caller, slug).await?;
     let space_id = require_stored_id(&authorized.space.id)?;
     let space = open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
     let sponsor = sponsor.ok_or(SpaceMemberError::NotFound)?;
@@ -1821,7 +1822,7 @@ async fn mutation_target(
         .await
         .map_err(SpaceAccessError::from)?;
     let target_person = lock_member_person(transaction, caller, person).await?;
-    let (authorized, space_name) = check_locked_space(transaction, caller, slug).await?;
+    let (authorized, space_name) = check_locked_space(write.handle(), caller, slug).await?;
     let account = target_person.ok_or(SpaceMemberError::NotFound)?;
     let target = MemberRepository::builder()
         .connection(transaction)
@@ -1883,20 +1884,21 @@ struct AuthorizedSpace {
 }
 
 async fn check_space(
-    transaction: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     slug: &str,
     allowed: &[SpaceRole],
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
-    let space = resolve_space(transaction, caller, slug).await?;
-    check_role(transaction, caller, space, allowed).await
+    let space = resolve_space(handle.transaction(), caller, slug).await?;
+    check_role(handle, caller, space, allowed).await
 }
 
 async fn check_locked_space(
-    transaction: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     slug: &str,
 ) -> Result<(AuthorizedSpace, String), SpaceAccessError> {
+    let transaction = handle.transaction();
     let (space, _) = tenant_space(transaction, caller, slug).await?;
     let name = space.name;
     let space = SpaceReference {
@@ -1907,19 +1909,16 @@ async fn check_locked_space(
         .build()
         .lock_space(&space.id)
         .await?;
-    Ok((
-        check_role(transaction, caller, space, MANAGE_ROLES).await?,
-        name,
-    ))
+    Ok((check_role(handle, caller, space, MANAGE_ROLES).await?, name))
 }
 
 async fn check_role(
-    transaction: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     space: SpaceReference,
     allowed: &[SpaceRole],
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
-    let role = role_in_space(transaction, caller, &space.id)
+    let role = role_in_space(handle, caller, &space.id)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     if !allowed.contains(&role) {
@@ -1960,8 +1959,7 @@ pub async fn read_space_member(
             "get_space",
             CallTarget::Space(space),
             async |handle| {
-                let authorized =
-                    check_space(handle.transaction(), caller, space, READ_ROLES).await?;
+                let authorized = check_space(handle, caller, space, READ_ROLES).await?;
                 let people = PersonRepository::builder()
                     .connection(handle.transaction())
                     .build();
@@ -2047,7 +2045,7 @@ async fn read_agent_member_target(
                 let reference = SpaceReference {
                     id: space.id.to_string(),
                 };
-                check_role(tx, caller, reference, MANAGE_ROLES).await?;
+                check_role(handle, caller, reference, MANAGE_ROLES).await?;
                 // Archiving removes agents from the space, so check the space before looking them up.
                 if space.state == "archived" {
                     return Err(SpaceAccessError::Archived { space: space.name }.into());

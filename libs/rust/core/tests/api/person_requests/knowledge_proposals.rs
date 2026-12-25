@@ -102,6 +102,8 @@ async fn assert_writer_and_approver(fixture: &Fixture) -> anyhow::Result<()> {
             "approved_by": {"id": bob.person_id, "name": "bob"},
             "at": null,
             "channel": "on the web",
+            "channel_code": "web",
+            "channel_values": {},
             "mark": null,
         })
     );

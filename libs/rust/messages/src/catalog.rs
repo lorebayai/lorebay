@@ -186,20 +186,38 @@ impl Catalogs {
             .find_map(|catalog| catalog.attribute(id, "title", *locale))
     }
 
+    /// The values to store beside `code` so that `stored` words `message` again, or `None`
+    /// unless `message` is `code`'s own, from the catalog `stored` reads, with exactly the text
+    /// and counts its English names.
+    pub fn storable_values(&self, code: &str, message: &Message) -> Option<Map<String, JsonValue>> {
+        let id = message_id(code);
+        let (catalog, names) = self.defining(&id)?;
+        if message.id() != Some(&id) || message.defined_in() != Some(catalog) {
+            return None;
+        }
+        let values = message.values()?;
+        let all_named = values.keys().all(|name| names.contains(name.as_str()));
+        (all_named && values.len() == names.len()).then_some(values)
+    }
+
     /// The message stored as `code` and `values`, or `stored-unknown` when it can't be read.
     pub fn stored(&self, code: &str, values: &Map<String, JsonValue>) -> Message {
         let id = message_id(code);
-        let found = self
-            .catalogs
-            .iter()
-            .find_map(|catalog| Some((*catalog, catalog.english_names(&id)?)));
-        if let Some((catalog, names)) = found
+        if let Some((catalog, names)) = self.defining(&id)
             && let Some(parsed) = stored_values(values, &names)
         {
             return Message::stored(catalog, id, parsed);
         }
         tracing::warn!(code, "stored message cannot be read from catalogs");
         stored_unknown(code)
+    }
+
+    /// The first catalog that words `id` in English, and the value names those words use.
+    fn defining(&self, id: &str) -> Option<(&'static Catalog, BTreeSet<&'static str>)> {
+        self.catalogs.iter().find_map(|&catalog| {
+            let names = catalog.english_names(id)?;
+            Some((catalog, names))
+        })
     }
 }
 
