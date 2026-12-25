@@ -390,7 +390,13 @@ export function SpaceMembersClient({
         setConfirmError(undefined);
         setReceipt(undefined);
         setRefusal(undefined);
-        setRemoval({ agents: [], goals: [] });
+        setRemoval({
+          agents: subject.person.agents.map((agent) => ({
+            agent,
+            effects: [],
+          })),
+          goals: [],
+        });
         setDialog({ kind: "viewer", id: subject.person.id });
         return;
       }
