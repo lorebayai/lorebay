@@ -24,8 +24,8 @@ use super::task_access::{TaskAccessError, TaskAction, check_task, check_task_par
 use super::time::now_millis;
 use super::turned_down::TurnedDown;
 use super::{
-    AgentFileLink, AgentFileSummary, AgentFileTextError, CallerError, KnowledgeProposalVendor,
-    LinkRole, NewAgentFile, TaskTarget,
+    AgentFileLink, AgentFileSummary, AgentFileTextError, AgentMark, CallerError, LinkRole,
+    NewAgentFile, TaskTarget,
 };
 use crate::domain::stored::{stored_time, wire_time};
 use crate::entity::{
@@ -148,7 +148,7 @@ pub struct AgentFile {
     pub agent_name: String,
     /// The Web API's alone: MCP's answers and the export leave the tool out.
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -237,7 +237,7 @@ impl AgentFile {
             .key(format_key(KeyKind::File, model.number))
             .agent_id(file_agent(model.agent_id)?.to_string())
             .agent_name(agent_name)
-            .agent_vendor(None)
+            .agent_mark(None)
             .file_name(None)
             .summary(model.summary)
             .role(None)
@@ -284,7 +284,7 @@ impl AgentFile {
             .key(format_key(KeyKind::File, model.number))
             .agent_id(file_agent(stored.agent_id)?.to_string())
             .agent_name(agent_name)
-            .agent_vendor(None)
+            .agent_mark(None)
             .file_name(Some(file_name))
             .summary(stored.summary.clone())
             .role(Some(role))

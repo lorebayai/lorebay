@@ -301,7 +301,7 @@ impl From<KnowledgeWriterAgent> for KnowledgeWriterAgentResponse {
         Self::builder()
             .id(agent.id)
             .name(agent.name)
-            .vendor(agent.vendor.map(|mark| *mark))
+            .vendor(agent.mark.map(|mark| mark.vendor))
             .build()
     }
 }

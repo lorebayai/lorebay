@@ -16,9 +16,9 @@ use url::Url;
 
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
-    call, create_password_session_ok, create_space, exchange_client_with, join_agent_in_space,
-    list, list_page, list_response, login, namespace_path, namespace_space_path, password_session,
-    request, two_people,
+    call, create_password_session_for, create_password_session_ok, create_space,
+    exchange_client_with, join_agent_in_space, list, list_page, list_response, login,
+    namespace_path, namespace_space_path, password_session, request, two_people,
 };
 use crate::idempotency::replay;
 use crate::knowledge::helpers::create as create_knowledge;
@@ -453,7 +453,10 @@ async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
         assert!(item["position"].is_string());
         assert_eq!(item["asker"]["kind"], "agent");
         assert!(item["asker"]["id"].is_string());
-        assert_eq!(item["asker"]["sponsor"], to);
+        assert_eq!(
+            item["asker"]["sponsor"],
+            json!({"id":to,"name":TEST_USERNAME})
+        );
         assert_eq!(
             item["asker"]["vendor"],
             json!({"name":"Asker","strength":"self_described"})
@@ -1027,5 +1030,37 @@ async fn non_lead_join_decline_refuses_role_before_validation() {
         "access.role_not_allowed",
     )
     .await;
+    server.stop().await;
+}
+
+/// Bob's "Harbor" asks to join a space where agents wait for an OK, which Alice gives.
+#[tokio::test]
+async fn join_request_action_names_agent_person_for_another_reader() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    let space = create_space(&server, &alice, "Team").await;
+    let reviewer = authorize_for(&server, &alice, "Reviewer").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let settings = (
+        Method::PATCH,
+        namespace_space_path("team"),
+        json!({"agent_ok":true}),
+    );
+    let changed = request(&server, &alice, settings.0, &settings.1, settings.2).await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    let bob = login(&server, "bob").await;
+    pending_member_join(&server, &bob, "Harbor").await;
+
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let pending = web_inbox_page(&server, &web, &requests_path(), &[]).await["items"][0].clone();
+    let own_web = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let path = format!("{}/{}", requests_path(), pending["id"].as_str().unwrap());
+    let own = web_inbox_page(&server, &own_web, &path, &[]).await;
+    let arguments = json!({"space_id":space["id"]});
+    let listed = call(&server, &reviewer, "list_requests", arguments).await;
+
+    let actions = [&pending, &own, &listed["items"][0]].map(|item| &item["words"]["action"]);
+    let named = "bob's Harbor's request to work in Team";
+    assert_eq!(actions, [named, "Harbor's request to work in Team", named]);
     server.stop().await;
 }

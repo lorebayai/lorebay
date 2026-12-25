@@ -78,15 +78,17 @@ pub fn millis(time: &Value) -> Value {
     )
 }
 
-/// Drops each agent's tool mark, which only Web API task and Knowledge answers carry.
+/// Drops each agent's tool mark and person, which only Web API task and Knowledge answers carry.
 pub fn without_marks(value: Value) -> Value {
     match value {
         Value::Object(mut fields) => {
-            fields.remove("agent_vendor");
-            fields.remove("planner_agent_vendor");
-            fields.remove("state_changed_agent_vendor");
+            for mark in ["agent", "planner_agent", "state_changed_agent"] {
+                fields.remove(&format!("{mark}_vendor"));
+                fields.remove(&format!("{mark}_sponsor"));
+            }
             if let Some(Value::Object(by)) = fields.get_mut("by") {
                 by.remove("vendor");
+                by.remove("sponsor");
             }
             if let Some(Value::Object(writer)) = fields.get_mut("written_by")
                 && let Some(Value::Object(agent)) = writer.get_mut("agent")

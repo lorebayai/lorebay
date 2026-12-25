@@ -3,11 +3,68 @@ use serde_json::{Value, json};
 
 use crate::agents::agent_files::helpers::{complete, register};
 use crate::helpers::{
-    Server, authorize_for, call, call_error, done_result, millis, request, task_key, upload_ok,
-    with_millis,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, authorize_for, call, call_error,
+    create_password_session_for, done_result, login, millis, namespace_path, request, task_key,
+    upload_ok, with_millis,
 };
+use crate::previews::internal_get;
 
-use super::helpers::{SPACE, append, create, outline, read, setup, tasks_path};
+use super::helpers::{SPACE, append, create, outline, read, setup, space_member, tasks_path};
+
+/// Bob joins the team, and Bob's agent works on a task Alice can read.
+async fn work_by_bobs_agent() -> (Server, Value, Value) {
+    let (server, alice, _) = setup().await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Claude Code").await;
+    let task = create(&server, &agent, SPACE, "Shared work").await;
+    append(&server, &agent, &task, "First step").await;
+    let id = read(&server, &alice, &task_key(1)).await["person_id"].clone();
+    (server, alice, json!({"id":id,"name":"bob"}))
+}
+
+#[tokio::test]
+async fn task_answers_give_agent_person_beside_bare_name() {
+    let (server, _, sponsor) = work_by_bobs_agent().await;
+    let path = format!("{}/{}", tasks_path(), task_key(1));
+    for reader in [TEST_USERNAME, "bob"] {
+        let web = create_password_session_for(&server, reader, DEVICE_A).await;
+        let row = web_read(&server, &web, &tasks_path()).await["items"][0].clone();
+        let page = web_read(&server, &web, &path).await;
+        let history = web_read(&server, &web, &format!("{path}/history")).await;
+        let checkpoint = history["items"][0].clone();
+        let names = [
+            &row["agent_name"],
+            &page["agent_name"],
+            &checkpoint["agent"]["name"],
+        ];
+        assert_eq!(names, ["Claude Code"; 3]);
+        for answer in [row, page, checkpoint] {
+            assert_eq!(answer["agent_sponsor"], sponsor, "{answer}");
+        }
+    }
+    server.stop().await;
+}
+
+async fn web_read(server: &Server, web: &Value, path: &str) -> Value {
+    let response = internal_get(server, web, path).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn task_answers_keep_removed_person_beside_agent_name() {
+    let (server, _, sponsor) = work_by_bobs_agent().await;
+    let directory = server.stop().await;
+    let users = [(TEST_USERNAME, TEST_PASSWORD)];
+    let server = Server::restart_with_users(directory, &users).await;
+    let web = create_password_session_for(&server, TEST_USERNAME, DEVICE_A).await;
+    let people = web_read(&server, &web, &namespace_path("/people")).await;
+    assert_eq!(people["items"].as_array().unwrap().len(), 1, "{people}");
+    let row = web_read(&server, &web, &tasks_path()).await["items"][0].clone();
+    assert_eq!(row["agent_sponsor"], sponsor, "{row}");
+    server.stop().await;
+}
 
 #[tokio::test]
 async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {

@@ -481,6 +481,10 @@ pub struct GoalPursuer {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalReleased {
+    /// The agent that stopped.
+    pub agent: PersonRef,
+    /// The person on whose behalf the agent acted.
+    pub sponsor: PersonRef,
     /// The human-readable statement accompanying this record.
     pub words: String,
     /// Why the agent stopped, on one line.

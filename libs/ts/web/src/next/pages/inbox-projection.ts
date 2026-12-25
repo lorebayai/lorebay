@@ -282,7 +282,8 @@ export function requestView(
     id: row.id,
     kind,
     asker: row.asker.name ?? "",
-    askerSponsor: row.asker.kind === "agent" ? row.asker.sponsor : undefined,
+    askerSponsor:
+      row.asker.kind === "agent" ? row.asker.sponsor.name : undefined,
     askerId: row.asker.kind === "agent" ? row.asker.id : undefined,
     askerHarness:
       row.asker.kind === "agent" ? row.asker.vendor?.name : undefined,
