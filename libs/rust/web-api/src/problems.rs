@@ -196,6 +196,18 @@ pub(crate) const TASK_PASSAGE_OUT_OF_RANGE: ErrorCode = ErrorCode {
     title: "Passage lines out of range",
     exit_code: 2,
 };
+pub(crate) const TASK_PASSAGE_QUOTE_MISSING: ErrorCode = ErrorCode {
+    code: "task.passage_quote_missing",
+    status: 422,
+    title: "Passage quote not found",
+    exit_code: 2,
+};
+pub(crate) const TASK_PASSAGE_AMBIGUOUS: ErrorCode = ErrorCode {
+    code: "task.passage_ambiguous",
+    status: 422,
+    title: "Passage quote ambiguous",
+    exit_code: 2,
+};
 
 pub(crate) const PREVIEWS_NOT_READY: ErrorCode = ErrorCode {
     code: "previews.not_ready",
@@ -591,6 +603,8 @@ impl From<TaskError> for ApiProblem {
                     "task.passage_not_text" => TASK_PASSAGE_NOT_TEXT,
                     "task.passage_version_mismatch" => TASK_PASSAGE_VERSION_MISMATCH,
                     "task.passage_out_of_range" => TASK_PASSAGE_OUT_OF_RANGE,
+                    "task.passage_quote_missing" => TASK_PASSAGE_QUOTE_MISSING,
+                    "task.passage_ambiguous" => TASK_PASSAGE_AMBIGUOUS,
                     _ => return Self::internal(&error),
                 };
                 Self::new(code, error.to_string())

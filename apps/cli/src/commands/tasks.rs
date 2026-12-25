@@ -55,7 +55,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             reviewer,
         } => {
             let (space, task) = task_named(store, space.as_deref(), &task).await?;
-            review(&space, &task, &reviewer).await
+            review(&space, &task, reviewer.as_deref()).await
         }
         TaskCommand::Show {
             space,
@@ -223,13 +223,17 @@ fn verify_output(body: Value) -> Outcome {
     Outcome::new(body, Fields::builder().values(fields).build())
 }
 
-async fn review(space: &Space, task: &str, reviewer: &str) -> Result<Outcome> {
+async fn review(space: &Space, task: &str, reviewer: Option<&str>) -> Result<Outcome> {
+    let payload = match reviewer {
+        Some(reviewer) => json!({ "reviewer": reviewer }),
+        None => json!({}),
+    };
     let body = Http::new()?
         .authorized(
             &space.session,
             Method::POST,
             &space.path(&[TASKS, task, "review"])?,
-            Some(&json!({ "reviewer": reviewer })),
+            Some(&payload),
         )
         .await?;
     Ok(review_output(body))
