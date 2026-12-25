@@ -47,13 +47,15 @@ function safeTerms(
   return href ? { href, vendor } : undefined;
 }
 
-function consentTool({ tool, data_terms }: SignInRequest): ConsentTool {
+function consentTool({
+  tool,
+  data_terms,
+}: SignInRequest): ConsentTool | undefined {
   const uri = tool.redirect_uri ? URL.parse(tool.redirect_uri) : null;
+  if (tool.redirect_uri && !["https:", "http:"].includes(uri?.protocol ?? ""))
+    return undefined;
   const host = uri?.hostname.replace(/\.+$/, "") ?? "";
-  const local =
-    uri &&
-    (!["https:", "http:"].includes(uri.protocol) ||
-      /^((.*\.)?localhost|127(\.\d+){3}|\[::1\])$/.test(host));
+  const local = /^((.*\.)?localhost|127(\.\d+){3}|\[::1\])$/.test(host);
   return {
     name: tool.name,
     mark: tool.vendor.code ?? undefined,
@@ -145,6 +147,8 @@ async function consentPageContent({ token }: { token?: string }) {
     ? [{ ...record.tenant, read_only: record.read_only }]
     : (record.namespaces ?? []);
   if (!prompt || allowed.length === 0) return <ConsentView state="lapsed" />;
+  const tool = consentTool(record);
+  if (!tool) return <ConsentView state="refused" cause="address" />;
   const choosePosts =
     record.kind === "first_sign_in" && record.posts_set_by !== "tool";
   const declaredPosts =
@@ -152,7 +156,7 @@ async function consentPageContent({ token }: { token?: string }) {
   return (
     <ConsentClient
       request={prompt}
-      tool={consentTool(record)}
+      tool={tool}
       namespaces={allowed.map((org) => ({
         id: org.slug,
         ...party(org.person_name ?? org.name),

@@ -401,7 +401,7 @@ struct ToolResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     document_host: Option<String>,
-    /// The redirect address the server checked for the sign-in.
+    /// The redirect address the server checked for the sign-in, in the server's own form.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     redirect_uri: Option<String>,
@@ -454,6 +454,10 @@ struct SignInNamespaceResponse {
     read_only: bool,
 }
 
+fn in_server_form(redirect_uri: String) -> String {
+    Url::parse(&redirect_uri).map_or(redirect_uri, String::from)
+}
+
 impl From<SignInRequestDetails> for SignInRequestResponse {
     fn from(details: SignInRequestDetails) -> Self {
         let posts = details.authorization.posts;
@@ -488,7 +492,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
                     .version(details.authorization.software_version)
                     .vendor(VendorResponse::from(details.authorization.vendor))
                     .document_host(details.authorization.document_host)
-                    .redirect_uri(details.authorization.redirect_uri)
+                    .redirect_uri(in_server_form(details.authorization.redirect_uri))
                     .build(),
             )
             .person(
@@ -694,7 +698,7 @@ fn hand_off_details(
                 strength: sign_in.vendor_strength,
             },
             document_host: client.as_ref().and_then(document_host),
-            redirect_uri: Some(sign_in.redirect_uri),
+            redirect_uri: Some(in_server_form(sign_in.redirect_uri)),
         },
         read_only: reads_only(&person),
         person: PersonResponse {
