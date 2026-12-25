@@ -407,10 +407,9 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         expected["state_changed_by"] = json!(server.username);
         expected["state_changed_agent_name"] = serde_json::Value::Null;
         expected["state_changed_agent_id"] = serde_json::Value::Null;
-        expected
-            .as_object_mut()
-            .unwrap()
-            .remove("state_changed_agent_vendor");
+        for field in ["state_changed_agent_vendor", "state_changed_agent_sponsor"] {
+            expected.as_object_mut().unwrap().remove(field);
+        }
         expected["state_changed_at"] = json!(ended);
         for files in ["/files", "/result/deliverables"] {
             for file in expected.pointer_mut(files).unwrap().as_array_mut().unwrap() {
@@ -520,8 +519,9 @@ async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person
 async fn task_outline_prints_checkpoints_in_time_order() {
     let (server, space, agent) = task_context().await;
     let task = create_task(&server, &space, &agent, "Checkpoints").await;
-    let author_id =
-        read_task(&server, &space, task["key"].as_str().unwrap()).await["holder_id"].clone();
+    let claimed = read_task(&server, &space, task["key"].as_str().unwrap()).await;
+    let author_id = claimed["holder_id"].clone();
+    let sponsor = json!({"id":claimed["person_id"],"name":server.username});
     let mut contents = vec!["**First**\n- detail\tcode\u{1b}[31m\r\u{7}\u{200f}".to_owned()];
     contents.extend((2..=30).map(|number| format!("Checkpoint {number}")));
     let first = json!({"headline":"First","body":contents[0],"steps":{"done":1,"of":30}});
@@ -532,7 +532,7 @@ async fn task_outline_prints_checkpoints_in_time_order() {
     }
     assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
     let expected: Vec<_> = contents.iter().zip(&times).enumerate().map(|(index, (content, time))|
-        json!({"at":time,"agent":{"id":&author_id,"name":"Task agent"},"agent_vendor":{"name":"Task agent","strength":"self_described"},"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":30})} else {Value::Null},"chapter":index+2})).collect();
+        json!({"at":time,"agent":{"id":&author_id,"name":"Task agent"},"agent_vendor":{"name":"Task agent","strength":"self_described"},"agent_sponsor":&sponsor,"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":30})} else {Value::Null},"chapter":index+2})).collect();
     for mode in ["human", "json"] {
         let (first, last) = task_pages(
             &server,

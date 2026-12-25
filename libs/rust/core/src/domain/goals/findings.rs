@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_ref;
 
+use lorebay_messages::{Message, Value, message};
 use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde_json::json;
 use uuid::Uuid;
@@ -35,7 +36,7 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, FINDING_ADDED, LibraryState, OperationAccess, OperationHandle, TargetKind,
-    Write, WriteOperation,
+    Write, WriteOperation, messages,
 };
 
 /// Records one finding on a check, from a person or an agent that pursues or verifies the goal.
@@ -457,10 +458,15 @@ async fn require_role(
     if verifies(write, row.id, require_stored_id(caller.agent()?)?).await? {
         return Ok(());
     }
-    Err(GoalError::NotJoined(format!(
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "agent-only refusal stays English"
+    )]
+    let detail = Message::verbatim(format!(
         "Join {} as verifying before you record a finding on it.",
         goal_key(row)
-    )))
+    ));
+    Err(GoalError::NotJoined(detail))
 }
 
 /// A person's finding is independent; an agent's only outside every pursuer's party.
@@ -492,7 +498,17 @@ pub(super) fn check_by_reference<'a>(
     let number = identities
         .iter()
         .find(|identity| identity.id == check.check_id)
-        .ok_or_else(|| invalid(field, format!("{} has no {reference}.", goal_key(row))))?
+        .ok_or_else(|| {
+            invalid(
+                field,
+                message!(
+                    messages,
+                    "core-validation-failed-goal-no-check",
+                    goal = Value::Text(goal_key(row)),
+                    reference = Value::Text(reference.to_owned())
+                ),
+            )
+        })?
         .number;
     Ok((number, check))
 }
@@ -510,32 +526,38 @@ fn require_wording(
         }
         return Err(invalid(
             "wording_version",
-            "Give the wording version you read.",
+            message!(
+                messages,
+                "core-validation-failed-goal-wording-version-required"
+            ),
         ));
     };
     if given < 1 || given > row.terms_version {
         return Err(invalid(
             "wording_version",
-            format!(
-                "Give a terms version of {} from 1 to {}.",
-                goal_key(row),
-                row.terms_version
+            message!(
+                messages,
+                "core-validation-failed-goal-wording-version-range",
+                goal = Value::Text(goal_key(row)),
+                max = Value::Count(row.terms_version)
             ),
         ));
     }
     if given >= check.wording_version || only_reopened(older, check, given)? {
         return Ok(());
     }
-    let again = if check.kind == "target" {
-        "a reading"
+    let kind = if check.kind == "target" {
+        "target"
     } else {
-        "a pass or a fail"
+        "other"
     };
-    Err(GoalError::CheckChanged(format!(
-        "{} changed since you read it. At version {} it reads: '{}'. Read it, then record {again} again.",
-        format_key(KeyKind::Check, number),
-        check.wording_version,
-        text_words(&check.wording)?
+    Err(GoalError::CheckChanged(message!(
+        messages,
+        "goal-check-changed-finding",
+        kind = Value::Text(kind.to_owned()),
+        check = Value::Text(format_key(KeyKind::Check, number)),
+        version = Value::Count(check.wording_version),
+        wording = Value::Text(text_words(&check.wording)?)
     )))
 }
 
@@ -569,7 +591,10 @@ fn judge(
     reading: Option<NewGoalReading>,
 ) -> Result<Judged, GoalError> {
     if verdict.is_some() && reading.is_some() {
-        return Err(invalid("verdict", "Give a verdict or a reading, not both."));
+        return Err(invalid(
+            "verdict",
+            message!(messages, "core-validation-failed-goal-verdict-or-reading"),
+        ));
     }
     if check.kind != "target" {
         if reading.is_some() {
@@ -578,9 +603,20 @@ fn judge(
         return match verdict {
             Some(GoalVerdict::Fail) => Ok((FAILED, None)),
             Some(GoalVerdict::Pass) => Ok((PASSED, None)),
-            None => Err(invalid("verdict", "Give pass or fail.")),
+            None => Err(invalid(
+                "verdict",
+                message!(messages, "core-validation-failed-goal-verdict-required"),
+            )),
         };
     }
+    judge_reading(number, check, reading)
+}
+
+fn judge_reading(
+    number: i64,
+    check: &space_goal_term_check::Model,
+    reading: Option<NewGoalReading>,
+) -> Result<Judged, GoalError> {
     let (Some(expected), Some(target), Some(direction)) = (
         &check.target_unit,
         check.target_value,
@@ -595,14 +631,19 @@ fn judge(
     else {
         return Err(invalid(
             "reading",
-            format!(
-                "Not recorded: a reading on {} needs a value in {expected}.",
-                format_key(KeyKind::Check, number)
+            message!(
+                messages,
+                "core-validation-failed-goal-reading-required",
+                check = Value::Text(format_key(KeyKind::Check, number)),
+                expected = Value::Text(expected.clone())
             ),
         ));
     };
     if !value.is_finite() {
-        return Err(invalid("reading.value", "Give a finite number."));
+        return Err(invalid(
+            "reading.value",
+            message!(messages, "core-validation-failed-goal-reading-finite"),
+        ));
     }
     clean(&mut unit, "reading.unit", UNIT_LIMIT)?;
     if &unit != expected {
@@ -627,20 +668,28 @@ fn evidence(
     note: Option<String>,
 ) -> Result<(Option<String>, Option<String>), GoalError> {
     if caller.is_agent() && note.is_some() {
-        return Err(invalid("note", "Only a person can add a note."));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "agent-only refusal stays English"
+        )]
+        let detail = Message::verbatim("Only a person can add a note.");
+        return Err(invalid("note", detail));
     }
     let link = link
         .map(|link| {
             LinkAddress::try_from(link)
                 .map(String::from)
-                .map_err(|error| invalid("evidence", error.to_string()))
+                .map_err(|error| invalid("evidence", error.message()))
         })
         .transpose()?;
     let note = note
         .map(|mut note| clean(&mut note, "note", TEXT_LIMIT).map(|()| note))
         .transpose()?;
     if !caller.is_agent() && link.is_none() && note.is_none() {
-        return Err(invalid("evidence", "Give a link or a note."));
+        return Err(invalid(
+            "evidence",
+            message!(messages, "core-validation-failed-goal-evidence-required"),
+        ));
     }
     Ok((link, note))
 }

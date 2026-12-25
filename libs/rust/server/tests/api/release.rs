@@ -295,7 +295,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state figures home overview suggestions previews rich_previews opened_signal
     achievement_requests step_up";
 pub(super) const DEFAULT_OFF_SURFACES: &str =
-    "comments personal_spaces overview achievement_requests step_up";
+    "comments personal_spaces achievement_requests step_up";
 const REMOVED_FROM_ORG: &str = "was removed from Our organization";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     webhooks track_record lenses layout_versions quick_cards

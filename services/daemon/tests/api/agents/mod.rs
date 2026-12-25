@@ -1664,7 +1664,7 @@ fn assert_resolved_join_item(
     assert_eq!(item["state"], "resolved");
     assert_eq!(
         item["asker"],
-        json!({"kind": "agent", "id": agent_id, "name": agent_name, "sponsor": alice_id})
+        json!({"kind": "agent", "id": agent_id, "name": agent_name, "sponsor": {"id": alice_id, "name": "alice"}})
     );
     assert_eq!(
         item["target"],
