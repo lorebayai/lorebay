@@ -9,9 +9,11 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
 use super::error::{OAuthError, no_store_headers};
-use super::{AUTHORIZATION_CODE_GRANT, REFRESH_TOKEN_GRANT};
+use super::{AUTHORIZATION_CODE_GRANT, REFRESH_TOKEN_GRANT, RUN_CODE_GRANT};
 use crate::AuthState;
-use crate::domain::oauth_token::{CodeExchange, TokenGrant, TokenRefresh, grant_tokens};
+use crate::domain::oauth_token::{
+    CodeExchange, RunCodeExchange, TokenGrant, TokenRefresh, grant_tokens,
+};
 use crate::domain::person_sign_in::Tokens;
 use crate::domain::resource::resolve_resource;
 use crate::domain::{authorization_server_metadata, mcp_resource, names_document};
@@ -84,6 +86,13 @@ impl TokenRequest {
                 TokenRefresh::builder()
                     .client_id(client_id)
                     .refresh_token(required_secret(self.refresh_token)?)
+                    .target_tenant(None)
+                    .build(),
+            )),
+            RUN_CODE_GRANT => Ok(TokenGrant::RunCode(
+                RunCodeExchange::builder()
+                    .client_id(client_id)
+                    .code(required_secret(self.code)?)
                     .target_tenant(None)
                     .build(),
             )),

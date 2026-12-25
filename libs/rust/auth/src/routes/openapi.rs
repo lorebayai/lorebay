@@ -24,6 +24,7 @@ use crate::me::{self, namespaces};
         agents::read_sign_in,
         agents::disconnect,
         agents::disconnect_sign_in,
+        agents::runs::add_run,
         agents::mint_renewal_token,
         agents::renew_claim,
         agents::join,

@@ -15,7 +15,7 @@ use crate::entity::agent_sign_in;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 
-/// Whether the join prompt offers the plugin's request: the person's latest live Claude Code
+/// Whether the join prompt offers the plugin's request: the person's latest live Claude Code tool
 /// sign-in in the tenant still awaits the plugin.
 pub async fn plugin_suggested(
     database: &lorebay_database::Database,
@@ -26,7 +26,9 @@ pub async fn plugin_suggested(
 ) -> anyhow::Result<bool> {
     let tenant = require_stored_id(tenant)?;
     let rows = live_sign_ins(database, (tenant, require_stored_id(person)?), now, unused).await?;
-    let latest = rows.iter().find(|row| sign_in_tool(row) == PLUGIN_TOOL);
+    let latest = rows
+        .iter()
+        .find(|row| sign_in_tool(row) == Some(PLUGIN_TOOL));
     let Some(latest) = latest.filter(|row| awaits_plugin(row)) else {
         return Ok(false);
     };
@@ -53,19 +55,21 @@ pub async fn plugin_suggestion_due(
 }
 
 /// Only the plugin asks for a renewal-only credential, so a Claude Code sign-in without one hasn't
-/// heard from it.
+/// heard from it. A run connects no tool a person could add the plugin to.
 pub(super) fn awaits_plugin(row: &agent_sign_in::Model) -> bool {
-    sign_in_tool(row) == PLUGIN_TOOL && row.renewal_token_hash.is_none()
+    sign_in_tool(row) == Some(PLUGIN_TOOL) && row.renewal_token_hash.is_none()
 }
 
-/// The plugin's hooks pause while Claude Code holds a live connection to a second organization.
+/// The plugin's hooks pause while Claude Code, runs aside, is connected to a second organization.
 pub(super) fn holds_second_organization(
     rows: &[agent_sign_in::Model],
     tenant: Uuid,
     now: i64,
 ) -> bool {
     rows.iter().any(|row| {
-        row.tenant_id != tenant && is_live_connection(row, now) && sign_in_tool(row) == PLUGIN_TOOL
+        row.tenant_id != tenant
+            && is_live_connection(row, now)
+            && sign_in_tool(row) == Some(PLUGIN_TOOL)
     })
 }
 
@@ -124,7 +128,7 @@ async fn is_first_of_its_tool(
     };
     // A sign-in disconnected longer ago than it is kept is gone, deleted yet or not.
     let connected_before = rows.iter().any(|row| {
-        sign_in_tool(row) == PLUGIN_TOOL
+        sign_in_tool(row) == Some(PLUGIN_TOOL)
             && row.ended_at.is_none_or(|at| wire_time(at) >= cutoff)
             && (row.created_at, row.id) < (current.created_at, current.id)
     });
