@@ -1103,6 +1103,65 @@ async fn confirm_goal_shares_member_lock_order() {
     .await;
 }
 
+#[tokio::test]
+async fn reopen_achievement_refreshes_checks_after_goal_edit() {
+    databases(async |f| {
+        let r = relay_setup(f, vec![pass_fail("One"), pass_fail("Two")], (true, true)).await;
+        r.state
+            .run_write(async |w| {
+                lorebay_core::add_finding(w, &r.quill, at("G-1"), "C-2", pass()).await
+            })
+            .await
+            .unwrap();
+        let req_key = read(&r.state, &r.sam, "G-1").await.waiting[0]
+            .request
+            .key
+            .clone();
+        let ny = GoalNotYetAnswer {
+            request: None,
+            reason: NOT_YET.into(),
+            quote: Some("Wait".into()),
+        };
+        r.state
+            .run_write(async |w| not_yet_goal(w, &r.juno, at("G-1"), ny).await)
+            .await
+            .unwrap();
+        let decision = decision_id(&r.state, &r.sam, &req_key).await;
+        let remove = lorebay_core::GoalChanges {
+            version: 1,
+            remove: vec!["C-2".into()],
+            ..lorebay_core::GoalChanges::default()
+        };
+        let edited = r
+            .state
+            .run_write(async |w| lorebay_core::change_goal(w, &r.sam, SPACE, "G-1", remove).await)
+            .await
+            .unwrap();
+        let void = NotMeRequestInput {
+            decision: decision.to_string(),
+            quote: None,
+            hold: None,
+            undo: None,
+            confirm: None,
+            preview: None,
+        };
+        let target = PersonRequestTarget::Space {
+            space: SPACE,
+            request: &req_key,
+        };
+        r.state
+            .run_write(async |w| not_me_request(w, &r.sam, target, void).await)
+            .await
+            .unwrap();
+        let req = read_req(&r.state, &r.sam, &req_key).await;
+        assert_eq!(req["status"], "pending");
+        assert_eq!(req["words"]["checks"].as_array().unwrap().len(), 1);
+        assert_eq!(req["decisions"][0]["requires_step_up"], false);
+        assert_eq!(req["decisions"][0]["bound"]["revision"], edited.revision);
+    })
+    .await;
+}
+
 async fn hold_and_settle_not_me(f: &Fixture, r: &RelayTeam, req_key: &str, req_id: &str) {
     let web = Caller {
         channel: Some(ActorChannel::Web),

@@ -127,6 +127,7 @@ pub(in crate::domain) async fn reopen_achievement(
         row.decided_at = Some(stored_time(write.now_millis()?)?);
     } else {
         apply_due_void(&mut row, goal.owner_person_id);
+        confirmation::apply_checks(&mut row, &checks, Some(goal.revision));
     }
     Ok(PersonRequestRepository::builder()
         .connection(write.transaction())

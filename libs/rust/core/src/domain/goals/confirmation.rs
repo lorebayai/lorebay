@@ -434,6 +434,25 @@ pub(super) async fn not_yet_stands(
     Ok(!findings.iter().any(|finding| finding.created_at > at))
 }
 
+pub(super) fn apply_checks(
+    row: &mut space_person_request::Model,
+    checks: &[StandingCheck],
+    revision: Option<i64>,
+) -> bool {
+    let values = values(checks);
+    let prompt = Some(values.label(None));
+    let values = Some(json!(values));
+    let changed = row.prompt != prompt || row.values != values;
+    if changed {
+        row.prompt = prompt;
+        row.values = values;
+        if let Some(revision) = revision {
+            row.target_version = revision;
+        }
+    }
+    changed
+}
+
 fn values(checks: &[StandingCheck]) -> AchievementValues {
     let claimed = checks
         .iter()
@@ -580,15 +599,13 @@ async fn refresh(
     checks: &[StandingCheck],
     touched: Option<i64>,
 ) -> Result<(), GoalError> {
-    let values = values(checks);
-    let prompt = Some(values.label(None));
-    let values = Some(json!(values));
-    if touched.is_none() && row.prompt == prompt && row.values == values {
+    let changed = apply_checks(&mut row, checks, touched);
+    if touched.is_none() && !changed {
         return Ok(());
     }
-    row.prompt = prompt;
-    row.values = values;
-    row.target_version = touched.unwrap_or(row.target_version);
+    if let Some(revision) = touched {
+        row.target_version = revision;
+    }
     save(write, caller, &row, REQUEST_REVISED).await
 }
 
