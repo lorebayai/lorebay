@@ -1579,7 +1579,7 @@ async fn server_admits(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(resolution.by.is_none());
     assert_eq!(resolution.outcome, SERVER_WORDS);
     assert_eq!(read_space(&rig.state, &agent, SPACE).await?.slug, SPACE);
-    let at = resolution.resolved_at.0.format("%H:%M");
+    let at = resolution.resolved_at.0.format("%-I:%M %p");
     let arrivals = list_arrivals(&rig.state, &agent, None).await?;
     let words: Vec<_> = arrivals
         .items
@@ -1894,7 +1894,7 @@ async fn person_and_server_in_turn(fixture: &Fixture, server_first: bool) -> any
         .await
         .unwrap_err();
     assert_eq!(late.code(), "request.already_decided");
-    let at = resolution.resolved_at.0.format("%H:%M");
+    let at = resolution.resolved_at.0.format("%-I:%M %p");
     let told = format!(
         "Nothing new was recorded. \u{201c}Allow Echo to join\u{201d} was already approved at \
          {at}: '{SERVER_WORDS}'."

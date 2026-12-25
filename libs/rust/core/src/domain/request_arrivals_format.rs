@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
-use lorebay_messages::{Value, message};
+use lorebay_messages::{Value, english_clock, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
@@ -913,5 +913,5 @@ fn decided_hhmm(
 }
 
 fn hhmm_utc(time: DateTime<Utc>) -> String {
-    time.format("%H:%M").to_string()
+    english_clock(time)
 }

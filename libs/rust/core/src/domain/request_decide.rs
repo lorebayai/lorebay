@@ -1,5 +1,5 @@
 use lorebay_http::ApiTime;
-use lorebay_messages::{Value, message};
+use lorebay_messages::{Value, english_clock, message};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
 use std::sync::Arc;
@@ -514,9 +514,7 @@ async fn closed_join_message(
         },
         decision_name(write, row).await?,
         decision_channel(row),
-        row.decided_at
-            .map(|at| at.format("%H:%M").to_string())
-            .unwrap_or_default(),
+        row.decided_at.map(english_clock).unwrap_or_default(),
         decision_outcome(row)
     ))
 }
@@ -1629,9 +1627,7 @@ async fn check_state(
             },
             decision_name(write, row).await?,
             decided_channel_words(write, row).await?,
-            row.decided_at
-                .map(|at| at.format("%H:%M").to_string())
-                .unwrap_or_default(),
+            row.decided_at.map(english_clock).unwrap_or_default(),
             decision_outcome(row)
         )));
     }
@@ -1641,10 +1637,7 @@ async fn check_state(
 /// A server's approval has no person or channel to name.
 fn server_approved_words(row: &space_person_request::Model) -> String {
     let name = quoted_name(row).unwrap_or_else(|| "The request".to_owned());
-    let time = row
-        .decided_at
-        .map(|at| at.format("%H:%M").to_string())
-        .unwrap_or_default();
+    let time = row.decided_at.map(english_clock).unwrap_or_default();
     message!(
         messages,
         "core-request-approved-without-decider",

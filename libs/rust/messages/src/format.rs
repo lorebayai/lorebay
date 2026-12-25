@@ -1,6 +1,6 @@
 use std::fmt::Display;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, Timelike, Utc};
 use icu_datetime::fieldsets::zone::ExemplarCity;
 use icu_datetime::fieldsets::{E, MD, T, YMD};
 use icu_datetime::input::{DateTime as IcuDateTime, Time, TimeZone as IcuTimeZone};
@@ -19,13 +19,13 @@ use crate::{Locale, Marks, Value, message, messages};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum TimeStyle {
-    /// `10:02 Berlin time`
+    /// `10:02 AM Berlin time`
     Clock,
     /// `Dec 4, 2026`
     Date,
-    /// `Dec 4, 09:02 UTC`
+    /// `Dec 4, 9:02 AM UTC`
     DateClock,
-    /// `10:02 Berlin time on December 4, 2026`
+    /// `10:02 AM Berlin time on December 4, 2026`
     LongDateClock,
     /// `Dec 4`
     ShortDate,
@@ -218,10 +218,17 @@ fn date(local: &ZonedDateTime, part: DatePart, locale: Locale) -> Option<String>
     })
 }
 
-/// A wall time with its zone, such as `10:02 Berlin time`, `09:02 UTC` or `04:02 -05`.
+/// A time of day in English 12-hour shape, such as `7:37 PM` or `12:05 AM`.
+pub fn english_clock(at: impl Timelike) -> String {
+    let (is_pm, hour) = at.hour12();
+    let period = if is_pm { "PM" } else { "AM" };
+    format!("{hour}:{:02} {period}", at.minute())
+}
+
+/// A wall time with its zone, such as `10:02 AM Berlin time`, `9:02 AM UTC` or `4:02 AM -05`.
 fn clock(local: &ZonedDateTime, locale: Locale) -> Option<String> {
     let time = if by_hand(locale) {
-        local.strftime("%H:%M").to_string()
+        local.strftime("%-I:%M %p").to_string()
     } else {
         let preferences = (&icu(locale)?).into();
         let formatter = NoCalendarFormatter::try_new(preferences, T::hm()).ok()?;
@@ -294,21 +301,21 @@ mod tests {
     fn time_styles_keep_english_shapes() {
         let berlin = Some("Europe/Berlin");
         for (zone, style, expected) in [
-            (berlin, TimeStyle::Clock, "10:02 Berlin time"),
+            (berlin, TimeStyle::Clock, "10:02 AM Berlin time"),
             (berlin, TimeStyle::Date, "Dec 4, 2026"),
-            (berlin, TimeStyle::DateClock, "Dec 4, 10:02 Berlin time"),
+            (berlin, TimeStyle::DateClock, "Dec 4, 10:02 AM Berlin time"),
             (
                 berlin,
                 TimeStyle::LongDateClock,
-                "10:02 Berlin time on December 4, 2026",
+                "10:02 AM Berlin time on December 4, 2026",
             ),
             (berlin, TimeStyle::ShortDate, "Dec 4"),
             (berlin, TimeStyle::Stamp, "2026-12-04T09:02:00.000Z"),
             (berlin, TimeStyle::Weekday, "Friday"),
             (berlin, TimeStyle::Zone, "Berlin time"),
-            (None, TimeStyle::DateClock, "Dec 4, 09:02 UTC"),
-            (Some("UTC"), TimeStyle::Clock, "09:02 UTC"),
-            (Some("Etc/GMT+5"), TimeStyle::Clock, "04:02 -05"),
+            (None, TimeStyle::DateClock, "Dec 4, 9:02 AM UTC"),
+            (Some("UTC"), TimeStyle::Clock, "9:02 AM UTC"),
+            (Some("Etc/GMT+5"), TimeStyle::Clock, "4:02 AM -05"),
             (Some("Etc/GMT+5"), TimeStyle::Zone, "-05"),
         ] {
             let words = friday_morning(zone, style).render(&Locale::ENGLISH);

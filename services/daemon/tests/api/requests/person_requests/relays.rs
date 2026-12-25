@@ -59,7 +59,7 @@ async fn asking_agent_hears_original_decline_after_not_me() {
     let item = &first["items"][0];
     let hhmm = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
         .unwrap()
-        .format("%H:%M");
+        .format("%-I:%M %p");
     assert_eq!(item["kind"], "answer");
     assert_eq!(item["key"], pending["key"]);
     assert_eq!(
@@ -81,7 +81,7 @@ async fn asking_agent_hears_original_decline_after_not_me() {
     let next = &second["items"][0];
     let hhmm = DateTime::parse_from_rfc3339(next["at"].as_str().unwrap())
         .unwrap()
-        .format("%H:%M");
+        .format("%-I:%M %p");
     assert_ne!(next["id"], item["id"]);
     assert_eq!(
         next["words"],
@@ -850,7 +850,7 @@ async fn answer_request_records_sams_answer_when_juno_relays_his_words() {
     let item = &arrived["items"][0];
     let hhmm = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
         .unwrap()
-        .format("%H:%M");
+        .format("%-I:%M %p");
     assert_eq!(
         item["words"],
         format!(

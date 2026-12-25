@@ -573,9 +573,7 @@
       /** @param {number} when @param {string} [language] @param {string} [zone] */
       function formatDecision(when, language, zone) {
         const time = new Intl.DateTimeFormat(language, {
-          hour: "2-digit",
-          minute: "2-digit",
-          hourCycle: "h23",
+          timeStyle: "short",
           timeZone: zone,
         }).format(when);
         const dayInZone = new Intl.DateTimeFormat(language, {

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::anyhow;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_http::{ApiTime, KeyedWrite, RouteCall};
-use lorebay_messages::{Message, Value, message};
+use lorebay_messages::{Message, Value, english_clock, message};
 use lorebay_storage::{Scope, ScopeChain, ScopeKind, StorageError, sealed_len};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
@@ -320,7 +320,7 @@ async fn insert_export(
     if let Some(running) = insert_unless_running(&repository, &row, &running_scope).await? {
         return Err(ExportError::Running {
             starter: starter_name(write.transaction(), &running).await?,
-            time: running.started_at.format("%H:%M").to_string(),
+            time: english_clock(running.started_at),
             name: access.name,
         });
     }

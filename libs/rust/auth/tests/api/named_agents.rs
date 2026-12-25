@@ -2084,7 +2084,7 @@ async fn disconnected_hhmm_utc(
         .as_str()
         .context("agent disconnection time")?;
     let at = DateTime::parse_from_rfc3339(at)?.with_timezone(&Utc);
-    Ok(at.format("%H:%M UTC").to_string())
+    Ok(at.format("%-I:%M %p UTC").to_string())
 }
 
 async fn seed_ordered_ended_and_live_sign_in(
