@@ -1,3 +1,4 @@
+use lorebay_messages::message;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -13,7 +14,6 @@ use crate::entity::space_person_request as request;
 use crate::events::REQUEST_RESOLVED;
 use crate::messages;
 use crate::{Write, WriteOperation};
-use lorebay_messages::message;
 
 /// Approves, as the server, the request Core opened for a held join, and admits the agent once no other OK waits.
 ///

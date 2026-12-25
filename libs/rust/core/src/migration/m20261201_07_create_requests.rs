@@ -100,17 +100,7 @@ fn person_request() -> TableCreateStatement {
         .col(json_binary_null(SpacePersonRequest::Arguments))
         .col(boolean(SpacePersonRequest::OpenedForJoin).default(false))
         .col(uuid_null(SpacePersonRequest::ReversesDecision))
-        .check((
-            "space_person_request_reverses_check",
-            Cond::any()
-                .add(Expr::col(SpacePersonRequest::ReversesDecision).is_null())
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpacePersonRequest::Kind).eq("knowledge"))
-                        .add(Expr::col(SpacePersonRequest::RequesterAgentId).is_null())
-                        .add(Expr::col(SpacePersonRequest::FromTaskId).is_null()),
-                ),
-        ))
+        .check(("space_person_request_reverses_check", reversal()))
         .col(uuid_null(SpacePersonRequest::FromTaskId))
         .col(boolean(SpacePersonRequest::FromTaskDeleted).default(false))
         .col(uuid_null(SpacePersonRequest::OpenTaskId))
@@ -147,6 +137,17 @@ fn person_request() -> TableCreateStatement {
     request_checks(&mut table);
     request_columns(&mut table);
     table
+}
+
+fn reversal() -> Cond {
+    Cond::any()
+        .add(Expr::col(SpacePersonRequest::ReversesDecision).is_null())
+        .add(
+            Cond::all()
+                .add(Expr::col(SpacePersonRequest::Kind).eq("knowledge"))
+                .add(Expr::col(SpacePersonRequest::RequesterAgentId).is_null())
+                .add(Expr::col(SpacePersonRequest::FromTaskId).is_null()),
+        )
 }
 
 // A control operation's Approval, which only an agent's own ask in a space opens.
