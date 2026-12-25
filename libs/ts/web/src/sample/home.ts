@@ -825,7 +825,10 @@ export const homeKnowledgeReviews: Readonly<
               initials: world.me.initial,
             },
             entries: entriesIn(knowledgeLibrary.root),
-            folders: knowledgeFolderOptions(knowledgeLibrary.root),
+            folders: knowledgeFolderOptions(
+              knowledgeLibrary.root,
+              formats("en").compare,
+            ),
             baseHref: `${crewSpace.href}/knowledge`,
             preview: (_proposal, decisions) =>
               projectLibrary(knowledgeLibrary.root, homeProposals, decisions),

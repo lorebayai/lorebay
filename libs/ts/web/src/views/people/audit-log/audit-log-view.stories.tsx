@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import { Dock } from "@lorebay/ui/dock";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
@@ -123,7 +124,7 @@ function AuditStory({
   const [settings, showSettings] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [records, setRecords] = useState(seed);
-  const choices = auditChoices(records);
+  const choices = auditChoices(records, formats("en").compare);
   const hidden = withPrivate
     ? privateEvents.filter((event) => matches(event, filters)).length
     : 0;

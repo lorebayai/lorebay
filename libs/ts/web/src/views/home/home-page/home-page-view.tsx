@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats } from "@lorebay/ui/format";
 import { OverlayPresence } from "../../../shell/overlay-presence";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 
@@ -699,6 +700,7 @@ function HomePageContent({
   setActionError: (message: string | undefined) => void;
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const viewer = attention === "changes";
   const noSpace = mode === "no-space";
   const offline = mode === "offline";
@@ -1511,6 +1513,7 @@ function HomePageContent({
       open.filter((request) => scoped(request.target.spaceId)),
       preference,
       spaces,
+      format.compare,
     );
     const waiting = kind === "waiting";
     const promoted = waiting && waitingFirst && items[0]?.id === item.id;
@@ -1753,7 +1756,7 @@ function HomePageContent({
           href={left || activeEdit ? undefined : headerHref}
           onNavigate={navigation.onNavigate}
           prefs={preference}
-          {...widgetOptions(t, kind, optionData)}
+          {...widgetOptions(t, kind, optionData, format.compare)}
           showSpaceFilter={!left && !subjectSpaceId && takesSpaces(kind)}
           savedScopes={left ? [] : savedScopes}
           onPrefs={
@@ -1896,6 +1899,7 @@ function HomePageContent({
           open.filter((item) => scoped(item.target.spaceId)),
           preference,
           spaces,
+          format.compare,
         );
         const pending = waiting.filter(stillWaiting);
         return (
@@ -2628,7 +2632,13 @@ function HomePageContent({
                     onPrefs={(preference) => {
                       changePreferences(read.itemId ?? read.kind, preference);
                     }}
-                    {...widgetOptions(t, read.kind, optionData, true)}
+                    {...widgetOptions(
+                      t,
+                      read.kind,
+                      optionData,
+                      format.compare,
+                      true,
+                    )}
                   />
                 )}
               <IconButton

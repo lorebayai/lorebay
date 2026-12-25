@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats } from "@lorebay/ui/format";
 import { DiffView } from "@lorebay/ui/diff-view";
 import {
   MarkdownView,
@@ -47,6 +48,7 @@ function ResultPreview({
   drafts: ReviewDrafts;
   selected: Change;
 }) {
+  const format = useFormats();
   const inheritedBase = useContext(FrameWebBase);
   const approved = previewApprovals(proposal, decisions, drafts, selected.id);
   const root = context.preview(proposal, approved);
@@ -59,7 +61,10 @@ function ResultPreview({
   const folder =
     (location &&
       (folderLabel(context.folders, location.path) ??
-        folderLabel(knowledgeFolderOptions(root), location.path))) ??
+        folderLabel(
+          knowledgeFolderOptions(root, format.compare),
+          location.path,
+        ))) ??
     context.folderName;
   const entry = entries.find((item) => item.id === selected.entryId);
   const removed =

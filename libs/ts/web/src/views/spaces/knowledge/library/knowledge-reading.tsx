@@ -1,4 +1,5 @@
 import { useLocale } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { type RouteNavigation } from "../../../../shell/route-navigation";
 import { Reading } from "@lorebay/ui/reading";
@@ -61,6 +62,7 @@ export function KnowledgeReading({
   changeLink?: ChangeLink;
 }) {
   const locale = useLocale();
+  const format = useFormats();
   if (entry.removed) {
     return (
       <section className={styles.removed}>
@@ -101,13 +103,15 @@ export function KnowledgeReading({
         linkedFrom.has(item.id) ||
         item.linksTo?.some(({ entryId }) => entryId === entry.id),
     )
-    .sort(compareNames)
+    .sort((a, b) => compareNames(a, b, format.compare))
     .map(({ id, name }) => ({ entryId: id, name }));
   const outgoing = (entry.linksTo ?? []).map(({ name, entryId }) => ({
     name,
     entryId: entryId && visibleIds.has(entryId) ? entryId : undefined,
   }));
-  const siblings = listedEntries(folder, false).sort(compareNames);
+  const siblings = listedEntries(folder, false).sort((a, b) =>
+    compareNames(a, b, format.compare),
+  );
   const index = siblings.findIndex(({ id }) => id === entry.id);
   const neighbor = (item?: Entry) =>
     item && { entryId: item.id, name: item.name };

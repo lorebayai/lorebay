@@ -1,7 +1,7 @@
 "use client";
 
+import { slugFromName } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
-import { slugFromName } from "@lorebay/ui/slug-field";
 import {
   useSyncExternalStore,
   useId,
@@ -84,7 +84,8 @@ function deviceZone() {
 
 function usernameFromName(name: string) {
   const suggested = slugFromName(name);
-  if (!suggested || !isReservedRoot(suggested)) return suggested;
+  if (!suggested) return name.trim() ? "person" : "";
+  if (!isReservedRoot(suggested)) return suggested;
   const stem = suggested.slice(0, 61).replace(/-+$/u, "");
   return `${stem}-2`;
 }

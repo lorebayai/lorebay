@@ -28,6 +28,7 @@ import {
   type ReactNode,
 } from "react";
 import { Icon } from "../../../icon";
+import { matchesComboboxQuery } from "../../../primitives/combobox";
 import { OutcomeLine, type WriteOutcome } from "../../../patterns/outcome-line";
 import {
   Avatar,
@@ -552,7 +553,12 @@ export function ComposerForm({
             {
               char: "@",
               pattern: /[\p{L}\p{M}\p{N}_.'’-]/u,
-              filter: "startsWith",
+              filter: (item, query) =>
+                matchesComboboxQuery(item.label, query) ||
+                (item.keywords?.some((keyword) =>
+                  matchesComboboxQuery(keyword, query),
+                ) ??
+                  false),
               items: Array.from(
                 memberById.values(),
                 ({ id, name, handle }) => ({
