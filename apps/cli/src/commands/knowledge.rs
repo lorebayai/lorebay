@@ -425,7 +425,7 @@ fn entry_outcome(body: Value) -> Outcome {
         ));
         values.push(Field::SingleLine(
             "Removed at",
-            display_value(&body["removed"]["at"]),
+            display_time(&body["removed"]["at"]),
         ));
     }
     let mut outcome = Outcome::new(body.clone(), Fields::builder().values(values).build());
