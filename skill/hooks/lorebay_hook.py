@@ -2435,7 +2435,7 @@ def _exchange_run_code(harness: str, code: str) -> str:
     credential = _nonempty_str(body.get("refresh_token")) if status == 200 and body else None
     if not credential:
         refusal = _nonempty_str(body.get("error_description")) if body else None
-        return _clean_line(refusal) if refusal else _problem_detail(status, body)
+        return _clean_line(refusal or _problem_detail(status, body))
     lines = [
         f"LOREBAY_RUN_CREDENTIAL={client_id}.{credential}",
         f"LOREBAY_SERVER={api_base}",
