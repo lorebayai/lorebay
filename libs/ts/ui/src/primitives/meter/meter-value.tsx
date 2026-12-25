@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { MeterValue as UiMeterValue } from "@ui-sdk/react/meter";
 import { CircleAlert, TriangleAlert } from "lucide-react";
 import type { ComponentProps } from "react";
@@ -14,10 +15,13 @@ export type MeterValueProps = Omit<
 export function MeterValue({
   className,
   children,
-  warningLabel = "Usage warning",
-  criticalLabel = "Critical usage",
+  warningLabel,
+  criticalLabel,
   ...props
 }: MeterValueProps) {
+  const t = useTranslations();
+  const warningText = warningLabel ?? t("ui.primitives.meterValue.warning");
+  const criticalText = criticalLabel ?? t("ui.primitives.meterValue.critical");
   return (
     <UiMeterValue {...props} className={cx(styles.value, className)}>
       {(state) => (
@@ -27,11 +31,11 @@ export function MeterValue({
             : (children ?? state.text)}
           <span className={styles.warning}>
             <Icon icon={TriangleAlert} />
-            {warningLabel}
+            {warningText}
           </span>
           <span className={styles.danger}>
             <Icon icon={CircleAlert} />
-            {criticalLabel}
+            {criticalText}
           </span>
         </>
       )}
