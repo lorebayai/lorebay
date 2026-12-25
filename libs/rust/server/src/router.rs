@@ -225,36 +225,7 @@ fn internal_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Router {
                 Some(WEB_API_SURFACE),
             ),
         ))
-        .merge(verified_internal_routes(
-            state,
-            WEB_API_SURFACE,
-            gate(
-                lorebay_web_api::home_routes(),
-                state,
-                HOME_SURFACE,
-                Some(WEB_API_SURFACE),
-            ),
-        ))
-        .merge(verified_internal_routes(
-            state,
-            WEB_API_SURFACE,
-            gate(
-                lorebay_web_api::space_layout_routes(),
-                state,
-                OVERVIEW_SURFACE,
-                Some(WEB_API_SURFACE),
-            ),
-        ))
-        .merge(verified_internal_routes(
-            state,
-            WEB_API_SURFACE,
-            gate(
-                lorebay_web_api::view_choice_routes(),
-                state,
-                LIVE_VIEW_SURFACE,
-                Some(WEB_API_SURFACE),
-            ),
-        ))
+        .merge(page_layout_routes(state))
         .merge(verified_internal_routes(
             state,
             WEB_API_SURFACE,
@@ -277,6 +248,39 @@ fn internal_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Router {
         .merge(apply_deadlines(browser).layer(map_response(omit_exit_codes)))
         .merge(apply_deadlines(reference))
         .with_state(state.clone())
+}
+
+fn page_layout_routes(state: &AppState) -> Router<AppState> {
+    verified_internal_routes(
+        state,
+        WEB_API_SURFACE,
+        gate(
+            lorebay_web_api::home_routes(),
+            state,
+            HOME_SURFACE,
+            Some(WEB_API_SURFACE),
+        ),
+    )
+    .merge(verified_internal_routes(
+        state,
+        WEB_API_SURFACE,
+        gate(
+            lorebay_web_api::space_layout_routes(),
+            state,
+            OVERVIEW_SURFACE,
+            Some(WEB_API_SURFACE),
+        ),
+    ))
+    .merge(verified_internal_routes(
+        state,
+        WEB_API_SURFACE,
+        gate(
+            lorebay_web_api::view_choice_routes(),
+            state,
+            LIVE_VIEW_SURFACE,
+            Some(WEB_API_SURFACE),
+        ),
+    ))
 }
 
 fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Router<AppState>)> {
