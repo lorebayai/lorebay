@@ -89,13 +89,28 @@ impl Askers {
         if !matches!(row.kind.as_str(), "question" | "approval") {
             return false;
         }
+        let dismissed_question =
+            row.kind == "question" && row.resolution_decision.as_deref() == Some("decline_request");
         if row.from_task_deleted {
-            return true;
-        }
-        if let Some(task) = row.from_task_id {
-            return self.tasks.get(&task).is_none_or(|task| {
-                task.ended_at.is_some() || row.target_version < task.result_revision
-            });
+            if !dismissed_question {
+                return true;
+            }
+        } else if let Some(task) = row.from_task_id {
+            let task = self.tasks.get(&task);
+            let after_done = row.kind == "question"
+                && task.is_some_and(|task| {
+                    task.state == "done"
+                        && (dismissed_question
+                            || row
+                                .decided_at
+                                .zip(task.ended_at)
+                                .is_some_and(|(decided, ended)| decided > ended))
+                });
+            if !after_done {
+                return task.is_none_or(|task| {
+                    task.ended_at.is_some() || row.target_version < task.result_revision
+                });
+            }
         }
         row.space_id
             .zip(row.requester_agent_id)
@@ -768,7 +783,7 @@ async fn taken_back_receipt(
         "Nothing new was recorded. {} took back {}'s {} (Not me) on the web at {}.",
         person.name,
         request_label(row),
-        decision_noun(Some(&relay.operation)),
+        decision_noun(&row.kind, Some(&relay.operation)),
         english_clock(hold.deadline_at.to_utc())
     )))
 }
@@ -889,7 +904,7 @@ pub(super) async fn finish_preview_not_me(
         alt.push(id_line);
         Some(alt)
     };
-    let noun = decision_noun(Some(&relay.operation));
+    let noun = decision_noun(&request.kind, Some(&relay.operation));
     if input.confirm != Some(true) || input.preview.is_none() {
         return Err(PersonRequestError::ConfirmRequired { noun, preview });
     }
@@ -1077,7 +1092,7 @@ pub(super) async fn locked_relay(
 }
 
 /// What a decision is called where Not me names it.
-pub(super) fn decision_noun(operation: Option<&str>) -> &'static str {
+pub(super) fn decision_noun(kind: &str, operation: Option<&str>) -> &'static str {
     match operation {
         Some("accept_task") => "acceptance",
         Some("answer_request") => "answer",
@@ -1085,6 +1100,7 @@ pub(super) fn decision_noun(operation: Option<&str>) -> &'static str {
         Some("confirm_goal") => "confirmation",
         Some("not_yet_goal") => "Not yet",
         Some("return_task") => "request for changes",
+        Some("decline_request") if kind == "question" => "dismissal",
         _ => "decline",
     }
 }
@@ -1180,7 +1196,7 @@ async fn own_decision_refusal(
                 matches_id && child.decided_by == person
             });
     Ok(own.then(|| {
-        let noun = decision_noun(observed.resolution_decision.as_deref());
+        let noun = decision_noun(&observed.kind, observed.resolution_decision.as_deref());
         super::request_ask::invalid(
             "decision",
             &format!(
@@ -1337,6 +1353,21 @@ async fn reopen_request(
     person: Uuid,
 ) -> Result<request::Model, PersonRequestError> {
     apply_due_void(&mut row, person);
+    if row.kind == "question" && row.blocking {
+        let finished = row.from_task_deleted
+            || match row.from_task_id {
+                Some(task_id) => TaskRepository::builder()
+                    .connection(write.transaction())
+                    .build()
+                    .by_id(&task_id.to_string())
+                    .await?
+                    .is_some_and(|task| task.state == "done"),
+                None => false,
+            };
+        if finished {
+            row.blocking = false;
+        }
+    }
     Ok(PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()

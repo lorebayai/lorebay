@@ -1337,6 +1337,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
     let verb = match body["resolution"]["decision"].as_str() {
         Some("ok_agent") => "approved",
         Some("decline_agent") => "declined",
+        Some("decline_request") if body["kind"] == "question" => "dismissed",
         _ => match action {
             "answer" => "answered",
             "approve" => "approved",
@@ -1353,7 +1354,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
             resolution["channel"].as_str(),
             resolution["outcome"]
                 .as_str()
-                .filter(|text| action == "answer" || *text != "Declined"),
+                .filter(|text| action == "answer" || (*text != "Declined" && *text != "Dismissed")),
         )
     } else {
         (

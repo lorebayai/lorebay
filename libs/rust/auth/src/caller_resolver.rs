@@ -590,6 +590,26 @@ impl CallerResolver for SignInResolver {
         })
     }
 
+    fn connected_agents_for_sponsor<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+        sponsor_person_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<(Uuid, String)>>> {
+        Box::pin(async move {
+            let agents = crate::repository::agent::AgentRepository::builder()
+                .connection(tx)
+                .build()
+                .connected_tools_for(tenant_id, sponsor_person_id, now.timestamp_millis())
+                .await?;
+            Ok(agents
+                .into_iter()
+                .map(|agent| (agent.id, agent.name))
+                .collect())
+        })
+    }
+
     fn relay_sign_in_in_transaction<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
