@@ -232,12 +232,11 @@ impl CommentError {
 }
 
 pub(crate) fn search_problem(error: &SearchError) -> Option<Problem> {
-    let detail = error.to_string();
     Some(match error {
         SearchError::Access(error) => return error.problem(),
         SearchError::Busy => server_timeout(),
         SearchError::Caller(error) => error.problem(),
-        SearchError::InvalidQuery => join_validation("q", "invalid", detail),
+        SearchError::InvalidQuery => join_validation("q", "invalid", error.message()),
         SearchError::Unsupported => lorebay_http::feature_unsupported("search"),
         SearchError::Database(_) | SearchError::Internal(_) => return None,
     })
