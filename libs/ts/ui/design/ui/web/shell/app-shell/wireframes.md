@@ -66,9 +66,9 @@ placeholder, and Search.
 The Inbox tab shows what waits on the person. The Me tab opens the settings
 index under Elena Ortiz's identity. It lets Elena open Profile, My agents,
 Notifications and the other account actions. The index lists the person's
-sections and the server's entries, then Developer (Tokens, Webhooks, API
-reference ›, Plugin commands ›, each only where the server shows it), then
-Help and Sign out; no note points to a computer. Back in a settings page header
+sections and the server's entries, then Developer (Tokens, Webhooks,
+Plugin commands ›, each only where the server shows it), then
+Help (including API reference › where the server shows it) and Sign out; no note points to a computer. Back in a settings page header
 opens this index again. A role whose shell a server limits holds only the tabs
 the server names. Where the server gives an address for help, the
 [Help and shortcuts](#help-and-shortcuts) line "Email us" sits under Help.
@@ -83,9 +83,10 @@ Phone Me index
 │ ‹settingsNavItems›            │
 │ DEVELOPER                     │
 │ Tokens · Webhooks             │
-│ API reference ›               │
 │ Plugin commands ›             │
-│ Help · Sign out               │
+│ Help                          │
+│ API reference ›               │
+│ Sign out                      │
 └───────────────────────────────┘
 ```
 
@@ -97,7 +98,8 @@ The avatar menu and Me open a dialog, a sheet on a phone, with the single-key
 shortcuts switch where the server offers it and the list of keys. A phone lists
 no keys. Where the server gives an address for help, "Email us" opens the
 person's mail app with that address and nothing else filled in. The address
-follows it with a small copy icon.
+follows it with a small copy icon. Where `api_reference` is released, API
+reference sits under Help.
 
 Stories: Help and shortcuts · Help and shortcuts on a phone.
 

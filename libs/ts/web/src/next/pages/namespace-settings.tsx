@@ -1,6 +1,7 @@
 import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
 import { getLocale } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { routePath } from "../../routes";
 import { withPageQuery } from "../../routes/web-address";
@@ -18,6 +19,8 @@ import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { NamespaceSettingsEntry } from "./namespace-settings-entry";
 import { guardedRead } from "./read-guard";
+
+export const generateMetadata = pageTitleMetadata("namespace_settings");
 
 async function NamespaceSettingsPage() {
   const address = await requestAddress();

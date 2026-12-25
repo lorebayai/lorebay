@@ -588,6 +588,7 @@ export const requestDetail = z.object({
   created_at: time,
   target: requestTarget.nullable(),
   words: detailWords,
+  already_holds: z.string().nullable(),
   hold: requestHold.nullable(),
   receipts: z
     .object({

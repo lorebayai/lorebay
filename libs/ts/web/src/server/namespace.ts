@@ -128,6 +128,11 @@ function renamedAddress(
   return withPageQuery(bases.web, target.href, searchParams);
 }
 
+function isPersonalSettingsPath(base: string, address: string): boolean {
+  const path = relativeWebPath(base, new URL(address, base).pathname);
+  return path === "/settings" || path.startsWith("/settings/");
+}
+
 export async function resolveNamespace(
   {
     address,
@@ -184,7 +189,7 @@ export async function resolveNamespace(
   if (slug === null) {
     const namespaces = await listOnce();
     const current = namespaces.find(({ id }) => id === currentId);
-    if (!current && currentId) {
+    if (!current && currentId && !isPersonalSettingsPath(bases.web, address)) {
       const move = await lostAddress(namespaces, currentId, bases, surfaces);
       if (move) return { kind: "move", address: move };
     }

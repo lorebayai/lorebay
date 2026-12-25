@@ -92,6 +92,8 @@ export type InboxViewProps = InboxContentProps & (FramedInbox | UnframedInbox);
 interface InboxContentProps {
   namespaceId: string;
   inboxBanner?: ReactNode;
+  /** Whether a banner is currently open (distinct while a dismissed banner finishes collapsing). */
+  hasBanner?: boolean;
   /** In place of the empty Waiting on you, above the resolved requests. */
   emptyCard?: ReactNode;
   /** An offer also gives way while "You can also decide" holds a request. */

@@ -19,7 +19,9 @@ import {
 import { withAreas } from "../messages";
 import { ForgotPasswordClient } from "./forgot-password-client";
 
-export { generateMetadata } from "../auth/auth-page";
+import { authPageMetadata } from "../auth/auth-page";
+
+export const generateMetadata = authPageMetadata("forgot_password");
 
 const Page = withAuthPageRetry(async function ForgotPasswordPage() {
   const discovery = await readAccountDiscovery();

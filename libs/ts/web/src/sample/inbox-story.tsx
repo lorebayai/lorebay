@@ -990,7 +990,7 @@ export function InboxStory({
     },
     searchGroups: linkedFrame?.searchGroups ?? sample.searchGroups,
     appearance: linkedFrame?.appearance ?? recordSession.previewAppearance,
-    phoneNotificationsSummary: "Waiting on you · digest 8:00 AM",
+    phoneNotificationsSummary: "Waiting on you · summary email 8:00 AM",
     initialPanel,
     initialSearch,
   } satisfies Omit<InboxFrameOptions, "onSearchSelect"> &

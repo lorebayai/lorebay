@@ -22,7 +22,7 @@ function required<T>(record: T | undefined): T {
   return record;
 }
 
-function sheet(rows: string, cols: string, ...cells: string[]) {
+function sheet(rows: number, cols: number, ...cells: string[]) {
   return {
     kind: "sheet",
     rows,
@@ -39,8 +39,8 @@ export const storyLatestResultPreviews: Readonly<
   Record<string, FileThumbnailPreview>
 > = {
   "pricing-sheet.csv": sheet(
-    "48",
-    "6",
+    48,
+    6,
     "Plan|Month|Year",
     "Starter|$12|$120",
     "Team|$29|$290",
@@ -48,8 +48,8 @@ export const storyLatestResultPreviews: Readonly<
     "Student|$9|$90",
   ),
   "coupon-export.csv": sheet(
-    "212",
-    "4",
+    212,
+    4,
     "Code|Off|Uses",
     "WELCOME10|10%|412",
     "STUDENT20|20%|188",
@@ -57,8 +57,8 @@ export const storyLatestResultPreviews: Readonly<
     "SPRING15|15%|61",
   ),
   "november-match.xlsx": sheet(
-    "1,240",
-    "9",
+    1240,
+    9,
     "Vendor|Amount|PO",
     "Tidewater Print|$1,240.00|311",
     "Northwind Freight|$380.00|318",
@@ -66,8 +66,8 @@ export const storyLatestResultPreviews: Readonly<
     "Tide Paper|$214.50|324",
   ),
   "holiday-rota.xlsx": sheet(
-    "5",
-    "3",
+    5,
+    3,
     "Week|Lead|Backup",
     "Dec 1|Miles|Priya",
     "Dec 8|Priya|Elena",
@@ -75,8 +75,8 @@ export const storyLatestResultPreviews: Readonly<
     "Dec 22|Miles|Priya",
   ),
   "queue-export.csv": sheet(
-    "318",
-    "7",
+    318,
+    7,
     "Ticket|Age|Tag",
     "#4821|2 d|refund",
     "#4830|1 d|size",

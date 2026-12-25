@@ -108,7 +108,7 @@ function PhoneExample({
             agents: longContent
               ? "Harbor, Tide, Quill and 12 more agents across Rowanfield Holdings International Research & Development"
               : "Harbor and Tide",
-            notifications: "Waiting on you · digest 8:00 AM",
+            notifications: "Waiting on you · summary email 8:00 AM",
           }}
           actions={{
             agents: {
@@ -246,12 +246,6 @@ export const SettingsIndexOnAPhone: StoryObj = {
             { id: "tokens", label: "Tokens", href: "/settings/tokens" },
             { id: "webhooks", label: "Webhooks", href: "/settings/webhooks" },
             {
-              id: "api-reference",
-              label: "API reference",
-              href: "/api",
-              external: true,
-            },
-            {
               id: "plugin-commands",
               label: "Plugin commands",
               href: "/settings/plugin-commands",
@@ -259,9 +253,12 @@ export const SettingsIndexOnAPhone: StoryObj = {
             },
           ],
           helpLine: (
-            <a href="mailto:help@lorebay.example.com">
-              Email us help@lorebay.example.com
-            </a>
+            <>
+              <a href="mailto:help@lorebay.example.com">
+                Email us help@lorebay.example.com
+              </a>
+              <a href="/api">API reference</a>
+            </>
           ),
           onNavigate: (event) => {
             event.preventDefault();

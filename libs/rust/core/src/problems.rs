@@ -10,7 +10,7 @@ use crate::{
     AgentMembershipError, CallerError, CommentError, HomeError, KnowledgeError, KnowledgeProposal,
     PassingGoalPreview, PersonalContextError, PersonalContextSharePreview, PinError, Refusal,
     RefusalKind, SearchError, SpaceAccessError, SpaceLayoutError, SpaceRoleCapError,
-    SpaceRoleCapPreview, TenantError, messages,
+    SpaceRoleCapPreview, TenantError, ViewChoiceError, messages,
 };
 
 impl crate::ExportError {
@@ -237,6 +237,29 @@ pub(crate) fn search_problem(error: &SearchError) -> Option<Problem> {
         SearchError::Unsupported => lorebay_http::feature_unsupported("search"),
         SearchError::Database(_) | SearchError::Internal(_) => return None,
     })
+}
+
+impl ViewChoiceError {
+    /// Maps public view-choice refusals. Internal failures use the Host's error mapper.
+    pub fn problem(&self) -> Option<Problem> {
+        let detail = self.message();
+        Some(match self {
+            Self::Access(error) => return error.problem(),
+            Self::Caller(error) => error.problem(),
+            Self::Tenant(TenantError::Caller(error)) => error.problem(),
+            Self::Tenant(TenantError::NotFound) => {
+                let detail = Self::NotFound.message();
+                refusal("not_found.generic", 404, "Not found", 4, detail)
+            }
+            Self::Tenant(_) | Self::Database(_) | Self::Internal(_) => return None,
+            Self::BrowserOnly(_) => Problem::builder()
+                .code(lorebay_http::CALLER_BROWSER_ONLY)
+                .detail(detail)
+                .build(),
+            Self::NotFound => refusal("not_found.generic", 404, "Not found", 4, detail),
+            Self::Unsupported => lorebay_http::feature_unsupported("live_view"),
+        })
+    }
 }
 
 impl HomeError {

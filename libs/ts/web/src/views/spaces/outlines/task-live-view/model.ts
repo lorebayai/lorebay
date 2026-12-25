@@ -301,6 +301,10 @@ export interface TaskLiveViewProps extends SceneNavigation {
   linkQuery?: string;
   outlineOrder?: "newest" | "oldest";
   onOutlineOrderChange?: (order: "newest" | "oldest") => void;
+  onViewChange?: (change: {
+    mode?: TaskLiveAddress["mode"];
+    zoom?: TaskLiveAddress["zoom"];
+  }) => void;
   onAddressChange: (next: TaskLiveAddress) => void;
   onBack?: () => void;
   onRetry: () => void;

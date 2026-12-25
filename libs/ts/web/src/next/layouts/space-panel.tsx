@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import {
   useRouter,
@@ -33,7 +35,7 @@ export function useSpacePanelKept() {
   return useContext(SpacePanelKeptContext);
 }
 
-function interceptedRecord(segments: readonly string[]) {
+function interceptedRecord(t: Translate, segments: readonly string[]) {
   const index = segments.findIndex((segment) => segment.startsWith("(.)"));
   if (index < 0) return undefined;
   const route = segments[index];
@@ -46,7 +48,9 @@ function interceptedRecord(segments: readonly string[]) {
     return {
       key: `file:${joined}`,
       contentKey: joined,
-      label: name ? `File ${name}` : "File",
+      label: name
+        ? t("web.spaces.spacePanel.fileLabel", { name: `\u2068${name}\u2069` })
+        : t("web.spaces.spacePanel.fileFallback"),
       kept: undefined,
     };
   }
@@ -55,7 +59,7 @@ function interceptedRecord(segments: readonly string[]) {
   return {
     key: `task:${key}`,
     contentKey: key,
-    label: `Task ${key}`,
+    label: t("web.spaces.spacePanel.taskLabel", { key }),
     kept: key,
   };
 }
@@ -68,10 +72,11 @@ export function SpacePanel({
   children: ReactNode;
   panel: ReactNode;
 }) {
+  const t = useTranslations();
   const router = useRouter();
   const parentActive = useContext(FileViewActivity);
   const segments = useSelectedLayoutSegments("panel");
-  const active = interceptedRecord(segments);
+  const active = interceptedRecord(t, segments);
   const version = useSearchParams().get("v");
   // A chosen version starts from the top, not where the last one was scrolled or compared.
   const chosen =
@@ -99,7 +104,7 @@ export function SpacePanel({
     >
       <SidePanel
         pinned
-        label={active?.label ?? "Record"}
+        label={active?.label ?? t("web.spaces.spacePanel.recordFallback")}
         open={panelOpen}
         onOpenChange={() => {
           // A second press before the panel closes would go back past the page behind it.
