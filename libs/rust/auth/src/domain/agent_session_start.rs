@@ -11,12 +11,14 @@ use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 
 use super::access::{AgentCaller, ended_sign_in_error};
-use super::account_deletion::refuse_deleted_account;
+use super::account_deletion::{refuse_deleted_account, refuse_inactive_account};
+use super::agents::is_unattended_run;
 use super::caller::VerifiedCaller;
 use super::named_agents::{
     JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session_for_space, carried_agents,
     departure_error, disconnected_refusal, identity, join_space, selected_agent,
 };
+use super::personal_context::is_personal_tool;
 use super::stored::require_stored_id;
 use crate::AuthState;
 use crate::entity::agent_sign_in;
@@ -119,7 +121,7 @@ pub async fn get_session_start(
             &connection,
             (selected, selection),
             (session, space),
-            row.posts,
+            &row,
         )
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
@@ -150,7 +152,7 @@ pub async fn check_session_start(
     agent: Option<&str>,
     space: Option<&str>,
 ) -> Result<Value, NamedAgentError> {
-    let (_row, mut connection) = connection_caller(state, caller).await?;
+    let (row, mut connection) = connection_caller(state, caller).await?;
     let selected = match resolve_check_agent(state, &connection, agent).await? {
         CheckAgent::Selected(selected) => selected,
         CheckAgent::Selection(agents) => {
@@ -170,10 +172,16 @@ pub async fn check_session_start(
                 .await?
             {
                 CheckedSpace::Pending(response) => return Ok(response),
-                CheckedSpace::Active(found) => Some(found),
+                CheckedSpace::Active(found) => Some(*found),
             }
         }
-        None => None,
+        None => match row.space_id {
+            Some(bound) => {
+                let bound = bound.to_string();
+                find_session_space(state, &selected_caller, &spaces, &bound).await?
+            }
+            None => None,
+        },
     };
     let pending: Vec<_> = admissions
         .into_iter()
@@ -242,10 +250,15 @@ async fn connection_caller(
     // A concurrent tenant purge can make ending and departure reads disagree across snapshots.
     let transaction = lorebay_database::begin_read(state.database.connection()).await?;
     let (row, agent_caller) = discover_agent_caller_in(&transaction, caller).await?;
-    if row.ended_at.is_some() {
-        refuse_deleted_account(&transaction, row.account_id)
+    refuse_deleted_account(&transaction, row.account_id)
+        .await
+        .map_err(NamedAgentError::from)?;
+    if !matches!(row.end_reason.as_deref(), Some("removed" | "left")) {
+        refuse_inactive_account(&transaction, row.account_id)
             .await
             .map_err(NamedAgentError::from)?;
+    }
+    if row.ended_at.is_some() {
         let classified = ended_sign_in_error(
             &transaction,
             &row,
@@ -291,13 +304,19 @@ async fn named_start(
     connection: &AgentCaller,
     (agent, selection): (AgentIdentity, DeliveryAgentSource),
     (session, space): (Option<&str>, Option<&str>),
-    generic: bool,
+    row: &agent_sign_in::Model,
 ) -> Result<Value, NamedAgentError> {
+    let generic = !is_personal_tool(row);
     let mut caller = VerifiedCaller::Agent(connection.clone()).library_caller();
     caller.agent_session_key = session.map(str::to_owned);
     let admissions =
         lorebay_core::read_agent_admissions(&state.library, &caller, &agent.id).await?;
     let has_active_memberships = admissions.iter().any(|row| row.state == "active");
+    let bound = match space {
+        None if is_unattended_run(row) => Some(run_space(row, &admissions)?),
+        _ => None,
+    };
+    let space = space.or(bound.as_deref());
     let pending: Vec<_> = admissions
         .into_iter()
         .filter(|row| row.state == "pending")
@@ -341,6 +360,21 @@ async fn named_start(
         (&spaces, &pending, generic),
     )
     .await
+}
+
+/// The space a run's session starts in when none is named: its own, never another.
+fn run_space(
+    row: &agent_sign_in::Model,
+    admissions: &[AgentAdmission],
+) -> Result<String, NamedAgentError> {
+    let bound = row.space_id.map(|id| id.to_string());
+    // The agent must still be in it, which also keeps a gone space's ID from resolving as a slug.
+    bound
+        .filter(|bound| {
+            let mut active = admissions.iter().filter(|held| held.state == "active");
+            active.any(|held| &held.space_id == bound)
+        })
+        .ok_or(NamedAgentError::NotFound)
 }
 
 async fn no_space_start_response(
@@ -604,8 +638,21 @@ async fn resolve_check_space(
     {
         return Err(NamedAgentError::NotFound);
     }
-    if let Some(found) = first_page.items.iter().find(|space| space.id == target.id) {
-        return Ok(CheckedSpace::Active(Box::new(found.clone())));
+    let found = find_session_space(state, caller, first_page, &target.id).await?;
+    found
+        .map(|space| CheckedSpace::Active(Box::new(space)))
+        .ok_or(NamedAgentError::NotFound)
+}
+
+/// The space with this ID among the agent's, reading past the first page when needed.
+async fn find_session_space(
+    state: &AuthState,
+    caller: &Caller,
+    first_page: &Page<Space>,
+    id: &str,
+) -> Result<Option<Space>, NamedAgentError> {
+    if let Some(found) = first_page.items.iter().find(|space| space.id == id) {
+        return Ok(Some(found.clone()));
     }
     let mut cursor = first_page.next_cursor.clone();
     while let Some(next) = cursor {
@@ -618,12 +665,12 @@ async fn resolve_check_space(
             },
         )
         .await?;
-        if let Some(found) = next_page.items.iter().find(|space| space.id == target.id) {
-            return Ok(CheckedSpace::Active(Box::new(found.clone())));
+        if let Some(found) = next_page.items.iter().find(|space| space.id == id) {
+            return Ok(Some(found.clone()));
         }
         cursor = next_page.next_cursor;
     }
-    Err(NamedAgentError::NotFound)
+    Ok(None)
 }
 
 async fn read_sponsor(state: &AuthState, caller: &Caller) -> Result<Person, NamedAgentError> {

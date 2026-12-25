@@ -65,13 +65,14 @@ fn check_fields(words: &Value) -> Vec<Field> {
 }
 
 fn asker_field(request: &Value) -> Field {
-    let person = display_value(&request["requested_by"]);
     if request["asker"]["kind"] != "agent" {
-        return Field::SingleLine("Asked by", person);
+        return Field::SingleLine("Asked by", display_value(&request["requested_by"]));
     }
-    let name = request["asker"]["name"].as_str();
-    let agent = name.filter(|name| !name.is_empty()).unwrap_or("an agent");
-    Field::SingleLine("Asked by", format!("{agent} for {person}"))
+    let agent = request["asker"]["name"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .unwrap_or("an agent");
+    Field::SingleLine("Asked by", agent.to_owned())
 }
 
 fn question_fields(words: &Value) -> Vec<Field> {

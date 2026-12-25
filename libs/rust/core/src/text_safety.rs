@@ -4,12 +4,14 @@ use std::iter::{from_fn, once, repeat_n};
 use std::ops::Range;
 use std::sync::LazyLock;
 
+use lorebay_messages::{Message, Value, message};
 use regex::{Captures, Regex};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::domain::{KNOWLEDGE_SUMMARY_MAX_CHARACTERS, format_count};
+use crate::domain::KNOWLEDGE_SUMMARY_MAX_CHARACTERS;
+use crate::messages;
 use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length};
 
 pub const PERSONAL_CONTEXT_MAX_CHARACTERS: usize = 2_000;
@@ -23,21 +25,11 @@ pub enum RemovedTextKind {
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum PersonalContextTextError {
-    #[error("{}", append_warnings("Enter some text.".to_owned(), removed))]
+    #[error("{}", self.message().english())]
     Blank { removed: Vec<RemovedTextItem> },
-    #[error("Remove the null character.")]
+    #[error("{}", self.message().english())]
     NulByte,
-    #[error(
-        "{}",
-        append_warnings(
-            format!(
-                "Personal context is {} characters. The limit is {}.",
-                format_count(*actual),
-                format_count(PERSONAL_CONTEXT_MAX_CHARACTERS),
-            ),
-            removed,
-        )
-    )]
+    #[error("{}", self.message().english())]
     TooManyCharacters {
         actual: usize,
         removed: Vec<RemovedTextItem>,
@@ -76,65 +68,79 @@ pub struct TextSanitizer {
 impl RemovedTextItem {
     /// Human-readable line-scoped removal warning; never echoes removed bytes.
     pub fn warning(&self) -> String {
+        self.warning_message().english()
+    }
+
+    /// Line-scoped removal warning message; never echoes removed bytes.
+    pub fn warning_message(&self) -> Message {
+        let count = Value::Count(i64::try_from(self.count).unwrap_or(i64::MAX));
         if self.field == "summary" {
-            return match (self.kind, self.count) {
-                (RemovedTextKind::Hidden, 1) => {
-                    "1 hidden character removed from the summary.".to_owned()
+            return match self.kind {
+                RemovedTextKind::Hidden => {
+                    message!(messages, "knowledge-removed-summary-hidden", count = count)
                 }
-                (RemovedTextKind::Hidden, count) => {
-                    format!("{count} hidden characters removed from the summary.")
-                }
-                (RemovedTextKind::Secret, 1) => {
-                    "1 secret removed from the summary. Rotate it.".to_owned()
-                }
-                (RemovedTextKind::Secret, count) => {
-                    format!("{count} secrets removed from the summary. Rotate them.")
+                RemovedTextKind::Secret => {
+                    message!(messages, "knowledge-removed-summary-secret", count = count)
                 }
             };
         }
-        match (self.kind, self.count) {
-            (RemovedTextKind::Hidden, 1) => {
-                format!("1 hidden character removed on line {}.", self.line)
-            }
-            (RemovedTextKind::Hidden, count) => {
-                format!("{count} hidden characters removed on line {}.", self.line)
-            }
-            (RemovedTextKind::Secret, 1) => format!(
-                "1 secret removed from Personal context on line {}. Rotate it.",
-                self.line
+        let line = Value::Count(i64::try_from(self.line).unwrap_or(i64::MAX));
+        match self.kind {
+            RemovedTextKind::Hidden => message!(
+                messages,
+                "knowledge-removed-line-hidden",
+                count = count,
+                line = line,
             ),
-            (RemovedTextKind::Secret, count) => format!(
-                "{count} secrets removed from Personal context on line {}. Rotate them.",
-                self.line
+            RemovedTextKind::Secret => message!(
+                messages,
+                "knowledge-removed-line-secret",
+                count = count,
+                line = line,
             ),
         }
     }
 
-    /// Human-readable line-scoped detection warning for refused Personal context shares.
-    pub(crate) fn detection_warning(&self) -> String {
-        match (self.kind, self.count) {
-            (RemovedTextKind::Hidden, 1) => {
-                format!("1 hidden character detected on line {}.", self.line)
-            }
-            (RemovedTextKind::Hidden, count) => {
-                format!("{count} hidden characters detected on line {}.", self.line)
-            }
-            (RemovedTextKind::Secret, 1) => {
-                format!("1 secret detected on line {}. Rotate it.", self.line)
-            }
-            (RemovedTextKind::Secret, count) => {
-                format!(
-                    "{count} secrets detected on line {}. Rotate them.",
-                    self.line
-                )
-            }
+    /// Line-scoped detection warning message for refused Personal context shares.
+    pub(crate) fn detection_warning_message(&self) -> Message {
+        let count = Value::Count(i64::try_from(self.count).unwrap_or(i64::MAX));
+        let line = Value::Count(i64::try_from(self.line).unwrap_or(i64::MAX));
+        match self.kind {
+            RemovedTextKind::Hidden => message!(
+                messages,
+                "knowledge-detected-line-hidden",
+                count = count,
+                line = line,
+            ),
+            RemovedTextKind::Secret => message!(
+                messages,
+                "knowledge-detected-line-secret",
+                count = count,
+                line = line,
+            ),
         }
     }
 }
 
 impl PersonalContextTextError {
-    pub fn detail(&self) -> String {
-        self.to_string()
+    pub fn message(&self) -> Message {
+        let number = |value: usize| Value::Number(i64::try_from(value).unwrap_or(i64::MAX));
+        match self {
+            Self::Blank { removed } => append_warnings(
+                message!(messages, "core-validation-failed-personal-context-blank"),
+                removed,
+            ),
+            Self::NulByte => message!(messages, "core-validation-failed-personal-context-nul-byte"),
+            Self::TooManyCharacters { actual, removed } => append_warnings(
+                message!(
+                    messages,
+                    "core-validation-failed-personal-context-too-many-chars",
+                    actual = number(*actual),
+                    limit = number(PERSONAL_CONTEXT_MAX_CHARACTERS),
+                ),
+                removed,
+            ),
+        }
     }
 
     pub const fn field_code(&self) -> &'static str {
@@ -240,35 +246,42 @@ pub fn personal_context_summary_warnings(summary: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-pub(crate) const SUMMARY_RANGE_MESSAGE: &str = "Give a one-line summary of 1 to 120 characters.";
+pub(crate) fn summary_range_message() -> Message {
+    message!(
+        messages,
+        "core-validation-failed-personal-context-summary-range"
+    )
+}
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub(crate) enum PersonalContextSelectionError {
-    #[error(
-        "{}",
-        append_detection_warnings(
-            "These lines need editing before you can share them.".to_owned(),
-            removed,
-        )
-    )]
+    #[error("{}", self.message().english())]
     NeedsEditing { removed: Vec<RemovedTextItem> },
 }
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub(crate) enum SummarySanitizeError {
-    #[error("{}", append_warnings(SUMMARY_RANGE_MESSAGE.to_owned(), removed))]
+    #[error("{}", self.message().english())]
     Blank { removed: Vec<RemovedTextItem> },
-    #[error("{}", append_warnings(SUMMARY_RANGE_MESSAGE.to_owned(), removed))]
+    #[error("{}", self.message().english())]
     MultiLine { removed: Vec<RemovedTextItem> },
-    #[error("Remove the null character.")]
+    #[error("{}", self.message().english())]
     NulByte,
-    #[error("{}", append_warnings(SUMMARY_RANGE_MESSAGE.to_owned(), removed))]
+    #[error("{}", self.message().english())]
     TooLong { removed: Vec<RemovedTextItem> },
 }
 
 impl PersonalContextSelectionError {
-    pub(crate) fn detail(&self) -> String {
-        self.to_string()
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::NeedsEditing { removed } => append_detection_warnings(
+                message!(
+                    messages,
+                    "core-validation-failed-personal-context-needs-editing"
+                ),
+                removed,
+            ),
+        }
     }
 
     pub(crate) fn removed(&self) -> &[RemovedTextItem] {
@@ -279,8 +292,13 @@ impl PersonalContextSelectionError {
 }
 
 impl SummarySanitizeError {
-    pub(crate) fn detail(&self) -> String {
-        self.to_string()
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::Blank { removed } | Self::MultiLine { removed } | Self::TooLong { removed } => {
+                append_warnings(summary_range_message(), removed)
+            }
+            Self::NulByte => message!(messages, "core-validation-failed-personal-context-nul-byte"),
+        }
     }
 
     pub(crate) const fn field_code(&self) -> &'static str {
@@ -400,20 +418,37 @@ pub fn find_first_secret(text: &str) -> Option<SecretMatch> {
     Some(SecretMatch { range, line })
 }
 
-pub(crate) fn append_warnings(mut base: String, removed: &[RemovedTextItem]) -> String {
-    for item in removed {
-        base.push(' ');
-        base.push_str(&item.warning());
-    }
-    base
+pub(crate) fn append_warnings(base: Message, removed: &[RemovedTextItem]) -> Message {
+    append_messages(base, removed.iter().map(RemovedTextItem::warning_message))
 }
 
-pub(crate) fn append_detection_warnings(mut base: String, items: &[RemovedTextItem]) -> String {
-    for item in items {
-        base.push(' ');
-        base.push_str(&item.detection_warning());
+pub(crate) fn append_detection_warnings(base: Message, items: &[RemovedTextItem]) -> Message {
+    append_messages(
+        base,
+        items.iter().map(RemovedTextItem::detection_warning_message),
+    )
+}
+
+fn append_messages(base: Message, items: impl Iterator<Item = Message>) -> Message {
+    // Pair up messages so the nesting stays shallow.
+    let mut parts: Vec<Message> = once(base).chain(items).collect();
+    while parts.len() > 1 {
+        let mut rest = parts.into_iter();
+        parts = from_fn(|| {
+            let first = rest.next()?;
+            Some(match rest.next() {
+                Some(second) => message!(
+                    messages,
+                    "knowledge-sentences",
+                    first = Value::Message(first),
+                    rest = Value::Message(second),
+                ),
+                None => first,
+            })
+        })
+        .collect();
     }
-    base
+    parts.pop().unwrap_or_default()
 }
 
 pub(crate) fn normalize_line_endings(text: &str) -> String {
@@ -1244,5 +1279,18 @@ mod tests {
             })
             .collect();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn sanitize_personal_context_joins_many_line_warnings() {
+        let lines = 4_000;
+        let text = "\u{200b}\n".repeat(lines);
+        let err = sanitize_personal_context(&text).unwrap_err();
+        assert!(matches!(err, PersonalContextTextError::Blank { .. }));
+        let expected = once("Enter some text.".to_owned())
+            .chain((1..=lines).map(|line| format!("1 hidden character removed on line {line}.")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(err.message().english(), expected);
     }
 }

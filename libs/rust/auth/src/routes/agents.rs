@@ -51,6 +51,7 @@ use crate::problem::{
 use person_join::{PersonJoinRequest, PersonJoinResponse, join_person};
 
 mod person_join;
+pub(super) mod runs;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -2021,7 +2022,7 @@ async fn ok_pending(
             key: handoff.key,
             short_link: handoff.short_link,
             space: handoff.space,
-            agent: pending.agent.name,
+            agent: handoff.agent,
         }));
     }
     Box::pin(commit_ok_pending(state, caller, pending, (input, key)))
@@ -2388,7 +2389,7 @@ fn space_access_problem(error: SpaceAccessError) -> AuthProblem {
 }
 
 fn task_access_problem(error: TaskAccessError) -> AuthProblem {
-    let detail = error.to_string();
+    let detail = error.message();
     let code = match error {
         TaskAccessError::Canceled(_) => TASK_CANCELED,
         TaskAccessError::ClaimLapsed(_) => TASK_CLAIM_LAPSED,

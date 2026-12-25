@@ -493,7 +493,7 @@ impl From<TaskError> for ToolError {
                 detail,
             } => {
                 let field = if field == "goal" { "goal_id" } else { field };
-                Self::validation_field(field, code, &detail)
+                Self::validation_field(field, code, &detail.english())
             }
             error => Self::from_operation(error.code(), &error),
         }
@@ -642,7 +642,7 @@ impl From<PersonalContextError> for ToolError {
                 field,
                 removed,
             } => {
-                let mut err = Self::validation_field(field, code, &detail);
+                let mut err = Self::validation_field(field, code, &detail.english());
                 err.removed = removed.into_boxed_slice();
                 err
             }

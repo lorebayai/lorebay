@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt::{self, Debug, Formatter};
 use std::slice::from_ref;
 use std::time::SystemTime;
@@ -18,6 +19,7 @@ use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
     RecordedOutcome, RequestDigest, RouteCall, claim_write,
 };
+use lorebay_messages::message;
 use lorebay_types::{Secret, unix_millis};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr,
@@ -33,16 +35,18 @@ use super::access::{
     ended_sign_in_error, link_org_role, lock_agent_graph,
 };
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence, person_name};
-use super::agent_names::{check_new_agent_name, refused_name_text};
+use super::agent_names::{check_new_agent_name, choose_default_agent_name, refused_name_text};
 use super::agent_session_start::discover_agent_caller;
-use super::agents::tool_base_name;
+use super::agents::{holds_current_refresh, is_unattended_run, is_waiting_run, tool_base_name};
 use super::authorization::{AuthorizationDecision, validate_agent_name};
 use super::caller::VerifiedCaller;
+use super::personal_context::is_personal_tool;
 use super::plugin_offer;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
 use crate::AuthState;
 use crate::entity::{agent, agent_session, agent_sign_in, agent_sign_in_agent, consent_hand_off};
+use crate::messages;
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_session::AgentSessionRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -444,7 +448,7 @@ pub(crate) async fn verify_delivery_caller_in_transaction(
         .find(|row| row.id == conn_id)
         .ok_or(NamedAgentError::NotFound)?;
     let now = unix_millis(context.clock.now()).map_err(anyhow::Error::from)?;
-    if wire_time(sign_in.refresh_expires_at) <= now
+    if !holds_current_refresh(&sign_in, now)
         || sign_in.sponsor_person_id.to_string() != caller.person_id
     {
         return Err(NamedAgentError::NotFound);
@@ -452,7 +456,7 @@ pub(crate) async fn verify_delivery_caller_in_transaction(
     let agent = verify_delivery_agent(transaction, caller, session, selection).await?;
     Ok(VerifiedDeliveryCaller {
         agent,
-        posts: sign_in.posts,
+        posts: !is_personal_tool(&sign_in),
     })
 }
 
@@ -1063,17 +1067,19 @@ pub async fn create_space_for_agent(
     }
 }
 
-/// The caller as its sign-in's one agent, for a create that names none; with none or several it is refused.
-pub async fn sole_carried_caller(
+/// Creates a space for a sign-in that omits `agent_name`, atomically using its selected or sole
+/// carried agent, or picking a default name when it carries none.
+pub async fn create_space_without_agent_name(
     state: &AuthState,
     caller: &Caller,
-) -> Result<Caller, NamedAgentError> {
+    input: NewSpace,
+    keyed: Option<KeyedWrite>,
+) -> Result<(CreatedAgentSpace, Caller, Option<String>), NamedAgentError> {
+    check_create_target(state, caller, &input)?;
     let (_, connection) = discover_agent_caller(state, caller).await?;
-    let carried = read_carried_agents(state, &connection).await?;
-    match carried_creator(&carried, None) {
-        Some(agent) => Ok(acting_as(caller, agent)),
-        None => Err(no_creator(&carried, None)),
-    }
+    let (space, fresh_caller) =
+        create_for_sign_in(state, (caller, connection, None), input, keyed).await?;
+    Ok((space, fresh_caller, None))
 }
 
 /// Creates a space for a sign-in that names its agent.
@@ -1093,7 +1099,7 @@ pub async fn create_space_as_named(
         .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
     let (_, connection) = discover_agent_caller(state, caller).await?;
     let notice = take_named_departure(state, (caller, &connection), agent_name).await?;
-    let who = (caller, connection, agent_name);
+    let who = (caller, connection, Some(agent_name));
     let (space, fresh_caller) = create_for_sign_in(state, who, input, keyed)
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
@@ -1132,7 +1138,7 @@ async fn read_carried_agents(
 
 async fn create_for_sign_in(
     state: &AuthState,
-    (caller, mut connection, agent_name): (&Caller, AgentCaller, &str),
+    (caller, mut connection, agent_name): (&Caller, AgentCaller, Option<&str>),
     input: NewSpace,
     keyed: Option<KeyedWrite>,
 ) -> Result<(CreatedAgentSpace, Caller), NamedAgentError> {
@@ -1352,7 +1358,7 @@ async fn run_create_space(
 
 async fn try_create_space_as_named(
     state: &AuthState,
-    who: (&Caller, &AgentCaller, &str),
+    who: (&Caller, &AgentCaller, Option<&str>),
     input: NewSpace,
     keyed: Option<&KeyedWrite>,
 ) -> Result<Result<CreateSpaceAttempt, Option<lorebay_core::OrgRole>>, NamedAgentError> {
@@ -1375,22 +1381,26 @@ async fn try_create_space_as_named(
 async fn run_named_create(
     write: &mut Write<'_>,
     state: &AuthState,
-    (current_caller, connection, name): (&Caller, &AgentCaller, &str),
+    (current_caller, connection, name): (&Caller, &AgentCaller, Option<&str>),
     input: NewSpace,
     keyed: Option<&KeyedWrite>,
 ) -> Result<CreateSpaceAttempt, RoleRefreshStep> {
     let (run, recorded) = claim_create(write, current_caller, keyed).await?;
     let rows = locked_sign_ins(state, write.transaction(), (current_caller, connection)).await?;
     let carried = live_carried_agents(write.transaction(), connection).await?;
-    check_same_agent(current_caller, (&carried, name))?;
+    if let Some(name) = name {
+        check_same_agent(current_caller, (&carried, name))?;
+    }
     if let Some(outcome) = recorded {
         return replay_named_create(write, (current_caller, connection), &outcome).await;
     }
-    let creator = carried_creator(&carried, Some(name));
-    if creator.is_none() && !carried.is_empty() {
-        return Err(no_creator(&carried, Some(name)).into());
-    }
-    if let Some(agent) = creator {
+    let creator = match (name, &current_caller.agent) {
+        (None, Some(selected)) => {
+            Some(locked_live_agent(write.transaction(), connection, &selected.id).await?)
+        }
+        _ => select_creator(&carried, name)?.cloned(),
+    };
+    if let Some(agent) = creator.as_ref() {
         let acting = acting_as(current_caller, agent);
         let found = own_space_named(write.transaction(), &acting, input.name()).await?;
         if let Some(space_id) = found {
@@ -1404,10 +1414,15 @@ async fn run_named_create(
     let (agent, new_agent) = match creator {
         Some(agent) => {
             let tenant = &connection.tenant_id;
-            let new_agent = agent_counts_as_new(write.transaction(), tenant, Some(agent)).await?;
-            (agent.clone(), new_agent)
+            let new_agent = agent_counts_as_new(write.transaction(), tenant, Some(&agent)).await?;
+            (agent, new_agent)
         }
-        None => name_first_agent(write.transaction(), connection, &rows, (name, now)).await?,
+        None => match name {
+            Some(name) => {
+                name_first_agent(write.transaction(), connection, &rows, (name, now)).await?
+            }
+            None => name_default_agent(state, write.transaction(), connection, &rows, now).await?,
+        },
     };
     let fresh_caller = acting_as(current_caller, &agent);
     let (first, _) = confirm_connection_link(write.transaction(), connection, &agent, now).await?;
@@ -1432,6 +1447,11 @@ async fn replay_named_create(
     let [space_id, agent_id] = outcome.result_ids[..] else {
         return Err(NamedAgentError::NotFound.into());
     };
+    if let Some(selected) = &current_caller.agent
+        && selected.id != agent_id.to_string()
+    {
+        return Err(IdempotencyError::KeyReused.into());
+    }
     let agent_id = agent_id.to_string();
     let agent = locked_live_agent(write.transaction(), connection, &agent_id).await?;
     write.finish_without_record();
@@ -1491,6 +1511,17 @@ async fn live_carried_agents(
     Ok(carried)
 }
 
+fn select_creator<'a>(
+    carried: &'a [agent::Model],
+    name: Option<&str>,
+) -> Result<Option<&'a agent::Model>, NamedAgentError> {
+    let creator = carried_creator(carried, name);
+    if creator.is_none() && !carried.is_empty() {
+        return Err(no_creator(carried, name));
+    }
+    Ok(creator)
+}
+
 /// The carried agent a create acts as: the one of exactly this name, or the only one.
 fn carried_creator<'a>(
     carried: &'a [agent::Model],
@@ -1521,6 +1552,63 @@ fn no_creator(carried: &[agent::Model], name: Option<&str>) -> NamedAgentError {
             carried_name_list(agents)
         )),
     }
+}
+
+/// Picks the tool's name or a localized default name for a sign-in that omits `agent_name`.
+async fn name_default_agent(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    connection: &AgentCaller,
+    rows: &[agent_sign_in::Model],
+    now: i64,
+) -> Result<(agent::Model, bool), NamedAgentError> {
+    let tenant = require_stored_id(&connection.tenant_id)?;
+    let sponsor = require_stored_id(&connection.person_id)?;
+    let account = require_stored_id(&connection.account_id)?;
+    let sign_in = rows
+        .iter()
+        .find(|row| row.id.to_string() == connection.agent_sign_in_id)
+        .ok_or(NamedAgentError::NotFound)?;
+    let language = crate::account_languages_in(transaction, &[account])
+        .await?
+        .get(&account)
+        .copied()
+        .unwrap_or_default();
+    let locale = state.library.settings().catalogs.pick(&language);
+    let fallback = message!(messages, "auth-default-agent-name")
+        .render(&locale)
+        .unwrap_or_else(|| "Agent".to_owned());
+    let other_vendor_keys: HashSet<String> = AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .in_sponsor(tenant, sponsor)
+        .await?
+        .into_iter()
+        .filter(|agent| !same_vendor(agent, sign_in))
+        .map(|agent| agent.name_key)
+        .collect();
+    let chosen = match choose_default_agent_name(
+        transaction,
+        (tenant, tool_base_name(&sign_in.vendor_name), &fallback),
+        &other_vendor_keys,
+    )
+    .await?
+    {
+        Ok(chosen) => chosen,
+        Err(collided) if collided.is_empty() => return Err(no_creator(&[], None)),
+        Err(collided) => {
+            let verb = if collided.len() == 1 {
+                "belongs"
+            } else {
+                "belong"
+            };
+            return Err(NamedAgentError::NotNamed(format!(
+                "Couldn't pick a default agent name because {} {verb} to another tool. Create the space again with a different agent_name.",
+                collided.join(" and ")
+            )));
+        }
+    };
+    name_first_agent(transaction, connection, rows, (&chosen, now)).await
 }
 
 /// The agent a sign-in with none takes by `name`: a new one, or one refused before any sign-in
@@ -3233,6 +3321,7 @@ async fn finish_join(
     if intent.input.rename_of.is_some() {
         return Box::pin(rename_join(write, caller, (named, carried), intent)).await;
     }
+    refuse_run_other_agent(connection, &carried, named.as_ref())?;
     if let Some(named) = named {
         return Box::pin(continue_named_join(
             write,
@@ -3267,6 +3356,23 @@ async fn finish_join(
             .await??;
     }
     Box::pin(attach_and_admit(write, caller, named, intent)).await
+}
+
+/// A run is one agent's sign-in, so no join code gives it another.
+fn refuse_run_other_agent(
+    connection: &agent_sign_in::Model,
+    carried: &[agent::Model],
+    named: Option<&agent::Model>,
+) -> Result<(), NamedAgentError> {
+    if !is_unattended_run(connection)
+        || named.is_some_and(|named| carried.iter().any(|agent| agent.id == named.id))
+    {
+        return Ok(());
+    }
+    let agent = carried_name_list(carried);
+    Err(NamedAgentError::SignInHasAgent(format!(
+        "This sign-in is an unattended run of {agent}. Join as {agent}."
+    )))
 }
 
 async fn refuse_join_name(
@@ -4042,8 +4148,10 @@ async fn control_connection(
         return Err(NamedAgentError::NotFound);
     }
     let carried = carried_agents(write.transaction(), target.tenant_id, target.id).await?;
-    if target.ended_at.is_none() && control.mode == ControlMode::Confirm {
+    if target.ended_at.is_none() {
         protect_last_connection(write.transaction(), target, &carried, rows, control.now).await?;
+    }
+    if target.ended_at.is_none() && control.mode == ControlMode::Confirm {
         let ending = AgentEnding::new(
             control.now,
             "disconnected",
@@ -4079,7 +4187,8 @@ async fn protect_last_connection(
         .iter()
         .filter(|agent| agent.disconnected_at.is_none())
         .collect::<Vec<_>>();
-    if active.len() != 1 {
+    // Nothing connects through a run that still waits, so ending it strands no agent.
+    if is_waiting_run(target) || active.len() != 1 {
         return Ok(());
     }
     let links = AgentSignInAgentRepository::builder()
@@ -4090,7 +4199,7 @@ async fn protect_last_connection(
     let alternative = rows.iter().any(|row| {
         row.id != target.id
             && row.ended_at.is_none()
-            && wire_time(row.refresh_expires_at) > now
+            && holds_current_refresh(row, now)
             && links
                 .iter()
                 .any(|link| link.agent_sign_in_id == row.id && link.ended_at.is_none())

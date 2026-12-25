@@ -129,7 +129,7 @@ pub use space_state::{SpaceEntry, open_space};
 pub use spaces::*;
 pub(crate) use spaces::{build_space, created_join_waiting};
 pub use step_ups::*;
-pub use task_access::TaskAccessError;
+pub use task_access::{TaskAccessError, TaskStateHint};
 pub use task_endings::*;
 pub use task_filter::*;
 pub use task_group::*;
@@ -140,7 +140,7 @@ pub use task_leases::*;
 pub use task_links::{BRIEF_MAX_CHARACTERS, TASK_LINKS_MAX, TaskKnowledgeLink, TaskLink};
 pub use task_list::*;
 pub use task_outline::*;
-pub use task_passages::TaskPassageError;
+pub use task_passages::{TaskPassageError, resolve_result_passages};
 pub use task_result_sections::*;
 pub use task_results::*;
 pub use task_review::*;
@@ -176,6 +176,7 @@ pub enum CliSignInEndReason {
     Recovered,
     RefreshReused,
     Removed,
+    Reset,
     SignedOut,
     SignedOutElsewhere,
     Unused,
@@ -237,6 +238,7 @@ impl CliSignInEndReason {
             Self::Recovered => "ended because your password was reset from a recovery link",
             Self::RefreshReused => "ended because its refresh token was reused",
             Self::Removed => "ended because you were removed from this org",
+            Self::Reset => "ended because your sign-in was reset",
             Self::SignedOut => "was signed out",
             Self::SignedOutElsewhere => "was signed out everywhere else",
             Self::Unused => "ended after 90 days unused",

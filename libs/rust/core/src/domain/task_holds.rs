@@ -1,3 +1,4 @@
+use lorebay_messages::{Value, message};
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
 use uuid::Uuid;
 
@@ -11,7 +12,7 @@ use crate::entity::space_task;
 use crate::events::REQUEST_STALE;
 use crate::operation::object_refs;
 use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
-use crate::{Caller, Write, WriteOperation};
+use crate::{Caller, Write, WriteOperation, messages};
 
 pub async fn claim_task(
     write: &mut Write<'_>,
@@ -198,8 +199,11 @@ async fn claim_returned_task(
             .remove(&task.person_id.to_string())
             .ok_or_else(|| anyhow::anyhow!("Missing task sponsor name"))?;
         let key = format_key(KeyKind::Task, task.number);
-        return Err(TaskError::OtherSponsor(format!(
-            "Only {sponsor}'s agents may take {key}'s next attempt."
+        return Err(TaskError::OtherSponsor(message!(
+            messages,
+            "task-other-sponsor",
+            sponsor = Value::Text(sponsor),
+            task = Value::Text(key)
         )));
     }
     let time = write.now_millis()?;

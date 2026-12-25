@@ -75,6 +75,12 @@ its compact form.
 Story: Edit layout.
 Where `layout_versions` is released, Versions › sits beside Reset to template.
 
+A lead takes a pin off the Pinned list with Unpin, without Save. Once the
+server answers, the row stays in its place, reads “Unpinned” and the pin's
+name, and offers Undo for ten seconds. A refusal stands in the row, which
+keeps Undo where trying again can help. Closing Edit layout ends the offer,
+and a refusal that lands after that shows in a toast.
+
 - Manage pins in Edit layout
 
 ## Edit layout on a phone

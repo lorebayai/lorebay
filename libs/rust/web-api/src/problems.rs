@@ -196,6 +196,18 @@ pub(crate) const TASK_PASSAGE_OUT_OF_RANGE: ErrorCode = ErrorCode {
     title: "Passage lines out of range",
     exit_code: 2,
 };
+pub(crate) const TASK_PASSAGE_QUOTE_MISSING: ErrorCode = ErrorCode {
+    code: "task.passage_quote_missing",
+    status: 422,
+    title: "Passage quote not found",
+    exit_code: 2,
+};
+pub(crate) const TASK_PASSAGE_AMBIGUOUS: ErrorCode = ErrorCode {
+    code: "task.passage_ambiguous",
+    status: 422,
+    title: "Passage quote ambiguous",
+    exit_code: 2,
+};
 
 pub(crate) const PREVIEWS_NOT_READY: ErrorCode = ErrorCode {
     code: "previews.not_ready",
@@ -518,9 +530,9 @@ impl From<TaskAccessError> for ApiProblem {
             TaskAccessError::NotHolder(_) => Self::new(TASK_NOT_HOLDER, detail),
             TaskAccessError::PermissionRequired => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),
             TaskAccessError::Space(error) => error.into(),
-            TaskAccessError::StateInvalid(_) | TaskAccessError::StateOperationInvalid { .. } => {
-                Self::new(TASK_STATE_INVALID, detail)
-            }
+            TaskAccessError::StateInvalid(_)
+            | TaskAccessError::StateOperationInvalid { .. }
+            | TaskAccessError::Waiting { .. } => Self::new(TASK_STATE_INVALID, detail),
             error => Self::internal(&error),
         }
     }
@@ -563,7 +575,7 @@ impl From<TaskError> for ApiProblem {
         match error {
             TaskError::Access(error) => error.into(),
             TaskError::Caller(error) => error.into(),
-            TaskError::NotAbandoned(_) => Self::new(TASK_NOT_ABANDONED, error.to_string()),
+            TaskError::NotAbandoned(_) => Self::new(TASK_NOT_ABANDONED, error.message()),
             TaskError::CancelPreview(preview) => {
                 let mut problem = validation_failed(vec![
                     InvalidField::builder()
@@ -572,37 +584,37 @@ impl From<TaskError> for ApiProblem {
                         .detail("Confirm this cancellation.")
                         .build(),
                 ]);
-                problem.preview = Some(vec![PreviewItem::Line(preview.into())]);
+                problem.preview = Some(vec![PreviewItem::Line(preview)]);
                 problem.into()
             }
             TaskError::CheckpointNotFound
             | TaskError::NotFound
             | TaskError::VerifiedItemNotFound => Self::not_found(),
-            TaskError::AlreadyDecided(_) => Self::new(REQUEST_ALREADY_DECIDED, error.to_string()),
-            TaskError::GoalNotInForce(_) => Self::new(TASK_GOAL_NOT_IN_FORCE, error.to_string()),
-            TaskError::OtherSponsor(_) => Self::new(TASK_OTHER_SPONSOR, error.to_string()),
-            TaskError::OwnPartyAccept(_) => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string()),
-            TaskError::RelayNotAllowed(_) => {
-                Self::new(REQUEST_RELAY_NOT_ALLOWED, error.to_string())
-            }
-            TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.to_string()),
-            TaskError::ReviewOpen(_) => Self::new(TASK_REVIEW_OPEN, error.to_string()),
+            TaskError::AlreadyDecided(_) => Self::new(REQUEST_ALREADY_DECIDED, error.message()),
+            TaskError::GoalNotInForce(_) => Self::new(TASK_GOAL_NOT_IN_FORCE, error.message()),
+            TaskError::OtherSponsor(_) => Self::new(TASK_OTHER_SPONSOR, error.message()),
+            TaskError::OwnPartyAccept(_) => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.message()),
+            TaskError::RelayNotAllowed(_) => Self::new(REQUEST_RELAY_NOT_ALLOWED, error.message()),
+            TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.message()),
+            TaskError::ReviewOpen(_) => Self::new(TASK_REVIEW_OPEN, error.message()),
             TaskError::Passage(error) => {
                 let code = match error.code() {
                     "task.passage_not_deliverable" => TASK_PASSAGE_NOT_DELIVERABLE,
                     "task.passage_not_text" => TASK_PASSAGE_NOT_TEXT,
                     "task.passage_version_mismatch" => TASK_PASSAGE_VERSION_MISMATCH,
                     "task.passage_out_of_range" => TASK_PASSAGE_OUT_OF_RANGE,
+                    "task.passage_quote_missing" => TASK_PASSAGE_QUOTE_MISSING,
+                    "task.passage_ambiguous" => TASK_PASSAGE_AMBIGUOUS,
                     _ => return Self::internal(&error),
                 };
                 Self::new(code, error.to_string())
             }
-            TaskError::VersionChanged(_) => Self::new(REQUEST_VERSION_CHANGED, error.to_string()),
+            TaskError::VersionChanged(_) => Self::new(REQUEST_VERSION_CHANGED, error.message()),
             TaskError::CheckpointTooLong { .. } => {
-                Self::invalid("body", "too_long", error.to_string())
+                Self::invalid("body", "too_long", error.message())
             }
             TaskError::ResultSectionTooLong { section, .. } => {
-                Self::invalid(section.field_name(), "too_long", error.to_string())
+                Self::invalid(section.field_name(), "too_long", error.message())
             }
             TaskError::Filter(error) => error.into(),
             TaskError::InvalidCursor => invalid_cursor().into(),
@@ -625,7 +637,7 @@ impl From<KnowledgeInputError> for ApiProblem {
             KnowledgeInputError::RollbackVersion => "from",
             _ => error.field(),
         };
-        Self::invalid(field, "invalid", error.to_string())
+        Self::invalid(field, "invalid", error.message())
     }
 }
 
@@ -636,15 +648,15 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::Caller(error) => error.into(),
             KnowledgeError::Input(error) => error.into(),
             KnowledgeError::InvalidCursor => invalid_cursor().into(),
-            KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", error.to_string()),
+            KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", error.message()),
             KnowledgeError::InvalidPageSize(_) => invalid_limit().into(),
-            KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.to_string()),
+            KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.message()),
             KnowledgeError::NotFound | KnowledgeError::VersionNotFound => Self::not_found(),
             KnowledgeError::RulesLimitReached { .. } => {
-                Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, error.to_string())
+                Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, error.message())
             }
             KnowledgeError::VersionChanged { .. } => {
-                Self::new(KNOWLEDGE_VERSION_CHANGED, error.to_string())
+                Self::new(KNOWLEDGE_VERSION_CHANGED, error.message())
             }
             error => Self::internal(&error),
         }

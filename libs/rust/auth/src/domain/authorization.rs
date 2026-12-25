@@ -156,6 +156,8 @@ pub(crate) struct AuthorizationDetails {
     pub posts: Option<bool>,
     /// The host of the document a document app describes itself in.
     pub document_host: Option<String>,
+    /// The request's redirect address, once the client is found to list it.
+    pub redirect_uri: String,
 }
 
 #[derive(Clone, Debug)]
@@ -448,23 +450,7 @@ async fn approve_target(
         (None, None) => return Err(AuthorizationError::PostsRequired),
     };
     let tenant_uuid = require_stored_id(tenant_id)?;
-    let live_count = AgentSignInRepository::builder()
-        .connection(transaction)
-        .build()
-        .count_non_ended_for_account_tenant(account_id, tenant_uuid)
-        .await?;
-    if live_count >= u64::from(state.settings.agent_sign_in_limit) {
-        let tenant = tenants_by_id(transaction, slice::from_ref(&tenant_id.to_owned()))
-            .await?
-            .remove(tenant_id)
-            .ok_or(AuthorizationError::InvalidTarget)?;
-        let kind = tenant_kind(transaction, tenant_id).await?;
-        let namespace = namespace_name(kind, tenant.name).name;
-        return Err(AuthorizationError::TooManySignIns {
-            limit: state.settings.agent_sign_in_limit,
-            namespace,
-        });
-    }
+    check_sign_in_cap(state, transaction, (account_id, tenant_id)).await?;
     Ok(TargetAgent::builder()
         .client_id(details.oauth_client_id)
         .tenant_id(tenant_uuid)
@@ -473,9 +459,34 @@ async fn approve_target(
         .build())
 }
 
+/// Refuses one more sign-in once the account holds its limit of unended ones in the tenant.
+pub(super) async fn check_sign_in_cap(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    (account_id, tenant_id): (Uuid, &str),
+) -> Result<(), AuthorizationError> {
+    let live_count = AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .count_non_ended_for_account_tenant(account_id, require_stored_id(tenant_id)?)
+        .await?;
+    if live_count < u64::from(state.settings.agent_sign_in_limit) {
+        return Ok(());
+    }
+    let tenant = tenants_by_id(transaction, slice::from_ref(&tenant_id.to_owned()))
+        .await?
+        .remove(tenant_id)
+        .ok_or(AuthorizationError::InvalidTarget)?;
+    let kind = tenant_kind(transaction, tenant_id).await?;
+    Err(AuthorizationError::TooManySignIns {
+        limit: state.settings.agent_sign_in_limit,
+        namespace: namespace_name(kind, tenant.name).name,
+    })
+}
+
 const SIGN_IN_RATE_WINDOW: Duration = Duration::from_secs(3600);
 
-async fn charge_sign_in_start(
+pub(super) async fn charge_sign_in_start(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account: &str,
@@ -663,6 +674,7 @@ async fn client_details<C: ConnectionTrait>(
         .vendor(vendor)
         .posts(posts)
         .document_host(document_host)
+        .redirect_uri(input.redirect_uri.clone())
         .build())
 }
 

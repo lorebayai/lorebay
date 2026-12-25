@@ -1,1 +1,90 @@
 # The refusals lorebay-core words for Knowledge.
+
+core-validation-failed-knowledge-display-name = Expected a display name without control characters or surrounding whitespace.
+core-validation-failed-knowledge-key-shaped-name = Choose a path whose first level isn't shaped like an entry key, such as K-3, or an ID.
+core-validation-failed-knowledge-multiple-lines = Must be one line.
+core-validation-failed-knowledge-no-changes = Provide path, name, summary, content or rule.
+core-validation-failed-knowledge-not-accepted = This field is not accepted.
+core-validation-failed-knowledge-path = Expected nonempty path levels without dot levels, control characters or surrounding whitespace.
+core-validation-failed-knowledge-path-change = Move an entry to change its path.
+core-validation-failed-knowledge-rollback-version = Choose an existing content version to roll back to.
+core-validation-failed-knowledge-target = Provide exactly one of path and key.
+core-validation-failed-knowledge-too-many-chars =
+    { $field ->
+        [path] The path is { $actual } characters; the limit is { $limit }.
+        [name] The name is { $actual } characters; the limit is { $limit }.
+        [summary] The summary is { $actual } characters; the limit is { $limit }.
+        [content] The body is { $actual } characters; the limit is { $limit }.
+       *[rationale] The rationale is { $actual } characters; the limit is { $limit }.
+    }
+core-validation-failed-knowledge-version = Provide a positive version.
+knowledge-name-taken = Knowledge name is already in use
+knowledge-name-taken-deleted = Knowledge name is already in use by a deleted entry; roll it back instead
+knowledge-not-found = Knowledge entry not found
+knowledge-rules-limit-reached = This Rule needs { $needed }% of the Rules limit; { $left }% is left.
+    .title = Rules limit reached
+knowledge-version-changed = Knowledge entry changed since you opened it; version { $current_version } is in force.
+    .title = Version changed
+knowledge-version-not-found = Knowledge version not found
+request-invalid-query-knowledge-filter = Provide either a valid prefix or a keyword of 1 to 200 characters without NUL bytes, not both.
+
+core-access-role-not-allowed-personal-context-viewer = Viewer in { $space } · set by { $space }. You can only read Personal context.
+core-not-found-generic-personal-context-proposal = This private proposal doesn't exist or you don't have access.
+core-validation-failed-personal-context-blank = Enter some text.
+core-validation-failed-personal-context-blank-selection = Choose at least one line with text.
+core-validation-failed-personal-context-confirm-delete = Review the deletion before continuing.
+core-validation-failed-personal-context-confirm-share = Review who will see these lines before sending.
+core-validation-failed-personal-context-exact-suggestion = Save the exact suggestion you showed { $person }.
+core-validation-failed-personal-context-line-range = Choose consecutive lines from 1 to { $count }.
+core-validation-failed-personal-context-needs-editing = These lines need editing before you can share them.
+core-validation-failed-personal-context-no-change = This proposal would change nothing.
+core-validation-failed-personal-context-no-saved = There is no saved Personal context.
+core-validation-failed-personal-context-nul-byte = Remove the null character.
+core-validation-failed-personal-context-owner-selector = Choose a space. Personal context always belongs to you.
+core-validation-failed-personal-context-revision-required = Read your Personal context first.
+core-validation-failed-personal-context-share-path = Choose a valid new entry path outside existing entries.
+core-validation-failed-personal-context-summary-range = Give a one-line summary of 1 to 120 characters.
+core-validation-failed-personal-context-too-many-chars = Personal context is { $actual } characters. The limit is { $limit }.
+knowledge-agent-only = Only a personal agent can suggest a private change. Save your text directly.
+    .title = Not allowed
+knowledge-context-changed = Your Personal context changed. Read it again before continuing.
+    .title = Conflict
+knowledge-context-proposal-pending = A Personal context proposal is already waiting in { $space }. Wait for { $person } to decide before suggesting another change.
+    .title = Conflict
+knowledge-detected-line-hidden =
+    { $count ->
+        [one] { $count } hidden character detected on line { $line }.
+       *[other] { $count } hidden characters detected on line { $line }.
+    }
+knowledge-detected-line-secret =
+    { $count ->
+        [one] { $count } secret detected on line { $line }. Rotate it.
+       *[other] { $count } secrets detected on line { $line }. Rotate them.
+    }
+knowledge-path-taken = An entry already holds { $path }. Choose another path.
+    .title = Path taken
+knowledge-personal-context-delete-effect = Delete your Personal context and discard any pending proposal in { $space }? Changes already sent to Knowledge stay there.
+knowledge-personal-context-share-audience = Your party and people who can decide the change can review it when you send it. Everyone in { $space } can read it after approval.
+knowledge-removed-line-hidden =
+    { $count ->
+        [one] { $count } hidden character removed on line { $line }.
+       *[other] { $count } hidden characters removed on line { $line }.
+    }
+knowledge-removed-line-secret =
+    { $count ->
+        [one] { $count } secret removed from Personal context on line { $line }. Rotate it.
+       *[other] { $count } secrets removed from Personal context on line { $line }. Rotate them.
+    }
+knowledge-removed-summary-hidden =
+    { $count ->
+        [one] { $count } hidden character removed from the summary.
+       *[other] { $count } hidden characters removed from the summary.
+    }
+knowledge-removed-summary-secret =
+    { $count ->
+        [one] { $count } secret removed from the summary. Rotate it.
+       *[other] { $count } secrets removed from the summary. Rotate them.
+    }
+knowledge-sentences = { $first } { $rest }
+token-personal-context-not-allowed = Personal tokens can't use Personal context. Use your own CLI sign-in.
+    .title = Not allowed

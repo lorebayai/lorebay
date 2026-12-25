@@ -1297,3 +1297,26 @@ async fn assert_stale_live_tools(server: &Server, person: &Value, path: &str, cl
         "claude-code"
     );
 }
+
+#[tokio::test]
+async fn create_space_without_slug_refuses_non_latin_name_for_person() {
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    let response = request(
+        &server,
+        &person,
+        Method::POST,
+        &namespace_path("/spaces"),
+        json!({"name": "春のキャンペーン"}),
+    )
+    .await;
+    let problem = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "slug");
+    assert_eq!(problem["errors"][0]["code"], "required");
+    server.stop().await;
+}

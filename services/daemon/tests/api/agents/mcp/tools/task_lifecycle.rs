@@ -1709,3 +1709,39 @@ async fn start_task_without_space_id_with_only_waiting_join_reports_waiting() {
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn review_task_without_reviewer_rotates_outside_lead() {
+    let (server, person, agent) = tasks::setup().await;
+    tasks::space_member(&server, &person, Method::POST, "admin").await;
+    let people = list_page(&server, &person, &namespace_path("/people"), &[]).await;
+    let bob_id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == "bob")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let task = tasks::create(&server, &agent, SPACE, "Default reviewer task").await;
+    call(
+        &server,
+        &agent,
+        "finish_task",
+        json!({"task_id": task["task_id"], "state": "done", "result": {"headline": "Ready"}}),
+    )
+    .await;
+    let asked = call(
+        &server,
+        &agent,
+        "review_task",
+        json!({"task_id": task["task_id"]}),
+    )
+    .await;
+    assert_eq!(asked["review"], "unreviewed");
+    assert_eq!(asked["request"]["waits_on"]["id"], bob_id);
+    assert_eq!(asked["request"]["waits_on"]["name"], "bob");
+    assert!(asked["say"].as_str().unwrap().contains("bob"));
+    server.stop().await;
+}

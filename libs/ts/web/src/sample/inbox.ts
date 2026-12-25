@@ -15,9 +15,9 @@ import {
 } from "../views/catch-up/notifications/inbox/activity";
 import type { ActivityKind } from "@lorebay/ui/kind-mark";
 import { agent, world } from "@lorebay/ui/story-data";
+import { formats } from "@lorebay/ui/format";
 import { knowledgeLinks } from "../views/spaces/knowledge/library/model";
 import {
-  ageText,
   spaceOnlyTarget,
   type Outcome,
   type Request,
@@ -591,7 +591,7 @@ export function stateRequests(
           blocking: index % 8 === 0,
           question: writeSubject?.(subject) ?? subject,
           minutes,
-          age: ageText(englishTranslator, minutes),
+          age: formats("en").age(minutes),
         };
       }),
     ];
@@ -1308,7 +1308,7 @@ export function activityTime(minutes: number) {
   return {
     day:
       day === 25 ? "Today" : day === 24 ? "Yesterday" : dayFormat.format(date),
-    label: ageText(englishTranslator, minutes),
+    label: formats("en").age(minutes),
     clock: timeFormat.format(date),
     dateTime: date.toISOString(),
   };
@@ -1812,6 +1812,10 @@ export function ownAgentOutcome(
 }
 
 export function decisionActions(request: Request) {
+  // The server offers nothing on a change it keeps from the reader's list.
+  const readOnly =
+    request.review?.kind === "knowledge" &&
+    request.review.proposals.every(({ unlisted }) => unlisted);
   const commands: Readonly<Record<string, string>> =
     request.kind === "Approval" || request.ownAgentApproval
       ? { Approved: "approve_request", Declined: "decline_request" }
@@ -1836,7 +1840,7 @@ export function decisionActions(request: Request) {
   });
   return {
     inline: Object.fromEntries(
-      Object.entries(commands).map(([verb, operation]) => [
+      Object.entries(readOnly ? {} : commands).map(([verb, operation]) => [
         verb,
         action(operation),
       ]),
@@ -1845,7 +1849,7 @@ export function decisionActions(request: Request) {
       request.review?.kind === "knowledge"
         ? Object.fromEntries(
             request.review.proposals
-              .filter(({ state }) => state === "open")
+              .filter(({ state, unlisted }) => state === "open" && !unlisted)
               .map(({ id, out_of_date }) => [
                 id,
                 {

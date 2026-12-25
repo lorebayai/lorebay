@@ -8,6 +8,7 @@ import { Input } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { Textarea } from "@lorebay/ui/textarea";
+import { formats } from "@lorebay/ui/format";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -32,7 +33,6 @@ import {
   type DecisionCapture,
 } from "../../requests/step-up/step-up-view";
 import { GoalProposal } from "../../requests/waiting-on-you/review-evidence";
-import { dateLabel } from "../goal-page/goal-model";
 import css from "../decision-shell/decision-shell.module.css";
 
 interface ProposedGoalChange {
@@ -493,8 +493,8 @@ function ScopedChangeCard({
                 {proposer}’s rationale · <q>{rationale}</q>
               </p>
               <p>
-                Deadline · {dateLabel(locale, change.currentDue)} →{" "}
-                {dateLabel(locale, change.due)}
+                Deadline · {formats(locale, "UTC").monthDay(change.currentDue)}{" "}
+                → {formats(locale, "UTC").monthDay(change.due)}
               </p>
               <DiffView
                 title={change.checkTitle ?? change.currentWording}

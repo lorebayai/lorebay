@@ -69,6 +69,7 @@ export async function changeRoleAction(
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    messageKey: result.messageKey,
   };
 }
 
@@ -109,6 +110,7 @@ export async function changeHostRoleAction(
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    messageKey: result.messageKey,
   };
 }
 
@@ -138,6 +140,7 @@ export async function removePersonAction(
       ok: false,
       code: result.code,
       detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+      messageKey: result.messageKey,
     };
   }
 

@@ -227,7 +227,7 @@ async fn assert_stopped_problem(response: Response) {
     assert_eq!(body["detail"], STOPPED_DETAIL);
 }
 
-async fn cli_login_in(server: &Server, session: &Value, namespace: &str) -> Value {
+pub(crate) async fn cli_login_in(server: &Server, session: &Value, namespace: &str) -> Value {
     let codes = codes(server).await;
     let decision = decide(server, &codes, session, "confirm", Some(namespace)).await;
     assert_eq!(decision.status(), StatusCode::OK);
@@ -236,7 +236,7 @@ async fn cli_login_in(server: &Server, session: &Value, namespace: &str) -> Valu
     tokens.json().await.unwrap()
 }
 
-async fn agent_tokens_in(
+pub(crate) async fn agent_tokens_in(
     server: &Server,
     client_id: &str,
     session: &Value,

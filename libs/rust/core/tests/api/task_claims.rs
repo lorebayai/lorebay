@@ -707,7 +707,7 @@ async fn lease_lifecycle(
     assert_eq!(returned.person, "alice");
     assert_eq!(
         returned.state_reason.as_deref(),
-        Some("Other sponsor recorded nothing for 30 s")
+        Some("Bob's Other sponsor recorded nothing for 30 s")
     );
     let changes = TaskChanges::builder()
         .title(Some("Old write".to_owned().try_into().unwrap()))
@@ -1004,6 +1004,7 @@ fn relay_state(f: &Fixture) -> (lorebay_core::LibraryState, Caller) {
         &id,
         RelaySignIn {
             posts: false,
+            unattended: false,
             tool_name: "Juno".into(),
             tool_version: None,
             vendor: RelayVendor {

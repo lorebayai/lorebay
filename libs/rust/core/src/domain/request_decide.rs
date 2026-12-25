@@ -423,11 +423,17 @@ async fn non_web_join_waiting_line(
         .by_id(member_id)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let agent_name = member.agent_name.as_deref().unwrap_or_default();
+    let names =
+        super::agent_names::agent_names_for_caller(write.transaction(), &[space_id], caller)
+            .await?;
+    let agent_name = match member.agent_id {
+        Some(id) => super::agent_names::agent_name(&names, id)?,
+        None => member.agent_name.clone().unwrap_or_default(),
+    };
     super::agent_members::pending_waiting_line(
         write.transaction(),
         &caller.tenant_id,
-        agent_name,
+        &agent_name,
         &space.name,
         member.id,
     )

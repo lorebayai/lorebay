@@ -105,6 +105,15 @@ export const AddToolPhone: Story = {
   name: "Add a tool on a phone",
 };
 
+export const AddToolWeb: Story = {
+  ...story("add-tool-web"),
+  name: "Add a tool that returns to a website",
+};
+export const AddToolLongDomain: Story = {
+  ...story("add-tool-long-domain"),
+  name: "Add a tool with a long domain",
+};
+
 export const AddAgent: Story = { ...story("add-agent"), name: "Add an agent" };
 export const AddAgentPhone: Story = {
   ...story("add-agent", true),

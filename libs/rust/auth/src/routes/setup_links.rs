@@ -1,5 +1,3 @@
-use std::fmt::Display;
-
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::{PathRejection, QueryRejection};
@@ -17,11 +15,11 @@ use lorebay_core::{
 use lorebay_database::begin_read;
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
-    ApiTime, CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, DEFAULT_BODY_LIMIT, IdempotencyError,
-    IdempotencyKey, ProblemResponse, RouteLimits, feature_unsupported, malformed,
-    method_not_allowed as method_problem, payload_too_large, validation_failed,
-    with_request_limits,
+    ApiTime, DEFAULT_BODY_LIMIT, IdempotencyError, IdempotencyKey, ProblemResponse, RouteLimits,
+    feature_unsupported, malformed, method_not_allowed as method_problem, payload_too_large,
+    validation_failed, with_request_limits,
 };
+use lorebay_messages::{Message, message};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -43,15 +41,19 @@ use crate::domain::session::retry_at;
 use crate::me::profile::username_input_problem;
 use crate::problem::{
     ACCESS_ROLE_NOT_ALLOWED, AuthProblem, PERSON_SETUP_LINK_CHANGED, PERSON_USERNAME_REQUIRED,
-    SETUP_LINK_ENDED, TENANT_SLUG_TAKEN, field_problem, internal, not_found, person_only,
-    person_problem, read_json, refused,
+    SETUP_LINK_ENDED, TENANT_SLUG_TAKEN, account_deleted, account_stopped, ambiguous_name_message,
+    field_problem, internal, name_length_message, not_found, person_only, person_problem,
+    read_json, refused, setup_links_only_message,
 };
 use crate::rate_limit::RateLimitError;
 use crate::setup_links::{
     Acceptance, ConfirmLinkError, Joined, SetupLinkAcceptanceMode, SetupLinkError, SetupLinkView,
     accept_setup_link, create_confirm_link as issue_confirm, read_by_code,
 };
-use crate::{AccountFeature, AccountStoreError, AuthState, OrgRole, no_store_headers};
+use crate::{
+    AccountFeature, AccountStoreError, AuthState, OrgRole, SETUP_LINK_NOT_OFFERED, messages,
+    no_store_headers,
+};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -166,15 +168,21 @@ fn accept_response(
     spaces: Vec<SetupLinkSpaceResponse>,
 ) -> Result<Response, Response> {
     let status = joined.status();
-    let (person, description) = match joined {
-        Joined::Added(person) => (person, "is in"),
-        Joined::AlreadyIn(person) => (person, "is already in"),
+    let (person, description, message_code) = match joined {
+        Joined::Added(person) => (person, "is in", "person.joined"),
+        Joined::AlreadyIn(person) => (person, "is already in", "person.already_in"),
     };
     let message = format!("{} {description} {org}.", person.name);
+    let message_values = AcceptMessageValues {
+        name: person.name.clone(),
+        org,
+    };
     let body = AcceptResponse::builder()
         .outcome(WriteOutcome::Done)
         .person(person_response(person, role).map_err(IntoResponse::into_response)?)
         .message(message)
+        .message_code(message_code)
+        .message_values(message_values)
         .spaces(spaces)
         .build();
     Ok((status, no_store_headers(), Json(body)).into_response())
@@ -228,7 +236,7 @@ pub(super) async fn read(
             ProblemResponse::from(field_problem(
                 "code",
                 "required",
-                "Give the setup link's code.",
+                message!(messages, "auth-validation-failed-setup-link-code"),
             ))
             .into_response()
         })?;
@@ -315,10 +323,15 @@ pub(super) async fn create_confirm_link(
         .features
         .contains(&AccountFeature::SetupLinks)
     {
-        return Err(setup_link_problem(SetupLinkError::NotOffered {
-            org: setup_link_org(&state).await.map_err(acceptance_problem)?,
-        })
-        .into_response());
+        let problem = match setup_link_org(&state).await.map_err(acceptance_problem)? {
+            Some(org) => setup_link_problem(SetupLinkError::NotOffered { org }),
+            None => Problem::builder()
+                .code(SETUP_LINK_NOT_OFFERED)
+                .detail(message!(messages, "setup-link-not-offered-server"))
+                .build()
+                .into(),
+        };
+        return Err(problem.into_response());
     }
     let response = with_request_limits(&RouteLimits::builder().build(), request, async |request| {
         if let Err(error) = read_confirm_request(request, &state).await {
@@ -336,18 +349,16 @@ pub(super) async fn create_confirm_link(
     Ok(response)
 }
 
-async fn setup_link_org(state: &AuthState) -> Result<String, SetupLinkError> {
+async fn setup_link_org(state: &AuthState) -> Result<Option<String>, SetupLinkError> {
     let Some(org) = state.org_tenant.get() else {
-        return Ok("This server".into());
+        return Ok(None);
     };
     let tx = begin_read(state.database.connection()).await?;
     let tenants = tenants_by_id(&tx, &[org.to_owned()])
         .await
         .map_err(anyhow::Error::from)?;
     tx.commit().await?;
-    Ok(tenants
-        .get(org)
-        .map_or_else(|| "This server".into(), |tenant| tenant.name.clone()))
+    Ok(tenants.get(org).map(|tenant| tenant.name.clone()))
 }
 
 async fn read_confirm_request(request: Request, state: &AuthState) -> Result<(), AuthProblem> {
@@ -424,11 +435,22 @@ struct AcceptRequest {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+struct AcceptMessageValues {
+    name: String,
+    org: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct AcceptResponse {
     /// Always `done`.
     outcome: WriteOutcome,
     person: PersonResponse,
     message: String,
+    /// `person.joined` or `person.already_in`.
+    #[schema(value_type = String)]
+    message_code: &'static str,
+    message_values: AcceptMessageValues,
     /// The link's spaces the person is now in; omitted when there are none.
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -469,6 +491,14 @@ struct SetupLinkResponse {
     revision: i32,
     expires_at: ApiTime,
     names_address: bool,
+    /// The name of the account whose password the link sets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    name: Option<String>,
+    /// That account's username.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    username: Option<String>,
     tenant: SetupLinkTenantResponse,
     role: SetupLinkRole,
     /// The spaces accepting would add, on a confirm link's code only.
@@ -498,11 +528,17 @@ enum SetupLinkRole {
 
 impl SetupLinkResponse {
     fn new(view: SetupLinkView, acceptance: Option<SetupLinkAcceptanceMode>) -> Self {
+        let (name, username) = view
+            .account
+            .map(|account| (account.name, account.username))
+            .unzip();
         Self::builder()
             .id(view.id)
             .revision(view.revision)
             .expires_at(ApiTime(view.expires_at))
             .names_address(view.names_address)
+            .name(name)
+            .username(username)
             .tenant(SetupLinkTenantResponse::from(view.tenant))
             .role(SetupLinkRole::from(view.role))
             .spaces(
@@ -583,17 +619,13 @@ fn parse_direct_add(
     let mut errors = Vec::new();
     let name = request.name.trim();
     if validate_name(name).is_err() {
-        errors.push(invalid_field(
-            "name",
-            "invalid",
-            "A name has 1 to 100 characters.",
-        ));
+        errors.push(invalid_field("name", "invalid", name_length_message()));
     }
     if request.id.is_some() && request.username.is_some() {
         errors.push(invalid_field(
             "id",
             "invalid",
-            "Send either `id` or `username`, not both.",
+            message!(messages, "auth-validation-failed-id-or-username"),
         ));
     }
     let username = request
@@ -633,12 +665,8 @@ fn direct_add_problem(error: PersonAddError) -> Response {
 
 fn direct_add_problem_response(error: PersonAddError) -> ProblemResponse {
     match error {
-        PersonAddError::AccountDeleted => AuthProblem::from(CallerError::AccountDeleted)
-            .into_problem()
-            .into(),
-        PersonAddError::AccountStopped => AuthProblem::from(CallerError::AccountStopped)
-            .into_problem()
-            .into(),
+        PersonAddError::AccountDeleted => account_deleted().into(),
+        PersonAddError::AccountStopped => account_stopped().into(),
         PersonAddError::AmbiguousName { name, choices } => ambiguous_name_problem(&name, choices),
         PersonAddError::Caller(CallerError::PersonRequired) => person_only(),
         PersonAddError::Caller(CallerError::Refused(refusal)) => refused(refusal),
@@ -651,43 +679,49 @@ fn direct_add_problem_response(error: PersonAddError) -> ProblemResponse {
         PersonAddError::Internal(error) => internal(error.as_ref(), "person add"),
         PersonAddError::NotFound => not_found(),
         PersonAddError::Person(error) => person_problem(error),
-        PersonAddError::PersonalNamespace { .. } => code_problem(TENANT_PERSONAL_NAMESPACE, error),
-        PersonAddError::RoleNotAllowed { .. } => code_problem(ACCESS_ROLE_NOT_ALLOWED, error),
+        PersonAddError::PersonalNamespace { .. } => {
+            code_problem(TENANT_PERSONAL_NAMESPACE, error.message())
+        }
+        PersonAddError::RoleNotAllowed { .. } => {
+            code_problem(ACCESS_ROLE_NOT_ALLOWED, error.message())
+        }
         PersonAddError::SetupLinksOnly => {
-            field_problem("setup_link", "required", error.to_string()).into()
+            field_problem("setup_link", "required", error.message()).into()
         }
         PersonAddError::SlugTaken { ref suggestion, .. } => match suggestion {
-            Some(suggestion) => AuthProblem::slug_taken(error.to_string(), suggestion.clone())
+            Some(suggestion) => AuthProblem::slug_taken(error.message(), suggestion.clone())
                 .into_problem()
                 .into(),
-            None => code_problem(TENANT_SLUG_TAKEN, error),
+            None => code_problem(TENANT_SLUG_TAKEN, error.message()),
         },
-        PersonAddError::UsernameRequired { .. } => code_problem(PERSON_USERNAME_REQUIRED, error),
-        PersonAddError::UsersFile { .. } => code_problem(PERSON_USERS_FILE, error),
+        PersonAddError::UsernameRequired { .. } => {
+            code_problem(PERSON_USERNAME_REQUIRED, error.message())
+        }
+        PersonAddError::UsersFile { .. } => code_problem(PERSON_USERS_FILE, error.message()),
     }
 }
 
-fn code_problem(code: ErrorCode, detail: impl Display) -> ProblemResponse {
-    Problem::builder()
-        .code(code)
-        .detail(detail.to_string())
-        .build()
-        .into()
+fn code_problem(code: ErrorCode, detail: Message) -> ProblemResponse {
+    Problem::builder().code(code).detail(detail).build().into()
 }
 
 fn ambiguous_name_problem(name: &str, choices: Vec<AmbiguousPersonChoice>) -> ProblemResponse {
     let errors = choices
         .into_iter()
         .map(|choice| {
-            invalid_field(
-                "id",
-                "ambiguous",
-                format!("{} · {} · @{}", choice.name, choice.id, choice.username),
-            )
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "each choice is a name and identifier, not a sentence"
+            )]
+            let detail = Message::verbatim(format!(
+                "{} · {} · @{}",
+                choice.name, choice.id, choice.username
+            ));
+            invalid_field("id", "ambiguous", detail)
         })
         .collect();
     let mut problem = validation_failed(errors);
-    problem.detail = format!("Several people are named {name}, so add one with --id.").into();
+    problem.detail = ambiguous_name_message(name);
     problem.into()
 }
 
@@ -699,15 +733,15 @@ async fn read_acceptance(
     let request: AcceptRequest = read_json(request, state)
         .await
         .map_err(AuthProblem::into_problem)?;
-    let link = request.setup_link.ok_or_else(|| {
-        field_problem(
-            "setup_link",
-            "required",
-            "Only a setup link adds a person here.",
-        )
-    })?;
+    let link = request
+        .setup_link
+        .ok_or_else(|| field_problem("setup_link", "required", setup_links_only_message()))?;
     let revision = request.revision.ok_or_else(|| {
-        field_problem("revision", "required", "Give the revision the page showed.")
+        field_problem(
+            "revision",
+            "required",
+            message!(messages, "auth-validation-failed-setup-link-revision"),
+        )
     })?;
     Ok(Acceptance::builder()
         .link(link)
@@ -723,8 +757,8 @@ fn acceptance_problem(error: SetupLinkError) -> Response {
 
 fn setup_link_problem(error: SetupLinkError) -> ProblemResponse {
     let code = match error {
-        SetupLinkError::AccountDeleted => CALLER_ACCOUNT_DELETED,
-        SetupLinkError::AccountStopped => CALLER_ACCOUNT_STOPPED,
+        SetupLinkError::AccountDeleted => return account_deleted().into(),
+        SetupLinkError::AccountStopped => return account_stopped().into(),
         SetupLinkError::Caller(error) => return AuthProblem::from(error).into_problem().into(),
         SetupLinkError::Changed => PERSON_SETUP_LINK_CHANGED,
         SetupLinkError::Ended => SETUP_LINK_ENDED,
@@ -736,13 +770,13 @@ fn setup_link_problem(error: SetupLinkError) -> ProblemResponse {
             return internal(error.as_ref(), "setup link operation");
         }
         SetupLinkError::InvalidEmail => {
-            return field_problem("email", "invalid", error.to_string()).into();
+            return field_problem("email", "invalid", error.message()).into();
         }
         SetupLinkError::InvalidLifetime => {
-            return field_problem("lifetime", "out_of_range", error.to_string()).into();
+            return field_problem("lifetime", "out_of_range", error.message()).into();
         }
         SetupLinkError::InvalidSpaces => {
-            return field_problem("spaces", "invalid", error.to_string()).into();
+            return field_problem("spaces", "invalid", error.message()).into();
         }
         SetupLinkError::NotFound => return not_found(),
         SetupLinkError::NotOffered { org } => {
@@ -751,8 +785,8 @@ fn setup_link_problem(error: SetupLinkError) -> ProblemResponse {
         SetupLinkError::Person(error) => return person_problem(error),
         SetupLinkError::PersonalNamespace { .. } => TENANT_PERSONAL_NAMESPACE,
         SetupLinkError::TooManySpaces { .. } => {
-            return field_problem("spaces", "out_of_range", error.to_string()).into();
+            return field_problem("spaces", "out_of_range", error.message()).into();
         }
     };
-    code_problem(code, error)
+    code_problem(code, error.message())
 }

@@ -6,7 +6,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_names, agent_names_for_caller};
+use super::agent_names::{agent_names, agent_names_for_caller, qualifies_for_caller};
 use super::people::people_names;
 use super::person_request_list::{own_party_approval_mark, person};
 use super::request_relays::relay_channel;
@@ -314,7 +314,7 @@ async fn read_lookups(
     } else {
         HashMap::new()
     };
-    let bare_agents = if caller.is_agent() && !relays.is_empty() {
+    let bare_agents = if qualifies_for_caller(caller) && !relays.is_empty() {
         agent_names(transaction, &[space]).await?
     } else {
         agents.clone()

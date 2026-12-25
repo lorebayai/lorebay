@@ -16,7 +16,7 @@ use lorebay_http::{
     NOT_FOUND_GENERIC, PageQuery, ProblemResponse, RequestDigest, RouteCall, WriteResult,
     idempotency_layer, malformed, method_not_allowed, validation_failed,
 };
-use lorebay_messages::Message;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -32,11 +32,11 @@ use crate::inbox::{
 };
 use crate::settings::{
     ChangeNotificationSettingsRequest, NotificationSettingsResponse, UnsubscribeResponse,
-    UnsubscribeTokenRequest, change_settings_keyed, field_problem, internal, parse_signed_change,
-    parse_unsubscribe_body, read_json_map, read_settings, require_email_support, settings_problem,
-    unsubscribe_with_token,
+    UnsubscribeTokenRequest, change_settings_keyed, field_problem, internal,
+    not_found_generic_message, parse_signed_change, parse_unsubscribe_body, read_json_map,
+    read_settings, require_email_support, settings_problem, unsubscribe_with_token,
 };
-use crate::{KindGroup, NotificationsState};
+use crate::{KindGroup, NotificationsState, messages};
 
 pub fn inbox_routes<S>() -> Router<S>
 where
@@ -480,7 +480,10 @@ fn parse_mark_read_body(body: &Map<String, Value>) -> Result<InboxMarkTarget, Au
             return Err(field_problem(
                 field,
                 "unknown",
-                "Unknown Inbox mark-read field.",
+                message!(
+                    messages,
+                    "notifications-validation-failed-unknown-mark-read"
+                ),
             ));
         }
     }
@@ -492,7 +495,7 @@ fn parse_mark_read_body(body: &Map<String, Value>) -> Result<InboxMarkTarget, Au
             return Err(field_problem(
                 "through",
                 "invalid",
-                "Send either an update with read or through, not both.",
+                message!(messages, "notifications-validation-failed-through-conflict"),
             ));
         }
         let (code, raw) = parse_mark_code(body, "through")?;
@@ -505,14 +508,14 @@ fn parse_mark_read_body(body: &Map<String, Value>) -> Result<InboxMarkTarget, Au
             return Err(field_problem(
                 "read",
                 "required",
-                "Send whether the update is read.",
+                message!(messages, "notifications-validation-failed-read-required"),
             ));
         }
         Some(_) => {
             return Err(field_problem(
                 "read",
                 "invalid",
-                "Send read as true or false.",
+                message!(messages, "notifications-validation-failed-read-bool"),
             ));
         }
     };
@@ -524,14 +527,18 @@ fn parse_task_mark(body: &Map<String, Value>) -> Result<InboxMarkTarget, AuthPro
         return Err(field_problem(
             "task",
             "invalid",
-            "Send only one of an update with read, through or task.",
+            message!(messages, "notifications-validation-failed-task-conflict"),
         ));
     }
     match body.get("task") {
         Some(Value::String(id)) if decode_task_id(id).is_some() => {
             Ok(InboxMarkTarget::Task { id: id.clone() })
         }
-        _ => Err(field_problem("task", "invalid", "That isn't a task ID.")),
+        _ => Err(field_problem(
+            "task",
+            "invalid",
+            message!(messages, "notifications-validation-failed-task-id"),
+        )),
     }
 }
 
@@ -542,22 +549,16 @@ fn parse_mark_code(
     match body.get(field) {
         Some(Value::String(raw)) => parse_inbox_code(raw)
             .map(|code| (code, raw.clone()))
-            .ok_or_else(|| {
-                field_problem(
-                    field,
-                    "invalid",
-                    "That isn't an update ID, such as up_7kd2.",
-                )
-            }),
+            .ok_or_else(|| field_problem(field, "invalid", update_id_message())),
         None => Err(field_problem(
             field,
             "required",
-            "Send an update ID, through or task.",
+            message!(messages, "notifications-validation-failed-update-required"),
         )),
         Some(_) => Err(field_problem(
             field,
             "invalid",
-            "Send the update ID as text.",
+            message!(messages, "notifications-validation-failed-update-text"),
         )),
     }
 }
@@ -633,14 +634,14 @@ fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ParsedListQuery, Aut
         errors.push(invalid_field(
             "after",
             "invalid",
-            "Send either cursor or after, not both.",
+            message!(messages, "notifications-validation-failed-cursor-or-after"),
         ));
     }
     if raw.new_work == Some(true) && raw.unread == Some(false) {
         errors.push(invalid_field(
             "unread",
             "invalid",
-            "New for you lists unread updates only.",
+            message!(messages, "notifications-validation-failed-new-work-unread"),
         ));
     }
     if !errors.is_empty() {
@@ -670,9 +671,12 @@ fn apply_query_pair(
         "agent" => set_once(
             &mut raw.agent,
             "agent",
-            value
-                .parse::<Uuid>()
-                .map_err(|_| ("invalid", "Send an agent ID.")),
+            value.parse::<Uuid>().map_err(|_| {
+                (
+                    "invalid",
+                    message!(messages, "notifications-validation-failed-agent-id"),
+                )
+            }),
             errors,
         ),
         "cursor" => set_once(&mut raw.cursor, "cursor", Ok(value), errors),
@@ -684,14 +688,24 @@ fn apply_query_pair(
                 .parse::<u8>()
                 .ok()
                 .filter(|l| (1..=MAX_PAGE_LIMIT).contains(l))
-                .ok_or(("out_of_range", "Send a limit from 1 to 100.")),
+                .ok_or_else(|| {
+                    (
+                        "out_of_range",
+                        message!(lorebay_http, "validation-failed-limit"),
+                    )
+                }),
             errors,
         ),
         "new_work" => set_once(&mut raw.new_work, "new_work", parse_flag(&value), errors),
         "order" => set_once(
             &mut raw.order,
             "order",
-            InboxOrder::parse(&value).ok_or(("invalid", "Pick newest or oldest.")),
+            InboxOrder::parse(&value).ok_or_else(|| {
+                (
+                    "invalid",
+                    message!(messages, "notifications-validation-failed-order"),
+                )
+            }),
             errors,
         ),
         "space" => set_once(&mut raw.space, "space", Ok(value), errors),
@@ -703,14 +717,18 @@ fn apply_query_pair(
 fn set_once<T>(
     slot: &mut Option<T>,
     field: &'static str,
-    parsed: Result<T, (&'static str, &'static str)>,
+    parsed: Result<T, (&'static str, Message)>,
     errors: &mut Vec<InvalidField>,
 ) {
     if slot.is_some() {
         errors.push(invalid_field(
             field,
             "duplicate",
-            format!("Send {field} at most once."),
+            message!(
+                messages,
+                "notifications-validation-failed-duplicate",
+                field = MessageValue::Text(field.to_owned())
+            ),
         ));
         return;
     }
@@ -720,15 +738,18 @@ fn set_once<T>(
     }
 }
 
-fn parse_flag(value: &str) -> Result<bool, (&'static str, &'static str)> {
+fn parse_flag(value: &str) -> Result<bool, (&'static str, Message)> {
     match value {
         "true" => Ok(true),
         "false" => Ok(false),
-        _ => Err(("invalid", "Send true or false.")),
+        _ => Err((
+            "invalid",
+            message!(messages, "notifications-validation-failed-bool"),
+        )),
     }
 }
 
-fn parse_kind(value: &str) -> Result<KindGroup, (&'static str, &'static str)> {
+fn parse_kind(value: &str) -> Result<KindGroup, (&'static str, Message)> {
     match value {
         "requests" => Ok(KindGroup::Requests),
         "results_and_tasks" => Ok(KindGroup::ResultsAndTasks),
@@ -737,9 +758,13 @@ fn parse_kind(value: &str) -> Result<KindGroup, (&'static str, &'static str)> {
         "security" => Ok(KindGroup::Security),
         _ => Err((
             "invalid",
-            "Pick requests, results_and_tasks, goals, people_and_spaces or security.",
+            message!(messages, "notifications-validation-failed-kind"),
         )),
     }
+}
+
+fn update_id_message() -> Message {
+    message!(messages, "notifications-validation-failed-update-id")
 }
 
 fn invalid_field(
@@ -762,7 +787,7 @@ fn scope_problem(error: SpaceAccessError) -> AuthProblem {
         SpaceAccessError::NotFound | SpaceAccessError::Tenant(TenantError::NotFound) => {
             Problem::builder()
                 .code(NOT_FOUND_GENERIC)
-                .detail("It doesn't exist or you don't have access.")
+                .detail(not_found_generic_message())
                 .build()
                 .into()
         }
@@ -773,22 +798,19 @@ fn scope_problem(error: SpaceAccessError) -> AuthProblem {
 
 fn inbox_problem(error: InboxReadError, operation: &'static str) -> AuthProblem {
     match error {
-        InboxReadError::InvalidAfter => validation_failed(vec![invalid_field(
-            "after",
-            "invalid",
-            "That isn't an update ID, such as up_7kd2.",
-        )])
-        .into(),
+        InboxReadError::InvalidAfter => {
+            validation_failed(vec![invalid_field("after", "invalid", update_id_message())]).into()
+        }
         InboxReadError::InvalidCode => validation_failed(vec![invalid_field(
             "update",
             "invalid",
-            "That isn't an update ID, such as up_7kd2.",
+            update_id_message(),
         )])
         .into(),
         InboxReadError::InvalidCursor => validation_failed(vec![invalid_field(
             "cursor",
             "invalid",
-            "Send a cursor this list returned.",
+            message!(lorebay_http, "validation-failed-cursor"),
         )])
         .into(),
         InboxReadError::NotFound(id) => not_found_update(&id),
@@ -818,8 +840,10 @@ fn mark_read_problem(error: InboxMarkError) -> AuthProblem {
 fn not_found_update(id: &str) -> AuthProblem {
     Problem::builder()
         .code(NOT_FOUND_GENERIC)
-        .detail(format!(
-            "Update {id} doesn't exist or you don't have access."
+        .detail(message!(
+            messages,
+            "notifications-not-found-update",
+            id = MessageValue::Text(id.to_owned())
         ))
         .build()
         .into()
