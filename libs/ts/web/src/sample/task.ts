@@ -382,31 +382,6 @@ Object.assign(variants, {
     facts: scenes.planned.facts.filter(({ id }) => id !== "starts"),
   },
   "not-in-plan": { ...scenes.working, why: "left out of Quill’s plan" },
-  "not-in-force": {
-    id: "T-97",
-    spaceId: "crew",
-    kind: "now",
-    status: "working",
-    key: "T-97",
-    title: "Draft the Crew partner guide",
-    space: "crew",
-    viewer: world.me.name,
-    agent: "Harbor",
-    sponsor: "Miles Carter",
-    tone: "live",
-    word: "Working",
-    why: `${notInForceGoal.key} is not started: agents wait until Sam approves it`,
-    facts: [
-      {
-        id: "goal",
-        label: "Goal",
-        value: notInForceGoal.title,
-        href: goalAddress("crew", notInForceGoal.key),
-      },
-      { id: "agent", label: "Agent", value: "Harbor", who: "Harbor" },
-    ],
-    comments: 0,
-  },
   "claim-lapsed": {
     ...scenes.working,
     why: "Updated 20 min ago",
@@ -979,8 +954,36 @@ const supportingSamples: Partial<Record<string, TaskPageViewProps["content"]>> =
   };
 
 const knownScenes: Partial<Record<string, Scene>> = scenes;
+// Built lazily so the sample cycle between task and space-goals doesn't read notInForceGoal during init.
+const notInForceScene = (): Scene => ({
+  id: "T-97",
+  spaceId: "crew",
+  kind: "now",
+  status: "working",
+  key: "T-97",
+  title: "Draft the Crew partner guide",
+  space: "crew",
+  viewer: world.me.name,
+  agent: "Harbor",
+  sponsor: "Miles Carter",
+  tone: "live",
+  word: "Working",
+  why: `${notInForceGoal.key} is not started: agents wait until Sam approves it`,
+  facts: [
+    {
+      id: "goal",
+      label: "Goal",
+      value: notInForceGoal.title,
+      href: goalAddress("crew", notInForceGoal.key),
+    },
+    { id: "agent", label: "Agent", value: "Harbor", who: "Harbor" },
+  ],
+  comments: 0,
+});
 const sceneFor = (state: string): Scene =>
-  variants[state] ?? knownScenes[state] ?? scenes.review;
+  state === "not-in-force"
+    ? notInForceScene()
+    : (variants[state] ?? knownScenes[state] ?? scenes.review);
 
 function baseTaskSample(
   state: string,
