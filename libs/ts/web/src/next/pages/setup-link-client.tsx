@@ -78,6 +78,7 @@ async function submitConfirmation(
 
 export function SetupLinkClient({
   webBase,
+  reader,
   initial,
   initialRefusal,
   canSend,
@@ -85,6 +86,7 @@ export function SetupLinkClient({
   confirmAction,
 }: {
   webBase: string;
+  reader: string;
   initial?: OfferDraft;
   initialRefusal?: SetupLinkRefusal;
   canSend: boolean;
@@ -92,8 +94,8 @@ export function SetupLinkClient({
   confirmAction: ConfirmAction;
 }) {
   const hydrated = useHydrated();
-  const { basePath, signInHref } = signOutTarget(webBase);
-  const signedOut = useSignOutRedirect(basePath, signInHref);
+  const { basePath } = signOutTarget(webBase);
+  const signedOut = useSignOutRedirect(webBase, { reader });
   const join = useAuthSubmission(
     hydrated
       ? (previous, form) =>

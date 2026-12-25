@@ -357,7 +357,7 @@ export default function FrameRoute({
   const [endingSession, setEndingSession] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const signingOut = useRef(false);
-  const ownSignOut = useRef<"none" | "pending" | "redirected">("none");
+  const ownSignOutRedirected = useRef(false);
   const signInHref = base + routePath("sign_in");
   const namespaceSlug = namespace.slug;
   const leaveSignedOut = useCallback(
@@ -390,7 +390,7 @@ export default function FrameRoute({
         response && !isUnansweredStatus(response.status) ? response : undefined;
       // Only an answer made for the server shows it's away; none at all may be the network.
       setOffline(answer ? false : response ? "away" : "offline");
-      if (answer?.ok) setRestoring(false);
+      if (answer) setRestoring(false);
       return answer;
     },
     [leaveSignedOut],
@@ -406,8 +406,7 @@ export default function FrameRoute({
     void askServer(
       countsAddress(base, { id: namespaceId, slug: namespaceSlug }, reader),
     ).then((response) => {
-      if (response && (response.ok || response.status === 404))
-        refreshPage(reread, change);
+      if (response) refreshPage(reread, change);
     });
   }, [askServer, base, namespaceId, namespaceSlug, reader, reread]);
   // Losing the network can leave the live stream open for minutes; the browser knows at once.
@@ -424,6 +423,7 @@ export default function FrameRoute({
   }, [refresh]);
   const isOffline = offline !== false;
   useEffect(() => {
+    if (endingSession) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active: AbortController | undefined;
     let delay = firstRetryMs;
@@ -464,7 +464,7 @@ export default function FrameRoute({
       timer = undefined;
       const controller = new AbortController();
       active = controller;
-      const change = refreshOnAnswer ? noteChange() : undefined;
+      const change = noteChange();
       const answer = await askServer(
         countsAddress(base, { id: namespaceId, slug: namespaceSlug }, reader),
         controller.signal,
@@ -472,11 +472,7 @@ export default function FrameRoute({
       if (active === controller) active = undefined;
       if (controller.signal.aborted || stopped()) return;
       if (answer) {
-        if (
-          refreshOnAnswer &&
-          change !== undefined &&
-          (answer.ok || answer.status === 404)
-        )
+        if (refreshOnAnswer || answer.status === 403 || answer.status === 404)
           refreshPage(reread, change);
         return;
       }
@@ -524,12 +520,20 @@ export default function FrameRoute({
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [askServer, base, isOffline, namespaceId, namespaceSlug, reader, reread]);
+  }, [
+    askServer,
+    base,
+    endingSession,
+    isOffline,
+    namespaceId,
+    namespaceSlug,
+    reader,
+    reread,
+  ]);
   // Reload once Next navigates to sign-in so the in-memory router cache drops prior pages.
   useEffect(
     () => () => {
-      if (ownSignOut.current === "redirected")
-        window.location.replace(signInHref);
+      if (ownSignOutRedirected.current) window.location.replace(signInHref);
     },
     [signInHref],
   );
@@ -1136,7 +1140,6 @@ export default function FrameRoute({
     onSignOut: () => {
       if (signingOut.current) return;
       signingOut.current = true;
-      ownSignOut.current = "pending";
       liveOutline.session?.stop();
       setRegisteredView(undefined);
       setEndingSession(true);
@@ -1146,12 +1149,11 @@ export default function FrameRoute({
           await signOut();
         } catch (error) {
           if (isRedirectError(error)) {
-            ownSignOut.current = "redirected";
+            ownSignOutRedirected.current = true;
             announceSignOut(basePath);
             throw error;
           }
           signingOut.current = false;
-          ownSignOut.current = "none";
           setEndingSession(false);
           setOffline(isDroppedConnection(error) ? "offline" : "away");
         }

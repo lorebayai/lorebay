@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { useSignOutRedirect } from "../../shell/sign-out-signal";
 import {
   CliCodeLapsedView,
   CliCodeView,
@@ -17,6 +18,9 @@ import { HiddenFields, useHydrated } from "../auth/auth-forms";
 import { useAuthSubmission, useStripCode } from "../auth/use-auth-submission";
 
 type Request = {
+  webBase: string;
+  reader: string;
+  returnPath: string;
   code: string;
   device: string;
   email?: string;
@@ -65,6 +69,9 @@ export function CliCodeClient(
 }
 
 function CliDecision({
+  webBase,
+  reader,
+  returnPath,
   code,
   device,
   email,
@@ -74,6 +81,7 @@ function CliDecision({
   action,
 }: Request) {
   const hydrated = useHydrated();
+  const hidden = useSignOutRedirect(webBase, { reader, returnPath });
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action, {
     stripCode: true,
   });
@@ -82,6 +90,7 @@ function CliDecision({
       namespaces.find(({ id }) => id === result?.draft?.namespace)?.id ??
       (namespaces.length === 1 ? (namespaces[0]?.id ?? "") : ""),
   );
+  if (hidden) return null;
   if (result?.ok)
     return result.value === "confirm" ? (
       <CliSignedInView device={device} freshSignIn={step !== undefined} />

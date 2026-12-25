@@ -1,12 +1,13 @@
 import { z } from "zod";
 
+import { listNamespaces } from "../../api/namespaces";
 import { getNamespace } from "../../api/namespaces";
 import { liveSlug } from "../../live/scope";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { frameAvailability, readFrameCounts } from "../../server/frame-counts";
 import { readNamespaces } from "../../server/namespace";
-import { getViewer } from "../../server/session";
+import { getViewer, sessionRefusalCodes } from "../../server/session";
 import { requestLocale } from "../../server/request-locale";
 import {
   busyResponse,
@@ -16,13 +17,6 @@ import {
 } from "./response";
 
 const switcherSpaces = z.array(z.uuid()).min(1).max(100);
-const sessionRefusalCodes: ReadonlySet<string> = new Set([
-  "session.ended",
-  "auth.unauthorized",
-  "caller.account_stopped",
-  "caller.account_deleted",
-  "session.second_step_required",
-]);
 
 export async function GET(request: Request): Promise<Response> {
   try {
@@ -31,6 +25,10 @@ export async function GET(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams;
     const reader = query.get("reader");
     if (reader !== null && reader !== viewer.userId) return emptyResponse(401);
+    if (!query.has("namespace") && reader !== null) {
+      await call(listNamespaces, { limit: 1 });
+      return emptyResponse(204);
+    }
     const namespace = liveSlug.safeParse(query.get("namespace"));
     if (!namespace.success) return emptyResponse(400);
     const spaces = query.getAll("spaces");

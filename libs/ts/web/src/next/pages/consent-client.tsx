@@ -45,16 +45,18 @@ function wrapSwitchAccount(
 
 export function ConsentWrongAccount({
   webBase,
+  reader,
   message,
   action,
 }: {
   webBase: string;
+  reader: string;
   message: string;
   action: (form: FormData) => Promise<void>;
 }) {
   const hydrated = useHydrated();
-  const { basePath, signInHref } = signOutTarget(webBase);
-  const signedOut = useSignOutRedirect(basePath, signInHref);
+  const { basePath } = signOutTarget(webBase);
+  const signedOut = useSignOutRedirect(webBase, { reader });
   if (signedOut) return null;
   return (
     <ConsentView
@@ -67,6 +69,7 @@ export function ConsentWrongAccount({
 
 export function ConsentClient({
   webBase,
+  reader,
   request,
   tool,
   namespaces,
@@ -76,6 +79,7 @@ export function ConsentClient({
   switchAccount,
 }: {
   webBase: string;
+  reader: string;
   request: ConsentRequest;
   tool: ConsentTool;
   namespaces: readonly Namespace[];
@@ -89,8 +93,8 @@ export function ConsentClient({
 }) {
   const id = useId();
   const hydrated = useHydrated();
-  const { basePath, signInHref } = signOutTarget(webBase);
-  const signedOut = useSignOutRedirect(basePath, signInHref);
+  const { basePath } = signOutTarget(webBase);
+  const signedOut = useSignOutRedirect(webBase, { reader });
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
   const [chosenNamespace, setNamespace] = useState<string>();
   const initialNamespace =

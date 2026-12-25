@@ -117,6 +117,15 @@ export function endSessionOnRefusal(
   if (address) redirect(address.href);
 }
 
+/** Problem codes from the Web API that end or gate the browser's current session. */
+export const sessionRefusalCodes: ReadonlySet<string> = new Set([
+  "session.ended",
+  "auth.unauthorized",
+  "caller.account_stopped",
+  "caller.account_deleted",
+  "session.second_step_required",
+]);
+
 export function sessionRefusalAddress(
   bases: Bases,
   error: unknown,
