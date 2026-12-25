@@ -1208,8 +1208,7 @@ function KnowledgeRecordStory({
           folderLabel(
             knowledgeFolderOptions(tree, formats("en").compare),
             address?.path ?? [],
-          ) ??
-          tree.name;
+          ) ?? tree.name;
         tree = replaceInTree(
           tree,
           next,

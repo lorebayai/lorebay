@@ -298,7 +298,9 @@ export function mostRead(
     .filter(({ removed, proposed }) => !removed && !proposed)
     .map((entry) => ({ entry, count: totalReads(entry) }))
     .filter(({ count }) => count > 0)
-    .sort((a, b) => b.count - a.count || compareNames(a.entry, b.entry, compare))
+    .sort(
+      (a, b) => b.count - a.count || compareNames(a.entry, b.entry, compare),
+    )
     .slice(0, 5);
 }
 

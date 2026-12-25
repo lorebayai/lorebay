@@ -37,7 +37,7 @@ export type SelectProps<T = string> = UiSelectProps<T>;
 
 const SelectMotion = createContext<"instant" | "fade" | undefined>(undefined);
 
-const matchFoldedLabel = <T,>(
+const matchFoldedLabel = (
   item: { label: string; keywords?: readonly string[] },
   query: string,
 ) =>

@@ -458,7 +458,6 @@ export function orderedTasks(
   readerId?: string,
 ) {
   const hasRawQuery = Boolean(address.query.trim());
-  const hasRawQuery = Boolean(address.query.trim());
   const search = foldLetters(address.query).trim();
   const goalKeys = goalFilterKeys(tasks);
   return tasks
@@ -1029,8 +1028,7 @@ function ScopedTasksList(props: TasksListViewProps) {
             getResultCount: (filters) =>
               tasks.filter((task) =>
                 matches(task, filters, search, hasRawQuery, goalKeys),
-              )
-                .length,
+              ).length,
           })}
         ></ListToolbar>
         {!phone && changesAction}

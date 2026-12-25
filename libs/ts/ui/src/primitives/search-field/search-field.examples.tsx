@@ -54,8 +54,9 @@ function Highlight({
       (term) => hasUnspacedScript(term) && folded.includes(term),
     );
     if (!innerMatch) return part;
-    const startIndex = Array.from(folded.slice(0, folded.indexOf(innerMatch)))
-      .length;
+    const startIndex = Array.from(
+      folded.slice(0, folded.indexOf(innerMatch)),
+    ).length;
     const endIndex = startIndex + Array.from(innerMatch).length;
     const start = characters[startIndex]?.index ?? 0;
     const end = characters[endIndex]?.index ?? part.length;

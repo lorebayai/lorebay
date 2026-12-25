@@ -71,8 +71,6 @@ function validationReason(slug: string): SlugInvalidReason | undefined {
   if (!slugShape.test(slug)) return "invalidShape";
 }
 
-}
-
 type Draft = { slug: string; verified?: true };
 
 type CheckResult =
