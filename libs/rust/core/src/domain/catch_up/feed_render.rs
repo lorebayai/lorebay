@@ -14,12 +14,12 @@ use super::feed_query::{
 };
 use super::mapping::scopes;
 use crate::domain::key::{KeyKind, format_key};
-use crate::domain::knowledge::resolved_display_name;
+use crate::domain::knowledge::{readable_entries, resolved_display_name};
 use crate::domain::live_database_now;
 use crate::domain::person_request_input::DeclineReason;
 use crate::domain::person_request_list::{
-    duplicate_entries, effective_requests, format_decline_reason, knowledge_decision_outcome,
-    request_blocking, request_wire_kind,
+    duplicate_entries, effective_requests, format_decline_reason, join_approval_action,
+    knowledge_decision_outcome, request_blocking, request_wire_kind,
 };
 use crate::domain::request_decide::{decision_outcome, option_label};
 use crate::domain::request_notifications::{QuestionKey, question_key};
@@ -69,6 +69,7 @@ pub(super) async fn hydrate(
         access,
         changes.values().flatten(),
         cards.iter(),
+        &page_spaces,
         filters
             .space
             .as_ref()
@@ -154,16 +155,20 @@ struct ResolvedChange {
 struct Records {
     tasks: HashMap<Uuid, task::Model>,
     entries: HashMap<Uuid, knowledge::Model>,
+    proposal_entries: HashMap<Uuid, knowledge::Model>,
     versions: HashMap<Uuid, VersionIdentity>,
     results: HashMap<Uuid, result::Model>,
     requests: HashMap<Uuid, request::Model>,
+    request_proposals: HashMap<Uuid, Vec<Uuid>>,
     goals: HashMap<Uuid, goal::Model>,
+    spaces: HashMap<Uuid, String>,
     people: HashMap<Uuid, person::Model>,
     agents: HashMap<(Uuid, Uuid), member::Model>,
     vendor_marks: HashMap<Uuid, AgentVendorMark>,
     verdicts: HashMap<Uuid, Vec<verdict::Model>>,
     proposals_by_decision: HashMap<Uuid, ProposalDecision>,
     relays_by_decision: HashMap<Uuid, relay::Model>,
+    relay_proposals: HashMap<Uuid, Uuid>,
     duplicates: HashMap<Uuid, String>,
     /// The reading person, whose own agents lines name alone.
     reader: Option<Uuid>,
@@ -267,6 +272,7 @@ impl Records {
         access: &FeedAccess<'_>,
         rows: impl Iterator<Item = &'a change::Model> + Clone,
         cards: impl Iterator<Item = &'a card::Model> + Clone,
+        page_spaces: &[FeedSpace],
         explicit_space: Option<Uuid>,
     ) -> Result<Self, FeedError> {
         let FeedAccess { tx, tenant, .. } = *access;
@@ -278,16 +284,8 @@ impl Records {
                 .filter(|card| card.anchor_kind == "task")
                 .map(|card| card.anchor_id),
         );
-        let agents = load_agents(
-            access,
-            refs("agent")
-                .map(|row| (row.space_id, row.record_id))
-                .chain(
-                    rows.clone()
-                        .filter_map(|row| Some((row.space_id, row.actor_agent_id?))),
-                ),
-        )
-        .await?;
+        let requests = load_requests(access, ids("request")).await?;
+        let agents = load_agents(access, agent_pairs(rows.clone(), &requests).into_iter()).await?;
         let people = ids("person")
             .chain(rows.clone().filter_map(|row| row.actor_person_id))
             .chain(agents.values().map(|member| member.account_id));
@@ -306,7 +304,11 @@ impl Records {
                 version_identities
             )),
             results: by_id!(load!(tx, tenant, delivered, result, Id)),
-            requests: load_requests(access, ids("request")).await?,
+            requests,
+            spaces: page_spaces
+                .iter()
+                .map(|space| (space.identity.id, space.identity.name.clone()))
+                .collect(),
             people: by_id!(load!(tx, tenant, people, person, Id)),
             agents,
             vendor_marks: load_vendor_marks(access, rows.clone()).await?,
@@ -315,20 +317,7 @@ impl Records {
             ..Self::default()
         };
         records.load_proposals(access, rows.clone()).await?;
-        let missing_entries = records
-            .proposals_by_decision
-            .values()
-            .map(|proposal| proposal.knowledge_id)
-            .chain(
-                records
-                    .relays_by_decision
-                    .values()
-                    .filter_map(|relay| relay.knowledge_id),
-            )
-            .filter(|id| !records.entries.contains_key(id));
-        for entry in load!(tx, tenant, missing_entries, knowledge, Id) {
-            records.entries.insert(entry.id, entry);
-        }
+        records.load_proposal_entries(access).await?;
         let goals = records.requests.values().filter_map(|row| row.goal_id);
         records.goals = by_id!(load!(tx, tenant, goals, goal, Id));
         records
@@ -338,6 +327,30 @@ impl Records {
         scopes.push(tenant_scope(tenant));
         records.words = Words::load(access, &scopes).await?;
         Ok(records)
+    }
+
+    async fn load_proposal_entries(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {
+        let missing = self
+            .proposals_by_decision
+            .values()
+            .map(|proposal| proposal.knowledge_id)
+            .chain(self.request_proposals.values().flatten().copied())
+            .chain(
+                self.relays_by_decision
+                    .values()
+                    .filter_map(|relay| relay.knowledge_id),
+            )
+            .chain(self.relay_proposals.values().copied())
+            .filter(|id| !self.entries.contains_key(id));
+        let loaded = load!(access.tx, access.tenant, missing, knowledge, Id);
+        if loaded.is_empty() {
+            return Ok(());
+        }
+        let readable = readable_entries(access.state, access.tx, Some(access.caller), loaded)
+            .await
+            .map_err(FeedError::Internal)?;
+        self.proposal_entries = by_id!(readable);
+        Ok(())
     }
 
     fn scopes<'a>(
@@ -379,6 +392,14 @@ impl Records {
                 self.relays_by_decision
                     .values()
                     .filter_map(|relay| relay.knowledge_id.map(record_scope)),
+            )
+            .chain(self.relay_proposals.values().copied().map(record_scope))
+            .chain(
+                self.request_proposals
+                    .values()
+                    .flatten()
+                    .copied()
+                    .map(record_scope),
             )
             .collect()
     }
@@ -444,6 +465,47 @@ impl Records {
             .into_iter()
             .map(|row| (row.id, row))
             .collect();
+        self.load_proposal_links(access).await?;
+        Ok(())
+    }
+
+    async fn load_proposal_links(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {
+        let relay_proposal_ids = self
+            .relays_by_decision
+            .values()
+            .filter(|relay| relay.knowledge_id.is_none())
+            .filter_map(|relay| relay.proposal_id)
+            .collect::<BTreeSet<_>>();
+        self.relay_proposals = load!(
+            access.tx,
+            access.tenant,
+            relay_proposal_ids,
+            proposal,
+            Id,
+            proposal_decisions
+        )
+        .into_iter()
+        .map(|row| (row.id, row.knowledge_id))
+        .collect();
+        let knowledge_requests = self
+            .requests
+            .values()
+            .filter(|request| request.kind == "knowledge")
+            .map(|request| request.id)
+            .collect::<BTreeSet<_>>();
+        for row in load!(
+            access.tx,
+            access.tenant,
+            knowledge_requests,
+            proposal,
+            RequestId,
+            proposal_decisions
+        ) {
+            self.request_proposals
+                .entry(row.request_id)
+                .or_default()
+                .push(row.knowledge_id);
+        }
         let duplicate_ids = self
             .proposals_by_decision
             .values()
@@ -455,7 +517,7 @@ impl Records {
             duplicate_entries(access.state, access.tx, Some(access.caller), &duplicate_ids)
                 .await?
                 .into_iter()
-                .map(|entry| (entry.id, entry.path))
+                .map(|entry| (entry.id, resolved_display_name(&entry)))
                 .collect();
         Ok(())
     }
@@ -711,7 +773,6 @@ impl Records {
         Some(match row.subkind.as_str() {
             "knowledge_written" => format!("Wrote {title}"),
             "knowledge_edited" => format!("Edited {title}"),
-            "knowledge_removed" => format!("Removed {title}"),
             "knowledge_restored" => format!("Restored {title}"),
             "knowledge_rule_changed" => format!("Changed rule {title}"),
             "knowledge_approved" => format!("Approved {title}"),
@@ -771,10 +832,19 @@ impl Records {
         } else {
             ""
         };
+        if request.kind == "agent_join" {
+            return match self.join_action(request) {
+                Some(action) => format!("Asked to approve {action}{suffix}"),
+                None => format!("Asked for approval{suffix}"),
+            };
+        }
         let prompt = request
             .prompt
             .as_deref()
             .filter(|text| !text.trim().is_empty());
+        if request.kind == "knowledge" {
+            return self.proposal_opened_sentence(request, prompt, suffix);
+        }
         let goal_title = request
             .goal_id
             .and_then(|id| self.goals.get(&id))
@@ -795,10 +865,6 @@ impl Records {
                 (Some(goal), None) => format!("Asked to approve {goal}{suffix}"),
                 (None, None) => format!("Asked for approval{suffix}"),
             },
-            "proposal" => match prompt {
-                Some(prompt) => format!("Proposed “{prompt}”{suffix}"),
-                None => format!("Proposed a Knowledge change{suffix}"),
-            },
             "achievement" => match (goal_title, prompt) {
                 (Some(goal), Some(prompt)) => {
                     format!("Asked to confirm {goal} · {prompt}{suffix}")
@@ -812,6 +878,69 @@ impl Records {
                 None => format!("Opened a request{suffix}"),
             },
         }
+    }
+
+    fn proposal_opened_sentence(
+        &self,
+        request: &request::Model,
+        prompt: Option<&str>,
+        suffix: &str,
+    ) -> String {
+        let mut titles = Vec::new();
+        for id in self
+            .request_proposals
+            .get(&request.id)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(title) = self.entry_title(*id)
+                && !titles.contains(&title)
+            {
+                titles.push(title);
+            }
+        }
+        if titles.len() == 1 {
+            format!("Proposed {}{suffix}", titles[0])
+        } else if titles.len() > 1 {
+            format!(
+                "Proposed {} and {} more{suffix}",
+                titles[0],
+                titles.len() - 1
+            )
+        } else if let Some(prompt) = prompt {
+            format!("Proposed “{prompt}”{suffix}")
+        } else {
+            format!("Proposed a Knowledge change{suffix}")
+        }
+    }
+
+    fn join_action(&self, request: &request::Model) -> Option<String> {
+        let space_id = request.space_id?;
+        let agent_id = request.requester_agent_id?;
+        let agent = self.agent_for_reader(request.tenant_id, space_id, agent_id)?;
+        let space = self.words.visible(
+            [tenant_scope(request.tenant_id), space_scope(space_id)],
+            || self.spaces.get(&space_id).cloned(),
+        )??;
+        Some(join_approval_action(&agent, &space))
+    }
+
+    fn entry_title(&self, knowledge_id: Uuid) -> Option<String> {
+        let entry = self
+            .proposal_entries
+            .get(&knowledge_id)
+            .or_else(|| self.entries.get(&knowledge_id))?;
+        if entry.deleted_at.is_some() {
+            return None;
+        }
+        self.words.visible(
+            [
+                tenant_scope(entry.tenant_id),
+                space_scope(entry.space_id),
+                record_scope(entry.id),
+            ],
+            || resolved_display_name(entry),
+        )
     }
 
     fn answer_sentence(&self, row: &change::Model, request: &request::Model) -> String {
@@ -838,7 +967,11 @@ impl Records {
                 None if answer == "Declined" => "Declined a Knowledge proposal".into(),
                 None => format!("Declined a Knowledge proposal · {answer}"),
             },
-            "approval" | "agent_join" => match prompt {
+            "agent_join" => match self.join_action(request) {
+                Some(action) => format!("{answer} {action}"),
+                None => format!("{answer} a request"),
+            },
+            "approval" => match prompt {
                 Some(prompt) => format!("{answer} “{prompt}”"),
                 None => format!("{answer} a request"),
             },
@@ -864,25 +997,14 @@ impl Records {
             .filter(|proposal| proposal.request_id == request.id)
             .map(|proposal| proposal.knowledge_id)
             .or_else(|| {
-                self.relays_by_decision
-                    .get(&id)
-                    .filter(|relay| {
-                        relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
-                    })
-                    .and_then(|relay| relay.knowledge_id)
+                let relay = self.relays_by_decision.get(&id).filter(|relay| {
+                    relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
+                })?;
+                relay
+                    .knowledge_id
+                    .or_else(|| self.relay_proposals.get(&relay.proposal_id?).copied())
             })?;
-        let entry = self.entries.get(&knowledge_id)?;
-        if entry.deleted_at.is_some() {
-            return None;
-        }
-        self.words.visible(
-            [
-                tenant_scope(entry.tenant_id),
-                space_scope(entry.space_id),
-                record_scope(entry.id),
-            ],
-            || resolved_display_name(entry),
-        )
+        self.entry_title(knowledge_id)
     }
 
     fn answer(&self, row: &change::Model, request: &request::Model) -> String {
@@ -1001,6 +1123,21 @@ async fn load_requests(
         effective.extend(effective_requests(access.tx, chunk, now).await?);
     }
     Ok(by_id!(effective))
+}
+
+fn agent_pairs<'a>(
+    rows: impl Iterator<Item = &'a change::Model>,
+    requests: &HashMap<Uuid, request::Model>,
+) -> Vec<(Uuid, Uuid)> {
+    rows.flat_map(|row| {
+        let record = (row.record_kind == "agent").then_some((row.space_id, row.record_id));
+        let actor = row.actor_agent_id.map(|id| (row.space_id, id));
+        record.into_iter().chain(actor)
+    })
+    .chain(requests.values().filter_map(|row| {
+        (row.kind == "agent_join").then_some((row.space_id?, row.requester_agent_id?))
+    }))
+    .collect()
 }
 
 async fn load_agents(
@@ -1153,7 +1290,7 @@ fn removed_task_sentence(subkind: &str) -> &'static str {
     match subkind {
         "task_started" => "Started a removed task",
         "task_ended" => "Stopped working on a removed task",
-        "result_delivered" => "Delivered a result on a removed task",
+        "result_delivered" => "Delivered a removed result",
         "verdict_accepted" => "Accepted a removed result",
         "verdict_declined" => "Declined a removed result",
         "task_returned" => "Returned a removed result",
@@ -1197,13 +1334,14 @@ fn render_card(
                 .contains(crate::SHORT_LINKS_SURFACE))
         .then(|| short_link_address(&state.settings().web_base, LinkKind::Space, &space.token)),
     });
-    let lines = rows
+    let pairs = rows
         .iter()
-        .filter_map(|row| records.line(state.settings(), row))
+        .filter_map(|row| Some((row, records.line(state.settings(), row)?)))
         .collect::<Vec<_>>();
-    if lines.is_empty() {
+    if pairs.is_empty() {
         return None;
     }
+    let lines = fold_approvals(pairs);
     Some(FeedCard {
         id: card.id,
         requested_ids: Vec::new(),
@@ -1214,6 +1352,53 @@ fn render_card(
         count: rows.len(),
         lines: fold(records, lines),
     })
+}
+
+fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>) -> Vec<FeedLine> {
+    let answer_decisions = pairs
+        .iter()
+        .filter(|(row, line)| line.kind == "answer" && row.subkind == "answer")
+        .filter_map(|(row, _)| stored_decision(row))
+        .collect::<HashSet<_>>();
+    let mut lines: Vec<FeedLine> = Vec::with_capacity(pairs.len());
+    let mut by_decision: HashMap<Uuid, usize> = HashMap::new();
+    for (row, line) in pairs {
+        if row.subkind == "knowledge_approved"
+            && let Some(decision) = stored_decision(row)
+            && answer_decisions.contains(&decision)
+        {
+            if let Some(&idx) = by_decision.get(&decision) {
+                merge_into(&mut lines[idx], line);
+                continue;
+            }
+            by_decision.insert(decision, lines.len());
+        } else if line.kind == "answer"
+            && let Some(decision) = stored_decision(row)
+            && answer_decisions.contains(&decision)
+        {
+            if let Some(&idx) = by_decision.get(&decision) {
+                let mut merged = line;
+                merge_into(&mut merged, lines[idx].clone());
+                lines[idx] = merged;
+                continue;
+            }
+            by_decision.insert(decision, lines.len());
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+fn merge_into(target: &mut FeedLine, extra: FeedLine) {
+    for (kind, count) in extra.counts {
+        *target.counts.entry(kind).or_default() += count;
+    }
+    for record in extra.records {
+        if !target.records.contains(&record) {
+            target.records.push(record);
+        }
+    }
+    target.changes.extend(extra.changes);
 }
 
 fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {

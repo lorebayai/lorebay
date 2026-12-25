@@ -991,7 +991,7 @@ async fn check_result_card(
     let card = read().await;
     assert_eq!(card.count, 3);
     assert_eq!(card.lines[0].text, "Returned a removed result");
-    assert_eq!(card.lines[1].text, "Delivered a result on a removed task");
+    assert_eq!(card.lines[1].text, "Delivered a removed result");
     assert_review_request(fixture, filters, opened).await;
 }
 
@@ -1098,7 +1098,7 @@ async fn check_replaced_result(
     let line = &page.items[0].lines[0];
     assert_eq!(
         line.text,
-        "Delivered a result on a removed task · replaced an earlier version"
+        "Delivered a removed result · replaced an earlier version"
     );
     assert_eq!(line.folded[0].records[0].version, Some(2));
     assert_eq!(line.folded[1].records[0].version, Some(1));

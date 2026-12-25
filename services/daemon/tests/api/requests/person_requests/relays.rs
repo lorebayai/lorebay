@@ -103,7 +103,7 @@ async fn feed_answer_lines_keep_their_own_decisions_after_not_me() {
         lines,
         vec![
             json!("Approved Historical guide"),
-            json!("Declined a Knowledge proposal"),
+            json!("Declined Historical guide"),
         ]
     );
     let feed = list_page(

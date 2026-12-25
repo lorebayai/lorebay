@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from "#translator";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
+import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import type { Translate } from "@lorebay/ui/messages";
 import { endOfDay, formats } from "@lorebay/ui/format";
 import {
@@ -1788,6 +1789,20 @@ export function InboxClient({
     if ("row" in item && item.row.state === "resolved")
       outcomes[item.row.id] = outcomeOf(actualRow(item.row));
   const focusedRow = focusedRequest?.row;
+  const focusedProvenance: ProvenanceSegment[] = focusedRow
+    ? focusedRow.asker.kind === "agent"
+      ? [
+          {
+            kind: "agent",
+            name: focusedRow.asker.name,
+            harness: focusedRow.asker.vendor
+              ? { harness: focusedRow.asker.vendor.name }
+              : undefined,
+            forName: focusedRow.asker.sponsor.name,
+          },
+        ]
+      : [{ kind: "text", text: focusedRow.asker.name ?? "" }]
+    : [];
   const history =
     focusedRow &&
     [
@@ -2238,7 +2253,7 @@ export function InboxClient({
       spaces={spaces}
       actors={orgActors}
       org={orgActor}
-      provenance={empty}
+      provenance={focusedRow ? { [focusedRow.id]: focusedProvenance } : empty}
       readTime={(minutes) =>
         activityTime(locale, time, minutes, displayTimeZone)
       }

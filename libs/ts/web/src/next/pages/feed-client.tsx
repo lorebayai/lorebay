@@ -352,11 +352,13 @@ function project(
           ? "Review"
           : /^Asked to approve\b|^Asked for approval\b/u.test(line.text)
             ? "Approval"
-            : /^Proposed\b/u.test(line.text)
-              ? "Review"
-              : /^Asked\b/u.test(line.text)
-                ? "Question"
-                : undefined
+            : /^Asked to confirm\b/u.test(line.text)
+              ? "Goal decision"
+              : /^Proposed\b/u.test(line.text)
+                ? "Review"
+                : /^Asked\b/u.test(line.text)
+                  ? "Question"
+                  : undefined
         : undefined;
     const requestBlocking =
       Boolean(requestKind) && / · Blocking$/u.test(line.text);
@@ -364,29 +366,16 @@ function project(
       id: line.changes.join(","),
       byline:
         actor &&
-        (provenance || actor.sponsor ? (
+        (actor.kind === "agent" && (provenance || actor.sponsor) ? (
           <ProvenanceLine
-            segments={
-              actor.kind === "agent"
-                ? [
-                    {
-                      kind: "agent",
-                      name: actor.name,
-                      harness: actor.vendor && { harness: actor.vendor.name },
-                      forName: actor.sponsor?.name,
-                    },
-                  ]
-                : [
-                    {
-                      kind: "action",
-                      action:
-                        line.kind === "answer"
-                          ? t("web.catchUp.feed.answered")
-                          : t("web.catchUp.feed.recorded"),
-                      actor: actor.name,
-                    },
-                  ]
-            }
+            segments={[
+              {
+                kind: "agent",
+                name: actor.name,
+                harness: actor.vendor && { harness: actor.vendor.name },
+                forName: actor.sponsor?.name,
+              },
+            ]}
           />
         ) : actor.kind === "agent" ? (
           <AgentMark name={actor.name} harness={actor.vendor?.name} nested />
@@ -430,9 +419,16 @@ function project(
     if (!record) continue;
     if (counts.result_delivered) {
       // TODO(#1424): feed line schema has no structured delivered result title yet.
-      const title = text.replace(/^(?:Delivered |result delivered: )/u, "");
-      if (title !== "a result" && title !== "a result on a removed task")
+      const raw = text.replace(/^Delivered /u, "");
+      if (raw !== "a removed result") {
+        const title =
+          raw === "a result"
+            ? card.record.kind === "task" && card.record.id === record.id
+              ? card.record.title
+              : (record.key ?? card.record.title)
+            : raw;
         keepNewest(deliveries, { record, at, title });
+      }
     }
     const review = counts.verdict_accepted
       ? {
@@ -509,7 +505,8 @@ function project(
         {!(
           card.lines.length === 1 &&
           card.lines[0]?.folded.length &&
-          card.lines[0].changes.length === card.count
+          card.lines[0].changes.length === card.count &&
+          /\b\d+ (?:changes?|identical questions)\b/u.test(card.lines[0].text)
         ) && <> · {t("web.catchUp.feed.changeCount", { count: card.count })}</>}
       </>
     ),

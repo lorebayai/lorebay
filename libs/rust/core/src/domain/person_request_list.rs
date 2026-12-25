@@ -1976,16 +1976,13 @@ pub(super) fn join_approval_action(agent_name: &str, space_name: &str) -> String
 fn format_vendor_mark(mark: &AgentVendorMark) -> String {
     match mark.strength {
         Some(VendorStrength::Verified) => format!("{} · verified", mark.vendor_name),
-        Some(VendorStrength::Declared) => {
-            format!("{} · declared by the tool, not verified", mark.vendor_name)
+        _ if mark.vendor_name.trim().is_empty() => {
+            "Nothing checked this: the tool named itself".to_owned()
         }
-        Some(VendorStrength::SelfDescribed) if mark.vendor_name.trim().is_empty() => {
-            "Unverified tool · nothing checked it".to_owned()
-        }
-        Some(VendorStrength::SelfDescribed) => {
-            format!("Calls itself {} · not verified", mark.vendor_name)
-        }
-        None => format!("{} · unverified", mark.vendor_name),
+        _ => format!(
+            "{} · nothing checked this: the tool named itself",
+            mark.vendor_name
+        ),
     }
 }
 

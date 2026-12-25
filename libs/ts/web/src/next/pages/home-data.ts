@@ -250,6 +250,7 @@ function requestKind(card: FeedCard): Activity["kind"] | undefined {
     if (/^Asked for review of\b/u.test(text)) return "Review";
     if (/^Asked to approve\b|^Asked for approval\b/u.test(text))
       return "Approval";
+    if (/^Asked to confirm\b/u.test(text)) return "Goal decision";
     if (/^Proposed\b/u.test(text)) return "Review";
     if (/^Asked\b/u.test(text)) return "Question";
   }

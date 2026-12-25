@@ -1706,7 +1706,7 @@ fn assert_resolved_join_words(item: &Value, space: &Value, agent_name: &str) {
             "values": [
                 {"name": "Agent", "value": agent_name},
                 {"name": "Sponsor", "value": "alice"},
-                {"name": "Tool", "value": "Calls itself Resolved Joins Tool · not verified"},
+                {"name": "Tool", "value": "Resolved Joins Tool · nothing checked this: the tool named itself"},
             ]
         }))
     );
@@ -3295,7 +3295,7 @@ async fn assert_wait_ok_detail(server: &Server, alice: &Value) {
     assert_eq!(detail["words"]["values"][2]["name"], "Tool");
     assert_eq!(
         detail["words"]["values"][2]["value"],
-        "Calls itself C-WaitOk · not verified"
+        "C-WaitOk · nothing checked this: the tool named itself"
     );
     assert_eq!(detail["decisions"][0]["operation"], "ok_agent");
     assert_eq!(detail["decisions"][0]["channel_limit"], "step_up_or_web");
