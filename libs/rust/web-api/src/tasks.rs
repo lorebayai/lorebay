@@ -622,6 +622,9 @@ pub(crate) struct TaskVerdictResponse {
     by: TaskVerdictPersonResponse,
     at: ApiTime,
     channel: String,
+    #[schema(required = true)]
+    channel_code: Option<String>,
+    channel_values: serde_json::Map<String, Value>,
     own_party: bool,
     words: String,
     #[schema(required = true)]
@@ -1321,6 +1324,8 @@ impl TryFrom<TaskVerdict> for TaskVerdictResponse {
             .by(verdict.by)
             .at(api_time(verdict.at)?)
             .channel(verdict.channel)
+            .channel_code(verdict.channel_code)
+            .channel_values(verdict.channel_values)
             .own_party(verdict.own_party)
             .words(verdict.words)
             .reason(verdict.reason)

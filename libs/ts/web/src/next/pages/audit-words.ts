@@ -15,7 +15,7 @@ const auditWordPairs = [
   ["agent.removed_from_space", "Removed an agent from a space"],
   ["agent.disconnected", "Disconnected an agent"],
   ["agent_sign_in.created", "Signed an agent in"],
-  ["agent_sign_in.unused", "Ended an unused agent sign-in"],
+  ["agent_sign_in.unused", "Marked an agent sign-in as unused"],
   [
     "agent_sign_in.credential_reused",
     "Ended an agent sign-in after its credential was reused",

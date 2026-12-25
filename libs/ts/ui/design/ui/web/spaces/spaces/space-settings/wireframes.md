@@ -63,6 +63,54 @@ Stories in Storybook
 - Loading on a phone · Offline on a phone · Read-only hold on a phone
 - Viewer on a phone · Contributor on a phone · Deleted on a phone
 
+## Export · none running
+
+Only a space's Owners see the Export row in the Danger zone, above Archive
+and Delete. Admins, Contributors and Viewers see no Export row. Exporting is
+allowed on active, archived and read-only held spaces.
+
+Starting an export opens a confirmation dialog (`Export <space>?`) explaining
+that a fresh sign-in may be asked for, progress shows here, and Download asks
+for a fresh sign-in when needed. If the server refuses because a fresh sign-in
+is required, the tab saves the pending export (action, space and namespace IDs,
+idempotency key, user ID, timestamp) in session storage, sends the person to
+Sign in (`Sign in again to export`) with `resume=<key>` in `next`, and resends
+that export once with the same key when they return. On a phone, the Export
+row keeps its label and action on the first line and places its value full
+width below (`stackValue`).
+
+If an earlier export failed, expired, or was voided because content was
+removed, its short note replaces the idle description while keeping
+`Export…` so an Owner can start a fresh one.
+
+## Export · running
+
+Shows a compact progress bar and item counts (`done of total`) when the total
+is known, or a spinner and `Preparing the export…` while counting. No start
+button is shown while it runs. The row refreshes while open and notes that the
+person can leave the page and come back when it is ready. If a refresh fails,
+the row keeps retrying every 5 seconds and notes that it is trying again.
+
+## Export · ready
+
+Shows the file size (when known) and when it lapses, with a Download link to
+`/web/exports/<export>?namespace=<namespaceId>&space=<spaceId>`. The browser
+follows a fresh sign-in challenge or refusal notice from the download route.
+
+## Export · started by someone else
+
+When starting an export returns `export.running` and reading the caller's own
+export by scope shows none running or ready, the row displays the server's
+message naming who started it and when (or a former member). `Export…` stays
+available to try again once it finishes.
+
+Stories in Storybook
+
+- Export · none running · Export · none running on a phone
+- Export · running · Export · running on a phone
+- Export · ready · Export · ready on a phone
+- Export · started by someone else · Export · started by someone else on a phone
+
 ## Archive a space
 
 Story: Archive a space.

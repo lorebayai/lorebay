@@ -67,10 +67,26 @@ test("web/account/accounts: Finish a held session with a code and land on the pa
   const org = await target.makeOrg(1);
   const { page } = await signIn(org, personAt(org, 0));
   hostRun.backend.set({ secondStep: "on" });
-  await page.goto(secondStepAddress(discovery.bases.web));
+  const web = discovery.bases.web;
+  await page.context().addCookies([
+    {
+      name: "__Host-lorebay-fresh",
+      value: "challenge-token",
+      domain: new URL(web).hostname,
+      path: "/",
+      secure: true,
+      httpOnly: true,
+    },
+  ]);
+  await page.goto(secondStepAddress(web));
   await fillCode(page, "Authenticator code", secondStepFixture.code);
   await page.getByRole("button", { name: "Continue" }).click();
-  await page.waitForURL(discovery.bases.web + settings);
+  await page.waitForURL(web + settings);
+  expect(
+    (await page.context().cookies(web)).find(
+      ({ name }) => name === "__Host-lorebay-fresh",
+    ),
+  ).toBeUndefined();
 
   hostRun.backend.set({ secondStep: "on" });
   await page.goto(secondStepAddress(discovery.bases.web));

@@ -33,6 +33,7 @@ use lorebay_core::{
     remove_person, rotate_space_join_code, rule_knowledge, submit_person_request,
 };
 use lorebay_jobs::{JobRunner, jobs};
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::Problem;
 use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LockType, Query};
@@ -47,9 +48,10 @@ use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, UNVERIFIED,
     aligned_now, assert_agent_ended_detail, assert_personal_access, auth_json, auth_request,
     auth_request_with_headers, authorize_registered_client, change_space_member_role, cli_sign_in,
-    create_browser_session, hold_row, join_agent_setup, past_org_id, read_sign_in_request,
-    register_and_authorize, register_and_authorize_with, resolve_agent, response_json, token,
-    token_sid, verify_token, wait_for_database_lock_waiters, wait_for_events, with_database,
+    create_browser_session, hold_row, join_agent_setup, messages, past_org_id,
+    read_sign_in_request, register_and_authorize, register_and_authorize_with, resolve_agent,
+    response_json, token, token_sid, verify_token, wait_for_database_lock_waiters, wait_for_events,
+    with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
 
@@ -2968,12 +2970,12 @@ impl HostRequestKind for TestHostJoinKind {
         vec![
             KindDecision {
                 operation: KindOperation::Approve,
-                label: "Approve".to_owned(),
+                label: message!(messages, "test-approve"),
                 required_parts: Vec::new(),
             },
             KindDecision {
                 operation: KindOperation::Decline,
-                label: "Decline".to_owned(),
+                label: message!(messages, "test-decline"),
                 required_parts: Vec::new(),
             },
         ]
@@ -3093,9 +3095,11 @@ impl CallerPolicy for JoinHold {
                 if call.new_agent
                     && matches!(call.target, CallTarget::AgentJoin { space, .. } if self.space.as_deref().is_none_or(|target| target == space))
                 {
+                    let line = MessageValue::Text(self.line.clone());
                     Allowance::Hold(HeldJoin {
                         kind: "test.host_join".to_owned(),
-                        line: self.line.clone(),
+                        code: "test.join_hold",
+                        line: message!(messages, "test-join-hold", line = line),
                         request: None,
                     })
                 } else {

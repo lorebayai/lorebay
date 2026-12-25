@@ -19,6 +19,7 @@ pub struct ArchivePreview {
     pub tasks_canceled: u64,
     pub planned_tasks_returned: u64,
     pub requests_withdrawn: u64,
+    pub goals_frozen: u64,
 }
 
 /// Previews an archive or ends the space's agents, work, and open requests in one write.
@@ -53,7 +54,7 @@ pub async fn archive_space_in(
         .await
         .map_err(anyhow::Error::from)?;
     if !confirm {
-        return Err(SpaceError::ArchiveConfirm(plan.preview(write).await?));
+        return Err(SpaceError::ArchiveConfirm(plan.preview(write, id).await?));
     }
     plan.lock(write.transaction()).await?;
     let effects = plan.end(write, caller, at).await?;

@@ -15,14 +15,14 @@ use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
 
 use super::agent_waiting::worded_request;
+use super::decision_channel::DecisionChannel;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::notification_reads::format_month_day;
 use super::person_request_list::person as named_person;
 use super::request_arrivals::ArrivalItem;
 use super::request_ask::{inbox_destination, inbox_with_request};
-use super::request_decide::{decision_channel, decision_outcome};
-use super::request_relays::relay_channel;
+use super::request_decide::decision_outcome;
 use super::short_links::request_short_link;
 use super::spaces::space_address;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
@@ -850,14 +850,16 @@ fn channel_words(request: &space_person_request::Model, lookups: &ArrivalLookups
         .decision_id
         .and_then(|id| lookups.relays.get(&id))
         .map_or_else(
-            || decision_channel(request),
+            || DecisionChannel::of_request(request).message().english(),
             |relay| relayed_words(relay, lookups),
         )
 }
 
 fn relayed_words(relay: &space_request_relay::Model, lookups: &ArrivalLookups<'_>) -> String {
     let agent = lookups.agents.get(&relay.agent_id);
-    relay_channel(relay, agent.map_or("an agent", String::as_str))
+    DecisionChannel::relayed(relay, agent.map_or("an agent", String::as_str))
+        .message()
+        .english()
 }
 
 fn request_web_address(

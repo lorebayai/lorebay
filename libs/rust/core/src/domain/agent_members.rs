@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::{from_mut, from_ref};
 
+use lorebay_messages::{Catalogs, Message, Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
+use serde_json::Value as JsonValue;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -19,6 +21,7 @@ use super::short_links::{LinkKind, request_short_link, reserve_link_token};
 use super::space_access::tenant_space;
 use crate::domain::request_routing::next_leads;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
+use crate::entitlements::host_reason_values;
 use crate::entity::{member, space, space_agent_approval, space_person_request};
 use crate::members::{save_joining_person, sponsor_may_join_open};
 use crate::operation::{OperationAccess, OperationHandle, object_refs};
@@ -31,7 +34,7 @@ use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, CallerError, HeldJoin, HostTarget,
     LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk, SHORT_LINKS_SURFACE,
     SpaceAccessError, SpaceIdentity, SpaceInputError, SpaceRole, Write, WriteOperation,
-    fold_letters, lock_tenant_for_write, person_by_id, read_role, require_live_tenant,
+    fold_letters, lock_tenant_for_write, messages, person_by_id, read_role, require_live_tenant,
 };
 
 /// Longest agent name, in characters.
@@ -548,6 +551,19 @@ async fn lock_held_request(
     Ok(Some((held, waiter, locked_r)))
 }
 
+/// Fails a hold whose reason couldn't be worded again for whoever it refuses.
+fn check_held_reason(write: &Write<'_>, held: &HeldJoin) -> Result<(), AgentMembershipError> {
+    let catalogs = &write.state().settings().catalogs;
+    host_reason_values(catalogs, held.code, &held.line)
+        .map(drop)
+        .ok_or_else(|| {
+            AgentMembershipError::Internal(anyhow::anyhow!(
+                "held join reason {} can't be stored from the registered catalogs",
+                held.code
+            ))
+        })
+}
+
 async fn prepare_held_join(
     write: &Write<'_>,
     caller: &Caller,
@@ -571,6 +587,7 @@ async fn prepare_held_join(
                 held.kind
             ))
         })?;
+    check_held_reason(write, held)?;
     if !write.join_new_agent && held.request.is_none() {
         return Err(AgentMembershipError::Internal(anyhow::anyhow!(
             "held join requires new_agent or an existing request"
@@ -1010,7 +1027,8 @@ pub async fn agent_join_code(
     Ok(space.join_code)
 }
 
-/// Reads one named agent's admission; `settings` also gives it its request's short link.
+/// Reads one named agent's admission; `settings` also gives it its status line and its request's
+/// short link.
 pub async fn read_agent_admission(
     transaction: &DatabaseTransaction,
     settings: Option<&LibrarySettings>,
@@ -1120,7 +1138,12 @@ async fn read_agent_admissions_unlocked(
             .iter()
             .find(|space| space.id == row.space_id)
             .ok_or(AgentMembershipError::NotFound)?;
-        let admission = admission_from_rows(&row, &approvals, &space.name, &names)?;
+        let admission = admission_from_rows(
+            Some(&settings.catalogs),
+            &row,
+            (&approvals, &names),
+            &space.name,
+        )?;
         if can_read_admission(caller, &row, &admission, (&approvals, &roles)) {
             results.push(admission);
         }
@@ -1320,13 +1343,13 @@ pub async fn read_pending_join_handoff(
                 let names = agent_names_for_caller(transaction, &[space_id], caller).await?;
                 let agent = agent_name(&names, require_stored_id(&pending.agent.id)?)?;
                 let waiting_on = pending_waiting_line(
-                    transaction,
+                    (transaction, handle.catalogs()),
                     &caller.tenant_id,
-                    &agent,
-                    &space.name,
+                    (&agent, &space.name),
                     member.id,
                 )
-                .await?;
+                .await?
+                .english();
                 let namespace = super::tenants_by_id(transaction, from_ref(&caller.tenant_id))
                     .await
                     .map_err(anyhow::Error::from)?
@@ -1804,7 +1827,8 @@ async fn attach_or_open_host_request(
     {
         let mut active = existing.into_active_model();
         active.state = Set("pending".into());
-        active.line = Set(Some(held.line));
+        active.reason_code = Set(Some(held.code.to_owned()));
+        active.reason_values = Set(held.line.values().map(JsonValue::Object));
         active.decided_by = Set(None);
         active.decided_at = Set(None);
         active.updated_at = Set(time);
@@ -1817,7 +1841,7 @@ async fn attach_or_open_host_request(
                 member_id,
                 host_waiter,
             ),
-            ("host", Some(held.line)),
+            ("host", Some((held.code, &held.line))),
             time,
         );
         repo.insert_many(vec![row]).await?;
@@ -2142,7 +2166,7 @@ fn record_join_request_created(
 
 fn join_approval(
     (tenant, request, member, person): (Uuid, Uuid, Uuid, Uuid),
-    (origin, line): (&str, Option<String>),
+    (origin, reason): (&str, Option<(&str, &Message)>),
     now: DateTimeWithTimeZone,
 ) -> space_agent_approval::ActiveModel {
     space_agent_approval::ActiveModel {
@@ -2153,7 +2177,10 @@ fn join_approval(
         person_id: Set(person),
         state: Set("pending".into()),
         origin: Set(origin.into()),
-        line: Set(line),
+        reason_code: Set(reason.map(|(code, _)| code.to_owned())),
+        reason_values: Set(reason
+            .and_then(|(_, line)| line.values())
+            .map(JsonValue::Object)),
         created_at: Set(now),
         updated_at: Set(now),
         decided_by: Set(None),
@@ -2162,12 +2189,11 @@ fn join_approval(
 }
 
 pub(crate) async fn pending_waiting_line(
-    transaction: &DatabaseTransaction,
+    (transaction, catalogs): (&DatabaseTransaction, &Catalogs),
     tenant_id: &str,
-    agent_name: &str,
-    space_name: &str,
+    names_shown: (&str, &str),
     member_id: Uuid,
-) -> Result<String, AgentMembershipError> {
+) -> Result<Message, AgentMembershipError> {
     let rows = AgentApprovalRepository::builder()
         .connection(transaction)
         .build()
@@ -2175,26 +2201,37 @@ pub(crate) async fn pending_waiting_line(
         .await?;
     let names = host_names_for_approvals(transaction, tenant_id, &rows).await?;
     Ok(waiting_line(
-        &rows, &names, agent_name, space_name, member_id,
+        catalogs,
+        &rows,
+        &names,
+        names_shown,
+        member_id,
     ))
 }
 
+/// The Host's stored reason while its OK is pending, or else who the join waits for.
 fn waiting_line(
+    catalogs: &Catalogs,
     rows: &[space_agent_approval::Model],
     names: &HashMap<String, String>,
-    agent_name: &str,
-    space_name: &str,
+    (agent_name, space_name): (&str, &str),
     member_id: Uuid,
-) -> String {
-    if let Some(line) = rows.iter().find_map(|row| {
-        (row.member_id == member_id && row.state == "pending" && row.origin == "host")
-            .then_some(row.line.as_ref())
-            .flatten()
-    }) {
-        return line.clone();
-    }
-    let phrase = waiters_phrase(rows, names, space_name, member_id);
-    format!("{agent_name} waits for {phrase} to OK it.")
+) -> Message {
+    let stored = rows
+        .iter()
+        .filter(|row| row.member_id == member_id && row.state == "pending" && row.origin == "host")
+        .find_map(|row| {
+            let values = row.reason_values.as_ref()?.as_object()?;
+            Some(catalogs.stored(row.reason_code.as_deref()?, values))
+        });
+    stored.unwrap_or_else(|| {
+        message!(
+            messages,
+            "agent-join-waiting",
+            agent = Value::Text(agent_name.to_owned()),
+            waiters = waiters(rows, names, space_name, member_id)
+        )
+    })
 }
 
 async fn link_admissions(
@@ -2245,7 +2282,8 @@ async fn admission_for_member(
     } else {
         HashMap::new()
     };
-    let mut admission = admission_from_rows(membership, &rows, &space.name, &names)?;
+    let catalogs = settings.map(|settings| settings.catalogs.as_ref());
+    let mut admission = admission_from_rows(catalogs, membership, (&rows, &names), &space.name)?;
     if let Some(settings) = settings {
         link_admissions(transaction, settings, from_mut(&mut admission)).await?;
     }
@@ -2272,12 +2310,12 @@ async fn host_names_for_approvals(
         .map_err(Into::into)
 }
 
-fn waiters_phrase(
+fn waiters(
     rows: &[space_agent_approval::Model],
     names: &HashMap<String, String>,
     space_name: &str,
     member_id: Uuid,
-) -> String {
+) -> Value {
     let mut has_lead = false;
     let mut host_ids = Vec::new();
     for row in rows {
@@ -2293,27 +2331,27 @@ fn waiters_phrase(
             has_lead = true;
         }
     }
-    let mut parts = Vec::new();
-    if has_lead {
-        parts.push(format!("an owner or admin of {space_name}"));
-    }
+    let lead = || {
+        let space = Value::Text(space_name.to_owned());
+        Value::Message(message!(messages, "agent-join-waiting-lead", space = space))
+    };
+    let mut parts: Vec<_> = has_lead.then(lead).into_iter().collect();
     for id in host_ids {
         if let Some(name) = names.get(&id) {
-            parts.push(name.clone());
+            parts.push(Value::Text(name.clone()));
         }
     }
     if parts.is_empty() {
-        format!("an owner or admin of {space_name}")
-    } else {
-        and_list(&parts)
+        parts.push(lead());
     }
+    Value::List(parts)
 }
 
 fn admission_from_rows(
+    catalogs: Option<&Catalogs>,
     membership: &member::Model,
-    rows: &[space_agent_approval::Model],
+    (rows, names): (&[space_agent_approval::Model], &HashMap<String, String>),
     space_name: &str,
-    names: &HashMap<String, String>,
 ) -> Result<AgentAdmission, AgentMembershipError> {
     let request = rows
         .iter()
@@ -2337,15 +2375,13 @@ fn admission_from_rows(
     }
     Ok(AgentAdmission {
         sponsor_added: None,
-        status: (membership.state == "pending").then(|| {
-            waiting_line(
-                rows,
-                names,
-                membership.agent_name.as_deref().unwrap_or_default(),
-                space_name,
-                membership.id,
-            )
-        }),
+        status: catalogs
+            .filter(|_| membership.state == "pending")
+            .map(|catalogs| {
+                let agent_name = membership.agent_name.as_deref().unwrap_or_default();
+                let shown = (agent_name, space_name);
+                waiting_line(catalogs, rows, names, shown, membership.id).english()
+            }),
         agent_id: membership
             .agent_id
             .ok_or(AgentMembershipError::NotFound)?
