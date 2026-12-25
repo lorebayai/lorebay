@@ -29,7 +29,7 @@ use crate::generation::{FIRST_GENERATION, Standing, held_standing, standing};
 use crate::repository::notification::NotificationRows;
 use crate::retention::hold_disappeared;
 use crate::{
-    DEFAULT_DIGEST_TIMER, Instance, InstanceRole, NoNotifier, NotificationPreferences, Notifier,
+    EmailSettings, Instance, InstanceRole, NoNotifier, NotificationPreferences, Notifier,
     NotifierCapabilities, RecipientDirectory, TypeRegistry,
 };
 
@@ -40,7 +40,7 @@ use self::recipients::prepare;
 pub const NOTIFICATIONS_LEASE: LeaseKey = LeaseKey::new(3);
 pub const NOTIFICATIONS_CONSUMER: &str = "notifications";
 /// Raised by hand whenever what the consumer writes changes, including when a type is added.
-pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 23;
+pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 24;
 pub const INBOX_KIND: &str = "inbox";
 
 /// Turns events into Inbox updates and delivery intents for each moment's recipients.
@@ -66,8 +66,8 @@ pub struct PipelineSettings {
     pub notifier: NotifierCapabilities,
     #[builder(default = Arc::new(SystemClock))]
     pub clock: Arc<dyn Clock>,
-    #[builder(default = DEFAULT_DIGEST_TIMER)]
-    pub digest_timer: Duration,
+    #[builder(default = EmailSettings::default())]
+    pub emails: EmailSettings,
 }
 
 #[derive(Debug, Error)]
@@ -190,7 +190,12 @@ impl LogHandler for NotificationConsumer {
             let now = DateTime::from(self.settings.clock.now());
             // Even when the first event is a no-op, this transaction owns the whole prefix.
             let prefix = if prepared.order.first() == Some(&event.id) {
-                Some(prepared.claim_prefix(transaction, after, now).await?)
+                let emails = &self.settings.emails;
+                Some(
+                    prepared
+                        .claim_prefix(transaction, after, emails, now)
+                        .await?,
+                )
             } else {
                 None
             };
@@ -202,7 +207,7 @@ impl LogHandler for NotificationConsumer {
                     transaction,
                     *account,
                     prepared.zones.get(account),
-                    self.settings.digest_timer,
+                    &self.settings.emails,
                     now,
                 )
                 .await?;
@@ -221,7 +226,8 @@ impl LogHandler for NotificationConsumer {
                 .insert_many(&rows)
                 .await?;
             if gate.delivers() {
-                write_deliveries(transaction, update, &kept, &prepared.preferences, now).await?;
+                let timing = (now, &self.settings.emails);
+                write_deliveries(transaction, update, &kept, &prepared.preferences, timing).await?;
                 let event_tenant = kept.event_tenant.iter();
                 write_relay_items(transaction, update, event_tenant, &prepared.zones).await?;
             }
@@ -448,6 +454,7 @@ impl Recipients {
         &self,
         transaction: &DatabaseTransaction,
         after: Option<Uuid>,
+        emails: &EmailSettings,
         now: DateTime<Utc>,
     ) -> Result<(HashSet<ErasureScope>, HashMap<Uuid, String>)> {
         let rows: Vec<_> = self
@@ -463,7 +470,7 @@ impl Recipients {
         let (requests, accounts) = self.prefix_requests(after, &deleted);
         // Storage's PURGE_DELAY outlasts the tombstone's write and this one, so the account's purge removes a counter made here.
         lock_code_accounts(transaction, &accounts, now).await?;
-        let codes = assign_codes(transaction, &requests, now).await?;
+        let codes = assign_codes(transaction, &requests, emails, now).await?;
         Ok((deleted, codes))
     }
 

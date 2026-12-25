@@ -24,7 +24,7 @@ pub(crate) use knowledge::{
     KNOWLEDGE_DECLINED, PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields,
 };
 pub use registry::*;
-pub use requests::email_quote;
+pub use requests::{QuoteLimits, email_quote};
 pub(crate) use requests::{
     WAITING_KEY, format_email_quote, is_question, is_request_type, is_waiting_question,
     stored_kind_word,
@@ -250,6 +250,9 @@ pub struct RenderContext {
     /// The name of the person of the update's agent, set only where the reader is someone else.
     #[builder(default = None)]
     pub agent_person: Option<String>,
+    /// How much of someone's words a notice quotes.
+    #[builder(default = QuoteLimits::default())]
+    pub quote: QuoteLimits,
 }
 
 /// What rendered words call a task.

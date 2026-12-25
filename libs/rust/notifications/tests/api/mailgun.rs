@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result, bail, ensure};
 use httpdate::{fmt_http_date, parse_http_date};
 use lorebay_notifications::{
-    Channel, Delivery, EmailClass, InlineImage, MailgunNotifier, Notifier, NotifierAdapter,
-    NotifierConfig, RenderedEmail,
+    Channel, Delivery, EmailClass, EmailSettings, InlineImage, MailgunNotifier, Notifier,
+    NotifierAdapter, NotifierConfig, RenderedEmail,
 };
 use serde_json::json;
 use tokio::task::spawn_blocking;
@@ -118,12 +118,13 @@ async fn mailgun_delivers_directly_when_http_proxy_is_configured() -> Result<()>
 #[tokio::test]
 async fn mailgun_omits_incomplete_senders() -> Result<()> {
     let server = MockServer::start().await;
-    let notifier = MailgunNotifier::new(&NotifierConfig {
+    let incomplete = NotifierConfig {
         activity_from: Some("not-an-address".into()),
         activity_key: Some("key-updates".to_owned().into()),
         transactional_from: Some("receipts@receipts.example.test".into()),
         ..security_config(&server)?
-    })?;
+    };
+    let notifier = MailgunNotifier::new(&incomplete, &EmailSettings::default())?;
     assert_eq!(notifier.capabilities().classes, [EmailClass::Security]);
     assert_eq!(notifier.from(EmailClass::Activity), None);
     assert_eq!(notifier.from(EmailClass::Transactional), None);
@@ -155,7 +156,7 @@ async fn mailgun_omits_incomplete_senders() -> Result<()> {
             ..NotifierConfig::default()
         },
     ] {
-        let disabled = MailgunNotifier::new(&config)?;
+        let disabled = MailgunNotifier::new(&config, &EmailSettings::default())?;
         assert!(
             disabled.channels().is_empty(),
             "Email requires a usable sender"
@@ -430,13 +431,14 @@ fn assert_part(parts: &mut Vec<&str>, name: &str, value: &str) -> Result<()> {
 }
 
 fn configured_notifier(server: &MockServer) -> Result<MailgunNotifier> {
-    Ok(MailgunNotifier::new(&NotifierConfig {
+    let config = NotifierConfig {
         activity_from: Some("updates@updates.example.test".into()),
         activity_key: Some("key-updates".to_owned().into()),
         transactional_from: Some("receipts@receipts.example.test".into()),
         transactional_key: Some("key-receipts".to_owned().into()),
         ..security_config(server)?
-    })?)
+    };
+    Ok(MailgunNotifier::new(&config, &EmailSettings::default())?)
 }
 
 fn email_from(

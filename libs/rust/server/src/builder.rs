@@ -43,7 +43,7 @@ use lorebay_live::{Hub, LiveOutboxJob, Replay, default_live_bus};
 use lorebay_mcp::McpTool;
 use lorebay_messages::{Catalogs, HostCatalogs};
 use lorebay_notifications::{
-    DigestTimer, EmailClass, NotificationType, Notifier, RecipientDirectory, TypeRegistry,
+    EmailClass, EmailSettings, NotificationType, Notifier, RecipientDirectory, TypeRegistry,
     UnsubscribeKeys, confirm_link_type, core_types, default_notifier, notification_instances,
 };
 use lorebay_problem::ErrorCode;
@@ -132,7 +132,6 @@ impl Server {
         let mut parts = Parts::default();
         parts.insert(default_entitlements(AuditLog::from(config.audit)));
         parts.insert(default_key_provider(&config.storage));
-        parts.insert(default_notifier(&config.notifier));
         parts.insert(default_org_directory(&config.org));
         parts.insert(default_rate_limit_store());
         parts.insert(default_sign_up_policy(&config.identity));
@@ -582,6 +581,7 @@ impl ServerBuilder {
         }
         self.log_numbers_set();
         self.load_bot_check();
+        self.load_notifier()?;
         let unsubscribe_keys = match UnsubscribeKeys::from_config(&self.config.notifications) {
             Ok(keys) => keys,
             Err(error) => {
@@ -657,6 +657,16 @@ impl ServerBuilder {
         self.parts.insert(default_bot_check(&self.config.bot_check));
     }
 
+    fn load_notifier(&mut self) -> Result<()> {
+        let emails = self
+            .parts
+            .get::<EmailSettings>()
+            .context("missing EmailSettings")?;
+        self.parts
+            .insert(default_notifier(&self.config.notifier, &emails));
+        Ok(())
+    }
+
     fn load_discovery(&mut self, surfaces: &[Surface]) -> Result<()> {
         let answer = discovery::build(
             &self.parts,
@@ -690,8 +700,8 @@ impl ServerBuilder {
         let consumers = [
             oss_consumers(
                 self.parts
-                    .get::<DigestTimer>()
-                    .context("missing DigestTimer")?,
+                    .get::<EmailSettings>()
+                    .context("missing EmailSettings")?,
                 bus,
                 &entitlements,
                 &clock,
@@ -914,11 +924,11 @@ impl ServerBuilder {
             .parts
             .get::<Arc<dyn Clock>>()
             .context("missing Clock")?;
-        let digest = self
+        let emails = self
             .parts
-            .get::<DigestTimer>()
-            .context("missing DigestTimer")?;
-        lorebay_notifications::backfill_digest_settings(database, &*clock, digest.0)
+            .get::<EmailSettings>()
+            .context("missing EmailSettings")?;
+        lorebay_notifications::backfill_digest_settings(database, &*clock, &emails)
             .await
             .context("could not backfill digest settings")?;
         let org_tenant = OrgTenant::default();

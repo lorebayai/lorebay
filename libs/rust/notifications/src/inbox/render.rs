@@ -217,6 +217,7 @@ fn build_render_context(
         .zone(zone)
         .web_base(state.web_base.clone())
         .released(Arc::new(move |s| released.contains(s)))
+        .quote(state.emails.quote)
         .offers_email(
             state
                 .notifier

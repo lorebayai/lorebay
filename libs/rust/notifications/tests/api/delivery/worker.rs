@@ -1,28 +1,32 @@
 use std::collections::BTreeMap;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, PoisonError, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
+use lorebay_config::Checks;
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
+use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     AccountStop, Action, AddressRead, AddressedSend, Category, Channel, CurrentNotification,
-    Delivery, DeliveryIntent, DeliveryState, EmailClass, EmailPace, EmailRule, EventPolicy, Fields,
-    Link, NotificationClass, NotificationFacts, NotificationType, Notifier, NotifierCapabilities,
-    RenderContext, RenderedEmail, RenderedText, TypeHandler, TypeRegistry, UpdateKind, core_types,
-    list_deliveries,
+    Delivery, DeliveryIntent, DeliveryState, EmailClass, EmailPace, EmailRule, EmailsConfig,
+    EventPolicy, Fields, Link, NotificationClass, NotificationConsumer, NotificationFacts,
+    NotificationType, Notifier, NotifierCapabilities, RenderContext, RenderedEmail, RenderedText,
+    TypeHandler, TypeRegistry, UpdateKind, core_types, list_deliveries,
 };
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
-use tokio::time::timeout;
+use tokio::task::spawn_blocking;
+use tokio::time::{self, timeout};
 use uuid::Uuid;
 
 use super::{
     CONFIRM, CONFIRM_ADDRESS, PREVIOUS, TEST_ADDRESS, account_mail, addressed_event, declaration,
-    delivery_when, queue_mail,
+    delivery_when, email_pipeline, queue_mail, queue_through,
 };
 use crate::batching::{asked, batch_declaration};
 use crate::helpers::{
@@ -35,6 +39,173 @@ use crate::unsubscribe::keys;
 const RECOVERING_READER: u128 = 5;
 const KEPT_UNREADABLE_READER: u128 = 6;
 const CONFIRM_REASON: &str = "You received this email to confirm access.";
+const WAITING_EMAILS: u128 = 200;
+
+/// A provider that answers after 50 ms of real time, which tokio's paused clock does not count.
+#[derive(Default)]
+struct SlowProvider {
+    sent: AtomicUsize,
+}
+
+impl Notifier for SlowProvider {
+    fn capabilities(&self) -> NotifierCapabilities {
+        NotifierCapabilities {
+            channels: self.channels(),
+            classes: vec![EmailClass::Security],
+        }
+    }
+
+    fn channels(&self) -> Vec<Channel> {
+        vec![Channel::Email]
+    }
+
+    fn from(&self, _class: EmailClass) -> Option<&str> {
+        Some("Lorebay <slow@example.test>")
+    }
+
+    fn deliver<'a>(&'a self, _mail: &'a RenderedEmail) -> BoxFuture<'a, Delivery> {
+        Box::pin(async move {
+            let _answered = spawn_blocking(|| thread::sleep(Duration::from_millis(50))).await;
+            self.sent.fetch_add(1, Ordering::SeqCst);
+            Delivery::Sent { message: None }
+        })
+    }
+}
+
+/// One account email due for each of `WAITING_EMAILS` people.
+fn waiting_mail(at: DateTime<Utc>) -> Result<(Vec<Event>, Directory)> {
+    let mut events = Vec::new();
+    let mut directory = Directory::default();
+    for number in 1..=WAITING_EMAILS {
+        let (event, one) = account_mail(number, at)?;
+        let account = event.account_id.context("missing account")?;
+        let address = format!("reader{number}@example.test");
+        directory.addresses.insert(account, address);
+        directory
+            .zones
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(account, "UTC".into());
+        directory.current.extend(one.current);
+        events.push(event);
+    }
+    Ok((events, directory))
+}
+
+/// Waits on real time, moving tokio's paused clock only far enough for the first round.
+async fn all_sent(provider: &SlowProvider) -> Result<()> {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let sent = provider.sent.load(Ordering::SeqCst) as u128;
+        if sent == WAITING_EMAILS {
+            return Ok(());
+        }
+        ensure!(Instant::now() < deadline, "only {sent} sent in one round");
+        if sent == 0 {
+            // A timer set for now is rounded up to the next millisecond.
+            time::advance(Duration::from_millis(1)).await;
+        }
+        spawn_blocking(|| thread::sleep(Duration::from_millis(10))).await?;
+    }
+}
+
+#[tokio::test]
+async fn worker_sends_200_waiting_emails_without_waiting_for_next_round() -> Result<()> {
+    with_database(async |db| {
+        let start = AT.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(start));
+        let (events, directory) = waiting_mail(start)?;
+        queue_mail(db, core_types(), &directory, &clock, &events).await?;
+        let provider = Arc::new(SlowProvider::default());
+        let settings = worker_settings(directory, clock.clone(), provider.clone(), None)?;
+        // Tokio's clock stands still while a blocking task runs, so no second round comes.
+        time::pause();
+        let (release, held) = mpsc::channel::<()>();
+        let hold = spawn_blocking(move || held.recv());
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let sent = all_sent(&provider).await;
+        drop(release);
+        let _released = hold.await;
+        time::resume();
+        jobs.stop().await;
+        sent
+    })
+    .await
+}
+
+/// The next try after the provider put off try `attempts` with status `500 + attempts`.
+async fn put_off(db: &TestDatabase, account: Uuid, attempts: i16) -> Result<DateTime<Utc>> {
+    let row = delivery_when(db, account, |row| {
+        row.provider_status == Some(500 + attempts)
+    })
+    .await?;
+    Ok(row.next_attempt_at)
+}
+
+/// Checks each of five waits against 2.5 minutes, then moves the clock an hour past `start`.
+async fn put_off_five_times(
+    db: &TestDatabase,
+    clock: &TestClock,
+    account: Uuid,
+    start: DateTime<Utc>,
+) -> Result<()> {
+    let mut tried_at = start;
+    for attempts in 1..=5 {
+        let next = put_off(db, account, attempts).await?;
+        assert!(next - tried_at <= TimeDelta::seconds(150));
+        tried_at = next;
+        clock.set(if attempts < 5 {
+            next
+        } else {
+            start + TimeDelta::hours(1)
+        });
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn retry_waits_and_gives_up_by_keep_trying_for() -> Result<()> {
+    with_database(async |db| {
+        let start = AT.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(start));
+        let (event, directory) = account_mail(1, start)?;
+        let account = event.account_id.context("missing account")?;
+        let mut checks = Checks::new(Vec::new());
+        let config = EmailsConfig::builder().keep_trying_for(Some("1h".into()));
+        let emails = config.build().check(&mut checks.root().group("emails"));
+        checks.finish()?;
+        let mut pipeline = email_pipeline(
+            directory.clone(),
+            Arc::new(InProcessLiveBus::default()),
+            clock.clone(),
+            vec![EmailClass::Security],
+        );
+        pipeline.emails = emails;
+        let types = Arc::new(TypeRegistry::new(core_types())?);
+        let producer = NotificationConsumer::new(types, pipeline);
+        queue_through(db, &producer, from_ref(&event)).await?;
+        let answers = (501..=505).map(|status| Delivery::Retry {
+            wait: None,
+            status: Some(status),
+        });
+        let notifier = Arc::new(CapturingNotifier::answering(answers));
+        let mut settings = worker_settings(directory, clock.clone(), notifier.clone(), None)?;
+        settings.emails = emails;
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let result = async {
+            put_off_five_times(db, &clock, account, start).await?;
+            let failed =
+                delivery_when(db, account, |row| row.state == DeliveryState::Failed).await?;
+            assert_eq!(failed.reason.as_deref(), Some("expired"));
+            assert_eq!(notifier.emails().len(), 5);
+            Ok(())
+        }
+        .await;
+        jobs.stop().await;
+        result
+    })
+    .await
+}
 
 #[tokio::test]
 async fn retry_expires_at_deadline_with_unbounded_provider_wait() -> Result<()> {

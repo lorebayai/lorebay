@@ -7,12 +7,13 @@ use lorebay_core::{Actor, ActorChannel, ActorKind, Event, LogHandler};
 use lorebay_database::Database;
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    Category, Choice, DeliveryIntent, EmailClass, EmailPace, EmailRule, NotificationClass,
-    NotificationConsumer, NotificationType, list_deliveries, set_notification_preference,
+    Category, Choice, DeliveryIntent, EmailClass, EmailPace, EmailRule, EmailSettings,
+    NotificationClass, NotificationConsumer, NotificationType, TypeRegistry, list_deliveries,
+    set_notification_preference,
 };
 use uuid::Uuid;
 
-use super::delivery::{declaration, email_consumer};
+use super::delivery::{declaration, email_consumer, email_pipeline};
 use super::helpers::{TestClock, append_positioned, seed_directory, with_database};
 use super::pipeline::{commit_part, fan_out};
 use super::retention::sweep_ages;
@@ -78,6 +79,37 @@ async fn sixth_batched_email_in_an_hour_becomes_one_summary() -> Result<()> {
                 .any(|row| row.source_key == format!("event:{}", next.id)
                     && row.purpose == "request")
         );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn third_ask_becomes_summary_when_two_single_emails_are_allowed() -> Result<()> {
+    with_database(async |db| {
+        let start = past_window_start()?;
+        let (template, directory) = fan_out(1)?;
+        seed_directory(db, template.tenant_id, &directory).await?;
+        let mut settings = email_pipeline(
+            directory,
+            Arc::new(InProcessLiveBus::default()),
+            Arc::new(TestClock::new(start)),
+            vec![EmailClass::Activity],
+        );
+        settings.emails = EmailSettings::builder().single_emails_per_hour(2).build();
+        let types = Arc::new(TypeRegistry::new(vec![batch_declaration()])?);
+        let producer = NotificationConsumer::new(types, settings);
+        let agent = Uuid::now_v7();
+        let asks = (0..3)
+            .map(|minute| asked(&template, agent, start + TimeDelta::minutes(minute)))
+            .collect::<Result<Vec<_>>>()?;
+
+        project(&db.database, &producer, &asks).await?;
+
+        let rows = list_deliveries(db.database.connection(), Uuid::from_u128(1)).await?;
+        let mut purposes: Vec<_> = rows.iter().map(|row| row.purpose.as_str()).collect();
+        purposes.sort_unstable();
+        assert_eq!(purposes, ["batched", "request", "request"]);
         Ok(())
     })
     .await

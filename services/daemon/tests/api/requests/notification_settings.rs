@@ -296,7 +296,7 @@ async fn receive_digest_email(
 fn configure_email(c: &mut Value, url: &Url, issuer: Option<&Value>, act: bool, digest: &str) {
     c["bases"]["web"] = json!("https://lorebay.example.com");
     c["notifications"]["unsubscribe_keys"] = json!({"1": KEY_B64});
-    c["timers"]["digest"] = json!(digest);
+    c["emails"]["advanced"]["digest_every"] = json!(digest);
     if let Some(iss) = issuer {
         c["identity"]["sign_up"] = json!("open");
         c["identity"]["issuers"] = json!([iss]);

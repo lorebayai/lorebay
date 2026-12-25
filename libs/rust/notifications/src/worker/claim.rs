@@ -9,12 +9,14 @@ use crate::delivery::ACCOUNT_RECIPIENT;
 use crate::entity::notification_delivery::{ActiveModel, Model};
 use crate::erasure::{RowScopes, deleted_scopes, is_deleted};
 use crate::repository::notification_delivery::DeliveryRows;
-use crate::{CLAIM_EXPIRY, Delivery, DeliveryState, FIRST_BACKOFF, MAX_BACKOFF};
+use crate::{Delivery, DeliveryState, EmailSettings};
 
 pub(super) struct Claim {
     pub(super) deleted: u64,
     pub(super) deliveries: Vec<Model>,
     pub(super) expired: u64,
+    /// As many rows were claimed as asked for, so more may be due.
+    pub(super) full: bool,
 }
 
 pub(crate) enum Resolution {
@@ -93,7 +95,7 @@ impl Resolution {
         Self::Failed(reason, None)
     }
 
-    fn changes(&self, row: &Model, now: DateTime<Utc>) -> ActiveModel {
+    fn changes(&self, row: &Model, now: DateTime<Utc>, emails: &EmailSettings) -> ActiveModel {
         let mut changes = ActiveModel {
             updated_at: Set(now.fixed_offset()),
             ..Default::default()
@@ -107,7 +109,7 @@ impl Resolution {
                 changes.address = Set(None);
             }
             Self::Retry(reason, wait, status) => {
-                let next = retry_at(now, row.expires_at.to_utc(), row.attempts, *wait);
+                let next = retry_at(now, row.expires_at.to_utc(), row.attempts, *wait, emails);
                 changes.next_attempt_at = Set(next.fixed_offset());
                 changes.reason = Set(Some(reason.key().into()));
                 changes.provider_status = Set(status.and_then(|code| i16::try_from(code).ok()));
@@ -151,9 +153,12 @@ pub(super) async fn claim(
     database: &Database,
     now: DateTime<Utc>,
     limit: u64,
+    emails: &EmailSettings,
 ) -> Result<Claim, WriteError<DbErr>> {
+    let claim_time = TimeDelta::from_std(emails.provider_timeout.saturating_add(CLAIM_MARGIN))
+        .unwrap_or(TimeDelta::MAX);
     let claim_until = now
-        .checked_add_signed(CLAIM_TIME)
+        .checked_add_signed(claim_time)
         .unwrap_or(DateTime::<Utc>::MAX_UTC);
     database
         .write(async |tx| {
@@ -162,6 +167,8 @@ pub(super) async fn claim(
             let claimed = rows
                 .claim_due(now.fixed_offset(), claim_until.fixed_offset(), limit)
                 .await?;
+            // Counted before rows of deleted spaces go, so those never make a full queue look empty.
+            let full = claimed.len() as u64 == limit;
             let scopes: Vec<_> = claimed.iter().map(row_scopes).collect();
             let deleted = deleted_scopes(tx, &scopes).await?;
             let (covered, deliveries): (Vec<_>, Vec<_>) = claimed
@@ -177,6 +184,7 @@ pub(super) async fn claim(
                 deleted,
                 expired,
                 deliveries,
+                full,
             })
         })
         .await
@@ -186,12 +194,12 @@ pub(super) async fn record(
     database: &Database,
     row: &Model,
     resolution: &Resolution,
-    now: DateTime<Utc>,
+    (now, emails): (DateTime<Utc>, &EmailSettings),
 ) -> Result<bool, WriteError<DbErr>> {
     if matches!(resolution, Resolution::Discarded) {
         return Ok(false);
     }
-    let changes = resolution.changes(row, now);
+    let changes = resolution.changes(row, now, emails);
     database
         .write(async |tx| {
             DeliveryRows::new(tx)
@@ -211,23 +219,18 @@ fn row_scopes(row: &Model) -> RowScopes {
         .build()
 }
 
-const CLAIM_TIME: TimeDelta = TimeDelta::seconds(CLAIM_EXPIRY.as_secs() as i64);
+// Above any attempt's reads and its outcome's write, so a claim never ends while its send can finish.
+const CLAIM_MARGIN: Duration = Duration::from_secs(110);
 const EXPIRE_LIMIT: u64 = 100;
-const JITTER_FRACTION: f64 = 0.2;
-const MAX_RETRY_EXPONENT: i32 = 7;
 
 fn retry_at(
     now: DateTime<Utc>,
     expires: DateTime<Utc>,
     attempts: i32,
     after: Option<Duration>,
+    emails: &EmailSettings,
 ) -> DateTime<Utc> {
-    let exponent =
-        u32::try_from(attempts.saturating_sub(1).clamp(0, MAX_RETRY_EXPONENT)).unwrap_or_default();
-    let backoff = (FIRST_BACKOFF * 2u32.pow(exponent)).min(MAX_BACKOFF);
-    let delay = after
-        .unwrap_or_default()
-        .max(backoff.mul_f64(1.0 + retry_jitter()));
+    let delay = after.unwrap_or_default().max(backoff(attempts, emails));
     let Ok(remaining) = expires.signed_duration_since(now).to_std() else {
         return expires;
     };
@@ -240,14 +243,28 @@ fn retry_at(
         .unwrap_or(expires)
 }
 
-fn retry_jitter() -> f64 {
+/// The wait doubles from `retry.first`; the cap follows the jitter, so no wait passes `retry.longest`.
+fn backoff(attempts: i32, emails: &EmailSettings) -> Duration {
+    let exponent = u32::try_from(attempts.saturating_sub(1)).unwrap_or_default();
+    2_u32
+        .checked_pow(exponent)
+        .and_then(|factor| emails.retry_first.checked_mul(factor))
+        .map_or(emails.retry_longest, |wait| {
+            let jitter = f64::from(emails.retry_jitter) / 100.0;
+            wait.mul_f64(1.0 + retry_jitter(jitter))
+                .min(emails.retry_longest)
+        })
+}
+
+/// A random fraction from `-jitter` to `jitter`.
+fn retry_jitter(jitter: f64) -> f64 {
     let mut bytes = [0; 4];
     if fill(&mut bytes).is_err() {
         tracing::error!("notification retry jitter is unavailable");
         return 0.0;
     }
     let fraction = f64::from(u32::from_ne_bytes(bytes)) / f64::from(u32::MAX);
-    fraction * (2.0 * JITTER_FRACTION) - JITTER_FRACTION
+    fraction * (2.0 * jitter) - jitter
 }
 
 fn storable(message: &str) -> bool {

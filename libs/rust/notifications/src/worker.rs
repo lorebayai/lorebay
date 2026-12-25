@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, ready};
 use lorebay_database::Database;
 use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode};
 use lorebay_types::{Clock, Surface};
@@ -16,7 +16,9 @@ use url::Url;
 
 use crate::entity::notification_delivery::Model;
 use crate::metrics::DeliveryMetrics;
-use crate::{DigestSections, Notifier, RecipientDirectory, TypeRegistry, UnsubscribeKeys};
+use crate::{
+    DigestSections, EmailSettings, Notifier, RecipientDirectory, TypeRegistry, UnsubscribeKeys,
+};
 
 use self::claim::{Reason, Resolution, claim, record};
 use self::read::BatchReads;
@@ -26,10 +28,8 @@ mod compose;
 mod read;
 
 pub const CLAIM_EVERY: Duration = Duration::from_secs(1);
-pub const CLAIM_EXPIRY: Duration = Duration::from_secs(120);
-pub const FIRST_BACKOFF: Duration = Duration::from_secs(30);
-pub const IN_FLIGHT: usize = 16;
-pub const MAX_BACKOFF: Duration = Duration::from_secs(3_600);
+// A wave refills this share of `send_at_once` at a time, so one claim serves several sends.
+const REFILL_SHARE: usize = 4;
 
 /// Current ports and settings used for each attempt to send an email.
 #[derive(Clone, TypedBuilder)]
@@ -45,6 +45,8 @@ pub struct DeliverySettings {
     #[builder(default = None)]
     pub unsubscribe_keys: Option<UnsubscribeKeys>,
     pub clock: Arc<dyn Clock>,
+    #[builder(default = EmailSettings::default())]
+    pub emails: EmailSettings,
 }
 
 /// Sends due intents in each work process, using independent row claims.
@@ -73,14 +75,22 @@ impl DeliveryWorker {
         let metrics = DeliveryMetrics::new();
         let mut in_flight = JoinSet::new();
         let mut next = Instant::now();
+        let mut more = false;
+        let places = self.settings.emails.send_at_once;
+        let refill = (places / REFILL_SHARE).max(1);
         loop {
+            let free = places.saturating_sub(in_flight.len());
             tokio::select! {
                 biased;
                 () = context.stopped() => break,
-                result = in_flight.join_next(), if !in_flight.is_empty() => log_completion(result),
+                // Ahead of finished sends, so a wave can't hold back the metrics and expiry.
                 () = sleep_until(next) => {
                     next = Instant::now() + CLAIM_EVERY;
-                    self.tick(context, &mut in_flight, &metrics).await;
+                    self.tick(context, &mut in_flight, &metrics, &mut more).await;
+                }
+                result = in_flight.join_next(), if !in_flight.is_empty() => log_completion(result),
+                () = ready(()), if more && free >= refill => {
+                    self.claim_free(context, &mut in_flight, &metrics, &mut more).await;
                 }
             }
         }
@@ -94,18 +104,39 @@ impl DeliveryWorker {
         context: &JobContext,
         in_flight: &mut JoinSet<()>,
         metrics: &DeliveryMetrics,
+        more: &mut bool,
     ) {
-        let database = context.database();
         let now = self.now();
-        context.step(metrics.ages(database, now)).await;
-        let free = IN_FLIGHT.saturating_sub(in_flight.len());
-        if free == 0 || context.is_stopping() {
+        context.step(metrics.ages(context.database(), now)).await;
+        self.claim_free(context, in_flight, metrics, more).await;
+    }
+
+    /// Fails expired emails and sends due ones in the free places; with none free it only expires.
+    async fn claim_free(
+        &self,
+        context: &JobContext,
+        in_flight: &mut JoinSet<()>,
+        metrics: &DeliveryMetrics,
+        more: &mut bool,
+    ) {
+        if context.is_stopping() {
             return;
         }
-        let Ok(claimed) = context.step(claim(database, self.now(), free as u64)).await else {
+        let database = context.database();
+        let emails = &self.settings.emails;
+        let free = emails.send_at_once.saturating_sub(in_flight.len()) as u64;
+        let Ok(claimed) = context
+            .step(claim(database, self.now(), free, emails))
+            .await
+        else {
             error!("could not claim notification deliveries");
+            *more = false;
             return;
         };
+        // A claim with no free place says nothing about what is due.
+        if free > 0 {
+            *more = claimed.full;
+        }
         metrics.count(claimed.expired, "failed", Reason::Expired);
         metrics.count(claimed.deleted, "skipped", Reason::NoAccess);
         if claimed.deliveries.is_empty() {
@@ -137,7 +168,8 @@ impl DeliveryWorker {
         let resolution = self.send(database, row, reads).await;
         let now = self.now();
         let resolution = resolution.at_record(row, now);
-        let outcome = match record(database, row, &resolution, now).await {
+        let timing = (now, &self.settings.emails);
+        let outcome = match record(database, row, &resolution, timing).await {
             Ok(true) => resolution.outcome(),
             Ok(false) => Resolution::Discarded.outcome(),
             Err(_) => {

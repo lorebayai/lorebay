@@ -6,12 +6,16 @@ use lorebay_types::Surface;
 use serde_json::json;
 use url::Url;
 
+use super::moments::TENANT_ID;
 use super::{
     Action, AddressRead, EmailPace, EmailRule, Fields, Link, NotificationClass, NotificationType,
     RenderContext, RenderedText, TypeHandler,
 };
+use crate::zone::zoned_time;
 
 pub const CONFIRM_LINK_TYPE_KEY: &str = "setup_links.confirm_link";
+
+const EXPIRES_AT: &str = "expires_at";
 
 /// The notice sent to the address named by a setup link.
 pub struct ConfirmLinkNotice;
@@ -47,19 +51,20 @@ pub fn confirm_link_type(address: Arc<dyn AddressRead>) -> NotificationType {
 
 impl TypeHandler for ConfirmLinkNotice {
     fn fields(&self, event: &Event) -> Option<Fields> {
-        Some(Fields(BTreeMap::from([(
-            "tenant_id".into(),
-            json!(event.tenant_id?),
-        )])))
+        Some(Fields(BTreeMap::from([
+            (EXPIRES_AT.into(), event.metadata.get(EXPIRES_AT)?.clone()),
+            (TENANT_ID.into(), json!(event.tenant_id?)),
+        ])))
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let org = context.name(fields.uuid("tenant_id"))?;
+        let org = context.name(fields.uuid(TENANT_ID))?;
+        let until = zoned_time(fields.text(EXPIRES_AT)?.parse().ok()?, &context.zone);
         Some(RenderedText::builder()
             .subject(format!("Confirm joining {org} on Lorebay"))
             .lines(vec![
                 format!("Someone signed in to Lorebay with another address asked to join {org} using this address."),
-                "This link works once within 24 hours for the account that asked for it.".into(),
+                format!("This link works once, until {until}, for the account that asked for it."),
             ])
             .build())
     }

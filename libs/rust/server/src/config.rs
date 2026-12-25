@@ -11,7 +11,7 @@ use lorebay_database::{Backend, DatabaseOptions};
 use lorebay_jobs::{LeaseBackend, ProcessRole};
 use lorebay_live::{LiveBusBackend, Replay};
 use lorebay_messages::{Catalogs, Locale};
-use lorebay_notifications::DigestTimer;
+use lorebay_notifications::EmailSettings;
 use lorebay_types::{Bases, HashKey, Parts, Secret, parse_http_origin};
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer};
@@ -77,6 +77,8 @@ pub struct ServerConfig {
     pub live: lorebay_live::Config,
     pub notifications: lorebay_notifications::Config,
     pub notifier: lorebay_notifications::NotifierConfig,
+    /// How email is sent.
+    pub emails: lorebay_notifications::EmailsConfig,
     pub previews: lorebay_renderer::Config,
     pub org: OrgConfig,
     pub telemetry: lorebay_telemetry::Config,
@@ -165,12 +167,12 @@ impl ServerConfig {
         let database = DatabaseOptions::check(self.database_url.as_ref(), group);
         let mut identity = self.identity.check(&mut group.group("identity"));
         let replay = self.live.check(&mut group.group("live"));
+        let emails = self.emails.check(&mut group.group("emails"));
         let mut core = self.core.check(&mut group.group("core"));
         core.tasks = self.tasks.check(&mut group.group("tasks"));
         core.requests = self.requests.check(&mut group.group("requests"));
         self.http.check(&mut group.group("http"));
         let mut timers = group.group("timers");
-        let digest = DigestTimer::check(self.timers.digest.as_ref(), &mut timers);
         let agent_timers = self.timers.auth().check(&mut timers, &mut identity);
         self.telemetry.check(&mut group.group("telemetry"));
         self.check_org(&mut group.group("org"));
@@ -187,7 +189,7 @@ impl ServerConfig {
         Built {
             agent_timers,
             core,
-            digest,
+            emails,
             identity,
             replay,
             tab_renewed_every,
@@ -383,7 +385,7 @@ impl ServerConfig {
 pub(crate) struct Built {
     agent_timers: AgentSignInTimers,
     core: lorebay_core::Settings,
-    digest: DigestTimer,
+    emails: EmailSettings,
     identity: lorebay_auth::Settings,
     replay: Replay,
     tab_renewed_every: TabRenewedEvery,
@@ -393,7 +395,7 @@ impl Built {
     pub(crate) fn insert_into(self, parts: &mut Parts) {
         parts.insert(self.agent_timers);
         parts.insert(self.core);
-        parts.insert(self.digest);
+        parts.insert(self.emails);
         parts.insert(self.identity);
         parts.insert(self.replay);
         parts.insert(self.tab_renewed_every);

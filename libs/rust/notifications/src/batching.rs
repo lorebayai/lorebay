@@ -1,17 +1,20 @@
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use uuid::Uuid;
 
-use crate::delivery::{BATCHED_PURPOSE, EXPIRY, REQUEST_PURPOSE, event_key};
+use crate::EmailSettings;
+use crate::delivery::{BATCHED_PURPOSE, REQUEST_PURPOSE, event_key};
 use crate::entity::notification_batch_window::ActiveModel;
 use crate::repository::notification_batch_window::BatchWindowRows;
 use crate::repository::notification_delivery::{BatchFilter, DeliveryRows};
 
+// The hour `emails.single_emails_per_hour` counts over.
 const ONE_HOUR: TimeDelta = TimeDelta::hours(1);
+// Twice the window, so a late event still finds its count.
 const WINDOW_RETENTION: TimeDelta = TimeDelta::hours(2);
-const INDIVIDUAL_LIMIT: i32 = 5;
 
 pub(crate) struct BatchMoment<'a> {
     pub(crate) event: Uuid,
@@ -19,6 +22,7 @@ pub(crate) struct BatchMoment<'a> {
     pub(crate) agent: Uuid,
     pub(crate) occurred_at: DateTime<Utc>,
     pub(crate) recipients: &'a BTreeMap<Uuid, Uuid>,
+    pub(crate) emails: EmailSettings,
 }
 
 pub(crate) struct BatchIntent {
@@ -37,7 +41,7 @@ impl BatchMoment<'_> {
         transaction: &DatabaseTransaction,
         now: DateTime<Utc>,
     ) -> Result<BTreeMap<Uuid, BatchIntent>, DbErr> {
-        if self.recipients.is_empty() || self.occurred_at + EXPIRY <= now {
+        if self.recipients.is_empty() || self.occurred_at + self.emails.give_up_after() <= now {
             return Ok(BTreeMap::new());
         }
         let rows = DeliveryRows::new(transaction);
@@ -94,7 +98,8 @@ impl BatchMoment<'_> {
                 members.push(self.row(person, window.start, Some(self.event), None)?);
             } else if !window.has_summary {
                 // Expired aggregate counts have no readers. Intents preserve the window's disposition.
-                insert_intent(&mut intents, person, window.start, window.requests + 1);
+                let count = window.requests + 1;
+                insert_intent(&mut intents, person, window.start, count, &self.emails);
             }
         }
         let admitted = windows.admit_members(members).await?;
@@ -118,6 +123,7 @@ impl BatchMoment<'_> {
                 window.person_id,
                 window.hour_started_at.to_utc(),
                 count,
+                &self.emails,
             );
         }
         Ok(intents)
@@ -182,11 +188,13 @@ fn insert_intent(
     person: Uuid,
     start: DateTime<Utc>,
     count: i32,
+    emails: &EmailSettings,
 ) {
-    let kind = match count {
-        1..=INDIVIDUAL_LIMIT => BatchIntentKind::Request,
-        6 => BatchIntentKind::Summary,
-        _ => return,
+    let limit = emails.single_emails_per_hour;
+    let kind = match count.cmp(&(limit + 1)) {
+        Ordering::Less => BatchIntentKind::Request,
+        Ordering::Equal => BatchIntentKind::Summary,
+        Ordering::Greater => return,
     };
     intents.insert(person, BatchIntent { start, kind });
 }

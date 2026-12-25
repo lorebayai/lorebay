@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::{Router, extract::FromRef};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountInbound, AuthState, NewAccount, NewSetupLink, OrgRole, SetupLinkGiven,
@@ -229,6 +229,20 @@ fn code(url: &Url) -> String {
         .into_owned()
 }
 
+/// The first email states when its link, asked for between `asked_at` and now, stops working.
+async fn assert_states_expiry(stub: &MailStub, asked_at: DateTime<Utc>) -> Result<()> {
+    let mails = stub.wait_for_messages(1, MAIL_BUDGET).await?;
+    let text = mails[0].text.as_deref().context("missing email text")?;
+    let until = [asked_at, Utc::now()].map(|at| {
+        let expiry = at + TimeDelta::hours(24);
+        expiry
+            .format("until %-I:%M %p UTC on %B %-d, %Y")
+            .to_string()
+    });
+    assert!(until.iter().any(|until| text.contains(until)), "{text}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn create_confirm_link_lets_another_address_accept_once() -> Result<()> {
     let stub = MailStub::start().await?;
@@ -253,6 +267,7 @@ async fn create_confirm_link_lets_another_address_accept_once() -> Result<()> {
     )
     .await;
     let key = Uuid::now_v7().to_string();
+    let asked_at = Utc::now();
     for _ in 0..2 {
         done(
             server
@@ -263,6 +278,7 @@ async fn create_confirm_link_lets_another_address_accept_once() -> Result<()> {
         .await;
     }
     let confirm = code(&mail_url(&stub, 1, INVITED).await?);
+    assert_states_expiry(&stub, asked_at).await?;
     assert_eq!(
         server.events.0.load(Ordering::Relaxed),
         1,
