@@ -518,14 +518,8 @@ pub(super) async fn named_entry(
     let removal_provenance = provenances.next();
     let removed = entry
         .deleted_at
-        .is_some()
-        .then(|| {
-            removal_provenance
-                .as_ref()
-                .or(provenance.as_ref())
-                .and_then(removal_from_provenance)
-        })
-        .flatten();
+        .and(removal_provenance.as_ref().or(provenance.as_ref()))
+        .and_then(removal_from_provenance);
     Ok(KnowledgeEntry {
         space: Some(space),
         rule: version.rule,
