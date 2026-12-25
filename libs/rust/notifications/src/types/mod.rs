@@ -239,9 +239,6 @@ pub struct RenderContext {
     /// by ID; a proposal's notice also finds its entry's title and why it was declined.
     #[builder(default = BTreeMap::new())]
     pub names: BTreeMap<Uuid, String>,
-    /// Each namespace's current slug by tenant ID, for web addresses.
-    #[builder(default = BTreeMap::new())]
-    pub slugs: BTreeMap<Uuid, String>,
     /// Each space's `namespace/space` web path by space ID; only a digest reads them.
     #[builder(default = BTreeMap::new())]
     pub space_paths: BTreeMap<Uuid, String>,
@@ -401,11 +398,7 @@ impl RenderContext {
     }
 
     pub(crate) fn namespace_page(&self, tenant: Uuid, label: impl Into<Message>) -> Option<Link> {
-        let slug = self
-            .slugs
-            .get(&tenant)
-            .filter(|slug| !slug.trim().is_empty())?;
-        self.page_link(slug, label)
+        self.page_link(&tenant.to_string(), label)
     }
 
     /// A web link to a page under the space, such as `/tasks/T-4`, or to the space itself.

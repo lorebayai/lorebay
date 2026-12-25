@@ -452,9 +452,8 @@ async fn sixth_request_email_in_hour_becomes_batched_summary() -> Result<()> {
 async fn batched_summary_links_by_id_when_namespace_slug_is_blank() -> Result<()> {
     with_database(async |db| {
         let hours = Hours::new()?;
-        let mut directory = hours.directory()?;
+        let directory = hours.directory()?;
         seed_directory(db, Some(TENANT), &directory).await?;
-        directory.slugs.insert(TENANT, " ".into());
         let clock = Arc::new(TestClock::new(AT.parse()?));
         queue_mail(db, core_types(), &directory, &clock, &hours.harbor[..6]).await?;
 
@@ -1039,7 +1038,6 @@ fn names() -> BTreeMap<Uuid, String> {
 fn directory(asks: &[(Event, CurrentNotification)]) -> Directory {
     let directory = Directory {
         accounts: HashMap::from([(LARK, LARK_ACCOUNT)]),
-        slugs: HashMap::from([(TENANT, "acme".into())]),
         addresses: HashMap::from([(LARK_ACCOUNT, "member@example.test".into())]),
         current: asks
             .iter()

@@ -871,7 +871,19 @@ async fn create_export_emails_download_link_to_person_who_started_it_on_web() ->
     assert_eq!(subject, Some("Your export of Cartography is ready"));
     let text = mails[0].text.as_deref().context("the mail has no text")?;
     let export = started["id"].as_str().context("the export has no ID")?;
-    let link = format!("http://localhost:8080/web/exports/{export}?namespace=team");
+    let alice = browser_session(internal, "alice").await;
+    let team_id = json_call(
+        internal,
+        ("GET", "/v1/namespaces/team"),
+        &alice,
+        Value::Null,
+        200,
+    )
+    .await["id"]
+        .as_str()
+        .context("missing team namespace ID")?
+        .to_owned();
+    let link = format!("http://localhost:8080/web/exports/{export}?namespace={team_id}");
     assert!(text.contains(&link), "{text}");
     assert!(text.contains("Lorebay keeps it until "), "{text}");
     serving.abort();

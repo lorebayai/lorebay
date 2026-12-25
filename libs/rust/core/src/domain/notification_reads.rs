@@ -262,7 +262,7 @@ pub async fn namespace_slugs_in(
         .collect())
 }
 
-/// Reads each space's `namespace/space` web path from the current slugs of both.
+/// Reads each space's `namespace/space` web path from the IDs of both.
 pub async fn space_paths_in(
     c: &impl ConnectionTrait,
     ids: &[Uuid],
@@ -277,14 +277,9 @@ pub async fn space_paths_in(
         (Uuid, Uuid, String),
         f
     );
-    let tenants: Vec<_> = spaces.iter().map(|&(_, tenant, _)| tenant).collect();
-    let namespaces = namespace_slugs_in(c, &tenants).await?;
     Ok(spaces
         .into_iter()
-        .filter_map(|(space, tenant, slug)| {
-            let namespace = namespaces.get(&tenant)?;
-            Some((space, format!("{namespace}/{slug}")))
-        })
+        .map(|(space, tenant, _)| (space, format!("{tenant}/{space}")))
         .collect())
 }
 

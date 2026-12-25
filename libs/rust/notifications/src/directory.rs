@@ -121,12 +121,6 @@ pub trait RecipientDirectory: Send + Sync {
     /// Display names by ID of people, agents, spaces, orgs and tokens.
     fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>>;
 
-    /// Each namespace's current slug, for its web address.
-    fn namespace_slugs<'a>(
-        &'a self,
-        tenant_ids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>>;
-
     /// Each space's `namespace/space` web path, for links to the space and its records.
     /// Asks only for spaces the authorized read just named to the reader.
     /// Spaces left out, and the default of no spaces, get no link.

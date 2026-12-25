@@ -747,14 +747,13 @@ async fn extra_policies_deliver_individual_and_batched_summary_emails() -> Resul
     with_database(async |db| {
         let start = AT.parse::<DateTime<Utc>>()?;
         let clock = Arc::new(TestClock::new(start));
-        let (notice, account, mut directory, events) = extra_policy_fixture(start)?;
+        let (notice, account, directory, events) = extra_policy_fixture(start)?;
         seed_directory(db, events[0].tenant_id, &directory).await?;
         queue_mail(db, vec![notice.clone()], &directory, &clock, &events).await?;
         let queued = list_deliveries(db.database.connection(), account).await?;
         assert_extra_policy_intents(&queued, &events[0]);
 
         let tenant = events[0].tenant_id.context("missing tenant")?;
-        directory.slugs.insert(tenant, "acme".into());
         let notifier = Arc::new(CapturingNotifier::default());
         let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
         let jobs = run_worker(db, TypeRegistry::new(vec![notice])?, settings).await?;

@@ -153,17 +153,20 @@ async fn digest_excludes_account_updates_from_every_namespace() -> Result<()> {
 }
 
 fn assert_space_links(email: &RenderedEmail, tenant: Uuid) {
-    let link = "href=\"https://lorebay.example.com/team/acme/";
+    let annual = Uuid::from_u128(24);
+    let closed = Uuid::from_u128(25);
+    let private = Uuid::from_u128(26);
+    let link = format!("href=\"https://lorebay.example.com/team/{tenant}/");
     assert!(
-        email.html.contains(&format!("{link}annual\"")),
+        email.html.contains(&format!("{link}{annual}\"")),
         "a space update links the space"
     );
     assert!(
-        !email.html.contains(&format!("{link}closed\"")),
+        !email.html.contains(&format!("{link}{closed}\"")),
         "a removal links no space"
     );
     assert!(
-        !email.html.contains(&format!("{link}private\"")),
+        !email.html.contains(&format!("{link}{private}\"")),
         "a space the reader can't see gets no link"
     );
     assert!(email.text.contains("You were removed from Closed books"));
@@ -238,7 +241,6 @@ fn additions_events(
         .digest_scopes
         .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
     directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
-    directory.slugs.insert(tenant, "acme".into());
     let mut later = 0;
     let additions = added.map(|(id, name, (actor, by))| {
         let (space, actor) = (Uuid::from_u128(id), Uuid::from_u128(actor));
@@ -288,7 +290,6 @@ async fn scoped_digest_inbox(
     directory
         .current_digest
         .insert((ACCOUNT, changed.id), current_org(tenant, "Acme"));
-    directory.slugs.insert(tenant, "acme".into());
     let moments = space_moments(&mut directory, &changed, tenant);
     let security = inbox_event(&account_event(1)?, at);
     let security_id = security.id;
@@ -320,17 +321,19 @@ async fn scoped_digest_inbox(
 fn space_moments(directory: &mut Directory, template: &Event, tenant: Uuid) -> Vec<Event> {
     let person = template.recipients[0];
     let spaces = [
-        (24, "member.added", Some("Annual plans"), "acme/annual"),
-        (25, "member.removed", Some("Closed books"), "acme/closed"),
-        (26, "member.added", None, "acme/private"),
+        (24, "member.added", Some("Annual plans")),
+        (25, "member.removed", Some("Closed books")),
+        (26, "member.added", None),
     ];
-    let moment = |(id, kind, name, path): (u128, &str, Option<&str>, &str)| {
+    let moment = |(id, kind, name): (u128, &str, Option<&str>)| {
         let space = Uuid::from_u128(id);
         let mut event = inbox_event(template, template.occurred_at);
         event.kind = kind.into();
         event.refs.space_id = Some(space);
         event.refs.record = Some(RecordRef::builder().id(person).kind("person").build());
-        directory.space_paths.insert(space, path.into());
+        directory
+            .space_paths
+            .insert(space, format!("{tenant}/{space}"));
         let mut names = BTreeMap::from([(tenant, "Acme".into())]);
         names.extend(name.map(|name| (space, name.into())));
         let facts = NotificationFacts {
@@ -361,7 +364,6 @@ async fn digest_inbox(db: &TestDatabase, clock: &Arc<TestClock>) -> Result<Direc
     let person = template.recipients[0];
     add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
     directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
-    directory.slugs.insert(tenant, "acme".into());
     directory
         .digest_scopes
         .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));

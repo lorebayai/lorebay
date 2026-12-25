@@ -5,7 +5,7 @@ use std::sync::{Arc, PoisonError};
 use anyhow::{Context, Result};
 use jiff::tz::TimeZone;
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Event, HandlerFailure, LogHandler, RecordRef, Refs, States,
+    Actor, ActorChannel, ActorKind, Event, LogHandler, RecordRef, Refs, States,
 };
 use lorebay_live::InProcessLiveBus;
 use lorebay_messages::Message;
@@ -26,7 +26,7 @@ use crate::helpers::{
     worker_settings,
 };
 use crate::inbox::{inbox_query, only_update, project};
-use crate::pipeline::{Directory, account_event, commit_part};
+use crate::pipeline::{Directory, commit_part};
 
 mod auth_notices;
 
@@ -451,7 +451,7 @@ async fn agent_admission_events_reach_audit_log_and_inbox() -> Result<()> {
 }
 
 #[test]
-fn agents_new_sign_in_omits_link_when_namespace_slug_is_unknown() -> Result<()> {
+fn agents_new_sign_in_links_by_id_without_slug() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let event = sign_in_event(true)?;
     let notice = registry
@@ -467,18 +467,11 @@ fn agents_new_sign_in_omits_link_when_namespace_slug_is_unknown() -> Result<()> 
         .context("no sign-in words")?;
     assert_eq!(
         link(&text),
-        None,
-        "a namespace without a known slug cannot be linked"
+        Some(format!(
+            "https://lorebay.example.com/team/agents/{HARBOR}?namespace={TENANT}"
+        )),
+        "a namespace link uses the tenant ID and needs no slug"
     );
-    assert!(
-        text.action.is_some(),
-        "the notice still tells the reader what to do"
-    );
-    let blank = HashMap::from([(TENANT, "  ".to_owned())]);
-    let text = registry
-        .render(&notice.key, &fields, &context(&directory_names(), blank)?)
-        .context("no sign-in words")?;
-    assert_eq!(link(&text), None, "a blank slug cannot be linked");
     Ok(())
 }
 
@@ -1383,7 +1376,6 @@ fn directory_names() -> BTreeMap<Uuid, String> {
 fn directory() -> Directory {
     let directory = Directory {
         accounts: HashMap::from([(LARK, LARK_ACCOUNT), (PAT, PAT_ACCOUNT)]),
-        slugs: HashMap::from([(TENANT, "acme".into())]),
         ..Directory::default()
     };
     *directory
@@ -1449,24 +1441,20 @@ async fn render(
         let kept = directory.moment_facts(&reader, &[row.event_id]).await?;
         names = with_moment_facts(&row.type_key, names, kept.get(&row.event_id));
     }
-    let slugs = directory
-        .namespace_slugs(&row.tenant_id.into_iter().collect::<Vec<_>>())
-        .await?;
     TypeRegistry::new(core_types())?
         .render(
             &row.type_key,
             &row.fields,
-            &context(&names, slugs.into_iter().collect())?,
+            &context(&names, HashMap::new())?,
         )
         .context("no renderer for the stored update")
 }
 
-fn context(names: &BTreeMap<Uuid, String>, slugs: HashMap<Uuid, String>) -> Result<RenderContext> {
+fn context(names: &BTreeMap<Uuid, String>, _slugs: HashMap<Uuid, String>) -> Result<RenderContext> {
     let mut context = render_context()?;
     context.released = released(&["agent_view"]);
     context.web_base = Some(Url::parse(PREFIXED_BASE)?);
     context.names.clone_from(names);
-    context.slugs = slugs.into_iter().collect();
     Ok(context)
 }
 
@@ -1648,65 +1636,6 @@ async fn agents_new_sign_in_emails_agent_link() -> Result<()> {
                 "the email links the agent's page in the namespace it signed in to"
             );
         }
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn agents_new_sign_in_email_retries_when_slug_read_fails() -> Result<()> {
-    with_database(async |db| {
-        let (clock, mut directory, event) = mailed_sign_in()?;
-        seed_directory(db, Some(TENANT), &directory).await?;
-        directory.slugs_failure = Some(HandlerFailure {
-            code: "slugs_unavailable",
-            step: None,
-        });
-        let mut password = account_event(2)?;
-        password.occurred_at = event.occurred_at;
-        directory
-            .addresses
-            .insert(PAT_ACCOUNT, "other@example.test".into());
-        directory
-            .zones
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(PAT_ACCOUNT, "Europe/Berlin".into());
-        directory.current.insert(
-            (PAT_ACCOUNT, password.id),
-            CurrentNotification::Ready(NotificationFacts::default()),
-        );
-        queue_mail(
-            db,
-            core_types(),
-            &directory,
-            &clock,
-            &[event.clone(), password],
-        )
-        .await?;
-        let notifier = Arc::new(CapturingNotifier::default());
-        let settings = worker_settings(directory, clock, notifier.clone(), None)?;
-        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
-        let account_mail =
-            delivery_when(db, PAT_ACCOUNT, |row| row.state == DeliveryState::Sent).await;
-        let retry = delivery_when(db, LARK_ACCOUNT, |row| {
-            row.reason.as_deref() == Some("core_unavailable")
-        })
-        .await;
-        jobs.stop().await;
-        account_mail?;
-        assert_eq!(
-            retry?.state,
-            DeliveryState::Pending,
-            "an unreadable slug leaves the email to retry rather than sending it without its link"
-        );
-        let emails = notifier.emails();
-        assert_eq!(
-            emails.len(),
-            1,
-            "a namespace's notice waits until its slug read succeeds while an account-wide email goes out"
-        );
-        assert_eq!(emails[0].to, "other@example.test");
         Ok(())
     })
     .await
