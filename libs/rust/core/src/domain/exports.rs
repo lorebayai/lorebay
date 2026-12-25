@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::anyhow;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_http::{ApiTime, KeyedWrite, RouteCall};
-use lorebay_messages::{Message, TimeStyle, Value, message};
+use lorebay_messages::{Catalogs, Message, TimeStyle, Value, message};
 use lorebay_storage::{Scope, ScopeChain, ScopeKind, StorageError, sealed_len};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
@@ -572,7 +572,7 @@ async fn own_export(
 /// The exports among `ids` that the person could save now, each with the name of what it holds.
 pub async fn savable_exports_in(
     tx: &DatabaseTransaction,
-    policy: &dyn CallerPolicy,
+    (policy, catalogs): (&dyn CallerPolicy, &Catalogs),
     caller: &Caller,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, String>, ExportError> {
@@ -592,7 +592,7 @@ pub async fn savable_exports_in(
     {
         return Ok(savable);
     }
-    let handle = OperationHandle::Read(tx);
+    let handle = OperationHandle::Read(tx, catalogs);
     let repository = ExportRepository::builder().connection(tx).build();
     let now = database_now(tx).await?;
     // Each export has its own scope to check, and the mails sent together hold few.

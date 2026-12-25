@@ -64,6 +64,7 @@ import {
   type HintKind,
   type RouteId,
 } from "../../routes";
+import type { DeletedNotice } from "../../server/deleted-notice";
 import type { FrameData } from "../../server/frame";
 import {
   isDroppedConnection,
@@ -89,7 +90,11 @@ import {
   ServerAway,
 } from "../../shell/offline-retry";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
-import { OfflineNotice, SignOutFailedNotice } from "../../shell/state-view";
+import {
+  DeletedBanner,
+  OfflineNotice,
+  SignOutFailedNotice,
+} from "../../shell/state-view";
 import { SignOutForm } from "../../shell/sign-out-form";
 import {
   announceSignOut,
@@ -236,6 +241,8 @@ export default function FrameRoute({
   webBase,
   signOut,
   saveShortcuts,
+  deleted,
+  clearDeleted,
   children,
   panel,
 }: {
@@ -252,6 +259,8 @@ export default function FrameRoute({
   webBase: string;
   signOut: () => Promise<never>;
   saveShortcuts: (on: boolean) => Promise<ActionResult>;
+  deleted?: DeletedNotice;
+  clearDeleted?: (id: string) => Promise<void>;
   children: ReactNode;
   panel?: ReactNode;
 }) {
@@ -693,7 +702,7 @@ export default function FrameRoute({
       )
         return;
       if (status === 404) leaveLostNamespace();
-      else window.location.replace(window.location.href);
+      else window.location.reload();
     };
     void askServer(countsAddress(base, namespace, reader), signal).then(
       (response) => {
@@ -1103,8 +1112,26 @@ export default function FrameRoute({
     };
   }, []);
   const scope = settingsRouteScope(entry);
+  const [deletedBanner, setDeletedBanner] = useState(
+    deleted ? { ...deleted, path } : undefined,
+  );
+  const [seenDeletedId, setSeenDeletedId] = useState(deleted?.id);
+  if (deleted && deleted.id !== seenDeletedId) {
+    setSeenDeletedId(deleted.id);
+    setDeletedBanner({ ...deleted, path });
+  } else if (deletedBanner && deletedBanner.path !== path) {
+    setDeletedBanner(undefined);
+  }
+  const clearedDeletedId = useRef<string>(undefined);
+  useEffect(() => {
+    if (!deleted || !clearDeleted || clearedDeletedId.current === deleted.id)
+      return;
+    clearedDeletedId.current = deleted.id;
+    void clearDeleted(deleted.id).catch(() => undefined);
+  }, [deleted, clearDeleted]);
   const pageBanner = (
     <>
+      {deletedBanner && <DeletedBanner name={deletedBanner.name} />}
       {signOutFailed && (
         <SignOutFailedNotice
           onRetry={runSignOut}

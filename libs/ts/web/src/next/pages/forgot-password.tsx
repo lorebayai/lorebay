@@ -36,11 +36,11 @@ const Page = withAuthPageRetry(async function ForgotPasswordPage() {
     <ForgotPasswordClient
       action={forgotPasswordAction.bind(null, next)}
       entry={{ returnTo: next }}
-      signInHref={releasedEntryAddress(
-        "sign_in",
-        releasedSurfaces(discovery),
-        next,
-      )}
+      signInHref={
+        access.viewer
+          ? undefined
+          : releasedEntryAddress("sign_in", releasedSurfaces(discovery), next)
+      }
       botCheck={botCheck}
       delivery={botCheck ? await challengeDelivery() : undefined}
     />

@@ -1,10 +1,14 @@
 "use server";
 
+import { host } from "@host";
+import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 
 import {
+  archiveSpace,
   changeSpace,
   deleteSpace,
+  restoreSpace,
   rotateJoinCode,
   spaceAccessPatch,
   type ChangedSpace,
@@ -13,8 +17,10 @@ import {
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import type { WebMessageKey } from "../../../messages";
-import { requestAddress } from "../../server/address";
+import { routePath } from "../../routes";
+import { requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
+import { announceDeleted } from "../../server/deleted-notice";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { requireViewer } from "../../server/session";
 import { answerAction } from "./answer-action";
@@ -48,6 +54,31 @@ const rotateJoinCodeSchema = z.strictObject({
   space: liveSlug,
   idempotencyKey: z.uuidv7(),
 });
+
+const archiveSpaceSchema = z.strictObject({
+  namespace: liveSlug,
+  space: z.uuid(),
+  confirm: z.boolean(),
+  idempotencyKey: z.uuidv7(),
+});
+
+const restoreSpaceSchema = z.strictObject({
+  namespace: liveSlug,
+  space: z.uuid(),
+  idempotencyKey: z.uuidv7(),
+});
+
+const archivePreview = z.tuple([
+  z.object({
+    agents_disconnected: z.int().nonnegative(),
+    tasks_canceled: z.int().nonnegative(),
+    planned_tasks_returned: z.int().nonnegative(),
+    requests_withdrawn: z.int().nonnegative(),
+    goals_frozen: z.int().nonnegative(),
+  }),
+]);
+
+export type SpaceArchivePreview = z.infer<typeof archivePreview>[0];
 
 const deleteSpaceSchema = deleteSpace.input
   .strict()
@@ -133,21 +164,66 @@ export async function rotateJoinCodeAction(
   });
 }
 
-export async function deleteSpaceAction(
-  input: z.input<typeof deleteSpaceSchema>,
+export async function archiveSpaceAction(
+  input: z.input<typeof archiveSpaceSchema>,
 ): Promise<
   SpaceSettingsActionResult<
-    { kind: "preview"; counts: SpaceDeletionPreview } | { kind: "deleted" }
+    | { kind: "preview"; counts: SpaceArchivePreview }
+    | { kind: "archived"; space: ChangedSpace }
   >
 > {
-  const checked = deleteSpaceSchema.safeParse(input);
+  const checked = archiveSpaceSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...payload } = checked.data;
   return spaceSettingsAnswer(async () => {
     await ensureSettingsReleased();
     try {
+      const space = await call(archiveSpace, payload, { idempotencyKey });
+      return { kind: "archived", space };
+    } catch (error) {
+      if (
+        payload.confirm ||
+        !(error instanceof WebApiError) ||
+        error.kind !== "problem" ||
+        error.status !== 422 ||
+        error.code !== "validation.failed"
+      ) {
+        throw error;
+      }
+      const preview = archivePreview.safeParse(error.preview);
+      if (!preview.success) {
+        throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
+      }
+      return { kind: "preview", counts: preview.data[0] };
+    }
+  });
+}
+
+export async function restoreSpaceAction(
+  input: z.input<typeof restoreSpaceSchema>,
+): Promise<SpaceSettingsActionResult<ChangedSpace>> {
+  const checked = restoreSpaceSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...payload } = checked.data;
+  return spaceSettingsAnswer(async () => {
+    await ensureSettingsReleased();
+    return call(restoreSpace, payload, { idempotencyKey });
+  });
+}
+
+export async function deleteSpaceAction(
+  input: z.input<typeof deleteSpaceSchema>,
+): Promise<
+  SpaceSettingsActionResult<{ kind: "preview"; counts: SpaceDeletionPreview }>
+> {
+  const checked = deleteSpaceSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...payload } = checked.data;
+  const result = await spaceSettingsAnswer(async () => {
+    await ensureSettingsReleased();
+    try {
       await call(deleteSpace, payload, { idempotencyKey });
-      return { kind: "deleted" };
+      return { kind: "deleted" as const };
     } catch (error) {
       if (
         payload.confirm ||
@@ -162,7 +238,23 @@ export async function deleteSpaceAction(
       if (!preview.success) {
         throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
       }
-      return { kind: "preview", counts: preview.data[0] };
+      return { kind: "preview" as const, counts: preview.data[0] };
     }
   });
+  if (result.ok && result.value.kind === "deleted") {
+    if (payload.name !== undefined) {
+      await announceDeleted(payload.name);
+    }
+    redirect(
+      webAddress(
+        host.bases,
+        routePath("namespace", { namespace: payload.namespace }),
+      ).href,
+      RedirectType.replace,
+    );
+  }
+  return result as SpaceSettingsActionResult<{
+    kind: "preview";
+    counts: SpaceDeletionPreview;
+  }>;
 }

@@ -4,7 +4,7 @@ import type { BarSeriesPoint } from "../../../patterns/bar-series";
 import { Icon } from "../../../icon";
 import { IconButton } from "../../../primitives/icon-button";
 import { Tile, type TileProps } from "../../../primitives/tile";
-import { HarnessLogo } from "../../agents/harness-logo";
+import { HarnessLogo, harnessNamedBy } from "../../agents/harness-logo";
 import home from "../widget-content/records.module.css";
 import styles from "./agent-row.module.css";
 
@@ -234,7 +234,11 @@ export function AgentRow(props: AgentRowProps) {
         type="button"
         id={openerId}
         {...attributes}
-        aria-description={vendor}
+        aria-description={
+          vendor && !harnessNamedBy(agent.name, agent.harness ?? vendor)
+            ? vendor
+            : undefined
+        }
         aria-expanded={requestOpen ?? selected ?? false}
         onClick={onOpen}
       >

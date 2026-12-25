@@ -18,7 +18,10 @@ pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
 pub use confirm::{ConfirmGoalOutcome, GoalConfirm, GoalNotYetAnswer, confirm_goal, not_yet_goal};
 pub(super) use confirmation::AchievementValues;
-pub(crate) use departure::{goal_successor, pass_ineligible_goals, preview_passing_goals};
+pub(crate) use departure::{
+    goal_successor, pass_ineligible_goals, pass_ineligible_goals_with_targets,
+    preview_passing_goals, preview_passing_goals_with_targets,
+};
 pub use findings::{add_finding, goal_check_id, read_finding};
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};

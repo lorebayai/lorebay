@@ -449,6 +449,7 @@ impl From<SpaceError> for ApiProblem {
                         "requests_withdrawn".into(),
                         preview.requests_withdrawn.into(),
                     ),
+                    ("goals_frozen".into(), preview.goals_frozen.into()),
                 ]);
                 problem.preview = Some(vec![PreviewItem::Record(record)]);
                 problem.into()
@@ -490,6 +491,10 @@ impl From<SpaceMemberError> for ApiProblem {
         match error {
             SpaceMemberError::Access(error) => error.into(),
             SpaceMemberError::Caller(error) => error.into(),
+            SpaceMemberError::ConfirmLeavePreview(preview) => confirm_member_change(
+                "Confirm leaving this space.",
+                render_member_leave_preview(*preview),
+            ),
             SpaceMemberError::ConfirmPreview(preview) => confirm_member_change(
                 "Confirm this member removal.",
                 render_member_removal_preview(*preview),
@@ -837,6 +842,16 @@ fn confirm_member_change(detail: &'static str, preview: Vec<PreviewItem>) -> Api
     ]);
     problem.preview = Some(preview);
     problem.into()
+}
+
+fn render_member_leave_preview(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {
+    let mut items: Vec<_> = preview
+        .leave_lines()
+        .into_iter()
+        .map(|line| PreviewItem::Line(line.into()))
+        .collect();
+    items.extend(render_member_effects(preview));
+    items
 }
 
 fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {
