@@ -838,17 +838,18 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         filter: &TaskListFilter<'_>,
         done_after: i64,
     ) -> Result<Vec<(String, i64)>, DbErr> {
+        let mut old_done = Condition::all()
+            .add(Column::State.eq(TaskGroup::Done.state().as_str()))
+            .add(Column::StateChangedAt.lt(stored_time(done_after)?))
+            .add(Expr::expr(unreviewed_result().and(open_result_request())).not())
+            .add(Expr::expr(returned_result()).not());
+        if let Some(number) = filter.keyword.and_then(task_key_number) {
+            old_done = old_done.add(Column::Number.ne(number));
+        }
         self.query()
             .filter(Column::SpaceId.eq(space_id))
             .filter(filter.condition(self.connection.get_database_backend()))
-            .filter(
-                Condition::all()
-                    .add(Column::State.eq(TaskGroup::Done.state().as_str()))
-                    .add(Column::StateChangedAt.lt(stored_time(done_after)?))
-                    .add(Expr::expr(unreviewed_result().and(open_result_request())).not())
-                    .add(Expr::expr(returned_result()).not())
-                    .not(),
-            )
+            .filter(old_done.not())
             .select_only()
             .column_as(group_expression(), "task_group")
             .column_as(Expr::col(Asterisk).count(), "total")
@@ -896,7 +897,12 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             TaskGroup::Working => newest_first(query, Column::LastActivityAt, after)?,
             _ => {
                 let query = if group.group == TaskGroup::Done {
-                    query.filter(Column::StateChangedAt.gte(stored_time(group.done_after)?))
+                    let recent = Column::StateChangedAt.gte(stored_time(group.done_after)?);
+                    let condition = match exact_key {
+                        Some(number) => Condition::any().add(recent).add(Column::Number.eq(number)),
+                        None => Condition::all().add(recent),
+                    };
+                    query.filter(condition)
                 } else {
                     query
                 };

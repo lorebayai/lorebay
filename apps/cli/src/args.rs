@@ -1852,7 +1852,7 @@ pub(crate) struct TaskFilters {
     pub own: bool,
     #[arg(long, help = "Show only claimable planned tasks")]
     pub claimable: bool,
-    #[arg(long, help = "Search tasks by keyword in title or result")]
+    #[arg(long, help = "Search tasks by key, or by keyword in title or result")]
     pub keyword: Option<String>,
 }
 

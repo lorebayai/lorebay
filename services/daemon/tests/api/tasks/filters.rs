@@ -1,4 +1,8 @@
+use chrono::{TimeDelta, Utc};
+use lorebay_core::decode_task_id;
 use reqwest::{Method, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, Query};
 use serde_json::{Value, json};
 
 use crate::helpers::named_agent_id;
@@ -76,11 +80,43 @@ async fn list_tasks_matches_keyword_by_task_key_case_insensitively() {
     )
     .await;
     assert_eq!(finish.status(), StatusCode::OK);
+    // Backdate past the 7-day Done window so key search proves it bypasses that window.
+    let db = server.open_database().await;
+    let id = decode_task_id(finished["task_id"].as_str().unwrap()).unwrap();
+    let old = (Utc::now() - TimeDelta::days(8)).fixed_offset();
+    {
+        use sea_orm::sea_query::ExprTrait;
+        db.execute(
+            &Query::update()
+                .table(Alias::new("space_task"))
+                .value(Alias::new("state_changed_at"), old)
+                .and_where(Expr::col(Alias::new("random_id")).eq(id))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    }
+    db.close().await.unwrap();
 
     assert_keys(&server, &person, &[("keyword", "T-1")], &[1, 2]).await;
     assert_keys(&server, &person, &[("keyword", "t-1")], &[1, 2]).await;
     assert_keys(&server, &person, &[("keyword", "t-3")], &[3]).await;
     assert_keys(&server, &person, &[("keyword", "t-99")], &[]).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_tasks_pages_past_exact_key_match() {
+    let (server, person, agent) = setup().await;
+    create(&server, &agent, SPACE, "First task").await;
+    let second = create(&server, &agent, SPACE, "Second task").await;
+    change(
+        &server,
+        &agent,
+        &second,
+        json!({"result":{"headline":"Follow up on T-10"}}),
+    )
+    .await;
 
     let first_page = list_page(
         &server,
