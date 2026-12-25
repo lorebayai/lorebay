@@ -1013,7 +1013,11 @@ function ScopedTaskLive(
     }
   }
 
-  function open(selection: TaskLiveSelection, fromLiveTour = false) {
+  function open(
+    selection: TaskLiveSelection,
+    fromLiveTour = false,
+    originEl?: HTMLElement,
+  ) {
     if (!canOpen(selection, fromLiveTour)) return;
     const review =
       selection.kind === "request" &&
@@ -1029,8 +1033,9 @@ function ScopedTaskLive(
       if (covered) close();
       if (phone) return;
     }
-    if (!address.selection && document.activeElement instanceof HTMLElement)
-      origin.current = document.activeElement;
+    const active = originEl ?? document.activeElement;
+    if (!address.selection && active instanceof HTMLElement)
+      origin.current = active;
     setLiveTourSelection(
       fromLiveTour && heldTourChapter
         ? {
@@ -1107,15 +1112,19 @@ function ScopedTaskLive(
   }
   function openChapter(chapterId?: string, closeSelection = false) {
     changeChapter(chapterId, closeSelection);
-    if (chapterId)
-      requestAnimationFrame(() => {
-        const selector = outlined
+    requestAnimationFrame(() => {
+      const selector = chapterId
+        ? outlined
           ? `[data-outline-chapter="${CSS.escape(chapterId)}"] summary`
-          : "[data-open-chapter] h2";
+          : "[data-open-chapter] h2"
+        : outlined
+          ? "[data-live-outline] [data-story-now] button"
+          : undefined;
+      if (selector)
         page.current
           ?.querySelector<HTMLElement>(selector)
           ?.focus({ preventScroll: true });
-      });
+    });
   }
   function changeMode(outline: boolean) {
     setEarlier(false);
@@ -1170,6 +1179,9 @@ function ScopedTaskLive(
       />
     );
 
+  const openRecord = (selection: TaskLiveSelection, originEl?: HTMLElement) => {
+    open(selection, false, originEl);
+  };
   const summary = <SoFar scene={content} questions={questions} open={open} />;
   const dock = phone ? props.requestCard?.dock : undefined;
   const rail = dock ? null : (
@@ -1178,7 +1190,7 @@ function ScopedTaskLive(
       scene={railScene}
       actor={actor}
       outlined={outlined}
-      open={open}
+      open={openRecord}
     />
   );
   const notice = paused
@@ -1411,17 +1423,23 @@ function ScopedTaskLive(
                 chapters={chapters}
                 byId={byId}
                 actor={actor}
-                open={open}
+                open={openRecord}
                 phone={phone}
                 active={address.chapterId}
                 atEarlier={earlier}
                 order={props.outlineOrder ?? outlineOrder}
                 more={props.chapterPage}
+                spaceId={props.spaceId}
+                webBase={props.webBase}
+                navigation={props.navigation}
+                onNavigate={props.onNavigate}
+                onCopyLink={props.onCopyLink}
                 onOrderChange={(order) => {
                   setOutlineOrder(order);
                   props.onOutlineOrderChange?.(order);
                 }}
                 onChapter={changeChapter}
+                onOpenChapter={openChapter}
               />
             </div>
           )}
@@ -1457,7 +1475,7 @@ function ScopedTaskLive(
                         chapter={record}
                         incoming={incoming}
                         actor={actor}
-                        open={open}
+                        open={openRecord}
                         suggest
                         onDetail={() => {
                           openChapter(record.id);
@@ -1470,7 +1488,7 @@ function ScopedTaskLive(
                   <TaskShelf
                     scene={content}
                     actor={actor(scene.agent)}
-                    open={open}
+                    open={openRecord}
                   />
                 }
                 detail={(chapter, compact) => {
@@ -1482,7 +1500,7 @@ function ScopedTaskLive(
                         chapter={record}
                         compact={compact}
                         actor={actor}
-                        open={open}
+                        open={openRecord}
                         onChapter={openChapter}
                       />
                     )

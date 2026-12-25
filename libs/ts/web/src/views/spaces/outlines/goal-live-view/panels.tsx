@@ -21,12 +21,8 @@ import { checkOf, count, findThing } from "./records";
 import { PersonLine, RequestPanel } from "./request-panel";
 import { TaskLinks } from "./task-panel";
 import { WaitingRequestRow, Work } from "./work-panel";
-import {
-  useMedia,
-  type LiveView,
-  type Open,
-  type PanelSelection,
-} from "./view-model";
+import { useMedia, type LiveView, type Open } from "./view-model";
+import type { OpenGoalPanel, OpenGoalSuggest } from "./goal-outline-menus";
 import css from "./panel-content.module.css";
 
 function StandingSheetBody({
@@ -58,13 +54,15 @@ export function Opened({
   target,
   close,
   open,
+  onSuggest,
   returnFocus,
   lifecycle,
 }: {
   view: LiveView;
   target: Open;
   close: () => void;
-  open: PanelSelection;
+  open: OpenGoalPanel;
+  onSuggest?: OpenGoalSuggest;
   returnFocus: () => HTMLElement | null;
   lifecycle?: OverlayLifecycle;
 }) {
@@ -147,7 +145,11 @@ export function Opened({
       backToLive,
     );
   if (target.kind === "work")
-    return frame("Work", scene.goal, <Work view={view} open={open} />);
+    return frame(
+      "Work",
+      scene.goal,
+      <Work view={view} open={open} onSuggest={onSuggest} />,
+    );
   if (target.kind === "checks")
     return frame(
       "Finish",
@@ -227,6 +229,7 @@ export function Opened({
           view={view}
           open={open}
           periodPanel
+          onSuggest={onSuggest}
         />,
         backToLive,
       );
@@ -234,7 +237,12 @@ export function Opened({
     return frame(
       chapter.name,
       <PersonLine name={who}>{` · ${chapter.dates}`}</PersonLine>,
-      <ChapterRecords chapter={chapter} view={view} open={open} />,
+      <ChapterRecords
+        chapter={chapter}
+        view={view}
+        open={open}
+        onSuggest={onSuggest}
+      />,
     );
   }
 

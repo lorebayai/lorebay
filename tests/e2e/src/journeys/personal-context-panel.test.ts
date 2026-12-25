@@ -280,7 +280,7 @@ test("web/spaces/knowledge: Check Personal context as a Viewer and a Contributor
     await viewerContext.open();
     await viewerContext.expectText(viewerText);
     await viewerContext.expectText(
-      `Viewer in ${spaceName} · set by ${spaceName}. You can only read Personal context.`,
+      `Viewer in \u2068${spaceName}\u2069 · set by \u2068${spaceName}\u2069. You can only read Personal context.`,
     );
     await expectNoButtons(viewerContext, [
       "Edit",
