@@ -256,7 +256,7 @@ pub(super) fn check_link_counts(
                 code: "too_long",
                 detail: message!(
                     messages,
-                    "task-validation-too-many-links",
+                    "core-validation-failed-too-many-links",
                     max = Value::Count(TASK_LINKS_MAX as i64),
                     kind = Value::Text(kind.to_owned())
                 ),
@@ -282,7 +282,7 @@ pub(super) fn clean_brief(
             code: "too_long",
             detail: message!(
                 messages,
-                "task-validation-brief-too-long",
+                "core-validation-failed-brief-too-long",
                 actual = Value::Number(i64::try_from(actual).unwrap_or(i64::MAX)),
                 limit = Value::Number(i64::try_from(BRIEF_MAX_CHARACTERS).unwrap_or(i64::MAX))
             ),
@@ -635,7 +635,7 @@ async fn checked_blockers(
         return Err(TaskError::Validation {
             field: "blocked_by",
             code: "invalid",
-            detail: message!(messages, "task-validation-other-task"),
+            detail: message!(messages, "core-validation-failed-other-task"),
         });
     }
     Ok(rows)
@@ -645,7 +645,7 @@ fn knowledge_refusal() -> TaskError {
     TaskError::Validation {
         field: "knowledge",
         code: "invalid",
-        detail: message!(messages, "task-validation-knowledge-entry"),
+        detail: message!(messages, "core-validation-failed-knowledge-entry"),
     }
 }
 

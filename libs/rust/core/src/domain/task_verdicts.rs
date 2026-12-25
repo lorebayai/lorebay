@@ -86,7 +86,7 @@ impl TryFrom<&str> for TaskReturnTag {
             _ => Err(TaskError::Validation {
                 field: "tag",
                 code: "invalid",
-                detail: message!(messages, "task-validation-return-tag"),
+                detail: message!(messages, "core-validation-failed-return-tag"),
             }),
         }
     }
@@ -121,7 +121,7 @@ impl TryFrom<&str> for TaskDeclineReason {
             _ => Err(TaskError::Validation {
                 field: "reason",
                 code: "invalid",
-                detail: message!(messages, "task-validation-decline-reason"),
+                detail: message!(messages, "core-validation-failed-decline-reason"),
             }),
         }
     }
@@ -390,14 +390,14 @@ fn validate_verdict_request(caller: &Caller, request: &VerdictRequest) -> Result
         return Err(TaskError::Validation {
             field: "version",
             code: "invalid",
-            detail: message!(messages, "task-validation-positive-version"),
+            detail: message!(messages, "core-validation-failed-positive-version"),
         });
     }
     if request.review_revision() < 0 {
         return Err(TaskError::Validation {
             field: "review_revision",
             code: "invalid",
-            detail: message!(messages, "task-validation-non-negative-revision"),
+            detail: message!(messages, "core-validation-failed-non-negative-revision"),
         });
     }
     if let VerdictRequest::Decline(input) = request {
@@ -407,14 +407,14 @@ fn validate_verdict_request(caller: &Caller, request: &VerdictRequest) -> Result
             return Err(TaskError::Validation {
                 field: "of",
                 code: "required",
-                detail: message!(messages, "task-validation-other-task"),
+                detail: message!(messages, "core-validation-failed-other-task"),
             });
         }
         if input.reason != TaskDeclineReason::Duplicate && input.of.is_some() {
             return Err(TaskError::Validation {
                 field: "of",
                 code: "invalid",
-                detail: message!(messages, "task-validation-decline-duplicate-only"),
+                detail: message!(messages, "core-validation-failed-decline-duplicate-only"),
             });
         }
     }
@@ -676,7 +676,7 @@ async fn check_latest_version(
     let detail = match words.link {
         Some(link) => message!(
             messages,
-            "task-version-changed-agent-at",
+            "request-version-changed-agent-at",
             task = key,
             latest = latest,
             given = given,
@@ -685,7 +685,7 @@ async fn check_latest_version(
         ),
         None => message!(
             messages,
-            "task-version-changed-agent",
+            "request-version-changed-agent",
             task = key,
             latest = latest,
             given = given,
@@ -755,7 +755,7 @@ fn own_party_accept_message(
     match link {
         Some(link) => message!(
             messages,
-            "task-own-party-accept-at",
+            "core-access-role-not-allowed-own-party-accept-at",
             task = task,
             person = person,
             space = space,
@@ -763,7 +763,7 @@ fn own_party_accept_message(
         ),
         None => message!(
             messages,
-            "task-own-party-accept",
+            "core-access-role-not-allowed-own-party-accept",
             task = task,
             person = person,
             space = space
@@ -795,22 +795,25 @@ async fn check_making_agent_accept(
     let words = refusal_words(write, caller, target, RelayAct::AcceptTask)
         .await
         .map_err(task_relay_error)?;
-    let prefix = Value::Text(words.prefix);
+    let task_key = Value::Text(format_key(KeyKind::Task, task.number));
+    let version = Value::Count(result_row.version);
     let agent = Value::Text(words.agent);
     let person = Value::Text(words.person);
     let detail = match words.link {
         Some(link) => message!(
             messages,
-            "task-relay-not-allowed-at",
-            prefix = prefix,
+            "request-relay-not-allowed-accept-at",
+            task = task_key,
+            version = version,
             agent = agent,
             person = person,
             link = Value::Text(link)
         ),
         None => message!(
             messages,
-            "task-relay-not-allowed",
-            prefix = prefix,
+            "request-relay-not-allowed-accept",
+            task = task_key,
+            version = version,
             agent = agent,
             person = person
         ),
@@ -958,7 +961,7 @@ pub(super) async fn already_decided_error(
     let Some(standing) = latest_verdict else {
         return Ok(TaskError::AlreadyDecided(message!(
             messages,
-            "task-already-decided-changed",
+            "request-already-decided-changed",
             task = Value::Text(format_key(KeyKind::Task, task.number)),
             version = Value::Count(result_row.version)
         )));
@@ -985,20 +988,20 @@ pub(super) async fn already_decided_error(
     let detail = match (request_row.and_then(|row| row.number), decider) {
         (Some(number), Some(decider)) => message!(
             messages,
-            "task-already-decided-request",
+            "request-already-decided-request",
             request = Value::Text(format_key(KeyKind::Request, number)),
             verdict = verdict,
             decider = decider
         ),
         (Some(number), None) => message!(
             messages,
-            "task-already-decided-request-former",
+            "request-already-decided-request-former",
             request = Value::Text(format_key(KeyKind::Request, number)),
             verdict = verdict
         ),
         (None, Some(decider)) => message!(
             messages,
-            "task-already-decided-result",
+            "request-already-decided-result",
             task = Value::Text(format_key(KeyKind::Task, task.number)),
             version = Value::Count(result_row.version),
             verdict = verdict,
@@ -1006,7 +1009,7 @@ pub(super) async fn already_decided_error(
         ),
         (None, None) => message!(
             messages,
-            "task-already-decided-result-former",
+            "request-already-decided-result-former",
             task = Value::Text(format_key(KeyKind::Task, task.number)),
             version = Value::Count(result_row.version),
             verdict = verdict

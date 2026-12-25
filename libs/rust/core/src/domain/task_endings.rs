@@ -131,7 +131,7 @@ impl TryFrom<&str> for TaskCancelCode {
             _ => Err(TaskError::Validation {
                 field: "reason.code",
                 code: "invalid",
-                detail: message!(messages, "task-validation-cancel-code"),
+                detail: message!(messages, "core-validation-failed-cancel-code"),
             }),
         }
     }
@@ -180,14 +180,14 @@ fn validate_finish_input(input: &TaskFinishInput) -> Result<(), TaskError> {
                 "review"
             },
             code: "invalid",
-            detail: message!(messages, "task-validation-review-done-only"),
+            detail: message!(messages, "core-validation-failed-review-done-only"),
         });
     }
     if input.review == Some(false) && input.reviewer.is_some() {
         return Err(TaskError::Validation {
             field: "review",
             code: "invalid",
-            detail: message!(messages, "task-validation-review-false-reviewer"),
+            detail: message!(messages, "core-validation-failed-review-false-reviewer"),
         });
     }
     if let Some(reviewer) = input.reviewer.as_ref() {
@@ -306,7 +306,7 @@ async fn apply_ending(
                 return Err(TaskError::Validation {
                     field: "result.headline",
                     code: "required",
-                    detail: message!(messages, "task-validation-result-headline-required"),
+                    detail: message!(messages, "core-validation-failed-result-headline-required"),
                 });
             }
             change_state(task, TaskState::Done, None, caller, now)?;
@@ -384,14 +384,14 @@ pub(super) fn validate_cancel_input(
                 return Err(TaskError::Validation {
                     field: "reason.of",
                     code: "required",
-                    detail: message!(messages, "task-validation-other-task"),
+                    detail: message!(messages, "core-validation-failed-other-task"),
                 });
             }
             if *code != TaskCancelCode::Duplicate && of.is_some() {
                 return Err(TaskError::Validation {
                     field: "reason.of",
                     code: "invalid",
-                    detail: message!(messages, "task-validation-cancel-duplicate-only"),
+                    detail: message!(messages, "core-validation-failed-cancel-duplicate-only"),
                 });
             }
             Ok(())
@@ -399,20 +399,20 @@ pub(super) fn validate_cancel_input(
         (true, TaskCancelReason::Person(_)) => Err(TaskError::Validation {
             field: "reason",
             code: "invalid",
-            detail: message!(messages, "task-validation-agent-cancel-reason"),
+            detail: message!(messages, "core-validation-failed-agent-cancel-reason"),
         }),
         (false, TaskCancelReason::Person(_)) if input.side_effects.is_some() => {
             Err(TaskError::Validation {
                 field: "side_effects",
                 code: "invalid",
-                detail: message!(messages, "task-validation-people-side-effects"),
+                detail: message!(messages, "core-validation-failed-people-side-effects"),
             })
         }
         (false, TaskCancelReason::Person(_)) => Ok(()),
         (false, TaskCancelReason::Agent { .. }) => Err(TaskError::Validation {
             field: "reason",
             code: "invalid",
-            detail: message!(messages, "task-validation-person-cancel-reason"),
+            detail: message!(messages, "core-validation-failed-person-cancel-reason"),
         }),
     }
 }
@@ -561,7 +561,7 @@ fn invalid_duplicate_task(field: &'static str) -> TaskError {
     TaskError::Validation {
         field,
         code: "invalid",
-        detail: message!(messages, "task-validation-other-task"),
+        detail: message!(messages, "core-validation-failed-other-task"),
     }
 }
 

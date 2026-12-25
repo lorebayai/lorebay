@@ -149,7 +149,7 @@ impl TaskResultInput {
             return Err(TaskError::Validation {
                 field: "result",
                 code: "required",
-                detail: message!(messages, "task-validation-result-section-required"),
+                detail: message!(messages, "core-validation-failed-result-section-required"),
             });
         }
         if let Some(headline) = &draft.headline {
@@ -227,7 +227,7 @@ fn validate_draft_items(draft: &TaskResultDraft) -> Result<(), TaskError> {
                 return Err(TaskError::Validation {
                     field: "result.open",
                     code: "invalid",
-                    detail: message!(messages, "task-validation-if-happens-watch-for"),
+                    detail: message!(messages, "core-validation-failed-if-happens-watch-for"),
                 });
             }
             validate_nonempty_no_nul(if_happens, "result.open")?;
@@ -237,21 +237,21 @@ fn validate_draft_items(draft: &TaskResultDraft) -> Result<(), TaskError> {
                 return Err(TaskError::Validation {
                     field: "result.open",
                     code: "invalid",
-                    detail: message!(messages, "task-validation-passage-notes-only"),
+                    detail: message!(messages, "core-validation-failed-passage-notes-only"),
                 });
             }
             if passage.version < 1 || passage.start < 1 || passage.end < 1 {
                 return Err(TaskError::Validation {
                     field: "result.open",
                     code: "invalid",
-                    detail: message!(messages, "task-validation-passage-min"),
+                    detail: message!(messages, "core-validation-failed-passage-min"),
                 });
             }
             if passage.start > passage.end {
                 return Err(TaskError::Validation {
                     field: "result.open",
                     code: "invalid",
-                    detail: message!(messages, "task-validation-passage-line-order"),
+                    detail: message!(messages, "core-validation-failed-passage-line-order"),
                 });
             }
             validate_nonempty_no_nul(&passage.file, "result.open")?;

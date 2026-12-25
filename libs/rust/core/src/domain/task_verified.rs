@@ -376,7 +376,7 @@ fn validate_verify_input(
         return Err(TaskError::Validation {
             field: "version",
             code: "invalid",
-            detail: message!(messages, "task-validation-positive-version"),
+            detail: message!(messages, "core-validation-failed-positive-version"),
         });
     }
     let evidence = input.evidence.map(parse_link_address).transpose()?;
@@ -384,7 +384,7 @@ fn validate_verify_input(
         return Err(TaskError::Validation {
             field: "evidence",
             code: "required",
-            detail: message!(messages, "task-validation-evidence-or-note"),
+            detail: message!(messages, "core-validation-failed-evidence-or-note"),
         });
     }
     Ok(ValidatedVerifyInput {

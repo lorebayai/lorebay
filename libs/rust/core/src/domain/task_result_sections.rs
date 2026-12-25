@@ -248,18 +248,6 @@ impl ResultSection {
             Self::Confidence => "result.confidence",
         }
     }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Headline => "Headline",
-            Self::Deliverables => "Deliverables",
-            Self::Decisions => "Decisions",
-            Self::Verified => "Verified",
-            Self::Open => "Open",
-            Self::Next => "Next",
-            Self::Confidence => "Confidence",
-        }
-    }
 }
 
 pub(super) struct PreparedResultSections {
@@ -720,7 +708,7 @@ fn prepare_open_notes(
             return Err(TaskError::Validation {
                 field: "result.open",
                 code: "invalid",
-                detail: message!(messages, "task-validation-if-happens-watch-for"),
+                detail: message!(messages, "core-validation-failed-if-happens-watch-for"),
             });
         }
         let passage = match item.passage {

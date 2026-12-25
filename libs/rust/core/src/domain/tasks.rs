@@ -458,7 +458,7 @@ impl TaskChanges {
             return Err(TaskError::Validation {
                 field: "state",
                 code: "invalid",
-                detail: message!(messages, "task-validation-finish-state"),
+                detail: message!(messages, "core-validation-failed-finish-state"),
             });
         }
         Ok(())
@@ -709,10 +709,10 @@ impl TaskError {
             | Self::Validation { detail, .. }
             | Self::VersionChanged(detail) => detail.clone(),
             Self::Caller(error) => error.message(),
-            Self::CheckpointNotFound => message!(messages, "task-checkpoint-not-found"),
+            Self::CheckpointNotFound => message!(messages, "checkpoint-not-found"),
             Self::CheckpointTooLong { key, actual, limit } => message!(
                 messages,
-                "task-checkpoint-too-long",
+                "core-validation-failed-checkpoint-too-long",
                 task = Value::Text(key.clone()),
                 actual = number(*actual),
                 limit = number(*limit)
@@ -738,14 +738,14 @@ impl TaskError {
                 limit,
             } => message!(
                 messages,
-                "task-result-section-too-long",
+                "core-validation-failed-result-section-too-long",
                 task = Value::Text(key.clone()),
                 section = Value::Text(section_key(*section).to_owned()),
                 actual = number(*actual),
                 limit = number(*limit)
             ),
             Self::Text { error, .. } => error.to_string().into(),
-            Self::VerifiedItemNotFound => message!(messages, "task-verified-item-not-found"),
+            Self::VerifiedItemNotFound => message!(messages, "verified-item-not-found"),
         }
     }
 }
@@ -936,7 +936,7 @@ pub async fn plan_task(
         return Err(TaskError::Validation {
             field: "goal",
             code: "invalid",
-            detail: message!(messages, "task-validation-parent-goal"),
+            detail: message!(messages, "core-validation-failed-parent-goal"),
         });
     }
     check_link_counts(&task.blocked_by, &task.knowledge)?;
@@ -1558,7 +1558,7 @@ async fn resolve_start_goal(
             code: "invalid",
             detail: message!(
                 messages,
-                "task-validation-goal-missing",
+                "core-validation-failed-goal-missing",
                 space = Value::Text(space.name.clone()),
                 reference = Value::Text(reference.to_owned())
             ),
@@ -1613,7 +1613,7 @@ fn goal_dropped_message(
     match (dropper, reason) {
         (GoalDropper::Named(name), Some(reason)) => message!(
             messages,
-            "task-goal-dropped-reason",
+            "task-goal-not-in-force-dropped-reason",
             action = action,
             goal = goal,
             dropper = Value::Text(name),
@@ -1621,14 +1621,14 @@ fn goal_dropped_message(
         ),
         (GoalDropper::Named(name), None) => message!(
             messages,
-            "task-goal-dropped",
+            "task-goal-not-in-force-dropped",
             action = action,
             goal = goal,
             dropper = Value::Text(name)
         ),
         (who, Some(reason)) => message!(
             messages,
-            "task-goal-dropped-unknown-reason",
+            "task-goal-not-in-force-dropped-unknown-reason",
             action = action,
             goal = goal,
             who = Value::Text(unknown_dropper(who).to_owned()),
@@ -1636,7 +1636,7 @@ fn goal_dropped_message(
         ),
         (who, None) => message!(
             messages,
-            "task-goal-dropped-unknown",
+            "task-goal-not-in-force-dropped-unknown",
             action = action,
             goal = goal,
             who = Value::Text(unknown_dropper(who).to_owned())
@@ -1676,7 +1676,7 @@ fn check_started_task(task: &NewTask) -> Result<(), TaskError> {
         Some((field, _)) => Err(TaskError::Validation {
             field,
             code: "invalid",
-            detail: message!(messages, "task-validation-planned-only"),
+            detail: message!(messages, "core-validation-failed-planned-only"),
         }),
         None => Ok(()),
     }

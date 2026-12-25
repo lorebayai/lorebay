@@ -254,7 +254,7 @@ pub(super) fn validate_reviewer_ref(
             } else {
                 "invalid"
             },
-            detail: message!(messages, "task-validation-reviewer"),
+            detail: message!(messages, "core-validation-failed-reviewer"),
         });
     }
     if matches!(reviewer, ReviewerRef::Id(id) if stored_id(id).is_none()) {
@@ -825,6 +825,6 @@ fn invalid_reviewer() -> TaskError {
     TaskError::Validation {
         field: "reviewer",
         code: "invalid",
-        detail: message!(messages, "task-validation-reviewer"),
+        detail: message!(messages, "core-validation-failed-reviewer"),
     }
 }

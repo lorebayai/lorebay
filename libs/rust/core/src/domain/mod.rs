@@ -127,7 +127,7 @@ pub use space_state::{SpaceEntry, open_space};
 pub use spaces::*;
 pub(crate) use spaces::{build_space, created_join_waiting};
 pub use step_ups::*;
-pub use task_access::TaskAccessError;
+pub use task_access::{TaskAccessError, TaskStateHint};
 pub use task_endings::*;
 pub use task_filter::*;
 pub use task_group::*;

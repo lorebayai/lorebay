@@ -448,7 +448,7 @@ pub(super) fn reset() -> TaskError {
     TaskError::Validation {
         field: "since",
         code: "invalid",
-        detail: message!(messages, "task-validation-outline-since"),
+        detail: message!(messages, "core-validation-failed-outline-since"),
     }
 }
 

@@ -167,7 +167,7 @@ pub async fn resolve_viewer_scopes_in_namespace(
                         code: "invalid",
                         detail: message!(
                             messages,
-                            "task-validation-live-ids",
+                            "core-validation-failed-live-ids",
                             max = Value::Count(MAX_VIEWER_IDS as i64)
                         ),
                     });

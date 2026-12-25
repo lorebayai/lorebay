@@ -276,7 +276,7 @@ pub(super) fn invalid(field: &'static str) -> TaskError {
         code: "invalid",
         detail: message!(
             messages,
-            "task-validation-outline-field",
+            "core-validation-failed-outline-field",
             field = Value::Text(field.to_owned())
         ),
     }

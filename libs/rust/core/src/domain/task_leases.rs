@@ -451,7 +451,7 @@ async fn require_live_claim(
         return Err(if row.planner_person_id.is_some() && caller.is_agent() {
             super::TaskAccessError::ClaimLapsed(message!(
                 messages,
-                "task-claim-lapsed-overdue",
+                "core-task-claim-lapsed-overdue",
                 task = Value::Text(format_key(KeyKind::Task, row.number))
             ))
         } else {
@@ -1253,7 +1253,11 @@ async fn confirm_abandoned(
         return Err(if !abandoned {
             TaskError::NotAbandoned(message!(messages, "task-not-abandoned", task = task))
         } else {
-            TaskError::CancelPreview(message!(messages, "task-cancel-preview", task = task))
+            TaskError::CancelPreview(message!(
+                messages,
+                "core-validation-failed-cancel-preview",
+                task = task
+            ))
         });
     }
     Ok(())

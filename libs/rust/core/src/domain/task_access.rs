@@ -19,6 +19,16 @@ use crate::operation::OperationAccess;
 use crate::repository::{GoalRepository, PersonRequestRepository, SpaceRepository, TaskRepository};
 use crate::{Caller, LibraryState, OperationHandle, SpaceEntry, messages, open_space};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum TaskStateHint {
+    ClaimFirst,
+    CreateNew,
+    EndInstead,
+    FinishedNotCancelable,
+    WaitingDerived,
+}
+
 #[derive(Debug, Error)]
 #[error("{}", self.message().english())]
 #[non_exhaustive]
@@ -40,7 +50,7 @@ pub enum TaskAccessError {
     StateInvalid(String),
     StateOperationInvalid {
         state: String,
-        hint: &'static str,
+        hint: TaskStateHint,
     },
     Waiting {
         requests: String,
@@ -79,12 +89,12 @@ impl TaskAccessError {
             Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
             Self::Space(error) => error.message(),
             Self::StateInvalid(state) => invalid_state_message(state, invalid_state_hint(state)),
-            Self::StateOperationInvalid { state, hint } => invalid_state_message(state, hint),
+            Self::StateOperationInvalid { state, hint } => invalid_state_message(state, *hint),
             Self::Waiting { requests } => waiting_message(requests),
         }
     }
 
-    pub(super) fn invalid_state(state: impl Into<String>, hint: &'static str) -> Self {
+    pub(super) fn invalid_state(state: impl Into<String>, hint: TaskStateHint) -> Self {
         let state = state.into();
         if hint == invalid_state_hint(&state) {
             Self::StateInvalid(state)
@@ -562,7 +572,7 @@ pub(super) async fn ended_refusal(
         let detail = match reason {
             Some(reason) => message!(
                 messages,
-                "task-failed-reason",
+                "core-task-failed-reason",
                 task = key,
                 at = at,
                 reason = reason
@@ -575,13 +585,19 @@ pub(super) async fn ended_refusal(
         let detail = match reason {
             Some(reason) => message!(
                 messages,
-                "task-canceled-reason",
+                "core-task-canceled-reason",
                 task = key,
                 who = who,
                 at = at,
                 reason = reason
             ),
-            None => message!(messages, "core-task-canceled", task = key, who = who, at = at),
+            None => message!(
+                messages,
+                "core-task-canceled",
+                task = key,
+                who = who,
+                at = at
+            ),
         };
         TaskAccessError::Canceled(detail)
     })
@@ -630,18 +646,18 @@ pub(super) async fn check_file_report(
 
 pub(super) fn claim_state_error(task: &Model, caller: &Caller) -> TaskAccessError {
     let hint = if task.state == "done" && Some(task.person_id) != stored_id(caller.person_id()) {
-        "create a new task"
+        TaskStateHint::CreateNew
     } else {
         invalid_state_hint(&task.state)
     };
     TaskAccessError::invalid_state(task.state.clone(), hint)
 }
 
-pub(super) fn invalid_state_hint(state: &str) -> &'static str {
+pub(super) fn invalid_state_hint(state: &str) -> TaskStateHint {
     match state {
-        "planned" => "claim it first",
-        "done" => "create a new task",
-        _ => "create a new task",
+        "planned" => TaskStateHint::ClaimFirst,
+        "done" => TaskStateHint::CreateNew,
+        _ => TaskStateHint::CreateNew,
     }
 }
 
@@ -656,7 +672,7 @@ fn held_message(
     match (error, since) {
         (TaskAccessError::NotHolder(_), Some(since)) => message!(
             messages,
-            "task-not-holder-since",
+            "core-task-not-holder-since",
             task = task,
             name = name,
             since = since
@@ -666,7 +682,7 @@ fn held_message(
         }
         (_, Some(since)) => message!(
             messages,
-            "task-held-since",
+            "core-task-held-since",
             task = task,
             name = name,
             since = since
@@ -675,44 +691,40 @@ fn held_message(
     }
 }
 
-fn invalid_state_message(state: &str, hint: &str) -> Message {
+fn invalid_state_message(state: &str, hint: TaskStateHint) -> Message {
     let state = Value::Text(state.to_owned());
     match hint {
-        "claim it first" => message!(messages, "task-state-invalid-planned", state = state),
-        "create a new task" => message!(messages, "task-state-invalid-other", state = state),
-        "Waiting is derived from open Questions and Approvals" => {
-            message!(
-                messages,
-                "task-state-invalid-waiting-derived",
-                state = state
-            )
+        TaskStateHint::ClaimFirst => {
+            message!(messages, "core-task-state-invalid-planned", state = state)
         }
-        "a finished task cannot be canceled" => {
-            message!(messages, "task-state-invalid-done-cancel", state = state)
+        TaskStateHint::CreateNew => {
+            message!(messages, "core-task-state-invalid-other", state = state)
         }
-        "end the task instead" => {
-            message!(
-                messages,
-                "task-state-invalid-working-planned",
-                state = state
-            )
-        }
-        _ => message!(
+        TaskStateHint::WaitingDerived => message!(
             messages,
-            "core-task-state-invalid",
-            state = state,
-            hint = Value::Text(hint.to_owned())
+            "core-task-state-invalid-waiting-derived",
+            state = state
+        ),
+        TaskStateHint::FinishedNotCancelable => message!(
+            messages,
+            "core-task-state-invalid-done-cancel",
+            state = state
+        ),
+        TaskStateHint::EndInstead => message!(
+            messages,
+            "core-task-state-invalid-working-planned",
+            state = state
         ),
     }
 }
 
 fn waiting_message(requests: &str) -> Message {
     if requests.is_empty() {
-        message!(messages, "task-state-invalid-waiting-generic")
+        message!(messages, "core-task-state-invalid-waiting-generic")
     } else {
         message!(
             messages,
-            "task-state-invalid-waiting",
+            "core-task-state-invalid-waiting",
             requests = Value::Text(requests.to_owned())
         )
     }
