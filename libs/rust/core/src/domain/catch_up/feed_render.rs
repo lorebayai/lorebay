@@ -14,6 +14,7 @@ use super::feed_query::{
 };
 use super::mapping::scopes;
 use crate::domain::key::{KeyKind, format_key};
+use crate::domain::knowledge::resolved_display_name;
 use crate::domain::live_database_now;
 use crate::domain::person_request_input::DeclineReason;
 use crate::domain::person_request_list::{
@@ -314,6 +315,20 @@ impl Records {
             ..Self::default()
         };
         records.load_proposals(access, rows.clone()).await?;
+        let missing_entries = records
+            .proposals_by_decision
+            .values()
+            .map(|proposal| proposal.knowledge_id)
+            .chain(
+                records
+                    .relays_by_decision
+                    .values()
+                    .filter_map(|relay| relay.knowledge_id),
+            )
+            .filter(|id| !records.entries.contains_key(id));
+        for entry in load!(tx, tenant, missing_entries, knowledge, Id) {
+            records.entries.insert(entry.id, entry);
+        }
         let goals = records.requests.values().filter_map(|row| row.goal_id);
         records.goals = by_id!(load!(tx, tenant, goals, goal, Id));
         records
@@ -359,6 +374,11 @@ impl Records {
                 self.proposals_by_decision
                     .values()
                     .flat_map(proposal_scopes),
+            )
+            .chain(
+                self.relays_by_decision
+                    .values()
+                    .filter_map(|relay| relay.knowledge_id.map(record_scope)),
             )
             .collect()
     }
@@ -541,31 +561,47 @@ impl Records {
             short_link: None,
         };
         let removed = self.words.cause(scopes(row)).is_some();
-        let (kind, words) = match row.record_kind.as_str() {
+        let (kind, text) = match row.record_kind.as_str() {
             "task" => self.task_words(row, &mut record, removed)?,
             "knowledge" => (
                 "knowledge",
                 self.knowledge_words(row, &mut record, removed)?,
             ),
             "request" => self.request_words(row, &mut record, (removed, settings))?,
-            "agent" if !removed => (
-                "people",
-                self.agent_for_reader(row.tenant_id, row.space_id, row.record_id)?,
-            ),
-            "person" if !removed => ("people", self.person(row.record_id)?.name),
+            "agent" => ("people", self.agent_line(row, removed)?),
+            "person" => ("people", self.person_line(row, removed)?),
             _ => ("people", "Removed".into()),
         };
-        let action = row.subkind.replace('_', " ");
         Some(FeedLine {
             kind,
             actor: (!removed).then(|| self.actor(row)).flatten(),
-            text: format!("{action}: {words}"),
+            text,
             at: wire_time(row.event_time.to_utc()),
             records: vec![record],
             counts: BTreeMap::from([(row.subkind.clone(), 1)]),
             changes: vec![row.change_id],
             folded: Vec::new(),
         })
+    }
+
+    fn agent_line(&self, row: &change::Model, removed: bool) -> Option<String> {
+        if removed {
+            return Some(removed_member_sentence(&row.subkind).into());
+        }
+        let name = self.agent_for_reader(row.tenant_id, row.space_id, row.record_id)?;
+        let by_other = row.actor_agent_id != Some(row.record_id)
+            && (row.actor_person_id.is_some() || row.actor_agent_id.is_some());
+        Some(member_sentence(&row.subkind, Some(&name), by_other))
+    }
+
+    fn person_line(&self, row: &change::Model, removed: bool) -> Option<String> {
+        if removed {
+            return Some(removed_member_sentence(&row.subkind).into());
+        }
+        let name = self.person(row.record_id)?.name;
+        let self_actor = row.actor_agent_id.is_none() && row.actor_person_id == Some(row.record_id);
+        let shown = (!self_actor).then_some(name.as_str());
+        Some(member_sentence(&row.subkind, shown, !self_actor))
     }
 
     fn task_words(
@@ -583,29 +619,52 @@ impl Records {
             "task_ended"
         };
         record.version = row.version_number;
-        if removed {
-            return Some((kind, "Removed".into()));
-        }
-        let words = if let Some((id, version)) = row.version_id.zip(row.version_number) {
-            if let Some(verdict) = verdict_kind(row) {
-                let version = format!("v{version}");
-                self.verdict_reason(row, id, verdict)
-                    .map_or_else(|| version.clone(), |reason| format!("{version} · {reason}"))
-            } else {
-                self.results
-                    .get(&id)
-                    .and_then(|result| result.headline.clone())
-                    .unwrap_or_else(|| task.title.clone())
-            }
+        let words = if removed {
+            removed_task_sentence(&row.subkind).into()
         } else {
-            match row.subkind.as_str() {
-                "task_failed" => task.failure_tried.clone(),
-                "task_canceled" => task.cancel_words.clone(),
-                _ => None,
-            }
-            .unwrap_or_else(|| task.title.clone())
+            self.live_task_sentence(row, task)
         };
         Some((kind, words))
+    }
+
+    fn live_task_sentence(&self, row: &change::Model, task: &task::Model) -> String {
+        if let Some((id, version)) = row.version_id.zip(row.version_number) {
+            if let Some(verdict) = verdict_kind(row) {
+                let verb = match row.subkind.as_str() {
+                    "verdict_accepted" => "Accepted",
+                    "verdict_declined" => "Declined",
+                    _ => "Returned",
+                };
+                return self.verdict_reason(row, id, verdict).map_or_else(
+                    || format!("{verb} v{version}"),
+                    |reason| format!("{verb} v{version} · {reason}"),
+                );
+            }
+            return self
+                .results
+                .get(&id)
+                .and_then(|result| result.headline.as_deref())
+                .filter(|headline| !headline.trim().is_empty())
+                .map_or_else(
+                    || "Delivered a result".into(),
+                    |headline| format!("Delivered {headline}"),
+                );
+        }
+        match row.subkind.as_str() {
+            "task_started" => "Started working".into(),
+            "task_ended" => "Stopped working".into(),
+            "task_failed" => task
+                .failure_tried
+                .as_deref()
+                .filter(|text| !text.trim().is_empty())
+                .map_or_else(|| "Task failed".into(), |tried| format!("Failed · {tried}")),
+            "task_canceled" => task
+                .cancel_words
+                .as_deref()
+                .filter(|text| !text.trim().is_empty())
+                .map_or_else(|| "Canceled".into(), |words| format!("Canceled · {words}")),
+            _ => task.title.clone(),
+        }
     }
 
     fn verdict_reason(&self, row: &change::Model, result: Uuid, kind: &str) -> Option<String> {
@@ -645,12 +704,19 @@ impl Records {
         record.version = row.version_number;
         let removed = removed || entry.deleted_at.is_some() || version.kind == "deletion";
         record.path = (!removed).then(|| entry.path.clone());
-        Some(
-            record
-                .path
-                .clone()
-                .unwrap_or_else(|| "Removed Knowledge entry".into()),
-        )
+        if removed {
+            return Some(removed_knowledge_sentence(&row.subkind).into());
+        }
+        let title = resolved_display_name(entry);
+        Some(match row.subkind.as_str() {
+            "knowledge_written" => format!("Wrote {title}"),
+            "knowledge_edited" => format!("Edited {title}"),
+            "knowledge_removed" => format!("Removed {title}"),
+            "knowledge_restored" => format!("Restored {title}"),
+            "knowledge_rule_changed" => format!("Changed rule {title}"),
+            "knowledge_approved" => format!("Approved {title}"),
+            _ => title,
+        })
     }
 
     fn identical_question(&self, line: &FeedLine) -> Option<(Option<Uuid>, QuestionKey)> {
@@ -686,30 +752,137 @@ impl Records {
             "request_opened"
         };
         let words = if removed {
-            "Removed".into()
-        } else if kind == "answer" {
-            self.answer(row, request)
-        } else {
-            let label = request_wire_kind(request);
-            let mut words = if request_blocking(request) {
-                format!("{label} · Blocking")
+            if kind == "answer" {
+                "Answered a removed request".into()
             } else {
-                label.to_owned()
-            };
-            // Result requests keep a snapshot of the headline. Name the version without quoting it.
-            if request.kind == "result" {
-                words.push_str(&format!(" v{}", request.target_version));
-            } else if let Some(prompt) = &request.prompt {
-                words.push_str(": ");
-                if let Some(goal) = request.goal_id.and_then(|id| self.goals.get(&id)) {
-                    let key = format_key(KeyKind::Goal, goal.number);
-                    words.push_str(&format!("{key} {}: ", goal.title));
-                }
-                words.push_str(prompt);
+                "Opened a removed request".into()
             }
-            words
+        } else if kind == "answer" {
+            self.answer_sentence(row, request)
+        } else {
+            self.request_opened_sentence(request)
         };
         Some((kind, words))
+    }
+
+    fn request_opened_sentence(&self, request: &request::Model) -> String {
+        let suffix = if request_blocking(request) {
+            " · Blocking"
+        } else {
+            ""
+        };
+        let prompt = request
+            .prompt
+            .as_deref()
+            .filter(|text| !text.trim().is_empty());
+        let goal_title = request
+            .goal_id
+            .and_then(|id| self.goals.get(&id))
+            .map(|goal| goal.title.as_str());
+        match request_wire_kind(request) {
+            "result" => format!("Asked for review of v{}{suffix}", request.target_version),
+            "question" => match (goal_title, prompt) {
+                (Some(goal), Some(prompt)) => format!("Asked about {goal} · “{prompt}”{suffix}"),
+                (None, Some(prompt)) => format!("Asked “{prompt}”{suffix}"),
+                (Some(goal), None) => format!("Asked about {goal}{suffix}"),
+                (None, None) => format!("Asked a question{suffix}"),
+            },
+            "approval" => match (goal_title, prompt) {
+                (Some(goal), Some(prompt)) => {
+                    format!("Asked to approve {goal} · “{prompt}”{suffix}")
+                }
+                (None, Some(prompt)) => format!("Asked to approve “{prompt}”{suffix}"),
+                (Some(goal), None) => format!("Asked to approve {goal}{suffix}"),
+                (None, None) => format!("Asked for approval{suffix}"),
+            },
+            "proposal" => match prompt {
+                Some(prompt) => format!("Proposed “{prompt}”{suffix}"),
+                None => format!("Proposed a Knowledge change{suffix}"),
+            },
+            "achievement" => match (goal_title, prompt) {
+                (Some(goal), Some(prompt)) => {
+                    format!("Asked to confirm {goal} · {prompt}{suffix}")
+                }
+                (Some(goal), None) => format!("Asked to confirm {goal}{suffix}"),
+                (None, Some(prompt)) => format!("Asked to confirm “{prompt}”{suffix}"),
+                (None, None) => format!("Asked to confirm a goal{suffix}"),
+            },
+            _ => match prompt {
+                Some(prompt) => format!("Asked “{prompt}”{suffix}"),
+                None => format!("Opened a request{suffix}"),
+            },
+        }
+    }
+
+    fn answer_sentence(&self, row: &change::Model, request: &request::Model) -> String {
+        let answer = self.answer(row, request);
+        let prompt = request
+            .prompt
+            .as_deref()
+            .filter(|text| !text.trim().is_empty());
+        match request.kind.as_str() {
+            "question" => match prompt {
+                Some(prompt) => format!("Answered “{prompt}” · {answer}"),
+                None => format!("Answered a question · {answer}"),
+            },
+            "result" => format!("{answer} v{}", request.target_version),
+            "knowledge" => match self.proposal_title(row, request).as_deref().or(prompt) {
+                Some(title) if answer == "Approved" || answer == "Dismissed" => {
+                    format!("{answer} {title}")
+                }
+                Some(title) if answer == "Declined" => format!("Declined {title}"),
+                Some(title) => format!("Declined {title} · {answer}"),
+                None if answer == "Approved" || answer == "Dismissed" => {
+                    format!("{answer} a Knowledge proposal")
+                }
+                None if answer == "Declined" => "Declined a Knowledge proposal".into(),
+                None => format!("Declined a Knowledge proposal · {answer}"),
+            },
+            "approval" | "agent_join" => match prompt {
+                Some(prompt) => format!("{answer} “{prompt}”"),
+                None => format!("{answer} a request"),
+            },
+            _ => {
+                let goal = request
+                    .goal_id
+                    .and_then(|id| self.goals.get(&id))
+                    .map(|goal| goal.title.as_str());
+                match goal.or(prompt) {
+                    Some(title) if answer == "Not yet" => format!("Not yet · {title}"),
+                    Some(title) => format!("{answer} {title}"),
+                    None => format!("{answer} a request"),
+                }
+            }
+        }
+    }
+
+    fn proposal_title(&self, row: &change::Model, request: &request::Model) -> Option<String> {
+        let id = stored_decision(row)?;
+        let knowledge_id = self
+            .proposals_by_decision
+            .get(&id)
+            .filter(|proposal| proposal.request_id == request.id)
+            .map(|proposal| proposal.knowledge_id)
+            .or_else(|| {
+                self.relays_by_decision
+                    .get(&id)
+                    .filter(|relay| {
+                        relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
+                    })
+                    .and_then(|relay| relay.knowledge_id)
+            })?;
+        let entry = self.entries.get(&knowledge_id)?;
+        if entry.deleted_at.is_some() {
+            return None;
+        }
+        self.words.visible(
+            [
+                tenant_scope(entry.tenant_id),
+                space_scope(entry.space_id),
+                record_scope(entry.id),
+            ],
+            || resolved_display_name(entry),
+        )
     }
 
     fn answer(&self, row: &change::Model, request: &request::Model) -> String {
@@ -954,6 +1127,50 @@ fn verdict_kind(row: &change::Model) -> Option<&'static str> {
         "verdict_declined" => Some("declined"),
         "task_returned" => Some("changes_requested"),
         _ => None,
+    }
+}
+
+fn removed_member_sentence(subkind: &str) -> &'static str {
+    if subkind == "member_joined" {
+        "A removed member joined"
+    } else {
+        "A removed member left"
+    }
+}
+
+fn member_sentence(subkind: &str, name: Option<&str>, by_other: bool) -> String {
+    match (subkind, name) {
+        ("member_joined", Some(name)) => format!("{name} joined"),
+        ("member_joined", None) => "Joined".into(),
+        (_, Some(name)) if by_other => format!("{name} was removed"),
+        (_, Some(name)) => format!("{name} left"),
+        (_, None) => "Left".into(),
+    }
+}
+
+fn removed_task_sentence(subkind: &str) -> &'static str {
+    match subkind {
+        "task_started" => "Started a removed task",
+        "task_ended" => "Stopped working on a removed task",
+        "result_delivered" => "Delivered a result on a removed task",
+        "verdict_accepted" => "Accepted a removed result",
+        "verdict_declined" => "Declined a removed result",
+        "task_returned" => "Returned a removed result",
+        "task_failed" => "A removed task failed",
+        "task_canceled" => "Canceled a removed task",
+        _ => "Removed",
+    }
+}
+
+fn removed_knowledge_sentence(subkind: &str) -> &'static str {
+    match subkind {
+        "knowledge_written" => "Wrote a removed Knowledge entry",
+        "knowledge_edited" => "Edited a removed Knowledge entry",
+        "knowledge_removed" => "Removed a Knowledge entry",
+        "knowledge_restored" => "Restored a removed Knowledge entry",
+        "knowledge_rule_changed" => "Changed a removed rule",
+        "knowledge_approved" => "Approved a removed Knowledge entry",
+        _ => "Removed Knowledge entry",
     }
 }
 

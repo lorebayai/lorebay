@@ -1952,7 +1952,7 @@ async fn request_list_show_and_decide_read_join_as_approval() {
         .find(|r| r["id"] == req_id)
         .unwrap();
     assert_eq!(row["kind"], "approval");
-    assert_eq!(row["words"]["values"][2]["name"], "Mark");
+    assert_eq!(row["words"]["values"][2]["name"], "Tool");
     let shown = show_person_request(&server, &space, &key).await;
     assert_eq!(shown["kind"], "approval");
     assert!(

@@ -1887,7 +1887,7 @@ impl RequestProjection<'_> {
             .and_then(|id| self.vendor_marks.get(&id))
         {
             values.push(ApprovalValue {
-                name: "Mark".into(),
+                name: "Tool".into(),
                 value: format_vendor_mark(mark),
             });
         }
@@ -1961,7 +1961,12 @@ fn format_vendor_mark(mark: &AgentVendorMark) -> String {
         Some(VendorStrength::Declared) => {
             format!("{} · declared by the tool, not verified", mark.vendor_name)
         }
-        Some(VendorStrength::SelfDescribed) => "self-described".to_owned(),
+        Some(VendorStrength::SelfDescribed) if mark.vendor_name.trim().is_empty() => {
+            "Unverified tool · nothing checked it".to_owned()
+        }
+        Some(VendorStrength::SelfDescribed) => {
+            format!("Calls itself {} · not verified", mark.vendor_name)
+        }
         None => format!("{} · unverified", mark.vendor_name),
     }
 }

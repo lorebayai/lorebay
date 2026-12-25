@@ -101,7 +101,10 @@ async fn feed_answer_lines_keep_their_own_decisions_after_not_me() {
     let lines = answer_lines(&server, &sam, &pending["id"], 2).await;
     assert_eq!(
         lines,
-        vec![json!("answer: Approved"), json!("answer: Declined")]
+        vec![
+            json!("Approved Historical guide"),
+            json!("Declined a Knowledge proposal"),
+        ]
     );
     let feed = list_page(
         &server,
@@ -178,14 +181,17 @@ async fn feed_keeps_outcomes_of_taken_back_question_and_approval_relays() {
     let arguments = json!({"request_id":approval["id"],"quote":ANSWER_WORDS});
     call(&server, &juno, "decline_request", arguments).await;
     let declined = read(&server, &sam, approval["id"].as_str().unwrap()).await;
-    for (relayed, outcome) in [(&answered, "Coast"), (&declined, "Declined")] {
+    for (relayed, expected) in [
+        (&answered, "Answered “Which road?” · Coast"),
+        (&declined, "Declined “Deploy”"),
+    ] {
         body(
             take_back(&server, &sam, relayed, None).await,
             StatusCode::OK,
         )
         .await;
         let lines = answer_lines(&server, &sam, &relayed["id"], 1).await;
-        assert_eq!(lines, vec![json!(format!("answer: {outcome}"))]);
+        assert_eq!(lines, vec![json!(expected)]);
     }
     assert_voided_verdict_feed_outcome(&server, &sam, &juno, (&harbor, sam_id.as_str().unwrap()))
         .await;
@@ -245,7 +251,7 @@ async fn assert_voided_verdict_feed_outcome(
     )
     .await;
     let lines = answer_lines(server, sam, &json!(req_id), 1).await;
-    assert_eq!(lines, vec![json!("answer: Accepted")]);
+    assert_eq!(lines, vec![json!("Accepted v1")]);
 }
 
 async fn setup_relay() -> (Server, Value, Value, Value) {
