@@ -2,11 +2,14 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
 
+import { getExportByScope, type ExportRecord } from "../../api/exports";
 import { requestAddress } from "../../server/address";
+import { call, WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { readJoinPrompt } from "../../server/join-prompt";
+import { endSessionOnRefusal } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
@@ -20,13 +23,40 @@ import {
 } from "./space-page";
 import { SpaceSettingsClient } from "./space-settings-client";
 
-async function readSettings(page: Awaited<ReturnType<typeof readSpacePage>>) {
-  const [joinPrompt, discovery, timeZone] = await Promise.all([
+async function readInitialSpaceExport(
+  address: string,
+  namespace: string,
+  spaceId: string,
+): Promise<ExportRecord | null> {
+  try {
+    return await call(getExportByScope, { namespace, space: spaceId });
+  } catch (error) {
+    if (
+      error instanceof WebApiError &&
+      error.kind === "problem" &&
+      (error.status === 404 || error.code === "export.not_starter")
+    ) {
+      return null;
+    }
+    endSessionOnRefusal(error, address);
+    console.error(error);
+    return null;
+  }
+}
+
+async function readSettings(
+  address: string,
+  page: Awaited<ReturnType<typeof readSpacePage>>,
+) {
+  const [joinPrompt, discovery, timeZone, initialExport] = await Promise.all([
     page.space.state === "archived"
       ? null
       : readJoinPrompt(page.namespace.slug, page.space.id),
     readDiscovery(),
     readFrameTimeZone(),
+    page.space.role === "owner"
+      ? readInitialSpaceExport(address, page.namespace.slug, page.space.id)
+      : null,
   ]);
   return {
     kind: "ready" as const,
@@ -34,6 +64,7 @@ async function readSettings(page: Awaited<ReturnType<typeof readSpacePage>>) {
     joinPrompt,
     discovery,
     timeZone,
+    initialExport,
     readAt: Date.now(),
   };
 }
@@ -60,7 +91,7 @@ async function SpaceSettingsPage({
       return { kind: "redirect" as const, space: page.space };
     }
 
-    return readSettings(page);
+    return readSettings(address, page);
   });
 
   if (result.kind === "failed") {
@@ -85,6 +116,7 @@ async function SpaceSettingsPage({
     joinPrompt,
     discovery,
     timeZone,
+    initialExport,
     readAt,
   } = result.value;
   const ctx = slotContext(
@@ -123,6 +155,7 @@ async function SpaceSettingsPage({
           agentRole: space.agent_role === "viewer" ? "viewer" : "contributor",
         }}
         joinPrompt={joinPrompt}
+        initialExport={initialExport}
         navigation={navigation}
         webBase={host.bases.web}
         timeZone={timeZone}

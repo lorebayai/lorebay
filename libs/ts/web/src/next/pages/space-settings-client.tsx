@@ -13,8 +13,11 @@ import { useMedia } from "@lorebay/ui/goal-live-road";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { formats } from "@lorebay/ui/format";
 import { Notice } from "@lorebay/ui/notice";
+import { Download } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+
+import type { ExportRecord } from "../../api/exports";
 
 import {
   joinPromptAnswer,
@@ -49,12 +52,17 @@ import type { RouteNavigation } from "../../shell/route-navigation";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import {
   SpaceAddress,
+  SpaceExportProgress,
   SpaceSettingsView,
   ToolName,
   type SpaceAdvancedSettings,
   type SpaceSetting,
   type SpaceSettingsConfirmation,
 } from "../../views/spaces/spaces/space-settings/space-settings-view";
+import {
+  readSpaceExportAction,
+  startSpaceExportAction,
+} from "../actions/space-exports";
 import {
   changeSpaceAction,
   deleteSpaceAction,
@@ -99,6 +107,7 @@ export interface SpaceSettingsClientProps {
   readonly namespace: SpaceSettingsNamespace;
   readonly space: SpaceSettingsSpace;
   readonly joinPrompt: JoinPromptAnswer | null;
+  readonly initialExport?: ExportRecord | null;
   readonly navigation: RouteNavigation;
   readonly webBase: string;
   readonly personal: boolean;
@@ -131,10 +140,12 @@ type PendingOp =
   | { readonly kind: "code" }
   | { readonly kind: "connect" }
   | { readonly kind: "delete-preview" }
-  | { readonly kind: "delete" };
+  | { readonly kind: "delete" }
+  | { readonly kind: "export" };
 
 type ConfirmationState =
   | { readonly kind: "code"; readonly error?: string }
+  | { readonly kind: "export"; readonly error?: string }
   | {
       readonly kind: "delete";
       readonly id: number;
@@ -201,6 +212,21 @@ function settingsAddress(
   ).pathname;
 }
 
+function exportDownloadHref(
+  webBase: string,
+  exportId: string,
+  namespaceSlug: string,
+  spaceId: string,
+): string {
+  const url = new URL(
+    webBase.replace(/\/+$/u, "") +
+      `/web/exports/${encodeURIComponent(exportId)}`,
+  );
+  url.searchParams.set("namespace", namespaceSlug);
+  url.searchParams.set("space", spaceId);
+  return `${url.pathname}${url.search}`;
+}
+
 function joinPromptEndpoint(
   webBase: string,
   namespaceSlug: string,
@@ -261,6 +287,7 @@ export function SpaceSettingsClient({
   namespace,
   space: initialSpace,
   joinPrompt: initialJoinPrompt,
+  initialExport = null,
   navigation,
   webBase,
   personal,
@@ -310,6 +337,18 @@ export function SpaceSettingsClient({
   const [confirmation, setConfirmation] = useState<
     ConfirmationState | undefined
   >();
+  const [spaceExport, setSpaceExport] = useState<ExportRecord | null>(
+    initialExport,
+  );
+  const [prevInitialExport, setPrevInitialExport] = useState(initialExport);
+  if (initialExport !== prevInitialExport) {
+    setPrevInitialExport(initialExport);
+    setSpaceExport(initialExport);
+  }
+  const [exportConflict, setExportConflict] = useState<string | undefined>();
+  const [exportPollError, setExportPollError] = useState(false);
+  const [exportPollTick, setExportPollTick] = useState(0);
+  const [now, setNow] = useState(readAt);
 
   const inFlightRef = useRef(false);
   const deleteConfirmationRef = useRef({ id: 0, open: false });
@@ -421,6 +460,7 @@ export function SpaceSettingsClient({
         id: updated.id,
         slug: updated.slug,
         name: updated.name,
+        role: updated.role ?? space.role,
         about: updated.about ?? null,
         visibility:
           updated.visibility === undefined
@@ -662,7 +702,94 @@ export function SpaceSettingsClient({
   }
 
   const archived = space.state === "archived";
-  const mayDelete = archived && space.role === "owner";
+  const isOwner = space.role === "owner";
+  const mayDelete = archived && isOwner;
+  const runningExportId =
+    isOwner && spaceExport?.state === "running" ? spaceExport.id : undefined;
+
+  useEffect(() => {
+    if (!runningExportId) return;
+    let cancelled = false;
+    const timer = window.setTimeout(
+      () => {
+        void networkResult(() =>
+          readSpaceExportAction({
+            namespace: namespace.slug,
+            exportId: runningExportId,
+          }),
+        ).then((result) => {
+          if (cancelled) return;
+          if (result.ok) {
+            setNow(Date.now());
+            setExportPollError(false);
+            setSpaceExport(result.value);
+            if (result.value.state === "running") {
+              setExportPollTick((tick) => tick + 1);
+            }
+          } else if (
+            result.code === "not_found.generic" ||
+            result.code === "export.not_starter"
+          ) {
+            setExportPollError(false);
+            setSpaceExport(null);
+          } else {
+            setExportPollError(true);
+          }
+        });
+      },
+      exportPollError ? 5000 : 2000,
+    );
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [runningExportId, namespace.slug, exportPollTick, exportPollError]);
+
+  async function startExport() {
+    if (!isOwner || inFlightRef.current) return;
+    inFlightRef.current = true;
+    const slot = "export";
+    const key = keyForWrite(slot, {
+      namespace: namespace.slug,
+      space: space.id,
+    });
+    setPending({ kind: "export" });
+    setConfirmation((current) =>
+      current?.kind === "export" ? { ...current, error: undefined } : current,
+    );
+    try {
+      const result = await networkResult(() =>
+        startSpaceExportAction({
+          namespace: namespace.slug,
+          space: space.id,
+          idempotencyKey: key,
+        }),
+      );
+      clearKeyAfterResult(slot, result.ok, result.ok ? undefined : result.code);
+      if (!result.ok) {
+        if (result.code === "export.running") {
+          setExportConflict(
+            result.detail ?? t("web.spaces.spaceExport.conflictFallback"),
+          );
+          setConfirmation(undefined);
+          return;
+        }
+        const detail = result.detail ?? t("web.spaces.spaceExport.unavailable");
+        setConfirmation((current) =>
+          current?.kind === "export" ? { ...current, error: detail } : current,
+        );
+        return;
+      }
+      setNow(Date.now());
+      setExportConflict(undefined);
+      setExportPollError(false);
+      setSpaceExport(result.value);
+      setConfirmation(undefined);
+    } finally {
+      inFlightRef.current = false;
+      setPending(null);
+    }
+  }
 
   async function requestDeletion(confirmed?: { id: number; name: string }) {
     if (!mayDelete || inFlightRef.current) return;
@@ -1073,6 +1200,21 @@ export function SpaceSettingsClient({
         ),
       },
     };
+  } else if (confirmation?.kind === "export" && isOwner) {
+    viewConfirmation = {
+      kind: "action",
+      intent: "export",
+      title: t("web.spaces.spaceExport.dialogTitle", { name: space.name }),
+      description: t("web.spaces.spaceExport.dialogDescription"),
+      children: <p>{t("web.spaces.spaceExport.dialogNote")}</p>,
+      label: t("web.spaces.spaceExport.dialogConfirm"),
+      cancelLabel: t("web.spaces.spaceExport.dialogCancel"),
+      pending: pending?.kind === "export",
+      error: confirmation.error,
+      onConfirm: () => {
+        void startExport();
+      },
+    };
   } else if (confirmation?.kind === "code" && joinPrompt) {
     viewConfirmation = {
       kind: "action",
@@ -1171,6 +1313,144 @@ export function SpaceSettingsClient({
         }
       : navigation;
 
+  let exportRow: SpaceSetting | undefined;
+  if (isOwner) {
+    const startAction = (
+      <Button
+        variant="secondary"
+        size="page-action"
+        onClick={() => {
+          if (!inFlightRef.current) {
+            setConfirmation({ kind: "export" });
+          }
+        }}
+      >
+        {t("web.spaces.spaceExport.action")}
+      </Button>
+    );
+    const expired =
+      spaceExport?.state === "ready" &&
+      spaceExport.expires_at !== null &&
+      Date.parse(spaceExport.expires_at) <= now;
+    if (exportConflict) {
+      exportRow = {
+        id: "export",
+        label: t("web.spaces.spaceExport.label"),
+        value: <bdi>{exportConflict}</bdi>,
+        hint: t("web.spaces.spaceExport.conflictHint"),
+        action: startAction,
+      };
+    } else if (spaceExport?.state === "running") {
+      const progress = spaceExport.progress;
+      const counted = progress !== null && progress.total > 0;
+      const progressText = counted
+        ? t("web.spaces.spaceExport.runningProgress", {
+            done: progress.done,
+            total: progress.total,
+          })
+        : t("web.spaces.spaceExport.running");
+      exportRow = {
+        id: "export",
+        label: t("web.spaces.spaceExport.label"),
+        value: (
+          <SpaceExportProgress
+            done={progress?.done}
+            total={progress?.total}
+            label={progressText}
+            meterLabel={t("web.spaces.spaceExport.progressLabel")}
+          />
+        ),
+        hint: exportPollError
+          ? t("web.spaces.spaceExport.refreshError")
+          : t("web.spaces.spaceExport.runningHint"),
+        action: exportPollError ? (
+          <Button
+            variant="ghost"
+            size="page-action"
+            onClick={() => {
+              setExportPollError(false);
+              setExportPollTick((tick) => tick + 1);
+            }}
+          >
+            {t("web.spaces.spaceExport.checkAgain")}
+          </Button>
+        ) : undefined,
+      };
+    } else if (spaceExport?.state === "ready" && !expired) {
+      const fmt = formats(locale, timeZone);
+      const size =
+        spaceExport.size !== null ? fmt.size(spaceExport.size) : undefined;
+      const expires =
+        spaceExport.expires_at !== null
+          ? `${fmt.date(spaceExport.expires_at, now)}, ${fmt.time(spaceExport.expires_at)}`
+          : undefined;
+      const value =
+        size && expires
+          ? t("web.spaces.spaceExport.readyWithSizeUntil", { size, expires })
+          : size
+            ? t("web.spaces.spaceExport.readyWithSize", { size })
+            : expires
+              ? t("web.spaces.spaceExport.readyUntil", { expires })
+              : t("web.spaces.spaceExport.ready");
+      exportRow = {
+        id: "export",
+        label: t("web.spaces.spaceExport.label"),
+        value,
+        hint: t("web.spaces.spaceExport.readyHint"),
+        action: (
+          <Button
+            variant="secondary"
+            size="page-action"
+            leadingIcon={Download}
+            render={
+              <a
+                href={exportDownloadHref(
+                  webBase,
+                  spaceExport.id,
+                  namespace.slug,
+                  space.id,
+                )}
+              />
+            }
+          >
+            {t("web.spaces.spaceExport.download")}
+          </Button>
+        ),
+      };
+    } else if (expired) {
+      exportRow = {
+        id: "export",
+        label: t("web.spaces.spaceExport.label"),
+        value: t("web.spaces.spaceExport.expired"),
+        hint: t("web.spaces.spaceExport.expiredHint"),
+        action: startAction,
+      };
+    } else if (spaceExport?.state === "failed") {
+      exportRow = {
+        id: "export",
+        label: t("web.spaces.spaceExport.label"),
+        value: t("web.spaces.spaceExport.failed"),
+        hint: t("web.spaces.spaceExport.failedHint"),
+        action: startAction,
+      };
+    } else if (spaceExport?.state === "voided") {
+      exportRow = {
+        id: "export",
+        label: t("web.spaces.spaceExport.label"),
+        value: t("web.spaces.spaceExport.voided"),
+        hint: t("web.spaces.spaceExport.voidedHint"),
+        action: startAction,
+      };
+    } else {
+      exportRow = {
+        id: "export",
+        label: t("web.spaces.spaceExport.label"),
+        value: t("web.spaces.spaceExport.idle"),
+        action: startAction,
+      };
+    }
+  }
+
   return (
     <>
       <SpaceSettingsView
@@ -1213,6 +1493,7 @@ export function SpaceSettingsClient({
         visibilityConfirmNotice={visibilityConfirmNotice}
         agents={joinPrompt ? agentRows : []}
         danger={[
+          ...(exportRow ? [exportRow] : []),
           {
             id: "delete",
             label: "Delete",
@@ -1242,6 +1523,7 @@ export function SpaceSettingsClient({
           if (inFlightRef.current) return;
           deleteConfirmationRef.current.open = false;
           idempotencyKeysRef.current.delete("rotate-join-code");
+          idempotencyKeysRef.current.delete("export");
           setConfirmation(undefined);
         }}
         receipt={receipt}
