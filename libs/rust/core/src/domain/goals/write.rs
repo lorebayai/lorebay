@@ -1,4 +1,5 @@
 use chrono::Utc;
+use lorebay_messages::message;
 use sea_orm::{Set, prelude::DateTimeWithTimeZone};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -18,7 +19,7 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, LinkKind, SpaceAccessError, SpaceEntry, SpaceRole, Write, WriteOperation,
-    open_space, reserve_link_token,
+    messages, open_space, reserve_link_token,
 };
 
 /// Sets a finite goal, holding its owner's effective membership through commit.
@@ -228,10 +229,12 @@ async fn insert_checks(
             tenant_id: Set(row.tenant_id),
             position: Set(i32::try_from(position).map_err(anyhow::Error::from)?),
             wording: Set(quoted(
-                check
-                    .wording
-                    .as_deref()
-                    .ok_or_else(|| invalid("checks.wording", "Give words."))?,
+                check.wording.as_deref().ok_or_else(|| {
+                    invalid(
+                        "checks.wording",
+                        message!(messages, "core-validation-failed-goal-words-required"),
+                    )
+                })?,
                 caller,
             )),
             wording_version: Set(1),

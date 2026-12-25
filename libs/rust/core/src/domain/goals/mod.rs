@@ -1208,8 +1208,8 @@ pub enum GoalError {
         #[source]
         source: Box<Self>,
     },
-    #[error("{0}")]
-    StateInvalid(String),
+    #[error("{}", .0.english())]
+    StateInvalid(Message),
     #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("{}", self.message().english())]
@@ -1261,8 +1261,8 @@ impl GoalError {
             | Self::RequestStale(_)
             | Self::RequestWithdrawn(_)
             | Self::RoleHeld(_)
-            | Self::RoleNotAllowed(_)
-            | Self::StateInvalid(_) => self.to_string().into(),
+            | Self::RoleNotAllowed(_) => self.to_string().into(),
+            Self::StateInvalid(detail) => detail.clone(),
             Self::NotTargetCheck { check } => {
                 message!(
                     messages,

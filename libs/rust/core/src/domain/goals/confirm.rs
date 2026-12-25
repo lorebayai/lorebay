@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::slice;
 
+use lorebay_messages::{Value as MessageValue, message};
 use serde::Serialize;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -43,7 +44,7 @@ use crate::repository::{
 use crate::{
     CallTarget, Caller, LibraryState, OperationAccess, OperationHandle, PersonRequestError,
     REQUEST_RESOLVED, SpaceAccessError, SpaceError, StepUpWait, TargetKind, TextSanitizer, Write,
-    WriteOperation,
+    WriteOperation, messages,
 };
 
 const CONFIRMED: &str = "confirm_goal";
@@ -416,20 +417,24 @@ async fn require_decider(
 }
 
 fn require_confirmable(row: &space_goal::Model) -> Result<(), GoalError> {
-    let key = goal_key(row);
-    let why = if row.kind != "finite" {
-        "repeats".to_owned()
+    let goal = MessageValue::Text(goal_key(row));
+    let detail = if row.kind != "finite" {
+        message!(messages, "goal-state-invalid-confirm-repeats", goal = goal)
     } else {
         match row.state.as_str() {
             "active" => return Ok(()),
-            "proposed" => "isn't started yet".to_owned(),
-            "declined" => "was declined".to_owned(),
-            state => format!("is {state}"),
+            "proposed" => message!(messages, "goal-state-invalid-confirm-proposed", goal = goal),
+            "declined" => message!(messages, "goal-state-invalid-confirm-declined", goal = goal),
+            "achieved" | "dropped" => message!(
+                messages,
+                "goal-state-invalid-confirm-ended",
+                goal = goal,
+                state = MessageValue::Text(row.state.clone())
+            ),
+            _ => return Err(anyhow::anyhow!("Invalid goal state").into()),
         }
     };
-    Err(GoalError::StateInvalid(format!(
-        "{key} {why}, so it isn't confirmed."
-    )))
+    Err(GoalError::StateInvalid(detail))
 }
 
 fn reject_person_quote(caller: &Caller, quote: Option<&str>) -> Result<(), GoalError> {
