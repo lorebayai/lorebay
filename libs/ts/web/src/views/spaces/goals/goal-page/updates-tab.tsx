@@ -4,8 +4,8 @@ import {
   ProvenanceLine,
   type ProvenanceSegment,
 } from "@lorebay/ui/provenance-line";
+import { formats } from "@lorebay/ui/format";
 import { Check, TriangleAlert, X } from "lucide-react";
-import { dateLabel } from "./goal-model";
 import css from "./goal-tabs.module.css";
 
 type Update = {
@@ -40,7 +40,7 @@ function UpdateRow({
   const locale = useLocale();
   return (
     <li>
-      <time dateTime={date}>{dateLabel(locale, date)}</time>
+      <time dateTime={date}>{formats(locale, "UTC").monthDay(date)}</time>
       <div>
         <h2>{title}</h2>
         <p dir="auto">{text}</p>
@@ -49,7 +49,7 @@ function UpdateRow({
           <span>
             {health.label}
             {reportedHealth && ` · ${reportedHealth}`}
-            {next && ` · Next update ${dateLabel(locale, next)}`}
+            {next && ` · Next update ${formats(locale, "UTC").monthDay(next)}`}
           </span>
         </p>
       </div>

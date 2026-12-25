@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { ReactNode } from "react";
 import { fn } from "storybook/test";
+import { formats } from "../../../format";
 import { Card } from "../../../primitives/card";
 import { SlotPlaceholder } from "../../../primitives/slot-placeholder";
 import { agent, world } from "../../story-data/world";
@@ -48,7 +49,6 @@ import {
   RequestCounts,
   WidgetBody,
   dueWords,
-  relativeAge,
   type HomeAgent,
   type HomeContributor,
 } from "./index";
@@ -106,7 +106,7 @@ const live = storyLiveNowInput(asOf)
     spaceId: item.spaceId,
     agent: item.agent.name,
     headline: item.headline,
-    age: relativeAge((asOf - item.reportedAt) / 60_000),
+    age: formats("en").age((asOf - item.reportedAt) / 60_000),
     viewers: item.viewers?.map(({ name }) => name) ?? [],
     tasks: item.kind === "goal" ? item.tasks : [],
     startedAt: item.startedAt,

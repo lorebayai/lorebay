@@ -6,6 +6,7 @@ use aho_corasick::Anchored;
 use aho_corasick::automaton::Automaton;
 use aho_corasick::nfa::contiguous::NFA;
 use futures_util::TryStreamExt;
+use lorebay_messages::message;
 use lorebay_storage::StorageError;
 use lorebay_types::TextHiddenRun;
 use sea_orm::DatabaseTransaction;
@@ -29,7 +30,9 @@ use super::{
 use crate::entity::{space_agent_file, space_agent_file_version, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{AgentFileRepository, SpaceRepository};
-use crate::{AgentFileError, Caller, FileStreams, LibraryState, TextSanitizer, WriteOperation};
+use crate::{
+    AgentFileError, Caller, FileStreams, LibraryState, TextSanitizer, WriteOperation, messages,
+};
 
 #[derive(Debug, Error)]
 pub enum TaskPassageError {
@@ -616,7 +619,7 @@ fn check_note_passage(
         return Err(TaskError::Validation {
             field: "result.open",
             code: "required",
-            detail: "Send lines.start and lines.end.".into(),
+            detail: message!(messages, "core-validation-failed-passage-lines-required"),
         });
     };
     let file_key = format_key(KeyKind::File, file.number);

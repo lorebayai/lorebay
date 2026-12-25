@@ -33,6 +33,7 @@ import { Count, RequestCounts, Rows } from "@lorebay/ui/widget-content";
 import { WidgetFrame, type WidgetFrameProps } from "@lorebay/ui/widget-frame";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 import type { ChapterActor } from "@lorebay/ui/goal-history-list";
+import { useFormats } from "@lorebay/ui/format";
 import { isReleased } from "../../../../capabilities";
 import { routePath, type RouteId } from "../../../../routes";
 import {
@@ -46,7 +47,6 @@ import {
 import { peopleRequestHref } from "../../requests/waiting-on-people/waiting-on-people-view";
 import { requestTargetHref } from "../../requests/request-target";
 import {
-  ageText,
   needsStepUp,
   type Outcome,
   type Request,
@@ -725,7 +725,7 @@ function SummaryRows({ rows }: { rows: readonly SummaryRow[] }) {
 const rowLimits = { S: 3, M: 5, L: 8, phone: 1 };
 
 function WaitingAges({ data }: { data: Waiting }) {
-  const t = useTranslations();
+  const format = useFormats();
   const ageById = new Map(data.others.map(({ id, minutes }) => [id, minutes]));
   for (const request of [data.question, data.reviewRequest]) {
     if (request) ageById.set(request.id, request.minutes);
@@ -734,12 +734,7 @@ function WaitingAges({ data }: { data: Waiting }) {
     (age): age is number => age !== undefined,
   );
   if (!data.waitCount || ages.length !== data.waitCount) return null;
-  return (
-    <RequestAges
-      ages={ages}
-      oldest={ageText(t, Math.floor(Math.max(...ages)))}
-    />
-  );
+  return <RequestAges ages={ages} oldest={format.age(Math.max(...ages))} />;
 }
 
 function overviewAnswerKey({

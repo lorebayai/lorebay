@@ -1,3 +1,4 @@
+use lorebay_messages::message;
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -7,6 +8,7 @@ use super::{
     ResultConfidence, ResultDeliverable, ResultSection, TaskError, VerifiedItem, VerifiedItemInput,
     empty_sections_for, validate_nonempty_no_nul,
 };
+use crate::messages;
 
 pub const KEYWORD_MAX_CHARACTERS: usize = 200;
 pub const CHECKPOINT_HEADLINE_MAX_CHARACTERS: usize = 200;
@@ -147,7 +149,7 @@ impl TaskResultInput {
             return Err(TaskError::Validation {
                 field: "result",
                 code: "required",
-                detail: "Provide at least one result section.".into(),
+                detail: message!(messages, "core-validation-failed-result-section-required"),
             });
         }
         if let Some(headline) = &draft.headline {
@@ -242,7 +244,7 @@ fn validate_draft_items(draft: &TaskResultDraft) -> Result<(), TaskError> {
                 return Err(TaskError::Validation {
                     field: "result.open",
                     code: "invalid",
-                    detail: "Send if_happens only on watch_for notes.".into(),
+                    detail: message!(messages, "core-validation-failed-if-happens-watch-for"),
                 });
             }
             validate_nonempty_no_nul(if_happens, "result.open")?;
@@ -262,14 +264,14 @@ fn validate_note_passage(
         return Err(TaskError::Validation {
             field: "result.open",
             code: "invalid",
-            detail: "Send passage only on notes.".into(),
+            detail: message!(messages, "core-validation-failed-passage-notes-only"),
         });
     }
     if passage.version.is_some_and(|version| version < 1) {
         return Err(TaskError::Validation {
             field: "result.open",
             code: "invalid",
-            detail: "A passage's version and lines count from 1.".into(),
+            detail: message!(messages, "core-validation-failed-passage-min"),
         });
     }
     match (passage.start, passage.end) {
@@ -277,14 +279,14 @@ fn validate_note_passage(
             return Err(TaskError::Validation {
                 field: "result.open",
                 code: "invalid",
-                detail: "A passage's version and lines count from 1.".into(),
+                detail: message!(messages, "core-validation-failed-passage-min"),
             });
         }
         (Some(start), Some(end)) if start > end => {
             return Err(TaskError::Validation {
                 field: "result.open",
                 code: "invalid",
-                detail: "A passage's lines.start must not be past its lines.end.".into(),
+                detail: message!(messages, "core-validation-failed-passage-line-order"),
             });
         }
         (Some(_), Some(_)) | (None, None) => {}
@@ -292,7 +294,7 @@ fn validate_note_passage(
             return Err(TaskError::Validation {
                 field: "result.open",
                 code: "invalid",
-                detail: "Send both lines.start and lines.end, or leave lines out.".into(),
+                detail: message!(messages, "core-validation-failed-passage-lines-both"),
             });
         }
     }
@@ -300,7 +302,7 @@ fn validate_note_passage(
         return Err(TaskError::Validation {
             field: "result.open",
             code: "invalid",
-            detail: "Send version with lines, or leave both out.".into(),
+            detail: message!(messages, "core-validation-failed-passage-version-and-lines"),
         });
     }
     validate_nonempty_no_nul(&passage.file, "result.open")

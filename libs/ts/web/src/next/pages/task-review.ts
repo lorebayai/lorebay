@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import type {
   TaskDeclineReason,
   TaskDetail,
@@ -8,19 +9,15 @@ import type {
   TaskReviewState,
   TaskVerdictResponse,
 } from "../../api/tasks";
-import { noticeDate } from "../../tables/notice-change";
-import { ageText } from "../../views/spaces/requests/request";
 import type {
   Ask,
   LiveTaskResultBinding,
   Scene,
 } from "../../views/spaces/tasks/task-page/model";
 import type { EarlierVerdict } from "../../views/spaces/tasks/task-page/use-task";
-import { longAge } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import {
   canActInSpace,
   type TaskClock,
-  type TaskReading,
   type TaskSpaceAccess,
 } from "./task-projection";
 
@@ -37,12 +34,12 @@ export const DECLINE_REASON_LABELS: Record<TaskDeclineReason, string> = {
 };
 
 function day(at: string, { locale, now, timeZone }: TaskClock) {
-  return noticeDate(locale, at, timeZone, now);
+  return formats(locale, timeZone).date(at, now);
 }
 
-function age(at: string, { t, now }: TaskReading) {
+function age(at: string, { locale, now }: TaskClock) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
-  return longAge(ageText(t, minutes)) ?? "";
+  return formats(locale).age(minutes, "words");
 }
 
 function firstName(name: string) {
@@ -83,7 +80,7 @@ export function returnedSponsorAsk(
   standing: TaskVerdictResponse | undefined,
   isSponsor: boolean,
   isCurrentSelection: boolean,
-  clock: TaskReading,
+  clock: TaskClock,
   taskHref?: string,
 ): Ask | undefined {
   if (
@@ -273,7 +270,7 @@ export function projectCompletedReview(
     space: TaskSpaceAccess;
     writable: boolean;
     isSponsor: boolean;
-    clock: TaskReading;
+    clock: TaskClock;
     taskHref?: string;
   },
 ): CompletedReviewProjection {

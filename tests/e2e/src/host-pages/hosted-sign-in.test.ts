@@ -32,35 +32,43 @@ base(
   },
 );
 
-test("web/account/accounts: Say a browser's sign-in ended when it can't be renewed", async ({
-  page,
-  discovery,
-}) => {
-  const web = discovery.bases.web;
-  const session = {
-    accessToken: `e30.${Buffer.from('{"sub":"viewer"}').toString("base64url")}.signature`,
-    refreshToken: "refresh",
-    // Near enough to its end that the next page renews it, which the server refuses.
-    expiresAt: Date.now() + 30_000,
-  };
-  await page.context().addCookies([
-    {
-      name: "__Host-lorebay-session.0",
-      value: Buffer.from(JSON.stringify(session)).toString("base64url"),
-      domain: new URL(web).hostname,
-      path: "/",
-      secure: true,
-      httpOnly: true,
-    },
-  ]);
-  await page.goto(web + "/settings/profile");
-  await expect(page).toHaveURL(
-    web + "/sign-in?next=%2Fsettings%2Fprofile&notice=session.ended",
-  );
-  await expect(
-    page.getByText("This browser's sign-in ended. Sign in again."),
-  ).toBeVisible();
-});
+for (const [title, path, target] of [
+  [
+    "web/account/accounts: Say a browser's sign-in ended when it can't be renewed",
+    "/settings/profile",
+    "/sign-in?next=%2Fsettings%2Fprofile&notice=session.ended",
+  ],
+  [
+    "web/account/accounts: Say a browser's sign-in ended at start when it can't be renewed",
+    "/",
+    "/sign-in?notice=session.ended",
+  ],
+] as const) {
+  test(title, async ({ page, discovery }) => {
+    const web = discovery.bases.web;
+    const session = {
+      accessToken: `e30.${Buffer.from('{"sub":"viewer"}').toString("base64url")}.signature`,
+      refreshToken: "refresh",
+      // Near enough to its end that the next page renews it, which the server refuses.
+      expiresAt: Date.now() + 30_000,
+    };
+    await page.context().addCookies([
+      {
+        name: "__Host-lorebay-session.0",
+        value: Buffer.from(JSON.stringify(session)).toString("base64url"),
+        domain: new URL(web).hostname,
+        path: "/",
+        secure: true,
+        httpOnly: true,
+      },
+    ]);
+    await page.goto(web + path);
+    await expect(page).toHaveURL(web + target);
+    await expect(
+      page.getByText("This browser's sign-in ended. Sign in again."),
+    ).toBeVisible();
+  });
+}
 
 base(
   "web/account/accounts: Say a sign-in ended where the start page finds it refused",

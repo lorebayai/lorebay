@@ -530,9 +530,9 @@ impl From<TaskAccessError> for ApiProblem {
             TaskAccessError::NotHolder(_) => Self::new(TASK_NOT_HOLDER, detail),
             TaskAccessError::PermissionRequired => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),
             TaskAccessError::Space(error) => error.into(),
-            TaskAccessError::StateInvalid(_) | TaskAccessError::StateOperationInvalid { .. } => {
-                Self::new(TASK_STATE_INVALID, detail)
-            }
+            TaskAccessError::StateInvalid(_)
+            | TaskAccessError::StateOperationInvalid { .. }
+            | TaskAccessError::Waiting { .. } => Self::new(TASK_STATE_INVALID, detail),
             error => Self::internal(&error),
         }
     }
@@ -575,7 +575,7 @@ impl From<TaskError> for ApiProblem {
         match error {
             TaskError::Access(error) => error.into(),
             TaskError::Caller(error) => error.into(),
-            TaskError::NotAbandoned(_) => Self::new(TASK_NOT_ABANDONED, error.to_string()),
+            TaskError::NotAbandoned(_) => Self::new(TASK_NOT_ABANDONED, error.message()),
             TaskError::CancelPreview(preview) => {
                 let mut problem = validation_failed(vec![
                     InvalidField::builder()
@@ -584,21 +584,19 @@ impl From<TaskError> for ApiProblem {
                         .detail("Confirm this cancellation.")
                         .build(),
                 ]);
-                problem.preview = Some(vec![PreviewItem::Line(preview.into())]);
+                problem.preview = Some(vec![PreviewItem::Line(preview)]);
                 problem.into()
             }
             TaskError::CheckpointNotFound
             | TaskError::NotFound
             | TaskError::VerifiedItemNotFound => Self::not_found(),
-            TaskError::AlreadyDecided(_) => Self::new(REQUEST_ALREADY_DECIDED, error.to_string()),
-            TaskError::GoalNotInForce(_) => Self::new(TASK_GOAL_NOT_IN_FORCE, error.to_string()),
-            TaskError::OtherSponsor(_) => Self::new(TASK_OTHER_SPONSOR, error.to_string()),
-            TaskError::OwnPartyAccept(_) => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string()),
-            TaskError::RelayNotAllowed(_) => {
-                Self::new(REQUEST_RELAY_NOT_ALLOWED, error.to_string())
-            }
-            TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.to_string()),
-            TaskError::ReviewOpen(_) => Self::new(TASK_REVIEW_OPEN, error.to_string()),
+            TaskError::AlreadyDecided(_) => Self::new(REQUEST_ALREADY_DECIDED, error.message()),
+            TaskError::GoalNotInForce(_) => Self::new(TASK_GOAL_NOT_IN_FORCE, error.message()),
+            TaskError::OtherSponsor(_) => Self::new(TASK_OTHER_SPONSOR, error.message()),
+            TaskError::OwnPartyAccept(_) => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.message()),
+            TaskError::RelayNotAllowed(_) => Self::new(REQUEST_RELAY_NOT_ALLOWED, error.message()),
+            TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.message()),
+            TaskError::ReviewOpen(_) => Self::new(TASK_REVIEW_OPEN, error.message()),
             TaskError::Passage(error) => {
                 let code = match error.code() {
                     "task.passage_not_deliverable" => TASK_PASSAGE_NOT_DELIVERABLE,
@@ -611,12 +609,12 @@ impl From<TaskError> for ApiProblem {
                 };
                 Self::new(code, error.to_string())
             }
-            TaskError::VersionChanged(_) => Self::new(REQUEST_VERSION_CHANGED, error.to_string()),
+            TaskError::VersionChanged(_) => Self::new(REQUEST_VERSION_CHANGED, error.message()),
             TaskError::CheckpointTooLong { .. } => {
-                Self::invalid("body", "too_long", error.to_string())
+                Self::invalid("body", "too_long", error.message())
             }
             TaskError::ResultSectionTooLong { section, .. } => {
-                Self::invalid(section.field_name(), "too_long", error.to_string())
+                Self::invalid(section.field_name(), "too_long", error.message())
             }
             TaskError::Filter(error) => error.into(),
             TaskError::InvalidCursor => invalid_cursor().into(),

@@ -398,6 +398,7 @@ fn agent_sign_in_model(
         account_id: Set(code.account_id),
         tenant_id: Set(code.tenant_id),
         oauth_client_id: Set(code.oauth_client_id),
+        redirect_uri: Set(code.redirect_uri.clone()),
         sponsor_person_id: Set(sponsor_person_id),
         last_refused_name: Set(None),
         first_used_at: Set(None),

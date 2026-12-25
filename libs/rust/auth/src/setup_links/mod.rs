@@ -1,19 +1,22 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use lorebay_core::{ActorChannel, CallerError, PersonError, SetupLinkSpaceOffer};
+use lorebay_core::{ActorChannel, CallerError, PersonError, SetupLinkSpaceOffer, TenantError};
 use lorebay_http::{
     CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, IDEMPOTENCY_IN_PROGRESS,
     IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC,
     SERVER_INTERNAL, VALIDATION_FAILED,
 };
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::Secret;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::problem::{PERSON_SETUP_LINK_CHANGED, SETUP_LINK_ENDED};
-use crate::{OrgRole, SETUP_LINK_NOT_OFFERED};
+use crate::problem::{
+    PERSON_SETUP_LINK_CHANGED, SETUP_LINK_ENDED, setup_links_not_offered_message,
+};
+use crate::{OrgRole, SETUP_LINK_NOT_OFFERED, messages};
 
 mod accept;
 mod confirm;
@@ -90,39 +93,68 @@ pub struct SetupLinkGiven {
 
 #[derive(Debug, Error)]
 pub enum SetupLinkError {
-    #[error("This account was deleted.")]
+    #[error("{}", self.message().english())]
     AccountDeleted,
-    #[error("{}", CallerError::AccountStopped)]
+    #[error("{}", self.message().english())]
     AccountStopped,
     #[error(transparent)]
     Caller(#[from] CallerError),
-    #[error("This link changed since you opened it. Check it again.")]
+    #[error("{}", self.message().english())]
     Changed,
-    #[error("This setup link was used or has expired. Ask for a new one.")]
+    #[error("{}", self.message().english())]
     Ended,
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Give a valid email address.")]
+    #[error("{}", self.message().english())]
     InvalidEmail,
-    #[error("The lifetime must be greater than zero and at most 30 days.")]
+    #[error("{}", self.message().english())]
     InvalidLifetime,
-    #[error("A setup link names each of its organization's spaces once.")]
+    #[error("{}", self.message().english())]
     InvalidSpaces,
-    #[error("Not found")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("{org}'s people come from its Users file, so Lorebay gives no setup links here.")]
+    #[error("{}", self.message().english())]
     NotOffered { org: String },
     #[error(transparent)]
     Person(#[from] PersonError),
-    #[error("{name}'s org is only for {name}, so no one else can join it.")]
+    #[error("{}", self.message().english())]
     PersonalNamespace { name: String },
-    #[error("A setup link can name at most {limit} spaces.")]
+    #[error("{}", self.message().english())]
     TooManySpaces { limit: usize },
 }
 
 impl SetupLinkError {
+    /// The refusal's words; empty for failures answered as server errors.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::AccountDeleted => CallerError::AccountDeleted.message(),
+            Self::AccountStopped => CallerError::AccountStopped.message(),
+            Self::Caller(error) => error.message(),
+            Self::Changed => message!(messages, "person-setup-link-changed"),
+            Self::Ended => message!(messages, "setup-link-ended-link"),
+            Self::Idempotency(error) => error.message(),
+            Self::Internal(_) => Message::default(),
+            Self::InvalidEmail => message!(messages, "auth-validation-failed-setup-link-email"),
+            Self::InvalidLifetime => {
+                message!(messages, "auth-validation-failed-setup-link-lifetime")
+            }
+            Self::InvalidSpaces => message!(messages, "auth-validation-failed-setup-link-spaces"),
+            Self::NotFound => message!(messages, "auth-not-found-generic-short"),
+            Self::NotOffered { org } => setup_links_not_offered_message(org),
+            Self::Person(error) => error.message(),
+            Self::PersonalNamespace { name } => {
+                TenantError::PersonalNamespace { name: name.clone() }.message()
+            }
+            Self::TooManySpaces { limit } => message!(
+                messages,
+                "auth-validation-failed-setup-link-too-many-spaces",
+                limit = MessageValue::Count(i64::try_from(*limit).unwrap_or(i64::MAX))
+            ),
+        }
+    }
+
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED.code,

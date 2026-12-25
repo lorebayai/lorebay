@@ -39,20 +39,6 @@ export function shownTarget(target: Target): Target | undefined {
   return target.spaceOnly ? undefined : target;
 }
 
-export function ageText(t: Translate, minutes: number) {
-  if (minutes >= 1440)
-    return t("web.requests.age.days", {
-      count: String(Math.floor(minutes / 1440)),
-    });
-  if (minutes >= 60)
-    return t("web.requests.age.hours", {
-      count: String(Math.floor(minutes / 60)),
-    });
-  return t("web.requests.age.minutes", {
-    count: String(Math.max(1, minutes)),
-  });
-}
-
 export type Option = { id: string; label: string; recommended?: boolean };
 
 export type Changes = readonly {
