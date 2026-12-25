@@ -544,7 +544,7 @@ async fn add_person_gives_no_setup_link_to_stopped_account_new_to_org() -> Resul
 }
 
 #[tokio::test]
-async fn add_person_gives_setup_link_to_former_member_without_password_or_identity() -> Result<()> {
+async fn add_person_gives_setup_link_to_former_member_who_never_signed_in() -> Result<()> {
     with_database(async |db| {
         let orgs = TwoOrgs::setup(db).await?;
         let account = create_account(&orgs, "cho", "Sam Cho", None).await?;

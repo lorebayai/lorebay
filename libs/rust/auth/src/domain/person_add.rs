@@ -808,14 +808,17 @@ async fn add_in_org(
         .build())
 }
 
-/// A link sets the password, so an account with one, or a linked sign-in, gets none. `stopped_at`
-/// clears as this write commits, and a Host may set it on an account that was never in the org.
+/// A link sets the password: an account with one, a linked sign-in or a past sign-in gets none.
+/// `stopped_at` clears as this write commits, and a Host may set it on an account never in the org.
 async fn is_former_member_due_link(
     tx: &DatabaseTransaction,
     context: &AddContext,
     account: &account::Model,
 ) -> Result<bool, DbErr> {
-    if account.stopped_at.is_none() || has_password_or_identity(tx, account.id).await? {
+    if account.stopped_at.is_none()
+        || account.signed_in_before
+        || has_password_or_identity(tx, account.id).await?
+    {
         return Ok(false);
     }
     Ok(AccountPersonRepository { connection: tx }
