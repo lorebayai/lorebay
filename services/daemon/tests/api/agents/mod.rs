@@ -1,6 +1,7 @@
 pub(crate) mod agent_files;
 mod agent_headers;
 mod mcp;
+mod task_status;
 mod unattended_runs;
 
 use crate::helpers as api_helpers;
@@ -104,8 +105,10 @@ async fn assert_own_agent_pages(
             json!({
                 "status": {
                     "waiting_on_you": 0,
+                    "failed": 0,
                     "quiet": 0,
                     "waiting_on": 0,
+                    "blocked": 0,
                     "working": 0,
                     "idle": 2
                 },
@@ -224,8 +227,6 @@ async fn assert_own_agent_filters(server: &Server, alice: &Value) {
     for (field, value) in [
         ("vendor", "unknown"),
         ("status", "bogus"),
-        ("status", "failed"),
-        ("status", "blocked"),
         ("status", "working,idle"),
         ("connection", "bogus"),
         ("sort", "recent"),
@@ -2416,10 +2417,12 @@ async fn list_agents_derives_status_and_sorts_by_attention() {
     let team = create_space(&server, &alice, "Team").await;
     let bob_space = create_space(&server, &bob, "Bob Space").await;
     let bob_slug = bob_space["slug"].as_str().unwrap();
-    let active_task = seed_status_agents(&server, &alice, &bob, bob_slug).await;
+    let seeded = seed_status_agents(&server, &alice, &bob, bob_slug).await;
     let page = list_page(&server, &alice, &agents_path(), &[]).await;
     let bob_id = person_id_by_username(&server, &alice, "bob").await;
-    assert_status_fields(&page, &team, &bob_space, &active_task, &bob_id);
+    assert_status_fields(&page, &team, &bob_space, &seeded, &bob_id);
+    let failed = list_page(&server, &alice, &agents_path(), &[("status", "failed")]).await;
+    assert_eq!(names(&failed), json!(["D-Failed"]));
     assert_status_waiting_details(&server, &alice).await;
     assert_status_filters(&server, &alice, &team, bob_slug, &page).await;
     assert_quiet_and_request_waiting_statuses(&server, &alice).await;
@@ -2545,11 +2548,11 @@ async fn assert_quiet_and_waiting_you_page(
             "E-WaitYou",
             "G-QuestionYou",
             "H-ApprovalYou",
+            "D-Failed",
             "Q-Quiet",
             "B-Working",
             "C-WaitOther",
             "A-Idle",
-            "D-Failed",
             "F-Disconnected"
         ])
     );
@@ -2603,18 +2606,18 @@ async fn assert_quiet_cleared_on_checkpoint(
             "E-WaitYou",
             "G-QuestionYou",
             "H-ApprovalYou",
+            "D-Failed",
             "B-Working",
             "C-WaitOther",
             "Q-Quiet",
             "A-Idle",
-            "D-Failed",
             "F-Disconnected"
         ])
     );
 }
 
 async fn assert_status_waiting_details(server: &Server, alice: &Value) {
-    for (agent, status) in [("/A-Idle", "idle"), ("/D-Failed", "idle")] {
+    for (agent, status) in [("/A-Idle", "idle"), ("/D-Failed", "failed")] {
         let detail: Value = get_agent_detail(server, alice, agent)
             .await
             .json()
@@ -2653,7 +2656,12 @@ async fn assert_status_waiting_details(server: &Server, alice: &Value) {
     assert_eq!(c_detail["waiting"], json!([]));
 }
 
-async fn seed_status_agents(server: &Server, alice: &Value, bob: &Value, bob_slug: &str) -> Value {
+async fn seed_status_agents(
+    server: &Server,
+    alice: &Value,
+    bob: &Value,
+    bob_slug: &str,
+) -> (Value, Value) {
     let (a_idle, b_working, c_wait_other, d_failed, e_wait_you, f_disc) = (
         authorize_only(server, alice, "A-Idle").await,
         authorize_only(server, alice, "B-Working").await,
@@ -2683,14 +2691,14 @@ async fn seed_status_agents(server: &Server, alice: &Value, bob: &Value, bob_slu
     }
     revoke(server, "F-Disconnected", alice["access_token"].as_str()).await;
     let active_task = tasks::create(server, &b_working, "team", "Work task").await;
-    seed_status_tasks(
+    let failed_task = seed_status_tasks(
         server,
         alice,
         (&a_idle, &c_wait_other, &d_failed, &e_wait_you),
         bob_slug,
     )
     .await;
-    active_task
+    (active_task, failed_task)
 }
 
 async fn seed_status_tasks(
@@ -2698,7 +2706,7 @@ async fn seed_status_tasks(
     alice: &Value,
     (a_idle, c_wait_other, d_failed, e_wait_you): (&Value, &Value, &Value, &Value),
     bob_slug: &str,
-) {
+) -> Value {
     seed_agent_ended_task_tie(server, a_idle).await;
     let fail_task = tasks::create(server, d_failed, "team", "Fail task").await;
     let done_task = tasks::create(server, d_failed, "team", "Earlier done").await;
@@ -2743,6 +2751,7 @@ async fn seed_status_tasks(
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
+    fail_task
 }
 
 async fn seed_agent_ended_task_tie(server: &Server, agent: &Value) {
@@ -2777,10 +2786,12 @@ async fn assert_ordinary_proposal_stays_working(server: &Server, alice: &Value) 
         page["counts"]["status"],
         json!({
             "waiting_on_you": 1,
+            "failed": 1,
             "quiet": 0,
             "waiting_on": 0,
+            "blocked": 0,
             "working": 2,
-            "idle": 2
+            "idle": 1
         })
     );
     let working = list_page(server, alice, &agents_path(), &[("status", "working")]).await;
@@ -2848,21 +2859,29 @@ async fn submit_agent_request(
     assert_eq!(response.status(), StatusCode::CREATED);
 }
 
+fn task_ref(space: &Value, task: &Value) -> Value {
+    json!({
+        "task_id": task["task_id"],
+        "key": task["key"],
+        "space": {"id": space["id"], "slug": space["slug"], "name": space["name"]}
+    })
+}
+
 fn assert_status_fields(
     page: &Value,
     team: &Value,
     bob_space: &Value,
-    active_task: &Value,
+    (active_task, failed_task): &(Value, Value),
     bob_id: &str,
 ) {
     assert_eq!(
         names(page),
         json!([
             "E-WaitYou",
+            "D-Failed",
             "B-Working",
             "C-WaitOther",
             "A-Idle",
-            "D-Failed",
             "F-Disconnected"
         ])
     );
@@ -2871,10 +2890,12 @@ fn assert_status_fields(
         page["counts"]["status"],
         json!({
             "waiting_on_you": 1,
+            "failed": 1,
             "quiet": 0,
             "waiting_on": 1,
+            "blocked": 0,
             "working": 1,
-            "idle": 2
+            "idle": 1
         })
     );
     let team_space = json!([{"id": team["id"], "slug": team["slug"], "name": team["name"], "role": "contributor"}]);
@@ -2882,24 +2903,19 @@ fn assert_status_fields(
     let items = page["items"].as_array().unwrap();
     assert_eq!(items[0]["status"], "waiting_on_you");
     assert_eq!(items[0]["spaces"], team_space);
-    assert_eq!(items[1]["status"], "working");
-    assert_eq!(items[1]["spaces"], team_space);
-    assert_eq!(
-        items[1]["current_task"],
-        json!({
-            "task_id": active_task["task_id"],
-            "key": active_task["key"],
-            "space": {"id": team["id"], "slug": team["slug"], "name": team["name"]}
-        })
-    );
-    assert_eq!(items[2]["status"], "waiting_on");
-    assert_eq!(items[2]["waiting_on"], bob_id);
-    assert_eq!(items[2]["waiting_on_name"], "bob");
-    assert_eq!(items[2]["spaces"], other_space);
-    assert_eq!(items[2]["current_task"]["space"]["id"], bob_space["id"]);
-    assert_eq!(items[3]["status"], "idle");
-    assert_eq!(items[3].get("current_task"), Some(&Value::Null));
-    assert!(items[3]["last_task_at"].is_string());
+    assert!(items[0].get("status_task").is_none());
+    assert_eq!(items[1]["status"], "failed");
+    assert_eq!(items[1]["status_task"], task_ref(team, failed_task));
+    assert_eq!(items[1].get("current_task"), Some(&Value::Null));
+    assert!(items[1]["last_task_at"].is_string());
+    assert_eq!(items[2]["status"], "working");
+    assert_eq!(items[2]["spaces"], team_space);
+    assert_eq!(items[2]["current_task"], task_ref(team, active_task));
+    assert_eq!(items[3]["status"], "waiting_on");
+    assert_eq!(items[3]["waiting_on"], bob_id);
+    assert_eq!(items[3]["waiting_on_name"], "bob");
+    assert_eq!(items[3]["spaces"], other_space);
+    assert_eq!(items[3]["current_task"]["space"]["id"], bob_space["id"]);
     assert_eq!(items[4]["status"], "idle");
     assert_eq!(items[4].get("current_task"), Some(&Value::Null));
     assert!(items[4]["last_task_at"].is_string());
@@ -2923,7 +2939,7 @@ async fn assert_status_filters(
     .await;
     assert_eq!(
         names(&filtered),
-        json!(["E-WaitYou", "A-Idle", "D-Failed", "F-Disconnected"])
+        json!(["E-WaitYou", "A-Idle", "F-Disconnected"])
     );
     let only_working = list_page(server, alice, &agents_path(), &[("status", "working")]).await;
     assert_eq!(names(&only_working), json!(["B-Working"]));
@@ -2942,10 +2958,10 @@ async fn assert_status_filters(
         names(&in_both),
         json!([
             "E-WaitYou",
+            "D-Failed",
             "B-Working",
             "C-WaitOther",
-            "A-Idle",
-            "D-Failed"
+            "A-Idle"
         ])
     );
     let expected_ids: Vec<&str> = full_page["items"]

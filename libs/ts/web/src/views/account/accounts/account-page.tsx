@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { RouteId } from "../../../routes";
 import { FrameWebBase } from "../../../shell/app-frame";
 import {
@@ -15,13 +16,7 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { useContext, type ReactNode } from "react";
 import styles from "./account-page.module.css";
 
-const titles = {
-  "sign-in-and-security": "Sign-in & security",
-  appearance: "Appearance",
-  tokens: "Tokens",
-};
-
-type AccountScreen = keyof typeof titles;
+type AccountScreen = "sign-in-and-security" | "appearance" | "tokens";
 export type GuardChange = <Args extends unknown[]>(
   change: (...args: Args) => void,
 ) => (...args: Args) => void;
@@ -57,6 +52,7 @@ export function AccountSkeleton({
   screen: AccountScreen;
   compact: boolean;
 }) {
+  const t = useTranslations();
   const groups = {
     appearance: [3, 3],
     tokens: compact ? [1] : [3, 2],
@@ -66,7 +62,7 @@ export function AccountSkeleton({
     <div
       className={styles.content}
       aria-busy="true"
-      aria-label="Loading page"
+      aria-label={t("web.account.page.loadingPage")}
       role="status"
     >
       {groups.map((count, index) => (
@@ -106,7 +102,14 @@ export function AccountPage({
     guardChange: GuardChange,
   ) => ReactNode;
 }) {
+  const t = useTranslations();
   const offline = state === "offline";
+  const backLabel =
+    screen === "sign-in-and-security"
+      ? t("web.account.page.backTo.signInAndSecurity")
+      : screen === "appearance"
+        ? t("web.account.page.backTo.appearance")
+        : t("web.account.page.backTo.tokens");
 
   if (state === "unknown" || state === "no-access")
     return (
@@ -114,7 +117,7 @@ export function AccountPage({
         state={state}
         phone={compact}
         onBack={onBack}
-        backLabel={`Back to ${titles[screen]}`}
+        backLabel={backLabel}
       />
     );
   if (state === "offline-empty")

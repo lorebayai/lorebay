@@ -5,8 +5,10 @@ import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 
 import {
+  archiveSpace,
   changeSpace,
   deleteSpace,
+  restoreSpace,
   rotateJoinCode,
   spaceAccessPatch,
   type ChangedSpace,
@@ -32,6 +34,7 @@ const changeSpaceSchema = z
     slug: z.string().optional(),
     agent_ok: z.boolean().optional(),
     agent_role: z.enum(["contributor", "viewer"]).optional(),
+    expected_name: z.string().optional(),
     ...spaceAccessPatch,
     idempotencyKey: z.uuidv7(),
   })
@@ -52,6 +55,31 @@ const rotateJoinCodeSchema = z.strictObject({
   space: liveSlug,
   idempotencyKey: z.uuidv7(),
 });
+
+const archiveSpaceSchema = z.strictObject({
+  namespace: liveSlug,
+  space: z.uuid(),
+  confirm: z.boolean(),
+  idempotencyKey: z.uuidv7(),
+});
+
+const restoreSpaceSchema = z.strictObject({
+  namespace: liveSlug,
+  space: z.uuid(),
+  idempotencyKey: z.uuidv7(),
+});
+
+const archivePreview = z.tuple([
+  z.object({
+    agents_disconnected: z.int().nonnegative(),
+    tasks_canceled: z.int().nonnegative(),
+    planned_tasks_returned: z.int().nonnegative(),
+    requests_withdrawn: z.int().nonnegative(),
+    goals_frozen: z.int().nonnegative(),
+  }),
+]);
+
+export type SpaceArchivePreview = z.infer<typeof archivePreview>[0];
 
 const deleteSpaceSchema = deleteSpace.input
   .strict()
@@ -134,6 +162,53 @@ export async function rotateJoinCodeAction(
   return spaceSettingsAnswer(async () => {
     await ensureSettingsReleased();
     return call(rotateJoinCode, scope, { idempotencyKey });
+  });
+}
+
+export async function archiveSpaceAction(
+  input: z.input<typeof archiveSpaceSchema>,
+): Promise<
+  SpaceSettingsActionResult<
+    | { kind: "preview"; counts: SpaceArchivePreview }
+    | { kind: "archived"; space: ChangedSpace }
+  >
+> {
+  const checked = archiveSpaceSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...payload } = checked.data;
+  return spaceSettingsAnswer(async () => {
+    await ensureSettingsReleased();
+    try {
+      const space = await call(archiveSpace, payload, { idempotencyKey });
+      return { kind: "archived", space };
+    } catch (error) {
+      if (
+        payload.confirm ||
+        !(error instanceof WebApiError) ||
+        error.kind !== "problem" ||
+        error.status !== 422 ||
+        error.code !== "validation.failed"
+      ) {
+        throw error;
+      }
+      const preview = archivePreview.safeParse(error.preview);
+      if (!preview.success) {
+        throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
+      }
+      return { kind: "preview", counts: preview.data[0] };
+    }
+  });
+}
+
+export async function restoreSpaceAction(
+  input: z.input<typeof restoreSpaceSchema>,
+): Promise<SpaceSettingsActionResult<ChangedSpace>> {
+  const checked = restoreSpaceSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...payload } = checked.data;
+  return spaceSettingsAnswer(async () => {
+    await ensureSettingsReleased();
+    return call(restoreSpace, payload, { idempotencyKey });
   });
 }
 

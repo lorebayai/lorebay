@@ -1,3 +1,5 @@
+import { formats } from "../../../format";
+import { englishTranslator } from "../../story-data/translator";
 import { agent, space, world } from "../../story-data/world";
 import { measure, targetWords } from "../target-readings";
 import {
@@ -11,12 +13,13 @@ import {
 import type { CheckRowProps } from "./check-row";
 
 const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
+const englishFormats = formats("en");
 const terms = pricingTarget.target;
 const firstName = (name: string) => name.split(" ")[0] ?? name;
 
 export const targetRow = {
   checkKey: pricingTarget.key,
-  wording: `${pricingTarget.text} · ${targetWords(terms.direction, terms.target, terms.unit)} · baseline ${measure(terms.baseline, terms.unit)}`,
+  wording: `${pricingTarget.text} · ${targetWords(englishTranslator, englishFormats, terms.direction, terms.target, terms.unit)} · baseline ${measure(englishTranslator, englishFormats, terms.baseline, terms.unit)}`,
   state: pricingTarget.state,
   status: stateLine(terms.readings, terms),
   beside: newerLines(terms.readings, terms),

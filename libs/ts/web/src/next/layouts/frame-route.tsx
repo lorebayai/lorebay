@@ -38,7 +38,13 @@ import {
   withinBasePath,
   withPageQuery,
 } from "../../routes/web-address";
-import { routeIsVisible } from "../../shell/route-navigation";
+import { allowedRouteHref, routeIsVisible } from "../../shell/route-navigation";
+import { slugFromSpaceHref } from "../../views/spaces/space-address";
+import {
+  SpaceCreateDialog,
+  useCreateSpace,
+} from "../pages/space-create-dialog";
+import { usePhone } from "../pages/use-phone";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
 import { useRecordSearch } from "./record-search";
 import { HoldMove, MoveHeld, StartMove } from "./moved-address";
@@ -342,6 +348,19 @@ export default function FrameRoute({
     .slice(0, 100)
     .map(({ id }: { id: string }) => id);
   const namespaceId = namespace.id;
+  const personal = namespace.kind === "personal";
+  const phone = usePhone();
+  const [creatingSpace, setCreatingSpace] = useState(false);
+  const spaceSlugs = useMemo(
+    () =>
+      new Set(
+        frame.spaces.flatMap((entry) => {
+          const slug = slugFromSpaceHref(entry.href);
+          return slug ? [slug] : [];
+        }),
+      ),
+    [frame.spaces],
+  );
   const countsKey = `${reader}/${namespaceId}/${namespace.slug}`;
   const seenState = isReleased("seen_state", frame.released);
   const spaceSnapshot = seenState ? frame.spaces : undefined;
@@ -702,7 +721,7 @@ export default function FrameRoute({
       )
         return;
       if (status === 404) leaveLostNamespace();
-      else window.location.replace(window.location.href);
+      else window.location.reload();
     };
     void askServer(countsAddress(base, namespace, reader), signal).then(
       (response) => {
@@ -914,6 +933,29 @@ export default function FrameRoute({
     spaces: frame.spaces,
     pageRoutes: pages,
   };
+  const canCreateSpace =
+    !endingSession &&
+    namespace.permissions.has("write_content") &&
+    allowedRouteHref(
+      base,
+      navigation,
+      routePath("namespace", { namespace: namespace.slug }),
+      "namespace",
+      { params: { namespace: namespace.slug } },
+    ) !== undefined &&
+    (!personal || isReleased("personal_spaces", frame.released));
+  const createSpace = useCreateSpace({
+    namespace: namespace.slug,
+    organization: frame.namespace.name,
+    webBase: base,
+    personal,
+    canCreate: canCreateSpace,
+    takenSlugs: spaceSlugs,
+    startMove,
+    onCreated: () => {
+      setCreatingSpace(false);
+    },
+  });
   const activeSpace = currentSpace ? match?.params.space : undefined;
   const params: Readonly<Record<string, string>> = activeSpace
     ? { namespace: namespace.slug, space: activeSpace }
@@ -1101,6 +1143,37 @@ export default function FrameRoute({
     hideDesktopHeader: true,
     phonePage: match?.id === "task" ? "full" : undefined,
     scrollPhoneWorkspace: true,
+    onCreateSpace: canCreateSpace
+      ? () => {
+          createSpace.reset();
+          setCreatingSpace(true);
+        }
+      : undefined,
+    frameDialogs: (
+      <>
+        {frame.frameDialogs}
+        {canCreateSpace && (
+          <SpaceCreateDialog
+            open={creatingSpace}
+            phone={phone}
+            navigation={navigation}
+            namespace={namespace.slug}
+            webBase={base}
+            organization={frame.namespace.name}
+            personal={personal}
+            pending={createSpace.pending}
+            refusal={createSpace.refusal}
+            takenSlugs={createSpace.takenSlugs}
+            onClose={() => {
+              setCreatingSpace(false);
+            }}
+            onCreate={(draft) => {
+              void createSpace.handleCreate(draft);
+            }}
+          />
+        )}
+      </>
+    ),
     onNavigate: navigate,
     onSignOut: runSignOut,
   };

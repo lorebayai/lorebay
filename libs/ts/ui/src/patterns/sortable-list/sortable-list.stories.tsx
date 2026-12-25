@@ -233,7 +233,9 @@ export const GripDragAndKeys: Story = { render: () => <SpacesExample /> };
 export const Dragging: Story = {
   render: () => <SpacesExample />,
   play: ({ canvas }) => {
-    const grip = canvas.getByRole("button", { name: "Reorder Ops & support" });
+    const grip = canvas.getByRole("button", {
+      name: "Reorder \u2068Ops & support\u2069",
+    });
     const bounds = grip.getBoundingClientRect();
     const pointer = {
       pointerId: 1,
@@ -258,7 +260,9 @@ export const Dragging: Story = {
 export const Keyboard: Story = {
   render: () => <SpacesExample />,
   play: async ({ canvas, userEvent }) => {
-    canvas.getByRole("button", { name: "Reorder Crew launch" }).focus();
+    canvas
+      .getByRole("button", { name: "Reorder \u2068Crew launch\u2069" })
+      .focus();
     await userEvent.keyboard(" [ArrowUp]");
   },
 };
@@ -267,7 +271,7 @@ export const Saved: Story = {
   render: () => <SpacesExample />,
   play: async ({ canvas, userEvent }) => {
     const grip = canvas.getByRole("button", {
-      name: "Reorder Crew launch",
+      name: "Reorder \u2068Crew launch\u2069",
     });
     grip.focus();
     await userEvent.keyboard(" [ArrowUp] ");
@@ -291,7 +295,7 @@ export const MoveMenu: Story = {
   render: () => <MoveExample />,
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
-      canvas.getByRole("button", { name: "Move Waiting on you" }),
+      canvas.getByRole("button", { name: "Move \u2068Waiting on you\u2069" }),
     );
   },
 };

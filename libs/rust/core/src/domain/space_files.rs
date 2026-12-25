@@ -233,6 +233,27 @@ pub async fn list_task_files(
         .await
 }
 
+/// Reads a file's metadata and version history without fetching or decrypting its text.
+pub async fn read_space_file_detail(
+    state: &LibraryState,
+    caller: &Caller,
+    at: FileAt<'_>,
+    version: Option<i64>,
+) -> Result<FileDetailBody, AgentFileError> {
+    let (detail, _) = state
+        .run_read(
+            caller,
+            "get_file",
+            CallTarget::Space(at.space),
+            async |handle| {
+                let file = space_file_at(handle, caller, at).await?;
+                read_file_detail(state, handle.transaction(), caller, &file, version).await
+            },
+        )
+        .await?;
+    Ok(detail)
+}
+
 pub async fn read_space_file(
     state: &LibraryState,
     streams: &FileStreams,

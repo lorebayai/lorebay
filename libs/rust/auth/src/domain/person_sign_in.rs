@@ -145,6 +145,7 @@ pub struct Identity {
     pub(crate) hash_key: HashKey,
     pub(crate) registration_window: FixedRateLimit,
     pub(crate) sign_up_window: FixedRateLimit,
+    pub(crate) email_address_window: FixedRateLimit,
     pub(crate) device_window: FixedRateLimit,
     pub(crate) device_verification_window: FixedRateLimit,
     /// The leading bits of an IPv6 address that share a rate limit.
@@ -229,6 +230,7 @@ impl Identity {
             )
             .registration_window(settings.registration_window)
             .sign_up_window(settings.sign_up_window)
+            .email_address_window(settings.email_address_window)
             .device_window(settings.device_window)
             .device_verification_window(settings.device_verification_window)
             .ipv6_group(settings.ipv6_group)

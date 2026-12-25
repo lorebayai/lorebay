@@ -45,6 +45,7 @@ pub(crate) enum ToolName {
     GetFile,
     GetGoal,
     GetKnowledge,
+    GetLink,
     GetPersonRequest,
     GetPersonalContext,
     GetSpace,
@@ -105,6 +106,7 @@ impl ToolName {
             Self::GetFile => "get_file",
             Self::GetGoal => "get_goal",
             Self::GetKnowledge => "get_knowledge",
+            Self::GetLink => "get_link",
             Self::GetPersonRequest => "get_request",
             Self::GetPersonalContext => "get_personal_context",
             Self::GetSpace => "get_space",
@@ -229,9 +231,10 @@ pub(crate) fn tool_target(
         | ToolName::WithdrawRequest => {
             arg("request_id").map(|id| OwnedCallTarget::Object(TargetKind::Request, id))
         }
-        ToolName::ListPeople | ToolName::ListSpaces | ToolName::ListArrivals => {
-            Some(OwnedCallTarget::None)
-        }
+        ToolName::ListPeople
+        | ToolName::ListSpaces
+        | ToolName::ListArrivals
+        | ToolName::GetLink => Some(OwnedCallTarget::None),
     }
 }
 
@@ -410,7 +413,18 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         knowledge::set_personal_context(),
         knowledge::propose_personal_context(),
         list_arrivals(),
+        get_link(),
     ]
+}
+
+fn get_link() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetLink,
+        "Resolve a Lorebay short link or web address of this server pasted by your person, under your current read access. Takes link (a short link or a web address of this server naming a space, goal, task, request, file or Knowledge entry). An unknown link, one for another organization, one you may not read, or a hand-off link answers not_found.generic.",
+        json!({"link":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"A Lorebay short link or web address on this server."}}),
+        &["link"],
+        true,
+    )
 }
 
 fn get_task() -> (ToolName, Tool) {
@@ -916,7 +930,7 @@ fn list_tasks(done_shown_for: Duration, default_items: u16) -> (ToolName, Tool) 
     tool(
         ToolName::ListTasks,
         format!(
-            "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last {done}), canceled, each in its own order. Leave out space_id when passing goal_id (other than unfiled) or when you have only one space (active or waiting). The first read returns up to {default_items} items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters."
+            "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last {done}), canceled, each in its own order. Leave out space_id when passing goal_id (other than unfiled) or when you have only one space (active or waiting). The first read returns up to {default_items} items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in keys/titles/results; an exact key comes first in its group. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters."
         ),
         task_list_properties(),
         &[],

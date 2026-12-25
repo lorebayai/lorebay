@@ -12,8 +12,8 @@ use lorebay_core::{
     TaskFlag, TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind,
     add_checkpoint, add_person, add_space_member, answer_request, ask_question, cancel_task,
     change_task, claim_task, create_space_as_owner, decode_task_id, delete_task, finish_task,
-    not_me_request, plan_task, read_person_request, read_task_by_id, read_task_results,
-    record_task_opening_if_needed, remove_agent, renew_task_claim,
+    not_me_request, plan_task, read_person_request, read_task_results, remove_agent,
+    renew_task_claim,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Query, SelectStatement};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -384,15 +384,17 @@ async fn assert_session_renewals(
         .run_write(async |write| renew_task_claim(write, sess_a, target(task)).await)
         .await
         .unwrap();
-    let renewed_lapses_at = renewed.task.claim.as_ref().unwrap().lapses_at;
+    assert!(renewed.renewed);
+    let renewed_lapses_at = renewed.task.task.claim.as_ref().unwrap().lapses_at;
     assert!(renewed_lapses_at > initial_lapses_at);
     clock.advance(3);
     let other_sess = state
         .run_write(async |write| renew_task_claim(write, sess_b, target(task)).await)
         .await
         .unwrap();
+    assert!(!other_sess.renewed);
     assert_eq!(
-        other_sess.task.claim.as_ref().unwrap().lapses_at,
+        other_sess.task.task.claim.as_ref().unwrap().lapses_at,
         renewed_lapses_at
     );
     clock.advance(10);
@@ -400,17 +402,17 @@ async fn assert_session_renewals(
         .run_write(async |write| renew_task_claim(write, sess_b, target(task)).await)
         .await
         .unwrap();
-    assert!(still_lapsed.task.claim.as_ref().unwrap().lapsed);
+    assert!(still_lapsed.task.task.claim.as_ref().unwrap().lapsed);
     assert_eq!(
-        still_lapsed.task.claim.as_ref().unwrap().lapses_at,
+        still_lapsed.task.task.claim.as_ref().unwrap().lapses_at,
         renewed_lapses_at
     );
     let lapsed_renewed = state
         .run_write(async |write| renew_task_claim(write, sess_a, target(task)).await)
         .await
         .unwrap();
-    assert!(!lapsed_renewed.task.claim.as_ref().unwrap().lapsed);
-    assert!(lapsed_renewed.task.claim.as_ref().unwrap().lapses_at > renewed_lapses_at);
+    assert!(!lapsed_renewed.task.task.claim.as_ref().unwrap().lapsed);
+    assert!(lapsed_renewed.task.task.claim.as_ref().unwrap().lapses_at > renewed_lapses_at);
     {
         let committed = records.lock().unwrap();
         assert_eq!(committed.len(), before + 4);
@@ -455,8 +457,9 @@ async fn assert_renew_non_held_tasks(
         .run_write(async |w| renew_task_claim(w, sess_a, target(&planned)).await)
         .await
         .unwrap();
-    assert_eq!(planned_read.task.state, TaskState::Planned);
-    assert!(planned_read.task.claim.is_none());
+    assert!(!planned_read.renewed);
+    assert_eq!(planned_read.task.task.state, TaskState::Planned);
+    assert!(planned_read.task.task.claim.is_none());
     assert!(records.lock().unwrap()[before].is_empty());
 
     let other_title: lorebay_core::TaskTitle = "Other agent task".to_owned().try_into().unwrap();
@@ -1202,39 +1205,6 @@ async fn assert_planned_finish_recipients(
         failed_event.recipients,
         vec![uuid::Uuid::parse_str(&other.person_id).unwrap()]
     );
-    assert_only_sponsor_opens(fixture, planned_failed, other).await;
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario assertions verify who may open a failed task"
-)]
-async fn assert_only_sponsor_opens(fixture: &Fixture, task: &CreatedTask, agent: &Caller) {
-    let sponsor = Caller {
-        person_id: agent.person_id.clone(),
-        channel: Some(ActorChannel::Cli),
-        ..fixture.person.clone()
-    };
-    // The space's Owner reads the task too, and is not its sponsor.
-    let owner = Caller {
-        channel: Some(ActorChannel::Cli),
-        ..fixture.person.clone()
-    };
-    let opened = Query::select()
-        .column(Alias::new("sponsor_opened_at"))
-        .from(Alias::new("space_task"))
-        .and_where(Expr::col(Alias::new("sponsor_opened_at")).is_not_null())
-        .to_owned();
-    for (caller, expected) in [(agent, 0), (&owner, 0), (&sponsor, 1)] {
-        let read = read_task_by_id(&fixture.state, caller, task.task_id.expose(), None)
-            .await
-            .unwrap();
-        record_task_opening_if_needed(&fixture.state, caller, &read, None)
-            .await
-            .unwrap();
-        let rows = fixture.database.query_all(&opened).await.unwrap();
-        assert_eq!(rows.len(), expected);
-    }
 }
 
 #[expect(
@@ -1294,7 +1264,7 @@ async fn quiet_lifecycle(fixture: &Fixture, state: &lorebay_core::LibraryState, 
         .run_write(async |w| renew_task_claim(w, &fixture.agent, target(&task)).await)
         .await
         .unwrap();
-    assert!(lease_only.task.claim.unwrap().lapses_at > before_quiet_claim);
+    assert!(lease_only.task.task.claim.unwrap().lapses_at > before_quiet_claim);
     assert!(
         read_at(state, &fixture.person, &task)
             .await

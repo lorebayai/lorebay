@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import type { LucideIcon } from "lucide-react";
+import { ChevronLeft, ChevronRight, type LucideIcon } from "lucide-react";
 import {
   useLayoutEffect,
   useRef,
@@ -135,19 +135,34 @@ function NavigationItem({
   );
 }
 
-function useScrollRow<T extends HTMLElement>(current: string | undefined) {
+function useScrollRow<T extends HTMLElement>(
+  current: string | undefined,
+  edgeInset = 28,
+) {
   const scrollport = useRef<T>(null);
+  const [edges, setEdges] = useState({ start: false, end: false });
 
   useLayoutEffect(() => {
     const viewport = scrollport.current;
     const list = viewport?.firstElementChild;
     if (!viewport || !list) return;
 
+    function sync(target: HTMLElement) {
+      showScrollEdges(target);
+      const start = target.hasAttribute("data-fade-start");
+      const end = target.hasAttribute("data-fade-end");
+      setEdges((previous) =>
+        previous.start === start && previous.end === end
+          ? previous
+          : { start, end },
+      );
+    }
+
     function layout() {
       if (!viewport || !list) return;
       const active = list.querySelector('[aria-current="page"]');
-      if (active) revealItem(viewport, active);
-      showScrollEdges(viewport);
+      if (active) revealItem(viewport, active, false, edgeInset);
+      sync(viewport);
     }
 
     layout();
@@ -157,17 +172,44 @@ function useScrollRow<T extends HTMLElement>(current: string | undefined) {
     return () => {
       observer.disconnect();
     };
-  }, [current]);
+  }, [current, edgeInset]);
+
+  function scrollByEdge(direction: "start" | "end") {
+    const viewport = scrollport.current;
+    if (!viewport) return;
+    const sign = getComputedStyle(viewport).direction === "rtl" ? -1 : 1;
+    const amount = Math.max(96, Math.round(viewport.clientWidth * 0.6));
+    viewport.scrollBy({
+      left: (direction === "end" ? 1 : -1) * sign * amount,
+      behavior:
+        document.documentElement.dataset.motion !== "reduce" &&
+        !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "smooth"
+          : "instant",
+    });
+  }
 
   return {
-    ref: scrollport,
-    onScroll: (event: UIEvent<T>) => {
-      showScrollEdges(event.currentTarget);
-    },
-    // A press that scrolled the row would move its target from under the pointer.
-    onFocus: (event: FocusEvent<T>) => {
-      if (event.target.matches(":focus-visible"))
-        revealItem(event.currentTarget, event.target);
+    edges,
+    scrollByEdge,
+    props: {
+      ref: scrollport,
+      onScroll: (event: UIEvent<T>) => {
+        const target = event.currentTarget;
+        showScrollEdges(target);
+        const start = target.hasAttribute("data-fade-start");
+        const end = target.hasAttribute("data-fade-end");
+        setEdges((previous) =>
+          previous.start === start && previous.end === end
+            ? previous
+            : { start, end },
+        );
+      },
+      // A press that scrolled the row would move its target from under the pointer.
+      onFocus: (event: FocusEvent<T>) => {
+        if (event.target.matches(":focus-visible"))
+          revealItem(event.currentTarget, event.target, false, edgeInset);
+      },
     },
   };
 }
@@ -180,31 +222,63 @@ export function AppShellSections({
   label: string;
   sections: readonly AppShellSection[];
 }) {
+  // Matches `--space-2xl` edge buttons so active and focused labels clear them.
   const row = useScrollRow<HTMLElement>(
     sections.find(({ current }) => current)?.id,
+    48,
   );
 
   return (
-    <nav {...row} aria-label={label} className={styles.sections}>
-      <div className={styles.sectionList}>
-        {sections.map(({ id, label: name, href, onClick, current }) => {
-          const props = {
-            className: styles.section,
-            "aria-current": current ? ("page" as const) : undefined,
-            onClick,
-          };
-          return href ? (
-            <a key={id} {...props} href={href}>
-              {name}
-            </a>
-          ) : (
-            <button key={id} {...props} type="button">
-              {name}
-            </button>
-          );
-        })}
-      </div>
-    </nav>
+    <div className={styles.sectionsWrap}>
+      {row.edges.start && (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          className={styles.sectionsEdge}
+          data-edge="start"
+          onClick={() => {
+            row.scrollByEdge("start");
+          }}
+        >
+          <Icon icon={ChevronLeft} size="sm" />
+        </button>
+      )}
+      <nav {...row.props} aria-label={label} className={styles.sections}>
+        <div className={styles.sectionList}>
+          {sections.map(({ id, label: name, href, onClick, current }) => {
+            const props = {
+              className: styles.section,
+              "aria-current": current ? ("page" as const) : undefined,
+              onClick,
+            };
+            return href ? (
+              <a key={id} {...props} href={href}>
+                {name}
+              </a>
+            ) : (
+              <button key={id} {...props} type="button">
+                {name}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+      {row.edges.end && (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          className={styles.sectionsEdge}
+          data-edge="end"
+          onClick={() => {
+            row.scrollByEdge("end");
+          }}
+        >
+          <Icon icon={ChevronRight} size="sm" />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -323,7 +397,7 @@ export function AppShell({
           data-shell-nav="sections"
           aria-label={phoneTabsLabel ?? t("ui.blocks.appShell.sections")}
         >
-          <div {...tabRow} className={styles.tabs}>
+          <div {...tabRow.props} className={styles.tabs}>
             <div className={styles.tabList}>
               {phoneTabs.map((item) => (
                 <NavigationItem key={item.id} item={item} phone />

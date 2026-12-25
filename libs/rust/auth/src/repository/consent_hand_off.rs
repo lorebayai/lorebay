@@ -74,6 +74,37 @@ impl<C: ConnectionTrait> ConsentHandOffRepository<'_, C> {
             .one(self.connection)
             .await
     }
+
+    pub async fn open_hand_off(
+        &self,
+        (tenant, sign_in): (Uuid, Uuid),
+        (agent, name, kind): (Option<Uuid>, &str, &str),
+        space: Option<(Uuid, &str)>,
+        now: i64,
+    ) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::AgentSignInId.eq(sign_in))
+            .filter(Column::Kind.eq(kind))
+            .filter(Column::TakenAt.is_null())
+            .filter(Column::ExpiresAt.gt(stored_time(now)?));
+        query = match agent {
+            Some(agent_id) => query.filter(Column::AgentId.eq(agent_id)),
+            None => query.filter(Column::AgentId.is_null()),
+        };
+        if kind != "second_sign_in" {
+            query = query.filter(Column::Name.eq(name));
+        }
+        query = match space {
+            Some((space_id, join_code)) => query
+                .filter(Column::SpaceId.eq(space_id))
+                .filter(Column::JoinCode.eq(join_code)),
+            None => query
+                .filter(Column::SpaceId.is_null())
+                .filter(Column::JoinCode.is_null()),
+        };
+        query.one(self.connection).await
+    }
     pub async fn cancel_agent(&self, tenant: Uuid, agent: Uuid, now: i64) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::Decision, Expr::value("cancel"))

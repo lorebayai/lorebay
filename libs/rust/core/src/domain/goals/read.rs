@@ -477,7 +477,7 @@ async fn no_agent(
     Ok(Some(GoalNoAgent {
         line: "No agent is working on this yet.".into(),
         prompt: Some(GoalPrompt {
-            words: format!("Work on {} in {}:", goal.key, space.space.name),
+            words: format!("Work on {} in {}:", goal.key, space.slug),
             short_link: goal.short_link.clone(),
         }),
         needs_connect,

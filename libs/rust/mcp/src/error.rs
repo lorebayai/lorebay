@@ -3,15 +3,15 @@ use std::error::Error;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileError, AgentFileTextError, AgentMembershipError, CheckpointStepsError, DeliveryError,
-    KnowledgeError, KnowledgeInputError, PersonError, PersonRequestError, PersonalContextError,
-    RemovedTextItem, SpaceAccessError, SpaceError, SpaceMemberError, TaskAccessError,
-    TaskChangeError, TaskError, TaskTextError, TenantError,
+    KnowledgeError, KnowledgeInputError, LINK_NOT_FOUND_DETAIL, LinkReadError, PersonError,
+    PersonRequestError, PersonalContextError, RemovedTextItem, SpaceAccessError, SpaceError,
+    SpaceMemberError, TaskAccessError, TaskChangeError, TaskError, TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
-    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SERVER_TIMEOUT, server_timeout,
-    validation_failed,
+    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SERVER_INTERNAL, SERVER_TIMEOUT,
+    server_timeout, validation_failed,
 };
 use lorebay_problem::{InvalidField, InvalidFieldDocument, PreviewItem, Problem};
 use lorebay_types::Surface;
@@ -131,6 +131,28 @@ impl ToolError {
             lorebay_core::TargetKind::Task => "This task doesn't exist or you don't have access.",
         };
         Self::operation(NOT_FOUND_GENERIC.code, detail.to_owned())
+    }
+
+    pub fn link_not_found() -> Self {
+        Self::operation(NOT_FOUND_GENERIC.code, LINK_NOT_FOUND_DETAIL.to_owned())
+    }
+
+    pub fn link_error(code: &str, error: anyhow::Error) -> Self {
+        if code == SERVER_INTERNAL.code {
+            Self::link_internal(error)
+        } else {
+            Self::link_not_found()
+        }
+    }
+
+    pub(crate) fn link_internal(error: anyhow::Error) -> Self {
+        if is_database_timeout(error.as_ref()) {
+            tracing::warn!(%error, "MCP link read timed out");
+            Self::operation(SERVER_TIMEOUT.code, SERVER_TIMEOUT.title.to_owned())
+        } else {
+            tracing::error!(error = ?error, "MCP link read failed");
+            Self::internal()
+        }
     }
 
     pub fn from_space_error(error: &SpaceAccessError) -> Self {
@@ -432,6 +454,15 @@ impl From<PersonRequestError> for ToolError {
             }
             PersonRequestError::InvalidPageSize(error) => Self::invalid_limit(error.largest),
             error => Self::from_operation(error.code(), &error),
+        }
+    }
+}
+
+impl From<LinkReadError> for ToolError {
+    fn from(error: LinkReadError) -> Self {
+        match error {
+            LinkReadError::NotFound => Self::link_not_found(),
+            LinkReadError::Internal(error) => Self::link_internal(error),
         }
     }
 }

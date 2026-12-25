@@ -522,13 +522,8 @@ function KnowledgeLibrary(
       : undefined;
 
   function focusEntryMenu() {
-    return Array.from(
-      pageRef.current?.querySelectorAll<HTMLButtonElement>(
-        "button[aria-label]",
-      ) ?? [],
-    ).find(
-      (button) =>
-        button.getAttribute("aria-label") === `More for ${entry?.name ?? ""}`,
+    return pageRef.current?.querySelector<HTMLButtonElement>(
+      "button[data-entry-menu]",
     );
   }
 

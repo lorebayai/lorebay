@@ -5,7 +5,7 @@ list, the Web API client, the server half that holds the browser session, and
 the modules a host's route files re-export. A host wires one `Host` object exported by `@lorebay/web`.
 OSS hosts pass `ossSession` and `ossAuth` from `@lorebay/web/server`.
 
-Host pages call `gate(id)` with their own route ID before reading data. An admitted answer without a viewer renders outside the shell. Settings hosts re-export the `settings` and `namespace-settings` layouts and wrap signed-in sections and `LinkNoticeView` notices in `SettingsSection` from `@lorebay/web/shell`. Views receive `compact`. Account adapters also supply `guardChange`. After a successful shell read, render `DrawnNamespace` from `@lorebay/web/server` with the resolved namespace ID and request address. Page metadata joins shared matching, navigation, named search and refresh hints. Handlers stay outside the page table. `HostContext.surfaces` retains every released name, and endpoints accept host surface names. A role's optional `surface` controls its choices. A held role keeps its label when unavailable. `Slots.pageBanner` renders above signed-in content with a null space and the frame namespace (null in personal Settings and standalone start). Signed-in page redirects keep repeated query pairs within the web base, except destination-owned names and consumed controls.
+Host pages call `gate(id)` with their own route ID before reading data. An admitted answer without a viewer renders outside the shell. Settings hosts re-export the `settings` and `namespace-settings` layouts and wrap signed-in sections and `LinkNoticeView` notices in `SettingsSection` from `@lorebay/web/shell`. Views receive `compact`. Account adapters also supply `guardChange`. After a successful shell read, render `DrawnNamespace` from `@lorebay/web/server` with the resolved namespace ID and request address. Page metadata joins shared matching, navigation, named search and refresh hints. Handlers stay outside the page table. `HostContext.surfaces` retains every released name, and endpoints accept host surface names. A role's optional `surface` controls its choices. A held role keeps its label when unavailable. `Slots.pageBanner` renders above signed-in content with a null space and the frame namespace (null in personal Settings and standalone start). Signed-in page redirects keep repeated query pairs within the web base, except destination-owned names and consumed controls. A page that ends the namespace it shows calls `useFrameLeave()` from `@lorebay/web/shell` before the change to hold the frame's move while it finishes, and calls the returned function when the change is refused or fails; outside a frame it does nothing. Before moving to another namespace after ending it, a host's action can call `announceDeleted` from `@lorebay/web/server` so the landing page shows the deletion notice once.
 
 ## Usage
 
@@ -27,6 +27,7 @@ Standalone account and consent pages use `strict-origin` to keep codes out of re
 | `/sign-in?next=…` | `sign-in` |
 | `/sign-in/second-step` | `second-step` |
 | `/sign-in/username` | `sign-in-username` |
+| `/sign-in/download?next=…` | `sign-in-download` |
 | `/sign-in/code?code=…` | `cli-code` |
 | `/sign-in/setup?code=…` | `setup-link` |
 | `/sign-up` | `sign-up` |

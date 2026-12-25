@@ -1,6 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useLayoutEffect, useRef } from "react";
+import { useFormats } from "../../../format";
 import { cx } from "../../../styles/cx";
 import { coverColors, type CoverHue } from "../cover";
 import styles from "./spine.module.css";
@@ -18,6 +20,7 @@ export interface SpineProps {
 }
 
 export function Spine({ folder, depth, onOpen }: SpineProps) {
+  const t = useTranslations();
   return (
     <button
       type="button"
@@ -25,7 +28,7 @@ export function Spine({ folder, depth, onOpen }: SpineProps) {
       data-trail-track={folder.id}
       data-spine=""
       data-depth={depth}
-      aria-label={`Back to ${folder.name}`}
+      aria-label={t("ui.knowledge.spine.backTo", { name: folder.name })}
       onClick={(event) => {
         onOpen(event.detail === 0);
       }}
@@ -44,6 +47,8 @@ export function PathBar({
   count: number;
   onStep: (depth: number, keyboard: boolean) => void;
 }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const ref = useRef<HTMLElement>(null);
   const location = levels.map(({ id }) => id).join("/");
   useLayoutEffect(() => {
@@ -62,7 +67,12 @@ export function PathBar({
     };
   }, [location]);
   return (
-    <nav ref={ref} className={styles.levels} aria-label="Folders above">
+    <nav
+      ref={ref}
+      className={styles.levels}
+      data-path-bar=""
+      aria-label={t("ui.knowledge.spine.foldersAbove")}
+    >
       {levels.map((folder, depth) => {
         const className = cx(styles.level, coverColors(folder.hue));
         return depth === levels.length - 1 ? (
@@ -70,7 +80,7 @@ export function PathBar({
             <span className={styles.label} dir="auto">
               {folder.name}
             </span>
-            <small>{count}</small>
+            <small>{formats.number(count)}</small>
           </span>
         ) : (
           <button
