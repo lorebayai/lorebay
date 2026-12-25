@@ -21,9 +21,8 @@ const unconverted = [
   "src/next/pages/focused-request*",
   //
   //
-  "src/views/spaces/spaces/**",
   //
-  "src/next/pages/{namespace,space}*",
+  //
   //
   //
   "src/views/account/accounts/{sign-in,sign-up,setup-link}/**",

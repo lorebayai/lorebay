@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -57,7 +58,11 @@ import {
   RemoveSomeoneView,
   type RemovalData,
 } from "../remove-someone/remove-someone-view";
-import { AddPeople, spaceRoleDescription, type AddPeopleFill } from "./add-people";
+import {
+  AddPeople,
+  spaceRoleDescription,
+  type AddPeopleFill,
+} from "./add-people";
 import {
   agentAsMember,
   roles,
@@ -239,8 +244,10 @@ const statusKeys: Readonly<
   "Waiting for an OK": "web.spaceManage.members.statusWaitingForOk",
 };
 
-function agentStatusLabel(t: ReturnType<typeof useTranslations>, status: string) {
-  const key = Object.hasOwn(statusKeys, status) ? statusKeys[status] : undefined;
+function agentStatusLabel(t: Translate, status: string) {
+  const key = Object.hasOwn(statusKeys, status)
+    ? statusKeys[status]
+    : undefined;
   return key ? t(key) : status;
 }
 
@@ -487,7 +494,9 @@ function Roster({
     });
 
   const offline = state === "offline";
-  const held = offline ? t("web.spaceManage.members.offline") : unavailableReason;
+  const held = offline
+    ? t("web.spaceManage.members.offline")
+    : unavailableReason;
   const waitingRestriction = offline ? held : (recordUnavailableReason ?? held);
   const canRemove = Boolean(
     !offline && navigation.permissions?.has("write_content"),
@@ -938,10 +947,13 @@ function Roster({
                           <span>
                             {" · "}
                             {person.role === "Viewer"
-                              ? t.rich("web.spaceManage.members.readOnlyInOrg", {
-                                  org: organization,
-                                  bdi: (chunks) => <bdi>{chunks}</bdi>,
-                                })
+                              ? t.rich(
+                                  "web.spaceManage.members.readOnlyInOrg",
+                                  {
+                                    org: organization,
+                                    bdi: (chunks) => <bdi>{chunks}</bdi>,
+                                  },
+                                )
                               : person.capReason}
                           </span>
                         )}
@@ -1397,9 +1409,12 @@ function Roster({
                               suffix={
                                 showAgeInByline
                                   ? keepTogether(
-                                      t("web.spaceManage.members.asksAgeSuffix", {
-                                        age: waiting.age,
-                                      }),
+                                      t(
+                                        "web.spaceManage.members.asksAgeSuffix",
+                                        {
+                                          age: waiting.age,
+                                        },
+                                      ),
                                     )
                                   : t("web.spaceManage.members.asksSuffix")
                               }
@@ -1505,7 +1520,9 @@ function Roster({
             <thead>
               <tr>
                 <th scope="col">{t("web.spaceManage.members.roleTableMay")}</th>
-                <th scope="col">{t("web.spaceManage.members.roleTableRoles")}</th>
+                <th scope="col">
+                  {t("web.spaceManage.members.roleTableRoles")}
+                </th>
               </tr>
             </thead>
             <tbody>

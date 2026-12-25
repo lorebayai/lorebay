@@ -176,7 +176,7 @@ export type SpaceData = {
   personRole: string;
   invites: string;
   agentRole: "Contributor" | "Viewer";
-  approval: "Waits for a lead’s OK" | "Joins at once";
+  approval: "ok" | "join";
   tool: string;
   code: number;
   archived: boolean;
@@ -226,7 +226,7 @@ function seed(
     personRole: "Contributor",
     invites: "Owners and Admins",
     agentRole: "Contributor",
-    approval: state === "new-agent" ? "Waits for a lead’s OK" : "Joins at once",
+    approval: state === "new-agent" ? "ok" : "join",
     tool: state === "agents" ? "" : "Claude Code",
     code: 0,
     archived,
@@ -684,7 +684,9 @@ function SpaceSettingsScenario({
                   {`An export of ${space.name} is already running, started by ${exportStarter} at 10:42 AM.`}
                 </bdi>
               ),
-              hint: englishTranslator("web.spaceManage.spaceExport.conflictHint"),
+              hint: englishTranslator(
+                "web.spaceManage.spaceExport.conflictHint",
+              ),
               action: exportAction,
             }
           : {
@@ -923,21 +925,17 @@ function SpaceSettingsScenario({
       ? undefined
       : {
           value: space.approval,
-          defaultValue: "Joins at once",
+          defaultValue: "join",
           saved: saved === "approval",
           onSave: writable
             ? (value) => {
-                if (
-                  value === "Joins at once" ||
-                  value === "Waits for a lead’s OK"
-                )
-                  save("approval", value);
+                if (value === "join" || value === "ok") save("approval", value);
                 return undefined;
               }
             : undefined,
           onReset: writable
             ? () => {
-                reset("approval", "Joins at once");
+                reset("approval", "join");
               }
             : undefined,
         },
@@ -1137,7 +1135,9 @@ function SpaceSettingsScenario({
           <p>{englishTranslator("web.spaceManage.spaceExport.dialogNote")}</p>
         ),
         label: englishTranslator("web.spaceManage.spaceExport.dialogConfirm"),
-        cancelLabel: englishTranslator("web.spaceManage.spaceExport.dialogCancel"),
+        cancelLabel: englishTranslator(
+          "web.spaceManage.spaceExport.dialogCancel",
+        ),
         onConfirm: () => {
           setExportState("running");
           closeConfirmation();

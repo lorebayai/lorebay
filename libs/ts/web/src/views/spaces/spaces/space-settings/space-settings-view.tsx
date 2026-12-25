@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { ActionDialog } from "../../../../shell/dialog-parts";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { Banner } from "@lorebay/ui/banner";
@@ -68,6 +70,7 @@ import {
   type RefObject,
 } from "react";
 import { filled } from "../../../../slots";
+import { spaceRoleName } from "../members/members-model";
 import { SpaceNotice, type SpaceNoticeData } from "../space-notice";
 import { SpaceSettingsLoading } from "./space-settings-loading";
 import { isReleased } from "../../../../capabilities";
@@ -103,6 +106,7 @@ export function ToolName({
 
 type Choice = {
   value: string;
+  label?: string;
   description?: ReactNode;
   icon?: LucideIcon;
   /** An agent tool's code or name, to draw its mark beside the value. */
@@ -146,6 +150,8 @@ export type SpaceSetting = {
   };
 };
 type SpaceSettingsSection = {
+  id:
+    "general" | "access" | "agents" | "danger" | "agent-rules" | "goal-health";
   title: string;
   icon: LucideIcon;
   rows: readonly SpaceSetting[];
@@ -194,7 +200,7 @@ export type SpaceSettingsConfirmation =
       | { kind: "action"; intent?: "export" }
       | { kind: "visibility"; value: "Open" | "Private" }
     ) & {
-      title: string;
+      title: ReactNode;
       description: ReactNode;
       children?: ReactNode;
       label: string;
@@ -279,7 +285,7 @@ type AdvancedChoice = SettingDefault & {
 export type SpaceAdvancedSettings = {
   agentRole: AdvancedChoice & { value: "Contributor" | "Viewer" };
   agentApproval?: AdvancedChoice & {
-    value: "Joins at once" | "Waits for a lead’s OK";
+    value: "join" | "ok";
   };
   joinCode?: {
     value: string;
@@ -312,46 +318,56 @@ function Reset({
   size?: "sm" | "page-action";
   onReset?: () => void;
 }) {
+  const t = useTranslations();
   return (
     onReset && (
       <Button
         size={size}
         variant="ghost"
-        aria-label={`Reset ${label}`}
+        aria-label={label}
         disabled={disabled}
         focusableWhenDisabled
         onClick={onReset}
       >
-        Reset
+        {t("web.spaceManage.spaceSettings.reset")}
       </Button>
     )
   );
 }
 
 function advancedChoice(
+  t: Translate,
   id: string,
   label: string,
+  editLabel: string,
   setting: AdvancedChoice & { value: string },
-  choices: readonly string[],
+  choices: readonly { value: string; label: string }[],
   description?: string,
 ): SpaceSetting {
+  const shown = (value: string) =>
+    choices.find((choice) => choice.value === value)?.label ?? value;
+  const shownValue = shown(setting.value);
+  const shownDefault = shown(setting.defaultValue);
   return {
     id,
     label,
-    value: setting.value,
-    hint: [`Default: ${setting.defaultValue}`, description]
-      .filter(Boolean)
-      .join(separator),
+    value: shownValue,
+    hint: description
+      ? t("web.spaceManage.spaceSettings.defaultWithNote", {
+          value: shownDefault,
+          description,
+        })
+      : t("web.spaceManage.spaceSettings.defaultHint", { value: shownDefault }),
     saved: setting.saved,
     reset: setting.onReset,
-    defaultValue: setting.defaultValue,
+    defaultValue: shownDefault,
     edit: setting.onSave && {
-      label: `Edit ${label}`,
+      label: editLabel,
       field: {
         kind: "radio",
         label,
         initial: setting.value,
-        choices: choices.map((value) => ({ value })),
+        choices,
       },
       onSave: setting.onSave,
       error: setting.error,
@@ -361,28 +377,47 @@ function advancedChoice(
 }
 
 function advancedRows(
+  t: Translate,
   settings: SpaceAdvancedSettings,
   personal?: boolean,
   locked = false,
 ): SpaceSetting[] {
   const role = advancedChoice(
+    t,
     "agent-role",
-    "Agents join as",
+    t("web.spaceManage.spaceSettings.agentsJoinAs"),
+    t("web.spaceManage.spaceSettings.editAgentsJoinAs"),
     settings.agentRole,
-    ["Contributor", "Viewer"],
-    "Never above the person who runs them.",
+    [
+      { value: "Contributor", label: spaceRoleName(t, "contributor") },
+      { value: "Viewer", label: spaceRoleName(t, "viewer") },
+    ],
+    t("web.spaceManage.spaceSettings.agentsJoinAsNote"),
   );
   const approval =
     settings.agentApproval &&
-    advancedChoice("agent-approval", "A new agent", settings.agentApproval, [
-      "Joins at once",
-      "Waits for a lead’s OK",
-    ]);
+    advancedChoice(
+      t,
+      "agent-approval",
+      t("web.spaceManage.spaceSettings.newAgent"),
+      t("web.spaceManage.spaceSettings.editNewAgent"),
+      settings.agentApproval,
+      [
+        {
+          value: "join",
+          label: t("web.spaceManage.spaceSettings.agentApprovalJoin"),
+        },
+        {
+          value: "ok",
+          label: t("web.spaceManage.spaceSettings.agentApprovalOk"),
+        },
+      ],
+    );
   const rows = [role, ...(!personal && approval ? [approval] : [])];
   if (settings.joinCode) {
     rows.push({
       id: "join-code",
-      label: "Join code",
+      label: t("web.spaceManage.spaceSettings.joinCode"),
       value: settings.joinCode.value,
       saved: settings.joinCode.saved,
       reset: settings.joinCode.onReset,
@@ -394,7 +429,7 @@ function advancedRows(
           disabled={locked}
           onClick={settings.joinCode.onReissue}
         >
-          Make a new join code
+          {t("web.spaceManage.spaceSettings.makeNewJoinCode")}
         </Button>
       ),
     });
@@ -402,29 +437,35 @@ function advancedRows(
   return rows;
 }
 
-function healthSection({
-  rows,
-  onReset,
-}: NonNullable<
-  SpaceAdvancedSettings["healthThresholds"]
->): SpaceSettingsSection {
+function healthSection(
+  t: Translate,
+  { rows, onReset }: NonNullable<SpaceAdvancedSettings["healthThresholds"]>,
+): SpaceSettingsSection {
   return {
-    title: "Goal health",
+    id: "goal-health",
+    title: t("web.spaceManage.spaceSettings.goalHealth"),
     icon: Target,
     rows: rows.map((row) => ({
       ...row,
       hint: (
         <>
           {row.hint}
-          {row.hint && separator}Default: {row.defaultValue}
+          {row.hint && separator}
+          {t("web.spaceManage.spaceSettings.defaultHint", {
+            value: row.defaultValue,
+          })}
         </>
       ),
     })),
-    reset: { label: "goal health thresholds", onReset },
+    reset: {
+      label: t("web.spaceManage.spaceSettings.resetGoalHealth"),
+      onReset,
+    },
   };
 }
 
 function advancedSections(
+  t: Translate,
   settings?: SpaceAdvancedSettings,
   personal?: boolean,
   locked = false,
@@ -432,34 +473,38 @@ function advancedSections(
   if (!settings) return [];
   return [
     {
-      title: "Agent rules",
+      id: "agent-rules",
+      title: t("web.spaceManage.spaceSettings.agentRules"),
       icon: SlidersHorizontal,
-      rows: advancedRows(settings, personal, locked),
+      rows: advancedRows(t, settings, personal, locked),
     },
     ...(!personal && settings.healthThresholds
-      ? [healthSection(settings.healthThresholds)]
+      ? [healthSection(t, settings.healthThresholds)]
       : []),
   ];
 }
 
 function accessRows(
+  t: Translate,
   organization: string,
   access: NonNullable<SpaceSettingsViewProps["access"]>,
   limitLineEnd: ReactNode,
   onlyOpen: boolean,
 ): SpaceSetting[] {
   const descriptions = {
-    Open: `anyone in ${organization} can find and join it`,
-    Private:
-      "only its members and anyone with reach into every space can find it",
+    Open: t("web.spaceManage.spaceSettings.openDescription", { organization }),
+    Private: t("web.spaceManage.spaceSettings.privateDescription"),
   };
   const save = access.onSave;
   return [
     {
       id: "visibility",
       saved: access.saved,
-      label: "Who can find the space",
-      value: `${access.visibility}${separator}${descriptions[access.visibility]}.`,
+      label: t("web.spaceManage.spaceSettings.whoCanFind"),
+      value:
+        access.visibility === "Private"
+          ? t("web.spaceManage.spaceSettings.privateRowValue")
+          : t("web.spaceManage.spaceSettings.openRowValue", { organization }),
       hint: access.privateLimit && (
         <>
           {access.privateLimit.line}
@@ -468,17 +513,23 @@ function accessRows(
         </>
       ),
       edit: save && {
-        label: "Edit who can find the space",
+        label: t("web.spaceManage.spaceSettings.editWhoCanFind"),
         error: access.error,
         pending: access.pending,
         field: {
           kind: "cards",
-          label: "Who can find the space",
+          label: t("web.spaceManage.spaceSettings.whoCanFind"),
           initial: access.visibility,
           choices: [
-            { value: "Open", icon: Globe2, description: descriptions.Open },
+            {
+              value: "Open",
+              label: t("web.spaceManage.spaceSettings.visibilityOpen"),
+              icon: Globe2,
+              description: descriptions.Open,
+            },
             {
               value: "Private",
+              label: t("web.spaceManage.spaceSettings.visibilityPrivate"),
               icon: LockKeyhole,
               description: descriptions.Private,
               disabled: onlyOpen || Boolean(access.privateLimit),
@@ -513,7 +564,13 @@ function Editor({
   saveRef?: RefObject<HTMLButtonElement | null>;
   locked?: boolean;
 }) {
-  const { field, onSave, verb = "Save", pending = false } = edit;
+  const t = useTranslations();
+  const {
+    field,
+    onSave,
+    verb = t("web.spaceManage.spaceSettings.save"),
+    pending = false,
+  } = edit;
   const busy = pending || locked;
   const [value, setValue] = useState(field.initial);
   const [error, setError] = useState(edit.error);
@@ -566,16 +623,31 @@ function Editor({
         >
           <SelectTrigger id={id} wrap>
             <SelectValue placeholder={field.label}>
-              {chosen?.tool ? (
-                <ToolName tool={chosen.tool}>{chosen.value}</ToolName>
+              {chosen ? (
+                chosen.tool ? (
+                  <ToolName tool={chosen.tool}>
+                    {chosen.label ?? chosen.value}
+                  </ToolName>
+                ) : (
+                  (chosen.label ?? chosen.value)
+                )
               ) : undefined}
             </SelectValue>
           </SelectTrigger>
           <SelectContent wrap>
             <SelectList>
-              {field.choices.map(({ value, tool, disabled }) => (
-                <SelectItem key={value} value={value} disabled={disabled}>
-                  {tool ? <ToolName tool={tool}>{value}</ToolName> : value}
+              {field.choices.map(({ value, label, tool, disabled }) => (
+                <SelectItem
+                  key={value}
+                  value={value}
+                  label={label ?? value}
+                  disabled={disabled}
+                >
+                  {tool ? (
+                    <ToolName tool={tool}>{label ?? value}</ToolName>
+                  ) : (
+                    (label ?? value)
+                  )}
                 </SelectItem>
               ))}
             </SelectList>
@@ -597,16 +669,18 @@ function Editor({
             setError(undefined);
           }}
         >
-          {field.choices.map(({ value, description, icon, disabled }) => (
-            <RadioOption
-              key={value}
-              value={value}
-              label={value}
-              description={description}
-              icon={icon}
-              disabled={busy || disabled}
-            />
-          ))}
+          {field.choices.map(
+            ({ value, label, description, icon, disabled }) => (
+              <RadioOption
+                key={value}
+                value={value}
+                label={label ?? value}
+                description={description}
+                icon={icon}
+                disabled={busy || disabled}
+              />
+            ),
+          )}
         </RadioGroup>
         {field.hint}
       </>
@@ -653,17 +727,14 @@ function Editor({
           disabled={busy}
           onClick={cancel}
         >
-          Cancel
+          {t("web.spaceManage.spaceSettings.cancel")}
         </Button>
       </div>
     </form>
   );
 }
 
-function editorKey(
-  id: string,
-  { field, verb }: NonNullable<SpaceSetting["edit"]>,
-) {
+function editorKey(id: string, { field }: NonNullable<SpaceSetting["edit"]>) {
   const constraints =
     field.kind === "text"
       ? viewStateKey(field.maxLength, field.optional)
@@ -672,7 +743,7 @@ function editorKey(
             viewStateKey(value, Boolean(disabled)),
           ),
         );
-  return viewStateKey(id, field.kind, verb, field.initial, constraints);
+  return viewStateKey(id, field.kind, field.initial, constraints);
 }
 
 function Section({
@@ -696,6 +767,7 @@ function Section({
   visibilitySave?: RefObject<HTMLButtonElement | null>;
   hideHeading?: boolean;
 }) {
+  const t = useTranslations();
   const resetAction = editable &&
     section.reset?.onReset &&
     !section.rows.every(atDefault) && (
@@ -744,7 +816,7 @@ function Section({
                           if (!locked) onEdit(row.id);
                         }}
                       >
-                        Edit
+                        {t("web.spaceManage.spaceSettings.edit")}
                       </Button>
                     )}
                     {!row.action &&
@@ -759,9 +831,10 @@ function Section({
                       <Reset
                         onReset={row.reset}
                         disabled={locked || edit === row.id}
-                        label={
-                          typeof row.label === "string" ? row.label : row.id
-                        }
+                        label={t("web.spaceManage.spaceSettings.resetLabel", {
+                          label:
+                            typeof row.label === "string" ? row.label : row.id,
+                        })}
                       />
                     )}
                   </div>
@@ -804,6 +877,7 @@ function CheckStatus({ message }: { message?: string }) {
 }
 
 export function SpaceSettingsView(props: SpaceSettingsViewProps) {
+  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   const [phoneSection, setPhoneSection] = useState<PhoneSection | undefined>(
@@ -869,7 +943,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
       <AddressStateView
         state={props.state === "unknown" ? "unknown" : "no-access"}
         phone={props.phone}
-        backLabel="Back to Spaces"
+        backLabel={t("web.spaceManage.spaceSettings.backToSpaces")}
         backHref={directoryHref}
         onNavigate={navigation.onNavigate}
       />
@@ -909,6 +983,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   const accessList =
     !props.personal && props.access
       ? accessRows(
+          t,
           props.organization,
           props.access,
           props.limitLineEnd,
@@ -958,7 +1033,8 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
     {
       id: "general",
       section: {
-        title: "General",
+        id: "general",
+        title: t("web.spaceManage.spaceSettings.general"),
         icon: Settings2,
         rows: generalRows,
       },
@@ -969,7 +1045,8 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
           {
             id: "access" as const,
             section: {
-              title: "Access",
+              id: "access" as const,
+              title: t("web.spaceManage.spaceSettings.access"),
               icon: Shield,
               rows: accessList,
             },
@@ -979,13 +1056,19 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
       : []),
     {
       id: "agents",
-      section: { title: "Agents", icon: Bot, rows: props.agents },
+      section: {
+        id: "agents",
+        title: t("web.spaceManage.spaceSettings.agents"),
+        icon: Bot,
+        rows: props.agents,
+      },
       editable,
     },
     {
       id: "danger",
       section: {
-        title: "Danger zone",
+        id: "danger",
+        title: t("web.spaceManage.spaceSettings.dangerZone"),
         icon: Archive,
         rows: dangerRows,
       },
@@ -1000,6 +1083,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   const showAdvanced =
     Boolean(props.advanced) || filled(props.spaceAdvancedSettings);
   const advancedItems = advancedSections(
+    t,
     props.advanced,
     props.personal,
     locked,
@@ -1015,7 +1099,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   if (showAdvanced)
     phoneSections.push({
       id: "advanced",
-      title: "Advanced",
+      title: t("web.spaceManage.spaceSettings.advanced"),
       icon: SlidersHorizontal,
     });
   const activePhoneSection =
@@ -1035,13 +1119,13 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
       : undefined;
   const phoneTitle =
     activePhoneSection === "advanced"
-      ? "Advanced"
+      ? t("web.spaceManage.spaceSettings.advanced")
       : activePhone
         ? activePhone.section.title
-        : "Space settings";
+        : t("web.spaceManage.spaceSettings.title");
   const sectionBack = activePhoneSection ? (
     <IconButton
-      label="Back"
+      label={t("web.spaceManage.spaceSettings.back")}
       icon={ArrowLeft}
       onClick={() => {
         returnFocus.current = activePhoneSection;
@@ -1053,7 +1137,9 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
     <SettingsLayout
       key={viewStateKey(namespace, spaceId)}
       composition="shell"
-      title={props.phone ? phoneTitle : "Space settings"}
+      title={
+        props.phone ? phoneTitle : t("web.spaceManage.spaceSettings.title")
+      }
       compact={props.phone}
       back={props.phone ? sectionBack : undefined}
       className={css.page}
@@ -1076,7 +1162,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                   size="page-action"
                   onClick={props.archive.restore}
                 >
-                  Restore
+                  {t("web.spaceManage.spaceSettings.restore")}
                 </Button>
               )
             }
@@ -1104,7 +1190,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
               <div className={css.phoneSection}>
                 {advancedItems.map((section) => (
                   <Section
-                    key={section.title}
+                    key={section.id}
                     section={section}
                     edit={props.edit}
                     onEdit={props.onEdit}
@@ -1119,7 +1205,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
               activePhone && (
                 <div className={css.phoneSection}>
                   <Section
-                    key={activePhone.section.title}
+                    key={activePhone.section.id}
                     section={activePhone.section}
                     edit={props.edit}
                     onEdit={props.onEdit}
@@ -1156,7 +1242,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
               .filter(({ section }) => section.rows.length > 0)
               .map(({ section, editable }) => (
                 <Section
-                  key={section.title}
+                  key={section.id}
                   section={section}
                   edit={props.edit}
                   onEdit={props.onEdit}
@@ -1172,14 +1258,16 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                 open={props.advancedOpen}
                 onOpenChange={props.onAdvanced}
               >
-                <DisclosureTrigger variant="row">Advanced</DisclosureTrigger>
+                <DisclosureTrigger variant="row">
+                  {t("web.spaceManage.spaceSettings.advanced")}
+                </DisclosureTrigger>
                 <DisclosurePanel>
                   <div className={css.advanced}>
-                    {advancedSections(props.advanced, props.personal, locked)
+                    {advancedSections(t, props.advanced, props.personal, locked)
                       .filter((section) => section.rows.length > 0)
                       .map((section) => (
                         <Section
-                          key={section.title}
+                          key={section.id}
                           section={section}
                           edit={props.edit}
                           onEdit={props.onEdit}
@@ -1222,7 +1310,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
         {actionConfirmation && (
           <ActionDialog
             title={actionConfirmation.title}
-            backLabel="Back to space settings"
+            backLabel={t("web.spaceManage.spaceSettings.backToSpaceSettings")}
             description={actionConfirmation.description}
             phone={props.phone}
             full
@@ -1237,7 +1325,8 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                     disabled={actionConfirmation.pending}
                     onClick={props.onCloseConfirmation}
                   >
-                    {actionConfirmation.cancelLabel ?? "Keep it as it is"}
+                    {actionConfirmation.cancelLabel ??
+                      t("web.spaceManage.spaceSettings.keepAsItIs")}
                   </Button>
                 )}
                 <Button

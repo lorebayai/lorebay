@@ -31,7 +31,10 @@ const owners = [
     /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,
     "library",
   ],
-  [/^views\/spaces\/spaces\/space-settings\/space-settings-loading\./, "spaces"],
+  [
+    /^views\/spaces\/spaces\/space-settings\/space-settings-loading\./,
+    "spaces",
+  ],
   [/^views\/spaces\/spaces\/members\/members-model\./, "spaces"],
   [
     /^views\/spaces\/spaces\/(space-settings|members|remove-someone)\//,

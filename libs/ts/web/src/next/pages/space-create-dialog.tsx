@@ -4,10 +4,7 @@ import { useTranslations } from "#translator";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState, type TransitionStartFunction } from "react";
 
-import {
-  newIdempotencyKey,
-  refusalText,
-} from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { OverlayPresence } from "../../shell/overlay-presence";
 import {
   basedRouteHref,

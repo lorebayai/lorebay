@@ -121,7 +121,7 @@
     "next": "Next",
     "nextPage": "Next page of spaces",
     "pageLabel": "Spaces page {page}",
-    "pageRange": "{range} of {total} spaces",
+    "pageRange": "<range></range> of <total></total> spaces",
     "moreIn": "More in <bdi>{organization}</bdi>",
     "morePagesLabel": "More in {organization} pages",
     "joinAsOwnerLabel": "Join as Space owner… {space}",

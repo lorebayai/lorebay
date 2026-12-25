@@ -29,7 +29,8 @@ const joinSchema = joinSpace.input.extend({
 
 const unavailable = {
   detail: "Lorebay couldn’t get the result of this change. Try again.",
-  messageKey: "web.spaces.spaceAction.unavailable" as const satisfies WebMessageKey,
+  messageKey:
+    "web.spaces.spaceAction.unavailable" as const satisfies WebMessageKey,
 };
 
 async function requireReleased(...surfaces: Surface[]) {

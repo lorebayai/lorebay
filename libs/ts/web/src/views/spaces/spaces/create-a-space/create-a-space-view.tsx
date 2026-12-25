@@ -114,8 +114,11 @@ export function CreateASpaceView({
   const validSlug = isValidSpaceSlug(slug);
   const nameError = name.trim() ? "" : t("web.spaces.createSpace.nameRequired");
   const addressError =
-    validateSpaceSlug(slug, takenSlugs, spaceAddressMessages(t, organization)) ??
-    "";
+    validateSpaceSlug(
+      slug,
+      takenSlugs,
+      spaceAddressMessages(t, organization),
+    ) ?? "";
   const shownRefusal =
     refusal &&
     name.trim() === refusal.draft.name &&

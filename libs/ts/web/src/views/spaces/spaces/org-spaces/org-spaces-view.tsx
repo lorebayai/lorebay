@@ -169,7 +169,10 @@ function SpacePages({
     nextPage: t("web.spaces.orgSpaces.nextPage"),
     page: (number) => t("web.spaces.orgSpaces.pageLabel", { page: number }),
     range: (range, count) =>
-      t("web.spaces.orgSpaces.pageRange", { range, total: count }),
+      t.rich("web.spaces.orgSpaces.pageRange", {
+        range: () => range,
+        total: () => count,
+      }),
   };
   return (
     <Pagination
@@ -579,9 +582,7 @@ export function OrgSpacesView({
                 {t("web.spaces.orgSpaces.private")}
               </p>
             ) : identityOnly ? (
-              <p className={css.visibility}>
-                {t("web.spaces.orgSpaces.open")}
-              </p>
+              <p className={css.visibility}>{t("web.spaces.orgSpaces.open")}</p>
             ) : null}
             {(!privateSpace || href) && space.about && <p>{space.about}</p>}
           </div>

@@ -28,7 +28,8 @@ export const widgets = {
 } as const satisfies Record<WidgetId, Omit<FilesWidgetDefinition, "name">>;
 
 export function widgetName(t: Translate, id: WidgetId): string {
-  return id === "latest" ? t("web.spaces.widgets.latestResults") : id;
+  const names = { latest: "web.spaces.widgets.latestResults" } as const;
+  return t(names[id]);
 }
 
 export const homeSourceNames = [

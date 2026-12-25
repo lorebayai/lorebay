@@ -84,7 +84,9 @@ function Step({
       <span className={styles.label}>
         <span>
           {children}
-          {done && <VisuallyHidden>{t("ui.spaces.setup.stepDone")}</VisuallyHidden>}
+          {done && (
+            <VisuallyHidden>{t("ui.spaces.setup.stepDone")}</VisuallyHidden>
+          )}
         </span>
         {description && <small>{description}</small>}
       </span>
@@ -133,7 +135,9 @@ function OwnAgentLines({ connectHref }: { connectHref: string }) {
     <ol role="list" className={styles.substeps}>
       <Step number={1}>
         {connectHref ? (
-          <NextLink href={connectHref}>{t("ui.spaces.setup.connectTool")}</NextLink>
+          <NextLink href={connectHref}>
+            {t("ui.spaces.setup.connectTool")}
+          </NextLink>
         ) : (
           t("ui.spaces.setup.connectTool")
         )}

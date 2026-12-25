@@ -107,7 +107,9 @@ function SpaceTitle({
       ) : (
         <span className={styles.name}>{name}</span>
       )}
-      {lead && <Tag className={styles.flag}>{t("ui.spaces.spaceCard.lead")}</Tag>}
+      {lead && (
+        <Tag className={styles.flag}>{t("ui.spaces.spaceCard.lead")}</Tag>
+      )}
       {changed && (
         <Badge
           variant="dot"

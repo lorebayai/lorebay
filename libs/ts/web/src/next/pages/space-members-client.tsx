@@ -225,7 +225,8 @@ export function SpaceMembersClient({
         return;
       }
       const data = buildLeaveData(t, answer.value, person, rows, {
-        label: (count) => t("web.spaceManage.leave.requestsPassingOn", { count }),
+        label: (count) =>
+          t("web.spaceManage.leave.requestsPassingOn", { count }),
         fallback: t("web.spaceManage.leave.requestsFallback"),
       });
       leaveDefaultsRef.current = Object.fromEntries(

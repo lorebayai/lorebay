@@ -68,8 +68,12 @@ function ConsequenceGroup({
     <details className={css.consequenceGroup}>
       <summary>
         <span>{label}</span>
-        <span className={css.show}>{t("web.spaceManage.removeSomeone.show")}</span>
-        <span className={css.hide}>{t("web.spaceManage.removeSomeone.hide")}</span>
+        <span className={css.show}>
+          {t("web.spaceManage.removeSomeone.show")}
+        </span>
+        <span className={css.hide}>
+          {t("web.spaceManage.removeSomeone.hide")}
+        </span>
       </summary>
       {children}
     </details>
@@ -359,9 +363,12 @@ export function RemoveSomeoneView({
                   Boolean(goal.recipients?.length),
               ) ? (
                 <ConsequenceGroup
-                  label={t("web.spaceManage.removeSomeone.goalsPassingOnCount", {
-                    count: goals.length,
-                  })}
+                  label={t(
+                    "web.spaceManage.removeSomeone.goalsPassingOnCount",
+                    {
+                      count: goals.length,
+                    },
+                  )}
                 >
                   <dl>
                     {goals.map((goal) => (

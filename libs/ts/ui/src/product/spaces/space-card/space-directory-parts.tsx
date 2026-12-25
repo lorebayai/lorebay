@@ -299,10 +299,9 @@ export function HealthFigure({
         <div className={css.plot}>
           <p className={css.goalTotal}>
             <strong>{fmt.number(total)}</strong>{" "}
-            {t("ui.spaces.directory.goalCount", { count: total }).replace(
-              fmt.number(total),
-              "",
-            ).trim()}
+            {t("ui.spaces.directory.goalCount", { count: total })
+              .replace(fmt.number(total), "")
+              .trim()}
           </p>
           {mode === "marks" &&
             counts.length > 0 &&
