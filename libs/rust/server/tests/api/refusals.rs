@@ -1012,6 +1012,7 @@ async fn load_refuses_wrong_capacity_numbers() {
         "capacity.advanced.ipv6_group is 128. Allowed: 48 to 64.",
         "capacity.advanced.pages.largest is 50. Allowed: 100 to 500.",
         "capacity.advanced.job_step_time is \"2s\". Allowed: more than 5s, because capacity.advanced.storage_timeout is 5s.",
+        "capacity.advanced.job_step_time is \"2s\". Allowed: more than 2s, because capacity.advanced.keys.provider_timeout is 1s.",
         "core.exports_at_once isn't a setting.",
         "telemetry.export_interval_ms isn't a setting.",
     ] {
