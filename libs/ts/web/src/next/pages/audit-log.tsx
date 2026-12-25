@@ -88,15 +88,13 @@ function whoChoices(people: readonly Person[]): AuditFilterChoice[] {
   for (const person of unique) {
     nameCounts.set(person.name, (nameCounts.get(person.name) ?? 0) + 1);
   }
-  return unique
-    .map((person) => ({
-      value: person.username,
-      label:
-        (nameCounts.get(person.name) ?? 0) > 1
-          ? `${person.name} (${person.username})`
-          : person.name,
-    }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+  return unique.map((person) => ({
+    value: person.username,
+    label:
+      (nameCounts.get(person.name) ?? 0) > 1
+        ? `${person.name} (${person.username})`
+        : person.name,
+  }));
 }
 
 async function AuditLogPage({

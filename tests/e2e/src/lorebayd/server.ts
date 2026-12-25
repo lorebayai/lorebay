@@ -358,11 +358,9 @@ function serverConfig(
       previews: { grant_key: grantKey },
     }),
     org,
-    // Off by default; the goal confirmation journey needs it.
-    release: {
-      achievement_requests: true,
-      ...(options.stepUp ? { step_up: true } : {}),
-    },
+    ...(options.stepUp && {
+      release: { step_up: true },
+    }),
     audit: true,
     telemetry: { log_format: "json" },
     ...timerGroups(),

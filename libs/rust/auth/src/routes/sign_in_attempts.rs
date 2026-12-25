@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use lorebay_http::{ClientIp, IdempotencyItem, IdempotencyKey, OutcomeResponse};
+use lorebay_http::{ClientIp, IdempotencyItem, IdempotencyKey, OutcomeResponse, present};
 use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
@@ -11,7 +11,6 @@ use serde::Deserialize;
 use serde_json::Value;
 use utoipa::ToSchema;
 
-use super::present_field;
 use crate::AuthState;
 use crate::domain::sign_in_attempts::{check_sign_in_attempt, report_failed_sign_in};
 use crate::messages;
@@ -26,11 +25,11 @@ pub(crate) struct SignInAttemptRequest {
     #[schema(ignore)]
     extra: BTreeMap<String, Secret<Value>>,
     /// The nonblank username or email the person typed.
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(required = true, value_type = String, min_length = 1)]
     login: Option<Value>,
     /// Omit to ask whether a password may be tried now; `failed` reports a refused password.
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>, nullable = false, pattern = "^failed$")]
     outcome: Option<Value>,
 }

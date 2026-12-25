@@ -1,7 +1,7 @@
 use std::error::Error;
 
-use axum::extract::rejection::{PathRejection, QueryRejection};
-use axum::extract::{FromRef, FromRequestParts, Path, Query, State};
+use axum::extract::rejection::PathRejection;
+use axum::extract::{FromRef, FromRequestParts, Path, State};
 use axum::http::header::{ACCEPT, CACHE_CONTROL};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method};
@@ -16,7 +16,7 @@ use lorebay_core::{
 };
 use lorebay_database::{begin_read, cursor_timestamp, is_database_timeout};
 use lorebay_http::{
-    ApiTime, NOT_FOUND_GENERIC, PageQuery, ProblemResponse, invalid_cursor, malformed,
+    ApiQuery, ApiTime, NOT_FOUND_GENERIC, PageQuery, ProblemResponse, invalid_cursor,
     method_not_allowed, server_internal, server_timeout, set_openapi_bearer_auth,
     validation_failed,
 };
@@ -191,9 +191,9 @@ async fn list_audit_events(
     let Path(namespace) =
         path.map_err(|_| AuthProblem::from(TenantError::NotFound).into_response())?;
     let representation = select_representation(&parts.headers);
-    let Query(pairs) = Query::<Vec<(String, String)>>::from_request_parts(&mut parts, &())
+    let ApiQuery(pairs) = ApiQuery::<Vec<(String, String)>>::from_request_parts(&mut parts, &())
         .await
-        .map_err(|_: QueryRejection| ProblemResponse::from(malformed()).into_response())?;
+        .map_err(IntoResponse::into_response)?;
     let filters = parse_query(pairs).map_err(IntoResponse::into_response)?;
 
     if representation == AuditRepresentation::Csv {

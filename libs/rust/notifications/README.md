@@ -15,9 +15,9 @@ prefixed key, a consistent label and one of five Inbox filter groups.
 
 For each `notification_instances` entry, build a `NotificationConsumer` with
 `for_instance` and the registry, register it with Core's event log and run it
-through `LogConsumerJob`. Its settings take the `RecipientDirectory`, `LiveBus`,
-release predicate and Host handler version. The first instance starts at the log
-head, a rebuild at the oldest retained event. Account events target their
+through `LogConsumerJob`. Its settings take the `RecipientDirectory`, `LiveBus`, release predicate and
+Host handler version (`ServerBuilder::notification_handler_version`). The first
+instance starts at the log head, a rebuild at the oldest retained event. Account events target their
 account. The directory resolves recipients, Personal namespaces and kept facts.
 Released Inbox types with fields write updates and account hints together.
 
@@ -96,5 +96,5 @@ is missing. Email requires a valid API URL and at least one usable sender.
   Supply only the kind's IDs, versions, enumerated values, numbers and
   recorded keys. The type handler supplies Core's notification text at
   render time.
-- Raise the corresponding library or Host handler version whenever a type
-  is added or a change affects what the consumer writes.
+- Raise the library or Host handler version (`notification_handler_version`)
+  whenever a type is added or a change affects what the consumer writes.

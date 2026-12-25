@@ -24,7 +24,13 @@ const owners = [
   [/^views\/agents\/joining\/(consent-view|org-pick)/, "account"],
   [/^views\/people\/audit-log\//, "audit"],
   [/^views\/(home|agents|people|account)\//],
+  [/^views\/catch-up\/catch-up\/feed\/feed-loading\./, "shell"],
   [/^views\/catch-up\//, "catchUp"],
+  [/^views\/spaces\/files\/files-page\/files-loading\./, "spaces"],
+  [
+    /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,
+    "library",
+  ],
   [/^views\/spaces\/([a-z]+)\//],
   [/^(views\/spaces\/|widgets\.|next\/layouts\/space)/, "spaces"],
   [/^core-roles\./, "people"],
@@ -33,9 +39,11 @@ const owners = [
   [byName("agent|my-agents|connector|join-tools|use-agent|use-join"), "agents"],
   [byName("space|unpin|join-space|namespace|notice-namespace"), "spaces"],
   [byName("member|people"), "people"],
+  [/^next\/pages\/file-panel-error\./, "spaces"],
   [byName("file|notice-files"), "files"],
   [byName("task|use-task"), "tasks"],
   [byName("request|focused-request|review-decision|answer-action"), "requests"],
+  [/^next\/pages\/knowledge/, "library"],
   [byName("knowledge"), "knowledge"],
   [byName("start"), "home"],
   [byName("inbox|feed"), "catchUp"],
@@ -115,7 +123,7 @@ function routeAreas() {
     );
     const list = web && read(`libs/ts/web/src/next/${web[1]}.tsx`);
     const given = list?.match(/withAreas\(\s*\[([^\]]*)\]/)?.[1] ?? "";
-    return [...given.matchAll(/"(\w+)"/g)].map(([, area]) => area);
+    return [...given.matchAll(/"([\w.]+)"/g)].map(([, area]) => area);
   };
   return globSync("**/page.tsx", { cwd: app }).map((page) => {
     const above = layouts.filter((layout) =>
@@ -130,10 +138,16 @@ for (const locale of locales) {
   const catalogs = roots.map((root) => catalog(root, locale));
   const sizes = routes.map(({ page, areas }) => {
     const sent = catalogs.map((messages, at) => {
+      const pkg = Object.keys(baseAreas)[at];
       const base = Object.values(baseAreas)[at];
-      return messages.filter(([key]) =>
-        [...base, ...areas].includes(key.split(".")[0]),
-      );
+      return messages.filter(([key]) => {
+        const area = key.split(".")[0];
+        return (
+          base.includes(area) ||
+          areas.includes(area) ||
+          areas.includes(`${pkg}.${area}`)
+        );
+      });
     });
     return { page, size: gzipSync(JSON.stringify(sent)).length };
   });

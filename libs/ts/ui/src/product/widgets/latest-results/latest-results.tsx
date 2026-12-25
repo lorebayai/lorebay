@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import {
   Archive,
   AudioLines,
@@ -60,7 +61,6 @@ const countWords = [
 ];
 export const latestResultsSizeLimits = { S: 3, M: 5, L: 8, phone: 5 };
 const number = new Intl.NumberFormat("en-US");
-const byName = new Intl.Collator("en-US");
 const dayLabel = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -336,6 +336,7 @@ export function LatestResults({
   onOpenResult,
   ...frameProps
 }: LatestResultsProps) {
+  const format = useFormats();
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const options = orders.filter(
     ({ value }) => offeredOrders?.includes(value) ?? true,
@@ -357,7 +358,7 @@ export function LatestResults({
       return Number(forMe(b)) - Number(forMe(a)) || newest;
     }
     if (activeOrder === "by-space") {
-      return byName.compare(a.space.name, b.space.name) || newest;
+      return format.compare(a.space.name, b.space.name) || newest;
     }
     return newest;
   });

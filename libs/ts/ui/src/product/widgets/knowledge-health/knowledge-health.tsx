@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { BookOpen, Flag } from "lucide-react";
 import { useState } from "react";
 import { Icon } from "../../../icon";
@@ -92,7 +93,6 @@ const driftFlags = [
   { id: "unused", label: "unused" },
 ] as const;
 const number = new Intl.NumberFormat("en-US");
-const collator = new Intl.Collator("en-US");
 
 type Destination =
   | Omit<Extract<WidgetFrameSeeAll, { href: string }>, "label">
@@ -206,6 +206,7 @@ function FolderFlags({
   oldest?: string;
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const name = "Flags by top-level folder";
   const rows = folders
     .map(
@@ -224,7 +225,7 @@ function FolderFlags({
     .filter(({ value }) => value > 0)
     .sort((a, b) =>
       order === "alphabetical"
-        ? collator.compare(a.label, b.label)
+        ? format.compare(a.label, b.label)
         : b.value - a.value,
     );
 

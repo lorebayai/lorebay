@@ -1,12 +1,14 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use axum::http::{Method, StatusCode};
+use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AuthState, NewAccount, NewOrg, OrgPersonJoin, OrgRole, ProfileChange, add_org_person,
-    change_profile, create_org,
+    change_account_stop, change_profile, create_org,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy,
@@ -18,6 +20,7 @@ use lorebay_http::ListenerKind;
 use lorebay_types::Secret;
 use sea_orm::{DatabaseExecutor, DatabaseTransaction};
 use serde_json::{Value, json};
+use url::Url;
 use uuid::Uuid;
 
 use super::super::helpers::{
@@ -25,6 +28,9 @@ use super::super::helpers::{
     cli_sign_in, create_browser_session, response_json, token, with_database,
 };
 use super::driver::IdentityDriver;
+use super::password_change::patch_by_code;
+
+const PASSWORD: &str = "test-password";
 
 struct DirectAddHost {
     fail_org: Option<Uuid>,
@@ -261,7 +267,12 @@ async fn account_id(state: &AuthState, username: &str) -> Result<Uuid> {
     )?)
 }
 
-async fn create_account(orgs: &TwoOrgs, username: &str, name: &str) -> Result<Uuid> {
+async fn create_account(
+    orgs: &TwoOrgs,
+    username: &str,
+    name: &str,
+    password: Option<&str>,
+) -> Result<Uuid> {
     let store = orgs.driver.account_store();
     let id = store
         .create(
@@ -269,7 +280,7 @@ async fn create_account(orgs: &TwoOrgs, username: &str, name: &str) -> Result<Uu
             NewAccount::builder()
                 .username(username)
                 .email(None)
-                .password(Some(Secret::from("test-password".to_owned())))
+                .password(password.map(|password| Secret::from(password.to_owned())))
                 .build(),
         )
         .await?;
@@ -303,6 +314,39 @@ async fn listed_people(state: &AuthState, org: &str, bearer: &str) -> Result<Vec
     .await?;
     let body = response_json(response, StatusCode::OK).await?;
     Ok(body["items"].as_array().context("items")?.clone())
+}
+
+async fn add_to_studio(
+    state: &AuthState,
+    bearer: &str,
+    body: Value,
+    status: StatusCode,
+) -> Result<Value> {
+    let path = "/namespaces/studio/people";
+    let response = auth_request(state, Method::POST, path, body, Some(bearer)).await?;
+    response_json(response, status).await
+}
+
+async fn refresh_cli(state: &AuthState, tokens: &Value) -> Result<Value> {
+    let form = json!({"grant_type": "refresh_token", "client_id": "lorebay-cli",
+        "refresh_token": tokens["refresh_token"]});
+    let response = auth_request(state, Method::POST, "/oauth/token", form, None).await?;
+    response_json(response, StatusCode::OK).await
+}
+
+fn setup_code(added: &Value) -> Result<String> {
+    let url = Url::parse(added["setup_link"]["url"].as_str().context("setup link")?)?;
+    assert_eq!(url.path(), "/sign-in/setup");
+    let code = url.query_pairs().find(|(name, _)| name == "code");
+    Ok(code.context("code")?.1.into_owned())
+}
+
+async fn assert_link_opens(state: &AuthState, code: &str) -> Result<()> {
+    let path = format!("/me/setup-links/by-code?code={code}");
+    let response = auth_request(state, Method::GET, &path, Value::Null, None).await?;
+    let link = response_json(response, StatusCode::OK).await?;
+    assert_eq!(link["username"], "lee");
+    Ok(())
 }
 
 async fn add_to_acme_via_hosted(orgs: &TwoOrgs, role: OrgRole, name: &str) -> Result<String> {
@@ -401,42 +445,181 @@ async fn add_person_adds_new_person_when_username_is_free() -> Result<()> {
 }
 
 #[tokio::test]
+async fn add_person_gives_setup_link_to_new_account() -> Result<()> {
+    with_database(async |db| {
+        let orgs = TwoOrgs::setup(db).await?;
+        let signed_in = cli_sign_in(orgs.state(), "bob").await?;
+        let later = orgs.state().clock.now() + Duration::from_secs(24 * 3600);
+        orgs.driver.set_time(later);
+        let cli = refresh_cli(orgs.state(), &signed_in).await?;
+
+        let lee = json!({"name": "Lee Park", "username": "lee"});
+        let added = add_to_studio(orgs.state(), token(&cli)?, lee, StatusCode::CREATED).await?;
+
+        assert_eq!(added["setup_link"]["username"], "lee");
+        let expires: DateTime<Utc> =
+            serde_json::from_value(added["setup_link"]["expires_at"].clone())?;
+        let lifetime = expires - DateTime::<Utc>::from(later);
+        assert!((lifetime - TimeDelta::hours(72)).abs() < TimeDelta::seconds(1));
+        let code = setup_code(&added)?;
+        let set = patch_by_code(&orgs.driver, &code, "lee chose this one").await?;
+        response_json(set, StatusCode::OK).await?;
+        let login = json!({"method": "password", "login": "lee", "password": "lee chose this one"});
+        let session = auth_request(orgs.state(), Method::POST, "/me/sessions", login, None);
+        response_json(session.await?, StatusCode::CREATED).await?;
+        let again = patch_by_code(&orgs.driver, &code, "and then another").await?;
+        let refused = response_json(again, StatusCode::CONFLICT).await?;
+        assert_eq!(refused["code"], "setup_link.ended");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn add_person_repeat_says_setup_link_is_not_shown_again() -> Result<()> {
+    with_database(async |db| {
+        let orgs = TwoOrgs::setup(db).await?;
+        let cli = cli_sign_in(orgs.state(), "bob").await?;
+        let key = Uuid::now_v7().to_string();
+        let headers = [("Idempotency-Key", key.as_str())];
+        let request = (Method::POST, "/namespaces/studio/people");
+        let lee = json!({"name": "Lee Park", "username": "lee"});
+        let bearer = Some(token(&cli)?);
+        let first =
+            auth_request_with_headers(orgs.state(), request.clone(), lee.clone(), bearer, &headers);
+        let first = response_json(first.await?, StatusCode::CREATED).await?;
+
+        let repeat = auth_request_with_headers(orgs.state(), request, lee, bearer, &headers);
+        let repeat = response_json(repeat.await?, StatusCode::CREATED).await?;
+
+        assert!(repeat.get("setup_link").is_none());
+        assert_eq!(
+            repeat["notice"],
+            "The setup link for lee can't be shown again, so make another."
+        );
+        assert_eq!(repeat["person"], first["person"]);
+        assert_eq!(
+            listed_people(orgs.state(), "studio", token(&cli)?)
+                .await?
+                .len(),
+            2
+        );
+        assert_link_opens(orgs.state(), &setup_code(&first)?).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn add_person_gives_no_setup_link_to_sign_up_account_new_to_org() -> Result<()> {
+    with_database(async |db| {
+        let orgs = TwoOrgs::setup(db).await?;
+        create_account(&orgs, "cho", "Sam Cho", Some(PASSWORD)).await?;
+        let cli = cli_sign_in(orgs.state(), "bob").await?;
+
+        let sam = json!({"name": "Sam Cho", "id": "cho"});
+        let added = add_to_studio(orgs.state(), token(&cli)?, sam, StatusCode::CREATED).await?;
+
+        assert!(added.get("setup_link").is_none());
+        assert!(added.get("notice").is_none());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn add_person_gives_no_setup_link_to_stopped_account_new_to_org() -> Result<()> {
+    with_database(async |db| {
+        let orgs = TwoOrgs::setup(db).await?;
+        let account = create_account(&orgs, "cho", "Sam Cho", None).await?;
+        stop_account(orgs.state(), account).await?;
+        let cli = cli_sign_in(orgs.state(), "bob").await?;
+
+        let sam = json!({"name": "Sam Cho", "id": "cho"});
+        let added = add_to_studio(orgs.state(), token(&cli)?, sam, StatusCode::CREATED).await?;
+
+        assert!(added.get("setup_link").is_none());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn add_person_gives_setup_link_to_former_member_who_never_signed_in() -> Result<()> {
+    with_database(async |db| {
+        let orgs = TwoOrgs::setup(db).await?;
+        let account = create_account(&orgs, "cho", "Sam Cho", None).await?;
+        let cli = cli_sign_in(orgs.state(), "bob").await?;
+        join_remove_and_stop_cho(orgs.state(), token(&cli)?, account).await?;
+
+        let sam = json!({"name": "Sam Cho"});
+        let added = add_to_studio(orgs.state(), token(&cli)?, sam, StatusCode::CREATED).await?;
+
+        assert_eq!(added["setup_link"]["username"], "cho");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn add_person_gives_no_setup_link_to_former_member_with_linked_sign_in() -> Result<()> {
+    with_database(async |db| {
+        let orgs = TwoOrgs::setup(db).await?;
+        let account = create_account(&orgs, "cho", "Sam Cho", None).await?;
+        orgs.driver
+            .seed_identity(account, "https://issuer.example", "cho", None)
+            .await?;
+        let cli = cli_sign_in(orgs.state(), "bob").await?;
+        join_remove_and_stop_cho(orgs.state(), token(&cli)?, account).await?;
+
+        let sam = json!({"name": "Sam Cho"});
+        let added = add_to_studio(orgs.state(), token(&cli)?, sam, StatusCode::CREATED).await?;
+
+        assert!(added.get("setup_link").is_none(), "{added}");
+        Ok(())
+    })
+    .await
+}
+
+async fn join_remove_and_stop_cho(state: &AuthState, bearer: &str, account: Uuid) -> Result<()> {
+    let cho = json!({"name": "Sam Cho", "id": "cho"});
+    let added = add_to_studio(state, bearer, cho, StatusCode::CREATED).await?;
+    let person = added["person"]["id"].as_str().context("person id")?;
+    let path = format!("/namespaces/studio/people/{person}");
+    let confirm = json!({"confirm": true});
+    let removed = auth_request(state, Method::DELETE, &path, confirm, Some(bearer)).await?;
+    response_json(removed, StatusCode::OK).await?;
+    stop_account(state, account).await
+}
+
+async fn stop_account(state: &AuthState, account: Uuid) -> Result<()> {
+    state
+        .library
+        .run_write(async |write| change_account_stop(write, account, true).await)
+        .await
+}
+
+#[tokio::test]
 async fn add_person_finishes_when_first_run_stopped_between_writes() -> Result<()> {
     with_database(async |db| {
         let orgs = TwoOrgs::setup(db).await?;
-        let host = Arc::new(DirectAddHost::stop_once(orgs.acme_id));
+        let studio = orgs.state().org_tenant.get().context("studio")?;
+        let host = Arc::new(DirectAddHost::stop_once(Uuid::parse_str(studio)?));
         let state = orgs.driver.host_state(host.clone(), host)?;
-        let session = create_browser_session(&state, "alice").await?;
-        let bearer = token(&session)?;
+        let cli = cli_sign_in(&state, "bob").await?;
+        let bearer = token(&cli)?;
         let payload = json!({"name": "Lee Park", "username": "lee"});
-        let stopped = auth_request(
-            &state,
-            Method::POST,
-            "/namespaces/acme/people",
-            payload.clone(),
-            Some(bearer),
-        )
-        .await?;
-        assert_eq!(stopped.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(listed_people(&state, "acme", bearer).await?.len(), 1);
-        let rerun = response_json(
-            auth_request(
-                &state,
-                Method::POST,
-                "/namespaces/acme/people",
-                payload,
-                Some(bearer),
-            )
-            .await?,
-            StatusCode::CREATED,
-        )
-        .await?;
-        assert_eq!(rerun["message"], "Lee Park is in Acme.");
+        let status = StatusCode::INTERNAL_SERVER_ERROR;
+        add_to_studio(&state, bearer, payload.clone(), status).await?;
+        assert_eq!(listed_people(&state, "studio", bearer).await?.len(), 1);
+
+        let rerun = add_to_studio(&state, bearer, payload, StatusCode::CREATED).await?;
+
+        assert_eq!(rerun["message"], "Lee Park is in Studio.");
         assert_eq!(rerun["person"]["role"], "member");
-        let people = listed_people(&state, "acme", bearer).await?;
+        let people = listed_people(&state, "studio", bearer).await?;
         assert_eq!(people.len(), 2);
         assert!(people.iter().any(|p| p["username"] == "lee"));
-        Ok(())
+        assert_link_opens(&state, &setup_code(&rerun)?).await
     })
     .await
 }
@@ -509,7 +692,7 @@ async fn setup_shared_name_candidates(orgs: &TwoOrgs, bearer: &str) -> Result<St
         StatusCode::OK,
     )
     .await?;
-    create_account(orgs, "carol", "Lee Park").await?;
+    create_account(orgs, "carol", "Lee Park", Some(PASSWORD)).await?;
     Ok(bob_person_id)
 }
 
@@ -574,7 +757,7 @@ async fn add_person_lists_choices_when_name_is_shared() -> Result<()> {
 async fn add_person_keeps_accounts_apart_when_names_differ_in_accent() -> Result<()> {
     with_database(async |db| {
         let orgs = TwoOrgs::setup(db).await?;
-        create_account(&orgs, "jose", "José García").await?;
+        create_account(&orgs, "jose", "José García", Some(PASSWORD)).await?;
         let session = create_browser_session(orgs.state(), "alice").await?;
         for (body, status, code) in [
             (
@@ -600,24 +783,17 @@ async fn add_person_keeps_accounts_apart_when_names_differ_in_accent() -> Result
 async fn add_person_changes_nothing_when_person_is_in() -> Result<()> {
     with_database(async |db| {
         let orgs = TwoOrgs::setup(db).await?;
-        let bob_person_id = add_to_acme_via_hosted(&orgs, OrgRole::Admin, "bob").await?;
-        let session = create_browser_session(orgs.state(), "alice").await?;
-        let bearer = token(&session)?;
-        let response = response_json(
-            auth_request(
-                orgs.state(),
-                Method::POST,
-                "/namespaces/acme/people",
-                json!({"name": "bob"}),
-                Some(bearer),
-            )
-            .await?,
-            StatusCode::OK,
-        )
-        .await?;
-        assert_eq!(response["person"]["id"], bob_person_id);
+        let cli = cli_sign_in(orgs.state(), "bob").await?;
+        let bearer = token(&cli)?;
+        let people = listed_people(orgs.state(), "studio", bearer).await?;
+
+        let body = json!({"name": "bob"});
+        let response = add_to_studio(orgs.state(), bearer, body, StatusCode::OK).await?;
+
+        assert_eq!(response["person"]["id"], people[0]["id"]);
         assert_eq!(response["person"]["role"], "admin");
-        assert_person_message(&response, "person.already_in", ("bob", "Acme"));
+        assert_person_message(&response, "person.already_in", ("bob", "Studio"));
+        assert!(response.get("setup_link").is_none());
         Ok(())
     })
     .await

@@ -1,4 +1,6 @@
+import { useTranslations } from "#translator";
 import { Column, type TrailItem } from "@lorebay/ui/column";
+import { useFormats } from "@lorebay/ui/format";
 import { PathBar } from "@lorebay/ui/spine";
 import type { ReactNode } from "react";
 import {
@@ -46,12 +48,13 @@ function knowledgeItems(
   depth: number,
   options: ColumnOptions,
   order: KnowledgeOrder,
+  compare: (a: string, b: string) => number,
   selectedEntryId?: string,
 ) {
   const children = [...folder.folders].sort(
     (a, b) =>
       Number(b.id === syntheticRulesFolderId) -
-        Number(a.id === syntheticRulesFolderId) || compareNames(a, b),
+        Number(a.id === syntheticRulesFolderId) || compareNames(a, b, compare),
   );
   const projectedRules =
     depth === 0
@@ -76,7 +79,7 @@ function knowledgeItems(
     if (order === "recent") return date(record);
     return order === "reads" ? totalReads(record) : 0;
   };
-  entries.sort((a, b) => score(b) - score(a) || compareNames(a, b));
+  entries.sort((a, b) => score(b) - score(a) || compareNames(a, b, compare));
   const folders = children.map(
     (child): Extract<TrailItem, { kind: "folder" }> => ({
       kind: "folder",
@@ -141,12 +144,15 @@ export function KnowledgeColumn({
     item: TrailItem,
   ) => string | undefined;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const atEnd = depth === path.length;
   const { folders, entries } = knowledgeItems(
     folder,
     depth,
     options,
     order,
+    format.compare,
     atEnd ? entry?.id : undefined,
   );
   return (
@@ -194,7 +200,7 @@ export function KnowledgeColumn({
       }
       afterRows={
         phone && !entries.length && !folders.length ? (
-          <p className={styles.note}>This folder is empty.</p>
+          <p className={styles.note}>{t("web.library.column.emptyFolder")}</p>
         ) : undefined
       }
     />

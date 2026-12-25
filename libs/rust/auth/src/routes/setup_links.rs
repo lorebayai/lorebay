@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::{PathRejection, QueryRejection};
@@ -19,7 +21,7 @@ use lorebay_http::{
     feature_unsupported, malformed, method_not_allowed as method_problem, payload_too_large,
     validation_failed, with_request_limits,
 };
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -34,7 +36,7 @@ use super::people::{
 use crate::caller::{SignedInAccount, verified_account};
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::person_add::{
-    AmbiguousPersonChoice, PersonAddError, PersonAddInput, add_person_direct,
+    AmbiguousPersonChoice, PersonAddError, PersonAddInput, PersonSetupLink, add_person_direct,
 };
 use crate::domain::profile::validate_name;
 use crate::domain::session::retry_at;
@@ -65,14 +67,14 @@ pub(super) struct CodeQuery {
     post,
     path = "/v1/namespaces/{namespace}/people",
     operation_id = "add_person",
-    description = "Add a person to an org directly as an org admin (with a browser session on the Internal listener or a CLI sign-in on either listener), or accept a setup link with a browser session bearer token on the Internal listener. A matching idempotency key replays the recorded status after checking that the person is still active and the caller is still authorized.",
+    description = "Add a person to an org directly as an org admin (with a browser session on the Internal listener or a CLI sign-in on either listener), or accept a setup link with a browser session bearer token on the Internal listener. A CLI sign-in's add that makes an account, or brings back a stopped former member whose account was never signed in to and has no password or linked sign-in, also answers a setup link, once. A matching idempotency key replays the recorded status after checking that the person is still active and the caller is still authorized.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same request in the same namespace as the same account"),
     ),
     request_body(
         content = AddPersonBody,
-        description = "Send either a direct add (`name`, optionally `id` or `username`, without `setup_link`), or a setup link acceptance (`setup_link` and `revision`, with optional `code`). Additional fields are rejected.",
+        description = "Send either a direct add (`name`, optionally `id` or `username`, without `setup_link`), or a setup link acceptance (`setup_link` and `revision`, with optional `code` and `spaces`). Additional fields are rejected.",
     ),
     responses(
         (status = 200, description = "The person was already an active member", body = AcceptResponse,
@@ -87,7 +89,7 @@ pub(super) struct CodeQuery {
         ),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed, caller.browser_only, caller.person_only, or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic, including an unknown namespace or person, a link outside the namespace, a revision ahead of the stored revision, or a missing or mismatched code or verified address. An unknown, expired, used or unbound confirm code, or one for an ended setup link, also returns this answer.", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic, including an unknown namespace or person, a link outside the namespace, a revision ahead of the stored revision, a missing or mismatched code or verified address, or a chosen space that is not one of the org's Open spaces. An unknown, expired, used or unbound confirm code, or one for an ended setup link, also returns this answer.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "person.setup_link_changed, setup_link.ended, person.username_taken, person.users_file, setup_link.not_offered, tenant.personal_namespace, or tenant.slug_taken.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
@@ -140,7 +142,7 @@ pub(super) async fn accept(
         .into_iter()
         .map(SetupLinkSpaceResponse::from)
         .collect();
-    accept_response(accepted.joined, accepted.org, accepted.role, spaces)
+    accept_response(accepted.joined, accepted.org, accepted.role, (spaces, None))
 }
 
 async fn handle_direct_add(
@@ -158,14 +160,15 @@ async fn handle_direct_add(
     let added = add_person_direct(state, caller, input)
         .await
         .map_err(direct_add_problem)?;
-    accept_response(added.joined, added.org, added.role, Vec::new())
+    let extras = (Vec::new(), added.setup_link);
+    accept_response(added.joined, added.org, added.role, extras)
 }
 
 fn accept_response(
     joined: Joined,
     org: String,
     role: Option<String>,
-    spaces: Vec<SetupLinkSpaceResponse>,
+    (spaces, setup_link): (Vec<SetupLinkSpaceResponse>, Option<PersonSetupLink>),
 ) -> Result<Response, Response> {
     let status = joined.status();
     let (person, description, message_code) = match joined {
@@ -177,6 +180,7 @@ fn accept_response(
         name: person.name.clone(),
         org,
     };
+    let (setup_link, notice) = setup_link_members(setup_link);
     let body = AcceptResponse::builder()
         .outcome(WriteOutcome::Done)
         .person(person_response(person, role).map_err(IntoResponse::into_response)?)
@@ -184,8 +188,40 @@ fn accept_response(
         .message_code(message_code)
         .message_values(message_values)
         .spaces(spaces)
+        .setup_link(setup_link)
+        .notice(notice)
         .build();
     Ok((status, no_store_headers(), Json(body)).into_response())
+}
+
+/// The answer's link, or the words said in its place on a repeat.
+fn setup_link_members(
+    link: Option<PersonSetupLink>,
+) -> (Option<PersonSetupLinkResponse>, Option<String>) {
+    match link {
+        Some(PersonSetupLink::Given {
+            username,
+            address,
+            expires_at,
+            ..
+        }) => {
+            let response = PersonSetupLinkResponse::builder()
+                .username(username)
+                .url(address.expose().clone())
+                .expires_at(ApiTime(expires_at))
+                .build();
+            (Some(response), None)
+        }
+        Some(PersonSetupLink::GivenBefore { username }) => {
+            let notice = message!(
+                messages,
+                "setup-link-not-shown-again",
+                username = MessageValue::Text(username)
+            );
+            (None, Some(notice.english()))
+        }
+        None => (None, None),
+    }
 }
 
 #[utoipa::path(
@@ -431,6 +467,10 @@ struct AcceptRequest {
     code: Option<String>,
     #[schema(required = true, nullable = false)]
     revision: Option<i32>,
+    /// The Open spaces the person chose.
+    #[serde(default)]
+    #[schema(value_type = Vec<String>)]
+    spaces: BTreeSet<Uuid>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -451,10 +491,29 @@ struct AcceptResponse {
     #[schema(value_type = String)]
     message_code: &'static str,
     message_values: AcceptMessageValues,
-    /// The link's spaces the person is now in; omitted when there are none.
+    /// The link's spaces the person is now in, then the other chosen ones; omitted when there are none.
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     spaces: Vec<SetupLinkSpaceResponse>,
+    /// The link that sets this person's password, shown once to a CLI sign-in.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<PersonSetupLinkResponse>, nullable = false)]
+    setup_link: Option<PersonSetupLinkResponse>,
+    /// Said on a repeat whose first answer gave a setup link.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    notice: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[schema(as = PersonSetupLink)]
+struct PersonSetupLinkResponse {
+    username: String,
+    url: String,
+    expires_at: ApiTime,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -504,6 +563,10 @@ struct SetupLinkResponse {
     /// The spaces accepting would add, on a confirm link's code only.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     spaces: Vec<SetupLinkSpaceResponse>,
+    /// The Open spaces the caller may choose, each with the role accepting would give; omitted when
+    /// there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    open_spaces: Vec<SetupLinkSpaceResponse>,
     /// Omitted for signed-out callers.
     #[serde(skip_serializing_if = "Option::is_none")]
     acceptance: Option<SetupLinkAcceptanceMode>,
@@ -543,6 +606,12 @@ impl SetupLinkResponse {
             .role(SetupLinkRole::from(view.role))
             .spaces(
                 view.spaces
+                    .into_iter()
+                    .map(SetupLinkSpaceResponse::from)
+                    .collect::<Vec<_>>(),
+            )
+            .open_spaces(
+                view.open_spaces
                     .into_iter()
                     .map(SetupLinkSpaceResponse::from)
                     .collect::<Vec<_>>(),
@@ -748,6 +817,7 @@ async fn read_acceptance(
         .code(request.code.map(Secret::from))
         .revision(revision)
         .key(key)
+        .spaces(request.spaces)
         .build())
 }
 

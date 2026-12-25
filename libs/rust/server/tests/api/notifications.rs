@@ -591,6 +591,14 @@ async fn digest_asks_owner_to_confirm_goal_whose_checks_pass() -> Result<()> {
         mail.contains("G-1 Launch plan") && mail.contains("asks to confirm: \"Ready; Priced\""),
         "{mail}"
     );
+    let preview = ">alice asks to confirm: &#34;Ready; Priced&#34;</div>";
+    let html: Vec<_> = goals
+        .stub
+        .messages()
+        .into_iter()
+        .filter_map(|m| m.html)
+        .collect();
+    ensure!(html.iter().any(|html| html.contains(preview)), "{html:?}");
     goals.fixture.close().await;
     Ok(())
 }
@@ -598,7 +606,8 @@ async fn digest_asks_owner_to_confirm_goal_whose_checks_pass() -> Result<()> {
 #[tokio::test]
 async fn digest_leaves_achievement_request_out_once_its_surface_is_off() -> Result<()> {
     let mut goals = AchievementDigest::open().await?;
-    goals.fixture.config.release.remove("achievement_requests");
+    let release = &mut goals.fixture.config.release;
+    release.insert("achievement_requests".into(), false);
     let mail = goals.send().await?;
     ensure!(
         mail.contains("Waiting on you (1)") && !mail.contains("asks to confirm"),
@@ -621,10 +630,6 @@ impl AchievementDigest {
         configure(&mut fixture.config);
         configure_security_email(&mut fixture.config, &stub)?;
         configure_digest_email(&mut fixture.config);
-        fixture
-            .config
-            .release
-            .insert("achievement_requests".into(), true);
         let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
         fixture.config.users_file = Some(users);
         let (serving, (public, internal, _)) =
@@ -635,9 +640,10 @@ impl AchievementDigest {
         let people = "/v1/namespaces/team/people";
         let people = json_call(internal, ("GET", people), &alice, Value::Null, 200).await;
         let owner = &people["items"][0]["id"];
+        // The oldest request heads the digest's preheader.
+        pass_every_check(internal, &alice).await;
         let question = json!({"space_id":space,"to":owner,"question":"Which color?"});
         tool(public, &agent, "ask_question", question).await?;
-        pass_every_check(internal, &alice).await;
         serving.abort();
         let _ = serving.await;
         Ok(Self { fixture, stub })

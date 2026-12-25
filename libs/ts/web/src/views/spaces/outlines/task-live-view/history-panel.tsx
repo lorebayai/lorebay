@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { useState } from "react";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -8,6 +9,7 @@ import { PanelFrame } from "./panel-frame";
 import css from "./task-panel.module.css";
 
 export function HistoryPanel({ view }: { view: TaskPanelContext }) {
+  const t = useTranslations();
   const [manual, setManual] = useState<{ chapter: string; href: string }>();
   const [manualAttempt, setManualAttempt] = useState(0);
   const { scene } = view;
@@ -61,7 +63,7 @@ export function HistoryPanel({ view }: { view: TaskPanelContext }) {
                     {manual?.chapter === chapter.id && manual.href === href && (
                       <ManualCopy
                         key={manualAttempt}
-                        label="Task Live chapter link to copy by hand"
+                        label={t("web.outlines.menu.chapterLinkManual")}
                         value={href}
                       />
                     )}

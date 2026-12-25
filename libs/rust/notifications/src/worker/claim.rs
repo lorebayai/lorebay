@@ -11,6 +11,45 @@ use crate::erasure::{RowScopes, deleted_scopes, is_deleted};
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::{Delivery, DeliveryState, EmailSettings};
 
+/// Returns the next attempt time for a delivery retry, clamped to `expires`.
+///
+/// Doubles `emails.retry_first` by `2^(attempts.saturating_sub(1))`, caps the backoff after
+/// [`retry_jitter`] at `emails.retry_longest`, and uses the maximum of that delay and `after`.
+/// Returns `expires` if `expires` is not after `now` or if the computed delay reaches or passes
+/// `expires`.
+pub fn retry_at(
+    now: DateTime<Utc>,
+    expires: DateTime<Utc>,
+    attempts: i32,
+    after: Option<Duration>,
+    emails: &EmailSettings,
+) -> DateTime<Utc> {
+    let delay = after.unwrap_or_default().max(backoff(attempts, emails));
+    let Ok(remaining) = expires.signed_duration_since(now).to_std() else {
+        return expires;
+    };
+    if delay >= remaining {
+        return expires;
+    }
+    TimeDelta::from_std(delay)
+        .ok()
+        .and_then(|delay| now.checked_add_signed(delay))
+        .unwrap_or(expires)
+}
+
+/// Returns uniform retry jitter in `[-jitter, jitter]`.
+///
+/// Logs an error and returns `0.0` when the system random source fails.
+pub fn retry_jitter(jitter: f64) -> f64 {
+    let mut bytes = [0; 4];
+    if fill(&mut bytes).is_err() {
+        tracing::error!("notification retry jitter is unavailable");
+        return 0.0;
+    }
+    let fraction = f64::from(u32::from_ne_bytes(bytes)) / f64::from(u32::MAX);
+    fraction * (2.0 * jitter) - jitter
+}
+
 pub(super) struct Claim {
     pub(super) deleted: u64,
     pub(super) deliveries: Vec<Model>,
@@ -223,26 +262,6 @@ fn row_scopes(row: &Model) -> RowScopes {
 const CLAIM_MARGIN: Duration = Duration::from_secs(110);
 const EXPIRE_LIMIT: u64 = 100;
 
-fn retry_at(
-    now: DateTime<Utc>,
-    expires: DateTime<Utc>,
-    attempts: i32,
-    after: Option<Duration>,
-    emails: &EmailSettings,
-) -> DateTime<Utc> {
-    let delay = after.unwrap_or_default().max(backoff(attempts, emails));
-    let Ok(remaining) = expires.signed_duration_since(now).to_std() else {
-        return expires;
-    };
-    if delay >= remaining {
-        return expires;
-    }
-    TimeDelta::from_std(delay)
-        .ok()
-        .and_then(|delay| now.checked_add_signed(delay))
-        .unwrap_or(expires)
-}
-
 /// The wait doubles from `retry.first`; the cap follows the jitter, so no wait passes `retry.longest`.
 fn backoff(attempts: i32, emails: &EmailSettings) -> Duration {
     let exponent = u32::try_from(attempts.saturating_sub(1)).unwrap_or_default();
@@ -255,18 +274,6 @@ fn backoff(attempts: i32, emails: &EmailSettings) -> Duration {
                 .min(emails.retry_longest)
         })
 }
-
-/// A random fraction from `-jitter` to `jitter`.
-fn retry_jitter(jitter: f64) -> f64 {
-    let mut bytes = [0; 4];
-    if fill(&mut bytes).is_err() {
-        tracing::error!("notification retry jitter is unavailable");
-        return 0.0;
-    }
-    let fraction = f64::from(u32::from_ne_bytes(bytes)) / f64::from(u32::MAX);
-    fraction * (2.0 * jitter) - jitter
-}
-
 fn storable(message: &str) -> bool {
     !message.contains('\0') && message.chars().take(257).count() <= 256
 }
