@@ -1,11 +1,11 @@
 "use server";
 
+import { getTranslations } from "next-intl/server";
 import { z } from "zod";
 
 import { addSpacePin, moveSpacePin, removeSpacePin } from "../../api/pins";
-import { taskId, taskRef } from "../../api/tasks";
+import { taskId } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
-import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
 import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
@@ -14,9 +14,8 @@ import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
 
 const taskPinSchema = z.strictObject({
-  namespace: liveSlug,
-  space: liveSlug,
-  taskKey: taskRef,
+  namespace: z.uuid(),
+  space: z.uuid(),
   taskId,
   pinned: z.boolean(),
   place: z.int().positive().optional(),
@@ -32,13 +31,13 @@ export async function taskPinAction(
   const {
     namespace,
     space,
-    taskKey,
     taskId: record,
     pinned,
     place,
     idempotencyKey,
     moveKey,
   } = checked.data;
+  const t = await getTranslations();
   const result = await answerAction(async () => {
     await requireViewer(await requestAddress());
     if (!isReleased("pins", await readReleasedSurfaces()))
@@ -46,7 +45,7 @@ export async function taskPinAction(
         403,
         "access.denied",
         "problem",
-        "This isn’t available on this server.",
+        t("web.spaces.liveViewPin.unavailable"),
       );
     if (pinned) {
       await call(
@@ -54,7 +53,7 @@ export async function taskPinAction(
         {
           namespace,
           space,
-          target: `/${namespace}/${space}/tasks/${taskKey}/live`,
+          target: `/${namespace}/${space}/tasks/${record}/live`,
         },
         { idempotencyKey },
       );
@@ -86,7 +85,7 @@ export async function taskPinAction(
         throw error;
     }
     return undefined;
-  }, "Couldn’t update this pin. Try again.");
+  }, t("web.spaces.liveViewPin.updateFailed"));
   if (result.ok) return result;
   return {
     ok: false,

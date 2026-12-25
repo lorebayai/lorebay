@@ -4,9 +4,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use lorebay_core::{
-    CallTarget, LiveViewChange, LiveViewChoice, LiveViewMode, LiveViewZoom, TwinOrder,
-    WriteCall, WriteOperation, Written, change_view_choice, get_view_choice, require_view,
-    write_once,
+    CallTarget, LiveViewChange, LiveViewChoice, LiveViewMode, LiveViewZoom, TwinOrder, WriteCall,
+    WriteOperation, Written, change_view_choice, get_view_choice, require_view, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome, idempotency_layer};
 use lorebay_messages::{Message, message};

@@ -45,10 +45,10 @@ pub enum TwinOrder {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveViewZoom {
-    Overview,
     #[default]
     Chapters,
     Detail,
+    Overview,
 }
 
 #[derive(

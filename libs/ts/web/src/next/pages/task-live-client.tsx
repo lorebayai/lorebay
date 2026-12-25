@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { RecordPinControls } from "@lorebay/ui/pin-button";
 import { createToaster, ToastRegion } from "@lorebay/ui/toast";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -21,7 +22,7 @@ import {
 } from "../../api/view-choices";
 import type { Outline } from "../../live/live-outline";
 import { routePath } from "../../routes";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { refreshPage } from "../../shell/navigation";
 import { usePinUndoFeedback } from "../../shell/pin-undo";
 import {
@@ -131,6 +132,7 @@ export function TaskLiveClient({
   clock: pageClock,
 }: TaskLiveClientProps) {
   const router = useRouter();
+  const t = useTranslations();
   const context = useContext(CurrentLiveView);
   const device = useDevice();
   const phone = device === "phone";
@@ -237,6 +239,29 @@ export function TaskLiveClient({
   }, [canvas, more, status, session, index?.next_cursor]);
 
   const [order, setOrder] = useState<"newest" | "oldest">(choice.twin_order);
+  const [lastChoice, setLastChoice] = useState(choice);
+  if (
+    choice.view !== lastChoice.view ||
+    choice.twin_order !== lastChoice.twin_order ||
+    choice.zoom !== lastChoice.zoom
+  ) {
+    setLastChoice(choice);
+    setView((current) => ({
+      ...current,
+      mode: choice.view,
+      zoom: at === undefined ? zoomLevel(choice.zoom) : 2,
+    }));
+    setOrder(choice.twin_order);
+  }
+  useEffect(() => {
+    session?.setOrder(order);
+  }, [session, order]);
+  const saveChoice = (patch: Partial<LiveViewChoice>) => {
+    void saveLiveViewChoiceAction({
+      namespace: scene.namespace,
+      ...patch,
+    }).catch(() => undefined);
+  };
   const [optimisticPin, setOptimisticPin] = useOptimistic(pin);
   const [, startPin] = useTransition();
   const pinFeedback = usePinUndoFeedback();
@@ -249,15 +274,22 @@ export function TaskLiveClient({
     const place = next ? restorePlace : optimisticPin?.place;
     const key = `live-view:${detail.task_id}`;
     const spaceName = space.name ?? "";
+    const pinnedText = t("web.spaces.liveViewPin.pinned", {
+      key: detail.key,
+      space: spaceName,
+    });
+    const unpinnedText = t("web.spaces.liveViewPin.unpinned", {
+      key: detail.key,
+      space: spaceName,
+    });
     startPin(async () => {
       setOptimisticPin(
         next ? { pinned: true, place, pinnedBy: undefined } : { pinned: false },
       );
       const result = await networkResult(() =>
         taskPinAction({
-          namespace: scene.namespace,
-          space: scene.spaceSlug,
-          taskKey: detail.key,
+          namespace: namespaceId,
+          space: scene.spaceId,
           taskId: detail.task_id,
           pinned: next,
           place: next && intent === "undo" ? place : undefined,
@@ -270,19 +302,20 @@ export function TaskLiveClient({
       );
       if (!result.ok) {
         pinErrorToaster(
-          result.detail ?? "Couldn’t update this pin. Try again.",
+          refusalText(t, result) ?? t("web.spaces.liveViewPin.updateFailed"),
         );
         return;
       }
       if (next) {
-        pinFeedback?.pinned(key, `Pinned ${detail.key} to ${spaceName}`);
+        pinFeedback?.pinned(key, pinnedText);
       } else {
         pinFeedback?.unpinned({
           key,
-          message: `Unpinned ${detail.key} from ${spaceName}`,
-          restoredMessage: `Pinned ${detail.key} to ${spaceName}`,
+          message: unpinnedText,
+          restoredMessage: pinnedText,
           restore: () => {
             changePin(true, "undo", place);
+            return false;
           },
         });
       }
@@ -648,23 +681,14 @@ export function TaskLiveClient({
         onOutlineOrderChange={(next) => {
           setOrder(next);
           session?.setOrder(next);
-          void saveLiveViewChoiceAction({
-            namespace: scene.namespace,
-            twin_order: next,
-          });
+          saveChoice({ twin_order: next });
         }}
         onViewChange={({ mode, zoom }) => {
           if (mode !== undefined && device === "desktop") {
-            void saveLiveViewChoiceAction({
-              namespace: scene.namespace,
-              view: mode,
-            });
+            saveChoice({ view: mode });
           }
           if (zoom !== undefined) {
-            void saveLiveViewChoiceAction({
-              namespace: scene.namespace,
-              zoom: zoomName(zoom),
-            });
+            saveChoice({ zoom: zoomName(zoom) });
           }
         }}
         onAddressChange={({ chapterId, mode, ...next }) => {

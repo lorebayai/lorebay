@@ -336,30 +336,30 @@ async function readPins(context: OverviewContext) {
       cursor,
     }),
   );
-  const liveViews = new Map(
-    (
-      await Promise.all(
-        items
-          .filter(({ target }) => target.kind === "live_view")
-          .map(async ({ target }) => {
-            try {
-              const task = await call(readTask, {
-                namespace: context.namespace,
-                space: context.space.id,
-                task: target.key,
-              });
-              return [target.id, task] as const;
-            } catch (error) {
-              if (error instanceof WebApiError && error.status === 404)
-                return undefined;
-              throw error;
-            }
-          }),
-      )
-    ).filter(
-      (entry): entry is readonly [string, TaskDetail] => entry !== undefined,
-    ),
-  );
+  const liveTargets = items.filter(({ target }) => target.kind === "live_view");
+  const liveViews = new Map<string, TaskDetail>();
+  // Bound concurrent reads so one large space doesn't flood task endpoints.
+  for (let start = 0; start < liveTargets.length; start += 4) {
+    const batch = liveTargets.slice(start, start + 4);
+    const entries = await Promise.all(
+      batch.map(async ({ target }) => {
+        try {
+          const task = await call(readTask, {
+            namespace: context.namespace,
+            space: context.space.id,
+            task: target.key,
+          });
+          return [target.id, task] as const;
+        } catch (error) {
+          if (error instanceof WebApiError && error.status === 401) throw error;
+          return undefined;
+        }
+      }),
+    );
+    for (const entry of entries) {
+      if (entry) liveViews.set(entry[0], entry[1]);
+    }
+  }
   type Pin = PinnedRecord & { pinnedBy: string; pinnedVersion?: number };
   return items.flatMap((item): Pin | never[] => {
     const { target, version, newer } = item;
@@ -390,8 +390,7 @@ async function readPins(context: OverviewContext) {
           agent.id && agent.name
             ? { kind: "agent", ...agentMark(agent.id, agent.name) }
             : { kind: "person", name: task.person },
-        summary:
-          task.latest_checkpoint?.headline ?? task.state_reason ?? task.title,
+        summary: task.latest_checkpoint?.headline ?? task.state_reason ?? "",
       };
     }
     if (target.kind !== "file" && target.kind !== "link") return [];

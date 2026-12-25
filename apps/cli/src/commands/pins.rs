@@ -431,7 +431,15 @@ async fn removed_label(space: &Space, target: EditTarget<'_>) -> String {
         EditTarget::File { task, name } => return format!("{task}/{name}"),
         EditTarget::FileId(key) | EditTarget::Key(key) => key,
     };
-    if key.starts_with("T-") || records::is_task_id(key) {
+    if key.starts_with("T-") {
+        return key.to_owned();
+    }
+    if records::is_task_id(key) {
+        if let Some(task) = spaces::best_effort_get(space, space.path(&[TASKS, key])).await
+            && let Some(task_key) = task["key"].as_str()
+        {
+            return task_key.to_owned();
+        }
         return key.to_owned();
     }
     if !matches!(target, EditTarget::Entry(_))

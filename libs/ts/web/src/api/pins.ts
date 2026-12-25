@@ -58,7 +58,7 @@ export const addSpacePin = endpoint({
   input: z.object({
     namespace: z.string(),
     space: z.string(),
-    /** The target's ID. */
+    /** The target's ID, or a live view's path. */
     target: z.string(),
     /** A file's version; the newest when absent. */
     version: z.number().int().positive().optional(),

@@ -68,18 +68,32 @@ async fn pins_add_list_move_and_remove_across_kinds_targets_and_pages() {
     assert_pin_moves(&server, &space, &file, field(&link, "key")).await;
     assert_entry_deletion_unpins(&server, &space, &entry).await;
     assert_pin_pages(&server, &space).await;
-    let live_view = format!(
-        "{}/team/{space}/tasks/{}/live",
-        server.url,
-        field(&task, "key")
-    );
+    assert_live_view_pin(
+        &server,
+        &space,
+        field(&task, "key"),
+        field(&task, "task_id"),
+    )
+    .await;
+}
+
+async fn assert_live_view_pin(server: &Server, space: &str, task_key: &str, task_id: &str) {
+    let live_view = format!("{}/team/{space}/tasks/{task_key}/live", server.url);
     assert_pin_text(
         &server.run(&["pin", "add", &live_view]).await,
-        &format!("Pinned {} in Team, place 28.\n", field(&task, "key")),
+        &format!("Pinned {task_key} in Team, place 28.\n"),
     );
     assert_pin_text(
         &server.run(&["pin", "remove", &live_view]).await,
-        &format!("Unpinned {} in Team.\n", field(&task, "key")),
+        &format!("Unpinned {task_key} in Team.\n"),
+    );
+    assert_pin_text(
+        &server.run(&["pin", "add", &live_view]).await,
+        &format!("Pinned {task_key} in Team, place 28.\n"),
+    );
+    assert_pin_text(
+        &pin(server, space, &["remove", task_id]).await,
+        &format!("Unpinned {task_key} in Team.\n"),
     );
 }
 
