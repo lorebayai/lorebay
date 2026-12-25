@@ -1,6 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { foldLetters } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Field, FieldLabel } from "@lorebay/ui/field";
@@ -27,13 +29,24 @@ import {
 import { filled, type AddPeopleForm } from "../../../../slots";
 import { AddPeopleHostContext } from "./add-people-form";
 import {
-  roleDescriptions,
+  spaceRoleName,
   withinCap,
   type AddPersonCandidate,
   type RosterPerson,
   type SpaceRole,
 } from "./members-model";
 import css from "./members-view.module.css";
+
+const roleDescriptionKeys = {
+  Owner: "web.spaceManage.roleDescription.owner",
+  Admin: "web.spaceManage.roleDescription.admin",
+  Contributor: "web.spaceManage.roleDescription.contributor",
+  Viewer: "web.spaceManage.roleDescription.viewer",
+} as const satisfies Record<SpaceRole, string>;
+
+export function spaceRoleDescription(t: Translate, role: SpaceRole) {
+  return t(roleDescriptionKeys[role]);
+}
 
 /** A host's step for someone outside the organization. */
 export type AddPeopleFill = ReactNode | ((form: AddPeopleForm) => ReactNode);
@@ -145,6 +158,7 @@ export function AddPeople({
   onClose: () => void;
   onAdd: (person: AddPersonCandidate, role?: SpaceRole) => void;
 }) {
+  const t = useTranslations();
   const form = useId();
   const [name, setName] = useState(initialName ?? "");
   const [id, setId] = useState(initialId ?? "");
@@ -176,7 +190,9 @@ export function AddPeople({
   const effectiveRole =
     available.find((option) => option === (role ?? defaultRole)) ??
     available[0];
-  const roleLabel = `Role in ${space}`;
+  const roleLabel = t("web.spaceManage.addPeople.roleInSpace", {
+    space: `\u2068${space}\u2069`,
+  });
   const outside = normalized && matched.length === 0 && !selected;
   const hasFill =
     typeof addPeopleOutside === "function" || filled(addPeopleOutside);
@@ -205,7 +221,9 @@ export function AddPeople({
 
   return (
     <Modal
-      title={`Add people to ${space}`}
+      title={t("web.spaceManage.addPeople.title", {
+        space: `\u2068${space}\u2069`,
+      })}
       phone={phone}
       onClose={onClose}
       scrollBody
@@ -216,7 +234,7 @@ export function AddPeople({
             size={phone ? "touch" : "lg"}
             onClick={onClose}
           >
-            Cancel
+            {t("web.spaceManage.addPeople.cancel")}
           </Button>
           {actionsTaken === 0 && (
             <Button
@@ -226,7 +244,7 @@ export function AddPeople({
               form={form}
               disabled={!canAdd}
             >
-              Add
+              {t("web.spaceManage.addPeople.add")}
             </Button>
           )}
           <span ref={setActionSlot} className={css.actionSlot} />
@@ -236,7 +254,9 @@ export function AddPeople({
       <form id={form} className={css.form} onSubmit={submit}>
         <Field>
           <FieldLabel>
-            {hasFill ? "Name or email address" : "Find a person"}
+            {hasFill
+              ? t("web.spaceManage.addPeople.nameOrEmail")
+              : t("web.spaceManage.addPeople.findPerson")}
           </FieldLabel>
           <Input
             type="search"
@@ -246,19 +266,22 @@ export function AddPeople({
               setId("");
               setRole(undefined);
             }}
-            placeholder={(!hasFill && searchLabel) || "Name or email address"}
+            placeholder={
+              (!hasFill && searchLabel) ||
+              t("web.spaceManage.addPeople.nameOrEmail")
+            }
           />
         </Field>
         {matched.length > 1 && (
           <FormSelect
-            label="Person"
+            label={t("web.spaceManage.addPeople.personLabel")}
             value={id}
             onChange={(next) => {
               setId(next);
               setRole(undefined);
             }}
             phone={phone}
-            placeholder="Choose a person"
+            placeholder={t("web.spaceManage.addPeople.choosePerson")}
             options={matched.map((person) => ({
               value: person.id,
               label: person.name,
@@ -274,7 +297,10 @@ export function AddPeople({
         )}
         {already && (
           <Notice>
-            <bdi>{selected.name}</bdi> is already in this space.
+            {t.rich("web.spaceManage.addPeople.alreadyInSpace", {
+              name: selected.name,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </Notice>
         )}
         {outside &&
@@ -286,7 +312,11 @@ export function AddPeople({
             </AddPeopleHostContext.Provider>
           ) : (
             <Notice>
-              <bdi>{name.trim()}</bdi> is not in <bdi>{org}</bdi>.
+              {t.rich("web.spaceManage.addPeople.notInOrg", {
+                name: name.trim(),
+                org,
+                bdi: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </Notice>
           ))}
         {!already && selected && effectiveRole && (
@@ -295,7 +325,12 @@ export function AddPeople({
               <FactList
                 variant="columns"
                 valueStyle="plain"
-                facts={[{ label: roleLabel, value: effectiveRole }]}
+                facts={[
+                  {
+                    label: roleLabel,
+                    value: spaceRoleName(t, effectiveRole.toLowerCase()),
+                  },
+                ]}
               />
             ) : (
               <FormSelect
@@ -313,26 +348,31 @@ export function AddPeople({
                 }}
                 options={available.map((value) => ({
                   value,
-                  label: value,
-                  description: roleDescriptions[value],
+                  label: spaceRoleName(t, value.toLowerCase()),
+                  description: spaceRoleDescription(t, value),
                 }))}
               />
             )}
             {cap && available.length < availableRoles.length && (
               <Notice>
-                {cap.role === "Viewer" && cap.setBy === org ? (
-                  <>
-                    <bdi>{firstName(selected.name)}</bdi> is read-only in{" "}
-                    <bdi>{org}</bdi>, so Viewer is the only role available.
-                  </>
-                ) : (
-                  <>
-                    {cap.role === "Viewer"
-                      ? "Viewer is the only role available"
-                      : `${cap.role} is the highest role available`}
-                    , set by <bdi>{cap.setBy}</bdi>.
-                  </>
-                )}
+                {cap.role === "Viewer" && cap.setBy === org
+                  ? t.rich("web.spaceManage.addPeople.readOnlyInOrg", {
+                      name: firstName(selected.name),
+                      org,
+                      role: spaceRoleName(t, "viewer"),
+                      bdi: (chunks) => <bdi>{chunks}</bdi>,
+                    })
+                  : cap.role === "Viewer"
+                    ? t.rich("web.spaceManage.addPeople.viewerCapNote", {
+                        role: spaceRoleName(t, "viewer"),
+                        setBy: cap.setBy,
+                        bdi: (chunks) => <bdi>{chunks}</bdi>,
+                      })
+                    : t.rich("web.spaceManage.addPeople.highestCapNote", {
+                        role: spaceRoleName(t, cap.role.toLowerCase()),
+                        setBy: cap.setBy,
+                        bdi: (chunks) => <bdi>{chunks}</bdi>,
+                      })}
               </Notice>
             )}
           </>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { Button } from "@lorebay/ui/button";
@@ -62,12 +63,13 @@ function ConsequenceGroup({
   label: string;
   children: ReactNode;
 }) {
+  const t = useTranslations();
   return (
     <details className={css.consequenceGroup}>
       <summary>
         <span>{label}</span>
-        <span className={css.show}>Show</span>
-        <span className={css.hide}>Hide</span>
+        <span className={css.show}>{t("web.spaceManage.removeSomeone.show")}</span>
+        <span className={css.hide}>{t("web.spaceManage.removeSomeone.hide")}</span>
       </summary>
       {children}
     </details>
@@ -86,6 +88,7 @@ export function RemoveSomeoneView({
   onClose,
   onConfirm,
 }: RemoveSomeoneViewProps) {
+  const t = useTranslations();
   const { agents, goals, requests, requestGroups, refusal } = data;
   // Only an agent's own role change lists the subject among its agents.
   const agent = agents.find((entry) => entry.agent.id === person.id)?.agent;
@@ -115,35 +118,84 @@ export function RemoveSomeoneView({
       ];
     }),
   );
+  const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
+  const titlePlain = leaving
+    ? t("web.spaceManage.removeSomeone.leaveTitlePlain", {
+        space: `\u2068${space}\u2069`,
+      })
+    : demoting
+      ? t("web.spaceManage.removeSomeone.viewerTitlePlain", {
+          person: `\u2068${person.name}\u2069`,
+        })
+      : t("web.spaceManage.removeSomeone.removeTitlePlain", {
+          person: `\u2068${person.name}\u2069`,
+          space: `\u2068${space}\u2069`,
+        });
   const title = leaving
-    ? `Leave ${space}?`
+    ? t.rich("web.spaceManage.removeSomeone.leaveTitle", { space, bdi })
     : demoting
-      ? `Make ${person.name} a Viewer?`
-      : `Remove ${person.name} from ${space}?`;
+      ? t.rich("web.spaceManage.removeSomeone.viewerTitle", {
+          person: person.name,
+          bdi,
+        })
+      : t.rich("web.spaceManage.removeSomeone.removeTitle", {
+          person: person.name,
+          space,
+          bdi,
+        });
   const access = leaving
-    ? "If you leave, you’ll lose access. Your work stays attributed to you."
+    ? t("web.spaceManage.removeSomeone.leaveAccess")
     : demoting
-      ? `${first} can still read everything here and loses write access.`
-      : `If you remove ${first}, they’ll lose access. Their work stays attributed to them.`;
+      ? t.rich("web.spaceManage.removeSomeone.viewerAccess", {
+          person: first,
+          bdi,
+        })
+      : t.rich("web.spaceManage.removeSomeone.removeAccess", {
+          person: first,
+          bdi,
+        });
+  const actionPlain = leaving
+    ? t("web.spaceManage.removeSomeone.leaveActionPlain", {
+        space: `\u2068${space}\u2069`,
+      })
+    : demoting
+      ? t("web.spaceManage.removeSomeone.viewerActionPlain", {
+          person: `\u2068${first}\u2069`,
+        })
+      : t("web.spaceManage.removeSomeone.removeActionPlain", {
+          person: `\u2068${first}\u2069`,
+        });
   const action = leaving
-    ? `Leave ${space}`
+    ? t.rich("web.spaceManage.removeSomeone.leaveAction", { space, bdi })
     : demoting
-      ? `Make ${first} a Viewer`
-      : `Remove ${first}`;
+      ? t.rich("web.spaceManage.removeSomeone.viewerAction", {
+          person: first,
+          bdi,
+        })
+      : t.rich("web.spaceManage.removeSomeone.removeAction", {
+          person: first,
+          bdi,
+        });
   const cancel = leaving
-    ? "Keep my membership"
+    ? t("web.spaceManage.removeSomeone.leaveCancel")
     : demoting
-      ? `Keep ${first}’s role`
-      : `Keep ${first}`;
+      ? t.rich("web.spaceManage.removeSomeone.viewerCancel", {
+          person: first,
+          bdi,
+        })
+      : t.rich("web.spaceManage.removeSomeone.removeCancel", {
+          person: first,
+          bdi,
+        });
   if (refusal)
     return (
       <Modal
-        title={title}
+        title={titlePlain}
         phone={phone}
         onClose={onClose}
         action={
           <Button size={phone ? "touch" : "lg"} onClick={onClose}>
-            Back to members
+            {t("web.spaceManage.removeSomeone.backToMembers")}
           </Button>
         }
       >
@@ -169,12 +221,20 @@ export function RemoveSomeoneView({
         >
           <SelectTrigger
             className={css.recipientTrigger}
-            aria-label={`Pass to · ${handoff.label}`}
+            aria-label={t("web.spaceManage.removeSomeone.passToLabel", {
+              label: handoff.label,
+            })}
           >
             <SelectValue>{selected?.name}</SelectValue>
           </SelectTrigger>
           <SelectContent
-            sheetTitle={phone ? `Pass ${handoff.label} to` : undefined}
+            sheetTitle={
+              phone
+                ? t("web.spaceManage.removeSomeone.passLabelTo", {
+                    label: handoff.label,
+                  })
+                : undefined
+            }
           >
             <SelectList>
               {handoff.recipients.map(({ id, name }) => (
@@ -194,7 +254,11 @@ export function RemoveSomeoneView({
         : (handoff.recipients?.find(({ id }) => id === selectedId)?.name ??
           handoff.defaultName);
     return (
-      <span>{name ? `Pass to ${name}` : "Pass to people who may decide."}</span>
+      <span>
+        {name
+          ? t.rich("web.spaceManage.removeSomeone.passTo", { name, bdi })
+          : t("web.spaceManage.removeSomeone.passToPeople")}
+      </span>
     );
   }
   return (
@@ -214,7 +278,7 @@ export function RemoveSomeoneView({
       dismissible={!confirmPending}
       confirmDisabled={confirmPending}
       confirmLoading={confirmPending || undefined}
-      confirmLoadingLabel={action}
+      confirmLoadingLabel={actionPlain}
       onOpenChange={(open, details) => {
         if (open || confirmPending) return;
         if (details.returnValue !== "confirm") {
@@ -230,17 +294,23 @@ export function RemoveSomeoneView({
           className={css.preview}
           data-phone={phone || undefined}
           role="region"
-          aria-label="Consequences"
+          aria-label={t("web.spaceManage.removeSomeone.consequences")}
           tabIndex={0}
         >
           {listed.length > 0 && (
             <section
               className={css.consequences}
-              aria-label={agent ? "Effects" : "Agents affected"}
+              aria-label={
+                agent
+                  ? t("web.spaceManage.removeSomeone.effects")
+                  : t("web.spaceManage.removeSomeone.agentsAffected")
+              }
             >
               {!agent && (
                 <h3>
-                  {agents.length} {agents.length === 1 ? "agent" : "agents"}
+                  {t("web.spaceManage.removeSomeone.agentCount", {
+                    count: agents.length,
+                  })}
                 </h3>
               )}
               {listed.map(({ agent: affected, effects }) => (
@@ -249,15 +319,17 @@ export function RemoveSomeoneView({
                     <div className={css.agentEffect}>
                       <Agent {...affected} label />
                       <span className={css.agentRoleOutcome}>
-                        {demoting ? "Reads only" : "Disconnects"}
+                        {demoting
+                          ? t("web.spaceManage.removeSomeone.readsOnly")
+                          : t("web.spaceManage.removeSomeone.disconnects")}
                       </span>
                     </div>
                   )}
                   {effects.length > 0 && (
                     <div className={css.agentEffects}>
-                      {effects.map(({ label, records }) =>
+                      {effects.map(({ label, records }, index) =>
                         records?.length ? (
-                          <ConsequenceGroup key={label} label={label}>
+                          <ConsequenceGroup key={index} label={label}>
                             <ul className={css.list}>
                               {records.map(({ id, title }) => (
                                 <li key={id}>{title}</li>
@@ -265,7 +337,7 @@ export function RemoveSomeoneView({
                             </ul>
                           </ConsequenceGroup>
                         ) : (
-                          <p key={label} className={css.effectLine}>
+                          <p key={index} className={css.effectLine}>
                             {label}
                           </p>
                         ),
@@ -277,14 +349,19 @@ export function RemoveSomeoneView({
             </section>
           )}
           {!!goals.length && (
-            <section className={css.consequences} aria-label="Goals passing on">
+            <section
+              className={css.consequences}
+              aria-label={t("web.spaceManage.removeSomeone.goalsPassingOn")}
+            >
               {goals.some(
                 (goal) =>
                   Boolean(goal.records?.length) ||
                   Boolean(goal.recipients?.length),
               ) ? (
                 <ConsequenceGroup
-                  label={`${String(goals.length)} ${goals.length === 1 ? "goal" : "goals"} passing on`}
+                  label={t("web.spaceManage.removeSomeone.goalsPassingOnCount", {
+                    count: goals.length,
+                  })}
                 >
                   <dl>
                     {goals.map((goal) => (
@@ -298,13 +375,19 @@ export function RemoveSomeoneView({
               ) : (
                 <>
                   <h3>
-                    {`${String(goals.length)} ${goals.length === 1 ? "goal" : "goals"} passing on`}
+                    {t("web.spaceManage.removeSomeone.goalsPassingOnCount", {
+                      count: goals.length,
+                    })}
                   </h3>
                   <ul className={css.requestLines}>
                     {goals.map((goal) => (
                       <li key={goal.id}>
                         {goal.defaultName
-                          ? `${goal.label} · Pass to ${goal.defaultName}`
+                          ? t.rich("web.spaceManage.removeSomeone.goalPassTo", {
+                              goal: goal.label,
+                              name: goal.defaultName,
+                              bdi,
+                            })
                           : goal.label}
                       </li>
                     ))}
@@ -316,7 +399,9 @@ export function RemoveSomeoneView({
           {requestList.length > 0 && (
             <section
               className={css.consequences}
-              aria-label="Open requests passing on"
+              aria-label={t(
+                "web.spaceManage.removeSomeone.openRequestsPassingOn",
+              )}
             >
               {requestList.some(
                 (handoff) =>
@@ -338,13 +423,21 @@ export function RemoveSomeoneView({
                 ))
               ) : (
                 <>
-                  <h3>Open requests passing on</h3>
+                  <h3>
+                    {t("web.spaceManage.removeSomeone.openRequestsPassingOn")}
+                  </h3>
                   <ul className={css.requestLines}>
                     {requestList.map((handoff) => (
                       <li key={handoff.id}>
-                        {handoff.defaultName &&
-                        !handoff.label.includes(handoff.defaultName)
-                          ? `${handoff.label} · Pass to ${handoff.defaultName}`
+                        {handoff.defaultName
+                          ? t.rich(
+                              "web.spaceManage.removeSomeone.requestPassTo",
+                              {
+                                request: handoff.label,
+                                name: handoff.defaultName,
+                                bdi,
+                              },
+                            )
                           : handoff.label}
                       </li>
                     ))}

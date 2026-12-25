@@ -12,12 +12,13 @@ import {
   type ReactNode,
 } from "react";
 
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { FrameContext } from "../../shell/frame-context";
 import { routePath } from "../../routes";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import {
   agentAsMember,
+  spaceRoleName,
   type AddPersonCandidate,
   type MemberChange,
   type MemberDialog,
@@ -202,6 +203,7 @@ export function SpaceMembersClient({
           agents: [],
           goals: [],
           refusal: memberActionRefusal(
+            t,
             answer.code,
             answer.detail,
             t("web.spaceManage.leave.loadError", { brand: t("brand") }),
@@ -222,7 +224,7 @@ export function SpaceMembersClient({
         router.refresh();
         return;
       }
-      const data = buildLeaveData(answer.value, person, rows, {
+      const data = buildLeaveData(t, answer.value, person, rows, {
         label: (count) => t("web.spaceManage.leave.requestsPassingOn", { count }),
         fallback: t("web.spaceManage.leave.requestsFallback"),
       });
@@ -267,9 +269,12 @@ export function SpaceMembersClient({
           agents: [],
           goals: [],
           refusal: memberActionRefusal(
+            t,
             answer.code,
             answer.detail,
-            "Lorebay couldn’t load the removal details.",
+            t("web.spaceManage.membersClient.removeLoadError", {
+              brand: t("brand"),
+            }),
             {
               action: "remove",
               targetName: person.name,
@@ -284,21 +289,25 @@ export function SpaceMembersClient({
         clearConfirmationState();
         setRecord(undefined);
         setReceipt(
-          <>
-            <bdi>{person.name}</bdi> was removed from <bdi>{space.name}</bdi>.
-          </>,
+          t.rich("web.spaceManage.membersClient.removedReceipt", {
+            person: person.name,
+            space: space.name,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          }),
         );
         router.refresh();
         return;
       }
-      setRemoval(buildRemovalData(answer.value, person));
+      setRemoval(buildRemovalData(t, answer.value, person));
       setDialog({ kind: "remove", id: person.id });
     } catch (error) {
       if (isRedirect(error)) return;
       setRemoval({
         agents: [],
         goals: [],
-        refusal: "Lorebay couldn’t load the removal details.",
+        refusal: t("web.spaceManage.membersClient.removeLoadError", {
+          brand: t("brand"),
+        }),
       });
       setDialog({ kind: "remove", id: person.id });
     } finally {
@@ -330,9 +339,12 @@ export function SpaceMembersClient({
           agents: [],
           goals: [],
           refusal: memberActionRefusal(
+            t,
             answer.code,
             answer.detail,
-            "Lorebay couldn’t load the change details.",
+            t("web.spaceManage.membersClient.changeLoadError", {
+              brand: t("brand"),
+            }),
             {
               action: "changeRole",
               targetName: person.name,
@@ -347,21 +359,24 @@ export function SpaceMembersClient({
       if (answer.value.kind === "changed") {
         clearConfirmationState();
         setReceipt(
-          <>
-            <bdi>{person.name}</bdi> is now a Viewer.
-          </>,
+          t.rich("web.spaceManage.membersClient.nowViewerReceipt", {
+            person: person.name,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          }),
         );
         router.refresh();
         return;
       }
-      setRemoval(buildRemovalData(answer.value, person));
+      setRemoval(buildRemovalData(t, answer.value, person));
       setDialog({ kind: "viewer", id: person.id });
     } catch (error) {
       if (isRedirect(error)) return;
       setRemoval({
         agents: [],
         goals: [],
-        refusal: "Lorebay couldn’t load the change details.",
+        refusal: t("web.spaceManage.membersClient.changeLoadError", {
+          brand: t("brand"),
+        }),
       });
       setDialog({ kind: "viewer", id: person.id });
     } finally {
@@ -409,9 +424,10 @@ export function SpaceMembersClient({
       if (!answer.ok) {
         setRefusal(
           memberActionRefusal(
+            t,
             answer.code,
             answer.detail,
-            "Lorebay couldn’t add that person.",
+            t("web.spaceManage.membersClient.addError", { brand: t("brand") }),
             {
               action: "add",
               targetName: person.name,
@@ -422,14 +438,18 @@ export function SpaceMembersClient({
         return;
       }
       setReceipt(
-        <>
-          <bdi>{person.name}</bdi> was added to <bdi>{space.name}</bdi>.
-        </>,
+        t.rich("web.spaceManage.membersClient.addedReceipt", {
+          person: person.name,
+          space: space.name,
+          bdi: (chunks) => <bdi>{chunks}</bdi>,
+        }),
       );
       router.refresh();
     } catch (error) {
       if (isRedirect(error)) return;
-      setRefusal("Lorebay couldn’t add that person.");
+      setRefusal(
+        t("web.spaceManage.membersClient.addError", { brand: t("brand") }),
+      );
     } finally {
       inFlightRef.current = false;
     }
@@ -495,9 +515,12 @@ export function SpaceMembersClient({
       if (!answer.ok) {
         setRefusal(
           memberActionRefusal(
+            t,
             answer.code,
             answer.detail,
-            "Lorebay couldn’t change that role.",
+            t("web.spaceManage.membersClient.changeRoleError", {
+              brand: t("brand"),
+            }),
             {
               action: "changeRole",
               targetName: target.name,
@@ -509,14 +532,20 @@ export function SpaceMembersClient({
         return;
       }
       setReceipt(
-        <>
-          <bdi>{target.name}</bdi> is now {role}.
-        </>,
+        t.rich("web.spaceManage.membersClient.nowRoleReceipt", {
+          person: target.name,
+          role: spaceRoleName(t, apiRole(role)),
+          bdi: (chunks) => <bdi>{chunks}</bdi>,
+        }),
       );
       router.refresh();
     } catch (error) {
       if (isRedirect(error)) return;
-      setRefusal("Lorebay couldn’t change that role.");
+      setRefusal(
+        t("web.spaceManage.membersClient.changeRoleError", {
+          brand: t("brand"),
+        }),
+      );
     } finally {
       inFlightRef.current = false;
     }
@@ -567,7 +596,7 @@ export function SpaceMembersClient({
         }
         if (answer.code === "unavailable") {
           setConfirmError(
-            answer.detail ??
+            refusalText(t, answer) ??
               t("web.spaceManage.leave.unavailable", { brand: t("brand") }),
           );
           return;
@@ -581,6 +610,7 @@ export function SpaceMembersClient({
             ? { requestGroups: current.requestGroups }
             : {}),
           refusal: memberActionRefusal(
+            t,
             answer.code,
             answer.detail,
             t("web.spaceManage.leave.confirmError", { brand: t("brand") }),
@@ -629,17 +659,20 @@ export function SpaceMembersClient({
           clearConfirmationState();
           setRefusal(undefined);
           setReceipt(
-            <>
-              <bdi>{person.name}</bdi> is now a Viewer.
-            </>,
+            t.rich("web.spaceManage.membersClient.nowViewerReceipt", {
+              person: person.name,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            }),
           );
           router.refresh();
           return;
         }
         if (answer.code === "unavailable") {
           setConfirmError(
-            answer.detail ??
-              "Lorebay couldn’t get the result of this change. Try again.",
+            refusalText(t, answer) ??
+              t("web.spaceManage.membersClient.unavailable", {
+                brand: t("brand"),
+              }),
           );
           return;
         }
@@ -649,9 +682,12 @@ export function SpaceMembersClient({
           agents: [],
           goals: [],
           refusal: memberActionRefusal(
+            t,
             answer.code,
             answer.detail,
-            "Lorebay couldn’t change that role.",
+            t("web.spaceManage.membersClient.changeRoleError", {
+              brand: t("brand"),
+            }),
             {
               action: "changeRole",
               targetName: person.name,
@@ -675,17 +711,21 @@ export function SpaceMembersClient({
         setRecord(undefined);
         setRefusal(undefined);
         setReceipt(
-          <>
-            <bdi>{person.name}</bdi> was removed from <bdi>{space.name}</bdi>.
-          </>,
+          t.rich("web.spaceManage.membersClient.removedReceipt", {
+            person: person.name,
+            space: space.name,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          }),
         );
         router.refresh();
         return;
       }
       if (answer.code === "unavailable") {
         setConfirmError(
-          answer.detail ??
-            "Lorebay couldn’t get the result of this change. Try again.",
+          refusalText(t, answer) ??
+            t("web.spaceManage.membersClient.unavailable", {
+              brand: t("brand"),
+            }),
         );
         return;
       }
@@ -699,9 +739,10 @@ export function SpaceMembersClient({
           ? { requestGroups: current.requestGroups }
           : {}),
         refusal: memberActionRefusal(
+          t,
           answer.code,
           answer.detail,
-          "Lorebay couldn’t remove this person.",
+          t("web.spaceManage.membersClient.removeError", { brand: t("brand") }),
           {
             action: "remove",
             targetName: person.name,
@@ -715,7 +756,7 @@ export function SpaceMembersClient({
         return;
       }
       setConfirmError(
-        "Lorebay couldn’t get the result of this change. Try again.",
+        t("web.spaceManage.membersClient.unavailable", { brand: t("brand") }),
       );
     } finally {
       inFlightRef.current = false;
@@ -754,7 +795,9 @@ export function SpaceMembersClient({
       space={space.name}
       spaceHeld={space.held}
       unavailableReason={
-        space.held ? (space.holdSentence ?? "This space is held.") : undefined
+        space.held
+          ? (space.holdSentence ?? t("web.spaceManage.membersClient.spaceHeld"))
+          : undefined
       }
       leaveId={leaveId}
       visibility={space.visibility}
