@@ -632,38 +632,38 @@ function SpaceSettingsScenario({
         setConfirmation("export");
       }}
     >
-      {englishTranslator("web.spaces.spaceExport.action")}
+      {englishTranslator("web.spaceManage.spaceExport.action")}
     </Button>
   );
   const exportRow: SpaceSetting =
     exportState === "running"
       ? {
           id: "export",
-          label: englishTranslator("web.spaces.spaceExport.label"),
+          label: englishTranslator("web.spaceManage.spaceExport.label"),
           value: (
             <SpaceExportProgress
               done={12}
               total={40}
               label={englishTranslator(
-                "web.spaces.spaceExport.runningProgress",
+                "web.spaceManage.spaceExport.runningProgress",
                 { done: 12, total: 40 },
               )}
               meterLabel={englishTranslator(
-                "web.spaces.spaceExport.progressLabel",
+                "web.spaceManage.spaceExport.progressLabel",
               )}
             />
           ),
-          hint: englishTranslator("web.spaces.spaceExport.runningHint"),
+          hint: englishTranslator("web.spaceManage.spaceExport.runningHint"),
         }
       : exportState === "ready"
         ? {
             id: "export",
-            label: englishTranslator("web.spaces.spaceExport.label"),
+            label: englishTranslator("web.spaceManage.spaceExport.label"),
             value: englishTranslator(
-              "web.spaces.spaceExport.readyWithSizeUntil",
+              "web.spaceManage.spaceExport.readyWithSizeUntil",
               { size: "14.2 MB", expires: "Dec 3, 2:15 PM" },
             ),
-            hint: englishTranslator("web.spaces.spaceExport.readyHint"),
+            hint: englishTranslator("web.spaceManage.spaceExport.readyHint"),
             action: (
               <Button
                 variant="secondary"
@@ -671,26 +671,26 @@ function SpaceSettingsScenario({
                 leadingIcon={Download}
                 render={<a href="#export-download" />}
               >
-                {englishTranslator("web.spaces.spaceExport.download")}
+                {englishTranslator("web.spaceManage.spaceExport.download")}
               </Button>
             ),
           }
         : exportState === "other"
           ? {
               id: "export",
-              label: englishTranslator("web.spaces.spaceExport.label"),
+              label: englishTranslator("web.spaceManage.spaceExport.label"),
               value: (
                 <bdi>
                   {`An export of ${space.name} is already running, started by ${exportStarter} at 10:42 AM.`}
                 </bdi>
               ),
-              hint: englishTranslator("web.spaces.spaceExport.conflictHint"),
+              hint: englishTranslator("web.spaceManage.spaceExport.conflictHint"),
               action: exportAction,
             }
           : {
               id: "export",
-              label: englishTranslator("web.spaces.spaceExport.label"),
-              value: englishTranslator("web.spaces.spaceExport.idle"),
+              label: englishTranslator("web.spaceManage.spaceExport.label"),
+              value: englishTranslator("web.spaceManage.spaceExport.idle"),
               action: exportAction,
             };
 
@@ -1098,18 +1098,18 @@ function SpaceSettingsScenario({
           consequences: (
             <ul>
               <li>
-                {englishTranslator("web.spaces.archive.goalsAndTasks", {
+                {englishTranslator("web.spaceManage.archive.goalsAndTasks", {
                   goals: personal ? 0 : spaceGoals.length,
                   tasks: personal ? 0 : spaceTasks.length,
                 })}
               </li>
               <li>
-                {englishTranslator("web.spaces.archive.knowledgeEntries", {
+                {englishTranslator("web.spaceManage.archive.knowledgeEntries", {
                   count: knowledgeEntries,
                 })}
               </li>
               <li>
-                {englishTranslator("web.spaces.archive.files", {
+                {englishTranslator("web.spaceManage.archive.files", {
                   count: personal ? 0 : files.length,
                 })}
               </li>
@@ -1127,17 +1127,17 @@ function SpaceSettingsScenario({
       return {
         kind: "action",
         intent: "export",
-        title: englishTranslator("web.spaces.spaceExport.dialogTitle", {
+        title: englishTranslator("web.spaceManage.spaceExport.dialogTitle", {
           name: space.name,
         }),
         description: englishTranslator(
-          "web.spaces.spaceExport.dialogDescription",
+          "web.spaceManage.spaceExport.dialogDescription",
         ),
         children: (
-          <p>{englishTranslator("web.spaces.spaceExport.dialogNote")}</p>
+          <p>{englishTranslator("web.spaceManage.spaceExport.dialogNote")}</p>
         ),
-        label: englishTranslator("web.spaces.spaceExport.dialogConfirm"),
-        cancelLabel: englishTranslator("web.spaces.spaceExport.dialogCancel"),
+        label: englishTranslator("web.spaceManage.spaceExport.dialogConfirm"),
+        cancelLabel: englishTranslator("web.spaceManage.spaceExport.dialogCancel"),
         onConfirm: () => {
           setExportState("running");
           closeConfirmation();

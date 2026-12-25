@@ -74,6 +74,7 @@ import {
   slugFromSpaceHref,
   validateSpaceSlug,
 } from "../../views/spaces/space-address";
+import { spaceAddressMessages } from "../../views/spaces/space-words";
 import {
   SpaceAddress,
   SpaceExportProgress,
@@ -520,7 +521,7 @@ export function SpaceSettingsClient({
           setEdit(undefined);
           setEditError(undefined);
           setSaved(undefined);
-          setRefusal(result.detail ?? t("web.spaces.settings.nameChanged"));
+          setRefusal(result.detail ?? t("web.spaceManage.settings.nameChanged"));
           router.refresh();
         } else if (rowId === "visibility") {
           setConfirmation((current) =>
@@ -863,7 +864,7 @@ export function SpaceSettingsClient({
         if (!result.ok && result.messageKey === connectionMissingKey) {
           setExportError(
             refusalText(t, result) ??
-              t("web.spaces.spaceExport.unavailable", { brand: t("brand") }),
+              t("web.spaceManage.spaceExport.unavailable", { brand: t("brand") }),
           );
           return;
         }
@@ -923,14 +924,14 @@ export function SpaceSettingsClient({
           }
           setExportConflict(
             refusalText(t, result) ??
-              t("web.spaces.spaceExport.conflictFallback"),
+              t("web.spaceManage.spaceExport.conflictFallback"),
           );
           setConfirmation(undefined);
           return;
         }
         const detail =
           refusalText(t, result) ??
-          t("web.spaces.spaceExport.unavailable", { brand: t("brand") });
+          t("web.spaceManage.spaceExport.unavailable", { brand: t("brand") });
         if (resume) {
           setExportError(detail);
           setConfirmation(undefined);
@@ -1038,7 +1039,7 @@ export function SpaceSettingsClient({
         }));
         setConfirmation(undefined);
         setReceipt(
-          t("web.spaces.archive.archivedReceipt", { space: updated.name }),
+          t("web.spaceManage.archive.archivedReceipt", { space: updated.name }),
         );
         router.refresh();
       }
@@ -1079,7 +1080,7 @@ export function SpaceSettingsClient({
         archivedAt: null,
       }));
       setReceipt(
-        t("web.spaces.archive.restoredReceipt", { space: updated.name }),
+        t("web.spaceManage.archive.restoredReceipt", { space: updated.name }),
       );
       router.refresh();
     } finally {
@@ -1232,17 +1233,7 @@ export function SpaceSettingsClient({
               : validateSpaceSlug(
                   value,
                   takenSlugs,
-                  {
-                    reserved: t("web.spaces.address.reserved", {
-                      organization: namespace.name,
-                    }),
-                    invalid: t("web.spaces.address.invalid"),
-                    taken: (suggestion) =>
-                      t("web.spaces.address.taken", {
-                        organization: namespace.name,
-                        suggestion,
-                      }),
-                  },
+                  spaceAddressMessages(t, namespace.name),
                   space.slug,
                 ),
         },
@@ -1498,14 +1489,14 @@ export function SpaceSettingsClient({
       dialogKey: id,
       dialog: {
         tone: "danger",
-        title: t("web.spaces.archive.confirmTitle", { space: space.name }),
+        title: t("web.spaceManage.archive.confirmTitle", { space: space.name }),
         description: personal
-          ? t("web.spaces.archive.descriptionPersonal")
-          : t("web.spaces.archive.descriptionOrg"),
-        confirmLabel: t("web.spaces.archive.confirmLabel"),
-        cancelLabel: t("web.spaces.archive.cancelLabel"),
+          ? t("web.spaceManage.archive.descriptionPersonal")
+          : t("web.spaceManage.archive.descriptionOrg"),
+        confirmLabel: t("web.spaceManage.archive.confirmLabel"),
+        cancelLabel: t("web.spaceManage.archive.cancelLabel"),
         confirmLoading: pending?.kind === "archive" || undefined,
-        confirmLoadingLabel: t("web.spaces.archive.confirmLoadingLabel"),
+        confirmLoadingLabel: t("web.spaceManage.archive.confirmLoadingLabel"),
         finalFocus: () => archiveButton.current,
         onOpenChange: (open, details) => {
           if (open) return;
@@ -1519,33 +1510,33 @@ export function SpaceSettingsClient({
         consequences: (
           <ul>
             <li>
-              {t("web.spaces.archive.agentsDisconnected", {
+              {t("web.spaceManage.archive.agentsDisconnected", {
                 count: counts.agents_disconnected,
               })}
             </li>
             <li>
-              {t("web.spaces.archive.tasksCanceled", {
+              {t("web.spaceManage.archive.tasksCanceled", {
                 count: counts.tasks_canceled,
               })}
             </li>
             {counts.planned_tasks_returned > 0 && (
               <li>
-                {t("web.spaces.archive.plannedTasksReturned", {
+                {t("web.spaceManage.archive.plannedTasksReturned", {
                   count: counts.planned_tasks_returned,
                 })}
               </li>
             )}
             <li>
-              {t("web.spaces.archive.requestsWithdrawn", {
+              {t("web.spaceManage.archive.requestsWithdrawn", {
                 count: counts.requests_withdrawn,
               })}
             </li>
             <li>
-              {t("web.spaces.archive.goalsFrozen", {
+              {t("web.spaceManage.archive.goalsFrozen", {
                 count: counts.goals_frozen,
               })}
             </li>
-            {!personal && <li>{t("web.spaces.archive.notified")}</li>}
+            {!personal && <li>{t("web.spaceManage.archive.notified")}</li>}
           </ul>
         ),
         children: error && (
@@ -1587,17 +1578,17 @@ export function SpaceSettingsClient({
         consequences: (
           <ul>
             <li>
-              {t("web.spaces.archive.goalsAndTasks", {
+              {t("web.spaceManage.archive.goalsAndTasks", {
                 goals: counts.goals,
                 tasks: counts.tasks,
               })}
             </li>
             <li>
-              {t("web.spaces.archive.knowledgeEntries", {
+              {t("web.spaceManage.archive.knowledgeEntries", {
                 count: counts.knowledge_entries,
               })}
             </li>
-            <li>{t("web.spaces.archive.files", { count: counts.files })}</li>
+            <li>{t("web.spaceManage.archive.files", { count: counts.files })}</li>
           </ul>
         ),
         children: error && (
@@ -1611,11 +1602,11 @@ export function SpaceSettingsClient({
     viewConfirmation = {
       kind: "action",
       intent: "export",
-      title: t("web.spaces.spaceExport.dialogTitle", { name: space.name }),
-      description: t("web.spaces.spaceExport.dialogDescription"),
-      children: <p>{t("web.spaces.spaceExport.dialogNote")}</p>,
-      label: t("web.spaces.spaceExport.dialogConfirm"),
-      cancelLabel: t("web.spaces.spaceExport.dialogCancel"),
+      title: t("web.spaceManage.spaceExport.dialogTitle", { name: space.name }),
+      description: t("web.spaceManage.spaceExport.dialogDescription"),
+      children: <p>{t("web.spaceManage.spaceExport.dialogNote")}</p>,
+      label: t("web.spaceManage.spaceExport.dialogConfirm"),
+      cancelLabel: t("web.spaceManage.spaceExport.dialogCancel"),
       pending: pending?.kind === "export",
       error: confirmation.error,
       onConfirm: () => {
@@ -1732,7 +1723,7 @@ export function SpaceSettingsClient({
           }
         }}
       >
-        {t("web.spaces.spaceExport.action")}
+        {t("web.spaceManage.spaceExport.action")}
       </Button>
     );
     const expired =
@@ -1742,41 +1733,41 @@ export function SpaceSettingsClient({
     if (exportError) {
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
+        label: t("web.spaceManage.spaceExport.label"),
         value: <bdi>{exportError}</bdi>,
         action: startAction,
       };
     } else if (exportConflict) {
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
+        label: t("web.spaceManage.spaceExport.label"),
         value: <bdi>{exportConflict}</bdi>,
-        hint: t("web.spaces.spaceExport.conflictHint"),
+        hint: t("web.spaceManage.spaceExport.conflictHint"),
         action: startAction,
       };
     } else if (spaceExport?.state === "running") {
       const progress = spaceExport.progress;
       const counted = progress !== null && progress.total > 0;
       const progressText = counted
-        ? t("web.spaces.spaceExport.runningProgress", {
+        ? t("web.spaceManage.spaceExport.runningProgress", {
             done: progress.done,
             total: progress.total,
           })
-        : t("web.spaces.spaceExport.running");
+        : t("web.spaceManage.spaceExport.running");
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
+        label: t("web.spaceManage.spaceExport.label"),
         value: (
           <SpaceExportProgress
             done={progress?.done}
             total={progress?.total}
             label={progressText}
-            meterLabel={t("web.spaces.spaceExport.progressLabel")}
+            meterLabel={t("web.spaceManage.spaceExport.progressLabel")}
           />
         ),
         hint: exportPollError
-          ? t("web.spaces.spaceExport.refreshError")
-          : t("web.spaces.spaceExport.runningHint"),
+          ? t("web.spaceManage.spaceExport.refreshError")
+          : t("web.spaceManage.spaceExport.runningHint"),
       };
     } else if (spaceExport?.state === "ready" && !expired) {
       const fmt = formats(locale, timeZone);
@@ -1788,17 +1779,17 @@ export function SpaceSettingsClient({
           : undefined;
       const value =
         size && expires
-          ? t("web.spaces.spaceExport.readyWithSizeUntil", { size, expires })
+          ? t("web.spaceManage.spaceExport.readyWithSizeUntil", { size, expires })
           : size
-            ? t("web.spaces.spaceExport.readyWithSize", { size })
+            ? t("web.spaceManage.spaceExport.readyWithSize", { size })
             : expires
-              ? t("web.spaces.spaceExport.readyUntil", { expires })
-              : t("web.spaces.spaceExport.ready");
+              ? t("web.spaceManage.spaceExport.readyUntil", { expires })
+              : t("web.spaceManage.spaceExport.ready");
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
+        label: t("web.spaceManage.spaceExport.label"),
         value,
-        hint: t("web.spaces.spaceExport.readyHint"),
+        hint: t("web.spaceManage.spaceExport.readyHint"),
         action: (
           <Button
             variant="secondary"
@@ -1815,39 +1806,39 @@ export function SpaceSettingsClient({
               />
             }
           >
-            {t("web.spaces.spaceExport.download")}
+            {t("web.spaceManage.spaceExport.download")}
           </Button>
         ),
       };
     } else if (expired) {
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
-        value: t("web.spaces.spaceExport.expired"),
-        hint: t("web.spaces.spaceExport.expiredHint"),
+        label: t("web.spaceManage.spaceExport.label"),
+        value: t("web.spaceManage.spaceExport.expired"),
+        hint: t("web.spaceManage.spaceExport.expiredHint"),
         action: startAction,
       };
     } else if (spaceExport?.state === "failed") {
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
-        value: t("web.spaces.spaceExport.failed"),
-        hint: t("web.spaces.spaceExport.failedHint"),
+        label: t("web.spaceManage.spaceExport.label"),
+        value: t("web.spaceManage.spaceExport.failed"),
+        hint: t("web.spaceManage.spaceExport.failedHint"),
         action: startAction,
       };
     } else if (spaceExport?.state === "voided") {
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
-        value: t("web.spaces.spaceExport.voided"),
-        hint: t("web.spaces.spaceExport.voidedHint"),
+        label: t("web.spaceManage.spaceExport.label"),
+        value: t("web.spaceManage.spaceExport.voided"),
+        hint: t("web.spaceManage.spaceExport.voidedHint"),
         action: startAction,
       };
     } else {
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
-        value: t("web.spaces.spaceExport.idle"),
+        label: t("web.spaceManage.spaceExport.label"),
+        value: t("web.spaceManage.spaceExport.idle"),
         action: startAction,
       };
     }
@@ -1900,8 +1891,8 @@ export function SpaceSettingsClient({
             ? [
                 {
                   id: "archive",
-                  label: t("web.spaces.archive.rowLabel"),
-                  value: t("web.spaces.archive.rowValue"),
+                  label: t("web.spaceManage.archive.rowLabel"),
+                  value: t("web.spaceManage.archive.rowValue"),
                   action: mayArchive ? (
                     <Button
                       ref={archiveButton}
@@ -1910,7 +1901,7 @@ export function SpaceSettingsClient({
                         void requestArchive();
                       }}
                     >
-                      {t("web.spaces.archive.button")}
+                      {t("web.spaceManage.archive.button")}
                     </Button>
                   ) : undefined,
                 },

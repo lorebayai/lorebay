@@ -39,7 +39,6 @@ import {
 import { SettingsLayout, SettingsPhoneRow } from "@lorebay/ui/settings-layout";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SettingsRow } from "@lorebay/ui/settings-row";
-import { Skeleton } from "@lorebay/ui/skeleton";
 import { Spinner } from "@lorebay/ui/spinner";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { VendorMark } from "@lorebay/ui/vendor-mark";
@@ -70,6 +69,7 @@ import {
 } from "react";
 import { filled } from "../../../../slots";
 import { SpaceNotice, type SpaceNoticeData } from "../space-notice";
+import { SpaceSettingsLoading } from "./space-settings-loading";
 import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -786,50 +786,6 @@ function Section({
         ))}
       </Card>
     </Tray>
-  );
-}
-
-/** Skeleton placeholder inside `SettingsLayout` while space settings load. */
-export function SpaceSettingsLoading({ phone }: { phone: boolean }) {
-  return (
-    <SettingsLayout
-      composition="shell"
-      title="Space settings"
-      compact={phone}
-      className={css.page}
-    >
-      <div
-        className={css.placeholder}
-        aria-busy="true"
-        role="status"
-        aria-label="Loading space settings"
-      >
-        {phone ? (
-          <Card size="tight" className={css.phoneIndex}>
-            {Array.from({ length: 4 }, (_, row) => (
-              <div className={css.phonePlaceholderRow} key={row}>
-                <Skeleton shape="circle" className={css.phonePlaceholderIcon} />
-                <Skeleton className={css.placeholderLabel} />
-              </div>
-            ))}
-          </Card>
-        ) : (
-          [3, 2].map((rows, group) => (
-            <Tray key={group}>
-              <Skeleton className={css.placeholderTitle} />
-              <Card size="tight" className={css.rows}>
-                {Array.from({ length: rows }, (_, row) => (
-                  <div className={css.placeholderRow} key={row}>
-                    <Skeleton className={css.placeholderLabel} />
-                    <Skeleton className={css.placeholderLine} />
-                  </div>
-                ))}
-              </Card>
-            </Tray>
-          ))
-        )}
-      </div>
-    </SettingsLayout>
   );
 }
 

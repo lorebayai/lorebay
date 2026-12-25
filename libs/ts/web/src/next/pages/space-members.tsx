@@ -246,4 +246,7 @@ async function SpaceMembersPage({
   );
 }
 
-export default withAreas(["agents", "requests", "spaces"], SpaceMembersPage);
+export default withAreas(
+  ["agents", "requests", "spaceManage", "spaces"],
+  SpaceMembersPage,
+);

@@ -1341,7 +1341,7 @@ export function OverviewWidgetFrame({
       menu={preview ? undefined : menu}
       seeAll={
         !preview && data.type === "rows" && data.rows.length && data.seeAll
-          ? { ...data.seeAll, label: t("web.spaces.overview.seeAllInFeed") }
+          ? { ...data.seeAll, label: t("web.spaceOverview.overview.seeAllInFeed") }
           : undefined
       }
     >
