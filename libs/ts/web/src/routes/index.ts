@@ -167,7 +167,7 @@ const sharedRoutes = {
   api_reference: {
     path: "/docs/api",
     surface: "api_reference",
-    built: false,
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
