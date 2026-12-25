@@ -16,7 +16,7 @@ import {
 
 import { releasedRoles, type HostRole, type RoleChange } from "../../host";
 import { newIdempotencyKey } from "../../shell/action-result";
-import { FrameContext } from "../../shell/frame-context";
+import { FrameContext, useFrameLeave } from "../../shell/frame-context";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { SettingsSection } from "../../shell/settings-section";
 import { settingsCompactViewport } from "../../shell/settings-frame";
@@ -120,6 +120,7 @@ export function MembersClient({
 }) {
   const t = useTranslations();
   const frame = useContext(FrameContext);
+  const leaveFrame = useFrameLeave();
   const router = useRouter();
   const phone = useMedia(settingsCompactViewport);
   const [shown, changeQuery] = useAddressQuery(query, membersSearch);
@@ -784,7 +785,7 @@ export function MembersClient({
         : newIdempotencyKey();
     removeKey.current = { personId: target.personId, key: idempotencyKey };
     const self = target.personId === viewerId;
-    const restore = self ? frame?.leave?.() : undefined;
+    const restore = self ? leaveFrame() : undefined;
     try {
       const result = await removePersonAction({
         namespace: namespace.slug,

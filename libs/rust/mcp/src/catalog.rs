@@ -41,6 +41,7 @@ pub(crate) enum ToolName {
     GetFile,
     GetGoal,
     GetKnowledge,
+    GetLink,
     GetPersonRequest,
     GetPersonalContext,
     GetSpace,
@@ -101,6 +102,7 @@ impl ToolName {
             Self::GetFile => "get_file",
             Self::GetGoal => "get_goal",
             Self::GetKnowledge => "get_knowledge",
+            Self::GetLink => "get_link",
             Self::GetPersonRequest => "get_request",
             Self::GetPersonalContext => "get_personal_context",
             Self::GetSpace => "get_space",
@@ -225,9 +227,10 @@ pub(crate) fn tool_target(
         | ToolName::WithdrawRequest => {
             arg("request_id").map(|id| OwnedCallTarget::Object(TargetKind::Request, id))
         }
-        ToolName::ListPeople | ToolName::ListSpaces | ToolName::ListArrivals => {
-            Some(OwnedCallTarget::None)
-        }
+        ToolName::ListPeople
+        | ToolName::ListSpaces
+        | ToolName::ListArrivals
+        | ToolName::GetLink => Some(OwnedCallTarget::None),
     }
 }
 
@@ -380,7 +383,18 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::set_personal_context(),
         knowledge::propose_personal_context(),
         list_arrivals(),
+        get_link(),
     ]
+}
+
+fn get_link() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetLink,
+        "Resolve a Lorebay short link or web address of this server pasted by your person, under your current read access. Takes link (a short link or a web address of this server naming a space, goal, task, request, file or Knowledge entry). An unknown link, one for another organization, one you may not read, or a hand-off link answers not_found.generic.",
+        json!({"link":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"A Lorebay short link or web address on this server."}}),
+        &["link"],
+        true,
+    )
 }
 
 fn get_task() -> (ToolName, Tool) {
