@@ -178,7 +178,10 @@ pub async fn list_inbox_requests(
                 .inbox_page(
                     &selection,
                     filters.order,
-                    as_of_time,
+                    (
+                        as_of_time,
+                        state.settings().core.requests.answered_shown_for,
+                    ),
                     after.as_ref(),
                     options.page_size + 1,
                 )

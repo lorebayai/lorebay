@@ -1754,17 +1754,14 @@ async fn record_departure_flags(
         .await?;
     let episodes = task_episodes(write.transaction(), tasks).await?;
     let empty = HoldEpisodes::default();
-    let timers = (write.task_timers().claim_lease, write.task_timers().lapse);
+    let settings = write.task_settings();
+    let (lapse, stalled_after) = (settings.lapse, settings.stalled_after);
     for row in final_rows {
         if let Some(before) = tasks.iter().find(|before| before.id == row.id) {
             let pause = episodes.get(&row.space_id).unwrap_or(&empty);
-            let before = flags(
-                before,
-                now,
-                pause,
-                task_claim(before, now, pause, timers.1)?,
-            );
-            let after = flags(&row, now, pause, task_claim(&row, now, pause, timers.1)?);
+            let at = (now, stalled_after);
+            let before = flags(before, at, pause, task_claim(before, now, pause, lapse)?);
+            let after = flags(&row, at, pause, task_claim(&row, now, pause, lapse)?);
             record_flag_change(
                 write,
                 tenant,

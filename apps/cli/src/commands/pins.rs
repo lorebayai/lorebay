@@ -46,6 +46,7 @@ pub(super) async fn run(command: PinCommand, store: &Store, mode: OutputMode) ->
 const FILES: &str = "files";
 const GOALS: &str = "goals";
 const KNOWLEDGE: &str = "knowledge";
+const LIVE: &str = "live";
 const REQUESTS: &str = "requests";
 const TASKS: &str = "tasks";
 
@@ -53,6 +54,7 @@ const TASKS: &str = "tasks";
 enum Record {
     Address(Target),
     Goal(String),
+    LiveView(String),
     Reference(String),
 }
 
@@ -115,6 +117,7 @@ async fn add(input: &PinInput, mode: OutputMode) -> Result<Outcome> {
     let space = &input.space;
     let target = match &input.record {
         Record::Goal(path) | Record::Reference(path) => path.clone(),
+        Record::LiveView(key) => address_path(space, TASKS, &format!("{key}/{LIVE}"))?,
         Record::Address(Target::File(key)) => address_path(space, FILES, key)?,
         Record::Address(Target::Task(key)) => address_path(space, TASKS, key)?,
         Record::Address(Target::Request(key)) => address_path(space, REQUESTS, key)?,
@@ -272,20 +275,27 @@ async fn resolve(
     let (namespace, slug, rest) = records::address_parts(&parts)?;
     let space = records::link_space(store, namespace, slug, &api, PIN_GROUP)?;
     require_pins(&space)?;
-    let target = match records::request_key(&address.query)? {
-        Some(key) => Target::Request(key),
-        None => records::target(rest)?,
-    };
-    let record = match target {
-        Target::Goal(_) | Target::GoalHistory | Target::CheckFile => {
-            Record::Goal(web_path(&parts)?)
-        }
-        other => Record::Address(other),
-    };
+    let record = address_record(&parts, rest, &address.query)?;
     Ok(PinInput {
         space,
         record,
         version,
+    })
+}
+
+fn address_record(parts: &[&str], rest: &[&str], query: &[(String, String)]) -> Result<Record> {
+    if let Some(key) = records::request_key(query)? {
+        return Ok(Record::Address(Target::Request(key)));
+    }
+    if let [TASKS, key, LIVE] = rest {
+        let task = records::canonical_key(key, 'T')
+            .or_else(|| records::is_task_id(key).then(|| (*key).to_owned()))
+            .ok_or_else(Failure::not_found)?;
+        return Ok(Record::LiveView(task));
+    }
+    Ok(match records::target(rest)? {
+        Target::Goal(_) | Target::GoalHistory | Target::CheckFile => Record::Goal(web_path(parts)?),
+        other => Record::Address(other),
     })
 }
 
@@ -294,6 +304,7 @@ fn reference(store: &Store, supplied: Option<&str>, input: &str) -> Result<(Spac
         ['F', 'K', 'T', 'R', 'G']
             .into_iter()
             .find_map(|letter| canonical_key(value, letter))
+            .or_else(|| records::is_task_id(value).then(|| value.to_owned()))
             .or_else(|| Uuid::parse_str(value).ok().map(|id| id.to_string()))
     };
     if input.split_once('#').is_some_and(|(prefix, item)| {
@@ -320,8 +331,14 @@ fn edit_target(record: &Record) -> Result<EditTarget<'_>> {
         Record::Address(Target::Knowledge(path)) if !path.starts_with("proposals/") => {
             Ok(EditTarget::Entry(path))
         }
+        Record::LiveView(key) => Ok(EditTarget::Key(key)),
         Record::Address(Target::TaskFile { task, name }) => Ok(EditTarget::File { task, name }),
-        Record::Reference(key) if is_knowledge_key(key) || canonical_key(key, 'F').is_some() => {
+        Record::Reference(key)
+            if is_knowledge_key(key)
+                || canonical_key(key, 'F').is_some()
+                || canonical_key(key, 'T').is_some()
+                || records::is_task_id(key) =>
+        {
             Ok(EditTarget::Key(key))
         }
         Record::Reference(path)
@@ -415,6 +432,17 @@ async fn removed_label(space: &Space, target: EditTarget<'_>) -> String {
         EditTarget::File { task, name } => return format!("{task}/{name}"),
         EditTarget::FileId(key) | EditTarget::Key(key) => key,
     };
+    if key.starts_with("T-") {
+        return key.to_owned();
+    }
+    if records::is_task_id(key) {
+        if let Some(task) = spaces::best_effort_get(space, space.path(&[TASKS, key])).await
+            && let Some(task_key) = task["key"].as_str()
+        {
+            return task_key.to_owned();
+        }
+        return key.to_owned();
+    }
     if !matches!(target, EditTarget::Entry(_))
         && !key.starts_with("K-")
         && let Some(file) = spaces::best_effort_get(space, space.path(&[FILES, key])).await

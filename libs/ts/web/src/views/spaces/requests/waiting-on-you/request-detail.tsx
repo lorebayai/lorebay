@@ -15,6 +15,7 @@ import { RequestChip } from "@lorebay/ui/request-chip";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
+import { HoldMove } from "../../../../shell/hold-move";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -29,6 +30,7 @@ import { RequestPane, RequestRef, OutcomeLine } from "@lorebay/ui/request-pane";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import {
   useContext,
+  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -168,6 +170,14 @@ export function RequestDetail({
   const [draft, setDraft] = useState(written ?? "");
   // A recorded answer ends the draft; a held pick can still be undone.
   if (draft && outcome && !held) setDraft("");
+  const holdMove = useContext(HoldMove);
+  const hasDraft =
+    draft !== "" &&
+    !stepUp &&
+    request.kind === "Question" &&
+    (waiting || Boolean(held)) &&
+    (Boolean(held) || isDecisionAllowed("Answered"));
+  useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation);
   const changes = request.changes;

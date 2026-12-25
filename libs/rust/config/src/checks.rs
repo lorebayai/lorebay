@@ -124,19 +124,27 @@ impl Group<'_> {
     }
 
     /// Checks a written integer against `allowed`, returning `default` when unset or out of range.
-    pub fn count<T: Count>(
+    /// A value that doesn't fit `T` is out of range.
+    pub fn count<W: Copy + Display, T: Count + TryFrom<W>>(
         &mut self,
         key: &str,
-        written: Option<T>,
+        written: Option<W>,
         default: T,
         allowed: impl RangeBounds<T>,
     ) -> Checked<T> {
         let written = written.map(|value| Written {
-            value: Some(value),
+            value: T::try_from(value).ok(),
             text: value.to_string(),
             quoted: false,
         });
         self.number(key, written, default, allowed)
+    }
+
+    /// Refuses `number` above `limit`, naming both; does nothing if either already failed.
+    pub fn at_most<T: PartialOrd>(&mut self, number: &Checked<T>, limit: &Checked<T>) {
+        if number.value > limit.value {
+            self.refuse_number(number, format!("{} or less", limit.text), &[limit]);
+        }
     }
 
     /// Reports `number` against other numbers; does nothing if any of them already failed.

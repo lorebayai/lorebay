@@ -1,12 +1,16 @@
+use std::time::Duration;
+
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{Value, json};
 
+use lorebay_config::format_duration;
 use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
     CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, CallOperation, CallTarget,
     DEFAULT_PAGE_SIZE, KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE,
-    MAX_PEOPLE_FILTER_IDS, RESULT_HEADLINE_MAX_CHARACTERS, TASK_NOTE_MAX_CHARACTERS,
-    TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TargetKind, TaskGroup, WriteOperation,
+    LibrarySettings, MAX_PEOPLE_FILTER_IDS, RESULT_HEADLINE_MAX_CHARACTERS,
+    TASK_NOTE_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TargetKind,
+    TaskGroup, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
 
@@ -41,6 +45,7 @@ pub(crate) enum ToolName {
     GetFile,
     GetGoal,
     GetKnowledge,
+    GetLink,
     GetPersonRequest,
     GetPersonalContext,
     GetSpace,
@@ -101,6 +106,7 @@ impl ToolName {
             Self::GetFile => "get_file",
             Self::GetGoal => "get_goal",
             Self::GetKnowledge => "get_knowledge",
+            Self::GetLink => "get_link",
             Self::GetPersonRequest => "get_request",
             Self::GetPersonalContext => "get_personal_context",
             Self::GetSpace => "get_space",
@@ -225,9 +231,10 @@ pub(crate) fn tool_target(
         | ToolName::WithdrawRequest => {
             arg("request_id").map(|id| OwnedCallTarget::Object(TargetKind::Request, id))
         }
-        ToolName::ListPeople | ToolName::ListSpaces | ToolName::ListArrivals => {
-            Some(OwnedCallTarget::None)
-        }
+        ToolName::ListPeople
+        | ToolName::ListSpaces
+        | ToolName::ListArrivals
+        | ToolName::GetLink => Some(OwnedCallTarget::None),
     }
 }
 
@@ -326,7 +333,7 @@ fn tool_argument(arguments: Option<&JsonObject>, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
+pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
     vec![
         list_spaces(),
         get_space(),
@@ -335,11 +342,11 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::ask_approval(),
         knowledge::ask_question(),
         start_task(),
-        create_task(),
+        create_task(settings.core.tasks.links_per_task),
         change_task(),
         finish_task(),
         cancel_task(),
-        list_tasks(),
+        list_tasks(settings.core.tasks.done_shown_for),
         get_task(),
         get_task_history(),
         add_checkpoint(),
@@ -380,7 +387,18 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::set_personal_context(),
         knowledge::propose_personal_context(),
         list_arrivals(),
+        get_link(),
     ]
+}
+
+fn get_link() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetLink,
+        "Resolve a Lorebay short link or web address of this server pasted by your person, under your current read access. Takes link (a short link or a web address of this server naming a space, goal, task, request, file or Knowledge entry). An unknown link, one for another organization, one you may not read, or a hand-off link answers not_found.generic.",
+        json!({"link":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"A Lorebay short link or web address on this server."}}),
+        &["link"],
+        true,
+    )
 }
 
 fn get_task() -> (ToolName, Tool) {
@@ -479,12 +497,12 @@ fn list_members() -> (ToolName, Tool) {
 
 fn tool(
     name: ToolName,
-    description: &'static str,
+    description: impl Into<String>,
     mut properties: Value,
     required: &[&str],
     read_only: bool,
 ) -> (ToolName, Tool) {
-    let mut description = description.to_owned();
+    let mut description = description.into();
     if !read_only {
         properties[KEY_ARGUMENT] = json!({"type":"string", "format":"uuid"});
         description.push_str(KEY_DESCRIPTION);
@@ -675,10 +693,12 @@ fn start_task() -> (ToolName, Tool) {
     )
 }
 
-fn create_task() -> (ToolName, Tool) {
+fn create_task(links: usize) -> (ToolName, Tool) {
     tool(
         ToolName::CreateTask,
-        "Plan a child task under parent, the ID of a Working task you hold. Takes a nonempty title (1-200 chars), required parent, and optional space_id (derived from parent when omitted); planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. The child takes its parent's goal. Optionally give brief, one line of at most 4,000 characters saying what the task is for (store more as a file); blocked_by, up to 100 task IDs of tasks in this space that it waits for; and knowledge, up to 100 paths of the Knowledge entries the brief links. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title.",
+        format!(
+            "Plan a child task under parent, the ID of a Working task you hold. Takes a nonempty title (1-200 chars), required parent, and optional space_id (derived from parent when omitted); planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. The child takes its parent's goal. Optionally give brief, one line of at most 4,000 characters saying what the task is for (store more as a file); blocked_by, up to {links} task IDs of tasks in this space that it waits for; and knowledge, up to {links} paths of the Knowledge entries the brief links. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title."
+        ),
         json!({
             "space_id": space_id(),
             "title": task_title_schema(),
@@ -889,10 +909,13 @@ fn task_result_schema() -> Value {
     })
 }
 
-fn list_tasks() -> (ToolName, Tool) {
+fn list_tasks(done_shown_for: Duration) -> (ToolName, Tool) {
+    let done = format_duration(done_shown_for);
     tool(
         ToolName::ListTasks,
-        "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last 7 days), canceled, each in its own order. Leave out space_id when passing goal_id (other than unfiled) or when you have only one space (active or waiting). The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in keys/titles/results; an exact key comes first in its group. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters.",
+        format!(
+            "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last {done}), canceled, each in its own order. Leave out space_id when passing goal_id (other than unfiled) or when you have only one space (active or waiting). The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in keys/titles/results; an exact key comes first in its group. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters."
+        ),
         task_list_properties(),
         &[],
         true,

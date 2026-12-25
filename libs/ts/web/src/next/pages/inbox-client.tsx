@@ -7,6 +7,7 @@ import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { Translate } from "@lorebay/ui/messages";
 import { endOfDay, formats } from "@lorebay/ui/format";
 import {
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -19,6 +20,7 @@ import {
 import { flushSync } from "react-dom";
 
 import type { GoalConfirmation } from "../../api/goal-confirmation";
+import { LostAccessBanner } from "../../shell/lost-access-banner";
 import {
   requiresInboxHandoff,
   type InboxOperation,
@@ -79,6 +81,7 @@ import type {
   InboxPageData,
 } from "./inbox-data";
 import { ConnectAi } from "./connect-ai-client";
+import { HoldMove } from "../layouts/moved-address";
 import type { Connect } from "./connect-ai-data";
 import { GoalConfirmationView } from "../../views/spaces/requests/waiting-on-you/goal-confirmation-view";
 import {
@@ -418,6 +421,7 @@ export function InboxClient({
   linked,
   actions,
   inboxBanner,
+  lostAccess,
   inboxEmpty,
   connect,
   notificationGroups,
@@ -435,6 +439,7 @@ export function InboxClient({
   addressed?: string;
   linked?: InboxRequest;
   inboxBanner?: ReactNode;
+  lostAccess?: { message?: string };
   /** The server's line under the Connect your AI card. */
   inboxEmpty?: ReactNode;
   connect?: Connect;
@@ -874,6 +879,40 @@ export function InboxClient({
     expiredReversal.deadline === timedReversal.deadline &&
     sameReversal(expiredReversal.target, timedReversal.target);
   const activeReversal = reversalExpired ? undefined : timedReversal;
+  const [expiredHoldAt, setExpiredHoldAt] = useState(0);
+  const holdDeadlines = [
+    ...(clockExpiry !== undefined ? [clockExpiry] : []),
+    ...Object.values(localDecision).flatMap(({ held }) =>
+      held ? [held.until] : [],
+    ),
+    ...(activeReversal ? [activeReversal.until] : []),
+    ...(reversalHold ? [reversalHold.until] : []),
+  ];
+  const nextHoldUntil = holdDeadlines.reduce<number | undefined>(
+    (soonest, until) =>
+      until > expiredHoldAt && (soonest === undefined || until < soonest)
+        ? until
+        : soonest,
+    undefined,
+  );
+  useEffect(() => {
+    if (nextHoldUntil === undefined) return;
+    const timer = setTimeout(
+      () => {
+        setExpiredHoldAt(Math.max(Date.now(), nextHoldUntil));
+      },
+      Math.max(0, nextHoldUntil - Date.now()),
+    );
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [nextHoldUntil]);
+  const holdMove = useContext(HoldMove);
+  const keepingWork = nextHoldUntil !== undefined || failedWrites.length > 0;
+  useEffect(
+    () => (keepingWork ? holdMove() : undefined),
+    [keepingWork, holdMove],
+  );
 
   useEffect(() => {
     if (!activeReversal) return;
@@ -2104,6 +2143,27 @@ export function InboxClient({
     return undefined;
   }
 
+  const [lostClosed, setLostClosed] = useState(false);
+  const lostBanner = lostAccess ? (
+    <LostAccessBanner
+      message={lostAccess.message}
+      onDismiss={() => {
+        setLostClosed(true);
+      }}
+    />
+  ) : null;
+  const hasOpenBanner =
+    Boolean(inboxBanner) || Boolean(lostAccess && !lostClosed);
+  const combinedBanner =
+    lostBanner && inboxBanner ? (
+      <>
+        {lostBanner}
+        {inboxBanner}
+      </>
+    ) : (
+      (lostBanner ?? inboxBanner)
+    );
+
   const view = (
     <InboxView
       namespaceId={scope.namespaceId}
@@ -2119,7 +2179,8 @@ export function InboxClient({
         agentChoices,
         notificationGroups,
       )}
-      inboxBanner={inboxBanner}
+      inboxBanner={combinedBanner}
+      hasBanner={hasOpenBanner}
       emptyCardIsOffer={offer}
       emptyCard={
         connect &&
@@ -2132,7 +2193,7 @@ export function InboxClient({
             phone={phone}
             route="inbox"
             line={inboxEmpty}
-            secondary={Boolean(inboxBanner)}
+            secondary={hasOpenBanner}
           />
         )
       }

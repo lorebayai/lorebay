@@ -172,7 +172,7 @@ export function WidgetPhoneEditor<
       closeAction={
         <IconButton
           icon={ArrowLeft}
-          label="Back"
+          label={t("ui.patterns.widgetGrid.back")}
           size="touch"
           disabled={saving}
           onClick={onCancel}
@@ -221,9 +221,13 @@ export function WidgetPhoneEditor<
         }}
       >
         {items.length === 0 ? (
-          <p className={css.empty}>No widgets. Add one from the gallery.</p>
+          <p className={css.empty}>{t("ui.patterns.widgetGrid.noWidgets")}</p>
         ) : (
-          <div role="list" aria-label="Widgets" className={css.list}>
+          <div
+            role="list"
+            aria-label={t("ui.patterns.widgetGrid.widgets")}
+            className={css.list}
+          >
             {items.map((item, index) => {
               const active = lift?.id === item.id;
               const widget = name(item.kind, item.id);
@@ -356,8 +360,7 @@ export function WidgetPhoneEditor<
         />
       </div>
       <VisuallyHidden id={instructions}>
-        Press Space or Enter to lift. Use the arrow keys to move. Press Space or
-        Enter to drop, or Escape to cancel.
+        {t("ui.patterns.widgetGrid.phoneInstructions")}
       </VisuallyHidden>
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
       {after && <div className={css.after}>{after}</div>}

@@ -71,6 +71,42 @@ for (const [title, path, target] of [
 }
 
 base(
+  "web/account/accounts: Clear every chunk of an ended sign-in on sign-out",
+  async ({ page, discovery }) => {
+    const web = discovery.bases.web;
+    await page.goto(web + "/sign-in");
+    const session = Buffer.from(
+      JSON.stringify({
+        accessToken: `e30.${Buffer.from('{"sub":"viewer"}').toString("base64url")}.signature`,
+        refreshToken: "refresh",
+        // Near enough to its end that the request renews it, which the server refuses.
+        expiresAt: Date.now() + 30_000,
+      }),
+    ).toString("base64url");
+    // Sign-out knows five chunk names, so a sixth goes only if it is seen on the request.
+    const size = Math.ceil(session.length / 7);
+    await page.context().addCookies(
+      Array.from({ length: 7 }, (_, index) => ({
+        name: `__Host-lorebay-session.${String(index)}`,
+        value: session.slice(index * size, (index + 1) * size),
+        domain: new URL(web).hostname,
+        path: "/",
+        secure: true,
+        httpOnly: true,
+      })),
+    );
+
+    const status = await page.evaluate(async (url) => {
+      const headers = { "X-Lorebay-Request": "1" };
+      return (await fetch(url, { method: "POST", headers })).status;
+    }, web + "/web/sign-out");
+
+    expect(status).toBe(204);
+    expect(await page.context().cookies(web)).toEqual([]);
+  },
+);
+
+base(
   "web/account/accounts: Say a sign-in ended where the start page finds it refused",
   async ({ target, discovery, hostRun, signIn }) => {
     const org = await target.makeOrg(1);

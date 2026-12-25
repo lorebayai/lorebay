@@ -8,8 +8,11 @@ use super::spaces::{SpaceError, SpaceInputError};
 use super::tenant_input::{TENANT_SLUG_MAX_BYTES, TenantInputError, TenantSlug};
 
 pub(super) fn checked_slug(slug: String) -> Result<String, SpaceInputError> {
+    if slug == SETTINGS_SLUG {
+        return Err(SpaceInputError::ReservedSlug);
+    }
     match TenantSlug::try_from(slug.clone()) {
-        Ok(_) | Err(TenantInputError::ReservedSlug) if slug != SETTINGS_SLUG => Ok(slug),
+        Ok(_) | Err(TenantInputError::ReservedSlug) => Ok(slug),
         _ => Err(SpaceInputError::InvalidSlug),
     }
 }

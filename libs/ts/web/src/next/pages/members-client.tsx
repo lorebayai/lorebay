@@ -16,7 +16,7 @@ import {
 
 import { releasedRoles, type HostRole, type RoleChange } from "../../host";
 import { newIdempotencyKey } from "../../shell/action-result";
-import { FrameContext } from "../../shell/frame-context";
+import { FrameContext, useFrameLeave } from "../../shell/frame-context";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { SettingsSection } from "../../shell/settings-section";
 import { settingsCompactViewport } from "../../shell/settings-frame";
@@ -120,12 +120,28 @@ export function MembersClient({
 }) {
   const t = useTranslations();
   const frame = useContext(FrameContext);
+  const leaveFrame = useFrameLeave();
   const router = useRouter();
   const phone = useMedia(settingsCompactViewport);
   const [shown, changeQuery] = useAddressQuery(query, membersSearch);
   const membersHref = basedRouteHref(webBase, "members", {
     namespace: namespace.slug,
   });
+
+  useEffect(() => {
+    if (!selectedMember) return;
+    // On a document load Next patches replaceState in an effect that runs after this one.
+    const timer = window.setTimeout(() => {
+      const current = new URL(window.location.href);
+      if (current.searchParams.get("person") === selectedMember.id) return;
+      current.searchParams.set("person", selectedMember.id);
+      // Pass null, not history.state, or Next's router never learns the URL.
+      window.history.replaceState(null, "", current);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [selectedMember]);
 
   useLayoutEffect(() => {
     const username = pendingMemberFocus;
@@ -168,6 +184,7 @@ export function MembersClient({
             carried.delete("resume");
             targetUrl.search = carried.toString();
           }
+          targetUrl.searchParams.delete("person");
           router.push(targetUrl.href, { scroll: false });
           return;
         }
@@ -784,7 +801,7 @@ export function MembersClient({
         : newIdempotencyKey();
     removeKey.current = { personId: target.personId, key: idempotencyKey };
     const self = target.personId === viewerId;
-    const restore = self ? frame?.leave?.() : undefined;
+    const restore = self ? leaveFrame() : undefined;
     try {
       const result = await removePersonAction({
         namespace: namespace.slug,

@@ -8,7 +8,7 @@ use lorebay_core::{
     KnowledgeInputError, PersonRequestError, PersonalContextError, PinError, Refusal, SearchError,
     SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError, SpaceMemberError,
     TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskStateError,
-    TaskTextError, TenantError,
+    TaskTextError, TenantError, ViewChoiceError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -85,6 +85,12 @@ pub(crate) const SPACE_LAST_OWNER: ErrorCode = ErrorCode {
     code: "space.last_owner",
     status: 409,
     title: "Last owner",
+    exit_code: 1,
+};
+pub(crate) const SPACE_NAME_CHANGED: ErrorCode = ErrorCode {
+    code: "space.name_changed",
+    status: 409,
+    title: "Space name changed",
     exit_code: 1,
 };
 pub(crate) const SPACE_NOT_ARCHIVED: ErrorCode = ErrorCode {
@@ -325,6 +331,14 @@ impl From<HomeError> for ApiProblem {
     }
 }
 
+impl From<ViewChoiceError> for ApiProblem {
+    fn from(error: ViewChoiceError) -> Self {
+        error
+            .problem()
+            .map_or_else(|| Self::internal(&error), Into::into)
+    }
+}
+
 impl From<SpaceLayoutError> for ApiProblem {
     fn from(error: SpaceLayoutError) -> Self {
         error
@@ -455,6 +469,11 @@ impl From<SpaceError> for ApiProblem {
                 problem.into()
             }
             SpaceError::DeleteConfirm(preview) => delete_space_preview(preview, detail),
+            SpaceError::NameChanged { .. } => Problem::builder()
+                .code(SPACE_NAME_CHANGED)
+                .detail(detail)
+                .build()
+                .into(),
             SpaceError::NotArchived => Problem::builder()
                 .code(SPACE_NOT_ARCHIVED)
                 .detail(detail)

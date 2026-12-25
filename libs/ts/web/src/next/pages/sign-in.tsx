@@ -18,6 +18,7 @@ import {
 } from "../auth/auth-action";
 import {
   AuthLinkNotice,
+  authPageMetadata,
   authRequest,
   singleQuery,
   withAuthPageRetry,
@@ -25,7 +26,7 @@ import {
 import { withAreas } from "../messages";
 import { SignInClient } from "./sign-in-client";
 
-export { generateMetadata } from "../auth/auth-page";
+export const generateMetadata = authPageMetadata("sign_in");
 
 function exportAsking(
   query: URLSearchParams,

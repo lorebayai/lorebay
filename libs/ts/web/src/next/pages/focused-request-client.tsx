@@ -2,7 +2,13 @@
 
 import { useTranslations } from "#translator";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, useTransition } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useTransition,
+} from "react";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
@@ -20,6 +26,7 @@ import {
 } from "../../views/spaces/requests/focused-request/focused-request-view";
 import type { KnowledgeReviewActions } from "../../views/spaces/requests/waiting-on-you/review-evidence";
 import type { DecisionReview } from "../../api/decision-review";
+import { HoldMove } from "../layouts/moved-address";
 import { networkResult } from "./network-result";
 import {
   clientHold,
@@ -186,6 +193,15 @@ export function FocusedRequestClient({
     setHold(clientHold(model?.hold));
     setOptimisticOutcome(undefined);
   }
+
+  const holdMove = useContext(HoldMove);
+  const keepingWork =
+    (model?.status === "pending" && hold !== undefined) ||
+    failedWrite !== undefined;
+  useEffect(
+    () => (keepingWork ? holdMove() : undefined),
+    [keepingWork, holdMove],
+  );
 
   useEffect(() => {
     if (!hold) return;

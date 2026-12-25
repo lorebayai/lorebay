@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::Duration;
 
 use chrono::serde::ts_milliseconds;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, NullOrdering, Order, Query, SimpleExpr};
 use sea_orm::{
@@ -563,7 +564,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         &self,
         selection: &WaitingSelection<'_>,
         order: InboxOrder,
-        as_of: DateTime<Utc>,
+        (as_of, resolved_shown_for): (DateTime<Utc>, Duration),
         after: Option<&InboxAfter>,
         limit: u64,
     ) -> Result<Vec<(Model, DateTimeWithTimeZone)>, DbErr> {
@@ -589,7 +590,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         )
         .finally(Expr::col((Entity, Column::CreatedAt)))
         .into();
-        let cutoff = as_of - Duration::days(90);
+        let cutoff = as_of - resolved_shown_for;
         let mut query = scope.filter(
             Condition::any()
                 .add(

@@ -8,7 +8,6 @@ use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use anyhow::{Context, Result as InterfaceResult};
 use chrono::{DateTime, Utc};
@@ -450,6 +449,7 @@ pub const PINS_SURFACE: Surface = Surface("pins");
 pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
 pub const SEARCH_BY_NAME_SURFACE: Surface = Surface("search_by_name");
 pub const HOME_SURFACE: Surface = Surface("home");
+pub const LIVE_VIEW_SURFACE: Surface = Surface("live_view");
 pub const OVERVIEW_SURFACE: Surface = Surface("overview");
 pub const SUGGESTIONS_SURFACE: Surface = Surface("suggestions");
 pub const FIGURES_SURFACE: Surface = Surface("figures");
@@ -1734,11 +1734,11 @@ impl<'a> Write<'a> {
     pub(crate) async fn pick_now(&self) -> InterfaceResult<DateTime<Utc>> {
         Ok(self.pick_clock().await?.0)
     }
-    pub(crate) fn task_timers(&self) -> &crate::TaskTimers {
-        &self.state.settings.core.task_timers
+    pub(crate) fn task_settings(&self) -> &crate::TaskSettings {
+        &self.state.settings.core.tasks
     }
-    pub(crate) fn request_reminder_floor(&self) -> Duration {
-        self.state.settings.core.request_reminder
+    pub(crate) fn request_settings(&self) -> &crate::RequestSettings {
+        &self.state.settings.core.requests
     }
     pub(crate) fn task_operation(&self) -> InterfaceResult<WriteOperation> {
         self.task_operation
@@ -3220,6 +3220,7 @@ pub enum WriteOperation {
     ChangeSpaceTemplate,
     ChangeTask,
     ChangeTenant,
+    ChangeViewChoice,
     ClaimTask,
     CompleteAgentFile,
     ConfirmGoal,

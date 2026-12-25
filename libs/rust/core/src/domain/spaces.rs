@@ -27,9 +27,7 @@ use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
     check_space, check_space_membership, roles_in_spaces, tenant_space,
 };
-use super::space_slug::{
-    SETTINGS_SLUG, checked_slug, claim_new_space_slug, free_space_slug, rename_space_slug,
-};
+use super::space_slug::{checked_slug, claim_new_space_slug, free_space_slug, rename_space_slug};
 use super::space_state::{SpaceEntry, open_space, open_space_for_visibility_change};
 use super::storage_totals::{live_scope, live_space};
 use super::tenant_input::TENANT_SLUG_MAX_BYTES;
@@ -77,6 +75,9 @@ pub enum SpaceError {
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    NameChanged {
+        name: String,
+    },
     NotArchived,
     SlugTaken {
         slug: String,
@@ -96,6 +97,7 @@ impl SpaceError {
             Self::FeatureUnsupported => "server.feature_unsupported",
             Self::Input(_) => "request.invalid_body",
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
+            Self::NameChanged { .. } => "space.name_changed",
             Self::NotArchived => "space.not_archived",
             Self::SlugTaken { .. } => "space.slug_taken",
             Self::Tenant(error) => error.code(),
@@ -120,6 +122,11 @@ impl SpaceError {
             Self::Input(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidPageSize(error) => error.message(),
+            Self::NameChanged { name } => message!(
+                messages,
+                "core-space-name-changed",
+                name = MessageValue::Text(name.clone())
+            ),
             Self::NotArchived => message!(messages, "space-not-archived"),
             Self::SlugTaken { slug, suggestion } => message!(
                 messages,
@@ -149,6 +156,7 @@ pub enum SpaceInputError {
     NulByte(&'static str),
     PersonalAdders,
     PersonalVisibility,
+    ReservedSlug,
     SlugRequired {
         /// A free slug the person can give.
         suggestion: String,
@@ -160,7 +168,7 @@ impl SpaceInputError {
     pub const fn field(&self) -> &'static str {
         match self {
             Self::Empty(field) | Self::NulByte(field) | Self::TooManyChars(field, _) => field,
-            Self::InvalidSlug | Self::SlugRequired { .. } => "slug",
+            Self::InvalidSlug | Self::ReservedSlug | Self::SlugRequired { .. } => "slug",
             Self::InvalidAgentRole => "agent_role",
             Self::InvalidHoldReason => "reason",
             Self::InvalidHoldSentence => "sentence",
@@ -185,7 +193,8 @@ impl SpaceInputError {
             | Self::NameMismatch
             | Self::NulByte(_)
             | Self::PersonalAdders
-            | Self::PersonalVisibility => "invalid",
+            | Self::PersonalVisibility
+            | Self::ReservedSlug => "invalid",
             Self::TooManyChars(_, _) => "too_long",
         }
     }
@@ -209,9 +218,11 @@ impl SpaceInputError {
             Self::InvalidSlug => message!(
                 messages,
                 "core-validation-failed-space-slug",
-                max = count(TENANT_SLUG_MAX_BYTES),
-                reserved = MessageValue::Text(SETTINGS_SLUG.to_owned())
+                max = count(TENANT_SLUG_MAX_BYTES)
             ),
+            Self::ReservedSlug => {
+                message!(messages, "core-validation-failed-space-slug-reserved")
+            }
             Self::InvalidVisibility => {
                 message!(messages, "core-validation-failed-space-visibility")
             }
@@ -756,6 +767,7 @@ pub struct SpaceChanges {
     visibility: Option<SpaceVisibility>,
     joining_role: Option<SpaceRole>,
     adders: Option<SpaceAdders>,
+    expected_name: Option<String>,
 }
 
 /// The settings a `change_space` Approval asks for and stores, before they are checked.
@@ -874,7 +886,14 @@ impl SpaceChanges {
             visibility,
             joining_role,
             adders,
+            expected_name: None,
         })
+    }
+
+    /// Requires the space's current name to match before applying the change.
+    pub fn with_expected_name(mut self, expected_name: String) -> Self {
+        self.expected_name = Some(expected_name);
+        self
     }
 
     pub(super) fn limit_subject(&self) -> Option<WriteSubject<'static>> {
@@ -1308,6 +1327,13 @@ pub(super) async fn apply_space_changes(
     locked: AuthorizedSpace,
     changes: SpaceChanges,
 ) -> Result<AuthorizedSpace, SpaceError> {
+    if let Some(expected) = &changes.expected_name
+        && locked.space.name != *expected
+    {
+        return Err(SpaceError::NameChanged {
+            name: locked.space.name,
+        });
+    }
     let Some((model, new_slug)) = planned_change(&locked.space, &locked.slug, changes)? else {
         write.finish_without_record();
         return Ok(locked);
@@ -2088,25 +2114,25 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings, ChangePassword, ChangePerson,
         ChangePersonGrants, ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace,
         ChangeSpaceHold, ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask,
-        ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
-        CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry,
-        CreateSession, CreateSetupLink, CreateSpace, CreateStepUp, CreateTask, CreateTenant,
-        DeclineAgent, DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
-        DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAuthorizationCodes,
-        DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
-        DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
-        DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
-        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
-        EditComment, EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace,
-        JoinSpaceAsOwner, LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
-        MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest,
-        ProposePersonalContext, PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery,
-        RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal,
-        RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout,
-        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest,
-        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
-        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        ChangeTenant, ChangeViewChoice, ClaimTask, CompleteAgentFile, CreateAccount,
+        CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout,
+        CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace, CreateStepUp,
+        CreateTask, CreateTenant, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest,
+        DeclineTask, DeleteAccount, DeleteAgentFile, DeleteCliSignIn, DeleteComment,
+        DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
+        DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
+        DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
+        DeleteSpace, DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent,
+        DisconnectSignIn, DismissKnowledge, DismissSetupCard, EditComment, EndAbandonedStores,
+        FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
+        LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
+        NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext,
+        PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
+        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
+        RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout, RestoreSpace,
+        RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
+        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
+        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -2156,9 +2182,9 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
         MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
-        | ChangeHomePins | ChangeHomeTemplate | CreateHomeLayout | HideHomeSuggestion
-        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout
-        | HideSetupCard | DismissSetupCard => {
+        | ChangeHomePins | ChangeHomeTemplate | ChangeViewChoice | CreateHomeLayout
+        | HideHomeSuggestion | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate
+        | RestoreSpaceLayout | HideSetupCard | DismissSetupCard => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }

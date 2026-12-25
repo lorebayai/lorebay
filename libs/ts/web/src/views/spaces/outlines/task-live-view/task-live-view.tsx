@@ -1119,7 +1119,9 @@ function ScopedTaskLive(
   }
   function changeMode(outline: boolean) {
     setEarlier(false);
-    onAddressChange({ ...address, mode: outline ? "outline" : "canvas" });
+    const mode = outline ? "outline" : "canvas";
+    props.onViewChange?.({ mode });
+    onAddressChange({ ...address, mode });
   }
   function togglePause(next: boolean) {
     if (props.pause) {
@@ -1491,6 +1493,7 @@ function ScopedTaskLive(
                   return chapter ? checkpointTally(chapter) : "";
                 }}
                 onZoom={(zoom) => {
+                  props.onViewChange?.({ zoom });
                   onAddressChange({ ...address, zoom, chapterId: undefined });
                 }}
                 onChapter={openChapter}

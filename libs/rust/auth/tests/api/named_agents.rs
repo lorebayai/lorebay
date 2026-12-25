@@ -5441,13 +5441,46 @@ async fn deleted_org_agent_call_names_deletion_until_retention() -> Result<()> {
     with_database(async |db| {
         let one_hour = Duration::from_secs(3_600);
         let org = past_org_id(1);
-        let (harness, auth) = setup_retention_org_with_window(db, org, "org-a", one_hour).await?;
+        let (harness, auth) =
+            setup_retention_org_with_window(db, org, "org-a", one_hour, long_lived_auth_config())
+                .await?;
         // The deletion is stamped by the database's clock, so the test clock starts at real time.
         let t0 = aligned_now()?;
         harness.clock.set(t0);
         let person = cli_sign_in(&auth, "alice").await?;
         let (_, tool) = connect_client_for_retention(&auth, token(&person)?, "Gone").await?;
         lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
+        assert_eq!(
+            assert_agent_ended_detail(&harness.parts, token(&tool)?).await?,
+            "This tool's connection ended because its org was deleted. It can't work there now."
+        );
+        harness.clock.set(t0 + Duration::from_secs(7_200));
+        assert!(
+            resolve_agent(&harness.parts, token(&tool)?)
+                .await?
+                .is_none()
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn deleted_org_expired_agent_token_names_deletion_until_retention() -> Result<()> {
+    with_database(async |db| {
+        let one_hour = Duration::from_secs(3_600);
+        let org = past_org_id(1);
+        // The default access token lives 15 minutes, and a minute's leeway.
+        let config = lorebay_auth::Config::builder().hash_key(Secret::from("0".repeat(64)));
+        let (harness, auth) =
+            setup_retention_org_with_window(db, org, "org-a", one_hour, config.build()).await?;
+        // The deletion is stamped by the database's clock, so the test clock starts at real time.
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let person = cli_sign_in(&auth, "alice").await?;
+        let (_, tool) = connect_client_for_retention(&auth, token(&person)?, "Gone").await?;
+        lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
+        harness.clock.set(t0 + Duration::from_secs(17 * 60));
         assert_eq!(
             assert_agent_ended_detail(&harness.parts, token(&tool)?).await?,
             "This tool's connection ended because its org was deleted. It can't work there now."
@@ -5526,8 +5559,14 @@ async fn verify_retention_matrix_for_window(
 
 async fn verify_submillisecond_sweep_agreement(db: &super::helpers::TestDatabase) -> Result<()> {
     let one_hour = Duration::from_secs(3_600);
-    let (harness, auth) =
-        setup_retention_org_with_window(db, past_org_id(2), "org-b", one_hour).await?;
+    let (harness, auth) = setup_retention_org_with_window(
+        db,
+        past_org_id(2),
+        "org-b",
+        one_hour,
+        long_lived_auth_config(),
+    )
+    .await?;
     let t0 = aligned_now()?;
     harness.clock.set(t0 - Duration::from_secs(10));
     let person = cli_sign_in(&auth, "alice").await?;
@@ -6018,11 +6057,12 @@ async fn setup_retention_org_with_window(
     org_id: Uuid,
     slug: &str,
     window: Duration,
+    config: lorebay_auth::Config,
 ) -> Result<(AuthHarness, lorebay_auth::AuthState)> {
     let mut harness = AuthHarness::new(db).await?;
     harness
         .configure_with_timers(
-            long_lived_auth_config(),
+            config,
             super::helpers::timers_with_retention(window),
             harness.store.clone(),
             Vec::new(),
@@ -6522,7 +6562,9 @@ async fn verify_short_sign_in_keeps_thirty_day_agent(
 ) -> Result<()> {
     let one_hour = Duration::from_secs(3_600);
     let org = past_org_id(1);
-    let (harness, auth) = setup_retention_org_with_window(db, org, "org-a", one_hour).await?;
+    let (harness, auth) =
+        setup_retention_org_with_window(db, org, "org-a", one_hour, long_lived_auth_config())
+            .await?;
     let t0 = aligned_now()?;
     harness.clock.set(t0);
     let person = cli_sign_in(&auth, "alice").await?;
@@ -6616,8 +6658,14 @@ async fn verify_long_sign_in_sweeps_thirty_day_browser_session(
     db: &super::helpers::TestDatabase,
 ) -> Result<()> {
     let ninety_days = Duration::from_secs(90 * 86_400);
-    let (harness, auth) =
-        setup_retention_org_with_window(db, past_org_id(2), "org-b", ninety_days).await?;
+    let (harness, auth) = setup_retention_org_with_window(
+        db,
+        past_org_id(2),
+        "org-b",
+        ninety_days,
+        long_lived_auth_config(),
+    )
+    .await?;
     let rules = lorebay_auth::retention_rules(ninety_days);
     let session_rule = rules
         .iter()
@@ -6674,7 +6722,9 @@ async fn verify_handoff_pre_sweep_expired_tool_omitted(
 ) -> Result<()> {
     let one_hour = Duration::from_secs(3_600);
     let org = past_org_id(1);
-    let (harness, auth) = setup_retention_org_with_window(db, org, "org-a", one_hour).await?;
+    let (harness, auth) =
+        setup_retention_org_with_window(db, org, "org-a", one_hour, long_lived_auth_config())
+            .await?;
     let t0 = aligned_now()?;
     harness.clock.set(t0);
     let person = cli_sign_in(&auth, "alice").await?;

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { createRovingFocus, definePrimitive } from "@ui-sdk/core";
 import {
   createParts,
@@ -82,6 +83,7 @@ export function FigureMark({
   "aria-label": name,
   ...props
 }: FigureMarkProps) {
+  const t = useTranslations();
   return (
     <parts.Mark
       {...props}
@@ -89,7 +91,7 @@ export function FigureMark({
       className={cx(styles.mark, className)}
       data-figure-label={label}
       data-figure-detail={detail}
-      aria-label={name ?? `${label}: ${detail}`}
+      aria-label={name ?? t("ui.patterns.figure.markLabel", { label, detail })}
     />
   );
 }

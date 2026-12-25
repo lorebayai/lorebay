@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { PartProps } from "@ui-sdk/react/primitive";
 import type { CSSProperties, ReactNode } from "react";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
@@ -52,6 +53,7 @@ function percent(ratio: number) {
 }
 
 function Trend({ name, points, latestLabel }: StatFigureTrend) {
+  const t = useTranslations();
   const latest = points.at(-1);
   if (!latest) return null;
 
@@ -121,7 +123,7 @@ function Trend({ name, points, latestLabel }: StatFigureTrend) {
       <VisuallyHidden render={<table />}>
         <thead>
           <tr>
-            <th scope="col">Day</th>
+            <th scope="col">{t("ui.patterns.statFigure.dayColumn")}</th>
             <th scope="col">{name}</th>
           </tr>
         </thead>

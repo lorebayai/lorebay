@@ -10,13 +10,14 @@ import {
 import { DownloadStarted } from "../auth/auth-forms";
 import {
   AuthLinkNotice,
+  authPageMetadata,
   authRequest,
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
 import { withAreas } from "../messages";
 
-export { generateMetadata } from "../auth/auth-page";
+export const generateMetadata = authPageMetadata("sign_in_download");
 
 const Page = withAuthPageRetry(async function SignInDownloadPage() {
   const access = await gate("sign_in_download");

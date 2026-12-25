@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { getLocale } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
 
 import type { Person } from "../../api/people";
 import { listSpaceRequests } from "../../api/space-members";
@@ -32,6 +33,8 @@ import {
   redirectToCurrentSpace,
   SpacePageFailure,
 } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("space_members");
 
 type Params = { namespace: string; space: string };
 

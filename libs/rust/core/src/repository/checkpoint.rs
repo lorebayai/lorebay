@@ -174,6 +174,7 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
         &self,
         tenant: Uuid,
         mut agents: Vec<Uuid>,
+        min_gaps: u32,
     ) -> anyhow::Result<HashMap<Uuid, f64>> {
         agents.sort_unstable();
         agents.dedup();
@@ -205,7 +206,7 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
             .column(cp::Column::AgentId)
             .expr_as(Expr::col(gap).avg(), Alias::new("median"))
             .from_subquery(ranked, Alias::new("ranked"))
-            .and_where(Expr::col(count.clone()).gte(5))
+            .and_where(Expr::col(count.clone()).gte(i64::from(min_gaps)))
             .and_where(
                 Expr::col(rank.clone())
                     .eq(Expr::col(count.clone()).add(1).div(2))

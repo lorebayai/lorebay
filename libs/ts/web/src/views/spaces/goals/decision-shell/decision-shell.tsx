@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   Dialog,
@@ -47,6 +48,7 @@ export function DecisionShell({
   open = true,
   onOpenChangeComplete,
 }: DecisionShellProps) {
+  const t = useTranslations();
   const [origin] = useState(() =>
     typeof document === "undefined" ? null : document.activeElement,
   );
@@ -102,7 +104,7 @@ export function DecisionShell({
           <IconButton
             className={css.close}
             icon={X}
-            label="Close"
+            label={t("web.goals.decisionShell.close")}
             onClick={onClose}
           />
         </header>
@@ -151,6 +153,7 @@ export function Cancel({
   onClick: () => void;
   phone: boolean;
 }) {
+  const t = useTranslations();
   return (
     <Button
       type="button"
@@ -158,7 +161,7 @@ export function Cancel({
       variant="ghost"
       onClick={onClick}
     >
-      Cancel
+      {t("web.goals.decisionShell.cancel")}
     </Button>
   );
 }
