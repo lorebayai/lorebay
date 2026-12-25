@@ -11,7 +11,7 @@ replay committed writes.
 The `RateLimitStore` port supports fixed windows and optional doubling waits.
 The default `MemoryRateLimitStore` shares counters among clones, and
 `DatabaseRateLimitStore` shares counts and waits across processes.
-Both take an injected clock. `address_key` groups peers by IPv4 or IPv6 /64.
+Both take an injected clock. `address_key` groups peers by IPv4 address or IPv6 prefix.
 Use disjoint key prefixes for independent limits. Keys that work with both
 stores contain 1–256 Unicode code points and exclude NUL. `retention_rules`
 provides the expiry rules for idempotency records and database rate-limit

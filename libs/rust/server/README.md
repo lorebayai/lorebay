@@ -62,6 +62,7 @@ moon run root:entities-check-server
 | `help_email`, `default_language` | None, `en` | Email address for help, given by discovery to anyone who reaches the server; the web's "Email us" writes to it and isn't shown without it. Any other value refuses start. `default_language` is an offered language that discovery gives, for pages whose browser asks for none; an unoffered one refuses start |
 | `org.name`, `org.slug` | `Our organization`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
+| `capacity.<name>`, `capacity.advanced.<name>` | `database_connections=10` (SQLite `1`), `request_timeout=30s`; advanced `database.write_time=1s`, `database.wait=30s`, `quick_request_timeout=10s`, `body.limit=1MiB`, `body.idle=30s`, `body.time=2m`, `readiness_timeout=3s`, `ipv6_group=64`, `sqlite.check_every=1000` | The pool's size, `1` to `1000`; SQLite takes `1` alone. `request_timeout`, `1s` to `10m`, is the time to answer a page, Web API or agent call once its body has arrived; the transfer of an upload, a download or a live stream isn't counted. The web gives up after 10 seconds and the CLI after 35 whatever it says. `database.write_time`, `100ms` to `5s`, bounds a write's work; SQLite's lock wait, the slow-write log and the waits before a deletion follow it. The plugin's hook gives up after 2.5 seconds, so a value over `1s` can outlast it. Set it alike in every process on one database, stop them all before raising it, and keep `request_timeout` above it, or a confirm link answers a timeout though its email is sent. `database.wait`, `1s` to `10m`, is the longest wait for a connection; `quick_request_timeout` bounds token calls, account changes and marking seen. Both are at most `request_timeout`; unset, each takes the smaller of its default and that. `body.limit`, `64KiB` to `64MiB`, holds where a route sets no limit of its own. `body.idle` is the longest wait for the next part of a body, at most `body.time`, `10s` to `30m` for all of it. `readiness_timeout`, `500ms` to `30s`, is how long `readiness` waits; above `4s`, raise the container's health check too. `ipv6_group`, `48` to `64`, is the leading bits of an IPv6 address that rate limits count as one client; nginx in front keeps /64. `sqlite.check_every`, `100` to `100000`, is the SQLite instructions between two checks of a write's time |
 | `identity` | 900s access tokens, 7862400s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits. A CLI sign-in ends after 90 days unused. The renewal lifetime is a day longer by default, so that rule decides while access tokens live less than a day; a shorter renewal lifetime ends an unused sign-in sooner |
 | `bot_check.provider`, `bot_check.site_key`, `bot_check.secret_key` | `none`, unset keys | `turnstile` and `hcaptcha` both require a site key and secret key. The server logs invalid settings and disables bot checks. |
 | `release.<surface>` | Surface default | Overrides for Core and host surfaces. Default-off surfaces include `comments`, `personal_spaces` and `overview`; turn off rich previews with `release.rich_previews = false`. With `release.pins = false` pin routes answer `501 server.feature_unsupported` and discovery and OpenAPI omit them. Unknown names are ignored and logged |
@@ -87,14 +88,13 @@ with the purge job or orphan scan are checked after the store opens.
 `.release(&[Surface("host_surface")])` adds host surfaces, on by default. `.catalogs(…)` adds a Host's messages.
 Core defaults remain fixed; config overrides apply to both tables. Routes and jobs read `lorebay_types::Released` from state or `Parts`.
 
-`HostRoute.listener` selects `Public` or `Internal`; unsigned Public `/v1/` entries also
-answer on Internal. Namespaced paths use `/v1/namespaces/{namespace}/<prefix>` off reserved
-Core areas. `surface` gates the router; `method_surfaces` gates individual methods and paths.
-Limits default to JSON, 1 MiB bodies, 30s body idle, 120s whole body and 30s handler timeout.
-Each group's limits apply independently, including `body_whole: None`. Unsigned closed gates
-answer 501 `server.feature_unsupported` (`exit_code: 7`) after bearer verification and before
-method/media/body checks. Signed callbacks stay on their declared listener, read within body
-limits, then check the signature before either gate, returning its 401 as is. `internal_only`
-requires `apply_problems` and `Listener::Internal`, and cannot be surfaced. Health stays ungated.
-Internal sign-in, CLI sign-in and consent routes omit `exit_code`, 501 included.
-`HostRoute.confirm_link_page` can choose the web path for an emailed confirm link; `second_step` admits sessions held at that step.
+`HostRoute.listener` selects `Public` or `Internal`; unsigned Public `/v1/` entries also answer on
+Internal. Namespaced paths use `/v1/namespaces/{namespace}/<prefix>` off reserved Core areas.
+`surface` gates the router, `method_surfaces` single methods and paths. Limits default to JSON and
+the `capacity` numbers, and each group's apply alone, `BodyWhole::Unbounded` included. Unsigned
+closed gates answer 501 `server.feature_unsupported` (`exit_code: 7`) after bearer verification and
+before method/media/body checks. Signed callbacks stay on their declared listener, read within body
+limits, then check the signature before either gate, returning its 401 as is. `internal_only` needs
+`apply_problems` and `Listener::Internal` and can't be surfaced. Health stays ungated. Internal
+sign-in, CLI sign-in and consent routes omit `exit_code`, 501 included. `HostRoute.confirm_link_page`
+can set an emailed confirm link's web path; `second_step` admits sessions held at that step.
