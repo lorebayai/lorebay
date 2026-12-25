@@ -69,6 +69,28 @@ export type AuthFlow =
   | { kind: "email_sent" }
   | { kind: "password_saved"; continueHref: string };
 
+export function isExportDownloadAddress(target: URL): boolean {
+  return target.pathname.startsWith(
+    webAddress(host.bases, "/web/exports/").pathname,
+  );
+}
+
+export function isDownloadAddress(target: URL): boolean {
+  return (
+    isExportDownloadAddress(target) ||
+    target.pathname.startsWith(
+      webAddress(host.bases, "/web/downloads/").pathname,
+    )
+  );
+}
+
+export function afterAuthAddress(target: URL): URL {
+  if (!isDownloadAddress(target)) return target;
+  const address = webAddress(host.bases, routePath("sign_in_download"));
+  address.searchParams.set("next", returnPath(target.pathname + target.search));
+  return address;
+}
+
 export function formText(form: FormData, name: string) {
   const values = form.getAll(name);
   return values.length === 1 && typeof values[0] === "string"
@@ -124,7 +146,7 @@ export function localAuthDestination(
 }
 
 export function redirectAfterAuth(value: unknown): never {
-  redirect(returnAddress(value).href, RedirectType.replace);
+  redirect(afterAuthAddress(returnAddress(value)).href, RedirectType.replace);
 }
 
 /** The username page, which goes on to `next` once the username is confirmed. */
@@ -156,10 +178,10 @@ export async function signedInAddress(
   if (session.kind !== "signed_in") return target;
   try {
     const profile = await call(getProfile, {}, { token: session.accessToken });
-    if (profile.username_confirmed) return target;
+    if (profile.username_confirmed) return afterAuthAddress(target);
   } catch (error) {
     // An unreadable profile must not stop a sign-in.
-    if (error instanceof WebApiError) return target;
+    if (error instanceof WebApiError) return afterAuthAddress(target);
     throw error;
   }
   return usernameAddress(next);

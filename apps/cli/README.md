@@ -29,6 +29,7 @@ cargo run -p lorebay-cli -- space change acme/team --visibility open --joining-r
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
 cargo run -p lorebay-cli -- space join acme/team # or: space use acme/team
 cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes
+cargo run -p lorebay-cli -- space leave acme/team --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list
 cargo run -p lorebay-cli -- person add 'Lee Park' --username lee

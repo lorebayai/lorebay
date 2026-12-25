@@ -1480,6 +1480,7 @@ pub async fn authorize_repeat(
         WriteOperation::AddMember
             | WriteOperation::ChangeMember
             | WriteOperation::ChangeSpace
+            | WriteOperation::LeaveSpace
             | WriteOperation::RemoveMember
             | WriteOperation::RotateJoinCode
     ) {
@@ -1527,6 +1528,10 @@ async fn authorize_repeat_in(
         }
         RepeatAccess::GoalOwner => {
             return super::goals::authorize_owner_repeat(handle, caller, target).await;
+        }
+        RepeatAccess::Leave => {
+            caller.person()?;
+            return Ok(());
         }
         RepeatAccess::Pin => {
             let CallTarget::Space(space) = target else {
@@ -2061,6 +2066,7 @@ enum RepeatAccess {
     Export,
     GoalDecision,
     GoalOwner,
+    Leave,
     PersonalContext(super::personal_context::PersonalContextAction),
     Pin,
     Reach,
@@ -2092,7 +2098,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
         EditComment, EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace,
-        JoinSpaceAsOwner, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
+        JoinSpaceAsOwner, LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
         MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest,
         ProposePersonalContext, PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery,
         RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal,
@@ -2161,6 +2167,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         JoinSpaceAsOwner => {
             caller.person()?;
             Ok(RepeatAccess::Reach)
+        }
+        LeaveSpace => {
+            caller.person()?;
+            Ok(RepeatAccess::Leave)
         }
         // An approval's own change can leave its approver a Viewer, who still reads its outcome.
         ApproveRequest | WithdrawRequest => Ok(RepeatAccess::Roles(READ_ROLES)),

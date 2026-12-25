@@ -917,6 +917,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   const readyToWrite =
     ready && Boolean(navigation.permissions?.has("write_content"));
   const mayChangeArchive = readyToWrite && !props.held;
+  const mayArchive = readyToWrite && !props.archive;
   const mayDelete = readyToWrite && Boolean(props.archive);
   const mayExport = ready;
   const editable = mayChangeArchive && !props.archive;
@@ -928,7 +929,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
     props.access?.visibility === "Private";
   const confirmation =
     editable ||
-    ((mayChangeArchive || mayDelete) &&
+    ((mayArchive || mayChangeArchive || mayDelete) &&
       props.confirmation?.kind === "danger") ||
     (mayExport &&
       props.confirmation?.kind === "action" &&
@@ -956,9 +957,11 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
     (
       row.id === "delete"
         ? mayDelete
-        : row.id === "export"
-          ? mayExport
-          : mayChangeArchive
+        : row.id === "archive"
+          ? mayArchive
+          : row.id === "export"
+            ? mayExport
+            : mayChangeArchive
     )
       ? row
       : { ...row, action: undefined, edit: undefined, reset: undefined },

@@ -830,6 +830,7 @@ macro_rules! __archived_write_cases {
             FinishTask => Refused(Case("archived_finish_task")),
             JoinSpace => Refused(Library("named_agents archive scenario")); held,
             JoinSpaceAsOwner => Refused(Case("archived_JoinSpaceAsOwner")),
+            LeaveSpace => Refused(Library("members leave scenario")),
             LinkFile => Refused(Case("archived_link_file")),
             MarkInboxRead => Unscoped("operates outside a single space"),
             AddHomeOpen => Unscoped("operates outside a single space"),

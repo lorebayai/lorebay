@@ -27,6 +27,7 @@ use super::{
     TaskKnowledgeRepository,
 };
 use crate::domain::id::decode_task_id;
+use crate::domain::key::{KeyKind, parse_key};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::domain::{
     GroupPosition, GroupQuery, LapseCursor, TaskGroup, TaskReviewState, TaskState,
@@ -837,17 +838,18 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         filter: &TaskListFilter<'_>,
         done_after: i64,
     ) -> Result<Vec<(String, i64)>, DbErr> {
+        let mut old_done = Condition::all()
+            .add(Column::State.eq(TaskGroup::Done.state().as_str()))
+            .add(Column::StateChangedAt.lt(stored_time(done_after)?))
+            .add(Expr::expr(unreviewed_result().and(open_result_request())).not())
+            .add(Expr::expr(returned_result()).not());
+        if let Some(number) = filter.keyword.and_then(task_key_number) {
+            old_done = old_done.add(Column::Number.ne(number));
+        }
         self.query()
             .filter(Column::SpaceId.eq(space_id))
             .filter(filter.condition(self.connection.get_database_backend()))
-            .filter(
-                Condition::all()
-                    .add(Column::State.eq(TaskGroup::Done.state().as_str()))
-                    .add(Column::StateChangedAt.lt(stored_time(done_after)?))
-                    .add(Expr::expr(unreviewed_result().and(open_result_request())).not())
-                    .add(Expr::expr(returned_result()).not())
-                    .not(),
-            )
+            .filter(old_done.not())
             .select_only()
             .column_as(group_expression(), "task_group")
             .column_as(Expr::col(Asterisk).count(), "total")
@@ -858,6 +860,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn list_group(&self, group: GroupQuery<'_>) -> Result<Vec<GroupTask>, DbErr> {
+        let exact_key = group.filter.keyword.and_then(task_key_number);
         let query = self
             .query()
             .filter(Column::SpaceId.eq(group.space_id))
@@ -868,22 +871,29 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                     .condition(self.connection.get_database_backend()),
             )
             .limit(group.limit);
+        let (query, after) = apply_exact_key(query, exact_key, group.after);
         if matches!(
             group.group,
             TaskGroup::WaitingOnPeople | TaskGroup::ToReview | TaskGroup::Returned
         ) {
+            let group = GroupQuery { after, ..group };
             return self.list_special_group(query, group).await;
         }
         let query = match group.group {
-            TaskGroup::Planned => planned_order(query, group.after),
-            TaskGroup::Working => newest_first(query, Column::LastActivityAt, group.after)?,
+            TaskGroup::Planned => planned_order(query, after),
+            TaskGroup::Working => newest_first(query, Column::LastActivityAt, after)?,
             _ => {
                 let query = if group.group == TaskGroup::Done {
-                    query.filter(Column::StateChangedAt.gte(stored_time(group.done_after)?))
+                    let recent = Column::StateChangedAt.gte(stored_time(group.done_after)?);
+                    let condition = match exact_key {
+                        Some(number) => Condition::any().add(recent).add(Column::Number.eq(number)),
+                        None => Condition::all().add(recent),
+                    };
+                    query.filter(condition)
                 } else {
                     query
                 };
-                newest_first(query, Column::StateChangedAt, group.after)?
+                newest_first(query, Column::StateChangedAt, after)?
             }
         };
         Ok(query
@@ -1484,8 +1494,32 @@ fn namespace_query(select: Select<Entity>, query: &NamespaceTaskQuery<'_>) -> Se
     select.filter(listed)
 }
 
+fn apply_exact_key(
+    mut query: Select<Entity>,
+    exact_key: Option<i64>,
+    after: Option<&GroupPosition>,
+) -> (Select<Entity>, Option<&GroupPosition>) {
+    let Some(number) = exact_key else {
+        return (query, after);
+    };
+    if after.is_some() {
+        query = query.filter(Column::Number.ne(number));
+    } else {
+        let exact_first: Expr = CaseStatement::new()
+            .case(Column::Number.eq(number), 0)
+            .finally(1)
+            .into();
+        query = query.order_by_asc(exact_first);
+    }
+    (query, after.filter(|position| position.number != number))
+}
+
+fn task_key_number(keyword: &str) -> Option<i64> {
+    parse_key(KeyKind::Task, &keyword.trim().to_ascii_uppercase())
+}
+
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
-    super::knowledge::keyword_condition(
+    let mut condition = super::knowledge::keyword_condition(
         backend,
         keyword,
         [
@@ -1493,7 +1527,11 @@ fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
             (Entity, Column::ResultHeadline).into_column_ref(),
         ],
     )
-    .add(result_keyword_exists(backend, keyword))
+    .add(result_keyword_exists(backend, keyword));
+    if let Some(number) = task_key_number(keyword) {
+        condition = condition.add(Column::Number.eq(number));
+    }
+    condition
 }
 
 fn result_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {

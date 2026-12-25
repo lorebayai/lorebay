@@ -24,6 +24,7 @@ const Page = withAuthPageRetry(async function NewPasswordPage() {
       recovery={{
         forgotPasswordHref: entryAddress("forgot_password"),
         newerEmail: mode === "hosted",
+        webBase: host.bases.web,
       }}
     />
   );

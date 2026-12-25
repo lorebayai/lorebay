@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   addMember,
   changeMember,
+  leaveSpace,
   parseSpaceMemberPreview,
   removeMember,
   spaceRole,
@@ -49,6 +50,15 @@ const changeSchema = z.strictObject({
   idempotencyKey: z.uuidv7(),
 });
 
+const leaveSchema = z.strictObject({
+  namespace: liveSlug,
+  space: z.uuid(),
+  goals: z.record(z.string(), z.string()).optional(),
+  requests: z.string().optional(),
+  confirm: z.literal(true).optional(),
+  idempotencyKey: z.uuidv7(),
+});
+
 const removeSchema = z.strictObject({
   namespace: liveSlug,
   space: liveSlug,
@@ -63,6 +73,9 @@ export type MemberChangeAnswer =
 
 export type MemberRemovalAnswer =
   { kind: "removed" } | ({ kind: "preview" } & SpaceMemberPreview);
+
+export type LeaveSpaceAnswer =
+  { kind: "left" } | ({ kind: "preview" } & SpaceMemberPreview);
 
 const unavailableMessage =
   "Lorebay couldn’t get the result of this change. Try again.";
@@ -138,6 +151,40 @@ export async function changeMemberAction(
     try {
       const answer = await call(changeMember, payload, { idempotencyKey });
       return { kind: "changed", ...answer };
+    } catch (error) {
+      if (payload.confirm || !isConfirmPreviewError(error)) {
+        throw error;
+      }
+      return {
+        kind: "preview",
+        ...parseMemberPreview(error.preview),
+      };
+    }
+  }, unavailableMessage);
+  return result.ok ? result : formatActionFailure(result);
+}
+
+export async function leaveSpaceAction(
+  input: z.input<typeof leaveSchema>,
+): Promise<ActionResult<LeaveSpaceAnswer>> {
+  const checked = leaveSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...payload } = checked.data;
+  const result = await answerAction(async (): Promise<LeaveSpaceAnswer> => {
+    await ensureMembersPageReleased();
+    try {
+      await call(
+        leaveSpace,
+        {
+          namespace: payload.namespace,
+          space: payload.space,
+          confirm: payload.confirm ?? false,
+          ...(payload.goals ? { goals: payload.goals } : {}),
+          ...(payload.requests ? { requests: payload.requests } : {}),
+        },
+        { idempotencyKey },
+      );
+      return { kind: "left" };
     } catch (error) {
       if (payload.confirm || !isConfirmPreviewError(error)) {
         throw error;

@@ -70,6 +70,7 @@ use crate::{
     space_members::list,
     space_members::add,
     space_members::change,
+    space_members::leave,
     space_members::remove,
     tasks::list,
     tasks::list_namespace,

@@ -329,6 +329,10 @@ macro_rules! isolation_sweep {
                 "POST",
                 "/v1/namespaces/{namespace}/spaces/{space}/join-as-owner",
             ),
+            LeaveSpace => $crate::IsolationWriteDriver::Http(
+                "POST",
+                "/v1/namespaces/{namespace}/spaces/{space}/leave",
+            ),
             LinkFile => $crate::IsolationWriteDriver::Tool("link_file"),
             MarkInboxRead => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/inbox/mark-read"),
             AddHomeOpen => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/home/opens"),
