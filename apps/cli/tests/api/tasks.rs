@@ -510,7 +510,50 @@ async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person
 }
 
 #[tokio::test]
-async fn task_outline_prints_checkpoints_in_time_order() {
+async fn task_outline_prints_the_text_and_refuses_what_it_does_not_hold() {
+    let (server, space, agent) = task_context().await;
+    let task = create_task(&server, &space, &agent, "Outline").await;
+    let checkpoint = json!({"headline":"Moved","body":"Guides\u{1b}[31m moved"});
+    append_checkpoint(&server, &space, &task, &agent, &checkpoint).await;
+    let outline = ["task", "outline", "T-1", "--space", &space];
+    let printed = server.run(&outline).await;
+    assert_success(&printed);
+    let text = String::from_utf8(printed.stdout).unwrap();
+    assert!(text.starts_with("T-1 · Outline · Working · "), "{text}");
+    assert!(text.contains("Guides\\u{1b}[31m moved"), "{text}");
+    let record = server.run(&output_args("json", &outline)).await;
+    assert_success(&record);
+    let record = body(&record);
+    assert_eq!(record["part"], 1);
+    let started = record["chapters"][0]["name"].as_str().unwrap();
+    assert!(started.contains("M UTC"), "{started}");
+    assert_eq!(record["chapters"][1]["number"], 2);
+    let revision = record["revision"].as_str().unwrap();
+    let chosen = ["--chapter", "2", "--part", "1", "--order", "newest"];
+    let chapter = [&outline[..], &chosen, &["--revision", revision]].concat();
+    let chapter_out = server.run(&chapter).await;
+    assert_success(&chapter_out);
+    let chapter_text = String::from_utf8(chapter_out.stdout).unwrap();
+    assert!(chapter_text.contains("Chapter 2"), "{chapter_text}");
+    assert!(
+        chapter_text.contains("Guides\\u{1b}[31m moved"),
+        "{chapter_text}"
+    );
+    assert!(!chapter_text.contains("Chapter 1"), "{chapter_text}");
+    for mode in ["human", "json"] {
+        for refused in [["--chapter", "9"], ["--part", "2"]] {
+            let command = [&outline[..], &refused].concat();
+            let output = server.run(&output_args(mode, &command)).await;
+            assert_task_error(&output, mode, "validation.failed");
+        }
+        let missing = ["task", "outline", "T-9", "--space", &space];
+        let output = server.run(&output_args(mode, &missing)).await;
+        assert_task_error(&output, mode, "not_found.generic");
+    }
+}
+
+#[tokio::test]
+async fn task_history_prints_checkpoints_in_time_order() {
     let (server, space, agent) = task_context().await;
     let task = create_task(&server, &space, &agent, "Checkpoints").await;
     let claimed = read_task(&server, &space, task["key"].as_str().unwrap()).await;
@@ -528,14 +571,14 @@ async fn task_outline_prints_checkpoints_in_time_order() {
     let expected: Vec<_> = contents.iter().zip(&times).enumerate().map(|(index, (content, time))|
         json!({"at":time,"agent":{"id":&author_id,"name":"Task agent"},"agent_vendor":{"name":"Task agent","strength":"self_described"},"agent_sponsor":&sponsor,"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":30})} else {Value::Null},"chapter":index+2})).collect();
     for mode in ["human", "json"] {
-        let (first, last) = task_pages(
-            &server,
-            &["task", "outline", "T-1", "--space", &space],
-            mode,
-        )
-        .await;
+        let command = ["task", "history", "T-1", "--space", &space];
+        let (first, last) = task_pages(&server, &command, mode).await;
         if mode == "json" {
-            assert_eq!(checkpoint_items(&first), expected[..25]);
+            for (page, rows) in [(&first, 0..25), (&last, 25..30)] {
+                let text = String::from_utf8_lossy(&page.stdout);
+                assert_eq!(text.lines().nth(rows.len()), Some("{\"count\":30}"));
+                assert_eq!(checkpoint_items(page), expected[rows]);
+            }
         } else {
             let text = String::from_utf8(first.stdout).unwrap();
             assert!(text.starts_with(&format!("Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n2\t{}\tTask agent\tFirst\t1 of 30\t**First**\n- detail\tcode\\u{{1b}}[31m\\r\\u{{7}}\\u{{200f}}\n", human_time(&json!(times[0])))));
@@ -548,25 +591,15 @@ async fn task_outline_prints_checkpoints_in_time_order() {
                     contents[index]
                 )));
             }
-        }
-        if mode == "json" {
-            assert_eq!(checkpoint_items(&last), expected[25..]);
-        } else {
-            let rows = outline_rows(&times, &contents, 25..30);
+            assert!(text.ends_with("\nCheckpoints: 30\n"));
+            let rows = checkpoint_rows(&times, &contents, 25..30);
             assert_eq!(
                 String::from_utf8_lossy(&last.stdout),
-                format!("Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n{rows}")
+                format!("Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n{rows}Checkpoints: 30\n")
             );
         }
     }
-    assert_history_pages(&server, &space, &expected).await;
     create_task(&server, &space, &agent, "Empty checkpoints").await;
-    let empty = server
-        .run(&["task", "outline", "T-2", "--space", &space, "--json"])
-        .await;
-    assert_success(&empty);
-    assert!(empty.stdout.is_empty());
-    assert!(empty.stderr.is_empty());
     assert_empty_history(&server, &space).await;
 }
 
@@ -579,7 +612,7 @@ async fn assert_empty_history(server: &Server, space: &str) {
     assert!(empty.stderr.is_empty());
 }
 
-fn outline_rows(times: &[String], contents: &[String], range: Range<usize>) -> String {
+fn checkpoint_rows(times: &[String], contents: &[String], range: Range<usize>) -> String {
     range
         .map(|index| {
             format!(
@@ -591,22 +624,6 @@ fn outline_rows(times: &[String], contents: &[String], range: Range<usize>) -> S
             )
         })
         .collect()
-}
-
-async fn assert_history_pages(server: &Server, space: &str, expected: &[Value]) {
-    for mode in ["human", "json"] {
-        let command = ["task", "history", "T-1", "--space", space];
-        let (first, last) = task_pages(server, &command, mode).await;
-        for (page, rows) in [(&first, 0..25), (&last, 25..30)] {
-            let text = String::from_utf8_lossy(&page.stdout);
-            if mode == "json" {
-                assert_eq!(text.lines().nth(rows.len()), Some("{\"count\":30}"));
-                assert_eq!(checkpoint_items(page), expected[rows]);
-            } else {
-                assert!(text.ends_with("\nCheckpoints: 30\n"));
-            }
-        }
-    }
 }
 
 fn checkpoint_items(output: &Output) -> Vec<Value> {
@@ -765,21 +782,26 @@ async fn assert_removed_task_names(server: &Server, space: &str, id: &str) {
 }
 
 async fn assert_checkpoint_errors(server: &Server, space: &str, key: &str, mode: &str) {
-    for view in ["outline", "history"] {
-        for (arguments, code) in [
-            (
-                vec!["task", view, "T-1/../T-1?query%fragment", "--space", space],
-                "not_found.generic",
-            ),
-            (
-                vec!["task", view, key, "--space", space, "--after", "invalid"],
-                "validation.failed",
-            ),
-        ] {
-            let mut arguments = arguments;
-            arguments.extend(output_args(mode, &[]));
-            assert_task_error(&server.run(&arguments).await, mode, code);
-        }
+    let unsafe_key = "T-1/../T-1?query%fragment";
+    for (arguments, code) in [
+        (
+            vec!["task", "outline", unsafe_key, "--space", space],
+            "not_found.generic",
+        ),
+        (
+            vec!["task", "history", unsafe_key, "--space", space],
+            "not_found.generic",
+        ),
+        (
+            vec![
+                "task", "history", key, "--space", space, "--after", "invalid",
+            ],
+            "validation.failed",
+        ),
+    ] {
+        let mut arguments = arguments;
+        arguments.extend(output_args(mode, &[]));
+        assert_task_error(&server.run(&arguments).await, mode, code);
     }
 }
 

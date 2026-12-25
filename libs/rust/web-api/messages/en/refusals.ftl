@@ -41,6 +41,7 @@ web-api-validation-failed-inbox-view-only = `{ $field }` is only for the inbox v
 web-api-validation-failed-layout-body = Send the revision and the widgets.
 web-api-validation-failed-layout-restore-body = Send the page and the revision.
 web-api-validation-failed-layout-template-body = Send a template and the revision.
+web-api-validation-failed-outline-argument = Send a valid outline { $field }.
 web-api-validation-failed-personal-context-idempotency-item = Send each Personal context change on its own, without an Idempotency-Item.
 web-api-validation-failed-pin-kind = Choose a pin target kind.
 web-api-validation-failed-proposal-action = `action` must be one of `change`, `create`, `delete`.
