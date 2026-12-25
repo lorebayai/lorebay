@@ -127,6 +127,7 @@ async fn logout_after_server_ended_current_makes_none_current() {
 async fn reference_to_another_namespace_than_flag_changes_nothing() {
     let (server, personal, space) = two_namespaces_with_task().await;
     let reference = format!("team/{space}#T-1");
+    let personal_reference = format!("{personal}/{space}#T-1");
     let comment = ["comment", "add", &reference, "--body", "Stray", "--json"];
 
     for extra in [&[][..], &["--space", &space]] {
@@ -134,9 +135,11 @@ async fn reference_to_another_namespace_than_flag_changes_nothing() {
         assert_json_error(&server.run(&arguments).await, 4, "not_found.generic");
     }
 
-    let listed = server.run(&["comment", "list", &reference, "--json"]).await;
-    assert_success(&listed);
-    assert!(list_items(&listed).is_empty());
+    for target in [&reference, &personal_reference] {
+        let listed = server.run(&["comment", "list", target, "--json"]).await;
+        assert_success(&listed);
+        assert!(list_items(&listed).is_empty());
+    }
 }
 
 #[tokio::test]
@@ -272,7 +275,7 @@ async fn three_namespaces() -> (Server, String) {
     (server, personal)
 }
 
-/// Both namespaces have a space `plans`; the org's holds `T-1`.
+/// Both namespaces have a space `plans` holding `T-1`.
 async fn two_namespaces_with_task() -> (Server, String, String) {
     let (server, personal) = two_namespaces().await;
     let space = create(&server, "Plans").await;
@@ -280,6 +283,17 @@ async fn two_namespaces_with_task() -> (Server, String, String) {
     create_task(&server, &space, &agent, "Team task").await;
     let arguments = ["space", "create", "Plans", "--namespace", &personal];
     assert_success(&server.run(&arguments).await);
+    let personal_agent = server
+        .agent_in("Personal planner", &personal, &personal)
+        .await;
+    server
+        .json(
+            Method::POST,
+            &api(&format!("/namespaces/{personal}/spaces/{space}/tasks")),
+            json!({"title": "Personal task"}),
+            personal_agent["access_token"].as_str(),
+        )
+        .await;
     (server, personal, space)
 }
 

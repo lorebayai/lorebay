@@ -24,20 +24,16 @@ cargo run -p lorebay-cli -- goal check G-1 C-1 --reading '117 ms' --evidence htt
 cargo run -p lorebay-cli -- goal join G-1 --space acme/team # or: goal release G-1 --reason "Wrong goal" --space acme/team
 cargo run -p lorebay-cli -- goal round G-1 --headline "Drafting launch email" --space acme/team # or: goal plan G-1 --reason "Initial plan" --body-file plan.json
 cargo run -p lorebay-cli -- space list --visibility open --json
-cargo run -p lorebay-cli -- space create Team --slug team --visibility private
-cargo run -p lorebay-cli -- space change acme/team --visibility open --joining-role viewer
+cargo run -p lorebay-cli -- space create Team --slug team --visibility private # or: space change acme/team --visibility open --joining-role viewer
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
 cargo run -p lorebay-cli -- space join acme/team # or: space use acme/team
-cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes
-cargo run -p lorebay-cli -- space leave acme/team --yes
+cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes # or: space leave acme/team --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list
 cargo run -p lorebay-cli -- person add 'Lee Park' --username lee
-cargo run -p lorebay-cli -- person change <person-id> --role admin
-cargo run -p lorebay-cli -- person remove 'Ana Ruiz'
+cargo run -p lorebay-cli -- person change <person-id> --role admin # or: person remove 'Ana Ruiz'
 cargo run -p lorebay-cli -- member list --space acme/team
-cargo run -p lorebay-cli -- member add alice --space acme/team
-cargo run -p lorebay-cli -- member change alice --role contributor --space acme/team
+cargo run -p lorebay-cli -- member add alice --space acme/team # or: member change alice --role contributor --space acme/team
 cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --goal G-1 --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team --results
@@ -48,37 +44,40 @@ cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --spa
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
-cargo run -p lorebay-cli -- pin move F-1 --space acme/team --to 1
-cargo run -p lorebay-cli -- pin remove F-1 --space acme/team
-cargo run -p lorebay-cli -- knowledge list deploy/ --space acme/team
-cargo run -p lorebay-cli -- knowledge show K-1 --space acme/team --version 1
-cargo run -p lorebay-cli -- knowledge rule 'acme/team#K-1' --version 1 --rule true
-cargo run -p lorebay-cli -- knowledge rules --space acme/team --json
+cargo run -p lorebay-cli -- pin move F-1 --space acme/team --to 1 # or: pin remove F-1 --space acme/team
+cargo run -p lorebay-cli -- knowledge list deploy/ --space acme/team # or: knowledge show K-1 --space acme/team --version 1
+cargo run -p lorebay-cli -- knowledge rule 'acme/team#K-1' --version 1 --rule true # or: knowledge rules --space acme/team --json
 cargo run -p lorebay-cli -- knowledge proposals --space acme/team --by folder
 cargo run -p lorebay-cli -- knowledge write deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
 cargo run -p lorebay-cli -- knowledge edit K-1 --space acme/team --content-file - --version 2 < guide.md
 cargo run -p lorebay-cli -- knowledge move K-1 --space acme/team --to deploy/production.md
-cargo run -p lorebay-cli -- knowledge remove K-1 --space acme/team --yes --version 1
-cargo run -p lorebay-cli -- knowledge restore K-1 --space acme/team --version 1
+cargo run -p lorebay-cli -- knowledge remove K-1 --space acme/team --yes --version 1 # or: knowledge restore K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- request list # or: request show 'acme/team#R-1'
 cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team --summary 'Staging steps' --content-file guide.md
-cargo run -p lorebay-cli -- request change K-1 --space acme/team --version 1 --content '# Test'
-cargo run -p lorebay-cli -- request delete K-1 --space acme/team --version 1
+cargo run -p lorebay-cli -- request change K-1 --space acme/team --version 1 --content '# Test' # or: request delete K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- request revise R-1 --space acme/team --proposal-id <proposal-uuid> --summary 'Revised'
 cargo run -p lorebay-cli -- knowledge approve <proposal-uuid> --space acme/team --hash <hash> --no-wait # a Rule change exits 5
 cargo run -p lorebay-cli -- knowledge decline <proposal-uuid> --space acme/team --reason not_needed --text 'Superseded' --hash <hash>
-cargo run -p lorebay-cli -- request approve lorebay.example.com/r/7hq2xk4p
-cargo run -p lorebay-cli -- request answer R-3 'Ship the stable release' --space acme/team
+cargo run -p lorebay-cli -- request approve lorebay.example.com/r/7hq2xk4p # or: request answer R-3 'Ship the stable release' --space acme/team
 cargo run -p lorebay-cli -- search T-41 --space acme/team
-cargo run -p lorebay-cli -- context show --space acme/team
-cargo run -p lorebay-cli -- context set --space acme/team --revision <rev> --body-file - < notes.md
+cargo run -p lorebay-cli -- context show --space acme/team # or: context set --space acme/team --revision <rev> --body-file - < notes.md
 cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout # or: logout --device sam-laptop
 ```
-Sign in per server and namespace via device code; `login` alone uses the last server or asks. Commands act in the namespace last signed in to or set by `space use`, kept by its ID; `--namespace <slug or ID>` picks another sign-in once. A fresh sign-in opens the browser; signing in again on a device ends the sign-in it replaces. In Claude Code and Codex shells, and in Antigravity's outside its sandbox, commands act as the agent (`--rationale` on `request create`/`change`/`delete`).
+Sign in per server and namespace via device code; `login` alone uses the last
+server or asks. Commands act in the namespace last signed in to or set by
+`space use`, kept by ID; `--namespace <slug or ID>` picks another once. A
+fresh sign-in opens the browser; signing in again on a device ends the sign-in
+it replaces. In Claude Code and Codex shells, and in Antigravity's outside its
+sandbox, commands act as the agent (`--rationale` on
+`request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
-`member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`, with a namespace slug or ID. `request approve` takes Knowledge proposals and joins (opening the browser for joins; `--no-wait` exits 5), while an Approval is approved only in the browser (exit 5 with its link); `decline` declines any of them. `answer` uses `--proposal-id`.
+`member list` nests agents in its Agents column and JSON. `--space` takes a slug
+or `<namespace>/<space>`, with a namespace slug or ID. `request approve` takes
+Knowledge proposals and joins (opening the browser for joins; `--no-wait` exits
+5), while an Approval is approved only in the browser (exit 5 with its link);
+`decline` declines any of them. `answer` uses `--proposal-id`.
 Record targets take refs (`acme/team#T-1`) or URLs. Without `--space`, people
 act in the `space use` space and agents use session keys; `request list` and
 `agent ok` cover the namespace, and request IDs need no space. `open` checks
