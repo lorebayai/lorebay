@@ -563,7 +563,8 @@ struct SetupLinkResponse {
     /// The spaces accepting would add, on a confirm link's code only.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     spaces: Vec<SetupLinkSpaceResponse>,
-    /// The org's Open spaces, each with its joining role; omitted when there are none.
+    /// The Open spaces the caller may choose, each with the role accepting would give; omitted when
+    /// there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     open_spaces: Vec<SetupLinkSpaceResponse>,
     /// Omitted for signed-out callers.

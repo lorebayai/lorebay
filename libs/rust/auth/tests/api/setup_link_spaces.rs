@@ -339,6 +339,36 @@ async fn accept_refuses_chosen_space_that_is_not_open() -> Result<()> {
     .await
 }
 
+#[tokio::test]
+async fn setup_link_offers_a_member_only_the_open_spaces_it_would_add() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db).await?;
+        let bob = [("bob", SpaceRole::Contributor)];
+        team.space("design", &bob).await?;
+        team.space("ops", &bob).await?;
+        let launch = team.space("launch", &[]).await?;
+        let confirmed = RemovalConfirmation::Confirmed;
+        remove_space_member(&team.state.library, &team.alice, "design", "bob", confirmed).await?;
+        let link = team.give(&[]).await?;
+        let session = create_browser_session(&team.state, "bob").await?;
+        let bearer = token(&session)?;
+        let code = link.code.as_ref().context("code")?.expose();
+        let path = format!("/me/setup-links/by-code?code={code}");
+
+        let state = &team.harness.state;
+        let read = auth_request(state, Method::GET, &path, Value::Null, Some(bearer));
+        let read = response_json(read.await?, StatusCode::OK).await?;
+
+        assert_eq!(listed(&read["open_spaces"])?, [("launch", "contributor")]);
+        let body = team.acceptance(&link, &[launch])?;
+        let accepted = team.post_accept(bearer, None, &body).await?;
+        let accepted = response_json(accepted, StatusCode::OK).await?;
+        assert_eq!(accepted["spaces"], read["open_spaces"]);
+        Ok(())
+    })
+    .await
+}
+
 /// alice owns the organization, bob and carol belong to it and dana doesn't.
 struct Team {
     harness: AuthHarness,

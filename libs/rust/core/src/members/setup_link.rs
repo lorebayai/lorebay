@@ -95,7 +95,7 @@ pub async fn givable_setup_link_spaces(
                 space_id: Some(&space),
                 subject: Some(WriteSubject::Person(&joiner.person_id)),
             };
-            // Entitlements rule on one space at a time, and a link names few.
+            // Entitlements rule on one space at a time; there is no bulk ask.
             if state
                 .preview_entitlements(tx, &ask)
                 .await?
