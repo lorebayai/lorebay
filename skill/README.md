@@ -40,7 +40,6 @@ codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v0.1
 ```
 
 Codex's own settings decide what else works:
-
 - The hooks read its sign-in from `$CODEX_HOME/.credentials.json` or the macOS
   Keychain, not a Linux keyring: then there is no session context or arrivals,
   claims aren't renewed and `lorebay` in its shells can't run as the agent.
@@ -64,8 +63,9 @@ in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
 `$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit the repo
 entry unless overridden. Use `/lorebay:status`, `/lorebay:choose`, `/lorebay:clear-choice`
 (`$lorebay:…` in Codex; `--folder` for one folder); `choices.json` is editable.
-`/lorebay:unattended-run <code>` shows an unattended run's sign-in to you alone;
-Claude Code also saves that message in its session transcript on this computer.
+`/lorebay:unattended-run <code>` shows an unattended run's sign-in to you alone.
+Claude Code also saves that message, and a code typed while it is busy, in its
+local session transcript. Both tools keep the typed code in `history.jsonl`.
 
 In Claude Code and Codex the plugin's hooks run one Python script, which also runs `git` and
 background claim renewals; no hook approves a tool call. Your chat isn't sent to Lorebay. Your
