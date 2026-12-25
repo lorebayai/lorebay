@@ -134,6 +134,7 @@ export function SpaceMembersClient({
   const showPhoneAddDock = Boolean(
     setPhoneFooter &&
     phone &&
+    !space.held &&
     namespace.kind !== "personal" &&
     add &&
     navigation.permissions?.has("write_content") &&
@@ -722,6 +723,7 @@ export function SpaceMembersClient({
       spaceId={space.id}
       spaceSlug={space.slug}
       space={space.name}
+      spaceHeld={space.held}
       unavailableReason={
         space.held ? (space.holdSentence ?? "This space is held.") : undefined
       }
