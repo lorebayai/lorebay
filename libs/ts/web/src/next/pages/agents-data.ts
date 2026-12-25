@@ -171,6 +171,8 @@ function statusDisplay(
   switch (item.status) {
     case "waiting_on_you":
       return { status: "Waiting on you", statusLabel: "Waiting on you" };
+    case "failed":
+      return { status: "Failed", statusLabel: "Failed" };
     case "quiet": {
       const age = item.last_write_at
         ? registryAge(item.last_write_at, nowMs)
@@ -186,6 +188,13 @@ function statusDisplay(
         statusLabel: item.waiting_on_name
           ? `Waiting on ${item.waiting_on_name}`
           : "Waiting on another person",
+      };
+    case "blocked":
+      return {
+        status: "Blocked by a task",
+        statusLabel: item.status_task
+          ? `Blocked by ${item.status_task.key}`
+          : "Blocked by a task",
       };
     case "working":
       return { status: "Working", statusLabel: "Working" };
@@ -346,8 +355,10 @@ export type RegistryQuery = {
 
 const registryStatusLabels: Record<AgentStatusCode, string> = {
   waiting_on_you: "Waiting on you",
+  failed: "Failed",
   quiet: "Quiet",
   waiting_on: "Waiting",
+  blocked: "Blocked",
   working: "Working",
   idle: "Idle",
 };
@@ -804,6 +815,11 @@ export function agentFilters(
           count: statusCounts?.waiting_on_you,
         },
         {
+          value: "failed",
+          label: "Failed",
+          count: statusCounts?.failed,
+        },
+        {
           value: "quiet",
           label: "Quiet",
           count: statusCounts?.quiet,
@@ -812,6 +828,11 @@ export function agentFilters(
           value: "waiting_on",
           label: "Waiting on someone",
           count: statusCounts?.waiting_on,
+        },
+        {
+          value: "blocked",
+          label: "Blocked by a task",
+          count: statusCounts?.blocked,
         },
         {
           value: "working",

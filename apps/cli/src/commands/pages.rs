@@ -1,3 +1,4 @@
+use chrono::TimeDelta;
 use reqwest::Method;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -135,6 +136,17 @@ pub(crate) fn page_outcome(listing: &Listing, body: &Value) -> Result<Outcome> {
         }
     }
     Ok(outcome)
+}
+
+/// An age in its largest whole unit, at least a minute.
+pub(crate) fn format_age(age: TimeDelta) -> String {
+    if age.num_days() > 0 {
+        format!("{} d", age.num_days())
+    } else if age.num_hours() > 0 {
+        format!("{} h", age.num_hours())
+    } else {
+        format!("{} min", age.num_minutes().max(1))
+    }
 }
 
 pub(crate) fn display_field(item: &Value, field: &str) -> String {
