@@ -2553,7 +2553,7 @@ async fn replay_space_less_hand_off(
     let new_agent =
         agent_counts_as_new(write.transaction(), &person.tenant_id, Some(&named)).await?;
     let allowance = write
-        .begin_agent_sign_in_link(&library_caller, new_agent)
+        .begin_agent_sign_in_link_repeat(&library_caller, new_agent)
         .await
         .map_err(NamedAgentError::from)?;
     write.finish_without_record();

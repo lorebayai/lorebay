@@ -2390,6 +2390,26 @@ impl<'a> Write<'a> {
         caller: &Caller,
         new_agent: bool,
     ) -> InterfaceResult<Allowance> {
+        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::First)
+            .await
+    }
+
+    /// Asks only the caller policy when replaying a confirmed space-less sign-in continuation.
+    pub async fn begin_agent_sign_in_link_repeat(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+    ) -> InterfaceResult<Allowance> {
+        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::Repeat)
+            .await
+    }
+
+    async fn ask_agent_sign_in_link(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+        pass: JoinPass,
+    ) -> InterfaceResult<Allowance> {
         self.begin(Some(caller))?;
         self.current_operation = Some(WriteOperation::JoinSpace);
         let call = CallContext {
@@ -2406,7 +2426,8 @@ impl<'a> Write<'a> {
             .caller_policy
             .allow(self.transaction, &call)
             .await?;
-        if !matches!(allowance, Allowance::Refused(_))
+        if pass == JoinPass::First
+            && !matches!(allowance, Allowance::Refused(_))
             && let Err(error) = self
                 .allow_write(caller, WriteOperation::JoinSpace, None, None)
                 .await?

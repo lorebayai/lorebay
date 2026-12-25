@@ -2200,6 +2200,63 @@ async fn create_space_second_sign_in_confirm_respects_caller_policy_refusal() ->
 }
 
 #[tokio::test]
+async fn create_space_second_sign_in_keyed_confirm_replay_skips_entitlements() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let first = connection(&auth, token(&alice)?, "Claude Code").await?;
+        join_agent_setup(&auth, token(&alice)?, (&first, "Helper")).await?;
+        let second = connection(&auth, token(&alice)?, "Claude Code (x)").await?;
+        let unnamed = verified(&auth, token(&second)?).await?.library_caller();
+        let input = NewSpace::new("Second".into(), None)?;
+        let lorebay_auth::CreateSpaceOutcome::Waiting(waiting) =
+            create_named_outcome(&auth, &unnamed, input, None).await?
+        else {
+            anyhow::bail!("expected waiting hand-off");
+        };
+        let token_str = waiting
+            .short_link
+            .as_deref()
+            .and_then(|link| link.rsplit('/').next())
+            .context("token")?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let key = Uuid::now_v7().to_string();
+        let body = json!({"request": token_str, "decision": "connect", "posts": false});
+        let ok = post_keyed_json(
+            &auth,
+            "/namespaces/org-a/sign-ins",
+            body.clone(),
+            (token(&browser)?, &key),
+            StatusCode::CREATED,
+        )
+        .await?;
+        assert_eq!(ok["join"]["outcome"], "done");
+        let entitlement_only = harness.with_entitlements(&auth, Arc::new(JoinLimit::Join))?;
+        let replayed = post_keyed_json(
+            &entitlement_only,
+            "/namespaces/org-a/sign-ins",
+            body.clone(),
+            (token(&browser)?, &key),
+            StatusCode::CREATED,
+        )
+        .await?;
+        assert_eq!(replayed["join"]["outcome"], "done");
+        let refused_auth = harness.with_policy(&auth, Arc::new(RefuseJoinWrite))?;
+        let refused = post_keyed_json(
+            &refused_auth,
+            "/namespaces/org-a/sign-ins",
+            body,
+            (token(&browser)?, &key),
+            StatusCode::PAYMENT_REQUIRED,
+        )
+        .await?;
+        assert_eq!(refused["code"], "test.join_limit");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn agent_writes_refuse_ended_connection() -> Result<()> {
     with_database(async |db| {
         let (_, auth, parts) = agent_org(db, &["alice"]).await?;
