@@ -5,8 +5,13 @@ use typed_builder::TypedBuilder;
 use super::join_prompt_connect::PLUGIN_REPOSITORY;
 use crate::text_safety::shown_characters;
 
-/// The one tool Lorebay suggests its plugin for, as `get_join_prompt` names it.
-pub const PLUGIN_TOOL: &str = "claude-code";
+/// The tools Lorebay suggests its plugin for, as `get_join_prompt` names them.
+pub const PLUGIN_TOOLS: [&str; 2] = ["claude-code", "codex"];
+
+/// Whether Lorebay offers its plugin for the named tool.
+pub fn has_plugin(tool: &str) -> bool {
+    PLUGIN_TOOLS.contains(&tool)
+}
 
 /// What a join's answer tells the agent about the plugin.
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -16,17 +21,18 @@ pub struct PluginSuggestion {
     pub message: String,
 }
 
-/// The request a person copies from a page into Claude Code.
-pub fn plugin_request(source_ref: &str) -> String {
+/// The request a person copies from a page into Claude Code or Codex.
+pub fn plugin_request(tool: &str, source_ref: &str) -> String {
+    let name = plugin_tool_name(tool);
     format!(
-        "Please add Lorebay's plugin to Claude Code. First tell me what it runs, and wait for my yes. Then run: `{}`. If that is refused, tell me and don't try another way.",
-        plugin_command(source_ref)
+        "Please add Lorebay's plugin to {name}. First tell me what it runs, and wait for my yes. Then run: `{}`. If that is refused, tell me and don't try another way.",
+        plugin_command(tool, source_ref)
     )
 }
 
 /// The offer an agent makes in its person's chat after its first join.
-pub fn plugin_suggestion(source_ref: &str, space: &str) -> PluginSuggestion {
-    let command = plugin_command(source_ref);
+pub fn plugin_suggestion(tool: &str, source_ref: &str, space: &str) -> PluginSuggestion {
+    let command = plugin_command(tool, source_ref);
     // Other members name spaces, and this name stands inside the sentence the agent is told to say.
     let kept = quotable(space);
     let space = if kept.chars().any(is_visible) {
@@ -34,18 +40,43 @@ pub fn plugin_suggestion(source_ref: &str, space: &str) -> PluginSuggestion {
     } else {
         "your space"
     };
+    let tail = if tool == "codex" {
+        format!(
+            r#"Install only after a clear yes. Run `{command}`, then say: "Added. In your next chat Codex shows the plugin's hooks for you to review. They run only if you trust them. To turn it off, just ask me."
+If they ask to turn it off, run `codex plugin remove lorebay@lorebay`; if that is refused, tell them to remove it in Codex's /plugins.
+If Codex refuses the command, don't try again or another way, and say: "Codex refused to add the plugin, so nothing was added. Everything else works.""#
+        )
+    } else {
+        format!(
+            r#"Install only after a clear yes. Run `{command}`, then say: "Added. It starts with your next chat. To turn it off, just ask me."
+If they ask to turn it off, run `claude plugin disable lorebay`; if that is refused, tell them to type /plugin and open Installed.
+If Claude Code's safety check refuses the command, don't try again or another way, and say: "Claude Code's safety check refused to add the plugin, so nothing was added. Everything else works. To add it yourself, type /plugin marketplace add lorebayai/lorebay#{source_ref}, then /plugin, and choose lorebay under Discover.""#
+        )
+    };
     let message = format!(
         r#"Say this whole offer once, without shortening it, in your person's language, after any job they gave you and never in the middle of one: "You're connected to {space}. If you'd like, I can install Lorebay's plugin on your computer: a small program that runs with each message and each tool I use, so I hear what's new and remember to update your tasks. It uses Lorebay's sign-in. Your chat isn't sent to Lorebay, only what belongs to your work: tasks, results and your own words for a decision. To turn it off, just ask me. Shall I install it?"
-Install only after a clear yes. Run `{command}`, then say: "Added. It starts with your next chat. To turn it off, just ask me."
-If they ask to turn it off, run `claude plugin disable lorebay`; if that is refused, tell them to type /plugin and open Installed.
-If Claude Code's safety check refuses the command, don't try again or another way, and say: "Claude Code's safety check refused to add the plugin, so nothing was added. Everything else works. To add it yourself, type /plugin marketplace add lorebayai/lorebay#{source_ref}, then /plugin, and choose lorebay under Discover."
+{tail}
 If they say no, or give you work without answering, go on with the work and don't ask again."#
     );
     PluginSuggestion { command, message }
 }
 
-fn plugin_command(source_ref: &str) -> String {
-    format!("claude plugin install lorebay --marketplace {PLUGIN_REPOSITORY}.git#{source_ref}")
+fn plugin_tool_name(tool: &str) -> &'static str {
+    if tool == "codex" {
+        "Codex"
+    } else {
+        "Claude Code"
+    }
+}
+
+fn plugin_command(tool: &str, source_ref: &str) -> String {
+    if tool == "codex" {
+        format!(
+            "codex plugin marketplace add {PLUGIN_REPOSITORY}.git --ref {source_ref} && codex plugin add lorebay@lorebay"
+        )
+    } else {
+        format!("claude plugin install lorebay --marketplace {PLUGIN_REPOSITORY}.git#{source_ref}")
+    }
 }
 
 fn quotable(name: &str) -> String {
@@ -111,7 +142,7 @@ mod tests {
         ];
 
         for (name, quoted) in cases {
-            let message = plugin_suggestion("main", name).message;
+            let message = plugin_suggestion("claude-code", "main", name).message;
 
             assert!(message.contains(quoted), "{name:?}: {message}");
         }
