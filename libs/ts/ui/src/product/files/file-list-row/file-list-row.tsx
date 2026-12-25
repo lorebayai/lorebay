@@ -30,7 +30,7 @@ export function FileStatus({
   return (
     <span
       className={css.mark}
-      data-mark={tone ?? children}
+      data-mark={tone}
       data-warning={warning || undefined}
     >
       <i aria-hidden="true" />
