@@ -18,11 +18,11 @@ use lorebay_core::{
     TaskTarget, TaskTextError, TaskTitle, TenantKind, TombstoneDeliverableRole,
     VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation,
     accept_task, add_checkpoint, add_person, add_space_member, cancel_task, change_space,
-    change_task, create_space, create_space_for_agent, create_task, decline_task, delete_task,
-    finish_task, list_namespace_tasks, list_task_groups, plan_task, read_agent_file_content,
-    read_agent_session_start_tasks, read_space, read_space_knowledge_part5, read_task,
-    read_task_by_id, read_task_outline, read_task_results, remove_person, resolve_space,
-    return_task, review_task, start_agent_file_store, verify_task,
+    change_task, claim_task, create_space, create_space_for_agent, create_task, decline_task,
+    delete_task, finish_task, list_namespace_tasks, list_task_groups, plan_task,
+    read_agent_file_content, read_agent_session_start_tasks, read_space,
+    read_space_knowledge_part5, read_task, read_task_by_id, read_task_outline, read_task_results,
+    remove_person, resolve_space, return_task, review_task, start_agent_file_store, verify_task,
 };
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -472,8 +472,8 @@ async fn report_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
     .await;
 }
 
-#[tokio::test]
-async fn list_tasks_matches_keyword_when_ascii_case_differs() {
+#[test]
+fn validate_task_filters_fails_when_name_holds_nul_byte() {
     for field in ["person", "agent"] {
         let mut input = filters(None);
         if field == "person" {
@@ -485,50 +485,49 @@ async fn list_tasks_matches_keyword_when_ascii_case_differs() {
         assert_eq!(error.field(), field);
         assert!(matches!(error, TaskFilterError::NulByte(f) if f == field));
     }
-
-    with_postgres(async |fixture| assert_keyword_search_matches(fixture).await).await;
 }
 
 #[tokio::test]
-async fn list_tasks_matches_keyword_when_ascii_case_differs_sqlite() {
-    helpers::with_sqlite(async |fixture, _| assert_keyword_search_matches(fixture).await).await;
+async fn list_tasks_matches_keyword_in_every_field_without_accents() {
+    with_postgres(async |fixture| assert_accented_fields_match(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_accented_fields_match(fixture).await).await;
 }
 
 #[expect(
     clippy::unwrap_used,
     reason = "valid test structured result draft fixture"
 )]
-fn keyword_search_result_input() -> TaskResultInput {
+fn accented_result_input() -> TaskResultInput {
     TaskResultInput::try_new(
         TaskResultDraft::builder()
-            .headline(Some("HEADLINEMATCH".to_owned()))
+            .headline(Some("\u{00C5}ngstr\u{00F6}m".to_owned()))
             .decisions(vec![
                 DecisionInput::builder()
-                    .choice("DECISIONMATCH")
-                    .reason(Some("DECISIONREASONMATCH".to_owned()))
-                    .alternatives_ruled_out(Some("ALTERNATIVESMATCH".to_owned()))
-                    .dead_ends(Some("DEADENDMATCH".to_owned()))
+                    .choice("Jos\u{00E9}")
+                    .reason(Some("Dvo\u{0159}\u{00E1}k".to_owned()))
+                    .alternatives_ruled_out(Some("\u{0160}koda".to_owned()))
+                    .dead_ends(Some("Troms\u{00F8}".to_owned()))
                     .build(),
             ])
             .verified(vec![
                 VerifiedItemInput::builder()
-                    .what("VERIFIEDMATCH")
-                    .evidence(Some("EVIDENCEMATCH".to_owned()))
+                    .what("\u{0130}stanbul")
+                    .evidence(Some("Krak\u{00F3}w".to_owned()))
                     .outcome(VerifiedAgentOutcome::Pass)
                     .build(),
             ])
             .open(vec![
                 OpenNoteInput::builder()
                     .kind(OpenNoteKind::WatchFor)
-                    .text("OPENMATCH")
-                    .if_happens(Some("IFHAPPENSMATCH".to_owned()))
+                    .text("Z\u{00FC}rich")
+                    .if_happens(Some("Gda\u{0144}sk".to_owned()))
                     .build(),
             ])
-            .next(Some("NEXTMATCH BUILD done".to_owned()))
+            .next(Some("Ma\u{00F1}ana".to_owned()))
             .confidence(Some(
                 ResultConfidence::builder()
                     .level(ConfidenceLevel::Medium)
-                    .reason("CONFIDENCEMATCH")
+                    .reason("\u{017B}ubr")
                     .build(),
             ))
             .build(),
@@ -536,60 +535,135 @@ fn keyword_search_result_input() -> TaskResultInput {
     .unwrap()
 }
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "integration scenario verifies keyword matching across structured result sections"
-)]
-async fn assert_keyword_search_matches(fixture: &helpers::Fixture) {
+async fn assert_accented_fields_match(fixture: &helpers::Fixture) {
     fixture.space().await;
-    let matched = fixture.task("Build A%_B\\ \u{00C4}").await;
-    fixture.task("Build AxxB/ \u{00E4}").await;
-    let result = fixture.task("Other title").await;
-    let result_draft = keyword_search_result_input();
+    let filled = fixture.task("\u{0141}\u{00F3}d\u{017A}").await;
+    let changes = TaskChanges::builder().result(accented_result_input());
+    change_keyword_task(fixture, &filled, changes.build()).await;
+    // "é" folds to "e", so it also finds the José in the first task.
+    fixture.task("\u{00C9}").await;
+    for keyword in [
+        "lodz", "angstrom", "manana", "zubr", "jose", "dvorak", "skoda", "tromso", "istanbul",
+        "krakow", "zurich", "gdansk",
+    ] {
+        assert_keyword_finds(fixture, keyword, &["T-1"]).await;
+    }
+    assert_keyword_finds(fixture, "\u{00E9}", &["T-1", "T-2"]).await;
+}
+
+#[tokio::test]
+async fn list_tasks_matches_keyword_characters_literally() {
+    with_postgres(async |fixture| assert_keyword_characters(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_keyword_characters(fixture).await).await;
+}
+
+async fn assert_keyword_characters(fixture: &helpers::Fixture) {
+    fixture.space().await;
+    fixture
+        .task("Plan \u{4E2D}\u{6587}\u{62A5}\u{544A} a%_b\\")
+        .await;
+    fixture
+        .task("Memo \u{65E5}\u{672C}\u{8A9E}\u{30E1}\u{30E2} axxb/")
+        .await;
+    fixture.task("Note \u{D55C}\u{AD6D}\u{C5B4}").await;
+    for (keyword, expected) in [
+        ("\u{6587}", "T-1"),
+        ("\u{6587}\u{62A5}", "T-1"),
+        ("\u{672C}", "T-2"),
+        ("\u{672C}\u{8A9E}", "T-2"),
+        ("\u{AD6D}", "T-3"),
+        ("\u{AD6D}\u{C5B4}", "T-3"),
+        ("a%_b\\", "T-1"),
+        ("%", "T-1"),
+        ("_", "T-1"),
+        ("\\", "T-1"),
+    ] {
+        assert_keyword_finds(fixture, keyword, &[expected]).await;
+    }
+    // A zero-width space folds to nothing and a lone acute accent to a space.
+    for keyword in ["\u{200B}", "\u{00B4}"] {
+        assert_keyword_finds(fixture, keyword, &[]).await;
+    }
+}
+
+#[tokio::test]
+async fn list_tasks_matches_keyword_in_changed_text_only() {
+    with_postgres(async |fixture| assert_changed_text_matches(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_changed_text_matches(fixture).await).await;
+}
+
+#[expect(clippy::unwrap_used, reason = "scenario setup must succeed")]
+async fn assert_changed_text_matches(fixture: &helpers::Fixture) {
+    fixture.space().await;
+    let task = fixture.task("\u{00D6}land").await;
+    let draft = |headline: &str| finish_done_input(headline).result;
+    let first = TaskChanges::builder().result(draft("\u{00C5}ngstr\u{00F6}m"));
+    change_keyword_task(fixture, &task, first.build()).await;
+    let title: TaskTitle = "\u{017B}ubr".to_owned().try_into().unwrap();
+    let second = TaskChanges::builder()
+        .title(Some(title))
+        .result(draft("Dvo\u{0159}\u{00E1}k"));
+    change_keyword_task(fixture, &task, second.build()).await;
+    for keyword in ["zubr", "dvorak"] {
+        assert_keyword_finds(fixture, keyword, &["T-1"]).await;
+    }
+    for keyword in ["oland", "angstrom"] {
+        assert_keyword_finds(fixture, keyword, &[]).await;
+    }
+    finish_and_reopen(fixture, &task, "Z\u{00FC}rich").await;
+    assert_keyword_finds(fixture, "zurich", &["T-1"]).await;
+}
+
+#[expect(clippy::unwrap_used, reason = "scenario setup must succeed")]
+async fn finish_and_reopen(fixture: &helpers::Fixture, task: &CreatedTask, headline: &str) {
+    let finish = finish_done_input(headline);
     fixture
         .state
-        .run_write(async |write| {
-            let changes = TaskChanges::builder().result(result_draft).build();
-            change_task(write, &fixture.agent, target(&result), changes).await
-        })
+        .run_write(async |write| finish_task(write, &fixture.agent, target(task), finish).await)
         .await
         .unwrap();
-    for (keyword, expected) in [
-        ("build", vec!["T-1", "T-2", "T-3"]),
-        ("a%_b\\", vec![matched.key.as_str()]),
-        ("%", vec![matched.key.as_str()]),
-        ("_", vec![matched.key.as_str()]),
-        ("\\", vec![matched.key.as_str()]),
-        ("\u{00C4}", vec![matched.key.as_str()]),
-        ("\u{00E4}", vec!["T-2"]),
-        ("headlinematch", vec![result.key.as_str()]),
-        ("decisionmatch", vec![result.key.as_str()]),
-        ("decisionreasonmatch", vec![result.key.as_str()]),
-        ("alternativesmatch", vec![result.key.as_str()]),
-        ("deadendmatch", vec![result.key.as_str()]),
-        ("verifiedmatch", vec![result.key.as_str()]),
-        ("evidencematch", vec![result.key.as_str()]),
-        ("openmatch", vec![result.key.as_str()]),
-        ("ifhappensmatch", vec![result.key.as_str()]),
-        ("nextmatch", vec![result.key.as_str()]),
-        ("confidencematch", vec![result.key.as_str()]),
-        ("nonexistentmatch", vec![]),
-    ] {
-        let listed = list_task_groups(
-            &fixture.state,
-            &fixture.person,
-            SPACE,
-            page(),
-            TaskGroupQuery {
-                filters: filters(Some(keyword)),
-                group: None,
-            },
-        )
+    let returned = ReturnTaskInput::builder()
+        .version(1)
+        .reason(TaskReason::try_from("Again".to_owned()).unwrap())
+        .build();
+    fixture
+        .state
+        .run_write(async |write| return_task(write, &fixture.person, target(task), returned).await)
         .await
         .unwrap();
-        let keys: BTreeSet<String> = listed.items.into_iter().map(|item| item.key).collect();
-        assert_eq!(keys, expected.into_iter().map(str::to_owned).collect());
-    }
+    fixture
+        .state
+        .run_write(async |write| claim_task(write, &fixture.agent, target(task)).await)
+        .await
+        .unwrap();
+}
+
+#[expect(clippy::unwrap_used, reason = "scenario setup must succeed")]
+async fn change_keyword_task(fixture: &helpers::Fixture, task: &CreatedTask, changes: TaskChanges) {
+    fixture
+        .state
+        .run_write(async |write| change_task(write, &fixture.agent, target(task), changes).await)
+        .await
+        .unwrap();
+}
+
+#[expect(clippy::unwrap_used, reason = "keyword readback must succeed")]
+async fn assert_keyword_finds(fixture: &helpers::Fixture, keyword: &str, expected: &[&str]) {
+    let listed = list_task_groups(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        page(),
+        TaskGroupQuery {
+            filters: filters(Some(keyword)),
+            group: None,
+        },
+    )
+    .await
+    .unwrap();
+    let keys: BTreeSet<String> = listed.items.into_iter().map(|item| item.key).collect();
+    let expected: BTreeSet<String> = expected.iter().map(|key| (*key).to_owned()).collect();
+    assert_eq!(keys, expected, "{keyword:?}");
 }
 
 #[tokio::test]

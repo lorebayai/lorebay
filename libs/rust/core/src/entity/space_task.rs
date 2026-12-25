@@ -44,6 +44,8 @@ pub struct Model {
     pub created_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text")]
     pub title: String,
+    #[sea_orm(column_type = "Text")]
+    pub text_folded: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub brief: Option<String>,
     #[sea_orm(column_type = "Text")]

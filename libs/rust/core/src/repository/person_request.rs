@@ -6,8 +6,8 @@ use lorebay_database::cursor_timestamp;
 use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LockBehavior, LockType, Order, Query,
-    SelectStatement, SimpleExpr, WindowStatement,
+    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior, LockType,
+    Order, Query, SelectStatement, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -18,7 +18,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::DepartureSpaces;
-use super::knowledge::keyword_condition;
+use super::knowledge::folded_condition;
 use super::member::{readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
@@ -844,15 +844,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     Expr::col((proposal::Entity, proposal::Column::KnowledgeId))
                         .equals((entry::Entity, entry::Column::Id)),
                 )
-                .cond_where(keyword_condition(
+                .cond_where(folded_condition(
                     self.connection.get_database_backend(),
                     keyword,
                     [
-                        (proposal::Entity, proposal::Column::NewPath).into(),
-                        (proposal::Entity, proposal::Column::NewDisplayName).into(),
-                        (proposal::Entity, proposal::Column::NewSummary).into(),
-                        (entry::Entity, entry::Column::Path).into(),
-                        (entry::Entity, entry::Column::DisplayName).into(),
+                        (proposal::Entity, proposal::Column::TextFolded).into_column_ref(),
+                        (entry::Entity, entry::Column::NameFolded).into_column_ref(),
                     ],
                 ));
             query = query.filter(Column::Id.in_subquery(matching.to_owned()));

@@ -531,14 +531,14 @@ pub(crate) fn folded_entry_name(path: &str, display_name: Option<&str>) -> Strin
     fold_letters(&format!("{path}\n{}", display_name.unwrap_or_default()))
 }
 
-/// Matches columns that store folded text; text of which folding leaves nothing matches nothing.
+/// Matches columns that store folded text; text that folds to nothing or only spaces matches nothing.
 pub(crate) fn folded_condition(
     backend: DbBackend,
     text: &str,
     columns: impl IntoIterator<Item = ColumnRef>,
 ) -> Condition {
     let folded = fold_letters(text);
-    if folded.is_empty() {
+    if folded.trim().is_empty() {
         return Condition::all().add(Expr::val(false));
     }
     let pattern = contains_pattern(&folded);
@@ -590,36 +590,6 @@ fn folder_match(backend: DbBackend, folder: &str) -> Condition {
             Expr::col((Entity, Column::PathKey))
                 .not_like(LikeExpr::new(format!("{escaped}/%/%")).escape('\\')),
         )
-}
-
-pub(crate) fn keyword_condition(
-    backend: DbBackend,
-    keyword: &str,
-    columns: impl IntoIterator<Item = ColumnRef>,
-) -> Condition {
-    let keyword = if backend == DbBackend::Postgres {
-        keyword.to_ascii_lowercase()
-    } else {
-        keyword.to_owned()
-    };
-    let pattern = contains_pattern(&keyword);
-    columns
-        .into_iter()
-        .fold(Condition::any(), |condition, column| {
-            let expression = Expr::col(column);
-            let expression = if backend == DbBackend::Postgres {
-                Func::cust(Alias::new("translate"))
-                    .args([
-                        expression,
-                        Expr::value("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
-                        Expr::value("abcdefghijklmnopqrstuvwxyz"),
-                    ])
-                    .into()
-            } else {
-                expression
-            };
-            condition.add(collated(backend, expression).like(pattern.clone()))
-        })
 }
 
 #[derive(DeriveIden)]

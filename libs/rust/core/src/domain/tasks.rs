@@ -77,7 +77,8 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
-    OperationHandle, TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation, messages,
+    OperationHandle, TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation, fold_letters,
+    messages,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -1568,6 +1569,7 @@ impl<'a> TaskCreation<'a> {
         };
         let held = (!planned).then(|| caller.holding_session()).flatten();
         let task_id = random_task_id().map_err(anyhow::Error::from)?;
+        let title = String::from(title);
         Ok(task::ActiveModel {
             id: Set(primary_key()),
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
@@ -1598,7 +1600,8 @@ impl<'a> TaskCreation<'a> {
             latest_checkpoint_at: Set(None),
             checkpoint_count: Set(0),
             created_at: Set(stored_time(now)?),
-            title: Set(title.into()),
+            text_folded: Set(fold_letters(&title)),
+            title: Set(title),
             brief: Set(None),
             state: Set(if planned { "planned" } else { "working" }.to_owned()),
             result_headline: Set(None),

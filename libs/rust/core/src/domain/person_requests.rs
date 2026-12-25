@@ -1149,6 +1149,7 @@ async fn proposed_model(
         revised_at: None,
         new_path: changes.path,
         new_summary: changes.summary,
+        text_folded: String::new(),
         new_content: changes.content,
         new_rule: changes.rule,
         requested_by: require_stored_id(&caller.person_id)?,
