@@ -1,5 +1,6 @@
 import "server-only";
 
+import { host } from "@host";
 import { getLocale } from "next-intl/server";
 
 import { formats } from "@lorebay/ui/format";
@@ -11,6 +12,7 @@ import {
   type RequestKnowledgeProposal,
 } from "../api/requests";
 import { readKnowledgeBatch } from "../next/pages/knowledge-batch";
+import { inboxAddress } from "../next/pages/notice-namespace";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
 import { initials } from "../views/people/members/model";
@@ -20,6 +22,7 @@ import type {
   RuleStepUpHears,
   RuleStepUpModel,
 } from "../views/spaces/requests/step-up/rule-step-up-model";
+import { webAddress } from "./address";
 import { call } from "./caller";
 import { readReleasedSurfaces } from "./discovery";
 import { readFrameTimeZone } from "./frame";
@@ -266,11 +269,16 @@ export async function readRuleStepUp(
     };
   });
 
+  const targetUrl = webAddress(
+    host.bases,
+    routePath("knowledge", {
+      namespace: resolved.namespaceSlug,
+      space: space.slug,
+    }),
+  );
+  if (request.key) targetUrl.searchParams.set("request", request.key);
   const targetHref = isReleased("space_pages", released)
-    ? routePath("knowledge", {
-        namespace: resolved.namespaceSlug,
-        space: space.slug,
-      }) + (request.key ? `?request=${encodeURIComponent(request.key)}` : "")
+    ? targetUrl.href
     : undefined;
 
   const asker = askerOf(request);
@@ -296,7 +304,9 @@ export async function readRuleStepUp(
       objectKey: request.key ?? undefined,
       space: space.name,
     },
-    inboxHref: isReleased("inbox", released) ? routePath("inbox") : undefined,
+    inboxHref: isReleased("inbox", released)
+      ? inboxAddress(resolved.namespaceSlug).href
+      : undefined,
     changes,
     released: [...released],
   };

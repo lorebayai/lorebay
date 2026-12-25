@@ -82,7 +82,7 @@ Stories in Storybook
 - Read only
 - Read only on a phone
 
-## Rule step-up
+## Rule step-up: one change
 
 When `step_up` and `short_links` are released and a request read carries
 `step_up`, `/r/<token>` renders each Rule change in its own card in the
@@ -90,16 +90,12 @@ focused page frame, with its claim separated from the evidence, who hears
 about the decision when someone else does, and quiet Decline or Dismiss
 beside Continue to approval.
 
-### One change
-
-One pending Rule change ready to review.
-
 Stories in Storybook
 
 - One Change
 - One Change Phone
 
-### Password step
+## Rule step-up: password step
 
 Confirmation opened after the server asked for a password, with the inline
 password field, Approve Rule, and Back.
@@ -109,7 +105,7 @@ Stories in Storybook
 - Password Step
 - Password Step Phone
 
-### Wrong password
+## Rule step-up: wrong password
 
 The server refused the password: its sentence and "Nothing was sent. This
 request is still open." sit above the cleared password field and actions.
@@ -119,7 +115,7 @@ Stories in Storybook
 - Wrong Password
 - Wrong Password Phone
 
-### Locked
+## Rule step-up: locked
 
 Too many wrong passwords: one sentence states when the person can try again
 in local time above the password field and actions.
@@ -129,7 +125,7 @@ Stories in Storybook
 - Locked
 - Locked Phone
 
-### Two changes
+## Rule step-up: two changes
 
 Two pending Rule changes in one request, each decided independently on its
 own card.
@@ -139,7 +135,7 @@ Stories in Storybook
 - Two Changes
 - Two Changes Phone
 
-### One decided of two
+## Rule step-up: one decided of two
 
 One Rule change shows its receipt with no channel words while the second
 change stays open and decidable.
@@ -148,17 +144,18 @@ Stories in Storybook
 
 - One Decided Of Two
 
-### Receipt
+## Rule step-up: receipt
 
 A resolved Rule change showing its receipt ("by Sam on the step-up page ·
-10:42" when resolved with a channel; no "by" line when unnamed or stale).
+10:42" when resolved with a channel; no "by" line when unnamed, stale, or
+withdrawn).
 
 Stories in Storybook
 
 - Receipt
 - Receipt Phone
 
-### Revised
+## Rule step-up: revised
 
 A change revised since the page opened shows the server's sentence above
 its closed confirmation and updated evidence.
@@ -167,7 +164,7 @@ Stories in Storybook
 
 - Revised
 
-### Out of date
+## Rule step-up: out of date
 
 A change written for an earlier entry version warns that it cannot be
 approved while keeping Decline available.
@@ -176,7 +173,7 @@ Stories in Storybook
 
 - Out Of Date
 
-### Read only
+## Rule step-up: read only
 
 A pending Rule change the reader may not decide shows its evidence and
 "This request is read-only."

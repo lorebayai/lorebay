@@ -9,7 +9,7 @@ import {
 
 export async function readKnowledgeBatch(
   namespace: string,
-  space: SpaceStanding & { id: string; slug: string },
+  space: SpaceStanding & { id: string },
   request: {
     id: string;
     decisions: readonly {

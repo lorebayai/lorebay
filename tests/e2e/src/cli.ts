@@ -198,6 +198,7 @@ export function cliFor(setup: CliSetup): Cli {
           if (done) return;
           done = true;
           clearInterval(timer);
+          clearTimeout(deadline);
           killChild();
           void cleanup().finally(() => {
             reject(error);
