@@ -3,9 +3,8 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { WebMessageKey } from "../../messages";
 
 /**
- * The value or refusal returned to the browser by a Server Action. When
- * `messageKey` is set, `detail` carries its English text; a Host passes its own
- * message keys as `K`.
+ * Server Action value or refusal; `detail` holds English when `messageKey` is set.
+ * A Host passes its own message keys as `K`.
  */
 export type ActionResult<T = undefined, K extends string = WebMessageKey> =
   | { ok: true; value: T }
@@ -42,9 +41,10 @@ export function refusalText(
     message?: string;
   },
 ) {
-  return refusal.messageKey
-    ? t(refusal.messageKey, { brand: t("brand") })
-    : (refusal.detail ?? refusal.message);
+  return (
+    (refusal.messageKey && t(refusal.messageKey, { brand: t("brand") })) ||
+    (refusal.detail ?? refusal.message)
+  );
 }
 
 /** Whether a status says the server didn't answer: a proxy numbers its own from 502 up. */

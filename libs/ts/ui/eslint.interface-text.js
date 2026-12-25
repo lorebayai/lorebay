@@ -55,8 +55,8 @@ function literal(node) {
 // A literal with no letter is layout (`{" "}`, which Prettier writes, `·`, `—`), not words.
 const wordsOnly = {
   meta: rule.meta,
-  create: (context) =>
-    rule.create(
+  create: (context) => {
+    const visitor = rule.create(
       Object.create(context, {
         report: {
           value: (found) => {
@@ -64,7 +64,13 @@ const wordsOnly = {
           },
         },
       }),
-    ),
+    );
+    return {
+      ...visitor,
+      "JSXFragment > JSXExpressionContainer":
+        visitor["JSXElement > JSXExpressionContainer"],
+    };
+  },
 };
 
 const nameOf =
@@ -99,9 +105,8 @@ const formattingSelectors = [
 }));
 
 /**
- * Refuses literal interface text and ad hoc formatting in `src/`. Put it last: a later
- * `no-restricted-syntax` would replace its entries. Give a folder's own entries as
- * `syntax`, once; they hold for every file.
+ * Refuses literal text and ad hoc formatting in `src/`. Put it last; pass
+ * folder-wide `no-restricted-syntax` entries as `syntax`.
  */
 export function interfaceText({
   unconverted = [],
@@ -123,7 +128,12 @@ export function interfaceText({
       rules: {
         "formatjs/no-literal-string-in-jsx": [
           "error",
-          { props: { include: textProps } },
+          {
+            props: {
+              include: textProps,
+              exclude: [["*", "aria-{details,errormessage}"]],
+            },
+          },
         ],
       },
     },

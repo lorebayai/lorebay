@@ -4,8 +4,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 import { restrictedImports, typescriptConfig } from "../../../eslint.base.js";
 
-// Screens not yet read from catalogs. Delete only an entry's line: the bare lines keep
-// parallel deletions from conflicting. The last one out takes the array along.
+// TODO(#1424): each screen conversion deletes its lines; remove this list when empty.
 const unconverted = [
   "src/views/spaces/comments/**",
   //
