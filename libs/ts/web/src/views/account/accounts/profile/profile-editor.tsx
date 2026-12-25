@@ -97,11 +97,7 @@ export function ProfileEditor({
   );
   const [draft, setDraft] = useState(
     initialValue ??
-      (field === "email"
-        ? ""
-        : field === "zone"
-          ? value || deviceZone
-          : value),
+      (field === "email" ? "" : field === "zone" ? value || deviceZone : value),
   );
   const [error, setError] = useState<string>();
   const [edited, setEdited] = useState(false);
@@ -217,12 +213,16 @@ export function ProfileEditor({
               ref={(node) => {
                 control.current = node;
               }}
-              className={`${styles.control} ${styles.zoneTrigger}`}
+              className={[styles.control, styles.zoneTrigger]
+                .filter(Boolean)
+                .join(" ")}
               aria-labelledby={id}
               aria-describedby={message ? `${id}-error` : undefined}
               aria-invalid={!!message || undefined}
             >
-              <ComboboxValue className={styles.zoneValue} />
+              <span className={styles.zoneValue}>
+                <ComboboxValue />
+              </span>
             </ComboboxTrigger>
             <ComboboxContent aria-label={label}>
               <ComboboxInput

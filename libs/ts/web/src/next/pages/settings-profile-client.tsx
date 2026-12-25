@@ -41,10 +41,7 @@ function dismissedZoneKey(viewerId: string): string {
 function subscribeDismissedZone(listener: () => void) {
   dismissedZoneListeners.add(listener);
   const onStorage = (event: StorageEvent) => {
-    if (
-      event.key === null ||
-      event.key.startsWith(dismissedZonePrefix)
-    ) {
+    if (event.key === null || event.key.startsWith(dismissedZonePrefix)) {
       listener();
     }
   };

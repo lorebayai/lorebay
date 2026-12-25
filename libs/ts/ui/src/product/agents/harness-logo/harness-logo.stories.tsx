@@ -258,11 +258,8 @@ export const SameName: Story = {
             <div className={styles.case}>
               <span className={styles.caseName}>Different name</span>
               <div className={styles.example}>
-                <AgentLabel name={scoutAgent.name} tint={scoutAgent.tint}>
-                  <HarnessLogo
-                    harness={scoutAgent.harness}
-                    namedBy={scoutAgent.name}
-                  />
+                <AgentLabel name={scout.name} tint={scout.tint}>
+                  <HarnessLogo harness={scout.harness} namedBy={scout.name} />
                 </AgentLabel>
               </div>
             </div>

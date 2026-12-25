@@ -129,8 +129,7 @@ export function HarnessLogo({
   }
 
   const sameName = harnessMatchesName(name, namedBy);
-  const label =
-    sameName && provenance ? provenanceLabels[provenance] : name;
+  const label = sameName && provenance ? provenanceLabels[provenance] : name;
 
   return (
     <HarnessTooltip

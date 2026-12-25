@@ -18,11 +18,7 @@ export function AskerLine({
       {name && harness && (
         <span className={css.fixed}>
           {" "}
-          <HarnessLogo
-            harness={harness}
-            namedBy={name}
-            presentation="nested"
-          />
+          <HarnessLogo harness={harness} namedBy={name} presentation="nested" />
         </span>
       )}
       {name && after && <span className={css.fixed}> · </span>}

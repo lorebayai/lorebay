@@ -50,7 +50,11 @@ import {
   useSpaceStorySession,
 } from "../sample/story-session";
 import { refuseClipboard } from "../sample/story-clipboard";
-import { FrameWebBase, useNamespaceMenuButton, type AppFrameProps } from "./app-frame";
+import {
+  FrameWebBase,
+  useNamespaceMenuButton,
+  type AppFrameProps,
+} from "./app-frame";
 import { basedRouteHref } from "./route-navigation";
 import { PageListState } from "./state-view";
 
@@ -973,7 +977,7 @@ function HostDialogFrameStory({ phone = false }: { phone?: boolean }) {
   const [saved, setSaved] = useState("");
   return (
     <FrameStory
-      {...InboxSelected.args}
+      {...inbox}
       phone={phone}
       namespace={namespaceWithSettings}
       namespaceMenuEnd={

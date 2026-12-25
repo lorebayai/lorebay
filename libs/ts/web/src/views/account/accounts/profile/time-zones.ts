@@ -46,10 +46,7 @@ function offsetText(
 }
 
 /** Formats an IANA time zone ID for display, leading with the city name. */
-export function timeZoneOption(
-  zone: string,
-  now = new Date(),
-): TimeZoneOption {
+export function timeZoneOption(zone: string, now = new Date()): TimeZoneOption {
   const segments = zone.split("/");
   const city = (segments.at(-1) ?? zone).replaceAll("_", " ");
   const region = segments.slice(0, -1).join(" – ").replaceAll("_", " ");

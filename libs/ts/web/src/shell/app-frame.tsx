@@ -1371,260 +1371,270 @@ export function AppFrame({
         className={taskRecordReader ? css.taskReader : undefined}
         onClick={followShellLink}
       >
-      <AppShell
-        className={[css.appShell, taskRecordReader && css.taskShell]
-          .filter(Boolean)
-          .join(" ")}
-        areas={[...navigation, ...routeItems("rail"), ...hostItems]}
-        scrollPhoneWorkspace={
-          taskRecordReader || scrollPhoneWorkspace || hasMountedPhoneFooter
-        }
-        scrollDesktopNavigation={
-          scrollDesktopNavigation ||
-          hostItems.length > 0 ||
-          routeItems("rail").length > 0
-        }
-        hideDesktopHeader={hideDesktopHeader}
-        phoneWorkspaceFooter={resolvedPhoneFooter}
-        phonePage={phonePage}
-        phoneTabs={phoneTabs}
-        areasLabel="Areas"
-        phoneTabsLabel="Phone navigation"
-        namespaceMenu={namespaceIdentity(false)}
-        account={accountMenu()}
-        sidebar={
-          settingsNavigation?.sidebar ??
-          (area === "spaces" &&
-          (canSwitchSpaces || (restrictedTo == null && hasSpacePages)) ? (
-            <Sidebar
-              layout="shell"
-              aria-label={
-                selectedScope ? `${selectedScope.label} sections` : "Spaces"
-              }
-              header={
-                <div className={css.spaceHeader}>
-                  {scopeSwitcher(selectedScope ?? allSpacesScope, false)}
-                  {spaceMenu && <SpaceMenu {...spaceMenu.menu} phone={false} />}
-                </div>
-              }
-            >
-              {sectionLinks.map(({ id, label, icon, href, current }) => (
-                <SidebarItem key={id} icon={icon} href={href} current={current}>
-                  {label}
-                </SidebarItem>
-              ))}
-            </Sidebar>
-          ) : undefined)
-        }
-        breadcrumb={
-          (inSpace || area === "settings") && breadcrumb ? (
-            <Breadcrumb
-              label="You are here"
-              appearance={area === "settings" ? "settings" : undefined}
-              {...breadcrumb}
-            />
-          ) : (
-            (title ?? breadcrumb?.current)
-          )
-        }
-        back={
-          back && (
-            <Button
-              variant="ghost"
-              leadingIcon={ArrowLeft}
-              render={<a href={back.href} />}
-            >
-              {back.label}
-            </Button>
-          )
-        }
-        phoneIdentity={({ compact }) =>
-          compact &&
-          (inSpace && selectedScope && (restrictedTo == null || canSwitchSpaces)
-            ? scopeSwitcher(selectedScope, true)
-            : namespaceIdentity(true))
-        }
-        phoneSections={
-          inSpace &&
-          sectionLinks.length > 0 && (
-            <AppShellSections
-              label={`${space.name} sections`}
-              sections={sectionLinks}
-            />
-          )
-        }
-        search={({ compact }) =>
-          compact && (
-            <>
-              {canSearch && (
-                <IconButton
-                  ref={phoneSearchTrigger}
-                  icon={Search}
-                  label="Search"
-                  aria-haspopup="dialog"
-                  aria-keyshortcuts={searchKeyHint || undefined}
-                  onClick={(event) => {
-                    showSearch(event.currentTarget);
-                  }}
-                />
-              )}
-              {compactAccount && accountMenu(true)}
-            </>
-          )
-        }
-      >
-        {({ compact }) => {
-          const page =
-            typeof children === "function"
-              ? children({ compact, openHelp: showHelp })
-              : children;
-          return (
-            <>
-              {canSearch && (
-                <CommandPalette
-                  open={searchOpen}
-                  initialQuery={initialSearch}
-                  shortcuts={false}
-                  onOpenChange={changeSearchOpen}
-                  mode={namedSearch ? "named" : "key"}
-                  presentation={compact ? "phone" : "desktop"}
-                  placeholder={
-                    namedSearch ? searchWords.byName : searchWords.byKey
-                  }
-                  keyHint={searchWords.keyHint}
-                  emptyMessage={
-                    searchFailed
-                      ? searchWords.failed
-                      : searchWords.noMatches(namespace.name)
-                  }
-                  onQueryChange={onSearchQuery}
-                  found={searchFound}
-                  pending={searchPending}
-                  recent={searchRecent}
-                  onRetry={searchFailed ? onSearchRetry : undefined}
-                  sectionSearch={
-                    fallbackSearch && {
-                      label: fallbackSearch.label,
-                      onSelect: () => {
-                        // Move focus after the palette has restored its origin.
-                        requestAnimationFrame(() => {
-                          fallbackSearch.onSelect();
-                        });
-                      },
+        <AppShell
+          className={[css.appShell, taskRecordReader && css.taskShell]
+            .filter(Boolean)
+            .join(" ")}
+          areas={[...navigation, ...routeItems("rail"), ...hostItems]}
+          scrollPhoneWorkspace={
+            taskRecordReader || scrollPhoneWorkspace || hasMountedPhoneFooter
+          }
+          scrollDesktopNavigation={
+            scrollDesktopNavigation ||
+            hostItems.length > 0 ||
+            routeItems("rail").length > 0
+          }
+          hideDesktopHeader={hideDesktopHeader}
+          phoneWorkspaceFooter={resolvedPhoneFooter}
+          phonePage={phonePage}
+          phoneTabs={phoneTabs}
+          areasLabel="Areas"
+          phoneTabsLabel="Phone navigation"
+          namespaceMenu={namespaceIdentity(false)}
+          account={accountMenu()}
+          sidebar={
+            settingsNavigation?.sidebar ??
+            (area === "spaces" &&
+            (canSwitchSpaces || (restrictedTo == null && hasSpacePages)) ? (
+              <Sidebar
+                layout="shell"
+                aria-label={
+                  selectedScope ? `${selectedScope.label} sections` : "Spaces"
+                }
+                header={
+                  <div className={css.spaceHeader}>
+                    {scopeSwitcher(selectedScope ?? allSpacesScope, false)}
+                    {spaceMenu && (
+                      <SpaceMenu {...spaceMenu.menu} phone={false} />
+                    )}
+                  </div>
+                }
+              >
+                {sectionLinks.map(({ id, label, icon, href, current }) => (
+                  <SidebarItem
+                    key={id}
+                    icon={icon}
+                    href={href}
+                    current={current}
+                  >
+                    {label}
+                  </SidebarItem>
+                ))}
+              </Sidebar>
+            ) : undefined)
+          }
+          breadcrumb={
+            (inSpace || area === "settings") && breadcrumb ? (
+              <Breadcrumb
+                label="You are here"
+                appearance={area === "settings" ? "settings" : undefined}
+                {...breadcrumb}
+              />
+            ) : (
+              (title ?? breadcrumb?.current)
+            )
+          }
+          back={
+            back && (
+              <Button
+                variant="ghost"
+                leadingIcon={ArrowLeft}
+                render={<a href={back.href} />}
+              >
+                {back.label}
+              </Button>
+            )
+          }
+          phoneIdentity={({ compact }) =>
+            compact &&
+            (inSpace &&
+            selectedScope &&
+            (restrictedTo == null || canSwitchSpaces)
+              ? scopeSwitcher(selectedScope, true)
+              : namespaceIdentity(true))
+          }
+          phoneSections={
+            inSpace &&
+            sectionLinks.length > 0 && (
+              <AppShellSections
+                label={`${space.name} sections`}
+                sections={sectionLinks}
+              />
+            )
+          }
+          search={({ compact }) =>
+            compact && (
+              <>
+                {canSearch && (
+                  <IconButton
+                    ref={phoneSearchTrigger}
+                    icon={Search}
+                    label="Search"
+                    aria-haspopup="dialog"
+                    aria-keyshortcuts={searchKeyHint || undefined}
+                    onClick={(event) => {
+                      showSearch(event.currentTarget);
+                    }}
+                  />
+                )}
+                {compactAccount && accountMenu(true)}
+              </>
+            )
+          }
+        >
+          {({ compact }) => {
+            const page =
+              typeof children === "function"
+                ? children({ compact, openHelp: showHelp })
+                : children;
+            return (
+              <>
+                {canSearch && (
+                  <CommandPalette
+                    open={searchOpen}
+                    initialQuery={initialSearch}
+                    shortcuts={false}
+                    onOpenChange={changeSearchOpen}
+                    mode={namedSearch ? "named" : "key"}
+                    presentation={compact ? "phone" : "desktop"}
+                    placeholder={
+                      namedSearch ? searchWords.byName : searchWords.byKey
                     }
-                  }
-                  groups={searchGroups}
-                  onSelect={onSearchSelect}
-                />
-              )}
-              {spacePageLayout && inSpace ? (
-                <div
-                  className={css.spacePage}
-                  data-compact={compact || undefined}
-                >
+                    keyHint={searchWords.keyHint}
+                    emptyMessage={
+                      searchFailed
+                        ? searchWords.failed
+                        : searchWords.noMatches(namespace.name)
+                    }
+                    onQueryChange={onSearchQuery}
+                    found={searchFound}
+                    pending={searchPending}
+                    recent={searchRecent}
+                    onRetry={searchFailed ? onSearchRetry : undefined}
+                    sectionSearch={
+                      fallbackSearch && {
+                        label: fallbackSearch.label,
+                        onSelect: () => {
+                          // Move focus after the palette has restored its origin.
+                          requestAnimationFrame(() => {
+                            fallbackSearch.onSelect();
+                          });
+                        },
+                      }
+                    }
+                    groups={searchGroups}
+                    onSelect={onSearchSelect}
+                  />
+                )}
+                {spacePageLayout && inSpace ? (
+                  <div
+                    className={css.spacePage}
+                    data-compact={compact || undefined}
+                  >
+                    <FramePhoneFooter.Provider value={phoneFooterSlot}>
+                      {page}
+                    </FramePhoneFooter.Provider>
+                  </div>
+                ) : (
                   <FramePhoneFooter.Provider value={phoneFooterSlot}>
                     {page}
                   </FramePhoneFooter.Provider>
-                </div>
-              ) : (
-                <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                  {page}
-                </FramePhoneFooter.Provider>
-              )}
-              {arranging && onSpaceOrderChange && (
-                <ArrangeSpaces
-                  spaces={spaces.map(({ id, name, pinned = false }) => ({
-                    id,
-                    name,
-                    pinned,
-                  }))}
-                  phone={compact}
-                  onSave={(order) => {
-                    setArranging(false);
-                    onSpaceOrderChange(order);
-                    setOrderMessage("Order saved for every device");
-                  }}
-                  onCancel={() => {
-                    setArranging(false);
-                    setOrderMessage("Changes canceled");
-                  }}
-                />
-              )}
-              {compact && showMe && !settingsNavigation && (
-                <MeSheet
-                  open={meOpen}
-                  fetchSummaries={Boolean(frameController)}
-                  onOpenChange={(open) => {
-                    if (!open) closeMe(false);
-                  }}
-                  finalFocus={() => {
-                    if (skipMeFocus.current) {
-                      skipMeFocus.current = false;
-                      return null;
+                )}
+                {arranging && onSpaceOrderChange && (
+                  <ArrangeSpaces
+                    spaces={spaces.map(({ id, name, pinned = false }) => ({
+                      id,
+                      name,
+                      pinned,
+                    }))}
+                    phone={compact}
+                    onSave={(order) => {
+                      setArranging(false);
+                      onSpaceOrderChange(order);
+                      setOrderMessage("Order saved for every device");
+                    }}
+                    onCancel={() => {
+                      setArranging(false);
+                      setOrderMessage("Changes canceled");
+                    }}
+                  />
+                )}
+                {compact && showMe && !settingsNavigation && (
+                  <MeSheet
+                    open={meOpen}
+                    fetchSummaries={Boolean(frameController)}
+                    onOpenChange={(open) => {
+                      if (!open) closeMe(false);
+                    }}
+                    finalFocus={() => {
+                      if (skipMeFocus.current) {
+                        skipMeFocus.current = false;
+                        return null;
+                      }
+                      if (meOrigin.current?.isConnected)
+                        return meOrigin.current;
+                      return (
+                        frameRoot.current?.querySelector<HTMLElement>(
+                          'nav[aria-label="Phone navigation"] [data-area="me"]',
+                        ) ?? null
+                      );
+                    }}
+                    base={webBase}
+                    viewer={viewer}
+                    released={released}
+                    restrictedTo={restrictedTo}
+                    personalLinks={meLinks}
+                    personalSettingsNavItems={personalSettingsNavItems}
+                    current={area === "agents" ? "agents" : undefined}
+                    summaries={
+                      phoneNotificationsSummary
+                        ? { notifications: phoneNotificationsSummary }
+                        : undefined
                     }
-                    if (meOrigin.current?.isConnected) return meOrigin.current;
-                    return (
-                      frameRoot.current?.querySelector<HTMLElement>(
-                        'nav[aria-label="Phone navigation"] [data-area="me"]',
-                      ) ?? null
-                    );
-                  }}
-                  base={webBase}
-                  viewer={viewer}
-                  released={released}
-                  restrictedTo={restrictedTo}
-                  personalLinks={meLinks}
-                  personalSettingsNavItems={personalSettingsNavItems}
-                  current={area === "agents" ? "agents" : undefined}
-                  summaries={
-                    phoneNotificationsSummary
-                      ? { notifications: phoneNotificationsSummary }
-                      : undefined
-                  }
-                  helpEmail={helpEmail}
-                  onNavigate={followMeLink}
-                  onHelp={() => {
-                    closeMe(true);
-                    showHelp();
-                  }}
-                  onSignOut={() => {
-                    skipMeFocus.current = true;
-                    clearMeHistoryFlag();
-                    setMeOpen(false);
-                    onSignOut();
-                  }}
-                />
-              )}
-            </>
-          );
-        }}
-      </AppShell>
-      {scopeMenu && canSwitchSpaces && (
-        <nav aria-label="Space switcher">
-          {scopeSwitcher(
-            selectedScope ?? allSpacesScope,
-            Boolean(
-              scopeMenu.anchor.closest('nav[aria-label="Phone navigation"]'),
-            ),
-            scopeMenu,
-          )}
-        </nav>
-      )}
-      <VisuallyHidden role="status">{orderMessage}</VisuallyHidden>
-      <FrameShortcuts
-        open={helpOpen}
-        shortcuts={availableShortcuts}
-        singleKeys={singleKeyShortcuts}
-        helpEmail={helpEmail}
-        refused={singleKeyShortcutsRefused}
-        onOpenChange={closeHelp}
-        onSingleKeys={
-          isReleased("single_key_shortcuts", released)
-            ? onSingleKeyShortcutsChange
-            : undefined
-        }
-      />
-      {frameDialogs}
+                    helpEmail={helpEmail}
+                    onNavigate={followMeLink}
+                    onHelp={() => {
+                      closeMe(true);
+                      showHelp();
+                    }}
+                    onSignOut={() => {
+                      skipMeFocus.current = true;
+                      clearMeHistoryFlag();
+                      setMeOpen(false);
+                      onSignOut();
+                    }}
+                  />
+                )}
+              </>
+            );
+          }}
+        </AppShell>
+        {scopeMenu && canSwitchSpaces && (
+          <nav aria-label="Space switcher">
+            {scopeSwitcher(
+              selectedScope ?? allSpacesScope,
+              Boolean(
+                scopeMenu.anchor.closest('nav[aria-label="Phone navigation"]'),
+              ),
+              scopeMenu,
+            )}
+          </nav>
+        )}
+        <VisuallyHidden role="status">{orderMessage}</VisuallyHidden>
+        <FrameShortcuts
+          open={helpOpen}
+          shortcuts={availableShortcuts}
+          singleKeys={singleKeyShortcuts}
+          helpEmail={helpEmail}
+          refused={singleKeyShortcutsRefused}
+          onOpenChange={closeHelp}
+          onSingleKeys={
+            isReleased("single_key_shortcuts", released)
+              ? onSingleKeyShortcutsChange
+              : undefined
+          }
+        />
+        {frameDialogs}
       </div>
     </FrameNamespaceMenuButton.Provider>
   );
