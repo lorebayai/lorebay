@@ -94,6 +94,10 @@ The tools take IDs, not slugs: pass a space's `id` from `list_spaces` as
 nothing in the call names one, or when you call `ask_approval` with
 `operation`.
 
+In your own notes, keep the IDs of the spaces, tasks and records you work
+with, not their slugs or keys: a rename changes those. Show people names and
+keys.
+
 ### 2. Create the task
 
 Work is a job with a result someone may want later, not a quick question.
