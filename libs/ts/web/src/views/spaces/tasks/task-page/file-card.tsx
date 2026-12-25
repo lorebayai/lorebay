@@ -4,6 +4,7 @@ import { FilePreview } from "@lorebay/ui/file-preview";
 import { fileDownload } from "./file-download";
 import {
   fileKindName,
+  fileMarkTone,
   fileWarning,
   versionText,
   type FileRecord,
@@ -70,7 +71,9 @@ export function FileCard({
       summary={file.summary}
       notice={
         <>
-          {file.mark && <FileStatus>{file.mark}</FileStatus>}
+          {file.mark && (
+            <FileStatus tone={fileMarkTone(file.mark)}>{file.mark}</FileStatus>
+          )}
           <FileWarning file={file} />
         </>
       }

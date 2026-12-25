@@ -71,29 +71,29 @@ export const LoadingPhone: Story = {
 
 export const Digest: Story = {
   ...story("digest"),
-  name: "Turn off the digest",
+  name: "Turn off the summary email",
 };
 export const DigestPhone: Story = {
   ...story("digest", true),
-  name: "Turn off the digest on a phone",
+  name: "Turn off the summary email on a phone",
 };
 
 export const DigestOff: Story = {
   ...story("digest-off"),
-  name: "Digest is off",
+  name: "Summary email is off",
 };
 export const DigestOffPhone: Story = {
   ...story("digest-off", true),
-  name: "Digest is off on a phone",
+  name: "Summary email is off on a phone",
 };
 
 export const DigestOn: Story = {
   ...story("digest-on"),
-  name: "Digest settings are unchanged",
+  name: "Summary email settings are unchanged",
 };
 export const DigestOnPhone: Story = {
   ...story("digest-on", true),
-  name: "Digest settings are unchanged on a phone",
+  name: "Summary email settings are unchanged on a phone",
 };
 
 export const WorstCase: Story = { ...story("worst-case"), name: "Long token" };
@@ -132,7 +132,7 @@ async function keepAndRetry(
   ).toBeVisible();
   await expect(
     canvas.getByRole("heading", {
-      name: request ? /Request emails are off/i : /The digest is off/i,
+      name: request ? /Request emails are off/i : /The summary email is off/i,
     }),
   ).toBeVisible();
 }
@@ -145,6 +145,6 @@ export const KeepRequestsAndRetry: Story = {
 
 export const KeepDigestAndRetry: Story = {
   ...story("digest"),
-  name: "Keep the digest, then retry turning it off",
+  name: "Keep the summary email, then retry turning it off",
   play: async (context) => keepAndRetry(context, "digest"),
 };

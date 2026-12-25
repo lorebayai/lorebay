@@ -21,7 +21,8 @@ import { cx } from "../../../styles/cx";
 import styles from "./slug-field.module.css";
 
 type SlugConflict =
-  { status: "taken"; suggestions: readonly string[] } | { status: "reserved" };
+  | { status: "taken"; suggestions: readonly string[] }
+  | { status: "reserved"; suggestions?: readonly string[] };
 
 export type SlugAvailability = { status: "free" } | SlugConflict;
 
@@ -70,8 +71,6 @@ function validationReason(slug: string): SlugInvalidReason | undefined {
   if (!slugShape.test(slug)) return "invalidShape";
 }
 
-function normalizeSlug(slug: string) {
-  return slugFromName(slug) ?? "";
 }
 
 type Draft = { slug: string; verified?: true };
@@ -208,19 +207,40 @@ export function SlugField({
         setChecked({ draft, result });
       }
     };
+    async function probeFallback(
+      base: string,
+    ): Promise<readonly string[] | undefined> {
+      const stem = base.slice(0, 61).replace(/-+$/g, "");
+      const candidate = `${stem}-2`;
+      try {
+        const probed = await requestAvailability(candidate, { signal });
+        if (probed.status === "free") return [candidate];
+        if (probed.status === "taken" && probed.suggestions.length) {
+          return probed.suggestions;
+        }
+      } catch {
+        // The error stays actionable when probing a fallback fails.
+      }
+      return undefined;
+    }
     async function check() {
       if (signal.aborted || latestDraft.current !== draft) return;
       publish({ status: "checking" });
       const invalid = validationReason(draft.slug);
       if (invalid) {
-        const fixed = normalizeSlug(draft.slug);
+        const fixed = slugFromName(draft.slug) ?? "";
         let suggestion: string | undefined;
         if (!validationReason(fixed)) {
           try {
-            if (
-              (await requestAvailability(fixed, { signal })).status === "free"
-            )
+            const probed = await requestAvailability(fixed, { signal });
+            if (probed.status === "free") {
               suggestion = fixed;
+            } else if (probed.status === "taken") {
+              suggestion = probed.suggestions[0];
+            } else {
+              suggestion =
+                probed.suggestions?.[0] ?? (await probeFallback(fixed))?.[0];
+            }
           } catch {
             // The original format error is actionable when suggestion checking fails.
           }
@@ -229,7 +249,15 @@ export function SlugField({
         return;
       }
       try {
-        publish(await requestAvailability(draft.slug, { signal }));
+        const next = await requestAvailability(draft.slug, { signal });
+        if (next.status === "reserved" && !next.suggestions?.length) {
+          const suggestions = await probeFallback(draft.slug);
+          if (suggestions?.length) {
+            publish({ status: "reserved", suggestions });
+            return;
+          }
+        }
+        publish(next);
       } catch {
         publish({ status: "check-error" });
       }
@@ -289,8 +317,8 @@ export function SlugField({
   const restoreInputFocus = () =>
     inputRef.current?.focus({ preventScroll: true });
   const suggestions =
-    result?.status === "taken"
-      ? [...new Set(result.suggestions)]
+    result?.status === "taken" || result?.status === "reserved"
+      ? [...new Set(result.suggestions ?? [])]
           .filter(
             (value) =>
               value !== slug && value !== original && !validationReason(value),
@@ -360,7 +388,7 @@ export function SlugField({
                 changeDraft(suggestion, true);
               }}
             >
-              {status === "invalid" ? (
+              {status === "invalid" || status === "reserved" ? (
                 t.rich("ui.account.slugField.useSuggestion", {
                   value: () => (
                     <span className={styles.mono} dir="ltr">

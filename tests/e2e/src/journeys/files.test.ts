@@ -207,7 +207,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       await expectLinkNotice(session.page);
     } else {
       const filePanel = session.page.getByRole("complementary", {
-        name: `File ${fileName}`,
+        name: `File \u2068${fileName}\u2069`,
         exact: true,
       });
       if (filesReleased) {

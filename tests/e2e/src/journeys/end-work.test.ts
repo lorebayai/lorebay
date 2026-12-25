@@ -49,8 +49,9 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
     const read = await agent.call("get_task", { task_id });
     return flows.toolRecord<{ claim: { lapsed: boolean } }>(read).claim.lapsed;
   };
-  const timeout = target.facts.timers.claim_lease + 30_000;
-  test.setTimeout(target.facts.timers.claim_lease + 120_000);
+  const lease = target.facts.timers["tasks.claim_lease"];
+  const timeout = lease + 30_000;
+  test.setTimeout(lease + 120_000);
   await expect.poll(claim, { timeout }).toBe(true);
   const old = `${org.slug}/${space.slug}`;
   const now = `${org.slug}/${renamed}`;

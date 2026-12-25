@@ -5,6 +5,7 @@ import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
+import type { FileStatusTone } from "@lorebay/ui/file-list-row";
 import { FileShelf } from "@lorebay/ui/file-shelf";
 import { ProvenanceLine } from "@lorebay/ui/provenance-line";
 import { RequestChip } from "@lorebay/ui/request-chip";
@@ -412,7 +413,10 @@ function project(
 
   type Newest = { record: CardRecord; at: string };
   const deliveries = new Map<string, Newest & { title: string }>();
-  const reviews = new Map<string, Newest & { state: string }>();
+  const reviews = new Map<
+    string,
+    Newest & { state: string; stateTone?: FileStatusTone }
+  >();
   function keepNewest<T extends Newest>(found: Map<string, T>, next: T) {
     const held = found.get(next.record.id);
     const newer = held
@@ -429,20 +433,33 @@ function project(
       const title = text.replace(/^result delivered: /u, "");
       keepNewest(deliveries, { record, at, title });
     }
-    const state = counts.verdict_accepted
-      ? t("web.catchUp.feed.verdictAccepted")
+    const review = counts.verdict_accepted
+      ? {
+          state: t("web.catchUp.feed.verdictAccepted"),
+          stateTone: "accepted" as const,
+        }
       : counts.verdict_declined
-        ? t("web.catchUp.feed.verdictDeclined")
+        ? { state: t("web.catchUp.feed.verdictDeclined") }
         : counts.task_returned
-          ? t("web.catchUp.feed.verdictReturned")
+          ? {
+              state: t("web.catchUp.feed.verdictReturned"),
+              stateTone: "returned" as const,
+            }
           : undefined;
-    if (state && record.version) keepNewest(reviews, { record, at, state });
+    if (review && record.version)
+      keepNewest(reviews, { record, at, ...review });
   }
-  const shelfItem = (record: CardRecord, heading: string, state?: string) => ({
+  const shelfItem = (
+    record: CardRecord,
+    heading: string,
+    state?: string,
+    stateTone?: FileStatusTone,
+  ) => ({
     id: record.id,
     title: heading,
     preview: { kind: "md" as const, head: heading, lines: [] },
     state,
+    stateTone,
     href: link(record),
   });
   const results = [
@@ -456,11 +473,20 @@ function project(
     if (review?.record.key && (!delivery || reviewed > delivered)) {
       const own = card.record.kind === "task" && card.record.id === id;
       const heading = own ? card.record.title : review.record.key;
-      return [shelfItem(review.record, heading, review.state)];
+      return [
+        shelfItem(review.record, heading, review.state, review.stateTone),
+      ];
     }
-    const state = reviewed === delivered ? review?.state : undefined;
+    const current = reviewed === delivered ? review : undefined;
     return delivery?.title
-      ? [shelfItem(delivery.record, delivery.title, state)]
+      ? [
+          shelfItem(
+            delivery.record,
+            delivery.title,
+            current?.state,
+            current?.stateTone,
+          ),
+        ]
       : [];
   });
 

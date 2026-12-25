@@ -1,7 +1,9 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { z } from "zod";
+import { Link } from "@lorebay/ui/link";
 import { UserMenuMe, type UserMenuMeLabels } from "@lorebay/ui/user-menu";
 
 import { isReleased } from "../capabilities";
@@ -342,6 +344,7 @@ export function MeSheet({
   onHelp: () => void;
   onSignOut: () => void;
 }) {
+  const t = useTranslations();
   const [live, setLive] = useState<MeTabData>();
   const [prevOpen, setPrevOpen] = useState(open);
   const cycleRef = useRef(0);
@@ -410,13 +413,6 @@ export function MeSheet({
       label: "Webhooks",
       href: personalLinks.webhooks,
     });
-  if (apiReferenceHref)
-    developer.push({
-      id: "api-reference",
-      label: "API reference",
-      href: apiReferenceHref,
-      external: true,
-    });
   if (externals.includes("plugin-commands") && pluginCommandsHref)
     developer.push({
       id: "plugin-commands",
@@ -427,7 +423,25 @@ export function MeSheet({
 
   // A phone's Help lists no keys, so it can be left with nothing to show.
   const helpHasContent =
-    helpEmail !== undefined || isReleased("single_key_shortcuts", released);
+    helpEmail !== undefined ||
+    apiReferenceHref !== undefined ||
+    isReleased("single_key_shortcuts", released);
+  const helpLine =
+    helpEmail || apiReferenceHref ? (
+      <>
+        {helpEmail && <EmailUs address={helpEmail} />}
+        {apiReferenceHref && (
+          <Link
+            href={apiReferenceHref}
+            onClick={(event) => {
+              onNavigate(event, apiReferenceHref);
+            }}
+          >
+            {t("web.shell.apiReference.title")}
+          </Link>
+        )}
+      </>
+    ) : undefined;
   const sessionsSummary = personalLinks.sessions
     ? (activeLive?.summaries?.sessions ?? summaries?.sessions)
     : undefined;
@@ -463,7 +477,7 @@ export function MeSheet({
           appearanceHref: personalLinks.appearance,
           entries: entries.length > 0 ? entries : undefined,
           developer: developer.length > 0 ? developer : undefined,
-          helpLine: helpEmail ? <EmailUs address={helpEmail} /> : undefined,
+          helpLine,
           onNavigate,
         }}
         summaries={{

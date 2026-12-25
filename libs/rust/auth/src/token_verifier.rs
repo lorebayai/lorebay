@@ -4,17 +4,20 @@ use std::sync::Arc;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
+use lorebay_database::begin_read;
 use lorebay_types::{Clock, Parts, Secret, unix_millis};
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use typed_builder::TypedBuilder;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
-use crate::domain::access::{AgentVerifyContext, PersonSignIn, save_use, verify_agent};
+use crate::domain::access::{
+    AccessError, AgentVerifyContext, PersonSignIn, missing_sign_in_error, save_use, verify_agent,
+};
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
 use crate::domain::person_sign_in::{self, LoginError};
 use crate::domain::session::{session_idle_cutoff, session_is_live};
 use crate::domain::stored::{stored_id, stored_time, truncate_hour, wire_time};
-use crate::domain::token::{Claims, TokenKind};
+use crate::domain::token::{Claims, DecodedToken, TokenKind};
 use crate::entity::session;
 use crate::oidc_verifier::OutsideToken;
 use crate::repository::account_identity::AccountIdentityRepository;
@@ -105,11 +108,22 @@ impl TokenVerifier for ServerTokenVerifier {
         Box::pin(async move {
             let identity = &self.parts.identity;
             let clock = self.parts.clock.as_ref();
-            let Ok(claims) = identity.tokens.decode(bearer.expose(), clock) else {
-                let Some(token) = identity.outside_tokens.verify(bearer, clock).await? else {
-                    return Ok(None);
-                };
-                return verify_outside_session(&self.parts, token).await;
+            let claims = match identity.tokens.decode(bearer.expose(), clock) {
+                Ok(DecodedToken::Live(claims)) => claims,
+                Ok(DecodedToken::Expired(claims)) => {
+                    return match claims.kind {
+                        TokenKind::AgentSignIn => {
+                            refuse_expired_agent_token(&self.parts, claims).await
+                        }
+                        TokenKind::BrowserSession | TokenKind::PersonSignIn => Ok(None),
+                    };
+                }
+                Err(_) => {
+                    let Some(token) = identity.outside_tokens.verify(bearer, clock).await? else {
+                        return Ok(None);
+                    };
+                    return verify_outside_session(&self.parts, token).await;
+                }
             };
             match claims.kind {
                 TokenKind::PersonSignIn => verify_person_token(&self.parts, claims).await,
@@ -242,6 +256,30 @@ async fn verify_agent_token(parts: &VerifierParts, claims: Claims) -> Result<Opt
             ))
         }
         Err(error) => map_verification_refusal(error),
+    }
+}
+
+/// Says why an expired agent token's sign-in is gone only when its org was deleted.
+async fn refuse_expired_agent_token(
+    parts: &VerifierParts,
+    claims: Claims,
+) -> Result<Option<Verified>> {
+    let Some(account_id) = stored_id(&claims.sub) else {
+        return Ok(None);
+    };
+    let snapshot = begin_read(&parts.connection).await?;
+    let refusal = missing_sign_in_error(
+        &snapshot,
+        account_id,
+        claims.tenant_id.as_deref(),
+        &parts.agent_timers,
+        parts.clock.as_ref(),
+    )
+    .await;
+    match refusal {
+        // The account is checked before the Personal namespace, whose token must hear nothing.
+        Err(AccessError::AccountDeleted | AccessError::AccountStopped) => Ok(None),
+        Ok(refusal) | Err(refusal) => map_verification_refusal(refusal),
     }
 }
 

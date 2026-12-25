@@ -1011,6 +1011,37 @@ async fn load_refuses_a_wrong_agent_sign_in_limit() {
 }
 
 #[tokio::test]
+async fn load_refuses_wrong_task_times_beside_an_old_timer_name() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("config.json");
+    let database_url = fixture.config.database_url.as_ref().unwrap().expose();
+    fs::write(
+        &file,
+        json!({
+            "database_url": database_url,
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "tasks": {"claim_lease": "48h", "advanced": {"quiet_factor": -1}},
+            "timers": {"lapse": "12h"},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    for line in [
+        "tasks.claim_lease is \"48h\". Allowed: 24h or less, because tasks.lapse is 24h.",
+        "tasks.advanced.quiet_factor is -1. Allowed: 1 to 20.",
+        "timers.lapse isn't a setting.",
+    ] {
+        assert!(message.contains(line), "{message}");
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn empty_file_builds_with_database_url_and_hash_key() {
     let fixture = Fixture::new().await;
     let file = fixture.directory.path().join("empty.json");

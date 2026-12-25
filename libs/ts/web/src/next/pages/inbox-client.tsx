@@ -19,6 +19,7 @@ import {
 import { flushSync } from "react-dom";
 
 import type { GoalConfirmation } from "../../api/goal-confirmation";
+import { LostAccessBanner } from "../../shell/lost-access-banner";
 import {
   requiresInboxHandoff,
   type InboxOperation,
@@ -417,6 +418,7 @@ export function InboxClient({
   linked,
   actions,
   inboxBanner,
+  lostAccess,
   inboxEmpty,
   connect,
   notificationGroups,
@@ -434,6 +436,7 @@ export function InboxClient({
   addressed?: string;
   linked?: InboxRequest;
   inboxBanner?: ReactNode;
+  lostAccess?: { message?: string };
   /** The server's line under the Connect your AI card. */
   inboxEmpty?: ReactNode;
   connect?: Connect;
@@ -2101,6 +2104,27 @@ export function InboxClient({
     return undefined;
   }
 
+  const [lostClosed, setLostClosed] = useState(false);
+  const lostBanner = lostAccess ? (
+    <LostAccessBanner
+      message={lostAccess.message}
+      onDismiss={() => {
+        setLostClosed(true);
+      }}
+    />
+  ) : null;
+  const hasOpenBanner =
+    Boolean(inboxBanner) || Boolean(lostAccess && !lostClosed);
+  const combinedBanner =
+    lostBanner && inboxBanner ? (
+      <>
+        {lostBanner}
+        {inboxBanner}
+      </>
+    ) : (
+      (lostBanner ?? inboxBanner)
+    );
+
   const view = (
     <InboxView
       namespaceId={scope.namespaceId}
@@ -2116,7 +2140,8 @@ export function InboxClient({
         agentChoices,
         notificationGroups,
       )}
-      inboxBanner={inboxBanner}
+      inboxBanner={combinedBanner}
+      hasBanner={hasOpenBanner}
       emptyCardIsOffer={offer}
       emptyCard={
         connect &&
@@ -2129,7 +2154,7 @@ export function InboxClient({
             phone={phone}
             route="inbox"
             line={inboxEmpty}
-            secondary={Boolean(inboxBanner)}
+            secondary={hasOpenBanner}
           />
         )
       }

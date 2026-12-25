@@ -22,11 +22,11 @@ import {
 } from "../../views/spaces/tasks/task-page/files-model";
 import { changeIds, type OverviewSource } from "../../widgets";
 import {
+  fileKindLabel,
   fileVersionHref,
   resultState,
   spaceActor,
   spaceFileDownloadHref,
-  spaceFileKindLabel,
 } from "./files-data";
 import { agePast, requestPage } from "./home-data";
 import { requestView } from "./inbox-projection";
@@ -240,7 +240,7 @@ async function readResults(context: OverviewContext) {
       },
       file: {
         name: file.title,
-        kind: spaceFileKindLabel(file.kind),
+        kind: fileKindLabel(context.t, file.kind),
         facts:
           file.size === undefined
             ? ""

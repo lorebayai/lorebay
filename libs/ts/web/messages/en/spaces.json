@@ -22,9 +22,9 @@
     "restoredReceipt": "{space} was restored."
   },
   "leave": {
-    "loadError": "Lorebay couldn’t load the leave details.",
-    "confirmError": "Lorebay couldn’t leave this space.",
-    "unavailable": "Lorebay couldn’t get the result of this change. Try again.",
+    "loadError": "{brand} couldn’t load the leave details.",
+    "confirmError": "{brand} couldn’t leave this space.",
+    "unavailable": "{brand} couldn’t get the result of this change. Try again.",
     "requestsPassingOn": "{count, plural, one {# open request passing on} other {# open requests passing on}}",
     "requestsFallback": "Requests they can’t decide pass to someone who can."
   },
@@ -41,12 +41,74 @@
     "seeAllInFeed": "See all in Feed"
   },
   "joinSpace": {
-    "offer": "You can join this space."
+    "offer": "You can join this space.",
+    "joinLabel": "Join {name}",
+    "join": "Join",
+    "joined": "You joined {name}.",
+    "unavailable": "{brand} couldn’t get the result of this change. Try again."
+  },
+  "spacePanel": {
+    "fileLabel": "File {name}",
+    "fileFallback": "File",
+    "taskLabel": "Task {key}",
+    "recordFallback": "Record"
+  },
+  "spaceNotice": {
+    "offline": "You’re offline. This is the last saved copy.",
+    "moved": "This space moved."
+  },
+  "activity": {
+    "backToSpaces": "Back to Spaces"
+  },
+  "layoutEditor": {
+    "resetToTemplate": "Reset to template",
+    "versions": "Versions"
+  },
+  "spaceRecord": {
+    "openSpace": "Open space",
+    "joinAsOwnerTrigger": "Join as Space owner…",
+    "join": "Join",
+    "restore": "Restore",
+    "readOnly": "This space is read-only.",
+    "privateTeaser": "Private · Only its members and anyone with reach into every space can find it",
+    "privateLabel": "Private",
+    "ownerJoinTitle": "Join <name>{space}</name> as Space owner?",
+    "ownerJoinConfirm": "Join as Space owner",
+    "cancel": "Cancel",
+    "ownerJoinBody": "You’ll be able to read and decide in this space. Its Owners and Admins will be told, and <org>{organization}</org>’s audit log will record your join."
+  },
+  "createSpace": {
+    "title": "Create a space",
+    "submit": "Create space",
+    "cancel": "Cancel",
+    "nameLabel": "Name",
+    "nameRequired": "Enter a space name.",
+    "addressLabel": "Address",
+    "editAddress": "Edit address",
+    "visibilityLabel": "Who can find it?",
+    "visibilityOpen": "Open",
+    "visibilityPrivate": "Private"
+  },
+  "spaceFront": {
+    "backToOverview": "Back to Overview"
+  },
+  "spaceLayout": {
+    "unavailableOnServer": "This isn’t available on this server.",
+    "layoutChanged": "Somebody else changed the layout.",
+    "saveFailed": "Couldn't save the layout. Try again.",
+    "showGetStartedFailed": "Couldn't show Get started. Try again.",
+    "hideGetStartedFailed": "Couldn't hide Get started. Try again."
   },
   "unpin": {
     "stillPinned": "{name} is still pinned. {reason}",
     "notRestored": "{name} wasn’t pinned again. {reason}",
-    "undoFailed": "Couldn’t pin it again. Try again."
+    "undoFailed": "Couldn’t pin it again. Try again.",
+    "failed": "Couldn't unpin. Try again.",
+    "kindEntry": "Entry",
+    "kindFile": "File",
+    "kindGoal": "Goal",
+    "kindLink": "Link",
+    "kindLiveView": "Live view"
   },
   "personalUpdates": {
     "errorDetail": "Your updates couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page."
@@ -81,7 +143,7 @@
     "conflictHint": "Try again once it finishes.",
     "differentAccount": "You signed in as a different account. Start the export again from this account.",
     "freshSignInFailed": "A fresh sign-in is still required to start this export. Try again.",
-    "unavailable": "Lorebay couldn’t get the result of this export. Try again.",
+    "unavailable": "{brand} couldn’t get the result of this export. Try again.",
     "settingsUnavailable": "This space’s settings are unavailable."
   },
   "address": {

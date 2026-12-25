@@ -49,7 +49,7 @@
     "refundReceipt": "Refund receipt",
     "orderNumber": "Order #{number}",
     "refunded": "Refunded",
-    "sheetSize": "{rows} rows<more> · {cols} columns</more>",
+    "sheetSize": "{rows, plural, one {# row} other {# rows}}<more> · {cols, plural, one {# column} other {# columns}}</more>",
     "preparingPreview": "Preparing preview",
     "download": "Download"
   },

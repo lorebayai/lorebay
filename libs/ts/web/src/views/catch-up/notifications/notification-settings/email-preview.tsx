@@ -11,7 +11,7 @@ import { requestTargetHref } from "../../../spaces/requests/request-target";
 import { DotValues } from "@lorebay/ui/ltr-value";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
-import { Tile } from "@lorebay/ui/tile";
+import { Logo } from "@lorebay/ui/logo";
 import { Mail, MailX } from "lucide-react";
 import type { ReactNode } from "react";
 import {
@@ -39,19 +39,15 @@ function digestScheduleSummary(
 
 function EmailSender({ recipient }: { recipient: string }) {
   const t = useTranslations();
-  const brand = t("brand");
   return (
     <div className={styles.sender}>
-      <Tile letter="L" size="sm" />
-      <div>
-        <strong>{brand}</strong>
-        <p>
-          {t.rich("web.catchUp.emailPreview.toRecipient", {
-            recipient,
-            v: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </p>
-      </div>
+      <Logo size="md" />
+      <p>
+        {t.rich("web.catchUp.emailPreview.toRecipient", {
+          recipient,
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        })}
+      </p>
     </div>
   );
 }
