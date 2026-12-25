@@ -1587,8 +1587,7 @@ async fn create_space_hand_off(
         connection,
         (Some(existing.id), &existing.name, "second_sign_in"),
         None,
-        now,
-        hand_off_lifetime,
+        (now, hand_off_lifetime),
     )
     .await?;
     // Don't pin the key to a temporary link: repeats reuse/renew it, then record the real space.
@@ -3999,8 +3998,7 @@ async fn hand_off(
         caller,
         (agent, &input.name, kind),
         Some((space_id, &input.join_code)),
-        now,
-        hand_off_lifetime,
+        (now, hand_off_lifetime),
     )
     .await?;
     write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
@@ -4023,8 +4021,7 @@ async fn insert_or_reuse_hand_off(
     caller: &AgentCaller,
     (agent, name, kind): (Option<Uuid>, &str, &str),
     space: Option<(Uuid, &str)>,
-    now: i64,
-    hand_off_lifetime: Duration,
+    (now, hand_off_lifetime): (i64, Duration),
 ) -> Result<String, NamedAgentError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
     let sign_in = require_stored_id(&caller.agent_sign_in_id)?;

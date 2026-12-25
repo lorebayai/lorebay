@@ -27,8 +27,8 @@ pub(crate) use history::{
     DEFAULT_ENDED_SESSIONS, DEFAULT_ENDED_SIGN_INS, DEFAULT_OLD_SETUP_LINKS, DEFAULT_UNUSED_DEVICES,
 };
 pub(crate) use sign_in::{
-    DEFAULT_DEVICE_STARTS, DEFAULT_REGISTRATIONS_PER_HOUR, DEFAULT_TRIES_PER_HOUR,
-    DEFAULT_WRONG_CODES, HOUR, MINUTE, window,
+    DAY, DEFAULT_DEVICE_STARTS, DEFAULT_EMAILS_PER_ADDRESS_PER_DAY, DEFAULT_REGISTRATIONS_PER_HOUR,
+    DEFAULT_TRIES_PER_HOUR, DEFAULT_WRONG_CODES, HOUR, MINUTE, window,
 };
 
 mod agents;
@@ -228,6 +228,7 @@ impl Default for Settings {
             clock: ClockSettings::default(),
             registration_window: window(HOUR, DEFAULT_REGISTRATIONS_PER_HOUR),
             sign_up_window: window(HOUR, DEFAULT_TRIES_PER_HOUR),
+            email_address_window: window(DAY, DEFAULT_EMAILS_PER_ADDRESS_PER_DAY),
             device_window: window(MINUTE, DEFAULT_DEVICE_STARTS),
             device_verification_window: window(MINUTE, DEFAULT_WRONG_CODES),
             agent_sign_in_limit: DEFAULT_SIGN_INS_PER_PERSON.get(),

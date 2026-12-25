@@ -285,7 +285,12 @@ async fn create_confirm_link_lets_another_address_accept_once() -> Result<()> {
 async fn create_confirm_link_sends_nothing_when_address_reaches_daily_limit() -> Result<()> {
     let stub = MailStub::start().await?;
     let mut fixture = email_fixture(&stub).await?;
-    fixture.config.identity.emails_per_address_per_day = Some(1);
+    fixture
+        .config
+        .sign_in
+        .advanced
+        .links
+        .emails_per_address_per_day = Some(1);
     let server = ConfirmServer::start(fixture, Vec::new()).await;
     let (_, alice) = server.browser("alice", REQUESTER).await;
     let (_, other) = server.browser("other", "other@example.com").await;

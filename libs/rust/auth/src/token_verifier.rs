@@ -109,27 +109,28 @@ impl TokenVerifier for ServerTokenVerifier {
         Box::pin(async move {
             let identity = &self.parts.identity;
             let clock = self.parts.clock.as_ref();
-            let claims = match identity.tokens.decode(
-                bearer.expose(),
-                clock,
-                identity.settings.clock.skew,
-            ) {
-                Ok(DecodedToken::Live(claims)) => claims,
-                Ok(DecodedToken::Expired(claims)) => {
-                    return match claims.kind {
-                        TokenKind::AgentSignIn => {
-                            refuse_expired_agent_token(&self.parts, claims).await
-                        }
-                        TokenKind::BrowserSession | TokenKind::PersonSignIn => Ok(None),
-                    };
-                }
-                Err(_) => {
-                    let Some(token) = identity.outside_tokens.verify(bearer, clock).await? else {
-                        return Ok(None);
-                    };
-                    return verify_outside_session(&self.parts, token).await;
-                }
-            };
+            let claims =
+                match identity
+                    .tokens
+                    .decode(bearer.expose(), clock, identity.settings.clock.skew)
+                {
+                    Ok(DecodedToken::Live(claims)) => claims,
+                    Ok(DecodedToken::Expired(claims)) => {
+                        return match claims.kind {
+                            TokenKind::AgentSignIn => {
+                                refuse_expired_agent_token(&self.parts, claims).await
+                            }
+                            TokenKind::BrowserSession | TokenKind::PersonSignIn => Ok(None),
+                        };
+                    }
+                    Err(_) => {
+                        let Some(token) = identity.outside_tokens.verify(bearer, clock).await?
+                        else {
+                            return Ok(None);
+                        };
+                        return verify_outside_session(&self.parts, token).await;
+                    }
+                };
             match claims.kind {
                 TokenKind::PersonSignIn => verify_person_token(&self.parts, claims).await,
                 TokenKind::AgentSignIn => verify_agent_token(&self.parts, claims).await,

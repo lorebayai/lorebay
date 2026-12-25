@@ -1059,7 +1059,7 @@ async fn load_refuses_wrong_sign_in_limits_beside_an_old_identity_key() {
         &file,
         json!({
             "database_url": database_url,
-            "identity": {"hash_key": TEST_HASH_KEY, "device_rate_limit": 5},
+            "identity": {"hash_key": TEST_HASH_KEY, "device_rate_limit": 5, "emails_per_address_per_day": 5},
             "sign_in": {"advanced": advanced},
         })
         .to_string(),
@@ -1072,6 +1072,7 @@ async fn load_refuses_wrong_sign_in_limits_beside_an_old_identity_key() {
     let message = ServerConfig::load(&sources).unwrap_err().to_string();
     for line in [
         "identity.device_rate_limit isn't a setting.",
+        "identity.emails_per_address_per_day isn't a setting.",
         "sign_in.advanced.access_token is \"48h\". Allowed: 1s to 24h.",
         "sign_in.advanced.step is \"90500ms\". Allowed: whole seconds, such as 90s.",
         "sign_in.advanced.password_tries.per_address is 1000. Allowed: 1 to 100.",

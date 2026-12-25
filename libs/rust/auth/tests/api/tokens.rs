@@ -5687,12 +5687,13 @@ async fn register_client_leaves_attempt_when_dropped_request_saves_nothing() -> 
             debited: Arc::clone(&debited),
             released: Arc::clone(&released),
         }))?;
-        let config = Config::builder()
-            .hash_key(Secret::from("0".repeat(64)))
-            .registration_rate_limit(1_u32)
-            .build();
+        harness.sign_in.advanced.registration.per_hour = Some(1);
         harness
-            .configure(config, harness.store.clone(), Vec::new())
+            .configure(
+                harness.state.config.clone(),
+                harness.store.clone(),
+                Vec::new(),
+            )
             .await?;
         let auth = harness.state.clone();
         install_commit_failure(db, "oauth_client").await?;

@@ -264,6 +264,7 @@ async fn reserve_address_email(
         .hash_key
         .limiter_key(EMAIL_ADDRESS_PREFIX, email_key);
     let reserved = identity
+        .settings
         .email_address_window
         .reserve(identity.rate_limits.as_ref(), tx, &key, reservations)
         .await;

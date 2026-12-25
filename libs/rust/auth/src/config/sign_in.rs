@@ -103,6 +103,8 @@ pub struct LinksConfig {
     pub email_change: Option<DurationText>,
     /// Sign-ups with a setup link per client address, and confirm-link requests per account and per link, in an hour, 1 to 10,000; 10 by default.
     pub tries_per_hour: Option<i64>,
+    /// Emails sent in a day to one address someone typed, 1 to 10,000; 10 by default.
+    pub emails_per_address_per_day: Option<i64>,
 }
 
 /// The `sign_in.advanced.device` keys.
@@ -658,6 +660,13 @@ impl LinksConfig {
             COUNT_RANGE,
         );
         settings.sign_up_window = window(HOUR, tries.value);
+        let emails = group.count(
+            "emails_per_address_per_day",
+            self.emails_per_address_per_day,
+            DEFAULT_EMAILS_PER_ADDRESS_PER_DAY,
+            COUNT_RANGE,
+        );
+        settings.email_address_window = window(DAY, emails.value);
     }
 }
 
@@ -923,9 +932,11 @@ fn as_bytes(length: usize) -> u64 {
 }
 
 pub(crate) const DEFAULT_DEVICE_STARTS: u32 = 10;
+pub(crate) const DEFAULT_EMAILS_PER_ADDRESS_PER_DAY: u32 = 10;
 pub(crate) const DEFAULT_REGISTRATIONS_PER_HOUR: u32 = 200;
 pub(crate) const DEFAULT_TRIES_PER_HOUR: u32 = 10;
 pub(crate) const DEFAULT_WRONG_CODES: u32 = 10;
+pub(crate) const DAY: Duration = days(1);
 pub(crate) const HOUR: Duration = hours(1);
 pub(crate) const MINUTE: Duration = minutes(1);
 const HASH_MEMORY_TOTAL: u64 = 2 << 30;

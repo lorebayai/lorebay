@@ -5449,8 +5449,7 @@ async fn deleted_org_agent_call_names_deletion_until_retention() -> Result<()> {
         let one_hour = Duration::from_secs(3_600);
         let org = past_org_id(1);
         let (harness, auth) =
-            setup_retention_org_with_window(db, org, "org-a", one_hour, Some("24h"))
-                .await?;
+            setup_retention_org_with_window(db, org, "org-a", one_hour, Some("24h")).await?;
         // The deletion is stamped by the database's clock, so the test clock starts at real time.
         let t0 = aligned_now()?;
         harness.clock.set(t0);
@@ -5560,14 +5559,8 @@ async fn verify_retention_matrix_for_window(
 
 async fn verify_submillisecond_sweep_agreement(db: &super::helpers::TestDatabase) -> Result<()> {
     let one_hour = Duration::from_secs(3_600);
-    let (harness, auth) = setup_retention_org_with_window(
-        db,
-        past_org_id(2),
-        "org-b",
-        one_hour,
-        Some("24h"),
-    )
-    .await?;
+    let (harness, auth) =
+        setup_retention_org_with_window(db, past_org_id(2), "org-b", one_hour, Some("24h")).await?;
     let t0 = aligned_now()?;
     harness.clock.set(t0 - Duration::from_secs(10));
     let person = cli_sign_in(&auth, "alice").await?;
@@ -6602,8 +6595,7 @@ async fn verify_short_sign_in_keeps_thirty_day_agent(
     let one_hour = Duration::from_secs(3_600);
     let org = past_org_id(1);
     let (harness, auth) =
-        setup_retention_org_with_window(db, org, "org-a", one_hour, Some("24h"))
-            .await?;
+        setup_retention_org_with_window(db, org, "org-a", one_hour, Some("24h")).await?;
     let t0 = aligned_now()?;
     harness.clock.set(t0);
     let person = cli_sign_in(&auth, "alice").await?;
@@ -6698,14 +6690,9 @@ async fn verify_long_sign_in_sweeps_thirty_day_browser_session(
     db: &super::helpers::TestDatabase,
 ) -> Result<()> {
     let ninety_days = Duration::from_secs(90 * 86_400);
-    let (harness, auth) = setup_retention_org_with_window(
-        db,
-        past_org_id(2),
-        "org-b",
-        ninety_days,
-        Some("24h"),
-    )
-    .await?;
+    let (harness, auth) =
+        setup_retention_org_with_window(db, past_org_id(2), "org-b", ninety_days, Some("24h"))
+            .await?;
     let mut numbers = super::helpers::settings(&harness.state.config)?;
     numbers.ended_sign_ins = ninety_days;
     let rules = lorebay_auth::retention_rules(&numbers);
@@ -6766,8 +6753,7 @@ async fn verify_handoff_pre_sweep_expired_tool_omitted(
     let one_hour = Duration::from_secs(3_600);
     let org = past_org_id(1);
     let (harness, auth) =
-        setup_retention_org_with_window(db, org, "org-a", one_hour, Some("24h"))
-            .await?;
+        setup_retention_org_with_window(db, org, "org-a", one_hour, Some("24h")).await?;
     let t0 = aligned_now()?;
     harness.clock.set(t0);
     let person = cli_sign_in(&auth, "alice").await?;

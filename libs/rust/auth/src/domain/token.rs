@@ -206,7 +206,12 @@ impl LocalTokens {
         Ok(Secret::from(encode(&header, &claims, &key.signing)?))
     }
 
-    pub(crate) fn decode(&self, bearer: &str, clock: &dyn Clock, skew: Duration) -> Result<DecodedToken> {
+    pub(crate) fn decode(
+        &self,
+        bearer: &str,
+        clock: &dyn Clock,
+        skew: Duration,
+    ) -> Result<DecodedToken> {
         let header = decode_header(bearer)?;
         let kid = header.kid.as_deref().context("missing token key id")?;
         let kid_id = stored_id(kid).context("unexpected token key id")?;

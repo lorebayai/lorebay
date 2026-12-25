@@ -239,7 +239,8 @@ async fn read_sign_up(
         Some(key) => confirmed_address_in_use(&read, key).await?,
         None => false,
     };
-    let details = match validate_details(request, address, (email_taken, &state.settings.password)) {
+    let details = match validate_details(request, address, (email_taken, &state.settings.password))
+    {
         Ok(details) => details,
         Err(problem) => {
             if TenantSlug::try_from(request.username.clone()).is_err() {
