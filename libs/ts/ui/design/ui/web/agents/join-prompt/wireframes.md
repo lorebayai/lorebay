@@ -10,8 +10,8 @@ which one, "Claude Code is connected ✓", offers the prompt to paste with
 Copy a prompt for your agent, and ends with "Connect another tool ›". The
 tool named is the one used most recently. For Claude Code a quiet line,
 "Not connected on this computer? Show the message", opens its
-[message](#connect-a-tool); for Codex it reads "Not connected here, or using
-another organization? Show the message".
+[message](#connect-a-tool); for Codex and Antigravity it reads "Not
+connected here, or using another organization? Show the message".
 
 Without a connected tool it opens as [Connect a tool](#connect-a-tool) does.
 The Space field starts on the space the person joined last and shows plain
@@ -46,20 +46,23 @@ Stories in Storybook
 
 Opened from "Connect a tool ›" and "Connect another tool ›". The tools
 stand in one row, Claude, Claude Code and Codex first, and More holds the
-rest. Nothing is picked on a first visit. A tool that is already connected
+rest: Cursor, Copilot CLI, Gemini CLI, Antigravity (with the generic plug
+mark) and Other compatible tool. More starts open while any of those is
+picked. Nothing is picked on a first visit. A tool that is already connected
 goes straight to the prompt to paste.
 
-Claude Code and Codex get one sentence, the message's first paragraph in a
-box with "Show the whole message ›", Copy the message, which always copies
-all of it, and three short steps.
+Claude Code, Codex and Antigravity get one sentence, the message's first
+paragraph in a box with "Show the whole message ›", Copy the message, which
+always copies all of it, and three short steps.
 
 Copying the message turns on the waiting line, "Waiting for Claude Code…".
 When the tool connects, the line reads "Claude Code is connected. Go back
 and tell it you're signed in." For Codex it reads "Codex is connected. Start
-a new chat in Codex and paste the message again." and the button becomes
-Copy the message again. A wait that runs out reads "Codex hasn’t connected
-yet." with Check connection. When the clipboard refuses, the message is
-selected above "Copy the selected message by hand."
+a new chat in Codex and paste the message again." For Antigravity it reads
+"Antigravity is connected. Go back to agy, press Esc and tell it you're
+signed in." The button becomes Copy the message again. A wait that runs out
+reads "Codex hasn’t connected yet." with Check connection. When the clipboard
+refuses, the message is selected above "Copy the selected message by hand."
 
 Do it by hand opens the tool's own commands, each with Copy.
 
@@ -69,8 +72,8 @@ chat. The name and the address are plain text with a copy icon. "My company
 manages Claude" swaps the first two steps for asking an owner of the Claude
 organization, with Copy admin link. Once the link is copied, the steps give
 way to "Waiting for your admin" with Check connection and Copy link again.
-Every tool under More gets the address to copy, a link to Lorebay's skill
-and the prompt to paste, as two numbered steps.
+Every other tool under More gets the address to copy, a link to Lorebay's
+skill and the prompt to paste, as two numbered steps.
 
 "Use another server" opens a server address. While it names another server,
 the step reads "Copy the address from that server’s own page.", since the
@@ -93,6 +96,11 @@ Stories in Storybook
 - Pick a tool on a phone
 - Connect Codex
 - Connect Codex on a phone
+- Connect Antigravity
+- Connect Antigravity on a phone
+- Waiting for Antigravity
+- Antigravity connected, message shown
+- Antigravity connected, message shown on a phone
 - Whole message shown
 - Do it by hand
 - Connect Claude

@@ -34,6 +34,9 @@
     "space_feed": "[qaa] Feed"
   },
   "stateView": {
-    "away": "[qaa] {brand} is away for a moment."
+    "away": "[qaa] {brand} is away for a moment.",
+    "signOutFailed": "[qaa] Sign out didn’t finish. You’re still signed in.",
+    "tryAgain": "[qaa] Try again",
+    "dismiss": "[qaa] Dismiss"
   }
 }

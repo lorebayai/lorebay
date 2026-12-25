@@ -77,6 +77,7 @@ import { FileNoticeClient } from "./file-notice-client";
 import { Messages } from "../messages";
 import { readRuleStepUp } from "../../server/request-step-up";
 import { RequestStepUpClient } from "./request-step-up-client";
+import { StandaloneNoticeClient } from "./standalone-notice-client";
 import { noteMovedSpace } from "./space-page";
 import { guardedRead } from "./read-guard";
 
@@ -586,7 +587,7 @@ export default async function LinkNoticePage() {
   );
   full.searchParams.delete("notice", "moved");
   if (["file", "file_link", "goal_check_file"].includes(match.id)) {
-    await requireViewer(address);
+    const viewer = await requireViewer(address);
     await gate(match.id);
     noticeFileVersion(parsed.searchParams);
     const { namespace, readAt } = await readFileNoticeFrame(frame);
@@ -612,7 +613,7 @@ export default async function LinkNoticePage() {
       });
       return finishNotice(found, new URL(pathname, host.bases.web).pathname);
     }
-    return (
+    const fileNotice = (
       <>
         {namespace && <DrawnNamespace id={namespace.id} address={address} />}
         <FileNoticeClient
@@ -625,9 +626,20 @@ export default async function LinkNoticePage() {
         />
       </>
     );
+    return frame === "standalone" ? (
+      <StandaloneNoticeClient
+        webBase={host.bases.web}
+        reader={viewer.userId}
+        returnPath={address}
+      >
+        {fileNotice}
+      </StandaloneNoticeClient>
+    ) : (
+      fileNotice
+    );
   }
   const page = await guardedRead(address, async () => {
-    await requireViewer(address);
+    const viewer = await requireViewer(address);
     const access = await gate(match.id);
     if (match.id === "request_link" && match.params.token) {
       const released = await readReleasedSurfaces();
@@ -660,7 +672,13 @@ export default async function LinkNoticePage() {
               access.kind === "open" && audience === "space_lead",
             );
     const notice = await finishNotice(found, full.pathname);
-    return { kind: "notice" as const, namespace, notice, moved };
+    return {
+      kind: "notice" as const,
+      viewerId: viewer.userId,
+      namespace,
+      notice,
+      moved,
+    };
   });
   if (page.kind === "failed" && settingsRouteScope(entry))
     return (
@@ -690,14 +708,13 @@ export default async function LinkNoticePage() {
       </Messages>
     );
   }
-  const { namespace, notice, moved } = page.value;
+  const { viewerId, namespace, notice, moved } = page.value;
   // An address that names no thing is told apart by the title alone.
   const heading =
     settingsRouteScope(entry) && !notice.object
       ? unavailableTitle(await getTranslations())
       : title;
-  return wrap(
-    heading,
+  const view = (
     <>
       {namespace && <DrawnNamespace id={namespace.id} address={address} />}
       <LinkNoticeView
@@ -710,6 +727,20 @@ export default async function LinkNoticePage() {
         settings={Boolean(settingsRouteScope(entry))}
       />
       <MovedAddress moved={moved} />
-    </>,
+    </>
+  );
+  return wrap(
+    heading,
+    frame === "standalone" ? (
+      <StandaloneNoticeClient
+        webBase={host.bases.web}
+        reader={viewerId}
+        returnPath={address}
+      >
+        {view}
+      </StandaloneNoticeClient>
+    ) : (
+      view
+    ),
   );
 }

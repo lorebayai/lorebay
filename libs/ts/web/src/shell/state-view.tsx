@@ -60,6 +60,31 @@ export function OfflineNotice({
   );
 }
 
+export function SignOutFailedNotice({
+  onRetry,
+  onDismiss,
+}: {
+  onRetry: () => void;
+  onDismiss: () => void;
+}) {
+  const t = useTranslations();
+  return (
+    <div className={css.offline}>
+      <Notice tone="warning" role="alert">
+        {t("web.shell.stateView.signOutFailed")}
+      </Notice>
+      <div className={css.actions}>
+        <Button variant="secondary" size="sm" onClick={onRetry}>
+          {t("web.shell.stateView.tryAgain")}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={onDismiss}>
+          {t("web.shell.stateView.dismiss")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function NoListMatches({
   onClear,
   message,
