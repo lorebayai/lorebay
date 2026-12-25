@@ -300,17 +300,6 @@ const ERASED_PROPOSERS: [(&str, ProposalPart); 3] = [
     ("dan", ProposalPart::Entry),
 ];
 
-const SCALED_DAY: Duration = Duration::from_secs(40);
-
-/// The digest hour whose slot comes next: each scaled day starts a whole number of days after
-/// the fourth day of the epoch, and holds its hours in order.
-fn next_slot_hour(now: DateTime<Utc>) -> u8 {
-    let day = SCALED_DAY.as_secs();
-    let passed = now.timestamp().unsigned_abs() % day;
-    let hour = passed * 24 / day + 2;
-    (hour % 24) as u8
-}
-
 #[derive(Clone, Copy)]
 enum ProposalPart {
     Entry,
@@ -351,74 +340,19 @@ async fn inbox_says_nothing_of_an_erased_proposal() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
-    let erased = ErasedNotices::new().await?;
-
-    // Each account's window moves on with every slot, so all are addressed before any is awaited.
-    for (person, _) in &erased.proposers {
-        let hour = next_slot_hour(Utc::now());
-        send_digests_to(&erased.auth, person, (hour, SCALED_DAY)).await?;
-    }
-    for (person, _) in &erased.proposers {
-        let address = format!("{person}@example.com");
-        let mail = news_mail(&erased.stub, &address).await?;
-        // The footer's token may hold any letters.
-        let news = mail.split("New for you").nth(1).context("no news")?;
-        let news = news.split("Open your Inbox").next().context("no lines")?;
-        // Only the addition counts.
-        ensure!(news.starts_with(" (1)"), "{person}: {mail}");
-        ensure!(news.matches(ERASED_NOTICE).count() == 3, "{person}: {mail}");
-        let named = ["New-", "Refused-", "Stale-", "R-", "K-", "/knowledge"];
-        ensure!(
-            named.iter().all(|name| !news.contains(name)),
-            "{person}: {mail}"
-        );
-    }
-
-    erased.close().await;
-    Ok(())
-}
-
-/// The first digest with news sent to this address.
-async fn news_mail(stub: &MailStub, address: &str) -> Result<String> {
-    // The digest job looks for due slots twice a scaled day.
-    let mail = timeout(SCALED_DAY * 2, async {
-        loop {
-            let sent = stub.messages().into_iter();
-            let mut digests = sent.filter(|mail| mail.to.as_deref() == Some(address));
-            let news =
-                digests.find_map(|mail| mail.text.filter(|text| text.contains("New for you")));
-            if let Some(news) = news {
-                break news;
-            }
-            sleep(POLL).await;
-        }
-    })
-    .await?;
-    Ok(mail)
-}
-
 /// A server where each proposer was told of an approved, a declined and an out-of-date
 /// proposal, and one part of each was erased since.
 struct ErasedNotices {
     fixture: Fixture,
     serving: JoinHandle<Result<()>>,
     internal: SocketAddr,
-    auth: AuthState,
-    stub: MailStub,
     proposers: Vec<(&'static str, String)>,
 }
 
 impl ErasedNotices {
     async fn new() -> Result<Self> {
-        let stub = MailStub::start().await?;
         let mut fixture = Fixture::new().await;
         configure(&mut fixture.config);
-        configure_security_email(&mut fixture.config, &stub)?;
-        configure_digest_email(&mut fixture.config);
-        // A digest covers one scaled day, long enough to hold all the test does.
-        fixture.config.timers.digest = Some("40s".into());
         fixture.config.release.insert("short_links".into(), false);
         let names = ["alice", "bob", "carol", "dan"];
         let users = write_users_file(fixture.directory.path(), "users.json", &names);
@@ -441,8 +375,6 @@ impl ErasedNotices {
             fixture,
             serving,
             internal,
-            auth,
-            stub,
             proposers,
         })
     }

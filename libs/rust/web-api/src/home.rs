@@ -11,6 +11,7 @@ use lorebay_core::{
 use lorebay_http::{
     IdempotencyKey, OutcomeResponse, RecordedOutcome, WriteOutcome, WriteResult, idempotency_layer,
 };
+use lorebay_messages::{Message, message};
 use lorebay_problem::ProblemDocument;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,7 @@ use utoipa::ToSchema;
 use crate::extract::{ApiJson, ApiPath};
 use crate::idempotency::keyed_write;
 use crate::problems::ApiProblem;
-use crate::{ApiCaller, WebApiState};
+use crate::{ApiCaller, WebApiState, messages};
 
 const LAYOUT: &str = "/namespaces/{namespace}/home/layout";
 const RESTORE: &str = "/namespaces/{namespace}/home/layout/restore";
@@ -138,13 +139,8 @@ pub(crate) async fn change<S: WebApiState>(
     key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, ApiProblem> {
-    let body: LayoutChange = body(
-        &state,
-        &caller,
-        request,
-        "Send one of a whole save, add or remove.",
-    )
-    .await?;
+    let shape = message!(messages, "web-api-validation-failed-home-layout-body");
+    let body: LayoutChange = body(&state, &caller, request, shape).await?;
     let call = (WriteOperation::ChangeHomeLayout, "PATCH", LAYOUT);
     let keyed = (key, call, Some(&body));
     mutate(&state, &caller, &namespace, keyed, async |write| {
@@ -174,7 +170,8 @@ pub(crate) async fn template<S: WebApiState>(
     key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, ApiProblem> {
-    let body: TemplateBody = body(&state, &caller, request, "Send a template.").await?;
+    let shape = message!(messages, "web-api-validation-failed-home-template-body");
+    let body: TemplateBody = body(&state, &caller, request, shape).await?;
     let call = (WriteOperation::ChangeHomeTemplate, "PATCH", TEMPLATE);
     let keyed = (key, call, Some(&body));
     mutate(&state, &caller, &namespace, keyed, async |write| {
@@ -236,7 +233,8 @@ pub(crate) async fn pins<S: WebApiState>(
     key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, ApiProblem> {
-    let body: PinChange = body(&state, &caller, request, "Send one of add or remove.").await?;
+    let shape = message!(messages, "web-api-validation-failed-home-pins-body");
+    let body: PinChange = body(&state, &caller, request, shape).await?;
     let call = (WriteOperation::ChangeHomePins, "PATCH", PINS);
     let keyed = (key, call, Some(&body));
     mutate(&state, &caller, &namespace, keyed, async |write| {
@@ -266,7 +264,8 @@ pub(crate) async fn open<S: WebApiState>(
     key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, ApiProblem> {
-    let body: OpenBody = body(&state, &caller, request, "Send a kind.").await?;
+    let shape = message!(messages, "web-api-validation-failed-home-open-body");
+    let body: OpenBody = body(&state, &caller, request, shape).await?;
     let call = (WriteOperation::AddHomeOpen, "POST", OPENS);
     let keyed = (key, call, Some(&body));
     mutate(&state, &caller, &namespace, keyed, async |write| {
@@ -312,7 +311,7 @@ async fn body<S: WebApiState, T: DeserializeOwned>(
     state: &S,
     caller: &Caller,
     request: Request,
-    message: &'static str,
+    message: impl Into<Message>,
 ) -> Result<T, ApiProblem> {
     require_home(state.library(), caller)?;
     let ApiJson(value) = ApiJson::<Value>::from_request(request, state).await?;
