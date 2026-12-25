@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronRight, X, type LucideIcon } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import { Icon } from "../../icon";
@@ -79,6 +80,7 @@ export function WidgetFrame({
   children,
   ...props
 }: WidgetFrameProps) {
+  const t = useTranslations();
   const titleId = useId();
   const Heading = `h${String(headingLevel)}` as `h${typeof headingLevel}`;
   const body = (content: ReactNode) => (
@@ -152,7 +154,12 @@ export function WidgetFrame({
                     className={styles.clearScope}
                     size="sm"
                     icon={X}
-                    label={clearLabel ?? `Clear scope: ${label}`}
+                    label={
+                      clearLabel ??
+                      t("ui.patterns.widgetFrame.clearScope", {
+                        label: `\u2068${label}\u2069`,
+                      })
+                    }
                     onClick={(event) => {
                       if (event.detail === 0) {
                         event.currentTarget.ownerDocument

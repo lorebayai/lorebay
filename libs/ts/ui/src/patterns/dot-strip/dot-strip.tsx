@@ -12,7 +12,9 @@ import {
   CircleX,
   type LucideIcon,
 } from "lucide-react";
+import { useTranslations } from "#translator";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { Translate } from "../../../messages";
 import { Icon } from "../../icon";
 import { partClassName } from "../../styles/part-class-name";
 import { FigureMark, FigureMarks, type FigureTableData } from "../figure";
@@ -96,6 +98,7 @@ export function DotStrip({
   render,
   ...props
 }: DotStripProps) {
+  const t = useTranslations();
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const wordRef = useRef<HTMLParagraphElement>(null);
   const [fits, setFits] = useState(false);
@@ -200,7 +203,11 @@ export function DotStrip({
               </div>
             )}
             {showCells && legend && legend.length > 0 && (
-              <ul className={styles.legend} aria-label="Legend" role="list">
+              <ul
+                className={styles.legend}
+                aria-label={t("ui.patterns.dotStrip.legend")}
+                role="list"
+              >
                 {legend.map(({ id, label, appearance }) => (
                   <li key={id}>
                     <DotStripGlyph appearance={appearance} />
@@ -220,17 +227,18 @@ export function DotStrip({
 
 /** Supplies the matching Figure table with the most recent cell first. */
 export function dotStripTable(
+  t: Translate,
   cells: readonly DotStripCell[],
   {
-    column = "Week",
-    caption = "One row per cell",
+    column = t("ui.patterns.dotStrip.weekColumn"),
+    caption = t("ui.patterns.dotStrip.caption"),
   }: { column?: string; caption?: string } = {},
 ): FigureTableData {
   return {
     caption,
     columns: [
       { id: "label", label: column },
-      { id: "status", label: "State" },
+      { id: "status", label: t("ui.patterns.dotStrip.stateColumn") },
     ],
     rows: [...cells].reverse().map(({ id, label, status, note }) => ({
       id,
