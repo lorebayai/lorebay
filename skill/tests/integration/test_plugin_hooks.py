@@ -1855,6 +1855,30 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             trickle_circuit = json.loads((data_trickle / "circuit.json").read_text(encoding="utf-8"))
             self.assertGreater(trickle_circuit["servers"][trickle_url]["skip_until"], time.time() + 40)
 
+    def test_server_refusal_detail_is_shown_without_control_characters(self):
+        refusal = {"detail": "No\x1b[2J such\r\n\u202eagent."}
+        cleaned = "No [2J such agent."
+        with _fake_server_ctx(lambda *_: (403, refusal)) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp).resolve()
+            mcp_url = f"http://127.0.0.1:{server.server_port}/mcp/acme"
+            env, state_dir = _setup_claude_env(root, mcp_url)
+
+            def shown(mode, session_id, **payload):
+                result = _run_hook(mode, {"session_id": session_id, "cwd": str(root), **payload}, env)
+                return json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+
+            self.assertEqual(shown("session-start", "s1", source="startup"), f"Lorebay session_id: s1\n{cleaned}")
+            chosen = shown("user-prompt-submit", "s1", prompt="/lorebay:choose --agent Tern")
+            self.assertIn(f"Lorebay choose: {cleaned}\n", chosen)
+            _seed_session("claude", state_dir, "s1", mcp_url, agent_id="a1")
+            self.assertEqual(shown("user-prompt-submit", "s1", prompt="next"), cleaned)
+
+            # A saved agent known only by name is checked with the server before the session starts.
+            choice = {"folders": {str(root): {"agent_name": "Tern", "server": mcp_url}}}
+            _state_file("claude", state_dir, "choices").write_text(json.dumps(choice), encoding="utf-8")
+            self.assertEqual(shown("session-start", "s2", source="startup"), f"Lorebay session_id: s2\n{cleaned}")
+            self.assertEqual(server.state["requests"][-1]["query"], {"check": "true", "agent_id": "Tern"})
+
     def test_session_start_uses_sign_in_only_under_connection_name_and_address(self):
         for harness, setup_fn, field, value in (
             ("claude", _setup_claude_env, "serverUrl", None),

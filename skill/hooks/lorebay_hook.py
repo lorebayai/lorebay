@@ -1133,7 +1133,7 @@ def _session_hook_context(payload: dict[str, Any]) -> tuple[str, str, str, str] 
 
 def _problem_detail(status: int, body: dict[str, Any] | None) -> str:
     detail = body.get("detail") if isinstance(body, dict) and isinstance(body.get("detail"), str) else None
-    return detail or f"Lorebay returned HTTP {status}."
+    return _clean_line(detail or "") or f"Lorebay returned HTTP {status}."
 
 
 def _get_api_json(
