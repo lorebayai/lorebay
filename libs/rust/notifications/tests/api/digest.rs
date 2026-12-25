@@ -12,7 +12,7 @@ use lorebay_jobs::{Job, JobRunner, ProcessRole, RunMode};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     Channel, DEFAULT_DIGEST_TIMER, DIGEST_LEASE, DIGEST_TYPE_KEY, DeliveryIntent, DigestFrequency,
-    DigestJob, DigestSetting, EmailClass, EmailPace, EmailRule, NotificationClass,
+    DigestJob, DigestSetting, EmailClass, EmailPace, EmailRule, EmailSettings, NotificationClass,
     NotificationConsumer, NotificationRetentionJob, NotifierCapabilities, QuietDays, RelayCopy,
     list_deliveries, set_digest_setting,
 };
@@ -355,7 +355,7 @@ async fn digest_finishes_partial_fanout_after_schedule_changes() -> Result<()> {
                 zone: TimeZone::UTC,
             },
             &*clock,
-            timer,
+            &every(timer),
         )
         .await?;
 
@@ -499,7 +499,7 @@ async fn scheduling_read_rejects_unavailable_profile_zones() -> Result<()> {
                 zone: TimeZone::UTC,
             },
             &*clock,
-            DEFAULT_DIGEST_TIMER,
+            &EmailSettings::default(),
         )
         .await?;
 
@@ -565,7 +565,7 @@ async fn profile_apply_rejects_stale_zone_when_digest_is_enabled() -> Result<()>
                 zone: prior_zone,
             },
             &*clock,
-            DEFAULT_DIGEST_TIMER,
+            &EmailSettings::default(),
         )
         .await?;
 
@@ -718,10 +718,14 @@ pub(super) async fn seed_schedule(
             zone: TimeZone::get(zone)?,
         },
         clock,
-        timer,
+        &every(timer),
     )
     .await?;
     Ok(())
+}
+
+fn every(timer: Duration) -> EmailSettings {
+    EmailSettings::builder().digest_every(timer).build()
 }
 
 pub(super) async fn run_digest(
@@ -735,7 +739,12 @@ pub(super) async fn run_digest(
         .channels(vec![Channel::Email])
         .classes(vec![EmailClass::Activity])
         .build();
-    let job = DigestJob::new(Arc::new(directory.clone()), clock.clone(), timer, notify);
+    let job = DigestJob::new(
+        Arc::new(directory.clone()),
+        clock.clone(),
+        every(timer),
+        notify,
+    );
     assert_eq!(job.role(), ProcessRole::Work);
     assert_eq!(job.mode(), RunMode::Leased(DIGEST_LEASE));
     let jobs = JobRunner::start(db.runner_settings(), vec![Arc::new(job)]).await?;

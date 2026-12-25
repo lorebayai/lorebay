@@ -16,8 +16,8 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::types::{WAITING_KEY, is_question, is_waiting_question};
 use crate::zone::read_time_zones;
 use crate::{
-    EXPIRY, EmailPace, IdenticalAsk, NotificationPreferences, NotificationType, PipelineSettings,
-    RecipientDirectory, RelayCopy, RowPlace, TypeRegistry, update_id,
+    EmailPace, EmailSettings, IdenticalAsk, NotificationPreferences, NotificationType,
+    PipelineSettings, RecipientDirectory, RelayCopy, RowPlace, TypeRegistry, update_id,
 };
 
 use super::effects::{DeliveryEffects, Destination};
@@ -71,6 +71,7 @@ pub(super) async fn prepare(
         deleting: &deleting,
         preferences: &preferences,
         now: DateTime::from(settings.clock.now()),
+        emails: settings.emails,
     };
     mark_identical(settings, database, events, &mut by_event, &skipped).await?;
     let zones = read_zones(directory, lookups.zones, &deleting).await?;
@@ -396,6 +397,7 @@ struct Skipped<'a> {
     deleting: &'a HashSet<Uuid>,
     preferences: &'a HashMap<Uuid, NotificationPreferences>,
     now: DateTime<Utc>,
+    emails: EmailSettings,
 }
 
 async fn mark_identical(
@@ -435,7 +437,7 @@ fn batched_questions(
         .filter(|(_, update)| {
             update.delivery.pace == Some(EmailPace::Batched)
                 && is_waiting_question(&update.projection.type_key, &update.projection.fields)
-                && update.projection.occurred_at + EXPIRY > skipped.now
+                && update.projection.occurred_at + skipped.emails.give_up_after() > skipped.now
         })
         .flat_map(|(event, update)| {
             let request_id = update.projection.record_id;

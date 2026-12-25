@@ -6,10 +6,9 @@ use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
-use crate::DEFAULT_DIGEST_TIMER;
+pub use emails::*;
 
-/// The default digest hour in the reader's time zone.
-pub const DEFAULT_DIGEST_HOUR: u8 = 8;
+mod emails;
 
 /// The server config's `notifications` section.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -78,24 +77,3 @@ impl NotificationHistoryConfig {
 const DEFAULT_EMAIL_RECORDS: Duration = Duration::from_secs(90 * 86_400);
 const DEFAULT_SHORT_CODE_REST: Duration = Duration::from_secs(180 * 86_400);
 const SHORTEST_EMAIL_RECORDS: Duration = Duration::from_secs(30 * 86_400);
-
-/// The configured digest timer interval shared through startup parts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DigestTimer(pub Duration);
-
-impl DigestTimer {
-    /// Checks `timers.digest`, `1s` to `3650d`, through the `timers` group and builds the timer.
-    pub fn check(written: Option<&DurationText>, group: &mut Group<'_>) -> Self {
-        Self(
-            group
-                .duration("digest", written, DEFAULT_DIGEST_TIMER, DURATION_RANGE)
-                .value,
-        )
-    }
-}
-
-impl Default for DigestTimer {
-    fn default() -> Self {
-        Self(DEFAULT_DIGEST_TIMER)
-    }
-}

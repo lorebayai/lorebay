@@ -1,6 +1,5 @@
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use lorebay_core::{LibraryState, LiveBus};
@@ -11,8 +10,8 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use crate::{
-    Config, DEFAULT_DIGEST_TIMER, DigestTimer, NotificationHistory, Notifier, RecipientDirectory,
-    TypeRegistry, UnsubscribeKeys,
+    Config, EmailSettings, NotificationHistory, Notifier, RecipientDirectory, TypeRegistry,
+    UnsubscribeKeys,
 };
 
 /// What the Inbox, notification settings, and unsubscribe routes share.
@@ -22,11 +21,11 @@ pub struct NotificationsState {
     pub bus: Arc<dyn LiveBus>,
     pub clock: Arc<dyn Clock>,
     pub database: Database,
-    #[builder(default = DEFAULT_DIGEST_TIMER)]
-    pub digest_timer: Duration,
     #[builder(default = NotificationHistory::default())]
     pub history: NotificationHistory,
     pub directory: Arc<dyn RecipientDirectory>,
+    #[builder(default = EmailSettings::default())]
+    pub emails: EmailSettings,
     pub library: LibraryState,
     pub notifier: Arc<dyn Notifier>,
     pub registry: Arc<TypeRegistry>,
@@ -41,7 +40,7 @@ impl Debug for NotificationsState {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("NotificationsState")
-            .field("digest_timer", &self.digest_timer)
+            .field("emails", &self.emails)
             .field("has_unsubscribe_keys", &self.unsubscribe_keys.is_some())
             .field("has_web_base", &self.web_base.is_some())
             .finish_non_exhaustive()
@@ -70,7 +69,6 @@ pub fn state(parts: &Parts) -> Result<NotificationsState> {
         .bus(parts.get::<Arc<dyn LiveBus>>().context("missing LiveBus")?)
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
         .database(parts.get::<Database>().context("missing Database")?)
-        .digest_timer(parts.get::<DigestTimer>().context("missing DigestTimer")?.0)
         .history(
             parts
                 .get::<NotificationHistory>()
@@ -80,6 +78,11 @@ pub fn state(parts: &Parts) -> Result<NotificationsState> {
             parts
                 .get::<Arc<dyn RecipientDirectory>>()
                 .context("missing RecipientDirectory")?,
+        )
+        .emails(
+            parts
+                .get::<EmailSettings>()
+                .context("missing EmailSettings")?,
         )
         .library(
             parts

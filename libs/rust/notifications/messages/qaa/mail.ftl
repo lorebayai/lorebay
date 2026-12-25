@@ -14,6 +14,6 @@ notifications-account-security-page = [qaa] Sign-in & security
 notifications-account-forgot-password = [qaa] Forgot password
 notifications-confirm-link-subject = [qaa] Confirm joining { $org } on Lorebay
 notifications-confirm-link-asked = [qaa] Someone signed in to Lorebay with another address asked to join { $org } using this address.
-notifications-confirm-link-once = [qaa] This link works once within 24 hours for the account that asked for it.
+notifications-confirm-link-once = [qaa] This link works once, until { $until }, for the account that asked for it.
 notifications-confirm-link-sign-in = [qaa] Sign in to Lorebay first.
 notifications-confirm-link-join = [qaa] Join { $org }

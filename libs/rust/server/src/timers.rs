@@ -7,9 +7,6 @@ use typed_builder::TypedBuilder;
 #[serde(default)]
 #[builder(field_defaults(setter(into)))]
 pub struct Timers {
-    /// Digest interval; `24h` by default.
-    #[builder(default = None)]
-    pub digest: Option<DurationText>,
     /// Unused sign-in lifetime; `45d` by default.
     #[builder(default = None)]
     pub sign_in_unused: Option<DurationText>,

@@ -14,7 +14,7 @@ use lorebay_config::Checks;
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, migrate};
 use lorebay_http::default_rate_limit_store;
 use lorebay_notifications::{
-    Choice, DigestFrequency, DigestSetting, DigestTimer, QuietDays, notification_preferences,
+    Choice, DigestFrequency, DigestSetting, EmailSettings, QuietDays, notification_preferences,
     set_digest_setting,
 };
 use lorebay_server::{AppState, OssMigrator, Server, ServerListeners};
@@ -131,7 +131,7 @@ async fn seed_pre_upgrade(auth: &AuthState, db: &Database) -> Result<(Uuid, Uuid
         .quiet_days(QuietDays::Skip)
         .zone(TimeZone::UTC)
         .build();
-    set_digest_setting(db, &pref, &SystemClock, DigestTimer::default().0).await?;
+    set_digest_setting(db, &pref, &SystemClock, &EmailSettings::default()).await?;
     assert!(read_setting(db, berlin).await?.is_none() && read_setting(db, erased).await?.is_none());
     Ok((berlin, off, erased))
 }
